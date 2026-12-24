@@ -86,6 +86,8 @@ export function useFastDocViewSpelling(options: {
   let checkAgain = false
   /** A check comes, or runs: it ends with looking at `held`. */
   let isCheckDue = false
+  /** The last check failed; the caret's next move asks once more. */
+  let hasFailed = false, isAskedAgain = false
   /** Windows has no dictionary: this editor stops checking (logged once); a notebook opened later tries again (Core asks Windows again after a while). */
   let noDictionary = false
   /** The right-clicked word, moved with the editor's splices (null once its paragraph was replaced). */
@@ -166,8 +168,12 @@ export function useFastDocViewSpelling(options: {
           try {
             const results = await spellCheckTexts(missing)
             missing.forEach((text, index) => remember(text, results[index] ?? []))
+            hasFailed = false
           } catch (error) {
-            for (const root of roots) changed.add(root)      // asked again with the next change, or caret move
+            // asked again with the next change; before that once, at the next caret move
+            for (const root of roots) changed.add(root)
+            isAskedAgain = !hasFailed
+            hasFailed = true
             throw error
           }
         }
@@ -243,10 +249,12 @@ export function useFastDocViewSpelling(options: {
     const { block } = held
     draw([...drawn].filter(([, one]) => one.block === block).map(([root]) => root))
   }
-  // Texts a failed check left unanswered: asked again (LibreOffice: the paragraph stays IsWrongDirty for the next idle).
+  // Texts a failed check left unanswered: asked once more (one failure is passing), then not before the text changes: LibreOffice, with
+  // no speller that answers, takes the paragraph as checked until it changes (txtedt.cxx SwTextFrame::AutoSpell_: bSpell false,
+  // SetWrongDirty(DONE); ndtxt.cxx sets TODO with the text's changes).
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (isCheckDue) return
-    if (changed.size) checkSoon()
+    if (isAskedAgain) checkSoon()
     else letGoOfHeld()
   })
   const redrawAll = () => draw([...drawn.keys()])
@@ -256,6 +264,7 @@ export function useFastDocViewSpelling(options: {
   function checkSoon(): void {
     if (noDictionary) return
     isCheckDue = true
+    isAskedAgain = false
     void checkAfterRest()
   }
   // typing, rows mounting / unmounting, a paragraph drawn again from the file

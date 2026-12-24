@@ -94,6 +94,21 @@ describe('the word the caret is in', () => {
     expect(underlined()).toEqual(['bx'])
   })
 
+  it('its checks keep failing: asked once more at a caret move, then only when the text changes', async () => {
+    await opened('aa ', 'cc')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    isDown = true
+    await type(0, 3, 'bx')
+    await rest()
+    asked.mockClear()
+    for (const at of [1, 2, 1, 2]) { await caret(1, at); await rest() }
+    expect(asked).toHaveBeenCalledTimes(1)
+    await type(0, 5, 'a')
+    await rest()
+    expect(asked).toHaveBeenCalledTimes(2)
+    isDown = false
+  })
+
   it('the window left and come back to: the caret is still in it, no underline', async () => {
     await opened('aa ')
     await type(0, 3, 'bx')
