@@ -39,6 +39,35 @@ async function typeNote(page, text) {
 }
 
 /** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
+/**
+ * A real Enter key and, in its own turn right after the editor took it, a jump (`block`) or the Pages view (`pages`).
+ * (document.execCommand will not do: Chromium tells the page no beforeinput for it, so the editor makes no Enter and the browser
+ * splits the row's element by itself.)
+ */
+const enterAndInItsTurn = async (page, then) => {
+  await page.evaluate(({ block, pages }) => {
+    window.__enterTurn = 0
+    window.addEventListener('beforeinput', (event) => {
+      if (event.inputType !== 'insertParagraph') return
+      window.__enterTurn++
+      if (pages) window.__fastDocViewTest.setPagesView(true)
+      else void window.__fastDocViewTest.scrollToBlock(block)
+    }, { once: true })
+  }, then)
+  await page.keyboard.press('Enter')
+  if (await page.evaluate(() => window.__enterTurn) !== 1) throw new Error('the Enter key did not reach the page')
+}
+/** The paragraphs on the screen (view, text, top from the view's top) and how far the view is scrolled. */
+const screenNow = (page) => page.evaluate(() => {
+  const view = [...document.querySelectorAll('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])')].find((one) => one.offsetParent !== null)
+  if (!view) return 'no view'
+  const box = view.getBoundingClientRect(), shown = []
+  for (const root of view.querySelectorAll('[data-fast-doc-view-text-root]')) {
+    const rect = root.getBoundingClientRect()
+    if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) shown.push([root.closest('.paged-block') ? 'page' : 'row', root.textContent.slice(0, 30), Math.round(rect.top - box.top)])
+  }
+  return JSON.stringify({ scrolled: Math.round(view.scrollTop), of: view.scrollHeight, height: view.clientHeight, first: shown[0], last: shown.at(-1) })
+})
 export const pageParagraphs = (page) => page.evaluate(() => {
   const byBlock = new Map()
   for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
@@ -455,6 +484,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       const jumpTarget = blocksBefore + 300
       const comesUp = async (what, block, text) => {
         await waitFor(`${what}: block ${block} ("${text}") on the screen`, async () => (await textAt(block, true)) === text, 10_000)
+          .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
         told.push(what)
       }
       /** An Enter and, in the same turn, a jump far below it: the jump ends on its block. */
@@ -465,7 +495,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 20)
         await settle()
         await clickIn()
-        await page.evaluate((block) => { document.execCommand('insertParagraph'); void window.__fastDocViewTest.scrollToBlock(block) }, jumpTarget + 1)
+        await enterAndInItsTurn(page, { block: jumpTarget + 1 })
         await comesUp(`${where}: a jump in the turn of an Enter`, jumpTarget + 1, text)
         if ((await fdv()).blockCount !== blocks + 1) throw new Error(`${where}: no Enter was made; ${told.join('; ')}`)
         await settle()
@@ -3402,12 +3432,12 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       return null
     }, wanted)
     const shown = async (what, n) => waitFor(`${what}: paragraph ${n} on the screen`, () => onScreen(text(n)), 20_000)
-      .catch(async (e) => { throw new Error(`${e.message}; drawn: ${JSON.stringify((await pageParagraphs(page)).slice(0, 4))}`) })
+      .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
     const stays = async (what) => {
       await shown(what, far)
       await settle()
       await sleep(500)
-      if (!await onScreen(text(far))) throw new Error(`${what}: the reader's place was left for ${JSON.stringify((await pageParagraphs(page)).slice(0, 4))}`)
+      if (!await onScreen(text(far))) throw new Error(`${what}: the reader's place was left for ${await screenNow(page)}`)
     }
     const goTo = async (n) => { await page.evaluate((block) => { void window.__fastDocViewTest.scrollToBlock(block) }, n); return shown('scrolled', n) }
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
@@ -3419,7 +3449,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await goTo(far)
     await settle()
     // the caret of the Enter is put a moment later, when there is no Pages view yet: it does not say where that opens
-    await page.evaluate(() => { document.execCommand('insertParagraph'); window.__fastDocViewTest.setPagesView(true) })
+    await enterAndInItsTurn(page, { pages: true })
     await stays('the Pages view opened in the turn of an Enter far above')
     const blocks = (await fdv()).blockCount
     if (blocks !== count + 1) throw new Error(`no Enter was made: ${blocks} blocks`)

@@ -94,6 +94,8 @@ export function useFastDocViewEditor(options: {
   revealIndex: (index: number) => void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
   scrollToIndex: (index: number, align: 'start' | 'end') => void
+  /** How often the view was sent elsewhere (a jump asked for, the wheel): an edit made before that does not bring its caret into view. */
+  viewSent?: () => number
   /** A note being typed in: its text not sent yet goes as an edit now (a close or save comes next); resolves once all of it is sent. */
   beforeFlush?: () => Promise<void> | undefined
 }) {
@@ -859,6 +861,9 @@ export function useFastDocViewEditor(options: {
   // ---- The caret after an edit: keys typed before it lands wait, then are replayed one by one ----
 
   let awaitingCaret = 0
+  const viewSent = () => options.viewSent?.() ?? 0
+  /** The row a caret is being put in: kept mounted with the caret's own, so it is put there when the view has gone elsewhere too. */
+  const awaitedBlock = ref<number | null>(null)
   /** A notebook just made: its start caret not placed yet (keys wait in the replay, as for a caret landing). */
   let startPending = !!session.startCaret
   let pendingInputs = 0
@@ -963,10 +968,13 @@ export function useFastDocViewEditor(options: {
 
   /**
    * Puts the caret at `place` once its row is drawn (a new row mounts a frame later; with `text`, once it shows the
-   * file's text), bringing it into view. Counted from the call on: keys typed meanwhile wait for it.
+   * file's text), bringing it into view - unless the view was sent elsewhere since the key (`sent`: viewSent then). VS Code reveals
+   * the cursor in the edit's own turn (cursor.ts CursorsController._executeEdit, revealAll), so a jump or a wheel after it stands.
+   * Counted from the call on: keys typed meanwhile wait for it.
    */
-  function placeCaretWhenDrawn(place: Place, text?: string): Promise<boolean> {
+  function placeCaretWhenDrawn(place: Place, text?: string, sent = viewSent()): Promise<boolean> {
     awaitingCaret++
+    awaitedBlock.value = place.block
     lastCaret = place      // keys flushed while it lands are typed here
     return (async () => {
       try {
@@ -980,10 +988,13 @@ export function useFastDocViewEditor(options: {
           const offset = drawn === text ? place.offset : isOther ? sameCellParagraph(text!, drawn!, place.offset) : null
           if (element && offset !== null) {
             placeCaret(element, offset)
-            if (kindAt(place.block) === 'table') revealCaretInTable()
+            if (kindAt(place.block) === 'table' && viewSent() === sent) revealCaretInTable()
             return true
           }
-          if (tries === 0) options.revealIndex(place.block)
+          const isSentElsewhere = viewSent() !== sent
+          // its page is not drawn there (the Pages view keeps no row for it): the next key brings the caret (lastCaret)
+          if (isSentElsewhere && !element && tries >= 5) return false
+          if (tries === 0 && !isSentElsewhere) options.revealIndex(place.block)
           await nextFrame()
         }
         const element = blockElement(place.block)
@@ -992,6 +1003,7 @@ export function useFastDocViewEditor(options: {
         return false
       } finally {
         awaitingCaret--
+        if (awaitingCaret === 0) awaitedBlock.value = null
       }
     })()
   }
@@ -1481,12 +1493,12 @@ export function useFastDocViewEditor(options: {
     pendingInputs++
     let workEnded!: () => void
     editsDone = new Promise<void>((resolve) => { workEnded = resolve })
-    const moves = caretMoves
+    const moves = caretMoves, sent = viewSent()
     const inTurn = keepsTyping ? work : () => { modelTypedTo = null; return work() }
     inputs = inputs.then(() => {
       const held = cellSelection.value
       // an edit changes its offsets; what this work itself selected stays
-      return runNow(inTurn, workEnded, moves).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
+      return runNow(inTurn, workEnded, moves, sent).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
     }).finally(() => { pendingInputs--; workEnded() })
   }
   /**
@@ -1505,7 +1517,7 @@ export function useFastDocViewEditor(options: {
     if (!typing) lastTyping = { block: end.block, kind: 'insert', caret: end.offset, endsWithSpace: /\s$/.test(text) }
   }
 
-  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number): Promise<void> {
+  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number, sent: number): Promise<void> {
     try {
       let caret: Place | null
       try {
@@ -1526,7 +1538,7 @@ export function useFastDocViewEditor(options: {
       await nextTick()
       // the edit's blocks are fetched from the file: the caret goes in once its paragraph shows the file's text
       const text = await textOfCaretBlock(caret.block)
-      await placeCaretWhenDrawn(caret, text)
+      await placeCaretWhenDrawn(caret, text, sent)
     } catch (error) {
       modelCaret = null
       // the drawing and the file disagree (the service refused a place past the paragraph, by its code): that block is
@@ -3355,6 +3367,8 @@ export function useFastDocViewEditor(options: {
     copySelection: () => copySelection(false),
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
+    /** The row a caret is being put in (its row is kept mounted until then); null when none is. */
+    awaitedBlock: computed(() => awaitedBlock.value),
     captureFormatTarget,
     placeToLookAt,
     caretFormatHere,
