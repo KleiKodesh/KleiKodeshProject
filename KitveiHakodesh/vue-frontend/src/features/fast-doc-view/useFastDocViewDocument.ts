@@ -283,8 +283,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   /** Outline loads: only the latest one's answer is taken. */
   let outlineToken = 0
-  /** The headings and weights shown are the whole document's, read since its last change. */
+  /** The headings and weights shown are the whole document's, read since the last change that may have changed them. */
   let isOutlineWhole = false
+  /** Counts those changes. */
+  let outlineEpoch = 0
   /** The outline asked again a moment after content changes stop (typing changes headings' text, not each key's worth). */
   let isOutlineDue = false
   const loadOutlineSoon = useDebounceFn(() => {
@@ -334,7 +336,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
     contentEpoch++
-    isOutlineWhole = false
+    const isOutlineKept = change.kind === 'blocks' && !!change.outlineKept
+    if (!isOutlineKept) {
+      outlineEpoch++
+      isOutlineWhole = false
+    }
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
     if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
     const countBefore = blockCount.value
@@ -392,7 +398,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // typing in a paragraph that is no heading: the headings hold, and one length a letter off moves no scroll bar - both lists were read again
     // after each pause in typing (VS Code reads nothing whole: textModel.ts _doApplyEdits tells the changed lines). One due already waits on, as before.
-    if (change.kind === 'blocks' && change.outlineKept && !isOutlineDue) return
+    if (isOutlineKept && !isOutlineDue) return
     isOutlineDue = true
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
   }
@@ -401,6 +407,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function redrawFromFile() {
     if (!summary.value) return
     contentEpoch++
+    outlineEpoch++
     localDelta = 0
     unacknowledgedDraws = 0
     const countBefore = blockCount.value
@@ -451,6 +458,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function drawLocally(first: number, oldLast: number, drawn: readonly { kind: string; html: string }[]) {
     if (!summary.value) return
     contentEpoch++
+    outlineEpoch++
     const newLast = first + drawn.length - 1
     cache.splice(first, oldLast, newLast, withIndex)
     // fresh until the file holds the edit (its change then marks them stale): a fetch before that would bring the old blocks
@@ -478,7 +486,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
 
   async function loadOutline(documentId: string, generation: number) {
     const token = ++outlineToken
-    const epoch = contentEpoch
+    const epoch = outlineEpoch
     try {
       // Sections (the margins) are not fetched here: they arrive with the open and scan replies.
       // Weights only once the index is complete: rowWeights takes them only when they cover every block.
@@ -487,7 +495,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (generation !== openGeneration || summary.value?.documentId !== documentId || token !== outlineToken) return
       headings.value = loadedHeadings
       weights.value = loadedWeights
-      isOutlineWhole = !!withWeights && epoch === contentEpoch
+      isOutlineWhole = !!withWeights && epoch === outlineEpoch
       // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
       // for every view that attaches later
       if (summary.value.isIndexComplete && summary.value.headingCount !== loadedHeadings.length) {
