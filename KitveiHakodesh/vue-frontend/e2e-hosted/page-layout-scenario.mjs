@@ -321,6 +321,108 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
     }
     return `jumps: quiet ${quiet.length}, settling ${during.settling.length}, holding ${during.holding.length}`
   }, 300_000)
+  const settled = (name) => waitFor(name, async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 180_000)
+  const clickMenu = (label) => page.evaluate((label) => {
+    const item = [...document.querySelectorAll('.context-menu *')].filter((one) => one.children.length === 0 || one.matches('button, [role^="menuitem"]')).find((one) => label.some((l) => one.textContent.trim().startsWith(l)))
+    if (!item) throw new Error(`no menu item ${label.join(' / ')}`)
+    item.click()
+  }, label)
+  // the reader's place: the paper turned and the turn undone, five times over; what they see first stays where it is through all of it
+  // (PagedView.stableView; VS Code's ViewportStart, held until a scroll). Down: the first paragraph that begins in view, at its place.
+  // Sideways: the page that holds it, at its place along the row. The caret stands in that paragraph, so that undo has none to bring in
+  await check("page layout: the reader's place kept over five turns and undos, down, two pages beside each other, and sideways", async () => {
+    const places = () => page.evaluate(() => {
+      let view = document.querySelector('.paged-row')
+      while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY + getComputedStyle(view).overflowX)) view = view.parentElement
+      const box = view.getBoundingClientRect(), isSideways = view.scrollWidth > view.clientWidth * 3, isRightToLeft = getComputedStyle(view).direction === 'rtl', found = []
+      for (const sheet of document.querySelectorAll('.paged-page')) {
+        const body = sheet.querySelector('.paged-page-body').getBoundingClientRect(), at = sheet.getBoundingClientRect()
+        const along = isRightToLeft ? box.right - at.right : at.left - box.left
+        if (isSideways && (along < -2 || along >= box.width)) continue
+        for (const element of sheet.querySelectorAll('.paged-page-body .paged-block[data-block]')) {
+          if (sheet.dataset.block === element.dataset.block && Number(sheet.dataset.offset) > 0) continue
+          const rect = [...element.getClientRects()].find((one) => one.height > 0 && one.left + one.width / 2 > body.left && one.left + one.width / 2 < body.right && one.top < body.bottom - 1 && one.bottom > body.top)
+          if (rect && (isSideways || (rect.top >= box.top && rect.top < box.bottom))) found.push({ block: Number(element.dataset.block), at: Math.round(isSideways ? along : rect.top - box.top) })
+        }
+      }
+      return found.sort((a, b) => a.block - b.block)
+    })
+    const out = [], wrong = []
+    for (const [mode, spread] of [['vertical', 'none'], ['vertical', 'pair-first'], ['horizontal-rtl', 'none']]) {
+      await page.evaluate(([mode, spread]) => window.__fastDocViewTest.arrangePages(mode, spread), [mode, spread])
+      await settled(`${mode} ${spread} laid out`)
+      await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(31_000))
+      await page.waitForTimeout(1500)
+      const kept = (await places())[0], moves = []
+      await page.locator(`.paged-block[data-block="${kept.block}"][data-fast-doc-view-text-root]:visible`).first().click()
+      const before = (await places()).find((one) => one.block === kept.block) ?? kept
+      for (let i = 0; i < 5; i++) for (const isUndo of [false, true]) {
+        if (isUndo) { await editorFocus(); await page.keyboard.press('Control+z') }
+        else { await openMenu('orientation'); await clickMenu(labels((l) => l.landscape)) }
+        await waitFor('the paper turned', () => page.evaluate((isUndo) => { const box = document.querySelector('.paged-page').getBoundingClientRect(); return (box.width > box.height) === !isUndo }, isUndo), 30_000)
+        await settled('laid out after the turn')
+        const now = await places(), at = now.find((one) => one.block === before.block)
+        moves.push(at ? at.at - before.at : `gone, ${now[0]?.block - before.block} blocks on`)
+      }
+      out.push(`${mode} ${spread}: block ${before.block} at ${before.at}, px moved ${moves.join(' ')}`)
+      if (moves.some((one) => typeof one !== 'number' || Math.abs(one) > 3)) wrong.push(out.at(-1))
+    }
+    await page.evaluate(() => window.__fastDocViewTest.arrangePages('vertical', 'none'))
+    await settled('one page beside none again')
+    if (wrong.length > 0) throw new Error(wrong.join('; '))
+    return out.join('; ')
+  }, 1_800_000)
+  // an edit while the pages are still laid out for a new setup, then both undone: every page is of its section's paper, and as many as before
+  await check('page layout: Enter right after a turn, both undone', async () => {
+    const count = async () => (await pages()).estimatedTotalPages, before = await count()
+    const papers = () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].map((one) => { const box = one.getBoundingClientRect(); return box.width > box.height ? 'landscape' : 'portrait' }))
+    const seen = async (want) => {
+      for (const block of [40, 25_000, 49_000]) {
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), block)
+        await page.waitForTimeout(700)
+        const all = await papers()
+        if (all.length === 0 || all.some((one) => one !== want)) throw new Error(`at block ${block}: ${all.join(' ')}, all ${want} wanted`)
+      }
+    }
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(20_000))
+    await page.waitForTimeout(700)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').first().click()
+    const blocks = (await state()).blockCount
+    await openMenu('orientation')
+    await clickMenu(labels((l) => l.landscape))
+    await editorFocus()
+    await page.keyboard.press('Enter')
+    await waitFor('the new paragraph', async () => (await state()).blockCount === blocks + 1, 30_000)
+    await settled('laid out after Enter')
+    await seen('landscape')
+    await editorFocus()
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await waitFor('both undone', async () => (await state()).blockCount === blocks, 30_000)
+    await settled('laid out after the undo')
+    await seen('portrait')
+    const after = await count()
+    if (after !== before) throw new Error(`${after} pages, ${before} before`)
+    return `${before} pages`
+  }, 600_000)
+  // the dialog by keys alone: it takes the focus with its count selected, Enter applies, and the caret is back in the text
+  await check('page layout: More Columns by keys, the caret back in the text', async () => {
+    const inText = () => page.evaluate(() => document.activeElement?.isContentEditable === true && !!getSelection()?.anchorNode?.parentElement?.closest('[data-fast-doc-view-text-root]'))
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(20_000))
+    await page.waitForTimeout(700)
+    await page.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible').first().click()
+    await openMenu('columns')
+    await clickMenu(columnsLabels.map((l) => l.more.split('.')[0]))
+    await page.locator('[data-test="columns-count"]').waitFor({ timeout: 10_000 })
+    await page.keyboard.type('3')
+    await page.keyboard.press('Enter')
+    await waitFor('three columns', () => page.evaluate(() => document.querySelector('.paged-page-body .paged-columns')?.style.columnCount === '3'), 30_000)
+    await waitFor('the caret in the text', inText, 5_000)
+    await page.keyboard.press('Control+z')
+    await waitFor('two columns again', () => page.evaluate(() => document.querySelector('.paged-page-body .paged-columns')?.style.columnCount === '2'), 30_000)
+    await settled('laid out after the undo')
+    return 'three columns and back'
+  }, 300_000)
   await check('page layout: no row hidden in any frame of any step', async () => {
     if (hiddenLeft.length > 0) throw new Error(`rows hidden: ${hiddenLeft.join(', ')}`)
     return 'none'
@@ -358,8 +460,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
   // the title stands alone on the next page and the table starts the page after; without a mode (older Word) the title moves on with the
   // table, which splits. LibreOffice has one way for every mode, the title with the table, and so have we: where the list gives our own
   // pages beside Word's (FastDocView NOTES.md, keep-with-next), those are asked for. FastDocView's fixtures (test-data/paged-tables,
-  // make-table-keep-fixtures.py) and Word's own pages of their texts (word-pages.txt, read from Word). Case One is LibreOffice's tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2: text, a
-  // keeping paragraph, the table), case Two 22 lines of text, then the table
+  // make-table-keep-fixtures.py) and Word's own pages of their texts (word-pages.txt, read from Word). Case One is LibreOffice's
+  // tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2: text, a keeping paragraph, the table), case Two 22 lines of text, then the table
   for (const [fixture, mode] of [['table-keep-no-mode-v2.docx', 'without a compatibility mode'], ['table-keep-v2.docx', 'in compatibility mode 15']]) await check(`page layout: a kept table taller than a page and its title on their pages, ${mode}`, async () => {
     const fixtures = path.join(frontendDir, '..', 'FastDocView', 'test-data', 'paged-tables')
     const keepFile = path.join(root, `page-layout-${fixture}`)

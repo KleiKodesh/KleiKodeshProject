@@ -1506,6 +1506,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     pictureSourceCount: () => pictures.sourceCount(),
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
+    /** The Pages view's scroll mode and pages beside each other, as its toolbar menu sets them. */
+    arrangePages: (mode: PagedScrollMode, spread: PagedSpreadMode) => { setPagesScroll(mode); setPagesSpread(spread) },
     reopen: () => fastDocument.reopen(),
     /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
     refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
