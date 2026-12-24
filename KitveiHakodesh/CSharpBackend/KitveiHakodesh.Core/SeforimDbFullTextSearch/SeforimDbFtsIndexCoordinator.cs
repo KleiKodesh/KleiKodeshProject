@@ -286,6 +286,18 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     private Timer? _unreadableRetry;
     private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromSeconds(30);
 
+    /// <summary>Tries in a row (a build, or Prepare's read of the index before one) that ended on an
+    /// engine failure that may pass (a file held open by an antivirus, a momentary I/O error) without
+    /// <see cref="_committedLines"/> getting past <see cref="_passingFailedAt"/>, its value at the first
+    /// of them. The engine reports a full disk as that kind too, so the
+    /// third (<see cref="MaxPassingFailures"/>) failure gives up as for any other error: two retries.</summary>
+    private int _passingFailures;
+    private long _passingFailedAt = -1;
+    /// <summary>Lines in the index's last commit, as this session's builds reported it: what a resumed
+    /// build keeps. (Not <see cref="_processed"/>, which counts lines a failed commit loses.)</summary>
+    private long _committedLines;
+    private const int MaxPassingFailures = 3;
+
     /// <summary>How long DoReset waits between tries while another program updates the folder.</summary>
     private static readonly TimeSpan ResetBusyRetryDelay = TimeSpan.FromSeconds(2);
 
@@ -629,6 +641,27 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 return;
             }
 
+            if (plan.PassingReadFailure is { } readFailure)
+            {
+                // The index was not checked and nothing changed: searches go on over what is served.
+                // Tried again as a build that failed this way is, and given up at the same limit.
+                if (MayRetryAfterPassingFailure(_buildGeneration))
+                {
+                    _log(FtsIndexLogLevel.Warning,
+                        $"FTS: the index could not be read right now ({PassingFailureCount}) - left as it is, trying again shortly", readFailure);
+                    _buildPending = true;
+                    RetryWhenNotBusy();
+                    return;
+                }
+                _log(FtsIndexLogLevel.Error,
+                    $"FTS: the index still cannot be read ({PassingFailureCount}) - left as it is, not trying again this session", readFailure);
+                _buildPending = false;
+                _buildStarted = true;   // latched, as after a failed build
+                if (!_isReady) _buildFailed = true;
+                NotifyProgress();
+                return;
+            }
+
             if (plan.DbUnreadable)
             {
                 // Cannot compare with the database now: a completed index is served unverified
@@ -648,7 +681,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     "FTS provenance stamp is an older format — keeping the completed index", null);
 
             if (plan.WipedStaleState)
+            {
                 _engine?.Invalidate(); // never let an already-open engine answer over the wiped directory
+                NoteIndexEmptied();
+            }
             _foreignCheck = null;
             if (plan.WipedSource != null && plan.CurrentStamp != null)
             {
@@ -668,6 +704,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _isReady = true;
                 _buildStarted = true;
                 _buildPending = false;
+                ForgetPassingFailures();
                 WarmBookPositionsInBackground();
                 return;
             }
@@ -750,9 +787,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                             $"FTS build {_pct:F0}% — {indexed:N0}/{totalLines:N0} lines, {buildClock.Elapsed:hh\\:mm\\:ss} elapsed", null);
                     }
                 },
-                onSegmentFlushed: () =>
+                onLinesCommitted: lines =>
                 {
-                    if (!IsCurrentBuild(generation)) return; // see onProgress
+                    lock (_lock)
+                    {
+                        if (!IsCurrentBuild(generation)) return; // see onProgress
+                        if (lines == 0) NoteIndexEmptied();
+                        else _committedLines = lines;
+                    }
                     if (!_isReady && engine.HasSearchableLines()) _isReady = true;
                     NotifyProgress();
                 },
@@ -782,6 +824,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _pct = 100.0;
                 _isMerging = false;   // the merge is part of the build; it is over too
                 _isReady = true;
+                ForgetPassingFailures();
                 _log(FtsIndexLogLevel.Information, $"FTS build complete — {_indexPath}", null);
             }
             else if (!ok && IsCurrentBuild(generation) && !_isReady)
@@ -812,15 +855,18 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // Pending: EnsureIndexing must not stop at "ready" (the index may be searchable, unfinished).
             // Searches go on over the index as it is; a quiet app retries on its own too (the timer
             // armed in the same lock, so no EnsureIndexing in between starts a second build).
-            lock (_lock)
-            {
-                if (IsCurrentBuild(generation))
-                {
-                    _buildStarted = false;
-                    _buildPending = true;
-                    RetryWhenNotBusy();
-                }
-            }
+            RetryBuildLater(generation);
+        }
+        catch (KitveiHakodesh.Search.SeforimEngineException ex)
+            when (ex.Kind == KitveiHakodesh.Search.EngineErrorKind.Passing && MayRetryAfterPassingFailure(generation))
+        {
+            // A read, a commit or the final merge hit a failure that may pass. The failed writer is not
+            // used again (see FtsSeforimIndex.LinesPerCommit): a new build goes on from the last commit.
+            // Not covered: an indexing thread's I/O error between commits, which the engine reports as
+            // Other (no cause): the generic catch below, no retry.
+            _log(FtsIndexLogLevel.Warning,
+                $"FTS index build stopped by a failure that may pass ({PassingFailureCount}) — will go on from the last commit shortly", ex);
+            RetryBuildLater(generation);
         }
         catch (Exception ex)
         {
@@ -845,6 +891,49 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 NotifyProgress();   // terminal (or failed) state — wake subscribers so streams close
             }
         }
+    }
+
+    /// <summary>Re-arms the build latch of a build that ended early and starts the retry timer.</summary>
+    private void RetryBuildLater(int generation)
+    {
+        lock (_lock)
+        {
+            if (!IsCurrentBuild(generation)) return;
+            _buildStarted = false;
+            _buildPending = true;
+            RetryWhenNotBusy();
+        }
+    }
+
+    /// <summary>Counts a failure that may pass; false when it is the one that gives up
+    /// (<see cref="_passingFailures"/>).</summary>
+    private bool MayRetryAfterPassingFailure(int generation)
+    {
+        lock (_lock)
+        {
+            if (!IsCurrentBuild(generation)) return false;
+            if (_committedLines > _passingFailedAt) { _passingFailedAt = _committedLines; _passingFailures = 0; }
+            return ++_passingFailures < MaxPassingFailures;
+        }
+    }
+
+    /// <summary>For the log: which failure this is, and at which one it gives up.</summary>
+    private string PassingFailureCount =>
+        $"failure {_passingFailures} without progress, gives up at {MaxPassingFailures}";
+
+    /// <summary>Under _lock: the index was emptied for a build from the start. Progress is counted from
+    /// 0 again, so lines the new build commits count as progress; the emptying alone does not (a build
+    /// that never reaches its first commit still gives up).</summary>
+    private void NoteIndexEmptied()
+    {
+        _pct = 0; _processed = 0; _committedLines = 0;
+        if (_passingFailedAt > 0) _passingFailedAt = 0;
+    }
+
+    /// <summary>The index is finished, or reset: later failures are counted afresh.</summary>
+    private void ForgetPassingFailures()
+    {
+        lock (_lock) { _passingFailures = 0; _passingFailedAt = -1; }
     }
 
     /// <summary>
@@ -1098,6 +1187,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // memory trimmer could fire between the wipe and the rebuild.
                 _buildStarted = false;
                 _pct = 0; _processed = 0; _total = 0;
+                _committedLines = 0; ForgetPassingFailures();
                 _isMerging = false; _mergePassesDone = 0; _mergePassesExpected = 0;
                 _buildTask = null;
                 _buildCts = null;

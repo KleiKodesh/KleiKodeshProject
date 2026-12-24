@@ -1,3 +1,7 @@
+# How every session works: orchestrator (user, 2026-12-25)
+
+@.claude/skills/orchestrator/SKILL.md
+
 # Commits
 
 Every commit body ends with one line per change the user will notice:
@@ -57,10 +61,10 @@ portable, dev). Registry settings and file associations are outside this rule; a
   Before committing, `git checkout -B master origin/master` so the stop hook checks master.
 - GitHub issues: put `Fixes #N` in the fix commit; pushing it to master closes the issue
   (no separate close call); the comment is as in "GitHub issues" below.
-- Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before every
-  commit, no exceptions. Build + type check run in GitHub Actions (`branch-check.yml`: after pushing to
+- Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before a
+  commit, unless the change is clearly simple (orchestrator skill; user, 2026-12-25). Build + type check run in GitHub Actions (`branch-check.yml`: after pushing to
   master, `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches
-  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there whenever possible,
+  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there when it is worth it (orchestrator skill, rule 9),
   and say in the reply what was verified in CI and what was not.
 - Cloud sessions, when the task is done: end the reply with one line saying whether the session
   can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
@@ -74,7 +78,7 @@ portable, dev). Registry settings and file associations are outside this rule; a
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
   SendMessage; none found: ask the user); then commit only your hunks (patch + `git apply --cached`).
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
-  changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
+  changes or when asked (long runs in GitHub Actions). QA review of the staged diff: as in the orchestrator skill.
 
 # Lazy loading / windowed = all the way down (VITAL, user 2026-12-11)
 

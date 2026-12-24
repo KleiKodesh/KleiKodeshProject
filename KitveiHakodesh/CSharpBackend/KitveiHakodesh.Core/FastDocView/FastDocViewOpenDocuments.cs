@@ -545,7 +545,8 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         catch (WordDocumentChangedOutsideException exception) { throw new FastDocViewChangedOutsideException(exception.Message); }
     }
 
-    /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it.</summary>
+    /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it;
+    /// and with the steps of its draw that may wait for the disk or for Windows. One that met a font for the first time is always told (the live test counts the font files searched for it).</summary>
     private static Func<IWordWindowedDocument, T> Timed<T>(Func<IWordWindowedDocument, T> action, string asked)
     {
         const double LongMs = 100;
@@ -553,12 +554,15 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         return document =>
         {
             double waited = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalMilliseconds;
+            WordDrawTimes before = WordDrawTimes.Take();
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             try { return action(document); }
             finally
             {
                 double held = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
-                if (waited >= LongMs || held >= LongMs) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {asked}: waited {waited:0.0}ms for the document, held it {held:0.0}ms"));
+                WordDrawTimes steps = WordDrawTimes.Take() - before;
+                if (waited >= LongMs || held >= LongMs || steps.FontLookUps > 0)
+                    Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {asked}: waited {waited:0.0}ms for the document, held it {held:0.0}ms (index {steps.ScanMilliseconds:0.0}ms, read {steps.ReadMilliseconds:0.0}ms, fonts {steps.FontMilliseconds:0.0}ms: {steps.FontLookUps} looked up {steps.FontLookUpMilliseconds:0.0}ms, {steps.FontFiles} files searched, slowest \"{steps.SlowestFont}\")"));
             }
         };
     }

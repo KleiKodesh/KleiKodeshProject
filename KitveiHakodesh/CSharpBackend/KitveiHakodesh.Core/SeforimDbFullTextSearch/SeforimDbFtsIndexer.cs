@@ -95,10 +95,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         // folder holds an index of the old engine, whatever its stamps say — see Prepare.
         private const string FtsLibSegmentFilePattern = "seg_*.dat";
 
-        /// <summary>Progress is reported every this-many lines — often enough for a live
-        /// percentage, rare enough that the callback never becomes the build's cost.</summary>
-        private const int ProgressReportInterval = 5000;
-
         /// <summary>
         /// A fast restart can begin the new build before the previous process has fully exited
         /// and released the OS write lock; the stale lock clears the moment that process dies.
@@ -215,6 +211,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         ///     no stamp at all — is wiped. Resuming it would permanently skip every line below
         ///     a watermark that belongs to some other database.
         ///   • A completed build whose stamp matches is ready as it stands.
+        ///   • An index that cannot be read because of a failure that may pass (a file in use) is
+        ///     left as it is: <see cref="SeforimDbFtsIndexPlan.PassingReadFailure"/>, ask again later.
         ///
         /// A failed wipe THROWS rather than continuing: building over unverifiable state is
         /// exactly the poisoned-resume this method exists to prevent.
@@ -258,6 +256,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 catch (IndexWriteLockException ex)
                 {
                     throw new SeforimDbFtsIndexLockedException("The full-text index is being replaced by another program: " + ex.Message, ex);
+                }
+                catch (KitveiHakodesh.Search.SeforimEngineException ex) when (ex.Kind == KitveiHakodesh.Search.EngineErrorKind.Passing)
+                {
+                    // A file in use, not a damaged index: a build's lines must not be thrown away for it.
+                    plan.PassingReadFailure = ex;
+                    return plan;
                 }
                 catch (KitveiHakodesh.Search.SeforimEngineException) { unreadable = true; }
             }
@@ -347,14 +351,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="index">The engine over <see cref="IndexPath"/>. Passed in, not owned:
         /// one engine instance serves both this build and concurrent searches, and its owner
         /// is the orchestrator.</param>
-        /// <param name="onProgress">(linesIndexedSoFar, totalLines) — already resume-adjusted,
-        /// reported every <see cref="ProgressReportInterval"/> lines.</param>
+        /// <param name="onProgress">(linesIndexedSoFar, totalLines) — an earlier session's lines
+        /// included, reported every few thousand lines and after the last one.</param>
         /// <param name="onTotalKnown">The corpus size, as soon as it is known and BEFORE any
-        /// indexing starts. A host that draws a progress bar needs it even when no line tick
-        /// ever fires — a corpus smaller than <see cref="ProgressReportInterval"/> finishes
-        /// without one, and the merge phase would then report a total of zero.</param>
-        /// <param name="onSegmentFlushed">A segment just reached disk — from the first of
-        /// these on, the index answers searches.</param>
+        /// indexing starts. A host that draws a progress bar needs it before the first line
+        /// tick, which a small corpus gives only at its end.</param>
+        /// <param name="onLinesCommitted">The lines the index durably holds, after each commit (what
+        /// the next build goes on from if this one stops): searchable from the first of these on. 0
+        /// when the index was emptied and this build started over.</param>
         /// <param name="isStillCurrent">Asked once, after the build succeeds, while it still holds
         /// the update lock and BEFORE the completion stamp is written. A host that can supersede a build — an app reset
         /// starting a replacement — answers false for the old one, and nothing is recorded.
@@ -370,7 +374,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public bool Build(
             SeforimDbFtsEngine engine,
             Action<long, long>? onProgress = null,
-            Action? onSegmentFlushed = null,
+            Action<long>? onLinesCommitted = null,
             Action<int, int>? onMergeProgress = null,
             Action<long>? onTotalKnown = null,
             Func<bool>? isStillCurrent = null,
@@ -393,7 +397,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
             // Resume state lives in the engine; the total is cached there from the prior
             // session so resuming never rescans the corpus just to size the progress bar.
-            index.GetResumeState(out _, out long cachedTotal, out long resumeOffset);
+            index.GetResumeState(out _, out long cachedTotal, out _);
             long total = cachedTotal > 0 ? cachedTotal : index.CountLines();
             onTotalKnown?.Invoke(total);
 
@@ -405,14 +409,12 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 {
                     completed = index.BuildIndex(
                         limit: 0,
-                        onProgress: sessionCount =>
+                        onProgress: lines =>
                         {
-                            if (total > 0 && sessionCount % ProgressReportInterval == 0)
-                                onProgress?.Invoke(resumeOffset + sessionCount, total);
+                            if (total > 0) onProgress?.Invoke(lines, total);
                         },
-                        onFlush: onSegmentFlushed,
+                        onFlush: onLinesCommitted,
                         totalLines: total,
-                        resumeOffset: resumeOffset,
                         forceMergeOnComplete: true,
                         ct: cancellationToken,
                         // Normal priority. Background mode (lowest CPU + very-low I/O) made the
@@ -428,6 +430,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         // again, and no completion stamp of what was there before.
                         onFreshIndex: () =>
                         {
+                            onLinesCommitted?.Invoke(0);
                             DeleteStamps();
                             File.WriteAllText(Path.Combine(_indexPath, StartedStampFileName), startStamp);
                         },
@@ -628,6 +631,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>The seforim DB could not be read at the moment of the check, so its stamp
         /// could not be compared. Nothing was wiped; a completed index is still ready.</summary>
         public bool DbUnreadable { get; set; }
+
+        /// <summary>The index could not be read because of a failure that may pass (a file in use):
+        /// nothing was checked, changed or found ready; ask again later. Null otherwise.</summary>
+        public KitveiHakodesh.Search.SeforimEngineException? PassingReadFailure { get; set; }
 
         /// <summary>Why a build follows (stale stamp in words, an interrupted build, no index
         /// yet); null when the index is ready.</summary>

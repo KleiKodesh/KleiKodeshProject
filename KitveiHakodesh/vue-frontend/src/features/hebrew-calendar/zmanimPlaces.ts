@@ -77,12 +77,15 @@ export interface TimedZman {
 
 export type DayTimedZmanim = Record<ZmanName, TimedZman | null>
 
-/** The day's zmanim with their instants (null where the sun never gets there, or on error). */
-export function dayTimedZmanim(place: Place, date: Date): DayTimedZmanim {
+/**
+ * The day's zmanim with their instants (null where the sun never gets there, or on error).
+ * [which]: only these lines are computed (the rest are null); the terrain and elevated lines cost most.
+ */
+export function dayTimedZmanim(place: Place, date: Date, which: readonly ZmanName[] = ZMAN_NAMES): DayTimedZmanim {
   const day = {} as DayTimedZmanim
   let instants: Partial<Record<ZmanName, bigint | null>> = {}
   try {
-    instants = zmanInstants(place, toCivilDate(date))
+    instants = zmanInstants(place, toCivilDate(date), which)
   } catch {
     // Leave every row empty.
   }
