@@ -14,8 +14,7 @@ import { domOffset, domText, placeCaret } from '@/features/notebooks/notebookDom
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
-import { drawnLooksOf, drawnSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
-import { grownFontSize } from './fastDocViewFontChoices'
+import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
 import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
@@ -502,15 +501,6 @@ export function useFastDocViewNoteField(options: {
   function applyRunFormat(range: NoteRange, format: FastDocViewRunFormat): void {
     const drawn = formatSent(range, format)
     inTurn(range, (at) => {
-      if (format.growSteps && !format.growBaseHalfPoints) {
-        // over text that was being cleared: it is drawn by its turn
-        const isCaret = samePlace(at[0], at[1])
-        const paragraph = drawnParagraphs()[at[0].paragraph]
-        const size = (isCaret ? caretFormatAt(at[0])?.format.fontSizeHalfPoints : null)
-          ?? (paragraph instanceof HTMLElement ? drawnSizeAt(hostWindow, paragraph, at[0].offset, isCaret) : null)
-        if (!size) { drawn(); return }
-        format = isCaret ? { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, format.growSteps) * 2) } : { ...format, growBaseHalfPoints: size }
-      }
       if (samePlace(at[0], at[1])) { setCaretFormat(at[0], format, false); drawn() }
       else edit([formatEdit(at, format)], at, undefined, drawn)
     })

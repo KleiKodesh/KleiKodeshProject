@@ -373,8 +373,7 @@ export interface FastDocViewRunFormat {
   fontName?: string
   /** Word's Change Case: the text itself changes */
   changeCase?: FastDocViewCaseChange
-  /** Grow (+) / Shrink (-) Font steps on Word's size list; runs without their own size start from growBaseHalfPoints
-   *  (left out: the editor adds it, the size drawn once a clearing on its way is) */
+  /** Grow (+) / Shrink (-) Font steps on Word's size list; runs without their own size start from growBaseHalfPoints */
   growSteps?: number
   growBaseHalfPoints?: number
 }

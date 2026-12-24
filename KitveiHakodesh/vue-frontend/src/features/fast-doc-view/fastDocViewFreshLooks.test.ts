@@ -34,9 +34,9 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
-  const fileHtml = ref('<p></p>')
+  const fileHtml = ref('<p></p>'), isFresh = ref(true)
   const fastDocument = {
-    blockAt: () => ({ kind: 'paragraph', html: fileHtml.value }), isBlockFresh: () => true, blockCount: ref(2),
+    blockAt: () => ({ kind: 'paragraph', html: fileHtml.value }), isBlockFresh: () => isFresh.value, blockCount: ref(2),
     drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(), origin: {}, summary: ref(null),
   }
@@ -56,7 +56,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     const paragraph = useFastDocViewParagraph({
       editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => version.value, isOneParagraph: () => true,
     })
-    return { formatting, paragraph }
+    return { formatting, paragraph, editor }
   })!
   select(0)
   await new Promise((resolve) => setTimeout(resolve, 400))       // the ribbon shows the first paragraph's look
@@ -65,7 +65,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     return (session.edit.mock.calls as unknown[][])[0]!.find((one) => !!one && typeof one === 'object' && 'action' in one)
   }
   const edits = () => (session.edit.mock.calls as unknown[][]).map((call) => call.find((one) => !!one && typeof one === 'object' && 'action' in one))
-  return { ...page, host, select, edit, edits, answers, asked, version, fileHtml }
+  return { ...page, host, select, edit, edits, answers, asked, version, fileHtml, isFresh }
 }
 
 describe('a command pressed at once after the caret moved to another paragraph', () => {
@@ -210,58 +210,35 @@ describe('a command pressed again before the first is drawn', () => {
     expect(page.edits().slice(1)).toMatchObject([{ strike: true }, { vertAlign: 'superscript' }, { fontSizeHalfPoints: 48 }])
   })
 
-  /** A run of 24 pt in a paragraph whose style gives `points`. */
-  const styled = (page: Awaited<ReturnType<typeof opened>>, points: number, html?: string) => {
-    const paragraph = page.host.querySelector<HTMLElement>('[data-block="0"] p')!
-    paragraph.style.fontSize = `${points / 0.75}px`
-    if (html !== undefined) paragraph.innerHTML = html
-  }
-  const OWN_SIZE: [string, string] = ['<span style="font-size: 32px">אבג</span>', 'דהו']
+  for (const isSelected of [true, false])
+    it(`formatting cleared ${isSelected ? 'on a range' : 'at a caret'}, then grow font at once: a step from the size drawn`, async () => {
+      const page = await opened(['<span style="font-size: 32px">אבג</span>', 'דהו'], [{}, {}], isSelected)
+      page.formatting.clearFormatting(false)
+      page.formatting.growFont(1)
+      if (!isSelected) { expect(page.formatting.runLooks.value.sizePt).toBe(26); return }
+      await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
+      page.answers[0]!.resolve()
+      await vi.waitFor(() => expect(page.edits()).toHaveLength(2), 5000)
+      expect(page.edits()[1]).toMatchObject({ growSteps: 1, growBaseHalfPoints: 48 })
+    })
 
-  it('formatting cleared, then grow font at once: the step waits for the size its style gives', async () => {
-    const page = await opened(OWN_SIZE, [{}, {}], true)
+  it('cleared and grown, the text never read again: what is typed after it is sent, the save ends', async () => {
+    const page = await opened(HTML, [{}, {}], true)
+    page.isFresh.value = false      // its read failed: the block stays as it was
     page.formatting.clearFormatting(false)
     page.formatting.growFont(1)
-    page.formatting.growFont(1)
-    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
-    page.fileHtml.value = '<p>new</p>'
-    page.answers[0]!.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(page.edits()).toHaveLength(1)
-    expect(page.formatting.runLooks.value.sizePt).toBeNull()
-    page.select(1)      // the selection is the one it was pressed on
-    styled(page, 20, 'אבג')
-    await vi.waitFor(() => expect(page.answers).toHaveLength(2), 5000)
-    page.answers[1]!.resolve()
-    await vi.waitFor(() => expect(page.edits()).toHaveLength(3), 5000)
-    for (const edit of page.edits().slice(1)) expect(edit).toMatchObject({ block: 0, offset: 0, endBlock: 0, endOffset: 3, growSteps: 1, growBaseHalfPoints: 40 })
-  })
-
-  it('formatting cleared at a caret, then grow font: a step from the paragraph\'s size', async () => {
-    const page = await opened(OWN_SIZE, [{}, {}])
-    styled(page, 20)
-    page.formatting.clearFormatting(false)
-    page.formatting.growFont(1)
-    await vi.waitFor(() => expect(page.formatting.runLooks.value.sizePt).toBe(22), 5000)
-    page.formatting.growFont(1)
-    expect(page.formatting.runLooks.value.sizePt).toBe(24)
-    expect(page.edits()).toHaveLength(0)
-  })
-
-  it('all formatting cleared at a caret, then grow font twice at once: from the size the paragraph has once drawn', async () => {
-    const page = await opened(OWN_SIZE, [{}, {}])
-    styled(page, 30)
-    page.formatting.clearFormatting(true)
-    page.formatting.growFont(1)
-    page.formatting.growFont(1)
-    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
-    page.fileHtml.value = '<p>new</p>'
-    page.answers[0]!.resolve()
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(page.formatting.runLooks.value.sizePt).toBeNull()
-    styled(page, 20, 'אבג')
-    page.select(0)
-    await vi.waitFor(() => expect(page.formatting.runLooks.value.sizePt).toBe(24), 5000)
+    for (let answered = 0; answered < 2; answered++) {
+      await vi.waitFor(() => expect(page.answers.length).toBeGreaterThan(answered), 5000)
+      page.answers[answered]!.resolve()
+    }
+    page.select(1)
+    const typed = new InputEvent('beforeinput', { inputType: 'insertText', data: 'ש', bubbles: true, cancelable: true })
+    page.host.dispatchEvent(typed)
+    const saved = page.editor.flush()
+    await vi.waitFor(() => expect(page.answers).toHaveLength(3), 5000)
+    page.answers[2]!.resolve()
+    await saved
+    expect(page.edits()[2]).toMatchObject({ action: 'text', block: 1, text: 'ש' })
   })
 
   it('grow font: the new size shows at once, a second step from it', async () => {
