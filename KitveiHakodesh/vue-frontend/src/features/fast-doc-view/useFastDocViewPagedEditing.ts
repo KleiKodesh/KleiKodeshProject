@@ -272,9 +272,19 @@ export function useFastDocViewPagedEditing(options: {
       // (useFastDocViewDocument: fetched once let go - holdSent refetches it): drawn again now, the page would lose the
       // caret and the keys typed meanwhile would go through the model (run 49455761128: 'pending' after a refetch of the typed row)
       if (first === oldLast && options.editor()?.isBlockHeld(first)) return
-      if (typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
-      pages.blocksRefetched(first, oldLast)
-        .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last: oldLast, error }))
+      const parts: [number, number][] = []
+      if (typedBlock >= first && typedBlock <= oldLast && options.editor()?.isBlockHeld(typedBlock)) {
+        // inside a longer range (the numbers counted on after an Enter, typing meanwhile): the blocks on both sides of it
+        if (first < typedBlock) parts.push([first, typedBlock - 1])
+        if (typedBlock < oldLast) parts.push([typedBlock + 1, oldLast])
+      } else {
+        if (typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
+        parts.push([first, oldLast])
+      }
+      for (const [from, to] of parts) {
+        pages.blocksRefetched(from, to)
+          .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first: from, last: to, error }))
+      }
       return
     }
     const selection = hostWindow.getSelection()

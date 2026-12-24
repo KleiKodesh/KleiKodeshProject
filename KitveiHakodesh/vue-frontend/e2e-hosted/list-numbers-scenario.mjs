@@ -6,19 +6,21 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { HELD_PRESSES, holdEnter, installHeldMeter } from './held-enter-meter.mjs'
 import { writeDocxParts } from './notebook-scenario.mjs'
 
 const ITEMS = 50_000
 /** How long the numbers may take to come right once the end is shown. */
 const RIGHT_WITHIN_MS = 3_000
 
-function writeList(file, scratch) {
+/** `numbered` false: the same paragraphs with no list (nothing to count), to see what the counting costs. */
+function writeList(file, scratch, numbered = true) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
   const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
   const body = Array.from({ length: ITEMS }, (_, i) =>
-    `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>סעיף ברשימה, שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
+    `<w:p><w:pPr>${numbered ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>סעיף ברשימה, שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
   writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="${type}.numbering+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
@@ -130,6 +132,95 @@ export async function runListNumbers({ page, check, waitFor, root, log }) {
       log(`RESULT listNumbers.${view} ${notes.join('; ')}`)
       if (failed || middle.wrong.length || saved.wrong.length || reopened.wrong.length) throw new Error(notes.join('; '))
       return notes.join('; ')
+    }, 300_000)
+  }
+
+  // Enter held at the top while the same document's end is shown in another window: what the counting costs the keys, and what
+  // the other window shows meanwhile. Beside it the same text with no list, and Monaco (monaco-held-enter.mjs, same run).
+  await page.evaluate(installHeldMeter)
+  for (const view of ['continuous', 'pages']) for (const numbered of [false, true]) {
+    await check(`Enter held at the top, ${view} view, ${numbered ? 'a list' : 'no list'} of ${ITEMS}, its end in another window`, async () => {
+      const file = path.join(root, `held-${view}-${numbered ? 'list' : 'plain'}.docx`)
+      writeList(file, scratch, numbered)
+      const openTab = () => page.evaluate((p) => {
+        const name = p.split(/[\\/]/).pop()
+        return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+      }, file)
+      const ready = async () => {
+        await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
+        await waitFor('the index', async () => (await state())?.isIndexComplete, 120_000)
+      }
+      const inView = async () => {
+        await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
+        if (view === 'pages') await waitFor('pages', () => page.evaluate(() => !!document.querySelector('.paged-page')), 60_000)
+      }
+      await openTab()
+      await ready()
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+      await waitFor('the document open for editing', async () => {
+        const now = await state()
+        return now?.isIndexComplete && now.blockCount > ITEMS && now.editorIdle === true
+      }, 60_000)
+      await inView()
+      // a second tab of the file, moved to a window of its own; the test hook is the last mounted view's, so both are kept
+      await page.evaluate(() => { window.__editorHook = window.__fastDocViewTest; window.__windowsBefore = new Set(window.__khTest.allHostWindows()) })
+      await openTab()
+      await waitFor('the second view', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__editorHook), 60_000)
+      await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.moveTabToWindow(tabStore.tabs.at(-1).id, null) })
+      await waitFor('the other window', () => page.evaluate(() => {
+        window.__other = window.__khTest.allHostWindows().find((one) => !window.__windowsBefore.has(one))
+        return !!window.__other?.document.querySelector('[data-fast-doc-view-text-root]')
+      }), 60_000)
+      await ready()
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), view === 'pages')
+      if (view === 'pages') await waitFor('pages in the other window', () => page.evaluate(() => !!window.__other.document.querySelector('.paged-page')), 60_000)
+      await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), ITEMS - 1)
+      /** The other window's drawn blocks past the middle: how many, and how far their numbers are from their places at most. */
+      const other = () => page.evaluate((middle) => {
+        let shown = 0, off = 0
+        for (const marker of window.__other.document.querySelectorAll('.list-marker')) {
+          const row = marker.closest('.paged-block[data-block], [data-index]')
+          const block = Number(row?.dataset.block ?? row?.dataset.index)
+          if (!(block > middle)) continue
+          shown++
+          off = Math.max(off, Math.abs(Number.parseInt(marker.textContent, 10) - block - 1))
+        }
+        return { shown, off }
+      }, ITEMS / 2)
+      if (numbered) await waitFor('the end in the other window', async () => (await other()).shown > 0, 60_000)
+      else await page.waitForTimeout(1500)
+      const count = (await page.evaluate(() => window.__editorHook.state().blockCount))
+      await page.bringToFront()
+      await page.locator('[contenteditable="true"] [data-fast-doc-view-text-root]:visible').first().click()
+      await page.keyboard.press('End')
+      await page.evaluate(() => {
+        performance.setResourceTimingBufferSize(5000)
+        const block = () => {
+          const node = document.getSelection()?.anchorNode
+          const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.paged-block[data-block], [data-index]')
+          return row ? Number(row.dataset.block ?? row.dataset.index) : -1
+        }
+        const at = block()
+        window.__heldMeter.caret = () => block() - at
+        performance.clearResourceTimings()
+      })
+      let most = 0
+      const { released, ...numbers } = await holdEnter(page, numbered ? async (press) => { if (press % 10 === 9) most = Math.max(most, (await other()).off) } : undefined)
+      await waitFor('every Enter in the file', () => page.evaluate((n) => { const now = window.__editorHook.state(); return now.blockCount === n && now.editorIdle === true && now.unacknowledgedDraws === 0 }, count + HELD_PRESSES), 120_000)
+      let end = numbered ? await other() : { shown: 1, off: 0 }
+      while ((end.off || !end.shown) && Date.now() - released < 60_000) { await page.waitForTimeout(20); end = await other() }
+      const rightAfter = Date.now() - released
+      await page.waitForTimeout(500)
+      const calls = await page.evaluate(() => {
+        const seen = {}
+        for (const one of performance.getEntriesByType('resource')) { const op = /op=(\w+)/.exec(one.name)?.[1]; if (op) seen[op] = (seen[op] ?? 0) + 1 }
+        return seen
+      })
+      const notes = `${JSON.stringify(numbers)}; ${numbered ? `the end in the other window: off by ${most} at most while held, right ${rightAfter} ms after the key was let go; ` : ''}calls ${JSON.stringify(calls)}`
+      log(`RESULT heldEnter.${view}.${numbered ? 'list' : 'plain'} ${notes}`)
+      await page.evaluate((p) => { const { tabStore } = window.__khTest; for (const tab of tabStore.tabs.filter((one) => one.localFilePath === p)) tabStore.closeTab(tab.id, false, true) }, file)
+      if (numbers.shown !== HELD_PRESSES || end.off || !end.shown) throw new Error(notes)
+      return notes
     }, 300_000)
   }
 }

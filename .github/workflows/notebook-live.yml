@@ -111,6 +111,18 @@ jobs:
           node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_view_switch && '--view-switch' || inputs.only_list_numbers && '--list-numbers' || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
+      # Monaco on the same runner: Enter held at the top of as many lines, its numbers beside ours
+      - name: Monaco's held Enter
+        if: inputs.only_list_numbers && !cancelled()
+        timeout-minutes: 10
+        working-directory: KitveiHakodesh/vue-frontend
+        shell: pwsh
+        run: |
+          $monaco = Join-Path $env:RUNNER_TEMP 'monaco'
+          npm install --prefix $monaco monaco-editor --no-audit --no-fund --no-save | Out-Null
+          node e2e-hosted/monaco-held-enter.mjs (Join-Path $monaco 'node_modules/monaco-editor')
+          exit $LASTEXITCODE
+
       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
       - name: Monaco's Replace All, undo, redo
         if: always() && inputs.only_replace_speed

@@ -117,6 +117,9 @@ const rescuedPaths = new Map<string, string>()
 
 let nextKey = 0
 const block = (kind: string, html: string): NotebookBlock => ({ kind, html, key: nextKey++ })
+/** No edit for this long: the list numbers are counted on in longer steps. */
+const QUIET_AFTER_MS = 150
+
 const empty = (): NotebookBlock[] => [block('paragraph', '')]
 
 const sharedNotebooks = shallowReactive(new Map<string, SharedNotebook>())
@@ -370,7 +373,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     hasUnsavedEdits.value = started.hasEdits
     if (started.hasEdits) scheduleSave()
     await reloadBlocks(started.blockCount)
-    countNumbersAfter(started)
+    countNumbersAfter(started, 0)
     return { recovered: started.recovered && started.hasEdits }
   }
 
@@ -526,7 +529,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
     if (drawn) view.ahead++
-    const queued = performance.now()
+    const queued = lastEditAt = performance.now()
     return enqueue(async () => {
       if (!drawn) editTiming(`waited in the edit queue ${action.action}`, queued)
       // the live test holds queued edits back here (test builds only), after the shape was counted, as a slow service would
@@ -666,20 +669,25 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTiming(`views redrawn ${action.action}`, told)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()
-    countNumbersAfter(result)
+    countNumbersAfter(result, 'block' in action ? action.block : undone?.length ? Math.min(...undone.map((one) => one.first)) : 0)
     return result
   }
 
   /** The numbers of list items after the last edits are still being counted: blocks far below may show the old ones until then. */
   let numbersToCount = false
   let countAsked = false
+  /** The last edit asked for. A held key (every 33 ms) and quick typing keep the counting steps short. */
+  let lastEditAt = 0
+  /** While they are counted: the first block the edits since the last full count touched (the numbers before it stand). */
+  let numbersFrom = 0
 
   /**
    * An edit in a list leaves the numbers after it to be counted in short steps, each in the edit queue: an edit made meanwhile
    * waits for one step at most and goes before the next, so the blocks a step tells are numbered as the file is then.
    * VS Code: textModelTokens.ts DefaultBackgroundTokenizer (`_beginBackgroundTokenization`: steps from a timer, input between them).
    */
-  function countNumbersAfter(result: { hasNumbersToCount?: boolean }): void {
+  function countNumbersAfter(result: { hasNumbersToCount?: boolean }, first: number): void {
+    numbersFrom = numbersToCount ? Math.min(numbersFrom, first) : first
     numbersToCount = result.hasNumbersToCount === true
     askToCount()
   }
@@ -694,9 +702,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** One step; what it finds is told to every view of the copy. */
   async function countNumbers(): Promise<void> {
-    if (!numbersToCount || !summary.value) return
+    if (!numbersToCount) return
+    const id = summary.value?.documentId
+    if (!id) { numbersToCount = false; return }          // closed since: nobody shows them
     try {
-      const { changed, hasMore } = await fastDocViewCountNumbers(summary.value.documentId)
+      const { changed, hasMore } = await fastDocViewCountNumbers(id, performance.now() - lastEditAt > QUIET_AFTER_MS)
+      // closed or another copy while the step ran: it told of the old copy (a new one's opening asks for its own)
+      if (summary.value?.documentId !== id) { numbersToCount = false; return }
       numbersToCount = hasMore
       if (changed.length) copy?.noteContentChanged({ kind: 'numbers', pairs: changed })
     } catch (error) {
@@ -786,6 +798,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy's holders follow it to the new id (no reopen, no redraw)
     copy?.replace(saved.summary!)
     summary.value = saved.summary!
+    // The saved file's copy has every list number counted and tells none: a save in the middle of the counting (it never waits for
+    // it) has the blocks from the edits on read again.
+    if (numbersToCount) {
+      numbersToCount = false
+      const last = saved.summary!.blockCount - 1
+      if (numbersFrom <= last) copy?.noteContentChanged({ kind: 'numbers', pairs: [numbersFrom, last] })
+    }
     if (!saved.historyKept) firstView()?.notify('undoDropped')      // the old text undo needs could not be kept (a full disk)
     hasUnsavedEdits.value = false      // the saved file holds the same paragraphs: their texts stay known
   }
@@ -800,8 +819,6 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   async function saveNow(): Promise<void> {
     await journalWritten()
     if (!summary.value || !hasUnsavedEdits.value) return
-    // the saved file's copy has every number counted and tells none: what is drawn with old ones is told before
-    while (numbersToCount) await countNumbers()
     let saved: FastDocViewSaveResult
     isSaving = true
     try {

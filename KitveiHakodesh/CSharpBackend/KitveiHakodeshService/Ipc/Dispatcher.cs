@@ -413,7 +413,7 @@ public sealed class Dispatcher(
                 case "fastDocViewWeights":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Weights(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewCountNumbers":
-                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.CountNumbers(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.CountNumbers(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewCountNumbersArgs>(req.Args))));
                 case "fastDocViewScan":
                 {
                     var a = MsgPack.De<FastDocViewScanArgs>(req.Args);
