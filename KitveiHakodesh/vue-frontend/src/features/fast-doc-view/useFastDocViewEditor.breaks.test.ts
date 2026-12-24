@@ -249,3 +249,74 @@ describe("a selection over a page's edge inside one paragraph", () => {
     expect(selectedDrawing(getSelection()!.getRangeAt(0)).textContent).toBe('bcdefg')
   })
 })
+
+const FIELD = '<span class="field-object" contenteditable="false"><span class="field-date">1.1.2027</span></span>'
+
+describe('a field that is one character', () => {
+  for (const cell of [false, true]) for (const direction of ['ltr', 'rtl'])
+    it(`Left / Right go over it in one step, a ${direction} ${cell ? 'cell paragraph' : 'paragraph'}`, () => {
+      const paragraph = `<p style="direction:${direction}">ab${FIELD}cd</p>`
+      const t = setUp([cell ? `<table><tr><td>${paragraph}</td></tr></table>` : paragraph], cell ? { kinds: { 0: 'table' } } : {})
+      const [forward, back] = direction === 'ltr' ? ['ArrowRight', 'ArrowLeft'] as const : ['ArrowLeft', 'ArrowRight'] as const
+      getSelection()!.collapse(t.text('ab'), 2)
+      expect(t.press(forward)).toBe(true)
+      expect(t.at()).toEqual([0, 3])
+      expect(t.press(back, true)).toBe(true)
+      expect([t.at(), getSelection()!.toString()]).toEqual([[0, 2], '1.1.2027'])
+    })
+  it("alone at the line's end: over it, and on into the next paragraph", () => {
+    const t = setUp([`<p>ab${FIELD}</p>`, '<p>cd</p>'], { paged: true })
+    getSelection()!.collapse(t.text('ab'), 2)
+    expect(t.press('ArrowRight')).toBe(true)
+    expect(t.at()).toEqual([0, 3])
+    expect(t.press('ArrowRight')).toBe(true)
+    expect(t.at()).toEqual([1, 0])
+  })
+  it('Backspace after it and Delete before it take it alone, whatever range the browser says', async () => {
+    for (const [type, node, offset] of [['deleteContentBackward', 'cd', 0], ['deleteContentForward', 'ab', 2]] as const) {
+      const t = setUp([`<p>ab${FIELD}cd</p>`])
+      getSelection()!.collapse(t.text(node), offset)
+      t.input(type, [t.text('ab'), 0, t.text('cd'), 0])
+      await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalled())
+      expect((t.session.edit.mock.calls as unknown[][])[0]![0]).toMatchObject({ block: 0, offset: 2 })
+      stop()
+    }
+  })
+  it('text typed right after it goes through the service, its look the field\'s; before it the page draws it', async () => {
+    const t = setUp([`<p>ab${FIELD}cd</p>`])
+    getSelection()!.collapse(t.text('cd'), 0)
+    const event = new InputEvent('beforeinput', { inputType: 'insertText', data: 'x', bubbles: true, cancelable: true })
+    Object.assign(event, { getTargetRanges: () => [] })
+    expect(t.host.dispatchEvent(event)).toBe(false)
+    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalled())
+    expect((t.session.edit.mock.calls as unknown[][])[0]![0]).toMatchObject({ block: 0, offset: 3 })
+  })
+})
+
+describe('a field that is a range of text', () => {
+  const RANGE = '<span class="range-field"><span>cdef</span></span>'
+  const edited = async (html: string, type: string, node: string, offset: number, data: string | null = null) => {
+    const t = setUp([`<p>${html}</p>`])
+    getSelection()!.collapse(t.text(node), offset)
+    const event = new InputEvent('beforeinput', { inputType: type, data, bubbles: true, cancelable: true })
+    Object.assign(event, { getTargetRanges: () => [] })
+    t.host.dispatchEvent(event)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const calls = t.session.edit.mock.calls as unknown[][]
+    stop()
+    return calls[0]?.[0]
+  }
+  it('Backspace right after it and Delete right before it take the field, its text stays', async () => {
+    const taken = (offset: number, backward: boolean) => ({ action: 'removeField', block: 0, offset, backward })
+    expect(await edited(`ab${RANGE}gh`, 'deleteContentBackward', 'cdef', 4)).toEqual(taken(6, true))
+    expect(await edited(`ab${RANGE}gh`, 'deleteContentBackward', 'gh', 0)).toEqual(taken(6, true))
+    expect(await edited(`ab${RANGE}gh`, 'deleteContentForward', 'ab', 2)).toEqual(taken(2, false))
+  })
+  it('elsewhere the keys take a letter', async () => {
+    for (const [type, node, offset] of [['deleteContentBackward', 'cdef', 2], ['deleteContentBackward', 'ab', 2], ['deleteContentForward', 'gh', 0]] as const)
+      expect(await edited(`ab${RANGE}gh`, type, node, offset)).not.toMatchObject({ action: 'removeField' })
+  })
+  it('text typed at its end goes through the service, outside it', async () => {
+    expect(await edited(`ab${RANGE}gh`, 'insertText', 'cdef', 4, 'x')).toMatchObject({ block: 0, offset: 6 })
+  })
+})

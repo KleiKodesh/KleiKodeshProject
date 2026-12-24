@@ -25,8 +25,8 @@ import {
   type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, stepOverBreak, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { afterEmptyDrawnPart, alignDrawing, drawnCharacterBeside, stepOverBreak, rangeFieldBeside, fieldPartsBefore, CELL_MARK, FIELD_CHARACTER, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_RANGE_FIELD_CLASS, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -368,7 +368,7 @@ export function useFastDocViewEditor(options: {
     const before = count()
     switch (action.action) {
       // a note: its paragraph's page alone (the endnotes after the text are drawn again by notesChanged)
-      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': return { before, last: action.block }
+      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': case 'removeField': return { before, last: action.block }
       // a table deleted (its last rows or columns too): the block after takes its place
       case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
       case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return { before, last: action.endBlock }
@@ -972,6 +972,9 @@ export function useFastDocViewEditor(options: {
     // (an empty paragraph has no text on either side of a drawn part - a new paragraph's placeholder: typed in the page)
     if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)
         && domText(anchorRoot) !== '') return refuse('after a mark')
+    // right after a field the text takes the field's look (LibreOffice: the look of the character before), the browser's that of the text after it
+    if (kind === 'insert' && anchor && anchorRoot && drawnCharacterBeside(anchorRoot, anchor, selection!.anchorOffset, false)
+        && domText(anchorRoot)[start.offset - 1] === FIELD_CHARACTER) return refuse('after a field')
     // at a link's edge the model types beside the link, the browser into it
     if (kind === 'insert' && anchor && anchorRoot && meetsLinkEdge(anchorRoot, anchor, selection!.anchorOffset, start.offset, end.offset)) return refuse('at a link')
     const block = start.block
@@ -1822,10 +1825,22 @@ export function useFastDocViewEditor(options: {
           || (targetPlaces[0].block === targetPlaces[1].block && targetPlaces[0].offset > targetPlaces[1].offset))) targetPlaces = null
     // a word deleted at a page's first letter may begin in the copy the page before shows: the model says what the word is
     if (target && targetPlaces?.[0]?.block === targetPlaces?.[1]?.block && isOverRows(target)) targetPlaces = null
-    // beside a page or column break the browser's range is empty (it draws the break as a block, and joins nothing): the model
+    // a field is one character, whatever it shows (LibreOffice delete.cxx DelLeft); beside a page or column break the browser's range is empty (it draws the break as a block, and joins nothing): the model
     // takes the one character (VS Code cursorDeleteOperations.ts deleteLeft / deleteRight, LibreOffice delete.cxx DelLeft)
+    // right after a field that is a range of text, or right before one, the key takes the field and leaves its text (LibreOffice delete.cxx
+    // SwWrtShell::DelLeft / DelRight: the character there is the field mark's own, and nothing is selected)
+    const forward = type === 'deleteContentForward'
+    if ((forward || type === 'deleteContentBackward') && pendingInputs === 0 && !virtual && hostWindow.getSelection()?.isCollapsed && !lostTypingCaret()) {
+      const root = caretRoot()
+      const at = root && root.getElementsByClassName(FAST_DOC_VIEW_RANGE_FIELD_CLASS).length > 0 ? selectionPlaces()?.[0] : null
+      if (at && rangeFieldBeside(root!, at.offset, forward)) {
+        event.preventDefault()
+        run(unlessRefused(async () => { await editHere({ action: 'removeField', block: at.block, offset: at.offset, backward: !forward }); return at }))
+        return
+      }
+    }
     const isOverBreak = (type === 'deleteContentBackward' || type === 'deleteContentForward') && !!target
-      && !!hostWindow.getSelection()?.isCollapsed && isBreakAtCaret(type === 'deleteContentForward')
+      && !!hostWindow.getSelection()?.isCollapsed && isDrawnCharacterAtCaret(type === 'deleteContentForward')
     if (isOverBreak) targetPlaces = null
     // A range with no text in it that takes no drawn-only part either: the caret after a note's mark that is alone in its
     // paragraph (notebook-live 51279194515: from the caret's text node to the end of the run's span, both views), or from the
@@ -3101,15 +3116,15 @@ export function useFastDocViewEditor(options: {
     const root = row && rowTextRoot(row)
     return root?.contains(node!) ? root : null
   }
-  /** Whether a page or column break is right beside the drawn caret (no walk over the block's text). */
-  function isBreakAtCaret(forward: boolean): boolean {
+  /** Whether a page or column break, or a field, is right beside the drawn caret (no walk over the block's text). */
+  function isDrawnCharacterAtCaret(forward: boolean): boolean {
     const selection = hostWindow.getSelection()
     const root = caretRoot()
-    return !!root && breakBeside(root, selection!.focusNode!, selection!.focusOffset, forward)
+    return !!root && drawnCharacterBeside(root, selection!.focusNode!, selection!.focusOffset, forward)
   }
 
   /** A character step the browser gets wrong, made as the model's (VS Code cursorMoveOperations.ts). False: the browser's move. */
-  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => edgeStepHere(direction, extend) || breakStepHere(direction, extend)
+  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => edgeStepHere(direction, extend) || drawnCharacterStepHere(direction, extend)
 
   /** Puts the caret at `offset` of `root`; `extend`: the selection's moving end alone. */
   function placeCaretFrom(root: HTMLElement, offset: number, extend: boolean): void {
@@ -3173,15 +3188,15 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * Left / Right over a page or column break: one character of the text (VS Code cursorMoveOperations.ts leftPosition /
+   * Left / Right over a page or column break, or a field: one character of the text (LibreOffice's CH_TXTATR; VS Code cursorMoveOperations.ts leftPosition /
    * rightPosition), where the browser's caret first stops at a second place with the same offset. False: the browser's move.
    */
-  function breakStepHere(direction: 'left' | 'right', extend: boolean): boolean {
+  function drawnCharacterStepHere(direction: 'left' | 'right', extend: boolean): boolean {
     const selection = hostWindow.getSelection()
     const root = caretRoot()
     if (!selection?.focusNode || !root || (!extend && !selection.isCollapsed)) return false
     const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode)
-    if (!isBreakAtCaret(forward)) return false
+    if (!isDrawnCharacterAtCaret(forward)) return false
     const block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!)
     const offset = stepOverBreak(root, domOffset(root, selection.focusNode, selection.focusOffset), forward)
     // (only hidden breaks to the paragraph's edge: on into the text beside)

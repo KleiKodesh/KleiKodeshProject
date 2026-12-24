@@ -26,7 +26,7 @@ export interface FastDocViewEditingSession {
   /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
   drawLocally(first: number, removed: number, texts: [number, string][]): void
   /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once.
-   * Refused for a field or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
+   * A field is one character of it, or its own text (the library's DocxNoteFields). Refused for a field that begins or ends in another paragraph or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
   save(): Promise<void>

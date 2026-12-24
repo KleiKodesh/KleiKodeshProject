@@ -33,14 +33,16 @@ export function lineBounds(text: string, offset: number): { start: number; end: 
 
 /**
  * A match that runs across a note's mark is passed over: its replace would take the note away unseen (a numbered mark strictly
- * inside it, or a part of a custom mark). The service's DocxParagraphFind.SpansMark.
+ * inside it, or a part of a custom mark). A field (`to` -1, one character of the text) is never taken. The service's DocxParagraphFind.SpansMark.
  */
 export function spansMark(marks: readonly number[] | null, start: number, end: number): boolean {
   if (!marks) return false
   for (let i = 0; i + 1 < marks.length; i += 2) {
     const from = marks[i]!
     const to = marks[i + 1]!
-    if (from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to)) return true
+    if (to < 0) {
+      if (from >= start && from < end) return true
+    } else if (from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to)) return true
   }
   return false
 }
