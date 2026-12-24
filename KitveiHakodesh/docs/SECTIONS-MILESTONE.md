@@ -313,6 +313,71 @@ Undo of a delete puts both paragraphs' attributes back, page style included (cor
 Not read: table splits with a page style (ndtbl.cxx), the layout of even / odd blank pages (core/layout), block and multiple selections.
 [MS-OI29500]: host not reachable.
 
+### 3.11 A list paragraph that ends a section [data for the count, layout for the line]
+
+Word: run 51504212731, case names in brackets; the labels are those of the items after it ("one", the paragraph, "three", "four"), read from Word's
+own list strings and from its PDF. LibreOffice: 24.2.7 on the same files, labels and places read from its PDF. Code: writerfilter/dmapper/DomainMapper.cxx
+`lcl_utext` (bRemove, bNoNumbering). Ours: wip/section-mark-number.
+
+| What the paragraph holds besides the w:sectPr | Word | LibreOffice | Ours before | Ours now |
+|---|---|---|---|---|
+| nothing [empty-mode-11, -12, -14, -15, empty-continuous-mode-11 to -15, empty-by-style, empty-spacing] | 1. - 2. 3. | the same | 1. 2. 3. 4. | as both |
+| nothing, on another level [empty-level-2, empty-level-1-between-level-2] | "sub" is 1.; "sub" goes on with 2. | the same | the level is counted, or starts again | as both |
+| a run without text, an empty w:t, a bookmark [empty-run, empty-text, bookmark] | 1. - 2. 3. | the same | 1. 2. 3. 4. | as both |
+| only its mark is a tracked insertion or deletion [inserted-mark, deleted-mark] | 1. - 2. 3. | the same | not run | as both |
+| text, a space, a tab, a soft hyphen, a picture (in line or anchored) [text, space, tab, soft-hyphen, picture-inline, picture-anchored] | 1. 2. 3. 4. | the same | counted | counted |
+| a field, shown, empty or an index entry [field-shown, field-empty, field-hidden-entry] | 1. 2. 3. 4. | the same | counted | counted |
+| hidden text, tracked text (put in or deleted) [hidden-text, inserted-text, deleted-text] | 1. 2. 3. 4. | the same | counted | counted |
+| a column break [column-break] | 1. 2. 3. 4. | the same (`!bIsColumnBreak`, on purpose) | counted | counted |
+| **a line break only** [line-break] | 1. 2. 3. 4. | **1. - 2. 3.** | counted | counted: OPEN, for the user |
+| **a page break only** [page-break] | 1. 2. 3. 4. (the "2." itself is not printed) | **1. - 2. 3.** | counted | counted: OPEN, for the user |
+| nothing, and its mark is hidden [hidden-mark] | "three" 1., "four" 3. | 1. - 2. 3. | not counted here | as LibreOffice; Word's is an oddity, not built on |
+| the same empty paragraph without a w:sectPr [empty-paragraph-no-section] | 1. 2. 3. 4. | the same | counted | counted |
+
+The label is not drawn at the uncounted paragraph in either, also where the paragraph takes a line.
+
+**The two that differ: what in LibreOffice makes them so.**
+- *Line break only: dropping the break is meant, losing the number is not mentioned.* `lcl_text`, character 0x0a: in the last paragraph of a section the break is
+  put aside (`deferBreak(LINE_BREAK)`). `lcl_utext`, at the paragraph's end: "Clear "last" one linebreak at end of section". Nothing is left in the
+  paragraph, so bRemove holds and its numbering goes with it. From commit 19bca24486, tdf#126287 (2022): with a line break, a paragraph end and a section end
+  at the very bottom of a page, Word ignores the line break, so as not to make an empty page. Test there: tdf126287.docx in ooxmlexport17.cxx. e00479404a,
+  tdf#161318 (2024), took breaks with w:clear out of it. Neither message speaks of numbers.
+- *Page break only: falls out of the removal.* Character 0x0c: `deferBreak(PAGE_BREAK)`. At the paragraph's end it is used only when the document has
+  w:splitPgBreakAndParaMark; otherwise it stays aside, so the paragraph counts as unchanged, bRemove holds, and `lcl_startParagraphGroup` puts the break on
+  the next paragraph. No comment, bug number or test about it found in that function.
+- The numbering is taken off with the comment "tdf#97417 delete numbering of the paragraph, it will be deleted anyway, and the numbering would be copied to the
+  next paragraph": it guards the removal, it is no rule about lists.
+- What to ask the user: as Word (as it is today), or as LibreOffice. In a file made by Word the reader sees Word's numbers only with the first.
+
+**Does it take a line?**
+
+| Place | Word | LibreOffice | Ours |
+|---|---|---|---|
+| after another paragraph [empty-*, also with spacing 24 pt and a 36 pt mark] | no | no (removed) | **yes, 13.8 pt**, its spacing too ([empty-spacing] 89.4 pt) |
+| first in the document [first-in-document] | yes | yes (`bSingleParagraph`: kept, numbering off) | yes |
+| alone in its section [only-in-its-section] | yes | yes, the same | yes, the same |
+| right after a table [after-table] | yes | **no** (nothing in bRemove asks for a table) | yes, as Word |
+
+Ours: the Pages view on Word's own files, local Chromium, master's paged-view (places read from the page). So everything after such a paragraph stands one line too low,
+and a full page can push it onto a page of its own. Also in ours, [page-break]: "three" starts page 2 one line down (85.8 pt); Word and LibreOffice at the top (72).
+Fix, not built (paged-view is not to be touched yet): the paragraph takes no height when it holds nothing, the block before it is a paragraph, and that one is in the same
+section. The service knows all three when it draws the block, so it can say so on the block (a class), and paged-view only gives that class no height; after a table,
+at the document's start and alone in its section it keeps its line. After a table is Word against LibreOffice: Word's proposed, as it is today. Corpus: the probe's
+empty-mode-15, empty-spacing, first-in-document, only-in-its-section, after-table and page-break .docx, beside paged-view/playwright/layout-corpus.txt.
+Known already in NOTES.md for a centred page (`holdsNothingShown`): there the paragraph does not count.
+
+**Edits in ours.**
+- First letter typed in such a paragraph: it is an item from then on, gets its label, and the items after it go up by one. Last letter deleted: back. A letter
+  between those changes no number. Undo and redo the same. LibreOffice's own typing has no such rule: after the import the paragraph is gone, so there is nothing to type in.
+- Replace All that empties such paragraphs: the same, numbers after them move.
+- These go through the splice path, not the fast path for typing, so the list states at the index's anchors follow; the body is not scanned again.
+- NOT DONE, app: the page is not told that the numbers after changed. `renumbersLists` in useNotebookDocument.ts is set only for list, indent and note actions, so items
+  already drawn keep their old numbers until they are drawn again (read in the code, not run). Needs `RenumbersFrom` on the answer to a direct edit too, as undo has it.
+
+.doc and .rtf count by code of their own (DocBinaryBlockScanner `OnParagraphEnd`, RtfRandomAccessIndexBuilder `ParagraphEnd`) and are changed the same way.
+Word's own .doc and .rtf of the same cases, drawn by us: Word's labels in every case. LibreOffice on those files (mark-lo2): the same for the empty paragraph,
+except [first-in-document] in .rtf, which it counts; what Word shows when it opens its .rtf again was not probed.
+
 ## 4. Plan - ordered phases
 
 Each phase: harness check (FastDocView.Tests) + docx-package-save.yml step with real Word both ways (our file read by Word as written;
@@ -364,6 +429,50 @@ measure first). Balancing at a continuous break checked against Word.
 
 **After this milestone:** TOC / page references, page borders editing (Design tab), text direction (vertical) - stated out of scope
 until asked.
+
+## Phase 2 plan (nothing built; waits for the coordinator)
+
+**Needs first, on master:** phase 1 (wip/sections); the undo step over several places (wip/part-steps `StepLocked`), because a break changes two places: the
+paragraph at the caret and the w:sectPr at that section's end, which gets the new w:type. For deleting: `KeepShownReferences`, agreed with the headers work.
+
+**Order of the commands.**
+1. *Insert next page, continuous, even page, odd page* at a caret in a body paragraph (3.1, 3.2). First because everything else needs breaks to work on, and it
+   changes no page setup: both sides keep the same one. With it: selection deleted first, in a table (the break goes before the outermost table), at the document's
+   start and end, its undo and redo.
+2. *Delete by the command* on the break (3.3): no text is joined. Brings `SetupAfterDelete` and `KeepShownReferences`, each ONE function.
+3. *Delete by key and by a selection over breaks* (3.3, 3.4): the join we have, then the same two functions. Last, as it adds the rules about tables and
+   empty paragraphs.
+Each lands only with: the random test against a fresh scan, undo to the same bytes, the schema check, Word and LibreOffice opening the result.
+Refused with a text (he + en): headers, footers, notes, text boxes; all of it while track changes is on.
+
+**What the service answers.** Today a direct edit answers with its blocks; undo and redo add `BlocksChanged` with `RenumbersFrom` or `IsWhole`, and `ReachOf` says
+`IsWhole` for every changed w:sectPr. New, for both: `SectionsChanged` = the first changed section, how many it replaces, and the new ones (first block, page
+setup, columns, start kind). Only the changed ones, so the cost is the change's. `IsWhole` is then no longer set for a break. `RenumbersFrom` when an emptied or
+filled list paragraph moves the numbers (3.11).
+
+**What the page needs** (paged-view and FastDocViewPagedView.vue; read, not changed):
+1. *Sections and blocks told together.* `createSource().renumber(first, oldLast, newLast)` moves the sections' first blocks but cannot add or take out a section,
+   and `PagedLayout.planBlocksChanged` reads `source.sections` when it lays out. So the changed sections go into the source in `renumber`, before `blocksChanged`,
+   from the edit's own answer. The later refresh of the page setup work (`followSections`, wip) comes too late for this and is not needed for a break.
+2. *A changed number of sections.* `followSections` pairs old and new sections by first and last block; with a break put in, the split section matches neither half,
+   so both halves would be laid out again. With the changed sections named, only what follows is done:
+   - next / even / odd page: from the page with the caret on. The text after the break moves to a new page, so its pages change up to the section's end; the shown
+     pages first, the rest when idle, as now (SwLayAction `InternalAction` / SwLayIdle).
+   - continuous: the section BEFORE it from its start on the shared page, when it has columns, as it is balanced now (3.7); then the text after, from the same page.
+   - delete: the same, joined; where the setup changed, `sectionsChanged` over the blocks of the sections that took S0's page.
+3. *Pages that shift:* blank pages for even / odd starts, page numbers and headers of the pages after are made again without laying their text out again.
+4. *The line of the empty paragraph* (3.11): no height after a paragraph of its section; a break put in at a paragraph's start or end makes just such
+   a paragraph, so without this every insert there would push the text down a line. To be done before command 1 is shown.
+5. *The caret* goes to the first paragraph after the break, and the page with it is shown.
+6. *The mark in the editing view:* `hr.section-break` is hidden on pages; with formatting marks on, a line with the break's name, as the view of the marks draws the others.
+
+**The app.** Actions `sectionBreak` (kind) and `deleteSectionBreak` in FastDocViewOpenDocuments.Editing.cs; Layout > Breaks with the four kinds; names in i18n he + en;
+shortcuts, if any, in shortcutRegistry.ts (scope docEditing); every window by `useHostWindow()`. Behind the dev gate.
+
+**Checks.** 50,000 paragraphs, notebook-live beside Monaco in one run: insert and delete a break at the start, middle and end; click to paint and the longest frame.
+A live check per kind on the page: pages, columns, headers shown, undo. Word both ways per kind.
+
+**To decide before building:** who does the page's part (1, 2, 4), I or the pages' owner; and that the user is told that page numbers go on over a new break, unlike in Word (3.1).
 
 ## 5. Docx fidelity risks (each gets a test in its phase)
 
