@@ -76,7 +76,11 @@ export function useFastDocViewNoteField(options: {
   let isClosed = false
   let caretFormat: CaretFormat | null = null
   const caretFormatVersion = ref(0)
-  const sentFormats = createSentFormats<NotePlace>((a, b) => a.paragraph - b.paragraph || a.offset - b.offset, () => { caretFormatVersion.value++ })
+  const sentFormats = createSentFormats(() => drawnParagraphs().map(textOf).join('\n'), () => { caretFormatVersion.value++ })
+  /** For those the whole note is one text, its paragraphs its lines. */
+  const inWholeNote = ({ paragraph, offset }: NotePlace) => ({ block: 0, offset: drawnParagraphs().slice(0, paragraph).reduce((sum, one) => sum + textOf(one).length + 1, offset) })
+  const sentAt = ([start, end]: NoteRange) => sentFormats.at(inWholeNote(start), inWholeNote(end))
+  const formatSent = ([start, end]: NoteRange, format: FastDocViewRunFormat, clear = false) => sentFormats.add(inWholeNote(start), inWholeNote(end), format, clear).done
 
   function endOfNote(): NoteRange {
     const last = Math.max(0, texts.length - 1)
@@ -486,7 +490,7 @@ export function useFastDocViewNoteField(options: {
 
   const caretFormatHere = () => { const [start, end] = selectionNow(); return samePlace(start, end) ? caretFormatAt(start) : null }
   /** Of the text's editor (useFastDocViewEditor): what the drawing does not show at the selection yet. */
-  const pendingFormat = () => withPending(sentFormats.at(...selectionNow()), caretFormatHere())
+  const pendingFormat = () => withPending(sentAt(selectionNow()), caretFormatHere())
   const caretFormatAt = (at: NotePlace) => caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null
   function setCaretFormat(at: NotePlace, format: FastDocViewRunFormat, clear: boolean): void {
     const before = clear ? null : caretFormatAt(at)
@@ -495,14 +499,14 @@ export function useFastDocViewNoteField(options: {
     if (hostWindow.document.activeElement !== field.value && mayTakeFocus()) focus([at, at])
   }
   function applyRunFormat(range: NoteRange, format: FastDocViewRunFormat): void {
-    const drawn = sentFormats.add(...range, format)
+    const drawn = formatSent(range, format)
     inTurn(range, (at) => {
       if (samePlace(at[0], at[1])) { setCaretFormat(at[0], format, false); drawn() }
       else edit([formatEdit(at, format)], at, undefined, drawn)
     })
   }
   function clearFormatting(range: NoteRange, resetParagraphs: boolean): void {
-    const drawn = sentFormats.add(...range, {}, true)
+    const drawn = formatSent(range, {}, true)
     inTurn(range, (at) => {
       const isCaret = samePlace(at[0], at[1])
       if (isCaret) setCaretFormat(at[0], {}, true)

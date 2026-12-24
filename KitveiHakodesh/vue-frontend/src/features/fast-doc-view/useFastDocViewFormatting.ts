@@ -66,13 +66,19 @@ export function useFastDocViewFormatting(options: {
     selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
     const drawn = readRunLooks(selection!)
     // a format sent and not drawn yet, or a caret format (a size or colour set with nothing selected): shown as the text will look
-    const pending = editor.pendingFormatHere()?.format
-    runLooks.value = pending ? withFormat(drawn, pending) : drawn
+    const pending = editor.pendingFormatHere()
+    runLooks.value = pending ? withFormat(pending.clear ? CLEARED : drawn, pending.format) : drawn
+  }
+  /** Text whose formatting is being cleared, until it is drawn: what its paragraph's style gives is not known here, and stays blank. */
+  const CLEARED: RunLooks = { sizePt: null, color: null, highlight: null, fontName: '', strike: false, superscript: false, subscript: false }
+  const sizeWith = (now: number | null, format: FastDocViewRunFormat) => {
+    const size = format.fontSizeHalfPoints ? format.fontSizeHalfPoints / 2 : now
+    return size !== null && format.growSteps ? grownFontSize(size, format.growSteps) : size
   }
   /** `look` with run format `format` on it. */
   const withFormat = (look: RunLooks, format: FastDocViewRunFormat): RunLooks => ({
     ...look,
-    sizePt: format.fontSizeHalfPoints ? format.fontSizeHalfPoints / 2 : look.sizePt,
+    sizePt: sizeWith(look.sizePt, format),
     color: format.color === undefined ? look.color : format.color && format.color !== 'auto' ? format.color.toUpperCase() : null,
     highlight: format.highlight === undefined ? look.highlight
       : format.highlight === 'none' ? null : HIGHLIGHT_CSS[format.highlight]?.slice(1).toUpperCase() ?? look.highlight,
@@ -83,13 +89,14 @@ export function useFastDocViewFormatting(options: {
     subscript: format.vertAlign === undefined ? look.subscript : format.vertAlign === 'subscript',
   })
   /**
-   * A command just sent shows its state at once (LibreOffice: SfxBindings::SetState in SwTextShell::ExecCharAttr); what the
-   * edit really gave (a refused one: nothing) is read after.
+   * A command just sent shows its state at once; what the edit really gave (a refused one: nothing) is read after. (LibreOffice
+   * sets one button's state by hand, superscript's off with subscript and the other way: SfxBindings::SetState in txtattr.cxx
+   * SwTextShell::ExecCharAttr.)
    */
   function showSent(format: FastDocViewRunFormat) {
     refreshLooks()
     if (!options.barShown()) return
-    runLooks.value = withFormat(runLooks.value, format)
+    runLooks.value = withFormat(runLooks.value, { ...format, growSteps: undefined })      // its steps are counted: refreshLooks has the formats sent
     const { bold, italic, underline } = looks.value
     looks.value = { bold: format.bold ?? bold, italic: format.italic ?? italic, underline: format.underline ?? (format.underlineStyle ? format.underlineStyle !== 'none' : underline) }
     refreshLooksSoon()
@@ -207,8 +214,8 @@ export function useFastDocViewFormatting(options: {
   }
   /**
    * The run's look at the selection as it is this moment, for a command that acts by it: the look shown comes later than the
-   * caret, and not at all while the ribbon is hidden. LibreOffice: txtattr.cxx SwTextShell::ExecCharAttr and ExecCharAttrArgs
-   * (grow / shrink) read GetCurAttr in the command itself.
+   * caret, and not at all while the ribbon is hidden. LibreOffice: txtattr.cxx SwTextShell::ExecCharAttr (super / subscript,
+   * small caps, underline) and ExecCharAttrArgs (grow / shrink) read GetCurAttr in the command itself.
    */
   function runLooksNow(): RunLooks {
     refreshLooks(true)
