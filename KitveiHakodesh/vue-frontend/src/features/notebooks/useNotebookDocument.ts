@@ -461,7 +461,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   async function redrawRange(first: number, oldLast: number, newLast: number, targets: Iterable<NotebookView>, textsKnown = false): Promise<void> {
     editTrail('redraw', () => ({ first, oldLast, newLast, textsKnown }))
     if (!textsKnown) {
-      if (newLast !== oldLast) paragraphTexts.clear()        // the blocks after moved: their numbers changed
+      // the blocks after moved: their numbers changed - or a view numbers them by an Enter or a join it drew that the file has yet to get
+      if (newLast !== oldLast || [...views].some((view) => view.ahead > 0)) paragraphTexts.clear()
       // the known texts are few (shown rows): walk them, not a span that can be the whole book (an undo of a Replace All)
       else if (oldLast - first + 1 > paragraphTexts.size) { for (const index of [...paragraphTexts.keys()]) if (index >= first && index <= oldLast) paragraphTexts.delete(index) }
       else for (let index = first; index <= oldLast; index++) paragraphTexts.delete(index)
@@ -537,11 +538,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (gate) await gate
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
+        // moved by what other views did since: its blocks with it, and the text it was drawn with is not the paragraph's
         const made = inTurn?.(action) ?? action
-        if (made === action) return await applyEdit(view, action, drawn, shape, madeBy)
-        // moved: the text it was sent with lacks the other views' edits
-        for (const one of [action, made]) if ('block' in one) paragraphTexts.delete(one.block)
-        return await applyEdit(view, made, drawn && { ...drawn, text: undefined }, { before: countOf(view), last: 'block' in made ? made.block + shape.last - ('block' in action ? action.block : 0) : shape.last }, madeBy)
+        const movedBy = 'block' in made && 'block' in action ? made.block - action.block : 0
+        return await applyEdit(view, made, made === action ? drawn : drawn && { ...drawn, text: undefined }, { ...shape, last: shape.last + movedBy }, madeBy)
       } catch (error) {
         if (drawn) {
           view.failed = true
@@ -565,12 +565,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
                            shape: { before: number; last: number }, madeBy?: unknown): Promise<FastDocViewEditResult> {
     const drawn = !!drawnAs
     let { before, last } = shape
-    // a view drawing no blocks counts the copy's blocks when the edit's turn comes (the edits queued before are in it)
-    if (!drawn && copy) {
-      before = copy.summary.blockCount
-      // a view with no shapeOf counts the edit's last block on the copy too, now (lastBlockOf), not when it was queued
-      if (!view.shapeOf) last = lastBlockOf(view, action)
-    }
+    // the paragraphs a view's drawing of the edit added or took away
+    const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
+      : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
+    // the copy's blocks when the edit's turn comes (the edits queued before are in it, other views' too); drawn: as the view shows them
+    if (copy) before = copy.summary.blockCount + (drawn ? drawnShift : 0)
+    // a view with no shapeOf counts the edit's last block on the copy too, now (lastBlockOf), not when it was queued
+    if (!drawn && copy && !view.shapeOf) last = lastBlockOf(view, action)
     if (!summary.value && (action.action === 'undo' || action.action === 'redo' || action.action === 'flush')) {
       // nothing to take back in a notebook not made yet: no file is made for it
       return { blockCount: view.blocks.value.length, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
@@ -619,9 +620,6 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     hasUnsavedEdits.value = result.hasEdits
     const notesChanged = result.noteVersion !== undefined && result.noteVersion !== noteVersion && (action.action === 'note' ? 'text' : true)
     if (result.noteVersion !== undefined) noteVersion = result.noteVersion
-    // told to every other holder of the copy; the view that drew it (`origin`) knows it already
-    const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
-      : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
     // the live test can have the next drawn Enter / join come back as a reopen would (test builds only): the 'all' path
     const testWhole = import.meta.env.VITE_KH_TEST_HOOKS === '1' && drawn && action.action !== 'text'
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
@@ -637,6 +635,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     typedSinceOutline += action.action === 'text' ? action.text.length + action.length : 0
     const outlineKept = action.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
     if (!outlineKept) typedSinceOutline = 0
+    // told to every other holder of the copy; the view that drew it (`origin`) knows it already
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
       madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action

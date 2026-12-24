@@ -52,13 +52,23 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
   const answers: (() => void)[] = []
   const known = new Map<number, string>()
   const edits: Edit[] = []
+  /** Each text edit's paragraph as it was before it. */
+  const texts0: [number, string][] = []
   const edit = vi.fn(async (asked: Edit, drawn?: object, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
     if (state.gate) await state.gate
     const action = inTurn?.(asked) ?? asked
     edits.push(action)
     if (drawn && action.action !== 'text') return { caretBlock: action.block }      // made in the page already (drawLocally)
     if (action.action === 'undo') {
-      const undo = undos.shift()!
+      const undo = undos.shift()
+      if (!undo) {      // the last edit of a paragraph's text taken back
+        const [block, text] = texts0.pop()!
+        file[block] = text
+        known.clear()
+        splice(block, block, block, true)
+        draw()
+        return { caretBlock: block }
+      }
       await new Promise<void>((resolve) => { answers.push(resolve) })
       const before = file.length
       file = [...undo.file]
@@ -71,6 +81,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
     if (action.action === 'text') {
       const text = file[action.block]!
       if (action.offset + action.length > text.length) throw new FastDocViewPlaceOutsideParagraph(action.block, action.block, 'past the text', new Error('past the text'))
+      texts0.push([action.block, text])
       file[action.block] = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
     } else if (action.action === 'replace') {
       const lines = [...action.lines]
@@ -593,6 +604,164 @@ describe("another view's edit in the paragraph typed in here", () => {
     t.ime.end('נס')
     await t.idle()
     expect(t.file()).toEqual(['אב', 'אחר1234נס'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('before the place a caret rests at: the caret goes with its letters, and the next key there', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.othersEdit(1, before)
+    await t.idle()
+    expect(t.caret()).toEqual({ block: 1, offset: 5 })
+    type(t, 'x')
+    t.editor.sendPendingTyping()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12x34'])
+  })
+
+  it('before the place a caret rests at, a key typed before the row is drawn again: it goes with its letters', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.othersEdit(1, before)
+    t.send('insertText', 'x')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12x34'])
+    expect(t.caret()).toEqual({ block: 1, offset: 6 })
+  })
+
+  it('before a selection: the same letters stay selected', async () => {
+    const t = setUp(['אב', '1234'])
+    getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 1, t.rootOf(1)!.firstChild!, 3)
+    t.othersEdit(1, before)
+    await t.idle()
+    expect(getSelection()!.toString()).toBe('23')
+  })
+
+  /** `act` queued behind another view's edit: both given to the session, the other's first. */
+  const behindOthers = async (texts: string[], caret: [number, number], act: (t: ReturnType<typeof setUp>) => void, block = 1) => {
+    const t = setUp(texts)
+    t.caretAt(...caret)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    act(t)
+    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalled())
+    t.othersEdit(block, before)
+    open()
+    t.state.gate = null
+    await t.idle()
+    return t
+  }
+
+  it('made before a paste given already: the paste goes where it was made', async () => {
+    const t = await behindOthers(['אב', '1234'], [1, 2], (t) => { void t.editor.pasteContent(['קר']) })
+    expect(t.file()).toEqual(['אב', 'אחר12קר34'])
+    expect(t.caret()).toEqual({ block: 1, offset: 7 })
+  })
+
+  it('made before a format given already: the same letters are formatted', async () => {
+    const t = await behindOthers(['אב', '1234'], [1, 2], (t) => {
+      const node = t.rootOf(1)!.firstChild!
+      getSelection()!.setBaseAndExtent(node, 1, node, 3)
+      t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    })
+    expect(t.edits.at(-1)).toMatchObject({ action: 'format', block: 1, offset: 4, endBlock: 1, endOffset: 6 })
+  })
+
+  it('while a paste reads its paragraph: the paste goes where it was made', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    void t.editor.pasteContent(['קר'])      // (paragraphText waits for the gate: nothing is given to the session yet)
+    t.othersEdit(1, before)
+    open()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12קר34'])
+  })
+})
+
+describe('an IME that runs while something else is done', () => {
+  const typeKey = (t: ReturnType<typeof setUp>, letter: string) => {
+    t.send('insertText', letter)
+    const selection = getSelection()!, node = selection.anchorNode as Text, at = selection.anchorOffset
+    node.insertData(at, letter)
+    selection.collapse(node, at + letter.length)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: letter, bubbles: true }))
+  }
+
+  it('an undo right after a letter and the first of a word: it takes the letter back, never the step before it', async () => {
+    const t = setUp(['אב', '1234'])
+    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.idle()
+    t.caretAt(1, 2)
+    typeKey(t, 'x')
+    t.ime.start()
+    t.ime.draws('נ')
+    t.editor.undo()
+    t.ime.draws('ס')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אבקר', '12נס34'])
+    expect(t.rootOf(1)!.textContent).toBe('12נס34')
+    expect(t.caret()).toEqual({ block: 1, offset: 4 })
+  })
+
+  it('the same with another view\'s edit before the word ends (live run 51685044387)', async () => {
+    const t = setUp(['אב', '1234'])
+    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.idle()
+    t.caretAt(1, 2)
+    typeKey(t, 'x')
+    t.ime.start()
+    t.ime.draws('נ')
+    t.editor.undo()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    t.othersEdit(1, { offset: 0, length: 0, text: 'אחר' })
+    t.ime.draws('ס')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אבקר', 'אחר12נס34'])
+    expect(t.rootOf(1)!.textContent).toBe('אחר12נס34')
+  })
+
+  it('a save in the middle of the word: what there is of it goes in, and its end takes its place', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.ime.start()
+    t.ime.draws('נ')
+    await t.editor.flush()
+    expect(t.file()).toEqual(['אב', '12נ34'])
+    expect(t.editor.composedBlock()).toBe(1)
+    t.ime.draws('ס')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נס34'])
+    expect(t.rootOf(1)!.textContent).toBe('12נס34')
+    expect(t.caret()).toEqual({ block: 1, offset: 4 })
+  })
+
+  it('a save in the middle of a word that is then cancelled: none of it stays', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.ime.start()
+    t.ime.draws('נ')
+    await t.editor.flush()
+    t.ime.end('')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1234'])
+    expect(t.rootOf(1)!.textContent).toBe('1234')
+  })
+
+  it('begun right behind a paste that still reads its paragraph: the paste is made, the word after it', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    void t.editor.pasteContent(['x'])
+    t.ime.start()
+    t.ime.draws('נ')
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12xנ34'])
     expect(showToast).not.toHaveBeenCalled()
   })
 })
