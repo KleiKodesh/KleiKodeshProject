@@ -97,18 +97,18 @@ export function useFastDocViewStyles(options: {
     editor.applyParagraphStyle(editor.captureFormatTarget(), style.apply)
     // a style the edit added gets its id (the read is queued after the edit)
     if (style.id == null) void refresh()
-    void paragraph.refresh()
+    paragraph.refresh()
   }
 
   function create(name: string, from: FastDocViewStyleTarget | null) {
     editor.createParagraphStyle(from?.target ?? null, name, from?.pending ?? null)
     void refresh()      // queued after the edit
-    void paragraph.refresh()
+    paragraph.refresh()
   }
 
   function update(style: FastDocViewQuickStyle, from: FastDocViewStyleTarget | null) {
     editor.updateParagraphStyle(from?.target ?? null, style.apply, from?.pending ?? null)
-    void paragraph.refresh()
+    paragraph.refresh()
   }
   const rename = (style: FastDocViewQuickStyle, name: string, from: FastDocViewStyleTarget | null) => { if (style.id) editor.changeOwnStyle(from?.target ?? null, style.id, name) }
   const remove = (style: FastDocViewQuickStyle, from: FastDocViewStyleTarget | null) => { if (style.id) editor.changeOwnStyle(from?.target ?? null, style.id, null) }

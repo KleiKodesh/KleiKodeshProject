@@ -221,6 +221,7 @@ const paragraph = typing ? useFastDocViewParagraph({
     if (kind !== undefined && kind !== 'paragraph' && kind !== 'table') return Promise.resolve(null)
     return props.editing!.paragraphLooks!(block, offset)
   } : undefined,
+  isOneParagraph: (block) => fastDocument.blockAt(block)?.kind === 'paragraph',
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value + (fastDocument.blockCount.value > 0 ? 1 : 0), // the file just opened: its start's look
 }) : null
 // Home > Styles: the document's Quick Style gallery, the paragraph's style lit, a pick over the selection

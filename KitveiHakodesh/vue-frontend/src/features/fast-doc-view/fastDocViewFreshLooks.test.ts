@@ -39,6 +39,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     getSelection()!.setBaseAndExtent(text, isSelected ? 0 : 1, text, isSelected ? 3 : 1)
   }
   const asked = vi.fn()
+  const version = ref(0)
   scope = effectScope()
   const page = scope.run(() => {
     const editor = useFastDocViewEditor({
@@ -47,7 +48,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     })
     const formatting = useFastDocViewFormatting({ editor, host: ref(host), headings: ref([]), contentVersion: () => 0, barShown: () => true, openFontDialog: () => {} })
     const paragraph = useFastDocViewParagraph({
-      editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => 0,
+      editor, host: ref(host), marksHost: ref(null), looksOf: async (block) => { asked(block); return { ...DEFAULT_LOOKS, ...looks[block] } }, contentVersion: () => version.value, isOneParagraph: () => true,
     })
     return { formatting, paragraph }
   })!
@@ -57,7 +58,7 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     await vi.waitFor(() => expect(session.edit).toHaveBeenCalled())
     return (session.edit.mock.calls as unknown[][])[0]!.find((one) => !!one && typeof one === 'object' && 'action' in one)
   }
-  return { ...page, select, edit, asked }
+  return { ...page, select, edit, asked, version }
 }
 
 describe('a command pressed at once after the caret moved to another paragraph', () => {
@@ -105,6 +106,23 @@ describe('the ribbon\'s look while keys and caret moves go on', () => {
     expect(read).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(page.formatting.runLooks.value.sizePt).toBe(24))
     read.mockRestore()
+  })
+
+  it('the paragraph\'s look is asked from the service once, when they rest, and not again for the same paragraph', async () => {
+    const page = await opened(HTML, [{}, { listKind: 'bullet' }])
+    expect(page.asked).toHaveBeenCalledTimes(1)
+    for (let move = 0; move < 12; move++) {
+      page.select(move % 2 ? 1 : 0)
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+    expect(page.asked).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(page.paragraph.looks.value?.listKind).toBe('bullet'))
+    expect(page.asked).toHaveBeenCalledTimes(2)
+    getSelection()!.collapse(getSelection()!.anchorNode, 2)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(page.asked).toHaveBeenCalledTimes(2)
+    page.version.value++       // drawn again (an undo, a style): it may look otherwise
+    await vi.waitFor(() => expect(page.asked).toHaveBeenCalledTimes(3))
   })
 
   it('a button pressed shows at once', async () => {

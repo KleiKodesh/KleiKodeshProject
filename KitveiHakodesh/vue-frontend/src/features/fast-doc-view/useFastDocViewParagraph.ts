@@ -10,13 +10,14 @@
  * in a right-to-left paragraph too (measured in Word, FastDocView NOTES "Home > Paragraph").
  */
 import { ref, shallowRef, watch, type Ref } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
 import type { FastDocViewNoteKind, FastDocViewNoteKindProperties, FastDocViewParagraphFormat, FastDocViewParagraphLooks, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { useFastDocViewSpaceMarks } from './useFastDocViewSpaceMarks'
+import { useWhenInputRests } from './useWhenInputRests'
 import './fastDocViewMarks.css'
 
 export type FastDocViewParagraphEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
@@ -66,6 +67,8 @@ export function useFastDocViewParagraph(options: {
   marksHost: Ref<HTMLElement | null>
   /** The look of paragraph `block` (the session's; in a table its cell paragraph at `offset`), null when unknown. */
   looksOf: ((block: number, offset: number) => Promise<FastDocViewParagraphLooks | null>) | undefined
+  /** The block is one paragraph (a table's cells, a note's paragraphs: false): its look holds until contentVersion changes. */
+  isOneParagraph: (block: number) => boolean
   /** Changes when the drawn content changes (an edit redrawn): the look is read again. */
   contentVersion: () => number
 }) {
@@ -81,29 +84,48 @@ export function useFastDocViewParagraph(options: {
   useFastDocViewSpaceMarks(options.marksHost, showMarks)
 
   let asked = 0
-  const refresh = useDebounceFn(async () => {
+  /** What `looks` was last read for: the caret back in it, or moved inside it, asks nothing. */
+  let known: { block: number; version: number } | null = null
+  async function read() {
     if (!options.looksOf) return
     const at = editor.captureFormatTarget()?.places?.[0]
     const block = at?.block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
+    const version = options.contentVersion()
+    if (known?.block === block && known.version === version && options.isOneParagraph(block)) return
     const ask = ++asked
+    known = null
     try {
-      const read = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
-      if (ask === asked) looks.value = read
+      const look = await options.looksOf(block, at ? (await editor.placeToLookAt(at)).offset : 0)
+      if (ask !== asked) return
+      looks.value = look
+      if (look) known = { block, version }
     } catch (error) {
       // a failed read: no look shown (a block that is no paragraph reads as null)
       if (ask === asked) looks.value = null
       logged('fast doc view: paragraph look')(error)
     }
-  }, 60)
+  }
+  // not while keys or caret moves go on: each read is a call that waits its turn in the service
+  const refresh = useWhenInputRests(() => void read())
   useEventListener(() => hostWindow.document, 'selectionchange', () => {
     const anchor = hostWindow.getSelection()?.anchorNode
-    if (anchor && host.value?.contains(anchor)) void refresh()
+    if (anchor && host.value?.contains(anchor)) refresh()
   })
-  watch(options.contentVersion, () => void refresh())
+  /** An edit of a paragraph command is on its way: once drawn, its button shows it at once. */
+  let isCommandSent = false
+  watch(options.contentVersion, () => {
+    if (isCommandSent) void read()
+    else refresh()
+    isCommandSent = false
+  })
 
+  function commandSent() {
+    isCommandSent = true
+    refresh()
+  }
   function apply(format: FastDocViewParagraphFormat) {
     editor.applyParagraphFormat(editor.captureFormatTarget(), format)
-    void refresh()
+    commandSent()
   }
 
   /**
@@ -114,7 +136,7 @@ export function useFastDocViewParagraph(options: {
   function applyFrom(decide: (look: FastDocViewParagraphLooks | null) => FastDocViewParagraphFormat) {
     editor.applyParagraphFormat(editor.captureFormatTarget(), async (start) =>
       decide(options.looksOf ? await options.looksOf(start.block, (await editor.placeToLookAt(start)).offset) : null))
-    void refresh()
+    commandSent()
   }
 
   /** The visual alignment shown (lit button) from the logical w:jc. */
@@ -239,7 +261,7 @@ export function useFastDocViewParagraph(options: {
     if (Object.keys(changes.paragraph).length) editor.applyParagraphFormat(target, changes.paragraph)
     // last: with nothing selected it is kept for the text typed next, which an edit after it would drop
     if (Object.keys(changes.run).length) editor.applyRunFormat(target, changes.run)
-    void refresh()
+    commandSent()
   }
 
   const ACTIONS: Record<ParagraphShortcutId, () => void> = {
@@ -285,7 +307,7 @@ export function useFastDocViewParagraph(options: {
     return keys ? `${label} (${keys})` : label
   }
 
-  void refresh()
+  refresh()
   return {
     looks, showMarks, visualAlignment, align, setDirection, toggleBullets, toggleNumbering, applyBullet, applyNumbering, applyMultilevel,
     lastBullet, lastNumber, indent, sort, lineSpacing, toggleSpace, lastShading, shade, lastBorder, border, borderLit,
