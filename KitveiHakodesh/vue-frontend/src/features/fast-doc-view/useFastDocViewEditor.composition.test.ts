@@ -30,8 +30,8 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
   let splice: FastDocViewSpliceListener = () => {}
   let hooks: FastDocViewEditorHooks | null = null
   const count = ref(file.length)
-  /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one. */
-  const state = { mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null }
+  /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one, and the reads too; `editGate`: the edits alone. */
+  const state = { mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null }
   const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
   const drawRow = (block: number) => {
     const row = document.createElement('div')
@@ -56,6 +56,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
   const texts0: [number, string][] = []
   const edit = vi.fn(async (asked: Edit, drawn?: object, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
     if (state.gate) await state.gate
+    if (state.editGate) await state.editGate
     const action = inTurn?.(asked) ?? asked
     edits.push(action)
     if (drawn && action.action !== 'text') return { caretBlock: action.block }      // made in the page already (drawLocally)
@@ -642,12 +643,14 @@ describe("another view's edit in the paragraph typed in here", () => {
     const t = setUp(texts)
     t.caretAt(...caret)
     let open!: () => void
-    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.state.editGate = new Promise((resolve) => { open = resolve })
     act(t)
+    // given to the session, and not in the file: it is the turn that moves it
     await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalled())
+    expect(t.edits).toEqual([])
     t.othersEdit(block, before)
     open()
-    t.state.gate = null
+    t.state.editGate = null
     await t.idle()
     return t
   }
@@ -665,6 +668,62 @@ describe("another view's edit in the paragraph typed in here", () => {
       t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
     })
     expect(t.edits.at(-1)).toMatchObject({ action: 'format', block: 1, offset: 4, endBlock: 1, endOffset: 6 })
+  })
+
+  it('made before an Enter given already: the paragraph is split where the Enter was made', async () => {
+    const t = await behindOthers(['אב', '1234'], [1, 2], (t) => { t.send('insertParagraph') })
+    expect(t.edits.at(-1)).toMatchObject({ action: 'split', block: 1, offset: 5 })
+    expect(t.file()).toEqual(['אב', 'אחר12', '34'])
+    expect([1, 2].map((block) => t.rootOf(block)!.textContent)).toEqual(['אחר12', '34'])
+    expect(t.caret()).toEqual({ block: 2, offset: 0 })
+  })
+
+  it('made before a cut whose turn has not come: the letters it was made on are copied and taken out', async () => {
+    const t = setUp(['אב', '1234', '5678'])
+    const written = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } })
+    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.caretAt(0, 0)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    void t.editor.pasteContent(['קר'])
+    getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 2, t.rootOf(2)!.firstChild!, 1)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+    t.othersEdit(1, before)
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(written).toHaveBeenCalledTimes(1)
+    expect(t.session.selectionText).toHaveBeenCalledWith(1, 5, 2, 1)
+    expect(t.file()).toEqual(['קראב', 'אחר12678'])
+  })
+
+  /** Ctrl+Shift+End at 1,2, then another view's edit of that paragraph. */
+  const selectedToEnd = () => {
+    const t = setUp(['אב', '1234', '5678'])
+    t.caretAt(1, 2)
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    expect(getSelection()!.isCollapsed).toBe(false)
+    t.othersEdit(1, before)
+    return t
+  }
+
+  it('before the start of a selection to the end of the document: a key right then replaces what was selected', async () => {
+    const t = selectedToEnd()
+    t.send('insertText', 'x')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12x'])
+  })
+
+  it('the same, a key once the row is drawn again', async () => {
+    const t = selectedToEnd()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(getSelection()!.toString()).toContain('34')
+    expect(getSelection()!.toString()).not.toContain('12')
+    t.send('insertText', 'x')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12x'])
   })
 
   it('while a paste reads its paragraph: the paste goes where it was made', async () => {

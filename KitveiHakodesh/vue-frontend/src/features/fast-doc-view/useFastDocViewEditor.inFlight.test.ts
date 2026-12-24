@@ -106,7 +106,8 @@ describe('typing in flight, wired into the editor', () => {
 
   it('a paragraph is not let go while an IME composes in it, begun on its drawing or on a typing that lost it', async () => {
     const t = setUp()
-    t.session.edit.mockImplementation(() => Promise.resolve({} as never))
+    // (the file has the word then: the caret is placed once the row shows the file's text)
+    t.session.edit.mockImplementation(() => { t.session.paragraphText.mockResolvedValue('נ'); return Promise.resolve({} as never) })
     const root = document.querySelector('[data-index="1"] p')!
     getSelection()!.collapse(root, 0)
     t.editor.forTests.onCompositionStart()

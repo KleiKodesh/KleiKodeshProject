@@ -61,13 +61,13 @@ describe("another view's edit made before an edit that waits its turn", () => {
     expect(notebook.knownText(3)).toBeUndefined()      // the text it was sent with lacks the other view's
     await notebook.close()
   })
-  it('its place lost: refused, nothing is sent to the service', async () => {
+  it('its place lost: refused, the edit is not sent to the service', async () => {
     edit.mockImplementation(answered)
     const notebook = useNotebookDocument()
     await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'lost.docx' })
     edit.mockClear()
     await expect(notebook.edit({ action: 'text', block: 3, offset: 4, length: 0, text: 'x' }, undefined, {}, () => { throw new Error('lost') })).rejects.toThrow('lost')
-    expect(edit).not.toHaveBeenCalled()
+    expect(edit.mock.calls.map(([, action]) => action)).toEqual([{ action: 'flush' }])      // asked whether the refused edit changed the file (tellIfChanged)
     await notebook.close()
   })
 })

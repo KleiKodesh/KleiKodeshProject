@@ -303,15 +303,26 @@ export function useFastDocViewEditor(options: {
     return previous
   }
 
-  /** Waits (a few frames) until block `index` is drawn with `text`; false when it is not. */
-  async function drawnWith(index: number, text: string): Promise<boolean> {
+  /** Other views' edits so far. */
+  let othersEdits = 0
+  /**
+   * Waits (a few frames) until the drawing of `place`'s paragraph tells what `read` looks for, given the file's text (`text`, read again
+   * only when another view made an edit meanwhile); null: it does not.
+   */
+  async function whenDrawn<T>(place: Place, text: string, read: (element: HTMLElement, text: string) => T | null, keepsCodes = false): Promise<T | null> {
+    let seen = othersEdits
     for (let frame = 0; frame < 60; frame++) {
-      const element = blockElement(index)
-      if (element && domText(element) === text) return true
+      if (seen !== othersEdits) {
+        seen = othersEdits
+        text = await session.paragraphText(place.block, keepsCodes)
+      }
+      const element = blockElement(place.block), found = element && read(element, text)
+      if (found !== null) return found
       await nextFrame()
     }
-    return false
+    return null
   }
+  const drawnAs = (element: HTMLElement, text: string) => domText(element) === text ? text : null
 
   /**
    * The length of `place`'s paragraph, when its drawing shows its text as the file holds it (`shown`: the text shown before an
@@ -324,23 +335,24 @@ export function useFastDocViewEditor(options: {
     if (place.isLost) throw new RefusedEdit()
     return length
   }
-  async function editableLength({ block, inModel }: Place, shownNow?: () => string | undefined): Promise<number> {
-    const kind = kindAt(block)
+  async function editableLength(place: Place, shownNow?: () => string | undefined): Promise<number> {
+    const kind = kindAt(place.block)
     if (kind !== undefined && !isTextKind(kind)) throw new RefusedEdit()
-    const text = await session.paragraphText(block)
+    const text = await session.paragraphText(place.block)
     const shown = shownNow?.()
-    if (shown !== undefined && !inModel) {
+    if (shown !== undefined && !place.inModel) {
       if (shown !== text) throw new RefusedEdit()
       return text.length
     }
-    const element = blockElement(block)
+    const element = blockElement(place.block)
     // a held row shows more than the file (a word composed, typing) and is not drawn again before this edit: the model's caret does
     // not come from that drawing; a place that was read from it is still never sent against another text
-    if (!element || (inModel && isBlockHeld(block)) || domText(element) === text) return text.length
-    fastDocument.refetchBlocks([block])
+    if (!element || (place.inModel && isBlockHeld(place.block)) || domText(element) === text) return text.length
+    fastDocument.refetchBlocks([place.block])
     // the edit's offsets come from the drawing: never send them against different text (refused, even while hidden)
-    if (!(await drawnWith(block, text))) throw new RefusedEdit()
-    return text.length
+    const drawn = await whenDrawn(place, text, drawnAs)
+    if (drawn === null) throw new RefusedEdit()
+    return drawn.length
   }
 
   /**
@@ -354,7 +366,7 @@ export function useFastDocViewEditor(options: {
     if (!element) return place
     const offset = sameCellParagraph(domText(element), text, place.offset)
     if (offset !== null) return { block: place.block, offset }
-    if (!(await drawnWith(place.block, text))) throw new RefusedEdit()
+    if (await whenDrawn(place, text, drawnAs, true) === null) throw new RefusedEdit()
     return place
   }
 
@@ -370,14 +382,12 @@ export function useFastDocViewEditor(options: {
       return place
     }
     const text = await session.paragraphText(place.block, true)
-    const inFile = () => {
-      const now = blockElement(place.block)
-      return !now ? null : domText(now) === text ? place.offset : alignDrawing(now, text).placeAt(place.offset, place.fields)
-    }
-    let offset = inFile()
+    const inFile = (element: HTMLElement, text: string) => domText(element) === text ? place.offset : alignDrawing(element, text).placeAt(place.offset, place.fields)
+    const now = blockElement(place.block)
+    let offset = now && inFile(now, text)
     if (offset === null) {
       fastDocument.refetchBlocks([place.block])
-      for (let frame = 0; offset === null && frame < 60; frame++) { await nextFrame(); offset = inFile() }
+      offset = await whenDrawn(place, text, inFile, true)
       if (offset === null) throw new RefusedEdit()
     }
     return { block: place.block, offset }
@@ -1152,16 +1162,6 @@ export function useFastDocViewEditor(options: {
     followedByInput.push(waited)
     return [start, end]
   }
-  /** Other views' edits so far. */
-  let othersEdits = 0
-  /** What `read` reads, with no edit of another view made while it did (else read again). */
-  async function readAtOnce<T>(read: () => Promise<T>): Promise<T> {
-    for (;;) {
-      const before = othersEdits, value = await read()
-      if (before === othersEdits) return value
-    }
-  }
-
   /**
    * Enter, a join, or a delete over paragraphs, drawn by the page when the paragraphs it changes are known and shown as
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
@@ -1403,7 +1403,7 @@ export function useFastDocViewEditor(options: {
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
     if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
-    if (virtual && !virtualShown()) virtual = null
+    if (virtual && virtual !== keptVirtual && !virtualShown()) virtual = null
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
@@ -1520,6 +1520,8 @@ export function useFastDocViewEditor(options: {
   let caretChanges = 0
   /** The caret or selection to put back after those edits, while an input for it waits. */
   let keptRange: { places: readonly [Place, Place]; moves: number } | null = null
+  /** The virtual selection whose end's row another view's edit has drawn again, until it is shown again. */
+  let keptVirtual: VirtualSelection | null = null
   /**
    * Another view changes the paragraph the caret (or a selection's end) is in: its row is drawn again, and the caret goes in where the
    * edit moved it (VS Code: the cursor's state is the model's, drawn after the edit). An input like any other: the keys typed before the
@@ -1527,10 +1529,19 @@ export function useFastDocViewEditor(options: {
    */
   function keepCaretBehind(splice: FastDocViewSplice): void {
     if (compositionStart) return      // the caret is the IME's; the word's place moves
+    if (virtual) {
+      const kept = virtual, edge = [kept.start, kept.end].find((one): one is Place => typeof one !== 'string')
+      if (!edge || textChangeAt(splice, edge.block) === 'none' || hostWindow.document.activeElement !== host.value) return
+      keptVirtual = kept
+      restoreSelection({ selected: kept, places: null }, [edge, edge], drawingsOf([edge.block, edge.block]), userActs)
+        .catch((error) => console.error('[FastDocView] a selection was not put back after another view\'s edit', error))
+        .finally(() => { if (keptVirtual === kept) keptVirtual = null })
+      return
+    }
     const moves = caretMoves, isBehind = startPending || pendingInputs > 0 || awaitingCaret > 0 || replay.pending
     if (keptRange && (!isBehind || keptRange.moves !== moves)) keptRange = null
     let drawn = keptRange?.places ?? null
-    if (!drawn && !virtual) {
+    if (!drawn) {
       const caret = isBehind ? lastCaret : typedCaret
       const shown = isBehind ? null : selectionPlaces()
       drawn = caret && (isBehind || shown) ? [{ ...caret }, { ...caret }] : shown
@@ -1680,7 +1691,7 @@ export function useFastDocViewEditor(options: {
     const moves = caretMoves
     const inTurn = async () => {
       if (!keepsTyping) modelTypedTo = null
-      if (!at.isLoose && at.places?.some((place) => place.isLost)) throw new RefusedEdit()
+      if (!at.isLoose && !at.selected?.fate?.isReplaced && isLostRange(at)) throw new RefusedEdit()
       return work()
     }
     inputs = inputs.then(() => {
@@ -2147,8 +2158,8 @@ export function useFastDocViewEditor(options: {
   }
 
   async function editTable(start: Place, end: Place, command: FastDocViewTableCommand | { rows: number; columns: number }, fromModel = false): Promise<Place | null> {
-    const [from, to] = await readAtOnce(async () => fromModel ? [start, end] as const : [await placeInFile(start), await placeInFile(end)] as const)
-    if (start.isLost || end.isLost) throw new RefusedEdit()
+    const [from] = follow(fromModel ? start : await placeInFile(start)), [to] = follow(fromModel ? end : await placeInFile(end))
+    if (from.isLost || to.isLost) throw new RefusedEdit()
     const range = { block: from.block, offset: from.offset, endOffset: to.offset }
     const result = await editHere(typeof command === 'string' ? { action: 'table', ...range, command } : { action: 'splitCell', ...range, ...command })
     return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0 }
@@ -2568,7 +2579,6 @@ export function useFastDocViewEditor(options: {
           const range = selected ? await rangeOf(selected) : places
           if (!range) return null
           const [start, end] = range
-          if (start.isLost || end.isLost) throw new RefusedEdit()
           if (samePlace(start, end)) return selected?.fate?.isReplaced ? start : null      // replaced meanwhile (a Tab): nothing to copy, the clipboard stays
           await writeSelectionToClipboard(start, end)
           written = true
@@ -3298,9 +3308,9 @@ export function useFastDocViewEditor(options: {
     const severalBlocks = start.block !== end.block
     const checked = async (place: Place): Promise<Place | null> => {
       const kind = kindAt(place.block)
-      if (!isRunFormat) return placeInFile(place)
+      if (!isRunFormat) return follow(await placeInFile(place))[0]
       if (kind === undefined || isTextKind(kind)) {
-        try { return await placeToFormat(place) } catch (error) {
+        try { return follow(await placeToFormat(place))[0] } catch (error) {
           if (!(error instanceof RefusedEdit) || kind !== 'table' || !severalBlocks) throw error
           return null
         }
@@ -3320,12 +3330,13 @@ export function useFastDocViewEditor(options: {
       if (isRunFormat && !samePlace(start, end) && to.offset <= first!.offset) throw new RefusedEdit()      // a link alone
       return { start: first!, end: to, isPartial: await leavesLink(start.offset) }
     }
-    const from = first ?? { block: start.block + 1, offset: 0 }
+    const [from] = follow(first ?? { block: start.block + 1, offset: 0 })
     let to = last
     if (!to) {
       const before = end.block - 1
       if (before < from.block) throw new RefusedEdit()
-      to = { block: before, offset: isTextKind(kindAt(before)) ? (await session.paragraphText(before, true)).length : 0 }
+      ;[to] = follow({ block: before, offset: 0 })
+      if (isTextKind(kindAt(before))) to.offset = (await session.paragraphText(before, true)).length
     }
     if (from.block > to.block) throw new RefusedEdit()
     return { start: from, end: to, isPartial: !first || !last || await leavesLink(0) }
@@ -3361,8 +3372,8 @@ export function useFastDocViewEditor(options: {
           const [start, end] = range
           follow(start)      // (two carets: a letter another view puts between them is formatted too)
           follow(end)
-          const ends = await readAtOnce(() => formatEnds(start, end, wanted.action === 'format', target.selected?.end === 'documentEnd'))
-          if (start.isLost || end.isLost) throw new RefusedEdit()
+          const ends = await formatEnds(start, end, wanted.action === 'format', target.selected?.end === 'documentEnd')
+          if (ends.start.isLost || ends.end.isLost) throw new RefusedEdit()
           const action = makeAction(ends.start, ends.end)
           if (!action) return null
           const drawnBefore = drawingsOf([range[0].block, range[1].block])
