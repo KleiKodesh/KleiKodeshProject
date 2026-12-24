@@ -68,6 +68,8 @@ const SAVE_AFTER_MS = 2000
 const TYPING_SENT_AFTER_MS = 1000
 /** A save Word's lock refused is tried again after this. */
 const SAVE_RETRY_AFTER_MS = 3000
+/** Typing has the paragraphs' lengths read again after this many characters (they are the scroll bar's weights). */
+const TYPED_BEFORE_OUTLINE = 300
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 const isChangedOutside = (error: unknown) => messageOf(error).includes(FAST_DOC_VIEW_CHANGED_OUTSIDE)
@@ -624,10 +626,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const undone = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && result.blocksChanged
       && !result.blocksChanged.some((one) => one.isWhole)
       && result.blocksChanged.reduce((count, one) => count + one.newLast - one.oldLast, before) === result.blockCount ? result.blocksChanged : null
+    // a letter or two moves no scroll bar; more text than a few lines since the lengths were last read does
+    typedSinceOutline += action.action === 'text' ? action.text.length + action.length : 0
+    const outlineKept = action.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
+    if (!outlineKept) typedSinceOutline = 0
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
       madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+          outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
@@ -663,6 +670,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The copy's note version as the last edit reported it: a change tells the views to list the notes again. */
   let noteVersion: number | undefined
+  /** Characters typed and deleted since a change last had the views read the outline and the lengths. */
+  let typedSinceOutline = 0
 
   /** The note referenced `ordinal`-th in paragraph `block` (drawn, and its paragraphs' texts), after the edits queued before. */
   function noteText(block: number, ordinal: number): Promise<FastDocViewNoteText> {
