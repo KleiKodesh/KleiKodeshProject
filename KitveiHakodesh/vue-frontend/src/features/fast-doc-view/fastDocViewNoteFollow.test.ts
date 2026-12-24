@@ -49,6 +49,19 @@ it('nothing moves: no frame; each cause: a frame, and more while it moves', asyn
   expect(await frames()).toBe(0)
   document.body.append(document.createElement('main'))
   expect(await frames()).toBe(1)
+  // typing elsewhere, a menu's class: not looked for
+  view.className = 'typing'
+  note.style.color = 'red'
+  expect(await frames()).toBe(0)
+  // there, in the view that is not shown: only its size, or its row drawn anew, brings it
+  places.watchForDrawing(note)
+  await frames()
+  document.body.append(document.createElement('main'))
+  expect(await frames()).toBe(0)
+  resized()
+  expect(await frames()).toBe(1)
+  note.remove()
+  expect(await frames()).toBe(1)
   scope.stop()
   view.dispatchEvent(new Event('scroll'))
   expect(await frames()).toBe(0)
