@@ -58,6 +58,15 @@ export async function runFieldTyping({ page, check, waitFor, root, consoleErrors
   }
   const idle = () => waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000)
   const frame = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  /** The block's element stays the same one for ten frames: what an undo draws again is drawn (a double click over a redraw is no double click). */
+  const drawnStill = async (block) => {
+    await idle()
+    await waitFor(`paragraph ${block} drawn`, () => inBlock(block, async (root) => {
+      const field = root.querySelector('.field-object')
+      for (let i = 0; i < 10; i++) await new Promise((done) => requestAnimationFrame(done))
+      return field.isConnected
+    }), 10_000, 20)
+  }
   /** Where the letters are on the screen: the middle of the field's box, or of the text's `at`-th letter. */
   const boxOf = (block, selector) => inBlock(block, (root, wanted) => { const box = root.querySelector(wanted).getBoundingClientRect(); return { left: box.left, width: box.width, y: box.top + box.height / 2 } }, selector)
   const home = async (block) => {
@@ -65,6 +74,28 @@ export async function runFieldTyping({ page, check, waitFor, root, consoleErrors
     await page.mouse.click(box.isRtl ? box.right - 3 : box.left + 3, box.y)
     await page.keyboard.press('Home')
     await frame()
+  }
+  /** A double click in the middle of the block's number selects it; not: where the selection is, and whether the block's elements were made anew under the click. */
+  const selectsNumber = async (block, when) => {
+    const box = await inBlock(block, (root) => {
+      const field = root.querySelector('.field-object')
+      window.__clicked = { root, field }
+      const box = field.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })
+    await page.mouse.dblclick(box.x, box.y)
+    const read = () => page.evaluate(() => {
+      const selection = getSelection()
+      const end = (node, offset) => `${node?.nodeName} "${(node?.textContent ?? '').slice(0, 30)}" ${offset}`
+      return { text: selection.toString().replace(/[\u200b\u200e\u200f]/g, ''), ends: `${end(selection.anchorNode, selection.anchorOffset)} .. ${end(selection.focusNode, selection.focusOffset)}`,
+        made: `the paragraph's element ${window.__clicked.root.isConnected ? 'stayed' : 'was made anew'}, the number's ${window.__clicked.field.isConnected ? 'stayed' : 'was made anew'}` }
+    })
+    await frame()
+    const first = await read()
+    await page.waitForTimeout(300)      // a page laid out after the click must not take the selection away
+    const later = await read()
+    for (const [at, now] of [['at once', first], ['300 ms later', later]])
+      if (now.text !== '1') throw new Error(`${when}, a double click on the number selects "${now.text}" ${at} (${now.ends}; ${now.made})`)
   }
   const press = async (key, times = 1) => { for (let i = 0; i < times; i++) await page.keyboard.press(key); await frame() }
   const undoTo = async (block, expected) => {
@@ -135,17 +166,30 @@ export async function runFieldTyping({ page, check, waitFor, root, consoleErrors
           await shows(block, isBefore ? `${before}x1${after}` : `${before}1x${after}`)
           await undoTo(block, `${before}1${after}`)
         }
-        const box = await boxOf(block, '.field-object')
-        await page.mouse.dblclick(box.left + box.width / 2, box.y)
-        await frame()
-        const selected = await page.evaluate(() => getSelection().toString().replace(/[\u200b\u200e\u200f]/g, ''))
-        if (selected !== '1') throw new Error(`a double click on the number selects "${selected}"`)
+        await drawnStill(block)
+        await selectsNumber(block, 'at rest')
         await press('Delete')
         await shows(block, before + after)
         await undoTo(block, `${before}1${after}`)
       }
       return 'both sides, both directions'
     }, 180_000)
+
+    await check(`field typing: ${view}, a double click on a number right after an undo`, async () => {
+      const wrong = []
+      for (const pause of [0, 20, 60, 150]) {
+        await drawnStill(LATIN)
+        await home(LATIN)
+        await page.keyboard.type('x')
+        await shows(LATIN, 'xFigure 1 end')
+        await page.keyboard.press('Control+z')
+        await shows(LATIN, 'Figure 1 end')
+        if (pause) await page.waitForTimeout(pause)
+        await selectsNumber(LATIN, `${pause} ms after the undo is drawn`).catch((e) => wrong.push(e.message))
+      }
+      if (wrong.length) throw new Error(wrong.join('; '))
+      return 'four times'
+    }, 60_000)
 
     await check(`field typing: ${view}, a field that is text: typed in, then taken by Backspace after it`, async () => {
       await home(CITED)
