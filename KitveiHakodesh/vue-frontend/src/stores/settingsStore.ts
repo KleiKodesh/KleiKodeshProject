@@ -122,6 +122,7 @@ const KEYS = {
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
   SETTINGS_HTML_FILTERS: 'html.pageFilters',
   SETTINGS_PDF_PAPER_COLOR: 'pdf.paperColor',
+  SETTINGS_BOOK_PAPER: 'bookView.paper',
   SETTINGS_PAGE_NUMBER_PLACE: 'pages.numberPlace',
   SETTINGS_PAGE_NUMBER_HEBREW: 'pages.numberHebrew',
   SETTINGS_PAGES_NUMBER_PLACE: 'pages.pagedNumberPlace',
@@ -275,6 +276,7 @@ const DEFAULTS = {
   pdfPageFilters: false,
   htmlPageFilters: false,
   pdfPaperColor: '',
+  bookPaper: '',
   pageNumberPlace: 'none' as PageNumberPlace,
   pageNumberHebrew: false,
   pagesNumberPlace: 'footer' as PagesNumberPlace,
@@ -454,6 +456,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const htmlPageFilters = ref(DEFAULTS.htmlPageFilters)
   /** A custom paper colour ("#rrggbb") tinting the PDF's pages; '' = none (the theme filter / the pages' own colours). */
   const pdfPaperColor = ref(DEFAULTS.pdfPaperColor)
+  /** The library books' paper, one for all books: 'theme', 'white' or a custom colour ("#rrggbb"); '' = not chosen yet. */
+  const bookPaper = ref(DEFAULTS.bookPaper)
   /** Where each page of the PDF and Pages views shows its number, as if the page were numbered ('none' = not shown). */
   const pageNumberPlace = ref<PageNumberPlace>(DEFAULTS.pageNumberPlace)
   /** The page numbers are written as Hebrew numerals (א, ב ... טו) instead of digits. */
@@ -777,6 +781,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_PDF_FILTERS, pdfPageFilters)
     loadSetting(KEYS.SETTINGS_HTML_FILTERS, htmlPageFilters)
     loadSetting(KEYS.SETTINGS_PDF_PAPER_COLOR, pdfPaperColor)
+    loadSetting(KEYS.SETTINGS_BOOK_PAPER, bookPaper)
     loadSetting(KEYS.SETTINGS_PAGE_NUMBER_PLACE, pageNumberPlace)
     loadSetting(KEYS.SETTINGS_PAGE_NUMBER_HEBREW, pageNumberHebrew)
     loadSetting(KEYS.SETTINGS_PAGES_NUMBER_PLACE, pagesNumberPlace)
@@ -911,6 +916,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(pdfPageFilters, KEYS.SETTINGS_PDF_FILTERS)
   persistSetting(htmlPageFilters, KEYS.SETTINGS_HTML_FILTERS)
   persistSetting(pdfPaperColor, KEYS.SETTINGS_PDF_PAPER_COLOR)
+  persistSetting(bookPaper, KEYS.SETTINGS_BOOK_PAPER)
   persistSetting(pageNumberPlace, KEYS.SETTINGS_PAGE_NUMBER_PLACE)
   persistSetting(pageNumberHebrew, KEYS.SETTINGS_PAGE_NUMBER_HEBREW)
   persistSetting(pagesNumberPlace, KEYS.SETTINGS_PAGES_NUMBER_PLACE)
@@ -1132,6 +1138,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pdfPageFilters.value = DEFAULTS.pdfPageFilters
     htmlPageFilters.value = DEFAULTS.htmlPageFilters
     pdfPaperColor.value = DEFAULTS.pdfPaperColor
+    bookPaper.value = DEFAULTS.bookPaper
     pageNumberPlace.value = DEFAULTS.pageNumberPlace
     pageNumberHebrew.value = DEFAULTS.pageNumberHebrew
     pagesNumberPlace.value = DEFAULTS.pagesNumberPlace
@@ -1222,7 +1229,7 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
+    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, bookPaper, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition,
