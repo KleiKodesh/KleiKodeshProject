@@ -1026,15 +1026,20 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** The versions (rowSourceVersion) as of the last ask: another one now - the scroller asks because blocks changed. */
   let ensuredVersion = 0
 
-  /** Fetches the blocks of [start, end) not had, without waiting. Best effort - a failure is logged and the scroller's own ask retries. */
-  function readAheadOver(start: number, end: number, focus: readonly [number, number]) {
-    if (!summary.value) return
-    for (const ask of askFor(Math.max(0, start), Math.min(end, blockCount.value), (index) => cache.isFresh(index), focus))
+  /**
+   * Fetches the blocks of [start, end) not had, without waiting: the asks under way for them. Best effort - a failure is logged and the
+   * scroller's own ask retries.
+   */
+  function readAheadOver(start: number, end: number, focus: readonly [number, number], isHad = (index: number) => cache.isFresh(index)): Promise<void>[] {
+    if (!summary.value) return []
+    const asks = askFor(Math.max(0, start), Math.min(end, blockCount.value), isHad, focus)
+    for (const ask of asks)
       ask.catch((error: unknown) => {
         // best effort: a file changed on disk is no failure here - the scroller's own ask reopens it
         if (isFastDocViewSourceChangedError(error)) console.warn(`[useFastDocViewDocument: read-ahead] ${error instanceof Error ? error.message : String(error)}`)
         else logged('useFastDocViewDocument: read-ahead')(error)
       })
+    return asks
   }
 
   /**
@@ -1048,10 +1053,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     else if (ask.isGoingBack) readAheadOver(ask.start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, ask.start, [ask.start, ask.end])
     else readAheadOver(ask.end, ask.end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [ask.start, ask.end])
   }
-  function readAheadBothSides() {
+  function readAheadBothSides(isHad?: (index: number) => boolean): Promise<void>[] {
     const start = lastEnsureStart, end = lastEnsureEnd
-    readAheadOver(start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, start, [start, end])
-    readAheadOver(end, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [start, end])
+    return [
+      ...readAheadOver(start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, start, [start, end], isHad),
+      ...readAheadOver(end, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [start, end], isHad),
+    ]
   }
   let stopRestTimer = () => {}
   function readAheadOnceEditsRest() {
@@ -1061,13 +1068,31 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const timer = clock.setTimeout(() => { if (version === contentVersion.value + refetchVersion.value) readAheadBothSides() }, READ_AHEAD_AFTER_EDIT_MS)
     stopRestTimer = () => clock.clearTimeout(timer)
   }
+  /** The copy (copiesShown) whose rows beyond the window keepRowsBeyondDrawn is reading; -1: none. `isBeyondDue`: it was called again meanwhile. */
+  let readingBeyondOf = -1, isBeyondDue = false
   /**
    * While edits go on (a held key) that rest does not come, and each one brings a row into the window: once fewer than half of the
-   * rows beyond it have a drawing they are read, before the window reaches them.
+   * rows beyond the last window have a drawing, those with none are read, before the window reaches them (an old drawing is the rest
+   * timer's: the next edit would make it old again). One such read at a time, as for the window ("there is already a request running,
+   * let it finish", documentSemanticTokens.ts); once it is back, looked at again if an ask came meanwhile (there: `rescheduleIfNeeded`).
    */
-  function keepRowsBeyondDrawn(start: number, end: number) {
-    const half = FAST_DOC_VIEW_READ_AHEAD_BLOCKS / 2
-    if (isAnyMissing(Math.max(0, start - half), start) || isAnyMissing(end, Math.min(end + half, blockCount.value))) readAheadBothSides()
+  function keepRowsBeyondDrawn() {
+    if (!summary.value) return
+    if (readingBeyondOf === copiesShown) {
+      isBeyondDue = true
+      return
+    }
+    const start = lastEnsureStart, end = lastEnsureEnd, half = FAST_DOC_VIEW_READ_AHEAD_BLOCKS / 2
+    if (!isAnyMissing(Math.max(0, start - half), start) && !isAnyMissing(end, Math.min(end + half, blockCount.value))) return
+    const asks = readAheadBothSides((index) => cache.has(index))
+    if (asks.length === 0) return          // none can be read now (numberToRead)
+    const shown = readingBeyondOf = copiesShown
+    isBeyondDue = false
+    void Promise.all(asks).then(() => true, () => false).then((isRead) => {
+      if (readingBeyondOf !== shown) return
+      readingBeyondOf = -1
+      if (isRead && isBeyondDue) keepRowsBeyondDrawn()          // failed: the next ask looks again
+    })
   }
 
   /**
@@ -1101,7 +1126,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     ask.start = start
     ask.end = end
     ask.isAfterChange ||= isAfterChange
-    if (draws.length > 0 || (isAfterChange && hasDrawings)) keepRowsBeyondDrawn(start, end)
+    if (draws.length > 0 || (isAfterChange && hasDrawings)) keepRowsBeyondDrawn()
     return ask.drawn
   }
 

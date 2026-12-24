@@ -379,7 +379,14 @@ describe('one fetch of a place at a time', () => {
       await settled()
       await vi.advanceTimersByTimeAsync(500)
       file.forget()
-      let mostBlank = 0, blankTime = 0
+      let mostBlank = 0, blankTime = 0, counted = 0
+      const beyond: [number, number][] = []
+      /** The asks since the last count that hold no row of the window (the file's numbers after it: those of the joins not in the file more). */
+      const countBeyond = () => {
+        const after = window.end + view.unacknowledgedDraws()
+        for (const { first, count } of file.asked.slice(counted)) if (first + count <= window.start || first >= after) beyond.push([first, count])
+        counted = file.asked.length
+      }
       for (let press = 0; press < 240; press++) {
         const at = 1040 - press, joined = `j${press}`          // block `at` joins the one before it; the window follows the caret up
         view.drawLocally(at - 1, at, [{ kind: 'paragraph', html: joined }])
@@ -394,12 +401,16 @@ describe('one fetch of a place at a time', () => {
         const blank = shown(view, window.start, window.end).filter((html) => html === undefined).length
         mostBlank = Math.max(mostBlank, blank)
         if (blank > 0) blankTime += 33
+        countBeyond()
       }
       expect(`${mostBlank} blank rows at most, for ${blankTime} ms`, `${file.asked.length} asks by the last press`).toBe('0 blank rows at most, for 0 ms')
       await until(queue)
       await settled()
-      // the window once a press and once after the last; the rows beyond it, both sides, once per half read-ahead (50 rows) and at rest
-      expect(file.asked.length).toBeLessThanOrEqual(241 + 2 * (Math.ceil(240 / 50) + 1))
+      countBeyond()
+      // the window once a press and once after the last; the rows beyond it, one ask a side, once per half read-ahead (50 rows) and at rest
+      const most = 2 * (Math.ceil(240 / 50) + 1)
+      expect(beyond.length, JSON.stringify(beyond)).toBeLessThanOrEqual(most)
+      expect(file.asked.length).toBeLessThanOrEqual(241 + most)
       expect(failed()).toBe(0)
       expect(shown(view, window.start, window.end)).toEqual(file.texts.slice(window.start, window.end))
       scope.stop()
