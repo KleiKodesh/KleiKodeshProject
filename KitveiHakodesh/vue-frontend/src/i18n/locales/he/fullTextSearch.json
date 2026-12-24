@@ -54,7 +54,10 @@
     "scrollToFirst": "גלול לתוצאה הראשונה",
     "selectAll": "בחר הכל",
     "collapseAll": "כווץ הכל",
-    "expandAll": "הרחב הכל"
+    "expandAll": "הרחב הכל",
+    "collapse": "כווץ את {name}",
+    "expand": "הרחב את {name}",
+    "showResultsOf": "הצג תוצאות מתוך {name}"
   },
   "close": "סגור",
   "error": {

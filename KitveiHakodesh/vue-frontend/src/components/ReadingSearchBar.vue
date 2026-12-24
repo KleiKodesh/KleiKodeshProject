@@ -451,7 +451,7 @@ defineExpose({ focus: focusInput })
   height: 24px;
 }
 
-.search-input::placeholder { color: color-mix(in srgb, var(--text-secondary) 60%, transparent); }
+.search-input::placeholder { color: var(--text-secondary); }
 .search-input::-webkit-search-cancel-button { filter: grayscale(1) opacity(0.4); }
 
 .match-count {

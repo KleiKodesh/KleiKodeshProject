@@ -2465,7 +2465,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   font-size: 13px;
   color: var(--text-primary);
 }
-.replace-input::placeholder { color: color-mix(in srgb, var(--text-secondary) 60%, transparent); }
+.replace-input::placeholder { color: var(--text-secondary); }
 .replace-all {
   height: 24px;
   padding: 0 8px;

@@ -320,7 +320,6 @@ function onKeydown(event: KeyboardEvent) {
 
 .popup-textarea::placeholder {
   color: var(--text-secondary);
-  opacity: 0.6;
 }
 
 .popup-footer {

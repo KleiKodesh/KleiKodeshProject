@@ -314,7 +314,6 @@ function clearSearch() {
 }
 .search-input::placeholder {
   color: var(--text-secondary);
-  opacity: 0.7;
 }
 .search-input::-webkit-search-cancel-button {
   display: none;

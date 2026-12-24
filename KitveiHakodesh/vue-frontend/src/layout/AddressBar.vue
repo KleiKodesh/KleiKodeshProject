@@ -683,7 +683,6 @@ nextTick(() => {
 }
 .address-bar__field::placeholder {
   color: var(--text-secondary);
-  opacity: 0.7;
 }
 .address-bar__field::-webkit-search-cancel-button {
   filter: grayscale(1) opacity(0.4);

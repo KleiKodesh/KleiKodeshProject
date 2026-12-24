@@ -54,7 +54,10 @@
     "scrollToFirst": "Scroll to first result",
     "selectAll": "Select all",
     "collapseAll": "Collapse all",
-    "expandAll": "Expand all"
+    "expandAll": "Expand all",
+    "collapse": "Collapse {name}",
+    "expand": "Expand {name}",
+    "showResultsOf": "Show the results of {name}"
   },
   "close": "Close",
   "error": {

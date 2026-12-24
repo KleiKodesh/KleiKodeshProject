@@ -46,6 +46,8 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
       v-if="row.hasChildren"
       class="expander"
       :class="{ open: expanded }"
+      :aria-label="$t(expanded ? 'fullTextSearch.filter.collapse' : 'fullTextSearch.filter.expand', { name: row.text })"
+      :aria-expanded="expanded"
       @click.stop="emit('toggle')"
     >
       <span class="expander-icon"><IconChevronDown20Regular /></span>
@@ -55,7 +57,7 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
       {{ row.text }}
       <span v-if="count > 0" class="count">({{ count }})</span>
     </button>
-    <button class="checkbox-col" @click.stop="emit('check')">
+    <button class="checkbox-col" role="checkbox" :aria-checked="indet ? 'mixed' : checked" :aria-label="$t('fullTextSearch.filter.showResultsOf', { name: row.text })" @click.stop="emit('check')">
       <span class="check-mark">✓</span>
       <span class="dash-mark">–</span>
     </button>
@@ -75,7 +77,7 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
       {{ row.text || row.item.book.title }}
       <span v-if="count" class="count">({{ count }})</span>
     </button>
-    <button class="checkbox-col" @click.stop="emit('check')">
+    <button class="checkbox-col" role="checkbox" :aria-checked="indet ? 'mixed' : checked" :aria-label="$t('fullTextSearch.filter.showResultsOf', { name: row.text || (row.item.kind === 'book' ? row.item.book.title : '') })" @click.stop="emit('check')">
       <span class="check-mark">✓</span>
     </button>
   </div>
@@ -89,7 +91,7 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
     <span class="row-title" :class="{ dimmed: !checked }" :title="row.item.file.path">
       {{ row.text }}
     </span>
-    <button class="checkbox-col" @click.stop="emit('check')">
+    <button class="checkbox-col" role="checkbox" :aria-checked="indet ? 'mixed' : checked" :aria-label="$t('fullTextSearch.filter.showResultsOf', { name: row.text })" @click.stop="emit('check')">
       <span class="check-mark">✓</span>
     </button>
   </div>

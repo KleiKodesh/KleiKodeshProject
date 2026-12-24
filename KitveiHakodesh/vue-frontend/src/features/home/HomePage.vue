@@ -493,7 +493,6 @@ onMounted(() => searchBarInputRef.value?.focus())
 
 .home-search-bar__field::placeholder {
   color: var(--text-secondary);
-  opacity: 0.7;
 }
 
 .home-search-bar__field::-webkit-search-cancel-button {
