@@ -6,7 +6,10 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { showToast } from '@/composables/useToast'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
-import { FastDocViewPlaceOutsideParagraph } from './fastDocViewEditing'
+import { FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
+import { rootReplaced } from './fastDocViewTypedRoots'
+import { withTextChange, type FastDocViewTextChange } from './fastDocViewTextChange'
+import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
 type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number }
 
@@ -24,9 +27,11 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
   host.contentEditable = 'true'
   host.tabIndex = 0
   document.body.append(host)
-  let splice: ((first: number, oldLast: number, newLast: number, own: boolean) => void) = () => {}
+  let splice: FastDocViewSpliceListener = () => {}
+  let hooks: FastDocViewEditorHooks | null = null
   const count = ref(file.length)
-  const state = { mountsRows: true, isRenumbering: false }
+  /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one. */
+  const state = { mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null }
   const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
   const drawRow = (block: number) => {
     const row = document.createElement('div')
@@ -34,7 +39,10 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
     row.innerHTML = '<div data-fast-doc-view-text-root><p></p></div>'
     row.querySelector('p')!.textContent = file[block]!
     const old = host.querySelector(`[data-index="${block}"]`)
-    if (old) old.replaceWith(row)
+    if (old) {
+      old.replaceWith(row)
+      rootReplaced(old.querySelector('[data-fast-doc-view-text-root]') ?? old)      // as FastDocViewBlock tells
+    }
     else host.append(row)
   }
   const draw = () => {
@@ -44,7 +52,9 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
   const answers: (() => void)[] = []
   const known = new Map<number, string>()
   const edits: Edit[] = []
-  const edit = vi.fn(async (action: Edit, drawn?: object) => {
+  const edit = vi.fn(async (asked: Edit, drawn?: object, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
+    if (state.gate) await state.gate
+    const action = inTurn?.(asked) ?? asked
     edits.push(action)
     if (drawn && action.action !== 'text') return { caretBlock: action.block }      // made in the page already (drawLocally)
     if (action.action === 'undo') {
@@ -80,10 +90,10 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
       const isSplit = now.length > 1
       file.splice(first, isSplit ? 1 : file.length - count.value + 1, ...now.map(([, text]) => text))
     }),
-    paragraphText: vi.fn(async (block: number) => { known.set(block, file[block]!); return file[block]! }),
+    paragraphText: vi.fn(async (block: number) => { if (state.gate) await state.gate; known.set(block, file[block]!); return file[block]! }),
     knownText: (block: number) => known.get(block),
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
-    settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+    settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
   const fastDocument = {
     blockAt: () => ({ kind: 'paragraph' }), isBlockFresh: () => true, blockCount: count,
@@ -129,7 +139,14 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
   return {
     editor, host, session, fastDocument, edits, state, draw, drawRow, rootOf, caretAt, send, ime,
     file: () => file, splice: (first: number, oldLast: number, newLast: number, own: boolean) => splice(first, oldLast, newLast, own),
-    othersEdit: (block: number, text: string) => { file[block] = text; known.delete(block); splice(block, block, block, false) },
+    /** Another view's edit of paragraph `block`: to `change` (a whole text: how it came to it is not told), as useNotebookDocument tells it. */
+    othersEdit: (block: number, change: string | FastDocViewTextChange) => {
+      file[block] = typeof change === 'string' ? change : withTextChange(file[block]!, change)
+      known.delete(block)
+      splice(block, block, block, false, () => typeof change === 'string' ? null : change)
+      hooks!.beforeRedraw()
+      draw()
+    },
     answer: async () => { await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0)); answers.shift()!(); await new Promise((resolve) => setTimeout(resolve, 60)) },
     idle: () => vi.waitFor(() => { expect(editor!.inputIdle()).toBe(true); for (let block = 0; block < file.length; block++) expect(editor!.isBlockHeld(block)).toBe(false) }, { timeout: 3000 }),
     caret: () => {
@@ -196,6 +213,23 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     t.ime.end('נס')
     await t.idle()
     expect(t.file()).toEqual(['אנסד'])
+  })
+
+  it('after Enter and a click elsewhere: the word goes where the click was', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(0, 1)
+    t.ime.start()
+    t.ime.draws('נס')
+    t.ime.end('נס')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אנסב', 'גד', 'הו'])
+    expect(showToast).not.toHaveBeenCalled()
   })
 
   it('a word begun behind a queued key goes after it', async () => {
@@ -284,6 +318,41 @@ describe('a composition whose node was taken out of the document', () => {
       expect(t.file()).toEqual(['אב', 'גדנס'])
     })
   }
+
+  // tried in Chromium (2026-12-25): over a whole paragraph of a bold and a plain run, or whole paragraphs, the IME's first letter takes out the
+  // node it began in; a listener before the editor's lets what waits run (the Pages view's), before the editor sees the input
+  for (const [what, blocks] of [['a paragraph', 1], ['two paragraphs', 2]] as const) {
+    it(`the browser itself took out ${what} it was begun over: still running, the word in their place`, async () => {
+      const t = setUp(['אב', 'גד', 'הו'])
+      const first = t.rootOf(0)!, last = t.rootOf(blocks - 1)!
+      getSelection()!.setBaseAndExtent(first.firstChild!, 0, last.firstChild!, 2)
+      t.ime.start()
+      const root = first.closest('[data-fast-doc-view-text-root]')!
+      const word = document.createElement('p')
+      root.replaceChildren(word)
+      if (blocks > 1) last.remove()
+      getSelection()!.collapse(word, 0)
+      await Promise.resolve()
+      t.ime.draws('נ')
+      await Promise.resolve()
+      expect(t.editor.composedBlock()).toBe(0)
+      word.firstChild!.nodeValue = 'נס'
+      t.ime.end('נס')
+      await t.idle()
+      expect(t.file()).toEqual(blocks === 1 ? ['נס', 'גד', 'הו'] : ['נס', 'הו'])
+      expect(showToast).not.toHaveBeenCalled()
+    })
+  }
+
+  it('an end with no start known: the word is told, never dropped with nothing said', async () => {
+    const t = setUp(['אב', 'גד'])
+    t.caretAt(1, 2)
+    t.rootOf(1)!.firstChild!.nodeValue = 'גדנס'
+    t.ime.end('נס')
+    await t.idle()
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(t.rootOf(1)!.textContent).toBe('גד')
+  })
 
   it('the browser itself put the word in another node: still running', async () => {
     const t = setUp(['אב', 'גד'])
@@ -384,5 +453,146 @@ describe('an edit made at once after an undo', () => {
     await t.answer()
     await t.idle()
     expect(t.caret()).toEqual({ block: 1, offset: 1 })
+  })
+})
+
+describe("another view's edit in the paragraph typed in here", () => {
+  /** A key drawn by the page: the browser puts it where the caret is. */
+  const type = (t: ReturnType<typeof setUp>, letter: string) => {
+    t.send('insertText', letter)
+    const selection = getSelection()!, node = selection.anchorNode as Text, at = selection.anchorOffset
+    node.insertData(at, letter)
+    selection.collapse(node, at + letter.length)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: letter, bubbles: true }))
+  }
+  const before = { offset: 0, length: 0, text: 'אחר' }
+
+  it('before a letter not sent yet: the letter goes where it was typed, the caret after it, and the next one there', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 4)
+    type(t, 'x')
+    t.othersEdit(1, before)
+    t.send('insertText', 'y')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר1234xy'])
+    expect(t.rootOf(1)!.textContent).toBe('אחר1234xy')
+    expect(t.caret()).toEqual({ block: 1, offset: 9 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('not told how: the letter is refused and told, not put at the old offset', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 4)
+    type(t, 'x')
+    t.othersEdit(1, 'אחר1234')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר1234'])
+    expect(t.rootOf(1)!.textContent).toBe('אחר1234')
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('told for the paragraph, its text as it was: the letter goes in', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    type(t, 'x')
+    t.othersEdit(1, '1234')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12x34'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it("that replaced the letters around it: where VS Code's caret goes (text replaced letter for letter keeps it)", async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    type(t, 'x')
+    t.othersEdit(1, { offset: 1, length: 2, text: 'אחר' })
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1אxחר4'])
+  })
+
+  it('that took out a letter deleted here too: refused and told', async () => {
+    const t = setUp(['אב', '1234'])
+    getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 1, t.rootOf(1)!.firstChild!, 3)
+    t.send('insertText', 'x')
+    t.rootOf(1)!.firstChild!.nodeValue = '1x4'
+    getSelection()!.collapse(t.rootOf(1)!.firstChild!, 2)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'x', bubbles: true }))
+    t.othersEdit(1, { offset: 2, length: 1, text: '' })
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '124'])
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('made before a letter already sent: the letter goes where it was typed, the next key after it', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 4)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    type(t, 'x')
+    t.editor.sendPendingTyping()
+    t.othersEdit(1, before)
+    t.send('insertText', 'y')
+    open()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר1234xy'])
+    expect(t.caret()).toEqual({ block: 1, offset: 9 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('made before two letters, one sent and one not', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    type(t, 'x')
+    t.editor.sendPendingTyping()
+    type(t, 'y')
+    t.othersEdit(1, before)
+    open()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12xy34'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('while an IME composes in the page: the whole word goes where it was begun', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 4)
+    t.ime.start()
+    t.ime.draws('נ')
+    t.othersEdit(1, before)
+    expect(t.editor.composedBlock()).toBe(1)
+    t.ime.draws('ס')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר1234נס'])
+    expect(t.rootOf(1)!.textContent).toBe('אחר1234נס')
+    expect(t.caret()).toEqual({ block: 1, offset: 9 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('while an IME composes in the page, in another paragraph: the word goes in whole', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 4)
+    t.ime.start()
+    t.ime.draws('נ')
+    t.othersEdit(0, 'אחר')
+    t.ime.draws('ס')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אחר', '1234נס'])
+  })
+
+  it('while an IME composes behind an undo: the word goes where the undo left the caret', async () => {
+    const t = setUp(['אב', '1234x'], [{ file: ['אב', '1234'], caretBlock: 1 }])
+    t.caretAt(1, 5)
+    t.editor.undo()
+    t.ime.start()
+    t.ime.draws('נס')
+    await t.answer()
+    t.othersEdit(1, before)
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר1234נס'])
+    expect(showToast).not.toHaveBeenCalled()
   })
 })

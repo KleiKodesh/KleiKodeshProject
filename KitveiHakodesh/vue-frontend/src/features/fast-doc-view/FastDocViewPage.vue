@@ -2326,6 +2326,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :editable="isEditable"
           :page-filled="pagedEditing?.pageFilled"
+          :row-drawn="pagedEditing?.rowDrawn"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"

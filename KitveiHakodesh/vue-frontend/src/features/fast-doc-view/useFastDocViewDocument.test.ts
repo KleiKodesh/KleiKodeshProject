@@ -170,6 +170,23 @@ describe('useFastDocViewDocument', () => {
       scope.stop()
     })
 
+  it("tells what another holder's edit did to a block's text: nothing, the change, or not known", async () => {
+    const { api } = fakeApi(100)
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api }))!
+    await document.open('C:/changed.docx')
+    const holder = await acquireSharedOpen(api, 'C:/changed.docx', 'holder')
+    const told: unknown[] = []
+    document.onSpliced((first, _oldLast, _newLast, _own, textChangeIn) => { told.push(textChangeIn!(first), textChangeIn!(first + 1)) })
+    const textChange = { offset: 0, length: 0, text: 'x' }
+    holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4, textChange })
+    holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 9, newLast: 9, changedBlocks: [5, 6] })
+    holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 5, newLast: 5 })
+    expect(told).toEqual([textChange, textChange, 'none', null, null, null])
+    await holder.release()
+    scope.stop()
+  })
+
   it('fetches only the missing blocks and stays within capacity', async () => {
     const { api, calls } = fakeApi(10_000)
     const scope = effectScope()

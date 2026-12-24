@@ -1,4 +1,5 @@
 import type { FastDocViewApi, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewTextChange } from './fastDocViewTextChange'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
 import { logged } from '@/utils/errorLog'
 
@@ -47,7 +48,8 @@ export type FastDocViewContentChange =
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
   /** `renumbersFrom`: the same, from this block on (an undo tells where) */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean }
+  /** `textChange`: the edit changed the text of the one block `first` alone, there (another view's typing and carets in it move with it). */
+  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 

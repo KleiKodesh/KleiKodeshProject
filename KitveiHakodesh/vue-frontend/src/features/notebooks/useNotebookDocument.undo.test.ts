@@ -42,3 +42,32 @@ describe('an undo tells the views the blocks it changed', () => {
     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
   })
 })
+
+describe("another view's edit made before an edit that waits its turn", () => {
+  const answered = async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: true, recovered: false, droppedEdits: false, action })
+  it('is told with what it did to the text, and the waiting edit is made as it is then', async () => {
+    edit.mockImplementation(answered)
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'behind.docx' })
+    noted.mockClear()
+    edit.mockClear()
+    const typed = { action: 'text', block: 3, offset: 4, length: 0, text: 'x' } as const
+    let isMoved = false
+    noted.mockImplementationOnce(() => { isMoved = true })
+    const first = notebook.edit({ action: 'text', block: 3, offset: 0, length: 0, text: 'abc' }, undefined, {})
+    await Promise.all([first, notebook.edit(typed, { text: '1234x', origin: {} }, {}, (action) => isMoved ? { ...typed, offset: 7 } : action)])
+    expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, textChange: { offset: 0, length: 0, text: 'abc' } })
+    expect(edit.mock.calls.filter(([, action]) => action.action === 'text').map(([, action]) => [action.action, action.offset])).toEqual([['text', 0], ['text', 7]])
+    expect(notebook.knownText(3)).toBeUndefined()      // the text it was sent with lacks the other view's
+    await notebook.close()
+  })
+  it('its place lost: refused, nothing is sent to the service', async () => {
+    edit.mockImplementation(answered)
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'lost.docx' })
+    edit.mockClear()
+    await expect(notebook.edit({ action: 'text', block: 3, offset: 4, length: 0, text: 'x' }, undefined, {}, () => { throw new Error('lost') })).rejects.toThrow('lost')
+    expect(edit).not.toHaveBeenCalled()
+    await notebook.close()
+  })
+})

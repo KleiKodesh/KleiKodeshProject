@@ -27,6 +27,7 @@ import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph } from '@/features/fast-doc-view/fastDocViewEditing'
+import { textChangeOf } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -56,6 +57,8 @@ export interface NotebookLocation {
 
 /** An edit the view drew itself: the paragraph's new text (typing); `origin` names the drawing view to the copy's holders. */
 export interface NotebookDrawnEdit { text?: string; origin?: unknown }
+/** The edit as it is in its turn: moved by the other views' edits made since it was queued; throws when its place is not known any more. */
+export type NotebookEditInTurn = (action: FastDocViewEditAction) => FastDocViewEditAction
 
 /** A typing edit not sent: an earlier one failed, so its offsets count text the file does not hold (the page redraws). */
 export class NotebookTypingSkipped extends FastDocViewEditSkipped {}
@@ -520,7 +523,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * Applies one edit made in `view` (making the notebook first when this is its first), then draws what changed.
    * `drawn`: `view` has drawn it already (typing: the paragraph's new text; an Enter or a join: after `drawLocally`).
    */
-  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown): Promise<FastDocViewEditResult> {
+  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, inTurn?: NotebookEditInTurn): Promise<FastDocViewEditResult> {
     if (drawn?.text !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawn.text)
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
@@ -534,7 +537,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (gate) await gate
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
-        return await applyEdit(view, action, drawn, shape, madeBy)
+        const made = inTurn?.(action) ?? action
+        if (made === action) return await applyEdit(view, action, drawn, shape, madeBy)
+        // moved: the text it was sent with lacks the other views' edits
+        for (const one of [action, made]) if ('block' in one) paragraphTexts.delete(one.block)
+        return await applyEdit(view, made, drawn && { ...drawn, text: undefined }, { before: countOf(view), last: 'block' in made ? made.block + shape.last - ('block' in action ? action.block : 0) : shape.last }, madeBy)
       } catch (error) {
         if (drawn) {
           view.failed = true
@@ -633,7 +640,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
       madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
-      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+      ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), textChange: textChangeOf(action), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
@@ -977,7 +984,7 @@ export function useNotebookDocument() {
     hasUnsavedEdits: computed(() => shared.value?.hasUnsaved() ?? false),
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
-    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown) => current().edit(view, action, drawn, madeBy),
+    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, inTurn?: NotebookEditInTurn) => current().edit(view, action, drawn, madeBy, inTurn),
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
     save: () => shared.value?.save() ?? Promise.resolve(),

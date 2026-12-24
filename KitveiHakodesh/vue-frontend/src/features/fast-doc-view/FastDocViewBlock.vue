@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUpdate, onUpdated, ref, watch, type StyleValue } from 'vue'
+import { onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch, type StyleValue } from 'vue'
 import { domOffset, placeCaret } from '@/features/notebooks/notebookDomText'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
 import { vFastDocViewTabs } from './fastDocViewTabs'
 import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
-import { isTypedRootLetGo, rootDrawn } from './fastDocViewTypedRoots'
+import { isTypedRootLetGo, rootDrawn, rootReplaced } from './fastDocViewTypedRoots'
 
 /**
  * One FastDocView block as the reader draws it: its column (the section's text width) and its text
@@ -36,7 +36,7 @@ const redraws = ref(0)
 watch([() => props.block, () => props.html] as const, ([block, html], [, before]) => {
   const root = textRoot.value
   if (!root) return
-  if (html !== before) { rootDrawn(root); return }
+  if (html !== before) { rootReplaced(root); rootDrawn(root); return }
   if (!block || !props.editable || !isTypedRootLetGo(root)) return
   const read = root.ownerDocument.createElement('template')      // inert: no picture in it loads
   read.innerHTML = html
@@ -48,6 +48,7 @@ watch([() => props.block, () => props.html] as const, ([block, html], [, before]
   if (shown.isEqualNode(read.content)) rootDrawn(root)
   else redraws.value++
 }, { flush: 'post' })
+onBeforeUnmount(() => { if (textRoot.value) rootReplaced(textRoot.value) })
 onBeforeUpdate(() => {
   caretOffset = null
   const root = textRoot.value

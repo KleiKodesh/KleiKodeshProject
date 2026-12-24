@@ -92,3 +92,24 @@ describe('a block drawn again from the file', () => {
     expect(text().innerHTML).toBe('<p>abxc</p>')
   })
 })
+
+describe('an IME composing in a block (it ends when our code replaces its nodes)', () => {
+  it('is told when the HTML is written anew and when the row goes, not when the browser takes nodes out', async () => {
+    const given = shallowRef<string | null>('<p>abc</p>')
+    const host = document.createElement('div')
+    createApp(defineComponent({ render: () => given.value === null ? null : h(FastDocViewBlock, { html: given.value, block: {}, editable: true }) })).mount(host)
+    const root = host.querySelector('.fast-doc-view-block-text')!
+    const replaced = vi.fn()
+    rootTypedInto(root, () => true, replaced)
+    root.querySelector('p')!.replaceChildren('x')
+    await nextTick()
+    expect(replaced).not.toHaveBeenCalled()
+    given.value = '<p>abcd</p>'
+    await nextTick()
+    expect(replaced).toHaveBeenCalledTimes(1)
+    rootTypedInto(root, () => true, replaced)
+    given.value = null
+    await nextTick()
+    expect(replaced).toHaveBeenCalledTimes(2)
+  })
+})

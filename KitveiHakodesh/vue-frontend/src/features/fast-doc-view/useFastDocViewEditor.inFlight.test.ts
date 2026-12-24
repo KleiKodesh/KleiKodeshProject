@@ -6,7 +6,7 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
-import { isTypedRootLetGo } from './fastDocViewTypedRoots'
+import { isTypedRootLetGo, rootReplaced } from './fastDocViewTypedRoots'
 
 // a test that failed leaves its editor and host in the document: the next one starts clean
 const running: (() => void)[] = []
@@ -203,7 +203,7 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.forTests.onCompositionStart()
     expect(t.editor.composedBlock()).toBe(1)
     root.replaceWith(root.cloneNode(true))
-    await Promise.resolve()
+    rootReplaced(root)      // as FastDocViewBlock tells
     expect(t.editor.composedBlock()).toBeNull()
     expect(t.editor.isBlockHeld(1)).toBe(false)
     expect(t.fastDocument.refetchBlocks).toHaveBeenCalledWith([1])
