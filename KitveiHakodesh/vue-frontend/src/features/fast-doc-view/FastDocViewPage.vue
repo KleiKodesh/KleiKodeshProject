@@ -941,8 +941,10 @@ const breadcrumbEntries = computed<PdfOutlineEntry[]>(() => {
     return { id: node.id as number, text: node.text, fullPath, parentPath }
   })
 })
-watch([activeOutlineNodeId, breadcrumbEntries], ([id]) => {
-  const tocPath = id != null ? breadcrumbEntries.value.find((entry) => entry.id === id)?.fullPath : undefined
+// the current heading's path alone: the list of all is made when the breadcrumb asks for it (LibreOffice's Navigator likewise
+// does nothing while it is not shown: content.cxx SwContentTree::TimerUpdate)
+const currentTocPath = computed(() => headingPlace()?.join(OUTLINE_SEPARATOR))
+watch(currentTocPath, (tocPath) => {
   const tab = tabStore.tabs.find((t) => t.id === tabId)
   if (tab && tab.tocPath !== tocPath) tabStore.updateTabWithoutHistory(tabId, { tocPath })
 }, { immediate: true })
