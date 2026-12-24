@@ -80,7 +80,11 @@ export async function runFieldCounters({ page, check, waitFor, root, consoleErro
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   }
   const caption = (number) => `${CAPTION} ${number}`
-  /** Asked again: a jump made while the Pages view is still coming up is lost (command-speed-scenario.mjs scrollTo). */
+  /**
+   * Asked again only because of a known fault of the Pages view, not of this check: a jump made while its pages are being laid out (the view
+   * coming up, or right after an edit) can be lost, the reader left where they were (notebook-live 51540860454: 2005 after a heading was made;
+   * pagedView.ts showAnchor drops the false showRow answers). To be asked once again when that is fixed.
+   */
   async function scrollTo(block) {
     for (let i = 0; i < 5; i++) {
       await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
