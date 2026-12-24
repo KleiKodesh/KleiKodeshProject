@@ -2585,6 +2585,31 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `the key replaced the selection; undo restored it (${blocksBefore} blocks, ${atStart.size} drawn at the start; the first ${heights.rows} rows ${heights.px} px, viewport ${heights.viewport} px, scrolled ${heights.scroll})`
   })
 
+  // VS Code textFileEditorModel.ts doSave closes the undo element (pushStackElement): typing after a save is a step of its own
+  await check('notebook: typing, its autosave, typing on: one Ctrl+Z takes back only what came after the save', async () => {
+    const autoSaved = await page.evaluate(() => { const s = window.__khTest.settingsStore, was = s.fastDocViewAutoSave; s.fastDocViewAutoSave = true; return was })
+    try {
+      await caretToEnd()
+      await settle()
+      const lastText = async () => [...await drawnRows(page)].filter(([, text]) => text !== '').sort(([a], [b]) => a - b).at(-1)[1]
+      const start = await lastText()
+      await page.keyboard.type('אב', { delay: 30 })
+      const t0 = Date.now()
+      // no Ctrl+S: the file is only watched
+      await waitFor('the autosave in the file', async () => { try { return readDocx(file, scratch).paragraphs.includes(start + 'אב') } catch { return false } }, 20_000, 200)
+      const savedMs = Date.now() - t0
+      await page.keyboard.type('גד', { delay: 30 })
+      await settle()
+      if (await lastText() !== start + 'אבגד') throw new Error(`typed on after the autosave: ${JSON.stringify(await lastText())}`)
+      for (const [want, what] of [[start + 'אב', 'one Ctrl+Z: the typing after the save'], [start, 'the next: the typing before it']]) {
+        await page.keyboard.press('Control+z')
+        await settle()
+        if (await lastText() !== want) throw new Error(`${what}: ${JSON.stringify(await lastText())}, want ${JSON.stringify(want)}`)
+      }
+      return `autosaved after ${savedMs} ms; two steps`
+    } finally { await page.evaluate((was) => { window.__khTest.settingsStore.fastDocViewAutoSave = was }, autoSaved) }
+  })
+
   await check('notebook: a typed service error round-trips the pipe (code + data through the AOT MessagePack envelope)', async () => {
     const errorsBefore = consoleErrors.length
     // a split far past the first paragraph's text: FastDocView refuses it as a place outside the paragraph

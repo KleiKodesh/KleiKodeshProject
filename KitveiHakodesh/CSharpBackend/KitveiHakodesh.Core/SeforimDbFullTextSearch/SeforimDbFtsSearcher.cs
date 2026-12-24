@@ -263,8 +263,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public List<FtsHit> EvaluateLines(
             SeforimDbFtsEngine engine, string query, IReadOnlyList<long> lineIds,
             int maxWordDistance, bool requireOrdered, int contextWords, FtsTermTable terms,
-            CancellationToken cancellationToken = default, IReadOnlyList<long>? positions = null)
+            CancellationToken cancellationToken = default, IReadOnlyList<long>? positions = null, bool relevanceOnly = false)
         {
+            if (relevanceOnly) return RelevanceInputs(engine.Index, query, lineIds, positions, maxWordDistance, requireOrdered, contextWords, terms, cancellationToken);
             if (engine.Index.HasPositions)
                 return WindowsFromPositions(engine.Index, query, lineIds, positions, maxWordDistance, requireOrdered, contextWords, terms, out _, cancellationToken);
             var results = new List<SearchResult>(engine.Index.EvaluateLines(query, lineIds, cancellationToken));
@@ -357,7 +358,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             var passing = new List<FtsHit>(results.Count);
             foreach (var r in results)
             {
-                var hit = new FtsHit { LineId = r.LineId, BookId = r.Placement.BookId, IndexPosition = r.IndexPosition, SnippetFlags = FtsHit.SnippetFlagPending };
+                var hit = new FtsHit
+                {
+                    LineId = r.LineId, BookId = r.Placement.BookId, IndexPosition = r.IndexPosition,
+                    SnippetFlags = FtsHit.SnippetFlagPending | FtsHit.SnippetFlagPositions,
+                };
                 if (hiddenBookIds != null && hiddenBookIds.Contains((int)hit.SourceBookId)) continue;
                 passing.Add(hit);
             }
@@ -421,11 +426,40 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     Score = s.Score,
                     WordDistance = s.WordDistance,
                     SnippetMarks = marks,
-                    SnippetFlags = (s.LeadingEllipsis ? FtsHit.SnippetFlagLeadingEllipsis : 0)
+                    SnippetFlags = FtsHit.SnippetFlagPositions
+                                 | (s.LeadingEllipsis ? FtsHit.SnippetFlagLeadingEllipsis : 0)
                                  | (s.TrailingEllipsis ? FtsHit.SnippetFlagTrailingEllipsis : 0)
                                  | (s.IsShort(contextWords) ? FtsHit.SnippetFlagShort : 0),
                 });
                 texts[lineId] = ShownText(text);
+            }
+            return hits;
+        }
+
+        /// <summary>
+        /// What the relevance sort reads of each hit, with no text: on an index with positions its word distance and
+        /// the term ids of its snippet marks in document order (<see cref="FtsSeforimIndex.RelevanceInputs"/>), as
+        /// hits whose <see cref="FtsHit.SnippetMarks"/> hold (0, 0, term id) triples and no window
+        /// (<see cref="FtsHit.SnippetFlagPositions"/>). Without positions: every hit was located during the search
+        /// and carries its marks already, so nothing is returned.
+        /// </summary>
+        private static List<FtsHit> RelevanceInputs(FtsSeforimIndex index, string query, IReadOnlyList<long> lineIds,
+            IReadOnlyList<long>? positions, int maxWordDistance, bool requireOrdered, int contextWords, FtsTermTable terms,
+            CancellationToken cancellationToken)
+        {
+            var hits = new List<FtsHit>();
+            if (!index.HasPositions) return hits;
+            var found = index.RelevanceInputs(query, lineIds, positions ?? Array.Empty<long>(), maxWordDistance, requireOrdered,
+                contextWords, out var sessionTerms, cancellationToken);
+            foreach (var (lineId, distance, termIds) in found)
+            {
+                var marks = new int[termIds.Length * 3];
+                for (int m = 0; m < termIds.Length; m++)
+                {
+                    int t = termIds[m];
+                    marks[m * 3 + 2] = terms.IdOf(t >= 0 && t < sessionTerms.Count ? sessionTerms[t] : "");
+                }
+                hits.Add(new FtsHit { LineId = lineId, WordDistance = distance, SnippetMarks = marks, SnippetFlags = FtsHit.SnippetFlagPositions });
             }
             return hits;
         }
