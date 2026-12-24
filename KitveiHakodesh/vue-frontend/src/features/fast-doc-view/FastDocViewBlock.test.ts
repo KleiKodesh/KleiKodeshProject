@@ -2,8 +2,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick, shallowRef } from 'vue'
 
-// it exports a function named `then`: vitest's import() of it takes the module for a promise
-vi.mock('./fastDocViewShapeText', () => ({ vFastDocViewShapeText: {} }))
 // jsdom has none (the tab spans measure with it)
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 
@@ -11,16 +9,17 @@ import FastDocViewBlock from './FastDocViewBlock.vue'
 import * as notebookDomText from '@/features/notebooks/notebookDomText'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 
-/** The block mounted, its text element, and what the page gives it: `read` is a read from the file (or the block moved: another object). */
+/** The block mounted, its text element, and what the page gives it: `read` is a read from the file, `moved` a block to be read again that an edit above moved. */
 function mounted(html: string) {
-  const given = shallowRef({ html, block: {} })
+  const given = shallowRef<{ html: string; block?: object }>({ html, block: {} })
   const host = document.createElement('div')
   createApp(defineComponent({ render: () => h(FastDocViewBlock, { html: given.value.html, block: given.value.block, editable: true }) })).mount(host)
   const text = () => host.querySelector('.fast-doc-view-block-text')!
+  const moved = async () => { given.value = { html: given.value.html }; await nextTick(); await nextTick() }
   const read = async (now: string) => { given.value = { html: now, block: {} }; await nextTick(); await nextTick() }
   /** The browser's typing: the element's text alone; `held`: the editor holds it. */
   const typed = (now: string, held: { value: boolean }) => { rootTypedInto(text(), () => held.value); text().querySelector('p')!.firstChild!.nodeValue = now }
-  return { text, read, typed }
+  return { text, read, moved, typed }
 }
 
 describe('a block drawn again from the file', () => {
@@ -54,6 +53,15 @@ describe('a block drawn again from the file', () => {
     expect(text()).toBe(root)
     expect(reads).not.toHaveBeenCalled()
     reads.mockRestore()
+  })
+
+  it('keeps a letter in the file already while its block is still to be read again', async () => {
+    const { text, moved, read, typed } = mounted('<p>abc</p>')
+    typed('abxc', { value: false })
+    await moved()                        // an Enter above: the old HTML, the letter not in it yet
+    expect(text().textContent).toBe('abxc')
+    await read('<p>abxc</p>')
+    expect(text().textContent).toBe('abxc')
   })
 
   it('takes another HTML as before, in the same element', async () => {

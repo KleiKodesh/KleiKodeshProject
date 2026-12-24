@@ -29,7 +29,7 @@ const SVG_SHAPES = 'path, rect, ellipse, circle, line, polyline, polygon'
 const numbers = (value: string | undefined) => (value ?? '').trim().split(/\s+/).map(Number)
 
 /** `first` applied, then `then` (the library's WordAffine.Then). */
-export function then(first: Matrix, second: Matrix): Matrix {
+function then(first: Matrix, second: Matrix): Matrix {
   const [a, b, c, d, e, f] = first, [A, B, C, D, E, F] = second
   return [A * a + C * b, B * a + D * b, A * c + C * d, B * c + D * d, A * e + C * f + E, B * e + D * f + F]
 }
