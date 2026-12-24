@@ -304,7 +304,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     FirstBlockIndex = s.FirstBlockIndex, TextWidthTwips = s.TextWidthTwips, ColumnLeftTwips = s.ColumnLeftTwips,
                     TopMarginTwips = s.TopMarginTwips, BottomMarginTwips = s.BottomMarginTwips, PageWidthTwips = s.PageWidthTwips,
                     PageHeightTwips = s.PageHeightTwips, ColumnCount = s.ColumnCount, ColumnSpacingTwips = s.ColumnSpacingTwips,
-                    HasColumnSeparator = s.HasColumnSeparator, Start = s.Start.ToString(), IsRightToLeft = s.IsRightToLeft,
+                    HasColumnSeparator = s.HasColumnSeparator, AreColumnsOfPage = s.AreColumnsOfPage, Start = s.Start.ToString(), IsRightToLeft = s.IsRightToLeft,
                     HasTitlePage = s.HasTitlePage, IsColumnBalanceOff = s.IsColumnBalanceOff, HeaderDistanceTwips = s.HeaderDistanceTwips,
                     FooterDistanceTwips = s.FooterDistanceTwips, PageNumberStart = s.PageNumberStart, PageNumberFormat = s.PageNumberFormat,
                     Headers = new FastDocViewHeaderFooterIds

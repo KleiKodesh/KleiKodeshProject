@@ -231,6 +231,8 @@ export interface FastDocViewPageSection {
   columnCount: number
   columnSpacingTwips: number
   hasColumnSeparator: boolean
+  /** The columns are the page style's own (.odt): their line runs down the whole page body. */
+  areColumnsOfPage?: boolean
   start: 'Unknown' | 'NextPage' | 'Continuous' | 'EvenPage' | 'OddPage' | 'NextColumn'
   isRightToLeft: boolean
   hasTitlePage: boolean

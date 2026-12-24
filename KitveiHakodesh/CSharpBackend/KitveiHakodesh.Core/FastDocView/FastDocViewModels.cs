@@ -305,6 +305,8 @@ public sealed class FastDocViewPageSection
     public int ColumnCount { get; set; } = 1;
     public int ColumnSpacingTwips { get; set; } = -1;
     public bool HasColumnSeparator { get; set; }
+    /// <summary>The columns are the page style's own (.odt): the line between them runs down the whole page body.</summary>
+    public bool AreColumnsOfPage { get; set; }
     /// <summary>Unknown, NextPage, Continuous, EvenPage, OddPage, NextColumn.</summary>
     public string Start { get; set; } = "Unknown";
     public bool IsRightToLeft { get; set; }

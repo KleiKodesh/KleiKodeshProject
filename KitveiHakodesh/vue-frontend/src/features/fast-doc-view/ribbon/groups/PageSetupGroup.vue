@@ -8,21 +8,19 @@ export const ribbonGroup: RibbonGroupMeta = { id: 'pageSetup', tab: 'layout', or
  * Layout > Page Setup, as Word's: Margins, Orientation, Size and Columns galleries, each choice lit when it is the current section's,
  * applied to the section of the selection's first block (Word's "Apply to: This section"; one undo step). The margin presets are
  * Word's (LibreOffice's sidebar has the same values, sw/source/uibase/sidebar/PageMarginUtils.hxx: Narrow 720, Moderate 1080 left / right, Normal 1440, Wide 2880 left / right, in twips).
- * Orientation turns the margins with the paper, as Word does (LibreOffice's PageOrientationControl::ExecuteOrientationChange keeps them).
- * Columns, as Word's gallery: One, Two, Three (equal, 0.5 in apart), Left, Right (two columns, the narrow one a third of what the space
- * leaves, on that side - LibreOffice's sidebar presets give it a third of the text width, sw/source/uibase/uiview/viewtab.cxx
- * SID_ATTR_PAGE_COLUMN), More Columns (ColumnsDialog). "Left" is the first column (w:col order); in a right-to-left section Word may
- * mirror it - not checked.
+ * Orientation turns the paper and keeps the margins (LibreOffice's PageOrientationControl::ExecuteOrientationChange).
+ * Columns, of Word's gallery: One, Two, Three (equal, 0.5 in apart) and More Columns (ColumnsDialog). Not Left and Right: the Pages view draws
+ * columns of different widths equally wide.
  */
-import { ref } from 'vue'
+import { shallowRef } from 'vue'
 import { IconChevronDown12Regular, IconColumnTriple20Regular, IconDocumentMargins20Regular, IconOrientation20Regular, IconPageFit20Regular } from '@iconify-prerendered/vue-fluent'
 import { useI18n } from 'vue-i18n'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import type { FastDocViewColumns, FastDocViewPageSetup } from '@/webview-host/notebooksApi'
 import ColumnsDialog from '../ColumnsDialog.vue'
-import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
+import { useRibbonContext, useRibbonMenu, type RibbonLayoutPlace } from '../fastDocViewRibbon'
 
-const layout = useRibbonContext().layout
+const { layout, editing } = useRibbonContext()
 const { menuRef, menuItems, openMenu, hide } = useRibbonMenu()
 const { t } = useI18n()
 
@@ -51,39 +49,47 @@ const SIZE_SLACK = 20
 
 /** Word's spacing between preset columns: 0.5 in. */
 const COLUMN_SPACE = 720
-const textWidth = (setup: FastDocViewPageSetup) => setup.pageWidth - setup.left - setup.right - setup.gutter
+const textWidth = (setup: FastDocViewPageSetup) => setup.pageWidth - setup.left - setup.right - (setup.isGutterAtTop ? 0 : setup.gutter)
 const even = (count: number): FastDocViewColumns => ({ count, space: COLUMN_SPACE, hasSeparator: false, widths: [], spaces: [] })
-/** The Columns dialog, open on the section's columns and text width. */
-const dialog = ref<{ current: FastDocViewColumns; textWidth: number } | null>(null)
+/** The Columns dialog, open on the section's columns and text width. It takes the focus; closed, the caret or selection is put `back`. */
+const dialog = shallowRef<{ current: FastDocViewColumns; textWidth: number; place: RibbonLayoutPlace; back: (() => void) | undefined } | null>(null)
 
 async function openColumns(event: MouseEvent) {
   const columns = layout?.columns
   if (!columns) return
   const anchor = event.currentTarget as HTMLElement
-  const [current, setup] = await Promise.all([columns.current(), layout.current()])
+  const place = layout.place(), back = editing?.keepCaret?.()
+  const [current, setup] = await Promise.all([columns.current(place), layout.current(place)])
   const item = (id: string, checked: boolean, next: () => FastDocViewColumns): ContextMenuItem =>
-    ({ type: 'checkbox', label: t(`fastDocView.columnsGroup.${id}`), checked, onChange: () => { hide(); columns.apply(() => next()) } })
+    ({ type: 'checkbox', label: t(`fastDocView.columnsGroup.${id}`), checked, onChange: () => { hide(); columns.apply(() => next(), place) } })
   const isEven = current.widths.length === 0
   openMenu(anchor, [
     item('one', current.count === 1, () => even(1)),
     item('two', current.count === 2 && isEven, () => even(2)),
     item('three', current.count === 3 && isEven, () => even(3)),
     { type: 'separator' },
-    { label: t('fastDocView.columnsGroup.more'), action: () => { hide(); dialog.value = { current, textWidth: textWidth(setup) } } },
+    { label: t('fastDocView.columnsGroup.more'), action: () => { hide(); dialog.value = { current, textWidth: textWidth(setup), place, back } } },
   ])
 }
 
-function applyDialog(columns: FastDocViewColumns) {
+function closeDialog() {
+  const open = dialog.value
   dialog.value = null
-  layout?.columns?.apply(() => columns)
+  open?.back?.()
+}
+function applyDialog(columns: FastDocViewColumns) {
+  const place = dialog.value?.place ?? null
+  closeDialog()
+  layout?.columns?.apply(() => columns, place)
 }
 
 async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size') {
   if (!layout) return
   const anchor = event.currentTarget as HTMLElement
-  const current = await layout.current()
+  const place = layout.place()
+  const current = await layout.current(place)
   const item = (label: string, checked: boolean, change: (setup: FastDocViewPageSetup) => FastDocViewPageSetup): ContextMenuItem =>
-    ({ type: 'checkbox', label, checked, onChange: () => { hide(); layout.apply(change) } })
+    ({ type: 'checkbox', label, checked, onChange: () => { hide(); layout.apply(change, place) } })
   let items: ContextMenuItem[]
   if (kind === 'margins') {
     items = MARGINS.map(preset => item(t(`fastDocView.pageSetupGroup.margins.${preset.id}`),
@@ -100,6 +106,8 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
   } else {
     const short = Math.min(current.pageWidth, current.pageHeight), long = Math.max(current.pageWidth, current.pageHeight)
     items = SIZES.map(size => item(t(`fastDocView.pageSetupGroup.sizes.${size.id}`), Math.abs(short - size.width) <= SIZE_SLACK && Math.abs(long - size.height) <= SIZE_SLACK, (setup) => {
+      // the size it has already, by a twip less or more: the file's own numbers stay
+      if (Math.abs(Math.min(setup.pageWidth, setup.pageHeight) - size.width) <= SIZE_SLACK && Math.abs(Math.max(setup.pageWidth, setup.pageHeight) - size.height) <= SIZE_SLACK) return setup
       const landscape = setup.pageWidth > setup.pageHeight
       return ({ ...setup, pageWidth: landscape ? size.height : size.width, pageHeight: landscape ? size.width : size.height, isLandscape: landscape })
     }))
@@ -123,7 +131,7 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
       <IconColumnTriple20Regular /><IconChevronDown12Regular class="arrow" />
     </button>
     <ContextMenu ref="menuRef" :items="menuItems" />
-    <ColumnsDialog v-if="dialog" :current="dialog.current" :text-width="dialog.textWidth" @apply="applyDialog" @close="dialog = null" />
+    <ColumnsDialog v-if="dialog" :current="dialog.current" :text-width="dialog.textWidth" @apply="applyDialog" @close="closeDialog" />
   </div>
 </template>
 

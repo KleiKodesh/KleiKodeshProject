@@ -5,7 +5,7 @@
  * twips. With columns of their own widths the last column takes what the others leave of the text width, as LibreOffice's
  * SectionPropertyMap::ApplyColumnProperties gives the last column the remainder (sw/source/writerfilter/dmapper/PropertyMap.cxx).
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DialogShell from '@/components/DialogShell.vue'
 import type { FastDocViewColumns } from '@/webview-host/notebooksApi'
@@ -25,51 +25,71 @@ const twips = (value: number | string) => {
   const n = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(n) ? Math.round(n * perUnit.value) : 0
 }
+/** A field's length: the file's own twips `kept` while the field shows them (a hundredth of a unit is up to 14 twips). */
+const lengthOf = (value: number | string, kept: number) => (value === shown(kept) ? kept : twips(value))
 /** A length for display: "—" when it is not a number. */
 const shownText = (twipsValue: number) => (Number.isFinite(twipsValue) ? String(shown(twipsValue)) : '—')
 
+/** What the count field holds, half typed or empty too; the columns follow the last number that can be a count. */
+const typedCount = ref<number | ''>(props.current.count)
 const count = ref(props.current.count)
 const separator = ref(props.current.hasSeparator)
 const equal = ref(props.current.widths.length === 0)
 const space = ref(shown(props.current.space))
 /** Columns of their own widths, in the unit shown: width and space after (the last one's space unused). */
 const columns = ref(props.current.widths.length > 0
-  ? props.current.widths.map((width, i) => ({ width: shown(width), space: shown(props.current.spaces[i] ?? 0) }))
+  ? props.current.widths.map((width, i) => columnOf(width, props.current.spaces[i] ?? 0))
   : evenColumns(props.current.count, props.current.space))
 
 function evenColumns(n: number, spaceTwips: number) {
   const width = Math.max(MIN_WIDTH, Math.floor((props.textWidth - spaceTwips * (n - 1)) / Math.max(1, n)))
-  return Array.from({ length: n }, () => ({ width: shown(width), space: shown(spaceTwips) }))
+  return Array.from({ length: n }, () => columnOf(width, spaceTwips))
 }
+/** A column's fields, and the twips they stand for as long as they are not typed in. */
+function columnOf(width: number, spaceTwips: number) {
+  return { width: shown(width), space: shown(spaceTwips), kept: { width, space: spaceTwips } }
+}
+const spaceTwips = computed(() => Math.max(0, lengthOf(space.value, props.current.space)))
 
+const countOf = (typed: number) => Math.min(MAX_COLUMNS, Math.max(1, Math.round(typed)))
+watch(typedCount, (typed) => { if (typeof typed === 'number' && typed >= 1) count.value = countOf(typed) })
+/** Left: the field shows the count the columns have (LibreOffice's spin field formats what was typed when the focus leaves it). */
+const showCount = () => { typedCount.value = count.value }
 // a new count: the columns laid out evenly again (Word's dialog does the same)
-watch(count, (n) => {
-  const clamped = Math.min(MAX_COLUMNS, Math.max(1, Math.round(n || 1)))
-  if (clamped !== n) { count.value = clamped; return }
-  columns.value = evenColumns(clamped, twips(space.value || 0))
-})
+watch(count, (n) => { columns.value = evenColumns(n, spaceTwips.value) })
+
+const countField = ref<HTMLInputElement | null>(null)
+onMounted(() => { countField.value?.focus(); countField.value?.select() })
+
+type ColumnFields = ReturnType<typeof columnOf>
+const widthOf = (column: ColumnFields) => lengthOf(column.width, column.kept.width)
+const spaceOf = (column: ColumnFields) => lengthOf(column.space, column.kept.space)
 
 /** The last column's width: what the others and the spaces leave of the text width. */
 const lastWidth = computed(() => {
   const list = columns.value
   let used = 0
-  for (let i = 0; i < list.length - 1; i++) used += twips(list[i]!.width) + twips(list[i]!.space)
+  for (let i = 0; i < list.length - 1; i++) used += widthOf(list[i]!) + spaceOf(list[i]!)
   return props.textWidth - used
 })
 
 const result = computed<FastDocViewColumns>(() => {
-  const n = Number.isFinite(count.value) ? count.value : 1
-  if (n <= 1 || equal.value) return { count: n, space: Math.max(0, twips(space.value || 0)), hasSeparator: n > 1 && separator.value, widths: [], spaces: [] }
+  const n = count.value, { current } = props
+  const hasSeparator = separator.value === current.hasSeparator ? current.hasSeparator : n > 1 && separator.value
+  if (n <= 1 || equal.value) return { count: n, space: spaceTwips.value, hasSeparator, widths: [], spaces: [] }
   const list = columns.value
+  // the widths the file has, none typed over: as they are, the last one too
+  if (n === current.widths.length && list.every((column, i) => widthOf(column) === current.widths[i] && spaceOf(column) === (current.spaces[i] ?? 0))) return { ...current, hasSeparator }
   return {
-    count: n, space: Math.max(0, twips(list[0]?.space ?? 0)), hasSeparator: separator.value,
-    widths: list.map((column, i) => (i === list.length - 1 ? lastWidth.value : twips(column.width))),
-    spaces: list.map((column, i) => (i === list.length - 1 ? 0 : twips(column.space))),
+    count: n, space: Math.max(0, spaceOf(list[0]!)), hasSeparator,
+    widths: list.map((column, i) => (i === list.length - 1 ? lastWidth.value : widthOf(column))),
+    spaces: list.map((column, i) => (i === list.length - 1 ? 0 : spaceOf(column))),
   }
 })
 
 const fits = computed(() => {
   const r = result.value
+  if (r.widths === props.current.widths) return true      // the file's own
   if (r.count < 1 || r.count > MAX_COLUMNS) return false
   if (r.widths.length === 0) return r.count === 1 || (props.textWidth - r.space * (r.count - 1)) / r.count >= MIN_WIDTH
   if (!r.widths.every((width) => width >= MIN_WIDTH) || !r.spaces.every((s) => s >= 0)) return false
@@ -89,7 +109,7 @@ function ok() {
     <div class="columns-dialog" @keydown.stop @keydown.enter.prevent="!$event.isComposing && ok()">
       <label class="columns-row">
         <span>{{ t('fastDocView.columnsGroup.count') }}</span>
-        <input v-model.number="count" type="number" min="1" :max="MAX_COLUMNS" data-test="columns-count" />
+        <input ref="countField" v-model.number="typedCount" type="number" min="1" :max="MAX_COLUMNS" data-test="columns-count" @change="showCount" @blur="showCount" />
       </label>
       <label class="columns-row check">
         <input v-model="separator" type="checkbox" :disabled="count < 2" data-test="columns-separator" />

@@ -2059,8 +2059,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** The page setup of the section of the selection's first block (Layout > Margins / Orientation / Size light the current one). */
-  function pageSetupHere(): Promise<FastDocViewPageSetup> {
-    const blocks = selectedBlocks()
+  function pageSetupHere(blocks = selectedBlocks()): Promise<FastDocViewPageSetup> {
     return session.pageSetup?.(blocks?.[0] ?? 0) ?? Promise.resolve(DEFAULT_PAGE_SETUP)
   }
 
@@ -2068,8 +2067,8 @@ export function useFastDocViewEditor(options: {
    * Layout > Margins / Orientation / Size: the section of the selection's first block (Word's "Apply to: This section") gets
    * `change(current)` - the current setup read from that section, after the edits before - one undo step, in its turn.
    */
-  function setPageSetup(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup): void {
-    const blocks = selectedBlocks() ?? [0, 0]
+  function setPageSetup(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup, at = selectedBlocks()): void {
+    const blocks = at ?? [0, 0]
     run(async () => {
       const current = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
       const next = change(current)
@@ -2080,8 +2079,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** The columns of the section of the selection's first block (Layout > Columns lights the current choice; its dialog opens on it). */
-  function columnsHere(): Promise<FastDocViewColumns> {
-    const blocks = selectedBlocks()
+  function columnsHere(blocks = selectedBlocks()): Promise<FastDocViewColumns> {
     return session.columns?.(blocks?.[0] ?? 0) ?? Promise.resolve(DEFAULT_COLUMNS)
   }
 
@@ -2096,8 +2094,8 @@ export function useFastDocViewEditor(options: {
    * Layout > Columns: the section of the selection's first block (Word's "Apply to: This section") gets `change(current, setup)` -
    * its columns and page setup read from that section after the edits before - one undo step, in its turn.
    */
-  function setColumns(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns): void {
-    const blocks = selectedBlocks() ?? [0, 0]
+  function setColumns(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns, at = selectedBlocks()): void {
+    const blocks = at ?? [0, 0]
     run(async () => {
       const current = await (session.columns?.(blocks[0]) ?? Promise.resolve(DEFAULT_COLUMNS))
       const setup = await (session.pageSetup?.(blocks[0]) ?? Promise.resolve(DEFAULT_PAGE_SETUP))
@@ -3384,6 +3382,7 @@ export function useFastDocViewEditor(options: {
     setPageSetup,
     columnsHere,
     setColumns,
+    selectedBlocks,
     caretToNoteReferenceInRow,
     caretToNoteReference,
     /** The caret put at `place` once its row is drawn (a dialog closed: the caret back where it was). */

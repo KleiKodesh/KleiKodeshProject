@@ -91,15 +91,20 @@ export interface FastDocViewRibbonContext {
   layout?: FastDocViewRibbonLayout | null
 }
 
+/** The first and last block selected when a menu opened: its choices, and a dialog that took the focus, act on that section. */
+export type RibbonLayoutPlace = [first: number, last: number] | null
+
 export interface FastDocViewRibbonLayout {
-  /** The page setup of the selection's first section (the galleries light the current choice). */
-  current(): Promise<FastDocViewPageSetup>
-  /** The selection's section gets `change(current)`, one undo step. */
-  apply(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup): void
-  /** Layout > Columns: the selection's section's columns, and a change of them (given its page setup), one undo step. */
+  /** The blocks selected now (the caret's; in a note, its reference's). */
+  place(): RibbonLayoutPlace
+  /** The page setup of the place's first section (the galleries light the current choice). */
+  current(place: RibbonLayoutPlace): Promise<FastDocViewPageSetup>
+  /** The place's section gets `change(current)`, one undo step. */
+  apply(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup, place: RibbonLayoutPlace): void
+  /** Layout > Columns: the section's columns, and a change of them (given its page setup), one undo step. */
   columns?: {
-    current(): Promise<FastDocViewColumns>
-    apply(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns): void
+    current(place: RibbonLayoutPlace): Promise<FastDocViewColumns>
+    apply(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns, place: RibbonLayoutPlace): void
   }
 }
 

@@ -249,6 +249,8 @@ public sealed class FastDocViewPageSetup
     public int Header { get; set; }
     public int Footer { get; set; }
     public int Gutter { get; set; }
+    /// <summary>Read only (settings.xml w:gutterAtTop): the gutter is at the top of the page and takes nothing from the text width.</summary>
+    public bool IsGutterAtTop { get; set; }
 }
 
 /// <summary>A section's text columns in twips (Word's Columns dialog; FastDocView DocxColumns): <see cref="Widths"/> / <see cref="Spaces"/> empty = equal columns <see cref="Space"/> apart.</summary>
@@ -1128,7 +1130,7 @@ public sealed partial class FastDocViewOpenDocuments
             return new FastDocViewPageSetup
             {
                 PageWidth = setup.PageWidth, PageHeight = setup.PageHeight, IsLandscape = setup.IsLandscape, Top = setup.Top, Right = setup.Right,
-                Bottom = setup.Bottom, Left = setup.Left, Header = setup.Header, Footer = setup.Footer, Gutter = setup.Gutter,
+                Bottom = setup.Bottom, Left = setup.Left, Header = setup.Header, Footer = setup.Footer, Gutter = setup.Gutter, IsGutterAtTop = docx.IsGutterAtTop,
             };
         });
 

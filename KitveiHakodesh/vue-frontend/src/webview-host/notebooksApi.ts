@@ -204,6 +204,8 @@ export interface FastDocViewPageSetup {
   header: number
   footer: number
   gutter: number
+  /** Read only (the document's settings): the gutter is at the top of the page, not beside the text. */
+  isGutterAtTop?: boolean
 }
 
 /** Word's new document (a section without w:pgSz / w:pgMar reads as this, FastDocView DocxPageSetup.Default): Letter, 1 in margins. */

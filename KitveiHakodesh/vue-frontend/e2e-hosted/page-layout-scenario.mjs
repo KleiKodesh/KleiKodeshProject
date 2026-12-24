@@ -356,16 +356,17 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
 
   // a kept table taller than a page (every row's first paragraph w:keepNext), after a title that keeps with it: in compatibility mode 15
   // the title stands alone on the next page and the table starts the page after; without a mode (older Word) the title moves on with the
-  // table, which splits. FastDocView's fixtures (test-data/paged-tables, make-table-keep-fixtures.py) and Word's own pages of their texts
-  // (word-pages.txt, read from Word). Case One is LibreOffice's tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2: text, a
+  // table, which splits. LibreOffice has one way for every mode, the title with the table, and so have we: where the list gives our own
+  // pages beside Word's (FastDocView NOTES.md, keep-with-next), those are asked for. FastDocView's fixtures (test-data/paged-tables,
+  // make-table-keep-fixtures.py) and Word's own pages of their texts (word-pages.txt, read from Word). Case One is LibreOffice's tdf91083_tableKeep2 layout (ww8export tesTdf91083_tableKeep2: text, a
   // keeping paragraph, the table), case Two 22 lines of text, then the table
-  for (const [fixture, mode] of [['table-keep-no-mode-v2.docx', 'without a compatibility mode'], ['table-keep-v2.docx', 'in compatibility mode 15']]) await check(`page layout: a kept table taller than a page and its title on Word's pages, ${mode}`, async () => {
+  for (const [fixture, mode] of [['table-keep-no-mode-v2.docx', 'without a compatibility mode'], ['table-keep-v2.docx', 'in compatibility mode 15']]) await check(`page layout: a kept table taller than a page and its title on their pages, ${mode}`, async () => {
     const fixtures = path.join(frontendDir, '..', 'FastDocView', 'test-data', 'paged-tables')
     const keepFile = path.join(root, `page-layout-${fixture}`)
     fs.copyFileSync(path.join(fixtures, fixture), keepFile)
     // case -> [text, page counted from the case's first text]
     const wanted = Object.fromEntries(fs.readFileSync(path.join(fixtures, 'word-pages.txt'), 'utf8').split(/\r?\n/).map((line) => line.split('\t'))
-      .filter(([file]) => file === fixture).map(([, name, texts]) => [name, texts.split(' ').map((text) => {
+      .filter(([file]) => file === fixture).map(([, name, word, ours]) => [name, (ours?.replace(/^ours /, '') ?? word).split(' ').map((text) => {
         const [, kind, n, pageOffset] = /^([a-z]+)(\d+):(\d+)$/.exec(text)
         return [kind === 'row' ? `${name} row ${n} line 0` : kind === 'text' ? `${name} text ${n}` : `${name} ${kind}`, Number(pageOffset)]
       })]))
@@ -410,10 +411,10 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     const failures = [], summary = []
     for (const [name, texts] of Object.entries(wanted)) {
       const ours = texts.map(([text]) => [...(shownOn.get(text) ?? [])])
-      log(`TABLEKEEP ${fixture} case ${name}: ${texts.map(([text, offset], i) => `${text} page ${ours[i].join('+') || 'none'} (Word +${offset})`).join(', ')}`)
+      log(`TABLEKEEP ${fixture} case ${name}: ${texts.map(([text, offset], i) => `${text} page ${ours[i].join('+') || 'none'} (expected +${offset})`).join(', ')}`)
       const first = ours[0][0]
       texts.forEach(([text, offset], i) => {
-        if (ours[i].length !== 1 || ours[i][0] - first !== offset) failures.push(`${text}: on page ${ours[i].join(' and ') || 'none'}, Word ${offset} after page ${first}`)
+        if (ours[i].length !== 1 || ours[i][0] - first !== offset) failures.push(`${text}: on page ${ours[i].join(' and ') || 'none'}, expected ${offset} after page ${first}`)
       })
       summary.push(`${name} ${ours.map((numbers) => numbers.join('+')).join('/')}`)
     }
