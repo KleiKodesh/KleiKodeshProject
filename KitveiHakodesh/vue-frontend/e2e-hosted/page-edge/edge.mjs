@@ -39,11 +39,10 @@ async function setUp(html, pages, mode) {
       host.focus(); getSelection().setBaseAndExtent(...place(from), ...place(to ?? from))
     }
     window.where = () => { const s = getSelection(), root = s.focusNode.parentElement.closest('.paged-block') ?? s.focusNode.closest?.('.paged-block'); return [Number(root.dataset.block), dom.domOffset(root, s.focusNode, s.focusOffset)] }
-    if (mode === 'read') {
-      const { useFastDocViewCopy } = await at(F + 'fast-doc-view/useFastDocViewCopy.ts')
-      effectScope().run(() => useFastDocViewCopy({ viewport: () => view, isSelectAll: ref(false), blockCount: () => html.length, isRightToLeft: () => false, readBlocks: async (first, count) => html.slice(first, first + count) }))
-      return
-    }
+    // (both ways, as FastDocViewPage.vue)
+    const { useFastDocViewCopy } = await at(F + 'fast-doc-view/useFastDocViewCopy.ts')
+    effectScope().run(() => useFastDocViewCopy({ viewport: () => view, isSelectAll: ref(false), blockCount: () => html.length, isRightToLeft: () => false, readBlocks: async (first, count) => html.slice(first, first + count) }))
+    if (mode === 'read') return
     const { useFastDocViewEditor } = await at(F + 'fast-doc-view/useFastDocViewEditor.ts')
     const edit = async (one) => {
       edits.push(JSON.parse(JSON.stringify(one)))
@@ -51,7 +50,7 @@ async function setUp(html, pages, mode) {
       return { blockCount: html.length, caretBlock: 0, hasEdits: true, canUndo: true, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
     const nothing = () => {}
-    const session = { filePath: 'x.docx', edit, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {}, selectionText: async (block, offset, endBlock, endOffset) => texts.slice(block, endBlock + 1).map((text, i) => text.slice(i === 0 ? offset : 0, block + i === endBlock ? endOffset : undefined)).join('\n'), noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
+    const session = { filePath: 'x.docx', edit, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {}, selectionText: async (block, offset, endBlock, endOffset) => (window.changeAfterEdit && edits.length ? 'changed ' : '') + texts.slice(block, endBlock + 1).map((text, i) => text.slice(i === 0 ? offset : 0, block + i === endBlock ? endOffset : undefined)).join('\n'), noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
     const fastDocument = { blockAt: (block) => block < html.length ? { kind: 'paragraph', html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: nothing, refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
     const shows = (copy, offset) => { const at = dom.domPosition(copy, offset); if (!at) return false; const range = document.createRange(); range.setStart(at.node, at.offset); const box = range.getClientRects()[0], area = copy.closest('.paged-page-body').getBoundingClientRect(); return !!box && box.left >= area.left - 2 && box.left <= area.right + 2 && box.top >= area.top - 2 && box.bottom <= area.bottom + 2 }
     effectScope().run(() => useFastDocViewEditor({ session, fastDocument, host: ref(host), blockElement: (block) => copies(block).find((copy) => copy.contains(getSelection().anchorNode)) ?? copies(block)[0] ?? null, copyShowing: (block, offset) => copies(block).find((copy) => shows(copy, offset)) ?? copies(block)[0] ?? null, revealIndex: nothing, scrollToIndex: nothing }))
@@ -91,6 +90,25 @@ for (const [name, where, ctrl] of [['up', 'before', false], ['down', 'after', fa
   const [put, taken, more] = (await page.evaluate(() => window.edits)).filter((one) => one.action), start = where === 'before' ? from + moved.length : from
   check(`dragged ${name}`, put?.text === moved && (where === 'before' ? put.offset < from : put.offset > to) && !more && await feet() === 2
     && (ctrl ? !taken : taken?.offset === start && taken.length === moved.length && taken.text === ''), JSON.stringify([put, taken, more]).slice(0, 400))
+}
+// dropped in a text field of the same window: Chromium asks to delete (deleteByDrag), the model deletes, the field gets the text selected alone
+await setUp([`<p>${WORDS}</p>`], two, 'edit')
+await page.evaluate(([a, b]) => { document.body.insertAdjacentHTML('beforeend', '<input id=field style="position:fixed;top:600px;left:20px;width:400px;height:30px">'); window.select([0, 0, a], [1, 0, b]) }, [from, to])
+await drag((await points()).grabbed, [60, 612])
+{
+  const edits = (await page.evaluate(() => window.edits)).filter((one) => one.action), field = await page.evaluate(() => document.getElementById('field').value)
+  check('dragged to a text field', edits.length === 1 && edits[0].offset === from && edits[0].length === moved.length && edits[0].text === '' && field.trim() === moved.trim() && await feet() === 2, JSON.stringify([edits, field]).slice(0, 600))
+}
+// the text to take out is another one by then: it stays, the user is told, and one undo takes back what was put in
+await setUp([`<p>${WORDS}</p>`], two, 'edit')
+await page.evaluate(([a, b]) => { window.changeAfterEdit = true; window.select([0, 0, a], [1, 0, b]) }, [from, to])
+const said = [], hear = (message) => said.push(message.text())
+page.on('console', hear)
+{ const at = await points(); await drag(at.grabbed, at.before); await page.keyboard.press('Control+z'); await page.waitForTimeout(400) }
+page.off('console', hear)
+{
+  const edits = (await page.evaluate(() => window.edits)).filter((one) => one.action)
+  check('dragged, refused in the middle', edits.length === 2 && edits[0].text === moved && edits[1].action === 'undo' && edits[1].steps === 1 && said.some((one) => one.includes('TOAST notebooks.textChanged')), JSON.stringify([edits, said]).slice(0, 600))
 }
 // dragged out of the read-only view: the data of a copy
 await setUp([`<p>${WORDS}</p>`], two, 'read')
