@@ -235,7 +235,9 @@
         "Note": "Edit note",
         "DeleteNote": "Delete note",
         "InsertTable": "Insert table",
-        "Table": "Table change"
+        "Table": "Table change",
+        "PageSetup": "Page setup",
+        "Columns": "Columns"
       }
     },
     "more": "More commands",
@@ -488,5 +490,44 @@
       "listParagraph": "List Paragraph",
       "noSpacing": "No Spacing"
     }
+  },
+  "pageSetupGroup": {
+    "title": "Page Setup",
+    "marginsTitle": "Margins",
+    "orientationTitle": "Orientation",
+    "sizeTitle": "Size",
+    "portrait": "Portrait",
+    "landscape": "Landscape",
+    "margins": {
+      "normal": "Normal (1\" all round)",
+      "narrow": "Narrow (0.5\" all round)",
+      "moderate": "Moderate (1\" top and bottom, 0.75\" left and right)",
+      "wide": "Wide (1\" top and bottom, 2\" left and right)"
+    },
+    "sizes": {
+      "letter": "Letter (8.5\" x 11\")",
+      "legal": "Legal (8.5\" x 14\")",
+      "executive": "Executive (7.25\" x 10.5\")",
+      "a3": "A3 (29.7 x 42 cm)",
+      "a4": "A4 (21 x 29.7 cm)",
+      "a5": "A5 (14.8 x 21 cm)",
+      "b5": "B5 (JIS) (18.2 x 25.7 cm)"
+    }
+  },
+  "columnsGroup": {
+    "title": "Columns",
+    "one": "One",
+    "two": "Two",
+    "three": "Three",
+    "more": "More Columns...",
+    "dialogTitle": "Columns",
+    "count": "Number of columns",
+    "separator": "Line between",
+    "equal": "Equal column width",
+    "spacing": "Spacing",
+    "width": "Width",
+    "cm": "cm",
+    "inch": "in",
+    "noFit": "The columns do not fit in the text width."
   }
 }

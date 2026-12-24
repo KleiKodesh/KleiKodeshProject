@@ -2809,22 +2809,27 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await sleep(500)
     const measure = (delta) => page.evaluate(async (d) => {
       const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      const top0 = host.scrollTop
+      // how far the text moved on the screen, by the line at the viewport's middle (elementFromPoint: a line drawn there, never a pinned
+      // row outside the window): scrollTop itself also goes back by the height of the rows the window lets go above
+      const box = host.getBoundingClientRect()
+      const line = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + (d > 0 ? 200 : -200)).closest('[data-index]')
+      const top0 = line.getBoundingClientRect().top, scrollTop0 = host.scrollTop
+      const moved = () => line.isConnected ? top0 - line.getBoundingClientRect().top : NaN
       const told = window.__fastDocViewTest.revealScrollBy(d)
       await new Promise((r) => requestAnimationFrame(r))
-      const afterFrame = host.scrollTop - top0
-      for (let i = 0; i < 120 && Math.abs(host.scrollTop - top0 - d) > 1; i++) await new Promise((r) => requestAnimationFrame(r))
-      return { ...told, afterFrame, final: host.scrollTop - top0 }
+      const afterFrame = moved(), scrollTopAfterFrame = host.scrollTop - scrollTop0
+      for (let i = 0; i < 120 && Math.abs(moved() - d) > 1; i++) await new Promise((r) => requestAnimationFrame(r))
+      return { ...told, afterFrame, scrollTopAfterFrame, final: moved() }
     }, delta)
     const lineHeight = (await page.evaluate(() => window.__fastDocViewTest.revealScrollBy(0))).lineHeight
     const small = await measure(Math.floor(lineHeight * 0.8))
-    if (small.behavior !== 'instant' || Math.abs(small.afterFrame - Math.floor(lineHeight * 0.8)) > 1) throw new Error(`one line: ${JSON.stringify(small)}`)
+    if (small.behavior !== 'instant' || !(Math.abs(small.afterFrame - Math.floor(lineHeight * 0.8)) <= 1)) throw new Error(`one line: ${JSON.stringify(small)}`)
     const large = await measure(400)
-    if (large.behavior !== 'smooth' || Math.abs(large.final - 400) > 1) throw new Error(`400 px: ${JSON.stringify(large)}`)
+    if (large.behavior !== 'smooth' || !(Math.abs(large.final - 400) <= 1)) throw new Error(`400 px: ${JSON.stringify(large)}`)
     // the runner's WebView2 may draw a smooth scroll at once (Windows animations off on the runner): recorded, not failed
     const animated = large.afterFrame < 399
     result('reveal.smooth400.afterFirstFramePx', Math.round(large.afterFrame))
-    return `line ${lineHeight.toFixed(1)} px: ${small.afterFrame} px in one frame (instant); 400 px asked smooth: ${Math.round(large.afterFrame)} px after one frame (${animated ? 'animated' : 'NOT animated on this runner'}), ${Math.round(large.final)} at the end`
+    return `line ${lineHeight.toFixed(1)} px: ${Math.round(small.afterFrame)} px in one frame (instant; scrollTop ${Math.round(small.scrollTopAfterFrame)}); 400 px asked smooth: ${Math.round(large.afterFrame)} px after one frame (${animated ? 'animated' : 'NOT animated on this runner'}), ${Math.round(large.final)} at the end`
   })
 
   await check('notebook: a refetch over 50k paragraphs in the Pages view lays out only the shown pages, the rest when shown', async () => {

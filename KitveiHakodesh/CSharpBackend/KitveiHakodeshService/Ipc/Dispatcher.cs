@@ -250,6 +250,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.EditHistory(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewEditHistoryArgs>(req.Args))));
                 case "fastDocViewQuickStyles":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.QuickStyles(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewQuickStylesArgs>(req.Args))));
+                case "fastDocViewColumns":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Columns(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewPageSetupArgs>(req.Args))));
+                case "fastDocViewPageSetup":
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.PageSetup(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewPageSetupArgs>(req.Args))));
                 case "fastDocViewNoteProperties":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.NoteProperties(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewNotePropertiesArgs>(req.Args))));
                 case "fastDocViewNoteText":

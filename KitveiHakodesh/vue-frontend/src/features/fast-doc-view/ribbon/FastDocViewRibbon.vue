@@ -23,7 +23,7 @@ import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { usePressRepeat } from '@/composables/usePressRepeat'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
 import FastDocViewRibbonGroup from './FastDocViewRibbonGroup.vue'
-import { provideRibbonContext, provideRibbonSingleRow, ribbonGroups, RIBBON_TABS, useRibbonMenu, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
+import { provideRibbonContext, provideRibbonSingleRow, ribbonGroups, RIBBON_TABS, useRibbonMenu, useRibbonTab, type FastDocViewRibbonEditing, type FastDocViewRibbonLayout, type FastDocViewRibbonNotes, type FastDocViewRibbonTable, type RibbonClipboard, type RibbonParagraph, type RibbonFormatting, type RibbonTabId } from './fastDocViewRibbon'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
 import { useFileEditing } from '../fastDocViewFileEditing'
 import { useFileSaving } from '../fastDocViewFileSaving'
@@ -43,10 +43,10 @@ const props = defineProps<{
   /** The page has its reading toolbar for the View tab (a notebook not made yet has none). */ navigate?: boolean
   /** Over a notebook not made yet: what needs the page is drawn greyed, so nothing moves when the page comes up. */ preparing?: boolean
   /** File's menu, read when it opens; no File tab without it. */ fileItems?: () => ContextMenuItem[]
-  formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null
+  formatting: RibbonFormatting; clipboard: RibbonClipboard | null; editing: FastDocViewRibbonEditing | null; notes?: FastDocViewRibbonNotes | null; paragraph?: RibbonParagraph | null; styles?: FastDocViewStyles | null; table?: FastDocViewRibbonTable | null; layout?: FastDocViewRibbonLayout | null
 }>()
 const emit = defineEmits<{ toggleSide: [button: HTMLElement]; toggleSearch: []; toggleReadAloud: []; zoomIn: []; zoomOut: [] }>()
-provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null })
+provideRibbonContext({ formatting: props.formatting, clipboard: props.clipboard, editing: props.editing, notes: props.notes ?? null, paragraph: props.paragraph ?? null, styles: props.styles ?? null, table: props.table ?? null, layout: props.layout ?? null })
 
 const groups = ribbonGroups()
 const tabs = computed(() => RIBBON_TABS.filter((tab) => (tab === 'view' && (props.navigate || props.preparing)) || groups.some((g) => g.tab === tab)))

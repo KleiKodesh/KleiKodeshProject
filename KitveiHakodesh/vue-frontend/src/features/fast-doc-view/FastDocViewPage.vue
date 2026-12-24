@@ -190,7 +190,7 @@ if (editor && props.editing) {
   useFastDocViewInlineCompletion({ target: noteInlineCompletionTarget(() => inlineNoteEditor.value ?? null, noteField), notebookBookId, documentPath: filePath ?? undefined })
 }
 /** The editor as the ribbon, the clipboard and the menu use it: the note being typed in, when there is one, else the text. */
-const typing = editor ? withNoteTyping(editor, () => inlineNoteEditor.value?.model ?? null) : null
+const typing = editor ? withNoteTyping(editor, () => inlineNoteEditor.value?.model ?? null, () => noteEditing.value?.block ?? null) : null
 /** Where their keys are pressed and the selection is read: that note's field, else the text. */
 const typingHost = computed(() => inlineNoteEditor.value?.element ?? editingHost.value)
 /** Editing mode's ribbon open, not only its tabs (a view setting, kept). */
@@ -1131,7 +1131,10 @@ const ribbonEditing = typing && findReplace ? {
   canRedo: typing.canRedo,
   keepCaret: () => {
     const caret = typing.selectionOrCaret()
-    return () => { if (caret) typing.selectionTo(caret) }
+    return () => {
+      typingHost.value?.focus({ preventScroll: true })      // focused alone it puts the caret at the start: the place after it
+      if (caret) typing.selectionTo(caret)
+    }
   },
 } : null
 /** Home's note buttons on the ribbon: insert. */
@@ -1145,7 +1148,9 @@ const notebookDelete = useNotebookDelete()
 /** A file of the user's own being edited: Save and Save As in the File menu. */
 const fileSaving = useFileSaving()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
-if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable })
+/** Layout > Page Setup (Margins, Orientation, Size, Columns): the selection's sections. */
+const ribbonLayout = typing ? { place: typing.selectedBlocks, current: typing.pageSetupHere, apply: typing.setPageSetup, columns: { current: typing.columnsHere, apply: typing.setColumns } } : null
+if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable, layout: ribbonLayout })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
@@ -1501,6 +1506,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     pictureSourceCount: () => pictures.sourceCount(),
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
+    /** The Pages view's scroll mode and pages beside each other, as its toolbar menu sets them. */
+    arrangePages: (mode: PagedScrollMode, spread: PagedSpreadMode) => { setPagesScroll(mode); setPagesSpread(spread) },
     reopen: () => fastDocument.reopen(),
     /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
     refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
@@ -2083,7 +2090,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its View tab -->
-    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :search-open="searchVisible" @toggle-search="toggleSearchBar()" :zoom="{ text: zoom, notes: notesZoom, min: zoomMin }" @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))" @zoom-out="zoomBoth((current) => zoomOut(current, zoomMin))" :read-aloud-open="readAloudOpen" @toggle-read-aloud="toggleReadAloud" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
+    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :search-open="searchVisible" @toggle-search="toggleSearchBar()" :zoom="{ text: zoom, notes: notesZoom, min: zoomMin }" @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))" @zoom-out="zoomBoth((current) => zoomOut(current, zoomMin))" :read-aloud-open="readAloudOpen" @toggle-read-aloud="toggleReadAloud" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" :layout="ribbonLayout" />
     <Teleport v-if="!formatting || ribbonRef?.navigateHost" :to="ribbonRef?.navigateHost" :disabled="!formatting">
     <FastDocViewToolbar
       v-if="formatting || toolbarVisible"

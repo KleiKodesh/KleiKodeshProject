@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import { createApp, defineComponent, h, nextTick } from 'vue'
+import { createI18n } from 'vue-i18n'
+import type { FastDocViewColumns, FastDocViewPageSetup } from '@/webview-host/notebooksApi'
+import { DEFAULT_PAGE_SETUP } from '@/webview-host/notebooksApi'
+import { provideRibbonContext, type FastDocViewRibbonContext } from './fastDocViewRibbon'
+import PageSetupGroup from './groups/PageSetupGroup.vue'
+
+const settle = async () => { for (let i = 0; i < 10; i++) { await Promise.resolve(); await nextTick() } }
+const columnsOf = (change: Partial<FastDocViewColumns>): FastDocViewColumns => ({ count: 1, space: 720, hasSeparator: false, widths: [], spaces: [], ...change })
+
+/** Layout > Page Setup over an editable text, on a section with these columns; `applied`: what was asked for, and where. */
+async function open(current: FastDocViewColumns, setup: Partial<FastDocViewPageSetup> = {}) {
+  document.body.innerHTML = '<div id="text" tabindex="0"></div><div id="app"></div>'
+  const text = document.getElementById('text')!
+  const page = { ...DEFAULT_PAGE_SETUP, ...setup }, applied: { columns?: FastDocViewColumns; setup?: FastDocViewPageSetup; place: unknown }[] = []
+  let selected: [number, number] | null = [7, 9]
+  const context = {
+    editing: { keepCaret: () => { const kept = selected; return () => { selected = kept; text.focus() } } },
+    layout: {
+      place: () => selected, current: async () => page, apply: (change: (now: FastDocViewPageSetup) => FastDocViewPageSetup, place: unknown) => applied.push({ setup: change(page), place }),
+      columns: { current: async () => current, apply: (change: (now: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns, place: unknown) => applied.push({ columns: change(current, page), place }) },
+    },
+  } as unknown as FastDocViewRibbonContext
+  const app = createApp(defineComponent({ setup() { provideRibbonContext(context); return () => h(PageSetupGroup) } }))
+  const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, missing: (_locale, key) => key, messages: { en: {} } })
+  app.use(i18n)
+  app.mount('#app')
+  text.focus()
+  const find = <T extends HTMLElement>(test: string) => document.querySelector<T>(`[data-test="${test}"]`)!
+  const choose = async (button: string, label: string) => {
+    find(button).click()
+    await settle()
+    const item = [...document.querySelectorAll<HTMLElement>('body *')].filter(element => element.textContent?.trim() === label).at(-1)!
+    item.click()
+    await settle()
+  }
+  const type = async (field: HTMLInputElement, value: string) => { field.value = value; field.dispatchEvent(new Event('input')); await settle() }
+  return { applied, text, find, choose, type, loseCaret: () => { selected = null }, more: async () => { await choose('ribbon-columns', 'fastDocView.columnsGroup.more') } }
+}
+
+describe('Layout > Columns > More Columns', () => {
+  it('takes the focus, its count selected, and gives it back however it closes', async () => {
+    const at = await open(columnsOf({}))
+    await at.more()
+    const count = at.find<HTMLInputElement>('columns-count')
+    expect(document.activeElement).toBe(count)
+    at.loseCaret()                                        // the browser's one selection went with the focus
+    await at.type(count, '2')
+    count.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await settle()
+    expect(at.applied).toEqual([{ columns: columnsOf({ count: 2 }), place: [7, 9] }])
+    expect(document.activeElement).toBe(at.text)
+    await at.more()
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }))
+    await settle()
+    expect(document.querySelector('[data-test="columns-count"]')).toBeNull()
+    expect(document.activeElement).toBe(at.text)
+    expect(at.applied).toHaveLength(1)
+  })
+
+  it('leaves the count field empty while another number is typed', async () => {
+    const at = await open(columnsOf({ count: 2 }))
+    await at.more()
+    const count = at.find<HTMLInputElement>('columns-count')
+    await at.type(count, '')
+    expect(count.value).toBe('')
+    await at.type(count, '3')
+    expect(count.value).toBe('3')
+    await at.type(count, '')
+    count.dispatchEvent(new Event('blur'))
+    await settle()
+    expect(count.value).toBe('3')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied[0]!.columns!.count).toBe(3)
+  })
+
+  it.each([
+    ['equal', columnsOf({ count: 2, space: 708 })],
+    ['of their own widths', columnsOf({ count: 3, space: 425, widths: [2833, 1701, 3969], spaces: [425, 709, 0] })],
+    ['wider than the text', columnsOf({ count: 2, space: 425, widths: [9999, 5001], spaces: [425, 0] })],
+  ])('changes nothing in columns %s when nothing was typed', async (_name, columns) => {
+    const at = await open(columns)
+    await at.more()
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied[0]!.columns).toEqual(columns)
+  })
+
+  it('keeps the twips of the fields not typed in', async () => {
+    const at = await open(columnsOf({ count: 2, space: 425, widths: [2833, 6102], spaces: [425, 0] }))
+    await at.more()
+    await at.type(at.find<HTMLInputElement>('columns-width-0'), '2')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied[0]!.columns).toEqual(columnsOf({ count: 2, space: 425, widths: [2880, 9360 - 2880 - 425], spaces: [425, 0] }))
+  })
+
+  it('counts a gutter at the top out of the text width', async () => {
+    const columns = columnsOf({ count: 2, space: 720, widths: [4320, 4319], spaces: [720, 0] })
+    const at = await open(columns, { gutter: 3000, isGutterAtTop: true })
+    await at.more()
+    await at.type(at.find<HTMLInputElement>('columns-width-0'), '2')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied[0]!.columns!.widths).toEqual([2880, 9360 - 2880 - 720])
+  })
+})
+
+describe('Layout > Size', () => {
+  it('leaves an A4 page of 11906 twips as it is', async () => {
+    const at = await open(columnsOf({}), { pageWidth: 11906, pageHeight: 16838 })
+    await at.choose('ribbon-size', 'fastDocView.pageSetupGroup.sizes.a4')
+    expect(at.applied).toEqual([{ setup: { ...DEFAULT_PAGE_SETUP, pageWidth: 11906, pageHeight: 16838 }, place: [7, 9] }])
+  })
+})

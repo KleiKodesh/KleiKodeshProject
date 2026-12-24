@@ -9,6 +9,7 @@ import { withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSec
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
+import { PagedSectionChanges } from './pagedSectionChanges'
 import { FAST_DOC_VIEW_PICTURE_ATTRIBUTE } from './useFastDocViewPictures'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -152,7 +153,7 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
   })
 }
 
-function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
+function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void; setups: PagedSectionChanges } {
   const source = {
     markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words, { phrase: true }) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
@@ -200,6 +201,7 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       if (delta === 0) return
       renumbered++
       const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
+      setups.renumber(first, oldLast, newLast)
       source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
       source.anchors = source.anchors.map(anchor => anchor.blockIndex > first ? { ...anchor, blockIndex: move(anchor.blockIndex) } : anchor)
       const old = source.weights
@@ -230,13 +232,16 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       source.weights = weights as Int32Array
       source.sections = sections as PagedSection[]
       source.anchors = anchors
+      const known = indexState.known
       indexState = state
+      setups.grown(known)
     },
   }
   /** Edits that changed the block count (renumber). */
   let renumbered = 0
   let indexState = { known: 0, complete: false, settled: 0 }
-  return source
+  const setups = new PagedSectionChanges(source, pairs => host.value?.sectionsChanged(pairs), logged('FastDocViewPagedView: page setup change'))
+  return Object.assign(source, { setups })
 }
 
 /** The endnotes after the text: endnote k is the k-th note of kind endnote among the note references (index data). */
@@ -325,6 +330,14 @@ async function notesChanged(kind: 'list' | 'text'): Promise<void> {
   } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now)
 }
 
+/** A layout the view was just told of; with `pageSetup` the sections are read again after it (PagedSectionChanges). */
+function laidOut<T>(layout: Promise<T> | undefined, pageSetup = false): Promise<T | null> {
+  if (!layout) return Promise.resolve(null)
+  const done = source ? source.setups.laysOut(layout) : layout
+  if (pageSetup) source?.setups.follow()
+  return done
+}
+
 defineExpose({
   notesChanged: (kind: 'list' | 'text') => { afterNotes(() => notesChanged(kind)).catch(logged('FastDocViewPagedView: notes changed')) },
   /** The block note `noteIndex` (body order) is drawn as after the text, or null when it is no endnote. */
@@ -341,13 +354,16 @@ defineExpose({
   hostElement: () => host.value?.hostElement() ?? null,
   state: () => host.value?.state(),
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
-  blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
-  /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
+  blocksRefetched: (first: number, last: number) => laidOut(host.value?.blocksRefetched(first, last)),
+  /**
+   * Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. `pageSetup`: the
+   * service says that a section's setup changed (FastDocViewEditResult.PageSetupChanged): typing in a paragraph that ends a section reads nothing again.
+   */
+  blocksChangedInPlace: (pairs: readonly number[], pageSetup = false) => laidOut(host.value?.blocksChangedInPlace(pairs), pageSetup),
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string, pageSetup = false) => {
     source?.renumber(first, oldLast, newLast)
-    return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
+    return laidOut(host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml), pageSetup)
   },
 })
 </script>

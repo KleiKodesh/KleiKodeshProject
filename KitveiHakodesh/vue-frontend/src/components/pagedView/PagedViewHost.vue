@@ -176,16 +176,26 @@ function applyAcross() {
   element.scrollLeft = isRightToLeft ? left - Math.max(0, element.scrollWidth - element.clientWidth) : left
 }
 
+// the size the viewport reports (size()): null until read, and again after a resize or another scroller element
+let knownSize: { width: number; height: number } | null = null
 const viewport: PagedViewport = {
   firstVisible() {
     const at = scroller.value?.readFirstVisible()
     return at ? { row: at.index, offset: at.offsetWithinRow } : null
   },
   size() {
+    // read once per resize (the observer below forgets it): the view asks on every layout pass (pageInfo -> viewRange), and a
+    // read of clientWidth after the pass changed the DOM forced a style + layout each time (measured: 4.9 s of 20 s profiled
+    // after a page setup change, live run 50563169684) - as VS Code's widgets keep the dimension given to layout() instead of
+    // reading the DOM
+    if (knownSize) return knownSize
     const element = host.value ?? scope.value
-    return element ? { width: element.clientWidth, height: element.clientHeight } : { width: 0, height: 0 }
+    if (!element) return { width: 0, height: 0 }
+    knownSize = { width: element.clientWidth, height: element.clientHeight }
+    return knownSize
   },
   showRow: (row, offset) => scroller.value ? scroller.value.scrollToIndex(row, { offsetPx: offset }) : Promise.resolve(false),
+  nudge: px => scroller.value?.nudge(px),
   scrollAcross(left) {
     pendingAcross = left
     // after the rows took their new size (the next render)
@@ -194,9 +204,16 @@ const viewport: PagedViewport = {
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
     if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
+    const began = performance.now()
     if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+    // rows that only changed size: told before the new sizes render (rows below the window then move nothing shown)
+    if (change.resized) scroller.value?.rowsResized(change.resized)
     readRows()
+    // the live test's frame log: the scroller's share of a relayout (the test build only)
+    if (import.meta.env.VITE_KH_TEST_HOOKS === '1' && (globalThis as { __pagedViewTimings?: boolean }).__pagedViewTimings)
+      performance.measure(`scroller rows replaced ${change.at} -${change.removed} +${change.inserted}`, { start: began, end: performance.now() })
   },
+  rowsSettled: () => scroller.value?.whenUpdated() ?? nextTick(),
   rowsReplaced(start) {
     editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
     readRows()
@@ -289,7 +306,8 @@ useEventListener(hostWindow.document, 'selectionchange', pinSelectionRows)
 watch(rowsVersion, () => { void nextTick(pinSelectionRows) })
 
 // the window changed size: wrapped rows may fit another number of pages, a fit zooms again
-useHostResizeObserver(scope, () => view.value?.viewportResized())
+useHostResizeObserver([scope, host], () => { knownSize = null; view.value?.viewportResized() })
+watch(host, () => { knownSize = null })
 
 onMounted(async () => {
   try {
@@ -506,7 +524,10 @@ function dropThumbnails(changed: { fromPage: number; toPage: number } | null | u
 }
 
 /** Pages over changed blocks laid out again (shown, or an idle step): their thumbnails dropped, the page count told again. */
-const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => { void changed.then((result) => { dropThumbnails(result); reportPage() }) }
+// told in a task of its own: the reactive updates (thumbnails, page count) never lengthen the frame that drew the pages
+const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | null>) => {
+  void changed.then((result) => { hostWindow.setTimeout(() => { dropThumbnails(result); reportPage() }) })
+}
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
@@ -548,6 +569,14 @@ defineExpose({
     layoutSaved = false
     shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksChangedInPlace(pairs)
+  },
+  /** Sections' page setup changed (the source holds the new sections): their blocks laid out again, the shown pages now, the rest when idle (PagedView.sectionsChanged). */
+  sectionsChanged: async (pairs: readonly number[]) => {
+    const shown = view.value
+    if (!shown) return
+    layoutSaved = false
+    shown.onDirtyMeasured ??= dirtyMeasured
+    await shown.sectionsChanged(pairs)
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,

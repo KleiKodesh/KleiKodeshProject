@@ -295,6 +295,8 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             bool evenAndOdd = (document as IWordDocumentWithHeadersFooters)?.HasEvenAndOddHeaders ?? false;
             bool mirrorMargins = (document as IWordDocumentWithPageSides)?.HasMirrorMargins ?? false;
             bool largerParagraphSpacing = (document as IWordDocumentWithParagraphSpacing)?.UsesLargerParagraphSpacing ?? false;
+            int? compatibilityMode = (document as IWordDocumentWithCompatibilityMode)?.WordCompatibilityMode;
+            bool markLineAfterPageBreak = (document as IWordDocumentWithCompatibilityMode)?.HasMarkLineAfterPageBreak ?? false;
             var sections = new List<FastDocViewPageSection>(document.Sections.Count);
             foreach (WordDocumentSection s in document.Sections)
                 sections.Add(new FastDocViewPageSection
@@ -302,7 +304,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     FirstBlockIndex = s.FirstBlockIndex, TextWidthTwips = s.TextWidthTwips, ColumnLeftTwips = s.ColumnLeftTwips,
                     TopMarginTwips = s.TopMarginTwips, BottomMarginTwips = s.BottomMarginTwips, PageWidthTwips = s.PageWidthTwips,
                     PageHeightTwips = s.PageHeightTwips, ColumnCount = s.ColumnCount, ColumnSpacingTwips = s.ColumnSpacingTwips,
-                    HasColumnSeparator = s.HasColumnSeparator, Start = s.Start.ToString(), IsRightToLeft = s.IsRightToLeft,
+                    HasColumnSeparator = s.HasColumnSeparator, AreColumnsOfPage = s.AreColumnsOfPage, Start = s.Start.ToString(), IsRightToLeft = s.IsRightToLeft,
                     HasTitlePage = s.HasTitlePage, IsColumnBalanceOff = s.IsColumnBalanceOff, HeaderDistanceTwips = s.HeaderDistanceTwips,
                     FooterDistanceTwips = s.FooterDistanceTwips, PageNumberStart = s.PageNumberStart, PageNumberFormat = s.PageNumberFormat,
                     Headers = new FastDocViewHeaderFooterIds
@@ -313,6 +315,8 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     HasEvenAndOddHeaders = evenAndOdd,
                     HasMirrorMargins = mirrorMargins,
                     UsesLargerParagraphSpacing = largerParagraphSpacing,
+                    WordCompatibilityMode = compatibilityMode,
+                    HasMarkLineAfterPageBreak = markLineAfterPageBreak,
                     VerticalAlignment = s.VerticalAlignment.ToString(),
                     PageBorders = PageBordersOf(s.PageBorders),
                     PageFootnotes = document is IWordDocumentWithNoteNumbering notes

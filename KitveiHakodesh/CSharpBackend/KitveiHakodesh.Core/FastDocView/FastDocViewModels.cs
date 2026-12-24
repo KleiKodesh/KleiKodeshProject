@@ -305,6 +305,8 @@ public sealed class FastDocViewPageSection
     public int ColumnCount { get; set; } = 1;
     public int ColumnSpacingTwips { get; set; } = -1;
     public bool HasColumnSeparator { get; set; }
+    /// <summary>The columns are the page style's own (.odt): the line between them runs down the whole page body.</summary>
+    public bool AreColumnsOfPage { get; set; }
     /// <summary>Unknown, NextPage, Continuous, EvenPage, OddPage, NextColumn.</summary>
     public string Start { get; set; } = "Unknown";
     public bool IsRightToLeft { get; set; }
@@ -320,6 +322,10 @@ public sealed class FastDocViewPageSection
     public bool HasMirrorMargins { get; set; }
     /// <summary>Two paragraphs the larger of space after / before apart (IWordDocumentWithParagraphSpacing).</summary>
     public bool UsesLargerParagraphSpacing { get; set; }
+    /// <summary>The Word version the document is laid out for: 11, 12, 14, 15 (IWordDocumentWithCompatibilityMode); null = no Word format.</summary>
+    public int? WordCompatibilityMode { get; set; }
+    /// <summary>The mark after a page break at a paragraph's end has a line of its own (IWordDocumentWithCompatibilityMode).</summary>
+    public bool HasMarkLineAfterPageBreak { get; set; }
     /// <summary>Where the section's text sits between the margins (.docx w:vAlign): Top, Center, Bottom, Justified.</summary>
     public string VerticalAlignment { get; set; } = "Top";
     /// <summary>The page border (.docx w:pgBorders); null = none.</summary>

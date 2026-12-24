@@ -20,7 +20,7 @@ import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
 import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
-import type { FastDocViewEditHistory, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
+import type { FastDocViewColumns, FastDocViewEditHistory, FastDocViewPageSetup, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
 /** Word's tabs, in Word's order (cut, copy, paste and select all are in the text's right-click menu). A tab shows once a group is on it ('view': once the page has its reading toolbar, drawn there). */
 export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
@@ -87,6 +87,25 @@ export interface FastDocViewRibbonContext {
   styles: FastDocViewStyles | null
   /** Insert > Table: a table at the caret, commands on the table the selection is in. */
   table: FastDocViewRibbonTable | null
+  /** Layout > Page Setup: the paper and margins of the selection's section (none over a notebook not made yet). */
+  layout?: FastDocViewRibbonLayout | null
+}
+
+/** The first and last block selected when a menu opened: its choices, and a dialog that took the focus, act on that section. */
+export type RibbonLayoutPlace = [first: number, last: number] | null
+
+export interface FastDocViewRibbonLayout {
+  /** The blocks selected now (the caret's; in a note, its reference's). */
+  place(): RibbonLayoutPlace
+  /** The page setup of the place's first section (the galleries light the current choice). */
+  current(place: RibbonLayoutPlace): Promise<FastDocViewPageSetup>
+  /** The place's section gets `change(current)`, one undo step. */
+  apply(change: (current: FastDocViewPageSetup) => FastDocViewPageSetup, place: RibbonLayoutPlace): void
+  /** Layout > Columns: the section's columns, and a change of them (given its page setup), one undo step. */
+  columns?: {
+    current(place: RibbonLayoutPlace): Promise<FastDocViewColumns>
+    apply(change: (current: FastDocViewColumns, setup: FastDocViewPageSetup) => FastDocViewColumns, place: RibbonLayoutPlace): void
+  }
 }
 
 export interface FastDocViewRibbonTable {
