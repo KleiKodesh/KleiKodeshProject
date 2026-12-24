@@ -3381,6 +3381,60 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return 'the item left the list in place; its section break stayed in page, undo, redo and docx'
   })
 
+  await check('notebook: the reader far from the caret keeps their place: an Enter as the Pages view is switched to, back, another tab and back', async () => {
+    const title = 'מחברת מקום', count = 400, far = 300, edited = 20
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const text = (n) => `פסקה מספר ${n} כאן`
+    await openWrittenNotebook(BOOK_ID + 3, title, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${Array.from({ length: count }, (_, n) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${text(n)}</w:t></w:r></w:p>`).join('')}<w:sectPr/></w:body></w:document>`,
+    })
+    await waitFor('the notebook drawn', async () => (await pageParagraphs(page)).includes(text(0)), 30_000)
+    const id = await page.evaluate(() => window.__khTest.tabStore.activeTabId)
+    /** The middle of the paragraph with this text when it is on the screen, else null. */
+    const onScreen = (wanted) => page.evaluate((one) => {
+      for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+        if (root.offsetParent === null || !root.textContent.includes(one)) continue
+        const box = root.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root.getBoundingClientRect()
+        if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      }
+      return null
+    }, wanted)
+    const shown = async (what, n) => waitFor(`${what}: paragraph ${n} on the screen`, () => onScreen(text(n)), 20_000)
+      .catch(async (e) => { throw new Error(`${e.message}; drawn: ${JSON.stringify((await pageParagraphs(page)).slice(0, 4))}`) })
+    const stays = async (what) => {
+      await shown(what, far)
+      await settle()
+      await sleep(500)
+      if (!await onScreen(text(far))) throw new Error(`${what}: the reader's place was left for ${JSON.stringify((await pageParagraphs(page)).slice(0, 4))}`)
+    }
+    const goTo = async (n) => { await page.evaluate((block) => { void window.__fastDocViewTest.scrollToBlock(block) }, n); return shown('scrolled', n) }
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settle()
+    const at = await goTo(edited)
+    await settle()
+    await page.mouse.click(at.x, at.y)
+    await settle()
+    await goTo(far)
+    await settle()
+    // the caret of the Enter is put a moment later, when there is no Pages view yet: it does not say where that opens
+    await page.evaluate(() => { document.execCommand('insertParagraph'); window.__fastDocViewTest.setPagesView(true) })
+    await stays('the Pages view opened in the turn of an Enter far above')
+    const blocks = (await fdv()).blockCount
+    if (blocks !== count + 1) throw new Error(`no Enter was made: ${blocks} blocks`)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await stays('back in the continuous view')
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await stays('the Pages view again')
+    // another tab and back: the page comes up anew at the saved place
+    await page.evaluate(() => window.__khTest.tabStore.openTab({ route: '/user-space', title: 'x' }))
+    await waitFor('the notebook left', () => page.evaluate(() => !document.querySelector('.paged-page')), 30_000)
+    await page.evaluate((one) => { window.__khTest.tabStore.activeTabId = one }, id)
+    await stays('the notebook opened again')
+    return `paragraph ${far} stayed on the screen, the caret in paragraph ${edited}`
+  })
+
   await check('notebook: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))
