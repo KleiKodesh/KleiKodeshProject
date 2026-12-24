@@ -49,8 +49,17 @@ describe('a caret move in the Pages view', () => {
   it('in the hidden part of a block cut over two pages: goes to the copy that shows it', async () => {
     const host = pages([0], [0, 1])
     opened(host)
+    // The page's own move of the caret is told by an event of its own: waited for, else the next test hears it. (On the window in
+    // capture: it sees where the caret is before the page moves it.)
+    const landed = new Promise<void>((resolve) => {
+      window.addEventListener('selectionchange', function heard() {
+        if (getSelection()!.anchorNode !== text(host, 1, 1)) return
+        window.removeEventListener('selectionchange', heard, { capture: true })
+        resolve()
+      }, { capture: true })
+    })
     getSelection()!.collapse(text(host, 1), 2)
-    await told()
+    await landed
     expect(getSelection()!.anchorNode).toBe(text(host, 1, 1))
     expect(getSelection()!.anchorOffset).toBe(2)
   })
