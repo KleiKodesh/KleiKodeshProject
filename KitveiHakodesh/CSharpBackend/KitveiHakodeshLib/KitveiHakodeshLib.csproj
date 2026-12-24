@@ -111,6 +111,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="HostTestMode.cs" />
+    <Compile Include="ClipboardPastePermission.cs" />
     <Compile Include="WebSites\WebSitesFrameHeaderStripper.cs" />
     <Compile Include="AppViewerKiwix.cs">
       <DependentUpon>AppViewer.cs</DependentUpon>

@@ -243,6 +243,7 @@ namespace KitveiHakodeshLib
 
                 await popupView.EnsureCoreWebView2Async(_webView.CoreWebView2.Environment);
                 FollowPageZoom(popupView);
+                ClipboardPastePermission.Attach(popupView.CoreWebView2);
                 if (isAppWindow) ConfigureAppWindowView(popupView.CoreWebView2, form);
                 popupView.CoreWebView2.DocumentTitleChanged += (s, _) =>
                     form.Text = popupView.CoreWebView2.DocumentTitle;

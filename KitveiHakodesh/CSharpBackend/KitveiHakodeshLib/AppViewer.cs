@@ -1090,6 +1090,7 @@ namespace KitveiHakodeshLib
             _webView.CoreWebView2.NavigationStarting += OnNavigationStarting;
             _webView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             _webView.CoreWebView2.LaunchingExternalUriScheme += OnLaunchingExternalUriScheme;
+            ClipboardPastePermission.Attach(_webView.CoreWebView2);
 
             PdfOpenLog.Startup("navigate");
             _webView.Source = new Uri("http://kitveihakodesh-app/index.html");

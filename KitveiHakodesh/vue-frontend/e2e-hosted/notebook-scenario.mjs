@@ -298,6 +298,29 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return how
   })
 
+  await check('notebook: paste from the right-click menu, no permission asked', async () => {
+    const word = 'מהתפריט'
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.type(word, { delay: 15 })
+    await settle()
+    await page.keyboard.press('Shift+Home')
+    await page.keyboard.press('Control+x')
+    await waitFor('cut', async () => !(await pageParagraphs(page)).includes(word), 15_000)
+    await settle()
+    // a letter gives the caret a place to right-click on
+    await page.keyboard.type('א')
+    await settle()
+    const at = await page.evaluate(() => { const box = getSelection().getRangeAt(0).getBoundingClientRect(); return { x: box.left, y: box.top + box.height / 2 } })
+    await page.mouse.click(at.x, at.y, { button: 'right' })
+    const labels = ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}/bookView.json`, import.meta.url), 'utf8')).edit.paste)
+    await page.locator('.context-menu .item-label').filter({ hasText: new RegExp(`^(${labels.join('|')})$`) }).first().click()
+    // a question to the user leaves the read waiting: nothing is pasted
+    await waitFor('pasted, nobody asked', async () => (await pageParagraphs(page)).some((text) => text.includes(word)), 10_000)
+    await settle()
+    return 'pasted without a grant'
+  })
+
   await check('notebook: undo / redo (Ctrl+Z, Ctrl+Y)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')

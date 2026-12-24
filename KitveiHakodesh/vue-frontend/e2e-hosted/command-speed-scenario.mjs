@@ -222,8 +222,6 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   await page.addInitScript(installMeter)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await waitFor('test hooks after the reload', () => page.evaluate(() => !!window.__khTest && !!window.__speedMeter?.arm), 60_000)
-  // the right-click menu's paste reads the clipboard, which WebView2 asks the user about: allowed, as the user would
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch((error) => log(`clipboard permission: ${error.message}`))
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await page.evaluate(installHands)
   const settled = () => page.evaluate(() => window.__speedMeter.settled())
