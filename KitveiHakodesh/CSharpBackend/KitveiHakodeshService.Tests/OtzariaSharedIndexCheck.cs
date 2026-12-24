@@ -94,7 +94,12 @@ internal static class OtzariaSharedIndexCheck
     private static readonly string[] Queries = { "אלפא", "בית גימל", "שלום תורה", "אור אמת", "\"מים דבר\"", "חסד ברכה דלת", "גימל אלפא",
                                                  "שלום | תורה ברכה", "\"אור אמת\" חסד" };
 
-    private static void SameLines(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string[] queries)
+    /// <param name="noted">Lines with footnotes (the real library): Otzaria's index holds such a line with its footnotes
+    /// laid out after it, one document, so a query whose words meet across the line and its footnote finds the line
+    /// there and not on the own index (the footnote is its own document there); for them only "the own index's lines
+    /// are found too" holds. Null: every line compared exactly.</param>
+    private static void SameLines(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string[] queries,
+        HashSet<long>? noted = null)
     {
         foreach (string q in queries)
             foreach (var (distance, ordered) in new[] { (3, false), (10, false), (1000, false), (5, true) })
@@ -105,7 +110,12 @@ internal static class OtzariaSharedIndexCheck
                 // as sets: the own index streams a book's footnote hits after the book (its notes book)
                 var otzLines = a.Results.Select(h => h.LineId).OrderBy(x => x).ToList();
                 var ownLines = b.Results.Select(h => SeforimDbNoteIds.SourceLineOf(h.LineId)).Distinct().OrderBy(x => x).ToList();
-                bool same = otzLines.SequenceEqual(ownLines);
+                bool same = noted == null
+                    ? otzLines.SequenceEqual(ownLines)
+                    : otzLines.Where(id => !noted.Contains(id)).SequenceEqual(ownLines.Where(id => !noted.Contains(id)))
+                      && ownLines.Where(noted.Contains).All(new HashSet<long>(otzLines).Contains);
+                if (noted != null)
+                    Console.WriteLine($"         lines with footnotes: {otzLines.Count(noted.Contains)} on Otzaria's index, {ownLines.Count(noted.Contains)} own");
                 Check(same && otzLines.Count > 0, $"\"{q}\" d={distance}{(ordered ? " ordered" : "")}: {otzLines.Count} lines on Otzaria's index, {ownLines.Count} on the own index"
                     + (same ? "" : " - only Otzaria's: " + string.Join(",", otzLines.Except(ownLines).Take(8))
                                  + " only own: " + string.Join(",", ownLines.Except(otzLines).Take(8))));
@@ -115,7 +125,11 @@ internal static class OtzariaSharedIndexCheck
             }
     }
 
-    private static void OnlyShownRows(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string query)
+    /// <param name="allowedDiffer">Share of compared lines whose window may differ: 0 on the generated library; on a
+    /// real one the engine's window (from positions) and FtsLib's text locate may pick another of two equally close
+    /// places, or count the words between them otherwise (pointed letters, markup) - printed for the report.</param>
+    private static void OnlyShownRows(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string query,
+        double allowedDiffer = 0)
     {
         var r = otz.Search(query, 0, 10, false, 8);
         int seeded = Math.Min(r.Results.Count, SeforimDbFtsSearcher.SeedSnippetTextHitCount);
@@ -141,7 +155,7 @@ internal static class OtzariaSharedIndexCheck
         var ownHits = own.EvaluateLines(query, all.Select(h => h.LineId).ToList(), 10, false, 8);
         var otzTexts = otz.SnippetTexts(all.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
         var ownTexts = own.SnippetTexts(all.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
-        int compared = 0, differ = 0;
+        int compared = 0, differ = 0, invalid = 0;
         foreach (var w in allWindows.Hits)
         {
             var o = ownHits.Hits.FirstOrDefault(h => h.LineId == w.LineId);
@@ -150,10 +164,17 @@ internal static class OtzariaSharedIndexCheck
             compared++;
             bool same = o.SnippetStart == w.SnippetStart && o.SnippetEnd == w.SnippetEnd && o.WordDistance == w.WordDistance
                         && o.SnippetMarks.Where((_, i) => i % 3 != 2).SequenceEqual(w.SnippetMarks.Where((_, i) => i % 3 != 2));
+            bool valid = w.SnippetEnd > w.SnippetStart && w.SnippetMarks.Length >= 3
+                         && w.SnippetMarks.Where((_, i) => i % 3 == 0).All(m => m >= w.SnippetStart && m < w.SnippetEnd);
+            if (!valid) invalid++;
             if (!same && differ++ < 3)
+            {
                 Console.WriteLine($"         line {w.LineId}: window {w.SnippetStart}-{w.SnippetEnd} d{w.WordDistance} [{string.Join(",", w.SnippetMarks)}], own {o.SnippetStart}-{o.SnippetEnd} d{o.WordDistance} [{string.Join(",", o.SnippetMarks)}]");
+                Console.WriteLine("           " + Head(ot.Substring(Math.Min(w.SnippetStart, o.SnippetStart))));
+            }
         }
-        Check(compared > all.Count / 2 && differ == 0, $"windows from positions equal the own index's: {compared} lines compared, {differ} differ");
+        Check(invalid == 0, $"every window from positions holds its marks: {invalid} not");
+        Check(compared > all.Count / 2 && differ <= compared * allowedDiffer, $"windows from positions equal the own index's: {compared} lines compared, {differ} differ");
     }
 
     /// <summary>The in-book search's index step: answered, holding every candidate of the own index.</summary>
@@ -166,7 +187,8 @@ internal static class OtzariaSharedIndexCheck
                 var a = otz.LinesSearch(q, ranges);
                 var b = own.LinesSearch(q, ranges);
                 var lines = a.LineIds.ToHashSet();
-                bool ok = a.Answered && b.Answered && b.LineIds.All(lines.Contains)
+                // unanswered (the index step gives up: too many candidates) = the caller reads the book: as the own index
+                bool ok = !a.Answered && !b.Answered ? a.LineIds.Length == 0 : a.Answered && b.Answered && b.LineIds.All(lines.Contains)
                           && a.BookIds.All(x => x == book) && a.LineIds.Length >= b.LineIds.Length;
                 // each candidate at its own lineIndex
                 if (ok)
@@ -233,19 +255,23 @@ internal static class OtzariaSharedIndexCheck
     /// <summary>Notebook completion offers the same continuation on Otzaria's index as on the own one (a line of
     /// words found nowhere else; the generated lines' twelve words are too common to complete).</summary>
     private static void Completion(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, IEnumerable<string> typedTexts,
-        bool requireAll)
+        bool requireAll, double allowedDiffer = 0)
     {
         var queries = new SeforimDbQueries(db);
-        int offered = 0;
+        int offered = 0, asked = 0, differ = 0;
         foreach (string typed in typedTexts)
         {
             var o = own.Complete(new FtsCompleteRequest { EditorId = "own", Text = typed }, queries, null, CancellationToken.None);
             var x = otz.Complete(new FtsCompleteRequest { EditorId = "otz", Text = typed }, queries, null, CancellationToken.None);
             if (o.Words.Count > 0) offered++;
-            Check((o.Words.Count > 0 || !requireAll) && o.Words.SequenceEqual(x.Words) && (!requireAll || x.LineId == o.LineId),
-                  $"completion \"{typed}\": own [{string.Join(" ", o.Words)}], Otzaria's [{string.Join(" ", x.Words)}]");
+            asked++;
+            bool same = (o.Words.Count > 0 || !requireAll) && o.Words.SequenceEqual(x.Words) && (!requireAll || x.LineId == o.LineId);
+            if (!same) differ++;
+            string line = $"completion \"{typed}\": own [{string.Join(" ", o.Words)}], Otzaria's [{string.Join(" ", x.Words)}]";
+            if (allowedDiffer == 0) Check(same, line);
+            else Console.WriteLine((same ? "  same " : "  DIFF ") + line);
         }
-        Check(offered > 0, $"completion offered something: {offered}");
+        Check(offered > 0 && differ <= asked * allowedDiffer, $"completion offered something: {offered}; {differ} of {asked} differ");
     }
 
     private const string NewWord = "זכרון";
@@ -335,15 +361,16 @@ internal static class OtzariaSharedIndexCheck
                 "תפילין מזוזה", "אבל אמרו", "חייב חטאת", "פטור מכלום",
             };
             Diagnose(otz, own, otzDb, "שבת");
-            SameLines(otz, own, queries);
-            OnlyShownRows(otz, own, "שבת");
-            OnlyShownRows(otz, own, "אמר רבא");
+            SameLines(otz, own, queries, NotedLines(otzDb));
+            OnlyShownRows(otz, own, "שבת", allowedDiffer: 0.02);
+            OnlyShownRows(otz, own, "אמר רבא", allowedDiffer: 0.02);
             var someBooks = books.Take(6).Select(b => (int)b).ToArray();
             LinesSearch(otz, own, otzDb, new[] { "שבת", "אמר ר", "ית המק" }, someBooks);
             Resume(otz, "שבת");
             AllMatches(otz, own, "שבת");
             AllMatches(otz, own, "אמר רבא");
-            Completion(otz, own, otzDb, TypedStarts(otzDb, books, 25), requireAll: false);
+            // a phrase whose other places have footnotes reads otherwise on Otzaria's index (laid out after the line)
+            Completion(otz, own, otzDb, TypedStarts(otzDb, books, 25), requireAll: false, allowedDiffer: 0.1);
             otz.Shutdown();
             own.Shutdown();
         }
@@ -357,6 +384,18 @@ internal static class OtzariaSharedIndexCheck
         }
         Console.WriteLine(_failures == 0 ? "otzaria shared-index real-db check: PASS" : $"otzaria shared-index real-db check: {_failures} FAILURES");
         return _failures;
+    }
+
+    private static HashSet<long> NotedLines(string db)
+    {
+        var noted = new HashSet<long>();
+        using var c = new SqliteConnection("Data Source=" + db + ";Mode=ReadOnly;Pooling=False");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT DISTINCT lineId FROM line_note";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) noted.Add(r.GetInt64(0));
+        return noted;
     }
 
     /// <summary>What the real library's rows look like through each layer (printed, not checked).</summary>
