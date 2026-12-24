@@ -175,11 +175,11 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     revealIndex: (index) => {
-      if (pagesView.value) void pagedView.value?.jumpToBlock(index)
+      if (pagesView.value) void jumpInPages(index)
       else windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
-      Promise.resolve(pagesView.value ? pagedView.value?.jumpToBlock(index) : windowedScroller.value?.scrollToIndex(index, { align }))
+      Promise.resolve(pagesView.value ? jumpInPages(index) : windowedScroller.value?.scrollToIndex(index, { align }))
         .catch((error: unknown) => console.error('[FastDocView] scrolling to a row failed', { index, align, error }))
     },
     beforeFlush: () => inlineNoteEditor.value?.model.sendNow(),
@@ -297,6 +297,15 @@ const pagedPage = ref(1)
 const pagedPageCount = ref(1)
 /** Pages the Pages view has laid out (from the first): the thumbnails exist for these. */
 const pagedLaidOut = ref(0)
+/**
+ * Pages view: `block` at the top. The view is not there yet (just switched to, or the first index is still built and it waits for that):
+ * it opens there, as a bookmark of a document just opened asks.
+ */
+async function jumpInPages(block: number): Promise<void> {
+  if (pagedView.value) { await pagedView.value.jumpToBlock(block); return }
+  initialIndex.value = block
+  initialPagedAnchor.value = null
+}
 /** Switches between the continuous column and pages at the block the reader is at. */
 async function togglePagesView() {
   const block = pagesView.value ? pagedView.value?.topBlock() : windowedScroller.value?.readFirstVisible(0)?.index
@@ -577,7 +586,7 @@ const { scrollToLine: landOnFlowRow } = useWindowedRowLanding(
 )
 /** Lands on a block: the continuous view's landing, or in Pages view the block's page at the top (search, sections). */
 function landOnRow(...args: Parameters<typeof landOnFlowRow>): Promise<unknown> {
-  if (pagesView.value) return Promise.resolve(pagedView.value?.jumpToBlock(args[0]))
+  if (pagesView.value) return jumpInPages(args[0])
   return landOnFlowRow(...args)
 }
 // ── Read aloud ── the book view's (shared composables/readAloud): the toolbar button opens the panel
@@ -711,7 +720,7 @@ async function selectFound(range: FindRange, reveal: boolean) {
 /** The block not drawn: brought into the view first (the Pages view through its block lookup), to be measured then. */
 async function drawBlockOf(match: { block: number }) {
   if (!editingHostElementOf(match.block)) {
-    await Promise.resolve(pagesView.value ? pagedView.value?.jumpToBlock(match.block) : windowedScroller.value?.scrollToIndex(match.block))
+    await Promise.resolve(pagesView.value ? jumpInPages(match.block) : windowedScroller.value?.scrollToIndex(match.block))
     await nextTick()
     // the Pages view: the page is placed before it is filled (PagedView buildPage: element.filled) - its text awaited
     for (let frame = 0; pagesView.value && !editingHostElementOf(match.block) && frame < 120; frame++)
@@ -1238,7 +1247,7 @@ let lastNavigatedHeadingId: number | null = null
 function stepOneBlock(delta: 1 | -1) {
   if (pagesView.value) {
     const target = (pagedView.value?.topBlock() ?? 0) + delta
-    if (target >= 0 && target < fastDocument.blockCount.value) void pagedView.value?.jumpToBlock(target)
+    if (target >= 0 && target < fastDocument.blockCount.value) void jumpInPages(target)
     return
   }
   const first = windowedScroller.value?.readFirstVisible(0)
@@ -1327,7 +1336,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 })
 function onOutlineSelect(node: FastDocViewOutlineNode) {
   // The overlay stays open on a click, as the book view's (an outside click closes it).
-  if (pagesView.value) { void pagedView.value?.jumpToBlock(node.blockIndex); return }
+  if (pagesView.value) { void jumpInPages(node.blockIndex); return }
   void windowedScroller.value?.scrollToIndex(node.blockIndex)
 }
 
@@ -1499,7 +1508,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
     saveTocState,
-    scrollToBlock: (index: number) => pagesView.value ? pagedView.value?.jumpToBlock(index) : windowedScroller.value?.scrollToIndex(index),
+    scrollToBlock: (index: number) => pagesView.value ? jumpInPages(index) : windowedScroller.value?.scrollToIndex(index),
     /** The Pages view's own state (pages measured, regions, timings); null in the continuous view. */
     pagesState: () => pagedView.value?.state() ?? null,
     /** The notes pane's sync toggle (the toolbar button's state). */
@@ -1629,7 +1638,7 @@ async function revealNote(note: EditedNote): Promise<void> {
 }
 async function bringNoteIntoView(note: EditedNote): Promise<void> {
   if (drawnNote(note)) return
-  if (pagesView.value && note.kind === 'footnote') { await pagedView.value?.jumpToBlock(note.block); return }
+  if (pagesView.value && note.kind === 'footnote') { await jumpInPages(note.block); return }
   if (!pagesView.value) notesVisible.value = true
   // a note just made: the list is being read again
   for (const until = Date.now() + 4000; (Date.now() < until || fastNotes.isRefreshing.value) && noteEditing.value === note;) {
@@ -1640,7 +1649,7 @@ async function bringNoteIntoView(note: EditedNote): Promise<void> {
       return
     }
     const block = pagesView.value ? endnoteBlockOf(note) : null
-    if (block !== null) { await pagedView.value?.jumpToBlock(block); return }
+    if (block !== null) { await jumpInPages(block); return }
     await new Promise((resolve) => hostWindow.requestAnimationFrame(resolve))
   }
 }
@@ -2039,7 +2048,7 @@ async function openBookLinkOrSay(bookLink: ParsedBookLink) {
   if (!(await hostSearchStore.openBookLink(bookLink))) showToast(t('fastDocView.bookNotInLibrary'))
 }
 async function goToBlock(blockIndex: number) {
-  if (pagesView.value) { await pagedView.value?.jumpToBlock(blockIndex); return }
+  if (pagesView.value) { await jumpInPages(blockIndex); return }
   // A block the index still building has not reached yet: the row source answers once it has.
   await windowedScroller.value?.scrollToIndex(blockIndex)
   if (blockIndex >= fastDocument.blockCount.value) return
@@ -2061,7 +2070,7 @@ async function goToBookmark(href: string) {
     showToast(t('fastDocView.bookmarkNotFound'))
     return
   }
-  if (pagesView.value) { await pagedView.value?.jumpToBlock(blockIndex); return }
+  if (pagesView.value) { await jumpInPages(blockIndex); return }
   // Past the blocks the scroller knows (an index still building): its row source answers once the block is.
   await windowedScroller.value?.scrollToIndex(blockIndex)
   const row = windowedScroller.value?.rowElement(blockIndex) as HTMLElement | null | undefined
