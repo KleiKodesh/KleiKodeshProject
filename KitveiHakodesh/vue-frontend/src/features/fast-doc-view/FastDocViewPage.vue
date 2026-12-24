@@ -133,6 +133,8 @@ const pagedHostElement = computed(() => pagedView.value?.hostElement() ?? null)
 
 /** The field of the note being typed in, while one is. */
 const inlineNoteEditor = ref<InstanceType<typeof FastDocViewInlineNoteEditor> | null>(null)
+/** How often the view was sent elsewhere: a jump asked for, the wheel, the other view (useFastDocViewEditor viewSent). */
+let viewSent = 0
 /** Editing mode's editor (made below, once the scroller's pieces exist). */
 let editor: ReturnType<typeof useFastDocViewEditor> | null = null
 // The retained ranges are read only when blocks are stored, after setup has run.
@@ -180,9 +182,10 @@ if (props.editing) {
       else windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
-      Promise.resolve(pagesView.value ? jumpInPages(index) : windowedScroller.value?.scrollToIndex(index, { align }))
+      Promise.resolve(pagesView.value ? jumpInPages(index) : jumpInText(index, { align }))
         .catch((error: unknown) => console.error('[FastDocView] scrolling to a row failed', { index, align, error }))
     },
+    viewSent: () => viewSent,
     beforeFlush: () => inlineNoteEditor.value?.model.sendNow(),
   })
 }
@@ -240,8 +243,8 @@ const styles = typing && paragraph ? useFastDocViewStyles({
 const clipboard = typing && formatting ? useFastDocViewClipboard({ editor: typing, formatting, host: typingHost }) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
-  const caret = editor?.caretBlock.value
-  return caret == null || pinnedRowIndexes.value.includes(caret) ? pinnedRowIndexes.value : [...pinnedRowIndexes.value, caret]
+  const added = [editor?.caretBlock.value, editor?.awaitedBlock.value].filter((block): block is number => block != null && !pinnedRowIndexes.value.includes(block))
+  return added.length === 0 ? pinnedRowIndexes.value : [...pinnedRowIndexes.value, ...new Set(added)]
 })
 
 // An Enter, a join, a paste, an undo: the rows after it keep their elements and only their index moves, as VS Code's lines do
@@ -303,12 +306,19 @@ const pagedLaidOut = ref(0)
  * it opens there, as a bookmark of a document just opened asks.
  */
 async function jumpInPages(block: number): Promise<void> {
+  viewSent++
   if (pagedView.value) { await pagedView.value.jumpToBlock(block); return }
   initialIndex.value = block
   initialPagedAnchor.value = null
 }
+/** The continuous view: lands on row `index` (a jump asked for). */
+async function jumpInText(index: number, options?: { align?: 'start' | 'end' }): Promise<void> {
+  viewSent++
+  await windowedScroller.value?.scrollToIndex(index, options)
+}
 /** Switches between the continuous column and pages at the block the reader is at. */
 async function togglePagesView() {
+  viewSent++
   const block = pagesView.value ? pagedView.value?.topBlock() : windowedScroller.value?.readFirstVisible(0)?.index
   initialIndex.value = block ?? initialIndex.value ?? 0
   initialOffsetPx.value = 0
@@ -588,6 +598,7 @@ const { scrollToLine: landOnFlowRow } = useWindowedRowLanding(
 /** Lands on a block: the continuous view's landing, or in Pages view the block's page at the top (search, sections). */
 function landOnRow(...args: Parameters<typeof landOnFlowRow>): Promise<unknown> {
   if (pagesView.value) return jumpInPages(args[0])
+  viewSent++
   return landOnFlowRow(...args)
 }
 // ── Read aloud ── the book view's (shared composables/readAloud): the toolbar button opens the panel
@@ -721,7 +732,7 @@ async function selectFound(range: FindRange, reveal: boolean) {
 /** The block not drawn: brought into the view first (the Pages view through its block lookup), to be measured then. */
 async function drawBlockOf(match: { block: number }) {
   if (!editingHostElementOf(match.block)) {
-    await Promise.resolve(pagesView.value ? jumpInPages(match.block) : windowedScroller.value?.scrollToIndex(match.block))
+    await Promise.resolve(pagesView.value ? jumpInPages(match.block) : jumpInText(match.block))
     await nextTick()
     // the Pages view: the page is placed before it is filled (PagedView buildPage: element.filled) - its text awaited
     for (let frame = 0; pagesView.value && !editingHostElementOf(match.block) && frame < 120; frame++)
@@ -1049,6 +1060,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
+useEventListener(editingHost, 'wheel', () => { viewSent++ }, { passive: true })
 const vsCodeFindBar = ref<InstanceType<typeof VsCodeFindBar> | null>(null)
 const vsCodeFindShown = computed(() => !!vsCodeFind && searchVisible.value && usesVsCodeFind.value && !isNotesSearch.value)
 /** Text selected while the bar shows is what is searched, as in Word (a selection being dragged: once it rests). */
@@ -1257,7 +1269,7 @@ function stepOneBlock(delta: 1 | -1) {
   const target = delta > 0 ? first.index + 1 : (cut ? first.index : first.index - 1)
   if (target < 0 || target >= fastDocument.blockCount.value) return
   lastNavigatedHeadingId = null
-  void windowedScroller.value?.scrollToIndex(target)
+  void jumpInText(target)
 }
 function navigateToAdjacentHeading(direction: 'next' | 'previous') {
   const nodes = outline.value
@@ -1338,7 +1350,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 function onOutlineSelect(node: FastDocViewOutlineNode) {
   // The overlay stays open on a click, as the book view's (an outside click closes it).
   if (pagesView.value) { void jumpInPages(node.blockIndex); return }
-  void windowedScroller.value?.scrollToIndex(node.blockIndex)
+  void jumpInText(node.blockIndex)
 }
 
 /** The notes listed now: an edit's first note is not in the summary's counts before a save. */
@@ -1509,7 +1521,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
     saveTocState,
-    scrollToBlock: (index: number) => pagesView.value ? jumpInPages(index) : windowedScroller.value?.scrollToIndex(index),
+    scrollToBlock: (index: number) => pagesView.value ? jumpInPages(index) : jumpInText(index),
     /** The Pages view's own state (pages measured, regions, timings); null in the continuous view. */
     pagesState: () => pagedView.value?.state() ?? null,
     /** The notes pane's sync toggle (the toolbar button's state). */
@@ -2051,7 +2063,7 @@ async function openBookLinkOrSay(bookLink: ParsedBookLink) {
 async function goToBlock(blockIndex: number) {
   if (pagesView.value) { await jumpInPages(blockIndex); return }
   // A block the index still building has not reached yet: the row source answers once it has.
-  await windowedScroller.value?.scrollToIndex(blockIndex)
+  await jumpInText(blockIndex)
   if (blockIndex >= fastDocument.blockCount.value) return
   flash(windowedScroller.value?.rowElement(blockIndex) as HTMLElement | null | undefined)
 }
@@ -2073,7 +2085,7 @@ async function goToBookmark(href: string) {
   }
   if (pagesView.value) { await jumpInPages(blockIndex); return }
   // Past the blocks the scroller knows (an index still building): its row source answers once the block is.
-  await windowedScroller.value?.scrollToIndex(blockIndex)
+  await jumpInText(blockIndex)
   const row = windowedScroller.value?.rowElement(blockIndex) as HTMLElement | null | undefined
   flash([...(row?.querySelectorAll<HTMLElement>('.bookmark[id]') ?? [])].find((element) => element.id === href.slice(1)) ?? row)
 }
@@ -2081,7 +2093,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
   // Sync on: the text's jump must not move the notes off the note the reader came from.
   followPinnedNote.value = note.index
   editor?.userMovedCaret()
-  await windowedScroller.value?.scrollToIndex(note.blockIndex)
+  await jumpInText(note.blockIndex)
   const row = windowedScroller.value?.rowElement(note.blockIndex) as HTMLElement | null | undefined
   const references = [...(row?.querySelectorAll<HTMLElement>(`.note-reference[data-note-kind="${note.kind}"]`) ?? [])]
   const reference = references.find((element) => Number(element.dataset.noteNumber) === note.number && (element.textContent ?? '').trim() === note.label) ?? references[0]
