@@ -38,6 +38,15 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
     return new Function('root', 'value', `return (${source})(root, value)`)(textRoot, value)
   }, [block, read.toString(), argument])
   const textOf = (block) => inBlock(block, (root) => root.textContent.replace(/[\u200b\u200e\u200f]/g, ''))
+  /** The caret's text offset in the block; -1: the caret is elsewhere. */
+  const caretIn = (block) => inBlock(block, (root) => {
+    const selection = getSelection()
+    if (!selection.isCollapsed || !root.contains(selection.anchorNode)) return -1
+    const before = document.createRange()
+    before.setStart(root, 0)
+    before.setEnd(selection.anchorNode, selection.anchorOffset)
+    return before.toString().replace(/[\u200b\u200e\u200f]/g, '').length
+  })
   const settled = async () => {
     await waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000)
     await page.waitForTimeout(400)      // the paragraph read back and drawn: what stays wrong now stays
@@ -93,6 +102,8 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
           await settled()
           const shown = await textOf(own), right = isRedone ? edited : before
           if (shown !== right) wrong.push(`${pause} ms: "${shown}"`)
+          const caret = await caretIn(own), place = isRedone && key === 'x' ? 5 : isRedone ? 3 : 4
+          if (caret !== place) wrong.push(`${pause} ms, the caret at ${caret}, not ${place}`)
           if (isRedone) { await page.keyboard.press('Control+z'); await settled() }
           const back = await textOf(own)
           if (isRedone && back !== before) wrong.push(`${pause} ms, undone after: "${back}"`)

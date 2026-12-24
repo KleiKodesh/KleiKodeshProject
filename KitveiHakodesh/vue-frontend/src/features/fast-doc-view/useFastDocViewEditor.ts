@@ -27,6 +27,7 @@ import {
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
+import { rootTypedInto } from './fastDocViewTypedRoots'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
@@ -790,6 +791,14 @@ export function useFastDocViewEditor(options: {
   }, { immediate: true })
   onScopeDispose(() => redrawWatch.disconnect())
 
+  /** The browser draws typing in `root`: FastDocViewBlock draws it again from its HTML only once nothing of the typing is held here. */
+  function browserTypesIn(root: HTMLElement | null): void {
+    if (root) rootTypedInto(root, () => {
+      const row = root.closest<HTMLElement>(BLOCK_ROW)      // its number now: blocks put in above move it
+      return !!row && isBlockHeld(rowBlock(row))
+    })
+  }
+
   function typeInPage(type: string, text: string, start: Place | null, end: Place | null): boolean {
     refusedBecause = 'other'
     const refuse = (why: string) => { refusedBecause = why; return false }
@@ -850,6 +859,7 @@ export function useFastDocViewEditor(options: {
     // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
     lastTypedInto = typedInto
+    browserTypesIn(typedInto)
     if (typedInto === typedRoot && typedTruth !== null) typedTruth = typed.compositionAt ? null : typed.text
     else { typedRoot = typedInto; typedTruth = null }
     modelCaret = null      // typed where the page's caret is: that is the caret now
@@ -974,6 +984,8 @@ export function useFastDocViewEditor(options: {
       try {
         await nextTick()        // the edit drawn first (a row's new HTML would take a caret placed before it)
         for (let tries = 0; tries < 60; tries++) {
+          // an IME composes: its caret is the browser's, moving it would end the composition (`place` is the model's caret, runNow)
+          if (compositionStart || composing.value) return false
           const element = elementShowing(place)
           const drawn = element && text !== undefined ? domText(element) : undefined
           // a table with text the file's does not count (a link): never the same, its cell is found once the drawing is the file's
@@ -982,6 +994,8 @@ export function useFastDocViewEditor(options: {
           const offset = drawn === text ? place.offset : isOther ? sameCellParagraph(text!, drawn!, place.offset) : null
           if (element && offset !== null) {
             placeCaret(element, offset)
+            // told now, not at the selectionchange to come: a page drawn again before it keeps this caret (keepCaret)
+            if (caretPlace.value) caretPlace.value = { block: place.block, offset }
             if (kindAt(place.block) === 'table') revealCaretInTable()
             return true
           }
@@ -1339,6 +1353,7 @@ export function useFastDocViewEditor(options: {
     // the caret's own block: its offset there is not known now, so it is dropped; another's elsewhere: it moves
     if (modelCaret) modelCaret = !own && modelCaret.block >= _first && modelCaret.block <= oldLast ? null : movedPlace(modelCaret)
     if (compositionStart?.places) compositionStart.places = compositionStart.places.map(movedPlace) as [Place, Place]
+    if (compositionStart?.drawnIn !== undefined) compositionStart.drawnIn = moved(compositionStart.drawnIn)
     const movedEdge = (edge: Edge) => typeof edge === 'string' ? edge : movedPlace(edge)
     for (const cut of queuedCuts) {
       if (cut.places) cut.places = cut.places.map(movedPlace) as [Place, Place]
@@ -1512,7 +1527,15 @@ export function useFastDocViewEditor(options: {
           modelCaretMoves = moves
         }
         if (caretMoves !== moves) caret = null
-        else if (caret) lastCaret = caret      // keys flushed after this edit are typed where it left the caret
+        else if (caret) {
+          lastCaret = caret      // keys flushed after this edit are typed where it left the caret
+          // a row drawn again now keeps this caret (keepCaret), not where the typing before this edit left it
+          typedCaret = null
+          if (caretPlace.value) caretPlace.value = caret
+          // an IME started behind this edit: its text goes where the edit left the caret, as a key typed then does (VS Code: the
+          // composition is the edit context's, the edit goes in at the model's cursor: nativeEditContext.ts _onType -> compositionType)
+          if (compositionStart?.behind === moves) compositionStart = { ...compositionStart, places: [caret, caret], shown: undefined }
+        }
       } finally {
         workEnded()
       }
@@ -2140,8 +2163,25 @@ export function useFastDocViewEditor(options: {
   // An IME composes in the DOM: inside one known paragraph it is typing like any other; elsewhere (a virtual selection
   // too) the finished text is one service edit over the range it started on (checked against the text shown before it
   // began), and the DOM it changed is drawn from the file again.
-  let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat> } | null = null
+  // `behind`: the caret moves (caretMoves) when it started with an edit before it still running; `drawnIn`: the block the browser
+  // composes in, not drawn again until the composition ends.
+  let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat>
+    behind?: number; drawnIn?: number } | null = null
   function onCompositionStart() {
+    startComposition()
+    if (!compositionStart) return
+    const drawnIn = selectionPlaces()?.[0].block
+    if (drawnIn !== undefined) {
+      compositionStart.drawnIn = drawnIn
+      browserTypesIn(blockElement(drawnIn))
+    }
+    if (pendingInputs === 0 || compositionStart.selected) return
+    compositionStart.behind = caretMoves
+    // the edit before it ended and only its caret is not placed yet
+    const model = modelCaretFor(caretMoves)
+    if (model) compositionStart = { ...compositionStart, places: [model, model], shown: undefined }
+  }
+  function startComposition() {
     userActs++
     // the caret's row lost the page's typing (a relayout drew the copy): the IME is not composed into that stale row's
     // offsets - the typing goes first, and the finished text is one model edit at the typing's caret (below), the row
@@ -2187,16 +2227,24 @@ export function useFastDocViewEditor(options: {
     const started = compositionStart
     compositionStart = null
     if (!started) return
+    // the row composed in shows the text before the file has it: held until then, as typing sent
+    const held = started.drawnIn === undefined ? null : { block: started.drawnIn }
+    if (held) { holdSent(held.block, 1); sentHolds.add(held) }
     run(async () => {
-      const range = started.selected ? await rangeOf(started.selected) : started.places
-      if (!range) return null
-      const [start, end] = range
-      if (started.format) caretFormat = null
-      try { return await replace(start, end, event.data, started.selected ? undefined : started.shown, started.format ? caretFormatFields(started.format) : undefined) }
-      finally {
-        const changed: number[] = []
+      const changed: number[] = []
+      try {
+        // the edit it started behind ended after it: its caret is known now
+        const model = started.behind === undefined ? null : modelCaretFor(started.behind)
+        const range = model ? [model, model] as const : started.selected ? await rangeOf(started.selected) : started.places
+        if (!range) return null
+        const [start, end] = range
         for (let index = start.block; index <= Math.min(end.block, start.block + 100); index++) changed.push(index)
-        fastDocument.refetchBlocks(changed)
+        if (started.format) caretFormat = null
+        return await replace(start, end, event.data, started.selected || model ? undefined : started.shown, started.format ? caretFormatFields(started.format) : undefined)
+      } finally {
+        if (held) releaseSent(held)
+        const others = changed.filter((index) => index !== held?.block)
+        if (others.length) fastDocument.refetchBlocks(others)
       }
     })
   }
@@ -2706,7 +2754,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function isBlockHeld(index: number): boolean {
-    return typing?.block === index || sentTyping.has(index)
+    return typing?.block === index || sentTyping.has(index) || compositionStart?.drawnIn === index
   }
 
   // ---- The formatting bar: run formatting / paragraph style over the selection (one edit each, drawn from the file after) ----
@@ -3385,7 +3433,7 @@ export function useFastDocViewEditor(options: {
     keysViaModelReasons: () => ({ ...viaModelReasons }),
     redrawWatchCost: () => ({ ...redrawWatchCost }),
     /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
-    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart, onCompositionEnd, markRedrawn, markedRoots: () => markedRoots, typedRootDirty },
+    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart, onCompositionEnd, typeInPage, sendTyping, markRedrawn, markedRoots: () => markedRoots, typedRootDirty },
     flush,
     insertNote,
     insertTable,
