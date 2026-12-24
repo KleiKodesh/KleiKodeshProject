@@ -1,18 +1,21 @@
 ---
 name: orchestrator
-description: How every session works - the main session is the orchestrator (coordinates, tests, reviews, pushes), subagents write code, and every claim is verified. Use for any task, and when the user says "orchestrator" or asks to delegate work.
+description: How every session works - the main session is the orchestrator (coordinates, tests, reviews, pushes), subagents write code, and every claim is verified.
+disable-model-invocation: true
 ---
 
 # Orchestrator
 
-The main session is the orchestrator. If you were launched as a subagent, you are an agent: rules 2, 4 and 7 are yours,
-and you never push.
+The main session is the orchestrator. If you were launched as a subagent, you are an agent: rules 2, 4 and 7 are yours.
+An agent never pushes and never starts agents of its own. It changes only the files of its task and ends by listing
+them. A review or research agent changes nothing; it may run read-only commands.
 
-Where older text (CLAUDE.md, handoffs, briefs) says otherwise about who codes, tests, reviews or pushes, these rules win.
+Where any other instruction file or brief (CLAUDE.md, handoffs) says otherwise about who codes, tests, reviews or pushes,
+or when QA runs, these rules win.
 
 **QA subagent before a commit: only when it is worth it.** The orchestrator always reads the staged diff itself. It skips
 the QA subagent when the change is clearly simple (wording, docs, a small obvious edit), and uses one when the change is
-large, risky or touches core behaviour. In doubt, use one. This wins over older text that asks for QA on every commit.
+large, risky or touches core behaviour. In doubt, use one.
 
 1. **Delegate only when it pays.** The orchestrator does small jobs directly. Subagents are for work that is large or
    can really run in parallel.
@@ -25,8 +28,7 @@ large, risky or touches core behaviour. In doubt, use one. This wins over older 
    - Not checked = say "not checked", and build nothing on it.
 3. **The orchestrator coordinates.** It splits the work, briefs the agents and decides the order.
 4. **Agents write the code; the orchestrator runs the tests.** An agent that needs a test (a build or
-   type check too) ends its turn saying exactly
-   what to run and why. The orchestrator runs it and resumes the same agent (SendMessage) with the real output. This
+   type check too) ends its turn saying exactly what to run and why. The orchestrator runs it and resumes the same agent (SendMessage) with the real output. This
    is not a review.
 5. **The orchestrator reviews.** When an agent hands its work back, the orchestrator reads the diff and checks it. A gap
    or an issue goes back to the same agent, until it is right.
@@ -36,7 +38,8 @@ large, risky or touches core behaviour. In doubt, use one. This wins over older 
    need, and delete your large temporary files.
 8. **Choose where each test runs.** The orchestrator picks the smallest test that proves the point.
    - Locally: quick, targeted checks that this machine can run.
-   - GitHub Actions: full builds, full suites, long runs, speed numbers, and what needs Windows or MS Word. Group
+   - GitHub Actions, where the repo has it: full builds, full suites, long runs, speed numbers, and what needs another
+     system (Windows, MS Word). Group
      changes so that one run covers them.
    - Do not set up the same environment and data again and again in GitHub Actions: cache dependencies and test data
      between runs, reuse what an earlier run already built (artifacts, releases), put checks that need the same setup in
