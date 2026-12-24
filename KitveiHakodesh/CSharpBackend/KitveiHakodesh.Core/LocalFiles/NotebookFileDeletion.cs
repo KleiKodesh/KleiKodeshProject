@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using FastDocView.Docx;
 
 namespace KitveiHakodesh.Core.LocalFiles;
 
@@ -32,6 +33,8 @@ public static class NotebookFileDeletion
             if (!path.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(Path.GetExtension(path), ".docx", StringComparison.OrdinalIgnoreCase))
                 return "Not a notebook: " + path;
+            // missing because a save was cut short: it would come back at its next opening, so it is put back and deleted as any other
+            DocxSetAside.PutBack(path);
             if (!File.Exists(path)) return null;
             bool onNetworkShare = path.StartsWith(@"\\", StringComparison.Ordinal);
             if (!permanent && (onNetworkShare || new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed)) return NoRecycleBin;
@@ -43,6 +46,10 @@ public static class NotebookFileDeletion
                 int error = MoveToRecycleBin(path, out bool aborted);
                 if (File.Exists(path)) return (aborted || error is 1223 or 0x75) ? Cancelled : "The file was not moved to the Recycle Bin (" + error + ").";
             }
+            // what its saves left beside it: nothing of a deleted notebook comes back, and its folder can go
+            foreach (string left in DocxSetAside.FilesOf(path))
+                try { File.Delete(left); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Console.Error.WriteLine("[Notebooks] left beside a deleted notebook: " + left + ": " + ex.Message); }
             RemoveEmptyFolders(Path.GetDirectoryName(path), folder);
             return null;
         }

@@ -678,8 +678,10 @@ public sealed partial class FastDocViewOpenDocuments
                     // Edits of another version of the file (it was changed outside, in Word, after a crash): the file wins.
                     // Told to the page: the user learns their old unsaved edits are gone (they cannot apply to another file).
                     if (state == DocxEditJournalState.ChangedOutside) docx.DiscardJournal();
-                    recovered = state == DocxEditJournalState.Recoverable;
-                    dropped = state == DocxEditJournalState.ChangedOutside;
+                    // the journal may hold only notes kept for an undo, no edit: nothing to tell
+                    recovered = state == DocxEditJournalState.Recoverable && docx.HasEdits;
+                    // those of another app version are not shown either, but stay beside for the version that reads them
+                    dropped = state is DocxEditJournalState.ChangedOutside or DocxEditJournalState.OtherVersionKept;
                     break;
                 case "revert":
                     docx.DiscardJournal();
