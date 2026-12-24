@@ -79,7 +79,35 @@ namespace KitveiHakodeshLib
                     _timer.Start();
                 }
             }
-            if (_isHost && _stage == null)
+            SyncStage();
+        }
+
+        // ── The app as it last looked (Program.StartupSnapshots) ─────────────────
+        // Already blended over the background (one blend, off the UI thread), so a paint is a plain copy.
+        // Shown only when it fits the control exactly (same window size as at capture): a stretched
+        // picture would not look like the app. While it shows, the opaque book stage is not created
+        // (it would cover it); a size that no longer fits brings the stage back.
+        private Image _snapshot;
+        private bool _snapshotPending;
+
+        internal void ExpectSnapshot() { _snapshotPending = true; }
+
+        internal void SetSnapshot(Image faded)
+        {
+            _snapshot?.Dispose();
+            _snapshot = faded;
+            _snapshotPending = false;
+            SyncStage();
+            Invalidate();
+        }
+
+        private bool ShowsSnapshot => _snapshot != null && _snapshot.Size == Size;
+
+        private void SyncStage()
+        {
+            if (!_isHost || !IsHandleCreated || IsDisposed) return;
+            if (ShowsSnapshot) { _stage?.Close(); _stage = null; return; }
+            if (_stage == null && !_snapshotPending)
                 _stage = SplashStageWindow.Start(Handle, StageBounds(), BackColor, _versionText);
         }
 
@@ -89,6 +117,7 @@ namespace KitveiHakodeshLib
         {
             base.OnSizeChanged(e);
             _stage?.SetBounds(StageBounds());
+            SyncStage();
             if (_isInner) { _stillShown = false; Invalidate(); }
         }
 
@@ -185,6 +214,9 @@ namespace KitveiHakodeshLib
             if (_topInset > 0)
                 using (var b = new SolidBrush(Color.FromArgb(a, _topInsetColor)))
                     g.FillRectangle(b, 0, 0, w, _topInset);
+            // The capture is the whole page, its own tab strip included, so it covers the strip row
+            // too and lines up 1:1 with what the page draws next (the row's drag still works).
+            if (ShowsSnapshot) g.DrawImage(_snapshot, new Rectangle(0, 0, w, h));   // same size: a 1:1 copy (no DPI scaling of the file)
             if (_isHost) return; // the stage window draws the rest
 
             // ── Animated book ────────────────────────────────────────────────────
@@ -242,6 +274,8 @@ namespace KitveiHakodeshLib
                 _stage?.Close();
                 _book?.Dispose();
                 _stage = null;
+                _snapshot?.Dispose();
+                _snapshot = null;
                 _logo?.Dispose();
                 _logo = null;
                 _versionFont?.Dispose();
