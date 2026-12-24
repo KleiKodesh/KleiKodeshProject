@@ -2511,11 +2511,28 @@ export function useFastDocViewEditor(options: {
     // text, textAreaEditContextInput.ts, never into the lines; its first letter is an ordinary `type` over the model's selection:
     // textAreaEditContext.ts onType -> viewController.type)
     if (!isSelectionOverRows()) return
-    hostWindow.getSelection()!.collapseToStart()
+    const selection = hostWindow.getSelection()!, selectedRange = selection.getRangeAt(0).cloneRange()
+    selection.collapseToStart()
+    if (places) undrawSelected(selectedRange)
     // an end outside the text (a footer, the space between pages): composed where the caret was last, as a key is typed there
     if (!places && compositionStart.selected === null && lastCaret && blockElement(lastCaret.block)) {
       caretSoon(lastCaret)
       compositionStart = { places: [lastCaret, lastCaret], selected: null, shown: domText(blockElement(lastCaret.block)!) }
+    }
+  }
+  /**
+   * What is selected goes out of the drawing when an IME starts on it, as LibreOffice deletes it then (edtwin.cxx SwEditWin::Command
+   * StartExtTextInput: DelRight): each row's own part, never what the page draws between them. The edit at the composition's end draws the rows again.
+   */
+  function undrawSelected(range: Range): void {
+    for (const row of host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
+      const root = range.intersectsNode(row) ? rowTextRoot(row) : null
+      if (!root) continue
+      const part = hostWindow.document.createRange()
+      part.selectNodeContents(root)
+      if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset)
+      if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset)
+      part.deleteContents()
     }
   }
   function onCompositionEnd(event: CompositionEvent) {
