@@ -1148,7 +1148,9 @@ export function useFastDocViewEditor(options: {
   /** The cell contents Tab selected, until a key, an edit or the user's own move: selected again when their drawing is replaced. */
   const cellSelection = shallowRef<[Place, Place] | null>(null)
   /** The selection is inside one table (the ribbon's table commands). */
-  const isInTable = ref(false)
+  // asked of the block each time: just jumped to or read again, it may come after the caret did
+  const textRange = shallowRef<[Place, Place] | null>(null)
+  const isInTable = computed(() => textRange.value !== null && textRange.value[0].block === textRange.value[1].block && kindAt(textRange.value[0].block) === 'table')
   /** The selection reaches over more than one of its cells (Merge Cells). */
   const isOverCells = ref(false)
   /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
@@ -1268,7 +1270,7 @@ export function useFastDocViewEditor(options: {
     // (the selection gone to a field of the ribbon leaves it as it was)
     if (places) {
       const range = tableRange(places)
-      isInTable.value = range[0].block === range[1].block && kindAt(range[0].block) === 'table'
+      textRange.value = range
       isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
     }
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
