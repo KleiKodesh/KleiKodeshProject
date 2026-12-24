@@ -7,8 +7,10 @@
  *
  * The word the caret is in, its two ends included, is not underlined until the caret leaves it (LibreOffice wrong.cxx
  * SwWrongList::Fresh: "so that the user is not annoyed while typing"); then at once, from the answer already here. As there:
- * with text selected no word is left out, a caret at the paragraph's start is in no word (txtedt.cxx SwTextFrame::AutoSpell_:
- * !nActPos), and a word underlined already stays underlined while it is typed in, until it is right. Right-clicking an
+ * with text selected no word is left out (layact.cxx SwLayIdle::DoIdleJob_ gives a place only for a cursor without a mark), a caret
+ * at the paragraph's start is in no word (txtedt.cxx SwTextFrame::AutoSpell_: !nActPos), another window coming to the front changes
+ * nothing, the caret is still in the word (DoIdleJob_ asks the cursor, not the focus; crsrsh.cxx SwCursorShell::ShellLoseFocus only
+ * hides it), and a word underlined already stays underlined while it is typed in, until it is right. Right-clicking an
  * underlined word puts up to 5 suggestions and "ignore" at the top of the context menu; a suggestion replaces the word
  * through the editor's own edit path (undo / save as any edit). "Ignore" holds for this session.
  */
@@ -82,6 +84,8 @@ export function useFastDocViewSpelling(options: {
   let disposed = false
   let checking = false
   let checkAgain = false
+  /** A check comes, or runs: it ends with looking at `held`. */
+  let isCheckDue = false
   /** Windows has no dictionary: this editor stops checking (logged once); a notebook opened later tries again (Core asks Windows again after a while). */
   let noDictionary = false
   /** The right-clicked word, moved with the editor's splices (null once its paragraph was replaced). */
@@ -163,16 +167,17 @@ export function useFastDocViewSpelling(options: {
             const results = await spellCheckTexts(missing)
             missing.forEach((text, index) => remember(text, results[index] ?? []))
           } catch (error) {
-            for (const root of roots) changed.add(root)      // asked again with the next change
+            for (const root of roots) changed.add(root)      // asked again with the next change, or caret move
             throw error
           }
         }
-        if (!disposed && !noDictionary) { draw(roots); letGoOfHeld() }
+        if (!disposed && !noDictionary) draw(roots)
       } while (checkAgain && !disposed)
     } catch (error) {
       if (!stopIfNoDictionary(error)) console.error('[FastDocView] spell check failed', error)
     } finally {
-      checking = false
+      checking = isCheckDue = false
+      letGoOfHeld()
     }
   }
 
@@ -238,12 +243,21 @@ export function useFastDocViewSpelling(options: {
     const { block } = held
     draw([...drawn].filter(([, one]) => one.block === block).map(([root]) => root))
   }
-  // (typed in: its check is on the way, and ends with this)
-  useEventListener(hostWindow.document, 'selectionchange', () => { if (!changed.size) letGoOfHeld() })
+  // Texts a failed check left unanswered: asked again (LibreOffice: the paragraph stays IsWrongDirty for the next idle).
+  useEventListener(hostWindow.document, 'selectionchange', () => {
+    if (isCheckDue) return
+    if (changed.size) checkSoon()
+    else letGoOfHeld()
+  })
   const redrawAll = () => draw([...drawn.keys()])
   ignoredListeners.add(redrawAll)
 
-  const checkSoon = useDebounceFn(() => { void check() }, 400)
+  const checkAfterRest = useDebounceFn(() => { void check() }, 400)
+  function checkSoon(): void {
+    if (noDictionary) return
+    isCheckDue = true
+    void checkAfterRest()
+  }
   // typing, rows mounting / unmounting, a paragraph drawn again from the file
   useMutationObserver(options.host, (records) => {
     for (const { type, target, addedNodes } of records) {
@@ -252,10 +266,10 @@ export function useFastDocViewSpelling(options: {
       if (row) changed.add(row)
       else if (type === 'childList') for (const node of addedNodes) if (node.nodeType === Node.ELEMENT_NODE) changed.add(node as Element)
     }
-    void checkSoon()
+    checkSoon()
   }, { childList: true, subtree: true, characterData: true })
   // the rows there already
-  watch(options.host, (host) => { if (host) { changed.add(host); void checkSoon() } }, { immediate: true, flush: 'post' })
+  watch(options.host, (host) => { if (host) { changed.add(host); checkSoon() } }, { immediate: true, flush: 'post' })
   onScopeDispose(() => {
     disposed = true
     ignoredListeners.delete(redrawAll)

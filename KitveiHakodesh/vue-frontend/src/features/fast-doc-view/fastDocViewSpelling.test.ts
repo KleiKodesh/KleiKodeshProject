@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 
 const asked = vi.fn()
+let isDown = false
 /** Every word holding an x is wrong. */
 const wrongWords = (text: string) => [...text.matchAll(/\S+/g)].filter((word) => word[0].includes('x')).map((word) => ({ start: word.index, length: word[0].length }))
 vi.mock('@/webview-host/notebooksApi', () => ({
-  spellCheckTexts: async (texts: string[]) => { asked(texts); return texts.map(wrongWords) },
+  spellCheckTexts: async (texts: string[]) => { asked(texts); if (isDown) throw new Error('down'); return texts.map(wrongWords) },
   spellSuggest: async () => [],
 }))
 
@@ -79,6 +80,27 @@ describe('the word the caret is in', () => {
     await caret(1, 0)
     await rest()
     expect(underlined()).toEqual(['bx'])
+  })
+
+  it('left after its check failed: asked again, underlined', async () => {
+    await opened('aa ', 'cc')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    isDown = true
+    await type(0, 3, 'bx')
+    await rest()
+    isDown = false
+    await caret(1, 1)
+    await rest()
+    expect(underlined()).toEqual(['bx'])
+  })
+
+  it('the window left and come back to: the caret is still in it, no underline', async () => {
+    await opened('aa ')
+    await type(0, 3, 'bx')
+    await rest()
+    window.dispatchEvent(new Event('blur'))
+    await rest()
+    expect(underlined()).toEqual([])
   })
 
   it('selected: underlined', async () => {
