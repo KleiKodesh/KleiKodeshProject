@@ -5,7 +5,7 @@
 // saved page index, search marks, read-aloud, Ctrl+A and the thumbnails' source. What a document type adds (its service
 // calls, pictures, notes, own layout of tabs and the like, its stylesheet scope) comes in through the props.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { until, useDebounceFn, useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
@@ -187,7 +187,11 @@ const viewport: PagedViewport = {
     const element = host.value ?? scope.value
     return element ? { width: element.clientWidth, height: element.clientHeight } : { width: 0, height: 0 }
   },
-  showRow: (row, offset) => scroller.value ? scroller.value.scrollToIndex(row, { offsetPx: offset }) : Promise.resolve(false),
+  async showRow(row, offset) {
+    // a jump while the view opens: its rows are not there yet (PagedView asks again if the place is another row by then)
+    if (!scroller.value) await until(scroller).toBeTruthy()
+    return disposed ? false : scroller.value!.scrollToIndex(row, { offsetPx: offset })
+  },
   scrollAcross(left) {
     pendingAcross = left
     // after the rows took their new size (the next render)
@@ -520,7 +524,10 @@ const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | n
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
-  jumpToBlock: (block: number) => view.value?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
+  jumpToBlock: async (block: number) => {
+    if (!view.value) await until(view).toBeTruthy()              // its document still opens
+    await view.value!.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock'))
+  },
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),

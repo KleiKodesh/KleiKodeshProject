@@ -1148,9 +1148,17 @@ export function useFastDocViewEditor(options: {
   /** The cell contents Tab selected, until a key, an edit or the user's own move: selected again when their drawing is replaced. */
   const cellSelection = shallowRef<[Place, Place] | null>(null)
   /** The selection is inside one table (the ribbon's table commands). */
-  // asked of the block each time: just jumped to or read again, it may come after the caret did
+  // asked of the block each time: just jumped to or read again, it may come after the caret did (readSelectionEnds)
   const textRange = shallowRef<[Place, Place] | null>(null)
   const isInTable = computed(() => textRange.value !== null && textRange.value[0].block === textRange.value[1].block && kindAt(textRange.value[0].block) === 'table')
+  /**
+   * The blocks the selection ends in, read when the cache does not hold them: the pages draw from their own, so a block on the screen
+   * may have left it (the background layout read on through the document) - then nothing here knew what the caret stands in.
+   */
+  function readSelectionEnds([start, end]: [Place, Place]): void {
+    for (const block of new Set([start.block, end.block])) if (block < count() && kindAt(block) === undefined)
+      void fastDocument.readBlocks(block, 1).catch((error) => console.warn('[FastDocView] reading the block of the caret failed', error))
+  }
   /** The selection reaches over more than one of its cells (Merge Cells). */
   const isOverCells = ref(false)
   /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
@@ -1271,6 +1279,7 @@ export function useFastDocViewEditor(options: {
     if (places) {
       const range = tableRange(places)
       textRange.value = range
+      readSelectionEnds(range)
       isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
     }
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
@@ -3318,6 +3327,8 @@ export function useFastDocViewEditor(options: {
     insertColumnAt,
     splitCell,
     isInTable,
+    /** The blocks the selection ends in: kept in the document's cache. */
+    selectionEnds: () => textRange.value?.map((place) => place.block) ?? [],
     isOverCells,
     editNote,
     undoInNote,

@@ -443,11 +443,51 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
           await keepsRows(`${where}, ${place}`, selector)
         }
       }
+      /** The drawn text of block `block`, or null; `inView`: only when it is on the screen. */
+      const textAt = (block, inView = false) => page.evaluate(([index, isShown]) => {
+        for (const one of document.querySelectorAll(`.windowed-scroller-row[data-index="${index}"], .paged-block[data-block="${index}"]`)) {
+          const root = one.matches('[data-fast-doc-view-text-root]') ? one : one.querySelector('[data-fast-doc-view-text-root]')
+          const box = root?.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root?.getBoundingClientRect()
+          if (root && (!isShown || (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom))) return root.textContent
+        }
+        return null
+      }, [block, inView])
+      const jumpTarget = blocksBefore + 300
+      const comesUp = async (what, block, text) => {
+        await waitFor(`${what}: block ${block} ("${text}") on the screen`, async () => (await textAt(block, true)) === text, 10_000)
+        told.push(what)
+      }
+      /** An Enter and, in the same turn, a jump far below it: the jump ends on its block. */
+      const jumpAfterEnter = async (where) => {
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), jumpTarget)
+        await waitFor(`${where}: the jump's target drawn`, async () => !!(await textAt(jumpTarget)), 20_000)
+        const text = await textAt(jumpTarget), blocks = (await fdv()).blockCount
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 20)
+        await settle()
+        await clickIn()
+        await page.evaluate((block) => { document.execCommand('insertParagraph'); void window.__fastDocViewTest.scrollToBlock(block) }, jumpTarget + 1)
+        await comesUp(`${where}: a jump in the turn of an Enter`, jumpTarget + 1, text)
+        if ((await fdv()).blockCount !== blocks + 1) throw new Error(`${where}: no Enter was made; ${told.join('; ')}`)
+        await settle()
+        await page.keyboard.press('Control+z')
+        await waitFor(`${where}: the Enter undone`, async () => (await fdv()).blockCount === blocks, 20_000)
+        await settle()
+        return text
+      }
       await edited('continuous', CONTINUOUS)
-      await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+      const targetText = await jumpAfterEnter('continuous')
+      await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), 0)
+      await settle()
+      // the Pages view is there a frame later and still opens: a jump then is not lost
+      await page.evaluate((block) => new Promise((resolve) => {
+        window.__fastDocViewTest.setPagesView(true)
+        requestAnimationFrame(() => setTimeout(() => { void window.__fastDocViewTest.scrollToBlock(block); resolve() }))
+      }), jumpTarget)
+      await comesUp('a jump while the Pages view opens', jumpTarget, targetText)
       await waitFor('pages drawn', async () => page.evaluate(() => document.querySelector('.paged-block[data-block]') !== null && !document.querySelector('.paged-page-loading')), 60_000)
       await sleep(1500)
       await edited('Pages view', '.paged-row')
+      await jumpAfterEnter('Pages view')
     } finally {
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await settle()

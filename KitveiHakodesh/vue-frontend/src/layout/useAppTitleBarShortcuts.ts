@@ -373,7 +373,7 @@ export function useAppTitleBarShortcuts(options: {
   function isTextEditingKey(e: KeyboardEvent): boolean {
     const target = e.target as Element | null
     if (shortcuts.capturing || !target?.closest) return false
-    const isInText = !!target.closest('.fast-doc-view-scroller[contenteditable="true"]')
+    const isInText = !!target.closest('.fast-doc-view-scroller[contenteditable="true"], .paged-view-scroll[contenteditable="true"]')      // the continuous view's text, the Pages view's
     const isFindShown = !!target.closest('.fast-doc-view')?.querySelector('[data-doc-find-bar]')
       || !!target.closest('[data-doc-find-shown]')      // a note's editor, drawn outside its page
     if (!isInText && !isFindShown) return false

@@ -146,6 +146,7 @@ const fastDocument = useFastDocViewDocument({
     for (const index of scrollerPins.value) ranges.push([index, index + 1])
     const selection = selectedRowIndexRange()
     if (selection) ranges.push([selection.firstRowIndex, selection.lastRowIndex + 1])
+    for (const block of editor?.selectionEnds() ?? []) ranges.push([block, block + 1])
     return ranges
   },
 })
@@ -1489,7 +1490,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
-        editorIsInTable: editor?.isInTable.value ?? null,
         editorKeysViaModel: editor?.keysViaModel() ?? null,
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
@@ -1500,8 +1500,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
     saveTocState,
     scrollToBlock: (index: number) => pagesView.value ? pagedView.value?.jumpToBlock(index) : windowedScroller.value?.scrollToIndex(index),
-    /** What the document's cache holds of a block: its kind, and whether it is the file's now. */
-    cachedBlock: (index: number) => ({ kind: fastDocument.blockAt(index)?.kind ?? null, isFresh: fastDocument.isBlockFresh(index) }),
     /** The Pages view's own state (pages measured, regions, timings); null in the continuous view. */
     pagesState: () => pagedView.value?.state() ?? null,
     /** The notes pane's sync toggle (the toolbar button's state). */
