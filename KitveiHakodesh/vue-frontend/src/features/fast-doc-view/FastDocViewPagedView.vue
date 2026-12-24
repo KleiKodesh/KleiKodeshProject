@@ -65,6 +65,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   topBlock: [block: number]
+  readerMove: []
   position: [anchor: ReadingAnchor]
   zoomChange: [percent: number]
   pageInfo: [info: { page: number; total: number; laidOut: number }]
@@ -379,6 +380,7 @@ defineExpose({
     :page-filled="pageFilled"
     :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId())"
     @top-block="emit('topBlock', $event)"
+    @reader-move="emit('readerMove')"
     @position="emit('position', $event)"
     @zoom-change="emit('zoomChange', $event)"
     @page-info="emit('pageInfo', $event)"

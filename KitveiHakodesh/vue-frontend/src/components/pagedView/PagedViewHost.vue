@@ -82,6 +82,8 @@ const emit = defineEmits<{
   /** The block at the top changed: the tab's reading position. */
   /** byJump: the top moved because the view jumped (search step, TOC, link), not because the reader scrolled. */
   topBlock: [block: number, byJump: boolean]
+  /** The reader scrolled (wheel, touch, keys, the bar), one per scroll event; a landing or the view keeping its place is not that. */
+  readerMove: []
   /** The exact reading position (page start + px below it), saved with the tab. */
   position: [anchor: ReadingAnchor]
   /** The view changed the zoom itself (a fit): the zoom percent. */
@@ -265,6 +267,7 @@ function onMove(source: WindowedScrollerMoveSource) {
   if (!shown) return
   reportPage()
   if (!positionReady) return
+  if (source === 'reader') emit('readerMove')
   const top = shown.topBlock()
   if (top !== lastTop) { lastTop = top; emit('topBlock', top, source === 'landing') }
   const anchor = shown.position()

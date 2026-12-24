@@ -133,7 +133,7 @@ const pagedHostElement = computed(() => pagedView.value?.hostElement() ?? null)
 
 /** The field of the note being typed in, while one is. */
 const inlineNoteEditor = ref<InstanceType<typeof FastDocViewInlineNoteEditor> | null>(null)
-/** How often the view was sent elsewhere: a jump asked for, the wheel, the other view (useFastDocViewEditor viewSent). */
+/** How often the view was sent elsewhere: a jump asked for, a find match shown, the wheel, the other view (useFastDocViewEditor viewSent). */
 let viewSent = 0
 /** Editing mode's editor (made below, once the scroller's pieces exist). */
 let editor: ReturnType<typeof useFastDocViewEditor> | null = null
@@ -761,6 +761,7 @@ function editingHostElementOf(block: number): HTMLElement | null {
  * The find widget overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
  */
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
+  viewSent++       // an edit from before it does not take the view back to its caret
   const viewport = editingHost.value
   const startElement = editingHostElementOf(places[0].block)
   if (!viewport || !startElement) return
@@ -2366,6 +2367,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           @click="onContentClick"
           @select-all="isPagedSelectAll = $event"
           @position="savePagedPosition"
+          @reader-move="editor?.readerMoved()"
           @page-info="pagedPage = $event.page; pagedPageCount = $event.total; pagedLaidOut = $event.laidOut"
         />
         <SplitPane v-else-if="fastDocument.summary.value" class="fast-doc-view-notes-split" :data-fast-doc-view-root="contentRootId" v-model="notesFraction" :bottom-visible="notesVisible && hasNotes" :second-place="effectiveNotesPlace">
@@ -2404,6 +2406,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                 tabindex="0"
                 @scroll="onScrollerScroll"
                 @moveend="onScrollerMoveEnd"
+                @move="(source: WindowedScrollerMoveSource) => { if (source === 'reader') editor?.readerMoved() }"
                 @contextmenu="onScrollerContextMenu"
               >
                 <template #row="{ index }">

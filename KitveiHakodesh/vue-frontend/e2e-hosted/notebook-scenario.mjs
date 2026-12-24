@@ -40,17 +40,19 @@ async function typeNote(page, text) {
 
 /** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
 /**
- * A real Enter key and, in its own turn right after the editor took it, a jump (`block`) or the Pages view (`pages`).
+ * A real Enter key and, in its own turn right after the editor took it, a jump (`block`), the Pages view (`pages`), or a scroll of
+ * `down` px that no wheel made (as the scrollbar and touch scroll: the page is told of it by its scroll event alone).
  * (document.execCommand will not do: Chromium tells the page no beforeinput for it, so the editor makes no Enter and the browser
  * splits the row's element by itself.)
  */
 const enterAndInItsTurn = async (page, then) => {
-  await page.evaluate(({ block, pages }) => {
+  await page.evaluate(({ block, pages, down }) => {
     window.__enterTurn = 0
     window.addEventListener('beforeinput', (event) => {
       if (event.inputType !== 'insertParagraph') return
       window.__enterTurn++
       if (pages) window.__fastDocViewTest.setPagesView(true)
+      else if (down) event.target.closest('.windowed-scroller-viewport').scrollTop += down
       else void window.__fastDocViewTest.scrollToBlock(block)
     }, { once: true })
   }, then)
@@ -487,6 +489,26 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
           .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
         told.push(what)
       }
+      /** Goes back above the jump's target and clicks at a paragraph's end: that paragraph. */
+      const enterFrom = async (where) => {
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 20)
+        await settle()
+        await clickIn()
+        const at = await page.evaluate(() => {
+          const row = getSelection().focusNode?.parentElement?.closest('.windowed-scroller-row[data-index], .paged-block[data-block]')
+          return row ? Number(row.dataset.index ?? row.dataset.block) : null
+        })
+        if (at === null) throw new Error(`${where}: the caret is in no paragraph`)
+        return { block: at, text: await textAt(at) }
+      }
+      const undoneTo = async (what, blocks) => {
+        for (let step = 0; step < 4 && (await fdv()).blockCount !== blocks; step++) {
+          await page.keyboard.press('Control+z')
+          await settle()
+        }
+        await waitFor(what, async () => (await fdv()).blockCount === blocks, 20_000)
+        await settle()
+      }
       /** An Enter and, in the same turn, a jump far below it: the jump ends on its block. */
       const jumpAfterEnter = async (where) => {
         await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), jumpTarget)
@@ -502,6 +524,26 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         await page.keyboard.press('Control+z')
         await waitFor(`${where}: the Enter undone`, async () => (await fdv()).blockCount === blocks, 20_000)
         await settle()
+        // keys typed at once after the jump go in the new paragraph, in order, and bring it back (typing shows its caret)
+        const typed = 'אבגדה'
+        const before = await enterFrom(where)
+        await enterAndInItsTurn(page, { block: jumpTarget + 1 })
+        await page.keyboard.type(typed)
+        await comesUp(`${where}: typed at once after an Enter and a jump`, before.block + 1, typed)
+        await settle()
+        if (await textAt(before.block) !== before.text) throw new Error(`${where}: the paragraph above was typed in: ${JSON.stringify([before.text, await textAt(before.block)])}`)
+        await undoneTo(`${where}: the typing and the Enter undone`, blocks)
+        // a scroll no wheel made stands too: the Enter's caret does not take the view back
+        await enterFrom(where)
+        const top = () => page.evaluate(() => document.querySelector('[data-fast-doc-view-text-root]').closest('.windowed-scroller-viewport').scrollTop)
+        const from = await top()
+        await enterAndInItsTurn(page, { down: 5000 })
+        await waitFor(`${where}: the Enter before a scroll`, async () => (await fdv()).blockCount === blocks + 1, 20_000)
+        await settle()
+        await sleep(500)
+        if (Math.abs(await top() - from - 5000) > 200) throw new Error(`${where}: scrolled 5000 px in the turn of an Enter, the view is ${Math.round(await top() - from)} px on; ${await screenNow(page)}`)
+        told.push(`${where}: a scroll in the turn of an Enter stands`)
+        await undoneTo(`${where}: the Enter before the scroll undone`, blocks)
         return text
       }
       await edited('continuous', CONTINUOUS)
