@@ -1,3 +1,7 @@
+# How every session works: orchestrator (user, 2026-12-25)
+
+@.claude/skills/orchestrator/SKILL.md
+
 # Commits
 
 Every commit body ends with one line per change the user will notice:
