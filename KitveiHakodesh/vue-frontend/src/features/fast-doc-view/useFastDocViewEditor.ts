@@ -312,7 +312,9 @@ export function useFastDocViewEditor(options: {
       return text.length
     }
     const element = blockElement(block)
-    if (!element || domText(element) === text) return text.length
+    // held: its row shows a word composed that this edit puts in, and is not drawn again before it. The places are not from that
+    // drawing: they are the model's caret, or were read before the IME changed the row (onCompositionStart)
+    if (!element || isBlockHeld(block) || domText(element) === text) return text.length
     fastDocument.refetchBlocks([block])
     // the edit's offsets come from the drawing: never send them against different text (refused, even while hidden)
     if (!(await drawnWith(block, text))) throw new RefusedEdit()
@@ -984,8 +986,9 @@ export function useFastDocViewEditor(options: {
       try {
         await nextTick()        // the edit drawn first (a row's new HTML would take a caret placed before it)
         for (let tries = 0; tries < 60; tries++) {
-          // an IME composes: its caret is the browser's, moving it would end the composition (`place` is the model's caret, runNow)
-          if (compositionStart || composing.value) return false
+          // an IME composes: the caret is the browser's until it ends (`place` is the model's caret, runNow). A row held behind an
+          // edit (a word composed, not in the file yet) will not show that edit's `text`: the word's own edit places the caret
+          if (compositionStart || composing.value || (text !== undefined && isBlockHeld(place.block))) return false
           const element = elementShowing(place)
           const drawn = element && text !== undefined ? domText(element) : undefined
           // a table with text the file's does not count (a link): never the same, its cell is found once the drawing is the file's
@@ -1599,6 +1602,7 @@ export function useFastDocViewEditor(options: {
   function onBeforeInput(event: InputEvent) {
     userActs++
     if (event.isComposing || event.inputType === 'insertCompositionText') return
+    compositionDropped()
     const type = event.inputType
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
     if (type.startsWith('delete')) editTrail('delete key', () => {
@@ -2168,6 +2172,7 @@ export function useFastDocViewEditor(options: {
   let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat>
     behind?: number; drawnIn?: number } | null = null
   function onCompositionStart() {
+    if (composing.value || compositionStart) compositionDropped()      // the one before never ended (no compositionend came)
     startComposition()
     if (!compositionStart) return
     const drawnIn = selectionPlaces()?.[0].block
@@ -2211,6 +2216,18 @@ export function useFastDocViewEditor(options: {
     const element = places && places[0].block === places[1].block ? blockElement(places[0].block) : null
     compositionStart = { places, selected: virtual, shown: element ? domText(element) : undefined }
     virtual = null
+  }
+  /**
+   * An input that is not composing, or another composition, while one is still counted: its row was drawn again under it. Chromium
+   * then sends no compositionend; the word comes as a plain insertText, or in a composition begun anew (tried in Chromium 2026-12-25).
+   * The old one is let go, or its block would stay held, and the caret unplaced.
+   */
+  function compositionDropped(): void {
+    composing.value = false
+    if (typing?.compositionAt) typing.compositionAt = undefined
+    const drawnIn = compositionStart?.drawnIn
+    compositionStart = null
+    if (drawnIn !== undefined && !isBlockHeld(drawnIn)) fastDocument.refetchBlocks([drawnIn])
   }
   function onCompositionEnd(event: CompositionEvent) {
     if (composing.value) {
@@ -2755,6 +2772,11 @@ export function useFastDocViewEditor(options: {
 
   function isBlockHeld(index: number): boolean {
     return typing?.block === index || sentTyping.has(index) || compositionStart?.drawnIn === index
+  }
+
+  /** The block an IME composes in now, in its drawing: the Pages view keeps its page as it is meanwhile. */
+  function composedBlock(): number | null {
+    return compositionStart?.drawnIn ?? (typing?.compositionAt ? typing.block : null)
   }
 
   // ---- The formatting bar: run formatting / paragraph style over the selection (one edit each, drawn from the file after) ----
@@ -3412,6 +3434,7 @@ export function useFastDocViewEditor(options: {
   return {
     /** A block the editor holds (typing drawn and not sent or not applied yet): its drawing is not replaced. */
     isBlockHeld,
+    composedBlock,
     /** The block the page's typing is in and its typed text (buffered or in flight), or null (none, or an IME composing). */
     typedText: (): { block: number; text: string; root: HTMLElement | null } | null => {
       if (!typedCaret || composing.value || typing?.compositionAt) return null
