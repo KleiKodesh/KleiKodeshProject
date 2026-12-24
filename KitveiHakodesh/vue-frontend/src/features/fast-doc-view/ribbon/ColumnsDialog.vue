@@ -95,7 +95,8 @@ function ok() {
         <input v-model="separator" type="checkbox" :disabled="count < 2" data-test="columns-separator" />
         <span>{{ t('fastDocView.columnsGroup.separator') }}</span>
       </label>
-      <label class="columns-row check">
+      <!-- widths of their own only where the section has them already: the Pages view draws every column equally wide -->
+      <label v-if="current.widths.length > 0" class="columns-row check">
         <input v-model="equal" type="checkbox" :disabled="count < 2" data-test="columns-equal" />
         <span>{{ t('fastDocView.columnsGroup.equal') }}</span>
       </label>
