@@ -177,6 +177,14 @@ function installHands() {
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
+  /** Where the caret is, and what the editor and its cache know of that block (told with a command that failed). */
+  meter.caretSeen = () => {
+    const selection = getSelection(), node = selection.anchorNode, element = node?.nodeType === 1 ? node : node?.parentElement
+    const block = element?.closest('[data-index], .paged-block[data-block]'), index = Number(block?.dataset.index ?? block?.dataset.block ?? -1)
+    const test = window.__fastDocViewTest
+    return { caret: { index, tag: element?.tagName, inHost: !!host()?.contains(node), isTable: !!element?.closest('table'), hasFocus: host()?.contains(document.activeElement) ?? null },
+             cached: index >= 0 ? test?.cachedBlock(index) : null, isInTable: test?.state().editorIsInTable }
+  }
   const place = (element, offset) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
     let last = null
@@ -525,7 +533,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
           log(`NOTSHOWN ${name}: ${differ.length} of ${want.length} rows differ (${seen.length} seen)${differ.slice(0, 6).map((i) => `\n  want ${want[i]?.slice(0, 400)}\n  seen ${seen[i]?.slice(0, 400)}`).join('')}`)
         }
         await page.screenshot({ path: path.join(artifacts, `${part}-${name.replace(/\W+/g, '-')}.png`) }).catch(() => {})
-        const seen = await page.evaluate(() => { window.__speedMeter.armed = null; return { focusedAtSelect: window.__speedMeter.focused, isOpen: !!window.__fastDocViewTest, tab: window.__khTest.tabStore.activeTab?.route } })
+        const seen = await page.evaluate(() => { window.__speedMeter.armed = null; return { focusedAtSelect: window.__speedMeter.focused, isOpen: !!window.__fastDocViewTest, tab: window.__khTest.tabStore.activeTab?.route, ...window.__speedMeter.caretSeen() } })
         log(`FAILED ${name}: ${error.message.split('\n')[0]}; ${JSON.stringify(seen)}`)
         if (!seen.isOpen) {      // the key went to the app and opened another tab: back to the document, for the commands after
           await page.evaluate((file) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.localFilePath === file); tabStore.activeTabId = tab.id }, file)
