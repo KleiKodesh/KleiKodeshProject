@@ -170,7 +170,7 @@ describe('fastDocViewSharedOpens', () => {
     expect(asked()).toEqual([first! + 1, first! + 1])
     await vi.advanceTimersByTimeAsync(300)
     expect(asked()).toEqual([first! + 2, first! + 2])
-    // a read that failed is still due: the next letter asks again
+    // a read that failed is asked again by itself, and that is all
     headings.mockRejectedValueOnce(new Error('the service did not answer'))
     editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
     await vi.advanceTimersByTimeAsync(1000)

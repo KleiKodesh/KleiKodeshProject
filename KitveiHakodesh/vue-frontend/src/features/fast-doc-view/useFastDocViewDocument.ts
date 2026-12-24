@@ -289,6 +289,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let outlineEpoch = 0
   /** The outline asked again a moment after content changes stop (typing changes headings' text, not each key's worth). */
   let isOutlineDue = false
+  /** Reads of the outline that failed one after another. */
+  let outlineFailures = 0
   const loadOutlineSoon = useDebounceFn(() => {
     isOutlineDue = false
     if (summary.value) void loadOutline(summary.value.documentId, openGeneration)
@@ -496,6 +498,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       headings.value = loadedHeadings
       weights.value = loadedWeights
       isOutlineWhole = !!withWeights && epoch === outlineEpoch
+      outlineFailures = 0
       // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
       // for every view that attaches later
       if (summary.value.isIndexComplete && summary.value.headingCount !== loadedHeadings.length) {
@@ -504,8 +507,16 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     } catch (caught) {
       // The outline is a convenience: the text reads without it. A changed file reopens (which loads it again).
-      // the change it was read for is still not in it: the next one, whatever it is, has it read again
-      if (token === outlineToken && generation === openGeneration) isOutlineDue = true
+      // the change it was read for is still not in it: read again in a while (as the index build's calls), or with the next change
+      if (token === outlineToken && generation === openGeneration) {
+        isOutlineDue = true
+        const wait = FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS[outlineFailures++]
+        if (wait !== undefined) setTimeout(() => {
+          if (token !== outlineToken || generation !== openGeneration || summary.value?.documentId !== documentId) return
+          isOutlineDue = false
+          void loadOutline(documentId, generation)
+        }, wait)
+      }
       void reopenIfSourceChanged(caught, documentId)
     }
   }
