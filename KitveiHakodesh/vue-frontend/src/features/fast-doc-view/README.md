@@ -14,13 +14,15 @@ Every file-opening path asks `opensInFastDocView(path)`: the file picker (`webvi
 
 **FastDocViewNotesPane.vue** - the footnotes / endnotes of the blocks mounted in the window.
 
-**useFastDocViewDocument.ts** - one open document: `open(path)`, `ensureBlocks(start, end)` (the scroller's `ensureRows`), `blockAt`, `notesInRange`, `landmarkTiers` (headings by level), `rowWeights` (only while their length equals the count), `contentVersion` (the scroller's `rowSourceVersion`, bumped on a reopen), `isIndexComplete`. After an open with an incomplete index it calls `fastDocViewScan` in a loop (one call at a time, and none while a block fetch is pending, so the screen comes first; stops on a document switch, dispose or a changed file; any other failure is retried after 0.5/1/2/4/8 s, then `indexBuildFailed` is set and the page shows a warning); the count only grows; on completion headings and weights are fetched again. A restored position (`open(path, { reachIndex })`) is scanned to first - scans only, counts come back - so the scroller mounts with that block known, or the reader would land elsewhere. Closes the document on dispose. Takes the API as a parameter (tests pass a fake).
+**useFastDocViewDocument.ts** - one open document: `open(path)`, `ensureBlocks(start, end)` (the scroller's `ensureRows`), `blockAt`, `notesInRange`, `landmarkTiers` (headings by level), `rowWeights` (only while their length equals the count), `contentVersion` (the scroller's `rowSourceVersion`, bumped on a reopen), `isIndexComplete`. After an open with an incomplete index it calls `fastDocViewScan` in a loop (one call at a time, and none while a block fetch is pending, so the screen comes first; stops on a document switch, dispose or a changed file; any other failure is retried after 0.5/1/2/4/8 s, then `indexBuildFailed` is set and the page shows a warning); the count only grows; on completion headings and weights are fetched again. A restored position (`open(path, { reachIndex })`) is scanned to first - scans only, counts come back - so the scroller mounts with that block known, or the reader would land elsewhere. One fetch of a place runs at a time; what an edit overtook is asked for again once it is back (NOTES.md, "One fetch at a time"). Closes the document on dispose. Takes the API as a parameter (tests pass a fake).
 
 **fastDocViewBlockCache.ts** - the bounded block cache (400 blocks): missing-span detection, eviction farthest-from-focus first, retained ranges (window, pinned selection rows, selection) never evicted.
 
 **fastDocViewOutline.ts** - headings -> `TreeNodeItem` rows (parent = nearest earlier heading of a lower level).
 
 **useFastDocViewDocument.test.ts** - cache/window logic against a fake API.
+
+**useFastDocViewDocument.oneFetch.test.ts** - how many times the blocks are asked for while they are edited.
 
 ## Service contract (C# must match exactly)
 

@@ -203,7 +203,7 @@ describe('fastDocViewSharedOpens', () => {
     expect(await typedAndSaved(false, 'saved-2')).toEqual([1, 1])
   })
 
-  it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {
+  it('a block fetch pending across an Enter: the blocks before it are kept, those it may have renumbered are never stored', async () => {
     const { api, opened } = fakeApi()
     const pending: ((blocks: unknown[]) => void)[] = []
     const fullApi = {
@@ -223,7 +223,8 @@ describe('fastDocViewSharedOpens', () => {
     editor.noteContentChanged({ kind: 'blocks', first: 1, oldLast: 1, newLast: 2 })    // an Enter in block 1
     pending.shift()!([])
     await flush()
-    expect(view.blockAt(0)).toBeUndefined()            // the old-numbered answer was not stored
+    expect(view.blockAt(0)?.html).toBe('old 0')
+    for (const index of [1, 2, 3, 4]) expect(view.blockAt(index)).toBeUndefined()            // the old-numbered answer was not stored
     expect(view.blockCount.value).toBe(11)
     pending.splice(0).forEach((resolve) => resolve([]))
     await read
@@ -369,6 +370,7 @@ describe('fastDocViewSharedOpens', () => {
   it('a block fetch under the old id after a save is stale: no reopen, asked again under the new id', async () => {
     const { api, opened } = fakeApi()
     let rejectOld: ((error: Error) => void) | null = null
+    let askedNew = 0
     const fullApi = {
       ...api,
       open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
@@ -376,7 +378,7 @@ describe('fastDocViewSharedOpens', () => {
       weights: async () => new Int32Array(10),
       blocks: (id: string, first: number, count: number) => id === 'doc-1'
         ? new Promise((_, reject) => { rejectOld = reject })
-        : Promise.resolve(Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'p', html: '', notes: [] }))),
+        : (askedNew++, Promise.resolve(Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'p', html: '', notes: [] })))),
     } as unknown as FastDocViewApi
     const scope = effectScope()
     const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
@@ -391,7 +393,8 @@ describe('fastDocViewSharedOpens', () => {
     expect(view.blockAt(0)).toBeTruthy()
     await flush()
     expect(opened).toHaveLength(1)                         // the saved copy was not retired nor reopened
-    expect(view.refetchVersion.value).toBeGreaterThan(refetchVersion)
+    expect(askedNew).toBe(2)                               // by the ask itself (and its read-ahead): the scroller is not told to ask as well
+    expect(view.refetchVersion.value).toBe(refetchVersion)
     expect(view.readError.value).toBeNull()
     await expect(view.readBlocks(0, 5)).resolves.toHaveLength(5)
     expect(sharedOpenHolders(fullApi, 'saved-1')).toBe(2)
