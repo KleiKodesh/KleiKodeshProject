@@ -64,7 +64,7 @@ function openNotebook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab: boolean
 
 <template>
   <!-- First visit: where the notebooks live. -->
-  <div v-if="!settings.notebooksFolder" class="notes-first-run" dir="rtl">
+  <div v-if="!settings.notebooksFolder" class="notes-first-run">
     <component :is="notebookIcon.icon24" class="first-run-icon" :style="{ color: notebookIcon.color }" />
     <h2 class="first-run-title">{{ $t('notebooks.firstRunTitle') }}</h2>
     <p class="first-run-text">{{ $t('notebooks.firstRunText') }}</p>

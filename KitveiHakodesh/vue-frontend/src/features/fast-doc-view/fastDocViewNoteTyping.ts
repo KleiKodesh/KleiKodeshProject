@@ -45,20 +45,14 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     caretFormatVersion: computed(() => editor.caretFormatVersion.value + (note()?.caretFormatVersion.value ?? 0)),
     caretFormatHere: () => { const field = note(); return field ? field.caretFormat() : editor.caretFormatHere() },
     firstTextInSelection: () => { const field = note(); return field ? field.firstText() : editor.firstTextInSelection() },
-    selectionLooks: () => {
-      const field = note()
-      if (!field) return editor.selectionLooks()
-      const drawn = field.drawnLooks(), pending = field.caretFormat()
-      if (!pending) return drawn
-      const base = pending.clear ? { bold: false, italic: false, underline: false } : drawn
-      return { bold: pending.format.bold ?? base.bold, italic: pending.format.italic ?? base.italic, underline: pending.format.underline ?? base.underline }
-    },
+    pendingFormatHere: () => { const field = note(); return field ? field.pendingFormat() : editor.pendingFormatHere() },
+    selectionLooks: () => { const field = note(); return field ? field.looks() : editor.selectionLooks() },
     applyRunFormat: (to: Target, format: Parameters<Editor['applyRunFormat']>[1]) =>
       on(to, (field, range) => field.applyRunFormat(range, format), () => editor.applyRunFormat(to, format)),
     clearFormatting: (to: Target, resetParagraphs: boolean) =>
       on(to, (field, range) => field.clearFormatting(range, resetParagraphs), () => editor.clearFormatting(to, resetParagraphs)),
     applyParagraphFormat: (to: Target, format: Parameters<Editor['applyParagraphFormat']>[1]) =>
-      on(to, (field, range) => field.applyParagraphFormat(range, format), () => editor.applyParagraphFormat(to, format)),
+      on(to, (field, range) => field.applyParagraphFormat(range, typeof format === 'function' ? (start) => format(toPlace(start)) : format), () => editor.applyParagraphFormat(to, format)),
     // not in a note: a style, a sort, a table, another note
     applyParagraphStyle: (...edit: Parameters<Editor['applyParagraphStyle']>) => on(edit[0], refused, () => editor.applyParagraphStyle(...edit)),
     createParagraphStyle: (...edit: Parameters<Editor['createParagraphStyle']>) => on(edit[0], refused, () => editor.createParagraphStyle(...edit)),

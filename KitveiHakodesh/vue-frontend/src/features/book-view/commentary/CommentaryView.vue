@@ -1383,6 +1383,7 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
   color: #000;
 }
 .line :deep(mark.user-highlight) {
+  color: inherit; /* a mark is black by default: unreadable in dark mode */
   border-radius: 2px;
 }
 .line :deep(.user-note-marker) {

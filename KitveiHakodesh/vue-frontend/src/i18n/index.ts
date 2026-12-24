@@ -56,9 +56,11 @@ export const i18n = createI18n({
   fallbackWarn: false,
 })
 
-/** For plain .ts modules; components use `useI18n()` or `$t` in templates. */
-export const t: (key: string, named?: Record<string, unknown>) => string = (key, named) =>
-  (i18n.global as unknown as { t: (k: string, n?: Record<string, unknown>) => string }).t(key, named ?? {})
+/** For plain .ts modules; components use `useI18n()` or `$t` in templates. `plural`: the count that picks "one | many". */
+export const t: (key: string, named?: Record<string, unknown>, plural?: number) => string = (key, named, plural) => {
+  const translate = (i18n.global as unknown as { t: (k: string, n: Record<string, unknown>, plural?: number) => string }).t
+  return plural === undefined ? translate(key, named ?? {}) : translate(key, named ?? {}, plural)
+}
 
 /** Hebrew regardless of UI language - for strings shown on the never-translated catalog page. */
 export const tHe: (key: string, named?: Record<string, unknown>) => string = (key, named) =>

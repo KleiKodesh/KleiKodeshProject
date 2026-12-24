@@ -35,7 +35,7 @@ import RibbonStyleGallery from '../RibbonStyleGallery.vue'
 import RibbonEndnoteButton from '../RibbonEndnoteButton.vue'
 import RibbonPainterButton from '../RibbonPainterButton.vue'
 import RibbonMoreButtons from '../RibbonMoreButtons.vue'
-import { useRibbonContext, useRibbonMenu } from '../fastDocViewRibbon'
+import { useRibbonContext, useRibbonMenu, type RibbonParagraph } from '../fastDocViewRibbon'
 import IconWord, { type WordIconName } from '../IconWord.vue'
 import { wordIcon } from '../wordIcon'
 import RibbonOverflow from '../RibbonOverflow.vue'
@@ -74,9 +74,17 @@ const nameText = ref('')
 const nameInput = ref<HTMLInputElement | null>(null)
 const sizeText = ref('')
 const sizeInput = ref<HTMLInputElement | null>(null)
+const shownSize = () => f.runLooks.value.sizePt == null ? '' : String(f.runLooks.value.sizePt)
 watch(() => f.runLooks.value.fontName, (name) => { if (hostWindow.document.activeElement !== nameInput.value) nameText.value = name ?? '' }, { immediate: true })
-watch(() => f.runLooks.value.sizePt, (points) => { if (hostWindow.document.activeElement !== sizeInput.value) sizeText.value = points == null ? '' : String(points) }, { immediate: true })
-function takeTarget() { fieldTarget = f.captureTarget() }
+watch(() => f.runLooks.value.sizePt, () => { if (hostWindow.document.activeElement !== sizeInput.value) sizeText.value = shownSize() }, { immediate: true })
+/** The selection a field acts on, taken before the field has the focus, and its look as it is now (the one shown comes a moment after the caret). */
+function takeTarget() {
+  fieldTarget = f.captureTarget()
+  const { activeElement } = hostWindow.document
+  if (activeElement === nameInput.value || activeElement === sizeInput.value) return      // what is typed there stays
+  nameText.value = f.runLooksNow().fontName ?? ''
+  sizeText.value = shownSize()
+}
 function applyName(name = nameText.value.trim()) {
   if (!name) return
   nameText.value = name
@@ -121,9 +129,11 @@ const currentHighlight = computed(() => {
   return Object.entries(HIGHLIGHT_CSS).find(([, css]) => css.slice(1).toUpperCase() === hex)?.[0] ?? null
 })
 function openColors(event: MouseEvent) {
+  f.runLooksNow()
   openMenu(event, [component(FastDocViewSwatchGrid, { choices: colorChoices(t), current: currentColor.value, onPick: f.applyColor })])
 }
 function openHighlights(event: MouseEvent) {
+  f.runLooksNow()
   openMenu(event, [component(FastDocViewSwatchGrid, { choices: highlightChoices(t), current: currentHighlight.value, onPick: (value: string) => f.applyHighlight(value as FastDocViewHighlight) })])
 }
 const lastHighlightCss = computed(() => HIGHLIGHT_CSS[f.lastHighlight.value] ?? '#FFFF00')
@@ -139,14 +149,14 @@ const looks = computed(() => paragraph?.looks.value ?? null)
 /** One button for both kinds of list: it shows and toggles the paragraph's kind, else the one used last. */
 const lastListKind = ref<'bullet' | 'number'>('bullet')
 watch(() => looks.value?.listKind, (kind) => { if (kind === 'bullet' || kind === 'number') lastListKind.value = kind })
-function toggleList() {
-  if (lastListKind.value === 'number') paragraph?.toggleNumbering()
-  else paragraph?.toggleBullets()
-}
 function openLists(event: MouseEvent) {
   if (!paragraph) return
+  void paragraph.readNow()      // the menu follows
+  openMenu(event, () => [component(ListLibraryMenu, { libraries: listLibraries(paragraph) })])
+}
+function listLibraries(paragraph: RibbonParagraph): ListLibrary[] {
   const look = looks.value
-  const libraries: ListLibrary[] = [
+  return [
     {
       title: t('fastDocView.paragraphGroup.bulletLibrary'), testId: 'ribbon-bullet-library',
       choices: [
@@ -177,13 +187,18 @@ function openLists(event: MouseEvent) {
       onPick: (key) => paragraph.applyMultilevel(key),
     },
   ]
-  openMenu(event, [component(ListLibraryMenu, { libraries })])
 }
 function openSpacing(event: MouseEvent) {
   if (!paragraph) return
+  void paragraph.readNow()      // the menu follows
+  openMenu(event, () => spacingItems(paragraph))
+}
+function spacingItems(paragraph: RibbonParagraph): ContextMenuItem[] {
   const look = looks.value
+  const spaceItem = (side: 'before' | 'after', space: number, add: string, remove: string): ContextMenuItem =>
+    ({ label: t(`fastDocView.paragraphGroup.${space > 0 ? remove : add}`), action: () => paragraph.setSpace(side, space <= 0) })
   const current = look?.lineRule === 'auto' ? look.line / 240 : null
-  openMenu(event, [
+  return [
     ...LINE_SPACINGS.map((multiple): ContextMenuItem => ({
       type: 'checkbox', label: multiple.toFixed(multiple === 1.15 ? 2 : 1), checked: current !== null && Math.abs(current - multiple) < 0.01,
       onChange: () => paragraph.lineSpacing(multiple),
@@ -191,9 +206,9 @@ function openSpacing(event: MouseEvent) {
     { type: 'separator' },
     { label: t('fastDocView.paragraphGroup.lineOptions'), action: () => { void paragraph.openDialog() } },
     { type: 'separator' },
-    { label: t((look?.spaceBefore ?? 0) > 0 ? 'fastDocView.paragraphGroup.removeSpaceBefore' : 'fastDocView.paragraphGroup.addSpaceBefore'), action: () => paragraph.toggleSpace('before') },
-    { label: t((look?.spaceAfter ?? 0) > 0 ? 'fastDocView.paragraphGroup.removeSpaceAfter' : 'fastDocView.paragraphGroup.addSpaceAfter'), action: () => paragraph.toggleSpace('after') },
-  ])
+    spaceItem('before', look?.spaceBefore ?? 0, 'addSpaceBefore', 'removeSpaceBefore'),
+    spaceItem('after', look?.spaceAfter ?? 0, 'addSpaceAfter', 'removeSpaceAfter'),
+  ]
 }
 
 const ALIGNMENTS: { visual: VisualAlignment; icon: WordIconName; key: 'doc.para.alignLeft' | 'doc.para.alignCenter' | 'doc.para.alignRight' | 'doc.para.justify' }[] = [
@@ -256,7 +271,7 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
   <DefineListButton>
     <template v-if="paragraph">
       <div class="ribbon-split">
-        <button class="ribbon-split-main" data-test="ribbon-list" :class="{ active: !!looks?.listKind }" :aria-pressed="!!looks?.listKind" :title="$t(lastListKind === 'number' ? 'fastDocView.paragraphGroup.numbering' : 'fastDocView.paragraphGroup.bullets')" @click="toggleList"><IconWord :name="lastListKind === 'number' ? 'numbering' : 'bullets'" /></button>
+        <button class="ribbon-split-main" data-test="ribbon-list" :class="{ active: !!looks?.listKind }" :aria-pressed="!!looks?.listKind" :title="$t(lastListKind === 'number' ? 'fastDocView.paragraphGroup.numbering' : 'fastDocView.paragraphGroup.bullets')" @click="paragraph?.toggleList(lastListKind)"><IconWord :name="lastListKind === 'number' ? 'numbering' : 'bullets'" /></button>
         <button class="ribbon-split-arrow" data-test="ribbon-list-menu" :title="$t('fastDocView.paragraphGroup.lists')" aria-haspopup="menu" @click="openLists"><IconChevronDown12Regular /></button>
       </div>
     </template>
@@ -313,7 +328,7 @@ const alignment = computed(() => (looks.value && paragraph?.visualAlignment()) ?
                 ref="sizeInput" v-model="sizeText" class="field-input size-input" inputmode="decimal" data-test="ribbon-font-size"
                 :placeholder="$t('fastDocView.formatBar.sizePlaceholder')" :aria-label="$t('fastDocView.formatBar.fontSize')"
                 @mousedown="takeTarget" @keydown.enter.prevent="applySize()" @focus="($event.target as HTMLInputElement).select()"
-                @blur="sizeText = formatting.runLooks.value.sizePt == null ? '' : String(formatting.runLooks.value.sizePt)"
+                @blur="sizeText = shownSize()"
               />
               <button class="ribbon-split-arrow field-arrow" data-test="ribbon-font-size-menu" :title="$t('fastDocView.formatBar.fontSize')" aria-haspopup="menu" @mousedown="takeTarget" @click="openSizes"><IconChevronDown12Regular /></button>
             </div>

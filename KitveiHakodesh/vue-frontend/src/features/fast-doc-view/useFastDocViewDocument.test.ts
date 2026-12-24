@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { effectScope, shallowRef } from 'vue'
 import { useFastDocViewDocument, FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS } from './useFastDocViewDocument'
 import { useFastDocViewNotes } from './useFastDocViewNotes'
+import { acquireSharedOpen } from './fastDocViewSharedOpens'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import {
   FAST_DOC_VIEW_SOURCE_CHANGED,
@@ -137,6 +138,37 @@ describe('useFastDocViewDocument', () => {
     opens[2]!.resolve()
     await third
   })
+
+  for (const isIndexComplete of [true, false])
+    it(`a save keeps the contents list and the lengths, nothing read again (saved index ${isIndexComplete ? 'whole' : 'still building'})`, async () => {
+      const { api } = fakeApi(100)
+      const asked: string[] = []
+      const { headings, weights } = api
+      api.headings = async (id) => { asked.push(`headings ${id}`); return headings(id) }
+      api.weights = async (id) => { asked.push(`weights ${id}`); return weights(id) }
+      const scope = effectScope()
+      const document = scope.run(() => useFastDocViewDocument({ api }))!
+      await document.open('C:/saved.docx')
+      await flush()
+      const holder = await acquireSharedOpen(api, 'C:/saved.docx', 'holder')      // the notebook: it saves
+      const shown = document.headings.value
+      expect(shown.length).toBe(3)
+      asked.length = 0
+      holder.replace({ ...holder.summary, documentId: 'saved', isIndexComplete, headingCount: isIndexComplete ? 3 : 1 })
+      for (let i = 0; i < 10; i++) await flush()
+      expect(document.isIndexComplete.value).toBe(true)
+      expect(asked).toEqual([])
+      expect(document.headings.value).toBe(shown)
+      expect(document.rowWeights.value?.length).toBe(100)
+      expect(document.summary.value).toMatchObject({ documentId: 'saved', headingCount: 3 })
+      // an edit not read yet when the save comes: the lists are read under the new id
+      holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4 })
+      holder.replace({ ...holder.summary, documentId: 'saved again', isIndexComplete: true })
+      await flush()
+      expect(asked).toEqual(['headings saved again', 'weights saved again'])
+      await holder.release()
+      scope.stop()
+    })
 
   it('fetches only the missing blocks and stays within capacity', async () => {
     const { api, calls } = fakeApi(10_000)

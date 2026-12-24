@@ -604,7 +604,7 @@ onBeforeUnmount(() => {
           {{ $t('fullTextSearch.results') }}
         </span>
         <span v-else />
-        <span v-if="filteredBookCount">{{ $t('fullTextSearch.booksCount', { n: filteredBookCount.toLocaleString() }) }}</span>
+        <span v-if="filteredBookCount">{{ $t('fullTextSearch.booksCount', { n: filteredBookCount.toLocaleString() }, filteredBookCount) }}</span>
       </SearchStageRow>
       <!-- Rows the search could not decode were skipped (issue #13): say so, the results may be incomplete. -->
       <SearchBanner

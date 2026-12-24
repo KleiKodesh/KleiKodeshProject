@@ -183,6 +183,8 @@
     "send": "שלח"
   },
   "search": {
+    "previousResult": "התוצאה הקודמת (Shift+Enter)",
+    "nextResult": "התוצאה הבאה (Enter)",
     "placeholderCommentary": "חיפוש במפרשים...",
     "placeholderText": "חיפוש בטקסט...",
     "recents": "חיפושים אחרונים",

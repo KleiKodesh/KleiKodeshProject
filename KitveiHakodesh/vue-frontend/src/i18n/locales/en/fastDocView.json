@@ -330,7 +330,8 @@
     "keepSource": "Keep Source Formatting (K)",
     "merge": "Merge Formatting (M)",
     "textOnly": "Keep Text Only (T)",
-    "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter)."
+    "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter).",
+    "picturesNotPasted": "Pictures can't be pasted yet."
   },
   "font": {
     "title": "Font",

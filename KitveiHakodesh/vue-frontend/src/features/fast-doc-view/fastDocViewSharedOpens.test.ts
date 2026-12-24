@@ -170,13 +170,37 @@ describe('fastDocViewSharedOpens', () => {
     expect(asked()).toEqual([first! + 1, first! + 1])
     await vi.advanceTimersByTimeAsync(300)
     expect(asked()).toEqual([first! + 2, first! + 2])
-    // a read that failed is still due: the next letter asks again
+    // a read that failed is asked again by itself, and that is all
     headings.mockRejectedValueOnce(new Error('the service did not answer'))
     editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
     await vi.advanceTimersByTimeAsync(1000)
     letter(true)
     await vi.advanceTimersByTimeAsync(1000)
     expect(asked()).toEqual([first! + 4, first! + 4])
+  })
+
+  it('a letter, then its autosave: no headings and no lengths asked; a heading\'s letter, saved before it was read again: asked', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { api } = fakeApi()
+    const headings = vi.fn(async () => []), weights = vi.fn(async () => new Int32Array(10))
+    const fullApi = { ...api, headings, weights, open: async () => summaryOf('doc-1', { isIndexComplete: true }) } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    onTestFinished(() => scope.stop())
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await vi.advanceTimersByTimeAsync(1000)
+    const typedAndSaved = async (outlineKept: boolean, id: string) => {
+      headings.mockClear()
+      weights.mockClear()
+      editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, outlineKept })
+      editor.replace(summaryOf(id, { isIndexComplete: true }))
+      await vi.advanceTimersByTimeAsync(0)
+      return [headings.mock.calls.length, weights.mock.calls.length]
+    }
+    expect(await typedAndSaved(true, 'saved-1')).toEqual([0, 0])
+    expect(await typedAndSaved(false, 'saved-2')).toEqual([1, 1])
   })
 
   it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {
@@ -373,6 +397,32 @@ describe('fastDocViewSharedOpens', () => {
     expect(sharedOpenHolders(fullApi, 'saved-1')).toBe(2)
     scope.stop()
     await editor.release()
+  })
+
+  it('an outline that failed to the end is tried as often again in the next document', async () => {
+    vi.useFakeTimers()
+    try {
+      const { api, opened } = fakeApi()
+      let asked = 0
+      const fullApi = {
+        ...api,
+        open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+        headings: async () => { asked++; throw new Error('not now') },
+        weights: async () => new Int32Array(10),
+      } as unknown as FastDocViewApi
+      const scope = effectScope()
+      const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+      await view.open('C:/x.docx')
+      await vi.runAllTimersAsync()
+      const tries = asked
+      expect(tries).toBeGreaterThan(1)
+      await view.open('C:/y.docx')
+      await vi.runAllTimersAsync()
+      expect(asked).toBe(tries * 2)
+      scope.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a save during the scan before the open is shown is followed: the new id is scanned and shown', async () => {

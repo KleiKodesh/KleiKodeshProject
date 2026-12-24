@@ -20,6 +20,7 @@ import BookViewPrintDialog from './pages/BookViewPrintDialog.vue'
 import PagedThumbnails from '@/components/pagedView/PagedThumbnails.vue'
 import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue'
 import { useTabStore } from '@/stores/tabStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { peekBookViewState, type BookState } from '@/stores/tabStatePersistence'
 import type { PagedFit } from '@fast-doc-view-paged'
 import BookViewSearchBar from '@/components/ReadingSearchBar.vue'
@@ -341,7 +342,7 @@ const toolbarProps = computed(() => ({
   readAloudOpen: readAloudOpen.value,
   pagesView: pagesView.value,
   pagesFit: pagesFit.value,
-  pagesPaper: pagesSettings.value.paper,
+  pagesPaper: bookPaper.value,
   pagesScroll: pagesSettings.value.scroll,
   pagesSpread: pagesSettings.value.spread,
   pageNumber: pageInfo.value.page,
@@ -350,6 +351,7 @@ const toolbarProps = computed(() => ({
 
 // ── Pages view: the book as pages in the lines view's slot (the commentary panels stay as they are) ──
 const tabStore = useTabStore()
+const settingsStore = useSettingsStore()
 // the desktop app and dev only for now: never in the Word add-in (a saved choice there is ignored)
 pagesView.value = !isVstoEnvironment && bookId != null && peekBookViewState(tabId, bookId)?.pagesView === true
 // the side bar's tab is one app-wide choice: a book shown as lines never opens on the thumbnails tab it lacks
@@ -395,10 +397,12 @@ const print = usePrintBook({
 })
 
 type PagesSettings = NonNullable<BookState['pages']>
-/** The Pages view's fit, paper and arrangement (per book in the tab: BookState.pages). */
+/** The Pages view's fit and arrangement (per book in the tab: BookState.pages). */
 const pagesSettings = ref<PagesSettings>((bookId != null ? peekBookViewState(tabId, bookId)?.pages : undefined) ?? {})
 // after a reload the cache is still empty at setup: the saved choices arrive with the session restore
 watch(restoredPages, (saved) => { if (saved) pagesSettings.value = { ...saved } }, { flush: 'sync' })
+/** One paper for all books, as the PDFs' (a tab from before that was so: the paper it had, until one is chosen). */
+const bookPaper = computed(() => settingsStore.bookPaper || pagesSettings.value.paper)
 const pagesFit = computed<PagedFit | null>(() => (pagesSettings.value.fit && pagesSettings.value.fit !== 'manual' ? pagesSettings.value.fit : null))
 function setPagesSetting(change: Partial<PagesSettings>) {
   pagesSettings.value = { ...pagesSettings.value, ...change }
@@ -666,7 +670,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                 @toggle-note-tool="noteToolArmed = !noteToolArmed"
                 @toggle-pages-view="togglePagesView"
                 @set-pages-fit="setPagesSetting({ fit: $event })"
-                @set-pages-paper="setPagesSetting({ paper: $event })"
+                @set-pages-paper="settingsStore.bookPaper = $event"
                 @set-pages-scroll="setPagesSetting({ scroll: $event })"
                 @set-pages-spread="setPagesSetting({ spread: $event })"
                 @go-to-page="pagesViewRef?.goToPage($event)"
@@ -698,7 +702,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
               :read-aloud-word="readAloudWord"
               :fit="pagesFit"
-              :paper="pagesSettings.paper"
+              :paper="bookPaper"
               :scroll-mode="pagesSettings.scroll"
               :spread="pagesSettings.spread"
               @scrolled="onLinesScrolled"
@@ -722,7 +726,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
             />
             <BookViewLinesContent
               v-else-if="idbResolved"
-              :paper="pagesSettings.paper"
+              :paper="bookPaper"
               :key="sideColumnsKey"
               ref="linesContentRef"
               v-model:note-tool-armed="noteToolArmed"
