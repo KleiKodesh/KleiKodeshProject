@@ -74,6 +74,21 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             catch (IOException) { return null; }
         }
 
+        /// <summary>The extra libraries are gone: their index folder is deleted, under its update lock (no other step
+        /// of this app or another copy writes it meanwhile). The searching handle has let go of it first. The lock's
+        /// own file goes last, once the lock is released.</summary>
+        public static void Remove(string folder, CancellationToken ct)
+        {
+            if (!Directory.Exists(folder)) return;
+            using (OtzariaIndexBuilder.TakeUpdateLockWaiting(folder, SeforimDbFtsEngine.UpdateOwner, ct))
+            {
+                foreach (string file in Directory.GetFiles(folder))
+                    if (!Path.GetFileName(file).EndsWith(".lock", StringComparison.Ordinal)) File.Delete(file);
+                foreach (string sub in Directory.GetDirectories(folder)) Directory.Delete(sub, true);
+            }
+            Directory.Delete(folder, true);
+        }
+
         private static long BaseOf(string payload)
         {
             const string key = "|base=";

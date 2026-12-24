@@ -163,6 +163,7 @@ internal static class OtzariaSharedIndexCheck
             Check(after.Results.Count == firstExtra && after.Results.All(h => h.LineId < 1L << 40),
                   $"extra library removed: only the main library's hits ({after.Results.Count}, was {firstExtra} of {stream.Results.Count})");
             Check(otz.Search("דתן אבירם", 0, 10, false, 8).Results.Count == 0, "extra library removed: its line no longer found");
+            Check(!Directory.Exists(Path.Combine(dir, "app2", "FtsIndex-OtzariaExtras")), "extra library removed: its index folder deleted");
         }
         finally
         {
