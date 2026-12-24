@@ -85,6 +85,24 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private long _done, _total;
 
         private readonly Action _releaseReader;
+        private readonly string? _extrasFolder;
+        private readonly Func<IReadOnlyList<SeforimDbAdditionalLibrary>> _libraries;
+        /// <summary>No extra library, or their index is current.</summary>
+        private volatile bool _extrasReady = true;
+
+        /// <summary>The extra libraries' own index folder (<see cref="OtzariaExtrasIndex"/>).</summary>
+        public string? ExtrasFolder => _extrasFolder;
+
+        /// <summary>The set of extra libraries changed: not ready until the next step (<see cref="Refresh"/>) has
+        /// checked their index (or deleted it, none left), so no search reads the old index under the new set.</summary>
+        public void ExtrasChanged()
+        {
+            if (ExtrasNeedStep()) _extrasReady = false;
+            Changed();
+        }
+
+        /// <summary>Extra libraries to index, or their index left after they were removed.</summary>
+        private bool ExtrasNeedStep() => _extrasFolder != null && (_libraries().Count > 0 || Directory.Exists(_extrasFolder));
 
         /// <param name="databasePath">Otzaria's seforim.db.</param>
         /// <param name="folder">Its library index folder (<see cref="FolderFor"/>).</param>
@@ -92,9 +110,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <param name="changed">Called when the status changed (the progress stream's signal).</param>
         /// <param name="releaseReader">Called when a full build is about to empty the folder: the searching handle
         /// lets go of it.</param>
+        /// <param name="extrasFolder">The extra libraries' own index (<see cref="OtzariaExtrasIndex"/>), kept current after
+        /// Otzaria's index by the same step.</param>
+        /// <param name="libraries">The extra libraries now (none: no extras index).</param>
         public OtzariaSharedIndex(string databasePath, string folder, Action<FtsIndexLogLevel, string, Exception?> log, Action changed,
-            Action releaseReader)
+            Action releaseReader, string? extrasFolder = null, Func<IReadOnlyList<SeforimDbAdditionalLibrary>>? libraries = null)
         {
+            _extrasFolder = extrasFolder;
+            _libraries = libraries ?? (() => Array.Empty<SeforimDbAdditionalLibrary>());
+            // not ready until the step has checked them (a search meanwhile would miss them) or deleted a left index
+            _extrasReady = !ExtrasNeedStep();
             _releaseReader = releaseReader;
             _db = databasePath ?? throw new ArgumentNullException(nameof(databasePath));
             _dir = folder ?? throw new ArgumentNullException(nameof(folder));
@@ -106,7 +131,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public string Folder => _dir;
 
         /// <summary>A finished build of Otzaria's format is in the folder: searches are served.</summary>
-        public bool IsReady => _built && !_disposed;
+        public bool IsReady => _built && _extrasReady && !_disposed;
 
         /// <summary>The background thread is building, updating or waiting for the other program.</summary>
         public bool IsWorking => _working;
@@ -226,6 +251,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 #pragma warning restore CS0162
                     }
                     _built = !OtzariaIndexFormat.NeedsBuild(_dir);
+                    if (_built) EnsureExtras(progress, ct);
                     _failed = !_built;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -253,6 +279,29 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 }
             }
             Changed();
+        }
+
+        /// <summary>The extra libraries' own index beside Otzaria's (<see cref="OtzariaExtrasIndex"/>): built again when
+        /// it is not current (the set or a file changed, or Otzaria's index outgrew its base). The searching handle,
+        /// which holds it as a peer, lets go of it first.</summary>
+        private void EnsureExtras(IProgress<OtzariaBuildProgress> progress, CancellationToken ct)
+        {
+            var libraries = _libraries();
+            if (_extrasFolder != null && libraries.Count == 0 && Directory.Exists(_extrasFolder))
+            {
+                // the extra libraries removed: their index goes, after the searching handle let go of it
+                _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): no extra libraries; deleting " + _extrasFolder, null);
+                DropReader();
+                OtzariaExtrasIndex.Remove(_extrasFolder, ct);
+            }
+            if (_extrasFolder == null || libraries.Count == 0) { _extrasReady = true; return; }
+            if (OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries)) { _extrasReady = true; return; }
+            _extrasReady = false;
+            Changed();
+            _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): building the extra libraries' index in " + _extrasFolder, null);
+            DropReader();
+            OtzariaExtrasIndex.Build(_extrasFolder, _dir, libraries, progress, ct);
+            _extrasReady = OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries);
         }
 
         /// <summary>Only with <see cref="ResortsOtzariaIndex"/>: the shared index re-sorted to the app's saved

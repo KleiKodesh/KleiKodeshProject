@@ -462,6 +462,9 @@ public sealed class FtsEvaluateLinesArgs
     public int MaxWordDistance { get; set; } = 10;
     public bool RequireOrdered { get; set; }
     public int ContextWords { get; set; } = 8;
+    /// <summary>Only what the relevance sort reads (an index with positions): each hit's word distance and the
+    /// term ids of its marks as (0, 0, term) triples, from the positions with no text. Needs Positions.</summary>
+    public bool RelevanceOnly { get; set; }
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

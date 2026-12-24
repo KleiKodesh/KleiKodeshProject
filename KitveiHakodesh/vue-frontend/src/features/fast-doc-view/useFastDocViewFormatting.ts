@@ -238,7 +238,9 @@ export function useFastDocViewFormatting(options: {
   }
   /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list; runs without their own size from the size shown. */
   function growFont(steps: number) {
-    const size = runLooksNow().sizePt ?? 11
+    const element = editor.firstTextInSelection()
+    // not known (being cleared, several sizes): as its first text is drawn
+    const size = runLooksNow().sizePt ?? (element && host.value?.contains(element) ? looksOfRun(element, null).sizePt : null) ?? 11
     // a caret: the size the text typed next gets (Word's step from the size now, a pending one included)
     if (hostWindow.getSelection()?.isCollapsed) { applyFontSize(grownFontSize(size, steps)); return }
     format({ growSteps: steps, growBaseHalfPoints: Math.round(size * 2) })

@@ -478,6 +478,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     localDelta = 0
     unacknowledgedDraws = 0
     isOutlineWhole = false
+    outlineFailures = 0
     summary.value = opened
     blockCount.value = opened.blockCount
     isIndexComplete.value = opened.isIndexComplete

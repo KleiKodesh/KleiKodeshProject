@@ -29,6 +29,14 @@ it('its paragraph joined to the one above: it moves with its word', () => {
   formats.spliced(0, 1, 0)
   expect([isBold(0, 4), isBold(0, 8), isBold(0, 9), isBold(0, 12)]).toEqual([false, false, true, false])
 })
+it('the paragraph after it joined to its own: the joined text has not its format', () => {
+  const formats = createSentFormats((block) => blocks[block] ?? null, vi.fn())
+  const blocks = ['abc def', 'xyz']
+  formats.add({ block: 0, offset: 4 }, { block: 0, offset: 7 }, { bold: true })
+  blocks.splice(0, 2, 'abc defxyz')
+  formats.spliced(0, 1, 0)
+  expect([3, 4, 6, 7, 9].map((offset) => !!formats.at({ block: 0, offset }, { block: 0, offset: offset + 1 }))).toEqual([false, true, true, false, false])
+})
 it('an edit in place over its block moves nothing', () => {
   const { formats, isBold } = opened(...all)
   formats.spliced(0, 2, 2)

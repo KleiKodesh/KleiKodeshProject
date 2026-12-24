@@ -21,8 +21,11 @@ export interface SentFormat {
   done: () => void
 }
 
-/** A place that moves with the text: the block it was put in, as the blocks [first, last] it is drawn in now, and its text then. */
-interface Edge { first: number; last: number; offset: number; text: string | null }
+/**
+ * A place that moves with the text: the block it was put in, as the blocks [first, last] it is drawn in now, and its text then.
+ * `isJoined`: the paragraph after it was joined to it, what stands after its text is not typed there.
+ */
+interface Edge { first: number; last: number; offset: number; text: string | null; isJoined?: boolean }
 
 /**
  * The run formats sent and not drawn yet. A command decides on them (Bold pressed twice at once: on, then off) and the ribbon
@@ -38,7 +41,7 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
   let sent: (PendingFormat & { start: Edge; end: Edge; seen: Edge })[] = []
   const edgeAt = ({ block, offset }: SentPlace): Edge => ({ first: block, last: block, offset, text: textOf(block) })
 
-  function placeOf({ first, last, offset, text }: Edge): SentPlace {
+  function placeOf({ first, last, offset, text, isJoined }: Edge): SentPlace {
     const texts = text === null ? [] : Array.from({ length: last - first + 1 }, (_, index) => textOf(first + index))
     if (text === null || texts.includes(null)) return { block: first, offset }
     const now = texts.join('\n')
@@ -46,7 +49,7 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
     const shorter = Math.min(text.length, now.length)
     while (same < shorter && text[same] === now[same]) same++
     while (tail < shorter - same && text[text.length - 1 - tail] === now[now.length - 1 - tail]) tail++
-    let at = offset >= text.length - tail ? now.length - (text.length - offset) : Math.min(offset, same)
+    let at = !isJoined && offset >= text.length - tail ? now.length - (text.length - offset) : Math.min(offset, same)
     let block = first
     for (const one of texts) {
       if (at <= one!.length || block === last) break
@@ -78,6 +81,7 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
       for (const one of sent)
         for (const edge of [one.start, one.end, one.seen]) {
           const isIn = edge.last >= first && edge.first <= oldLast
+          if (isIn && shift < 0 && oldLast > edge.last) edge.isJoined = true
           edge.first = edge.first > oldLast ? edge.first + shift : isIn ? Math.min(edge.first, first) : edge.first
           edge.last = edge.last > oldLast ? edge.last + shift : isIn ? Math.max(edge.first, newLast) : edge.last
         }

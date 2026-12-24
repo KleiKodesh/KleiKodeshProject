@@ -72,11 +72,15 @@ internal static class OtzariaSharedIndexCheck
             LinesSearch(otz, own, otzDb, new[] { "לפ", "ית גי", "שלום" }, new[] { 1, 2, 3, 4 });
             Resume(otz, "אלפא");
             AllMatches(otz, own, "בית גימל");
+            Relevance(otz, own, "אלפא");
+            Relevance(otz, own, "בית גימל");
+            Relevance(otz, own, "שלום תורה");
             Completion(otz, own, otzDb, new[] { "יוסף ראובן שמעון ", "ראובן שמעון לו" }, requireAll: true);
             ChangedBook(otz, otzDb, folder);
             TwoUpdatersAtOnce(otz, otzDb, folder, dir);
             otz.Shutdown();
             own.Shutdown();
+            Extras(dir, otzDb, ownDb, folder);
         }
         catch (Exception ex)
         {
@@ -89,6 +93,83 @@ internal static class OtzariaSharedIndexCheck
         }
         Console.WriteLine(_failures == 0 ? "otzaria shared-index selftest: PASS" : $"otzaria shared-index selftest: {_failures} FAILURES");
         return _failures;
+    }
+
+    /// <summary>
+    /// Extra libraries beside Otzaria's index: this app indexes only the extra libraries, in Otzaria's format, and
+    /// searches them with Otzaria's index as its peer - one stream, the main library's hits first - never building its
+    /// own index of the main library again. The results equal the own index over the main and the extra library.
+    /// </summary>
+    private static void Extras(string dir, string otzDb, string ownDb, string folder)
+    {
+        string extraDb = Path.Combine(dir, "extra", "seforim.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(extraDb)!);
+        CreateDb(extraDb);
+        using (var c = new SqliteConnection("Data Source=" + extraDb + ";Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            // words found only in the extra library, on a line without a footnote
+            cmd.CommandText = "UPDATE line SET content = 'דתן אבירם קרח און' WHERE id = 90001";
+            cmd.ExecuteNonQuery();
+        }
+        Quiet(extraDb);
+        // the main library as it is now (the update checks above changed Otzaria's copy)
+        ownDb = Path.Combine(dir, "own2", "seforim.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(ownDb)!);
+        File.Copy(otzDb, ownDb);
+        Quiet(ownDb);
+        var library = new global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary(1, extraDb, "extra");
+        bool removed = false;
+        IReadOnlyList<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> Libraries() =>
+            removed ? Array.Empty<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary>() : new[] { library };
+        string appIndex = Path.Combine(dir, "app2", "FtsIndex");
+        var otz = new SeforimDbFtsIndexCoordinator(otzDb, appIndex, false, Log, null, null, null, true, Libraries);
+        var own = new SeforimDbFtsIndexCoordinator(ownDb, Path.Combine(dir, "app2", "FtsIndexOwn"), false, Log, null, null, null, false, Libraries);
+        try
+        {
+            Check(otz.OtzariaIndexFolder != null, "extra libraries: Otzaria's index still searched");
+            Check(WaitReady(otz), "extra libraries: their index built beside Otzaria's");
+            string extras = Path.Combine(dir, "app2", "FtsIndex-OtzariaExtras");
+            Check(File.Exists(Path.Combine(extras, "meta.json")), "extra libraries: their own index beside the app: " + extras);
+            Check(!File.Exists(Path.Combine(appIndex, "meta.json")), "extra libraries: no own index of the main library built");
+            Check(!OtzariaIndexFormat.NeedsBuild(folder), "extra libraries: Otzaria's folder untouched (still its format)");
+            Check(WaitReady(own), "extra libraries: own index over both built");
+
+            var only = otz.Search("דתן אבירם", 0, 10, false, 8);
+            Check(only.Results.Count == 1 && only.Results[0].LineId == (1L << 40) + 90001 && only.Results[0].BookId == 50_000_000 + 4,
+                  $"extra libraries: a line of the extra library found, lifted ids: {string.Join(",", only.Results.Select(h => h.LineId + "/" + h.BookId))}");
+            var texts = otz.SnippetTexts(only.Results.Select(h => h.LineId).ToList(), Array.Empty<long>());
+            Check(texts.Count == 1 && texts[0].Text.Contains("אבירם"), "extra libraries: its text read from the extra library");
+
+            var stream = otz.Search("אלפא", 0, 10, false, 8);
+            var positions = stream.Results.Select(h => h.IndexPosition).ToList();
+            int firstExtra = stream.Results.FindIndex(h => h.LineId >= 1L << 40);
+            Check(firstExtra > 0 && stream.Results.Skip(firstExtra).All(h => h.LineId >= 1L << 40)
+                  && positions.Zip(positions.Skip(1)).All(p => p.First < p.Second),
+                  $"extra libraries: one stream in position order, the main library's hits first ({firstExtra} of {stream.Results.Count})");
+
+            var noted = NotedLines(otzDb);
+            foreach (long id in NotedLines(extraDb)) noted.Add((1L << 40) + id);
+            SameLines(otz, own, new[] { "אלפא", "בית גימל", "\"מים דבר\"", "שלום | תורה ברכה", "דתן אבירם" }, noted);
+            Relevance(otz, own, "בית גימל");
+            LinesSearch(otz, own, extraDb, new[] { "לפ" }, new[] { 50_000_000 + 1 }, lifted: true);
+
+            // the extra library removed: Otzaria's index alone again, at once
+            removed = true;
+            otz.RebuildIfDbChanged();
+            Check(WaitReady(otz), "extra library removed: ready");
+            var after = otz.Search("אלפא", 0, 10, false, 8);
+            Check(after.Results.Count == firstExtra && after.Results.All(h => h.LineId < 1L << 40),
+                  $"extra library removed: only the main library's hits ({after.Results.Count}, was {firstExtra} of {stream.Results.Count})");
+            Check(otz.Search("דתן אבירם", 0, 10, false, 8).Results.Count == 0, "extra library removed: its line no longer found");
+            Check(!Directory.Exists(Path.Combine(dir, "app2", "FtsIndex-OtzariaExtras")), "extra library removed: its index folder deleted");
+        }
+        finally
+        {
+            otz.Shutdown();
+            own.Shutdown();
+        }
     }
 
     private static readonly string[] Queries = { "אלפא", "בית גימל", "שלום תורה", "אור אמת", "\"מים דבר\"", "חסד ברכה דלת", "גימל אלפא",
@@ -177,8 +258,88 @@ internal static class OtzariaSharedIndexCheck
         Check(compared > all.Count / 2 && differ <= compared * allowedDiffer, $"windows from positions equal the own index's: {compared} lines compared, {differ} differ");
     }
 
+    /// <summary>
+    /// The relevance sort on Otzaria's index reads each hit's word distance and matched terms from the positions
+    /// (ftsEvaluateLines relevanceOnly, no text): the distance equals the window located on the text, and the
+    /// relevance key (fullTextSearchRelevance.ts, ported below) equals the own index's for every line whose text
+    /// reads the same on both (no footnote laid out). <paramref name="allowedDiffer"/>: as in OnlyShownRows.
+    /// </summary>
+    private static void Relevance(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string query,
+        double allowedDiffer = 0)
+    {
+        var r = otz.Search(query, 0, 10, false, 8);
+        var ids = r.Results.Select(h => h.LineId).ToList();
+        var positions = r.Results.Select(h => h.IndexPosition).ToList();
+        var rel = otz.EvaluateLines(query, ids, 10, false, 8, positions, relevanceOnly: true);
+        var located = otz.EvaluateLines(query, ids, 10, false, 8, positions);
+        var ownHits = own.EvaluateLines(query, ids, 10, false, 8);
+        var otzTexts = otz.SnippetTexts(ids, Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        var ownTexts = own.SnippetTexts(ids, Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        var loc = located.Hits.ToDictionary(h => h.LineId);
+        var mine = ownHits.Hits.ToDictionary(h => h.LineId);
+        var typed = query.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Plain).ToList();
+        int distanceDiffer = 0, compared = 0, differ = 0;
+        foreach (var h in rel.Hits)
+        {
+            if (loc.TryGetValue(h.LineId, out var l) && l.WordDistance != h.WordDistance) distanceDiffer++;
+            if (!mine.TryGetValue(h.LineId, out var o) || !ownTexts.TryGetValue(h.LineId, out var ot)
+                || !otzTexts.TryGetValue(h.LineId, out var xt) || xt != ot) continue;
+            compared++;
+            int a = RelevanceKey(typed, h.WordDistance, Terms(h.SnippetMarks, rel.Terms));
+            int b = RelevanceKey(typed, o.WordDistance, Terms(o.SnippetMarks, ownHits.Terms));
+            if (a != b && differ++ < 3)
+                Console.WriteLine($"         line {h.LineId}: key {a} [{string.Join(" ", Terms(h.SnippetMarks, rel.Terms))}] d{h.WordDistance}, own {b} [{string.Join(" ", Terms(o.SnippetMarks, ownHits.Terms))}] d{o.WordDistance}");
+        }
+        Check(rel.Hits.Count == ids.Count && distanceDiffer <= rel.Hits.Count * allowedDiffer,
+              $"relevance \"{query}\": inputs for {rel.Hits.Count} of {ids.Count} hits, no text; distance as the located window: {distanceDiffer} differ");
+        Check(compared > ids.Count / 2 && differ <= compared * allowedDiffer,
+              $"relevance \"{query}\": key equals the own index's: {compared} lines compared, {differ} differ");
+    }
+
+    private static List<string> Terms(int[] marks, List<string> table)
+    {
+        var terms = new List<string>();
+        for (int m = 2; m < marks.Length; m += 3) terms.Add(marks[m] >= 0 && marks[m] < table.Count ? table[marks[m]] : "");
+        return terms;
+    }
+
+    private static string Plain(string text) =>
+        new string(text.Where(c => c < '\u0591' || c > '\u05C7').ToArray()).ToLowerInvariant();
+
+    /// <summary>fullTextSearchRelevance.ts relevanceKeyFactory, without the book penalty (the same on both indexes).</summary>
+    private static int RelevanceKey(List<string> typed, int wordDistance, List<string> markTerms)
+    {
+        var index = new Dictionary<string, int>();
+        for (int i = 0; i < typed.Count; i++) index.TryAdd(typed[i], i);
+        int IndexOf(string term) => index.TryGetValue(Plain(term), out int i) ? i : -1;
+        int inexact = 0, present = 0;
+        foreach (var t in markTerms)
+        {
+            int i = IndexOf(t);
+            if (i < 0) inexact = 1;
+            else if (i < 31) present |= 1 << i;
+        }
+        int outOfOrder = 0;
+        if ((present & (present - 1)) != 0)
+        {
+            int next = System.Numerics.BitOperations.TrailingZeroCount(present);
+            int left = present & (present - 1);
+            foreach (var t in markTerms)
+            {
+                if (next < 0) break;
+                if (IndexOf(t) != next) continue;
+                next = left == 0 ? -1 : System.Numerics.BitOperations.TrailingZeroCount(left);
+                left &= left - 1;
+            }
+            outOfOrder = next == -1 ? 0 : 1;
+        }
+        return wordDistance + outOfOrder * 3 + inexact * 2;
+    }
+
     /// <summary>The in-book search's index step: answered, holding every candidate of the own index.</summary>
-    private static void LinesSearch(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, string[] queries, int[] books)
+    /// <param name="lifted">The books are an extra library's (slot 1): <paramref name="db"/> is that library's file.</param>
+    private static void LinesSearch(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, string[] queries, int[] books,
+        bool lifted = false)
     {
         foreach (string q in queries)
             foreach (int book in books)
@@ -198,7 +359,7 @@ internal static class OtzariaSharedIndexCheck
                     for (int i = 0; i < a.LineIds.Length && ok; i++)
                     {
                         using var cmd = c.CreateCommand();
-                        cmd.CommandText = "SELECT lineIndex FROM line WHERE id = " + a.LineIds[i];
+                        cmd.CommandText = "SELECT lineIndex FROM line WHERE id = " + (lifted ? a.LineIds[i] - (1L << 40) : a.LineIds[i]);
                         ok = Convert.ToInt32(cmd.ExecuteScalar()) == a.LineIndexes[i];
                     }
                 }
@@ -369,10 +530,14 @@ internal static class OtzariaSharedIndexCheck
             Resume(otz, "שבת");
             AllMatches(otz, own, "שבת");
             AllMatches(otz, own, "אמר רבא");
+            Relevance(otz, own, "שבת", allowedDiffer: 0.02);
+            Relevance(otz, own, "אמר רבא", allowedDiffer: 0.02);
+            Relevance(otz, own, "בית המקדש", allowedDiffer: 0.02);
             // a phrase whose other places have footnotes reads otherwise on Otzaria's index (laid out after the line)
             Completion(otz, own, otzDb, TypedStarts(otzDb, books, 25), requireAll: false, allowedDiffer: 0.1);
             otz.Shutdown();
             own.Shutdown();
+            RealDbExtras(work, otzDb, books, queries);
         }
         catch (Exception ex)
         {
@@ -384,6 +549,49 @@ internal static class OtzariaSharedIndexCheck
         }
         Console.WriteLine(_failures == 0 ? "otzaria shared-index real-db check: PASS" : $"otzaria shared-index real-db check: {_failures} FAILURES");
         return _failures;
+    }
+
+    /// <summary>The real library with an extra library (a copy of the same books at slot 1): Otzaria's index with this
+    /// app's index of the extra library only as its peer, against this app's own index over both.</summary>
+    private static void RealDbExtras(string work, string otzDb, List<long> books, string[] queries)
+    {
+        string extraDb = Path.Combine(work, "extra", "seforim.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(extraDb)!);
+        File.Copy(otzDb, extraDb, true);
+        string ownDb = Path.Combine(work, "own2", "lib", "seforim.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(ownDb)!);
+        File.Copy(otzDb, ownDb, true);
+        Quiet(extraDb);
+        Quiet(ownDb);
+        var library = new global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary(1, extraDb, "extra");
+        IReadOnlyList<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> Libraries() => new[] { library };
+        string appIndex = Path.Combine(work, "app2", "FtsIndex");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var otz = new SeforimDbFtsIndexCoordinator(otzDb, appIndex, false, Log, null, null, null, true, Libraries);
+        var own = new SeforimDbFtsIndexCoordinator(ownDb, Path.Combine(work, "app2", "FtsIndexOwn"), false, Log, null, null, null, false, Libraries);
+        try
+        {
+            Check(otz.OtzariaIndexFolder != null, "extra libraries: Otzaria's index still searched");
+            Check(WaitReady(otz, 3600), $"extra libraries: their index built beside Otzaria's ({clock.Elapsed.TotalSeconds:F0} s)");
+            Check(File.Exists(Path.Combine(work, "app2", "FtsIndex-OtzariaExtras", "meta.json")), "extra libraries: their own index beside the app");
+            Check(!File.Exists(Path.Combine(appIndex, "meta.json")), "extra libraries: no own index of the main library built");
+            Check(WaitReady(own, 3600), $"extra libraries: own index over both built ({clock.Elapsed.TotalSeconds:F0} s)");
+            var stream = otz.Search("שבת", 0, 1_000_000, false, 8);
+            int firstExtra = stream.Results.FindIndex(h => h.LineId >= 1L << 40);
+            Check(firstExtra > 0 && stream.Results.Skip(firstExtra).All(h => h.LineId >= 1L << 40)
+                  && stream.Results.Count == 2 * firstExtra,
+                  $"extra libraries: one stream, the main library's hits then the extra library's ({firstExtra} of {stream.Results.Count})");
+            var noted = NotedLines(otzDb);
+            foreach (long id in noted.ToList()) noted.Add((1L << 40) + id);
+            SameLines(otz, own, queries.Take(6).ToArray(), noted);
+            Relevance(otz, own, "אמר רבא", allowedDiffer: 0.02);
+            LinesSearch(otz, own, extraDb, new[] { "שבת", "ית המק" }, books.Take(3).Select(b => 50_000_000 + (int)b).ToArray(), lifted: true);
+        }
+        finally
+        {
+            otz.Shutdown();
+            own.Shutdown();
+        }
     }
 
     private static HashSet<long> NotedLines(string db)

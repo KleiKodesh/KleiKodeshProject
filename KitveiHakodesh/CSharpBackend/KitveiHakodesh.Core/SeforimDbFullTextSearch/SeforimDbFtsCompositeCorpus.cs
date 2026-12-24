@@ -38,9 +38,23 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// lines never loads an extra library's dictionary). Index i = _libraries[i].</summary>
         private readonly SeforimDbFtsCorpus?[] _extras;
 
+        /// <summary>Otzaria's layout (<see cref="SeforimDbFtsCorpus"/> <c>otzariaLayout</c>) in every source: Otzaria's
+        /// index with the extra libraries' peer index (<see cref="OtzariaExtrasIndex"/>), whose texts are laid out so.</summary>
+        private readonly bool _otzariaLayout;
+        /// <summary>With Otzaria's layout: the extra libraries' first position (1-based), the main library's
+        /// positions being Otzaria's own from 1.</summary>
+        private readonly long _otzariaExtrasFirst;
+
         /// <param name="libraries">The extra libraries, ascending by slot, files present.</param>
-        public SeforimDbFtsCompositeCorpus(string mainPath, string? bookOrder, IReadOnlyList<SeforimDbAdditionalLibrary> libraries)
+        /// <param name="otzariaExtrasBase">Otzaria's index with the extra libraries' peer index built from this
+        /// engine position on (<see cref="OtzariaExtrasIndex.BaseFor"/>): every source's texts laid out as
+        /// Otzaria's index holds them (its footnotes after each line, no notes books), the main library at
+        /// Otzaria's positions, then each extra library in slot order, its books in its catalog order.</param>
+        public SeforimDbFtsCompositeCorpus(string mainPath, string? bookOrder, IReadOnlyList<SeforimDbAdditionalLibrary> libraries,
+                                           long? otzariaExtrasBase = null)
         {
+            _otzariaLayout = otzariaExtrasBase != null;
+            _otzariaExtrasFirst = (otzariaExtrasBase ?? 0) + 1;
             _mainPath = mainPath;
             // The set was taken when the service started; a file may have gone or been locked since. A library
             // that does not open is served as absent (its hits are missing), never as a failure of all search.
@@ -49,7 +63,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 if (SeforimDbQueries.ProbeLibraryFile(library.Path) == null) usable.Add(library);
             _libraries = usable;
             _extras = new SeforimDbFtsCorpus?[usable.Count];
-            _main = new SeforimDbFtsCorpus(mainPath, bookOrder);
+            _main = new SeforimDbFtsCorpus(mainPath, bookOrder, otzariaLayout: _otzariaLayout);
             _catalogOrder = SeforimDbFtsBookOrder.Normalize(bookOrder) == SeforimDbFtsBookOrder.Catalog;
         }
 
@@ -79,7 +93,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         }
 
         private SeforimDbFtsCorpus Extra(int index) =>
-            _extras[index] ??= new SeforimDbFtsCorpus(_libraries[index].Path, SeforimDbFtsBookOrder.Catalog, includeNotes: false);
+            _extras[index] ??= new SeforimDbFtsCorpus(_libraries[index].Path, SeforimDbFtsBookOrder.Catalog, includeNotes: false,
+                                                      otzariaLayout: _otzariaLayout);
 
         private ISeforimDbFtsSearchCorpus Source(int index) => index == -1 ? _main : Extra(index);
 
@@ -143,7 +158,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public IReadOnlyList<(long BlockId, long Count)> BlocksInResultOrder()
         {
             var all = new List<(long BlockId, long Count)>();
-            if (_catalogOrder)
+            if (_catalogOrder && !_otzariaLayout)
             {
                 foreach (var block in MergedBlocks()) all.Add((block.GlobalId, block.Count));
                 return all;
@@ -196,6 +211,19 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             var ranges = new Dictionary<long, (long First, long Count)>();
             long next = 1;
+            if (_otzariaLayout)
+            {
+                // Otzaria's positions, then the extra libraries' index from its base (OtzariaExtrasIndex.Build)
+                foreach (var entry in _main.BookPositionRanges()) ranges[entry.Key] = entry.Value;
+                next = _otzariaExtrasFirst;
+                for (int i = 0; i < _libraries.Count; i++)
+                    foreach (var (blockId, count) in Extra(i).BlocksInResultOrder())
+                    {
+                        ranges[LiftBook(i, blockId)] = (next, count);
+                        next += count;
+                    }
+                return ranges;
+            }
             foreach (var (blockId, count) in BlocksInResultOrder())
             {
                 ranges[blockId] = (next, count);
