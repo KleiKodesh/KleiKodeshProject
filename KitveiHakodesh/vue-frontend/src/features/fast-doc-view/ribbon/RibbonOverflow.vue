@@ -56,7 +56,7 @@ useEventListener(hostWindow, 'pointerdown', (event: PointerEvent) => {
 }, { capture: true })
 useEventListener(hostWindow, 'click', (event: MouseEvent) => { if (open.value && inMenu(event.target)) open.value = false }, { capture: true }) // the menu stops its clicks
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-  if (!open.value || event.key !== 'Escape' || menuOpen()) return // a menu opened from here closes first (useRibbonMenu)
+  if (!open.value || event.key !== 'Escape' || event.isComposing || menuOpen()) return // a menu opened from here closes first (useRibbonMenu)
   event.stopPropagation()
   event.preventDefault()
   open.value = false

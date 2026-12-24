@@ -158,10 +158,10 @@ export function useRibbonMenu() {
   // placed under its control at open; the layout moving (a resize) would leave it behind, so it closes
   useEventListener(hostWindow, 'resize', () => { if (menuRef.value?.isOpen()) menuRef.value.hide() })
   useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || !menuRef.value?.isOpen()) return
+    if (event.key !== 'Escape' || event.isComposing || !menuRef.value?.isOpen()) return
+    if ((event.target as Element | null)?.closest?.('.context-menu')) return      // a field or a list in the menu has it first (ContextMenu)
     event.stopImmediatePropagation() // the overflow panel and the page listen here too: one Esc closes the menu only
-    event.preventDefault()
-    menuRef.value.hide()
+    menuRef.value.onEscape(event)
   }, { capture: true })
   /**
    * Under the control pressed (its event, or the element itself when items were awaited: an event forgets its currentTarget).
