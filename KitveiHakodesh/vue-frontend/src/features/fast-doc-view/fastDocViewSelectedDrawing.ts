@@ -7,6 +7,7 @@
 import { removePageDrawing } from '@fast-doc-view-paged'
 import { htmlToPlainText } from '@/composables/useLineCopy'
 import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
+import { withBlanksKept } from './fastDocViewCopiedBlanks'
 import { BLOCK_ROW, isOverRows, rowBlock } from './fastDocViewEditableParts'
 
 export interface DrawnPlace { node: Node; offset: number }
@@ -87,16 +88,14 @@ export const selectedText = (range: Range) => htmlToPlainText(selectedDrawing(ra
 const PARAGRAPH = 'p, h1, h2, h3, h4, h5, h6, li, .word-paragraph-block'
 const LOOKS = ['font-family', 'font-size', 'font-weight', 'font-style', 'color'] as const
 
-/** An element of the look the text at the start of `range` has: what it takes from outside a copy, its blanks kept (the paragraphs' own rule). */
+/** An element of the look the text at the start of `range` has: what it takes from outside a copy. */
 function lookHolder(range: Range, tag: 'span' | 'div', from: Element): HTMLElement {
-  const document = range.startContainer.ownerDocument!, view = document.defaultView!
-  const whole = document.createElement(tag), looks = view.getComputedStyle(from)
+  const document = range.startContainer.ownerDocument!
+  const whole = document.createElement(tag), looks = document.defaultView!.getComputedStyle(from)
   for (const look of LOOKS) whole.style.setProperty(look, looks.getPropertyValue(look))
-  const start = elementOf(range.startContainer)
-  const paragraph = start?.closest(PARAGRAPH) ?? start?.querySelector(PARAGRAPH)
-  if (paragraph) whole.style.setProperty('white-space', view.getComputedStyle(paragraph).getPropertyValue('white-space'))
   // what stands on the paragraph's element and is not inherited, only shown over its text
   if (tag === 'span') {
+    whole.style.setProperty('white-space', 'pre-wrap')      // (a paragraph has it itself: withBlanksKept)
     const background = looks.getPropertyValue('background-color')
     if (looks.getPropertyValue('text-decoration-line') !== 'none') whole.style.setProperty('text-decoration', looks.getPropertyValue('text-decoration'))
     if (!/^(transparent|rgba\(.*, 0\))$/.test(background)) whole.style.setProperty('background-color', background)
@@ -106,9 +105,9 @@ function lookHolder(range: Range, tag: 'span' | 'div', from: Element): HTMLEleme
 
 /** Whole blocks of the service's HTML as a copy of `range` has them. */
 export function copiedBlocks(range: Range, html: string): string {
-  const whole = lookHolder(range, 'div', drawnRowOf(range.startContainer) ?? elementOf(range.startContainer)!)
-  whole.innerHTML = html
-  return whole.outerHTML
+  const whole = lookHolder(range, 'div', drawnRowOf(range.startContainer) ?? elementOf(range.startContainer)!).outerHTML
+  const end = whole.lastIndexOf('</')
+  return whole.slice(0, end) + withBlanksKept(html) + whole.slice(end)
 }
 
 /**
@@ -128,5 +127,5 @@ export function copiedHtml(range: Range, drawing: HTMLElement): string {
     if ((row as Element).tagName === 'DIV' && [...row.childNodes].every((one) => one.nodeType === Node.ELEMENT_NODE && (one as Element).matches('p, h1, h2, h3, h4, h5, h6, table, div, ul, ol, hr'))) whole.append(...row.childNodes)
     else whole.append(row.cloneNode(true))
   }
-  return whole.outerHTML
+  return withBlanksKept(whole.outerHTML)
 }

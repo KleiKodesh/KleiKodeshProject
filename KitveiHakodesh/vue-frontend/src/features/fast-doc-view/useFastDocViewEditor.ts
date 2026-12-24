@@ -2723,12 +2723,18 @@ export function useFastDocViewEditor(options: {
 
   /**
    * Selected text dragged: inside one row the browser's own move. Over two rows it would take what stands between them out of the document
-   * and put it in as text (a page's footer, the lines a page holds hidden), and what is not drawn it does not have: that drag does not begin.
+   * and put it in as text (a page's footer, the lines a page holds hidden), what is not drawn it does not have, and it moves text only: a
+   * picture, a note's mark or a field among it would be gone. Something else dragged while text is selected (a picture beside it): Chromium
+   * deletes the selected text at the drop. None of these drags begins.
    */
   function onDragStart(event: DragEvent): void {
     const selection = hostWindow.getSelection()
-    if (virtual || (selection?.rangeCount && event.target instanceof hostWindow.Node && selection.getRangeAt(0).intersectsNode(event.target)
-      && !selection.isCollapsed && (isSelectionOverRows() || !selectionPlaces()))) event.preventDefault()
+    if (virtual) { event.preventDefault(); return }
+    if (!selection?.rangeCount || selection.isCollapsed) return
+    const range = selection.getRangeAt(0)
+    // (a tab is text there)
+    const hasDrawn = () => [...range.cloneContents().querySelectorAll(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)].some((part) => !part.matches('.tab'))
+    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || !selectionPlaces() || hasDrawn()) event.preventDefault()
   }
 
   const cutOffsets = (start: Place, end: Place) => ({ cutOffset: replacedOffset(start), cutEndOffset: replacedOffset(end) })

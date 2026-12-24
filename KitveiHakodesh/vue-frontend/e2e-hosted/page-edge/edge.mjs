@@ -90,10 +90,36 @@ for (const [name, point] of [['up', (await points()).before], ['to a text field'
   const [edits, field] = await page.evaluate(() => [window.edits.filter((one) => one.action), document.getElementById('field').value])
   check(`dragged ${name} while editing: nothing`, edits.length === 0 && field === '' && await feet() === 2, JSON.stringify([edits, field]).slice(0, 400))
 }
+// the same with nodes another document made, as in a window of its own
+await page.evaluate(([a, b]) => {
+  const other = document.body.appendChild(document.createElement('iframe')).contentDocument
+  for (const block of document.querySelectorAll('.paged-page .paged-block')) { const made = other.createElement('div'); made.innerHTML = block.innerHTML; block.replaceChildren(...made.childNodes) }
+  window.select([0, 0, a], [1, 0, b])
+}, [from, to])
+await drag((await points()).grabbed, [60, 612])
+{ const field = await page.evaluate(() => document.getElementById('field').value); check("dragged while editing, another window's nodes: nothing", field === '', field.slice(0, 200)) }
 // inside one row the browser's own drag goes on
 await page.evaluate(() => { document.addEventListener('dragstart', (event) => { window.began = !event.defaultPrevented }); window.select([0, 0, 0], [0, 0, 8]) })
 { const at = await points(); await drag(at.grabbed, [60, 612]) }
 check('dragged inside one row: begins', await page.evaluate(() => window.began) === true && await feet() === 2)
+// a drag that would lose something does not begin: a picture dragged while text beside it is selected (Chromium deletes that text), and text
+// with a picture or a note's mark in it (the browser moves text only)
+const PICTURE = '<img width=40 height=16 src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==">', NOTE = '<sup class="note-reference" data-note-kind="footnote">1</sup>'
+for (const [name, html, a, b, picture, begins] of [
+  ['a picture beside the selected text', `<p>first words ${PICTURE} last</p>`, 0, 5, true, false], ['a picture, nothing selected', `<p>first words ${PICTURE} last</p>`, 0, 0, true, true],
+  ['text with a picture in it', `<p>first ${PICTURE} words last</p>`, 0, 12, false, false], ["text with a note's mark in it", `<p>first${NOTE} words last</p>`, 0, 12, false, false], ['text alone', `<p>first words${NOTE} last</p>`, 0, 5, false, true],
+]) {
+  await setUp([html], [{ h: 200, items: [0], start: { block: 0, offset: 0, y0: 0 } }], 'edit')
+  const at = await page.evaluate(([a, b, picture]) => {
+    window.began = null; window.addEventListener('dragstart', (event) => { window.began = !event.defaultPrevented; event.preventDefault() })
+    window.select([0, 0, a], [0, 0, b])
+    const box = picture ? document.querySelector('img').getBoundingClientRect() : getSelection().getRangeAt(0).getClientRects()[0]
+    return [box.left + 5, box.top + 5]
+  }, [a, b, picture])
+  await drag(at, [300, 180])
+  const began = await page.evaluate(() => window.began)
+  check(`dragged: ${name}: ${begins ? 'begins' : 'does not begin'}`, began === begins, String(began))
+}
 // dragged out of the read-only view: the data of a copy
 await setUp([`<p>${WORDS}</p>`], two, 'read')
 await page.evaluate(([a, b]) => { document.addEventListener('dragstart', (event) => { window.data = ['text/plain', 'text/html'].map((type) => event.dataTransfer.getData(type)) }); window.select([0, 0, a], [1, 0, b]) }, [from, to])
@@ -138,14 +164,18 @@ got = await copied('two-paragraphs', [bold, '<p>next</p>'], [{ h: 60, items: [0]
 check('copy over two blocks: nothing of the page', !pageParts(got.html), got.html.slice(0, 200))
 // blanks, a tab, the paragraph's own underline and shading: as Chromium's own copy writes them
 got = await copied('blanks', ['<p style="text-decoration:underline;background-color:rgb(255, 255, 0)">one  two\tthree  four</p>'], [{ h: 200, items: [0], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 3], [0, 0, 16])
-check('copy of blanks: kept', got.text === '  two\tthree  ' && got.html.includes('  two\tthree  ') && /white-space:\s*pre-wrap/.test(got.html), JSON.stringify(got))
+check('copy of blanks: kept', got.text === '  two\tthree  ' && got.html.replace(/<[^>]*>/g, '') === '&nbsp; two\tthree&nbsp; ' && got.html.match(/mso-spacerun:yes/g)?.length === 2 && got.html.includes('mso-tab-count:1') && /white-space:\s*pre-wrap/.test(got.html), JSON.stringify(got))
 check('copy of blanks: underlined and shaded', /text-decoration[^;]*underline/.test(got.html) && /background-color:\s*rgb\(255, 255, 0\)/.test(got.html), got.html)
+got = await copied('edge-blanks', ['<p>one two\t\tthree four</p>'], [{ h: 200, items: [0], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 3], [0, 0, 15])
+check('copy of single blanks at its ends', got.text === ' two\t\tthree ', JSON.stringify(got))
+got = await copied('line-blanks', ['<p> one </p>', '<p> two \t three </p>'], [{ h: 200, items: [0, 1], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 0], [0, 1, 13])
+check("copy of single blanks at the paragraphs' ends", got.text === ' one \n two \t three ', JSON.stringify(got))
 got = await copied('two-blanks', ['<p>one  two</p>', '<p>three  four\tfive</p>'], [{ h: 200, items: [0, 1], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 0], [0, 1, 16])
-check('copy of two paragraphs with blanks: kept', got.text === 'one  two\nthree  four\tfive' && /white-space:\s*pre-wrap/.test(got.html), JSON.stringify(got))
+check('copy of two paragraphs with blanks: kept', got.text === 'one  two\nthree  four\tfive' && got.html.match(/<p[^>]*white-space:\s*pre-wrap/g)?.length === 2 && got.html.match(/mso-spacerun:yes/g)?.length === 2, JSON.stringify(got))
 got = await copied('cell', [table], [{ h: 300, items: [0], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 6], [0, 0, 8])
 check("copy of a cell's letters: a run", got.text === 'ow' && !/<(table|td|p|div)/.test(got.html), JSON.stringify(got))
-got = await copied('list-item', ['<ul><li>item one</li></ul>', '<p>after</p>'], [{ h: 200, items: [0, 1], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 0], [0, 1, 5])
-check('copy of a list item: one line end after it', got.text === 'item one\nafter', JSON.stringify(got))
+got = await copied('list-item', ['<ul><li>item one</li></ul>', '<p>after  it</p>'], [{ h: 200, items: [0, 1], start: { block: 0, offset: 0, y0: 0 } }], [0, 0, 0], [0, 1, 9])
+check('copy of a list item: one line end after it, the next paragraph\'s blanks kept', /<p[^>]*white-space:\s*pre-wrap/.test(got.html) && got.text === 'item one\nafter  it', JSON.stringify(got))
 got = await copied('one-page', ['<p>ab<span class="page-break"></span></p>', '<p>cd</p>'], [{ h: 200, items: [0, 1], start: { block: 0, offset: 2, y0: 5 } }], [0, 0, 0], [0, 1, 2])
 check('copy on one page: nothing of the page', !pageParts(got.html), got.html.slice(0, 200))
 await browser.close(); await server.close()

@@ -48,12 +48,24 @@ hidden, and the same text shown is still wrong. So the moves go by the model or 
 | Copy, cut, a key or Delete on a selection over it | `clipboard.ts` `registerExecCommandImpl`, `cursor.ts` `type`: the model's selection | `swdtflvr.cxx` `SwTransferable::PrepareForCopy`: the shell's selection | `isOverRows`: the service's copy, one model edit | none |
 | An IME on such a selection | `textAreaEditContext.ts` `onType` -> `viewController.type`: the first letter is typed over the model's selection (`compositionType` only replaces letters around a caret) | `edtwin.cxx` `StartExtTextInput`: the selection is deleted first (`DelRight`), then the input text goes in | `onCompositionStart`: composed at the selection's start, one edit at the end takes both | the selected text stays shown until the composition ends |
 | A drag of the mouse that ends off the text (a footer, a margin, between pages) | `mouseHandler.ts` `_onMouseDownThenMove`: outside the editor the text scrolls that way and the nearest position is selected to | `trvlfrm.cxx` `SwRootFrame::GetModelPositionForViewPoint` (the page at the point, gaps counted to one), then `SwPageFrame::`'s: the point brought into it | `useFastDocViewPagedDrag`: the nearest shown line of the nearest page, both in editing and in the read-only view | set when the button is up: while dragging the browser's selection shows |
-| Selected text dragged elsewhere while editing | `dragAndDropCommand.ts` `getEditOperations`: the document's own content moved, one command | `swdtflvr.cxx` `SwTransferable::PrivateDrop`: `Copy` to the point, then `DelRight` of the source, in one `StartUndo` | `onDragStart`: inside one row the browser's move; over two rows, or with an end that is not drawn, the drag does not begin (Chromium would take the footer and the hidden lines along) | the move by the model is a piece of its own |
+| Selected text dragged elsewhere while editing | `dragAndDropCommand.ts` `getEditOperations`: the document's own content moved, one command | `swdtflvr.cxx` `SwTransferable::PrivateDrop`: `Copy` to the point, then `DelRight` of the source, in one `StartUndo` | `onDragStart`: inside one row the browser's move; over two rows, or with an end that is not drawn, the drag does not begin (Chromium would take the footer and the hidden lines along); nor with a picture, a note's mark or a field in it (the browser moves text only), nor for a picture outside the selected text (Chromium deletes that text) | the move by the model is a piece of its own |
 | The place across, on a line | the view line's column | `itrcrsr.cxx` `GetModelPositionForViewPoint`: portion by portion, then inside one | `nearestOnLine`: the boxes of parts of the line, halved; the line's end by doubled steps (`lineEdge`) | a few dozen boxes, not one per letter |
 
 What is copied, dragged out, searched and read aloud is taken from the drawing without what the pages add (`fastDocViewSelectedDrawing.ts`; one way for
 every selection of the Pages view, on one page too): the rows' own elements stay outside, paragraphs, runs and tables stay whole around what is selected.
 A part of one paragraph is copied as a run, never as a paragraph, so it stays in the line it is pasted into. `e2e-hosted/page-edge/edge.mjs` checks it.
+Blanks and tabs of a copy (`fastDocViewCopiedBlanks.ts`; the service's own HTML the same: `DocxClipboardHtml.cs` `WithBlanksKept`), as Word marks them itself:
+repeated blanks, and one at a line's start or end, are no-break spaces and a last blank in `mso-spacerun:yes`, a tab is a tab character in
+`mso-tab-count:1`, the paragraph has `white-space: pre-wrap`. Our paste reads both marks, Word's too, as blanks and tabs (`mso-tab-count:2`: two).
+
+| Pasted in | Repeated blanks | A tab |
+|---|---|---|
+| Word (FastDocView run 51508642689) | blanks | a tab |
+| LibreOffice (24.2, a file read in), whole paragraphs | no-break spaces and a blank | a tab |
+| LibreOffice, a part of one paragraph | no-break spaces and a blank | a blank: it reads white-space on a paragraph only (`swhtml.cxx` `NewPara`) |
+| A browser | no-break spaces and a blank | a tab |
+
+VS Code writes no-break spaces too (`textToHtmlTokenizer.ts` `tokenizeLineToHTML`), without a mark; Word then keeps them as no-break spaces.
 
 At a wrapped line's end one text place has two boxes, the line's end (`caretBox`, the range's first) and the next line's
 start (`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep the caret on the line

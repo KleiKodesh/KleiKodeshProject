@@ -29,6 +29,8 @@ interface RunLook {
   highlight?: Exclude<FastDocViewHighlight, 'none'>
   halfPoints?: number
   pre: boolean
+  /** Word's mark of repeated blanks (mso-spacerun): it writes them as no-break spaces and blanks, all of them are blanks. */
+  blanks?: boolean
 }
 
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'PRE', 'TR', 'TABLE', 'UL', 'OL', 'DL', 'DT', 'DD',
@@ -127,6 +129,7 @@ function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunL
     }
     const whiteSpace = declaration(style, 'white-space')
     if (whiteSpace) look.pre = /^pre/.test(whiteSpace)
+    if (declaration(style, 'mso-spacerun') === 'yes') look.pre = look.blanks = true
   }
   return look
 }
@@ -171,6 +174,7 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     open = true
   }
   function addText(raw: string, look: RunLook) {
+    if (look.blanks) raw = raw.replace(/[\u00a0\r\n]/g, ' ')
     if (look.pre) {
       const lines = raw.replace(/\r\n?/g, '\n').split('\n')
       lines.forEach((line, i) => { if (i > 0) add('\n', look); add(line, look) })
@@ -198,6 +202,9 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     if (SKIPPED_TAGS.has(tag) || tag.includes(':')) return
     const own = lookOf(element, look, sheet)
     if (!own) return
+    // Word's tabs: what is inside only takes their room
+    const tabs = tag === 'SPAN' ? Number(declaration(element.getAttribute('style') ?? '', 'mso-tab-count') ?? 0) : 0
+    if (tabs > 0) { add('\t'.repeat(Math.min(tabs, 100)), own); pendingSpace = false; return }
     if (tag === 'BR') { add('\n', look); pendingSpace = false; return }
     if (tag === 'TD' || tag === 'TH') {
       if (element.previousElementSibling) { add('\t', look); pendingSpace = false } // an empty cell keeps its tab: the columns stay

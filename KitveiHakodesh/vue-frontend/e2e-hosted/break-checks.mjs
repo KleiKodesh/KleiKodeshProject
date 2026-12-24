@@ -40,6 +40,8 @@ export async function checkBreakKeys(page, waitFor, only = null) {
     await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
     await waitFor(pages ? 'the Pages view' : 'the continuous view', async () => await isPages() === pages, 30_000)
   }
+  // it reads the clipboard, which WebView2 asks the user about: allowed, as the user would
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   const wasPages = await isPages()
   try { return await breakKeys(page, waitFor, setView, only) } finally { await setView(wasPages) }
 }
@@ -244,7 +246,7 @@ async function breakKeys(page, waitFor, setView, only) {
           if (what.startsWith('Ctrl')) {
             let copied = null
             await waitFor(name, async () => { copied = await page.evaluate(() => window.__copiedText ?? navigator.clipboard.readText()); return copied === LONG.slice(from, to) }, 5_000)
-              .catch(async (error) => { throw new Error(`${error.message}: copied ${JSON.stringify((copied ?? await page.evaluate(() => navigator.clipboard.readText().catch(String)))?.slice(0, 200))}, selected ${JSON.stringify(LONG.slice(from, to))}`) })
+              .catch(async (error) => { throw new Error(`${error.message}: copied ${JSON.stringify(copied?.slice(0, 200))}, selected ${JSON.stringify(LONG.slice(from, to))}`) })
           }
           if (typed !== null) await reads(name, LONG_BLOCK, LONG.slice(0, from) + typed + LONG.slice(to)).catch((error) => { throw new Error(error.message.slice(0, 200)) })
           let now = null

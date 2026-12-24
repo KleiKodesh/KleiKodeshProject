@@ -184,13 +184,20 @@ function freePort() {
 const pipeName = `KitveiHakodesh.rig-${process.pid}`
 const pipeListed = () => { try { return fs.readdirSync('\\\\.\\pipe\\').some((n) => n.toLowerCase() === pipeName.toLowerCase()) } catch { return false } }
 
+let lastWait = null
+/** A try that never answers (a page call waiting for the user) ends with the time too: the wait fails by its name, the check does not hang. */
 async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
   const end = Date.now() + timeoutMs
+  lastWait = { what, isOver: false }
+  const wait = lastWait
   let last
   while (Date.now() < end) {
-    try { last = await fn(); if (last) return last } catch (e) { last = e }
+    let timer
+    const noAnswer = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('a try gave no answer')), end - Date.now()) })
+    try { last = await Promise.race([fn(), noAnswer]); if (last) { wait.isOver = true; return last } } catch (e) { last = e } finally { clearTimeout(timer) }
     await new Promise((r) => setTimeout(r, stepMs))
   }
+  wait.isOver = true
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? ': ' + last.message : ''}`)
 }
 
@@ -232,8 +239,10 @@ async function check(name, fn, timeoutMs = 180_000) {
     return
   }
   let timer
+  lastWait = null
+  const step = () => !lastWait ? 'before its first wait' : `${lastWait.isOver ? 'after' : 'at'} "${lastWait.what}"`
   try {
-    const detail = await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung)`)) }, timeoutMs) })])
+    const detail = await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
     // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
     if (detail && typeof detail === 'object' && 'notChecked' in detail) {
       results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
