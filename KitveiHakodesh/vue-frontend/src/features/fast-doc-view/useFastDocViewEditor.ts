@@ -157,10 +157,22 @@ export function useFastDocViewEditor(options: {
     return { block, offset: domOffset(text, node, offset), fields: fieldPartsBefore(text, node, offset) }
   }
 
+  /** The caret stands in no paragraph, at the text's own start: its paragraph is not drawn (caretAway). The next key goes to lastCaret. */
+  let isCaretAway = false
+  /** Takes the drawn caret out of the text; no place is read from where it stands (selectionPlaces), so lastCaret stays. */
+  function caretAway(): void {
+    if (!host.value || hostWindow.document.activeElement !== host.value) return
+    isCaretAway = true
+    hostWindow.getSelection()?.collapse(host.value, 0)
+  }
+
   function selectionPlaces(): [Place, Place] | null {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
+    // (placeOf reads a place between rows as the row there: the first one drawn)
+    if (isCaretAway && range.collapsed && range.startContainer === host.value) return null
+    isCaretAway = false
     const start = placeOf(range.startContainer, range.startOffset)
     const end = placeOf(range.endContainer, range.endOffset) ?? (start ? bodyEndBefore(range.endContainer) : null)
     return start && end ? [start, end] : null
@@ -1010,7 +1022,7 @@ export function useFastDocViewEditor(options: {
           if (isSentElsewhere && !element && tries >= 5) {
             lastCaret = place
             caretPlace.value = null
-            if (host.value && hostWindow.document.activeElement === host.value) hostWindow.getSelection()?.collapse(host.value, 0)
+            caretAway()
             return false
           }
           if (tries === 0 && !isSentElsewhere) options.revealIndex(place.block)
@@ -3389,8 +3401,8 @@ export function useFastDocViewEditor(options: {
     selectAll,
     /** The selection's text to the clipboard when the rows are not all drawn (select all, paragraphs): awaited before "into Word". */
     copySelection: () => copySelection(false),
-    /** The caret's row: pinned while editing (windowing never unmounts it). */
     readerMoved,
+    /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     /** The row a caret is being put in (its row is kept mounted until then); null when none is. */
     awaitedBlock: computed(() => awaitedBlock.value),
