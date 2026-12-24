@@ -524,15 +524,22 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         await page.keyboard.press('Control+z')
         await waitFor(`${where}: the Enter undone`, async () => (await fdv()).blockCount === blocks, 20_000)
         await settle()
-        // keys typed at once after the jump go in the new paragraph, in order, and bring it back (typing shows its caret)
+        // keys typed after the jump go in the new paragraph, in order, and bring it back (typing shows its caret): typed at once, and
+        // typed when the wait for the caret's paragraph is over (it is not drawn, the caret stands in no paragraph)
         const typed = 'אבגדה'
-        const before = await enterFrom(where)
-        await enterAndInItsTurn(page, { block: jumpTarget + 1 })
-        await page.keyboard.type(typed)
-        await comesUp(`${where}: typed at once after an Enter and a jump`, before.block + 1, typed)
-        await settle()
-        if (await textAt(before.block) !== before.text) throw new Error(`${where}: the paragraph above was typed in: ${JSON.stringify([before.text, await textAt(before.block)])}`)
-        await undoneTo(`${where}: the typing and the Enter undone`, blocks)
+        for (const [when, wait] of [['at once', 0], ['a moment', 1500]]) {
+          const before = await enterFrom(where)
+          await enterAndInItsTurn(page, { block: jumpTarget + 1 })
+          if (wait > 0) {
+            await comesUp(`${where}: a jump, before typing`, jumpTarget + 1, text)
+            await sleep(wait)
+          }
+          await page.keyboard.type(typed)
+          await comesUp(`${where}: typed ${when} after an Enter and a jump`, before.block + 1, typed)
+          await settle()
+          if (await textAt(before.block) !== before.text) throw new Error(`${where}: the paragraph above was typed in: ${JSON.stringify([before.text, await textAt(before.block)])}`)
+          await undoneTo(`${where}: the typing and the Enter undone`, blocks)
+        }
         // a scroll no wheel made stands too: the Enter's caret does not take the view back
         await enterFrom(where)
         const top = () => page.evaluate(() => document.querySelector('[data-fast-doc-view-text-root]').closest('.windowed-scroller-viewport').scrollTop)
