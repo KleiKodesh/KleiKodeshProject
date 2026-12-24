@@ -9,6 +9,7 @@ import { logged } from '@/utils/errorLog'
 import type { FastDocViewQuickStyle } from '@/webview-host/notebooksApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewParagraph } from './useFastDocViewParagraph'
+import { useWhenInputRests } from './useWhenInputRests'
 
 export type FastDocViewStylesEditor = Pick<ReturnType<typeof useFastDocViewEditor>, 'captureFormatTarget' | 'applyParagraphStyle' | 'createParagraphStyle' | 'updateParagraphStyle' | 'changeOwnStyle' | 'caretFormatHere' | 'selectionOrCaret' | 'selectionTo'>
 /** The selection a new style is made from, the format pending at its caret, and the selection to put back when its dialog is cancelled. */
@@ -112,8 +113,9 @@ export function useFastDocViewStyles(options: {
   }
   const rename = (style: FastDocViewQuickStyle, name: string, from: FastDocViewStyleTarget | null) => { if (style.id) editor.changeOwnStyle(from?.target ?? null, style.id, name) }
   const remove = (style: FastDocViewQuickStyle, from: FastDocViewStyleTarget | null) => { if (style.id) editor.changeOwnStyle(from?.target ?? null, style.id, null) }
-  // a style updated, renamed or deleted, and an undo or redo of it, draw the whole document again
-  onScopeDispose(options.onWholeChange(() => void refresh()))
+  // a style updated, renamed or deleted, and an undo or redo of it, draw the whole document again; so do other undos (an Enter's):
+  // several in a row are one read, after the last
+  onScopeDispose(options.onWholeChange(useWhenInputRests(() => void refresh())))
 
   const captureTarget = (): FastDocViewStyleTarget => ({ target: editor.captureFormatTarget(), pending: editor.caretFormatHere(), back: editor.selectionOrCaret() })
   function restore(from: FastDocViewStyleTarget | null) {
