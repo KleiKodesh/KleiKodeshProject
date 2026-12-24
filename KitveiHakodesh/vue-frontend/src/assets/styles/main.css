@@ -667,6 +667,10 @@ h1::after {
 :root[dir='ltr'] textarea {
   unicode-bidi: plaintext;
 }
+/* the placeholder does not inherit it: in an always-RTL panel its dots went to the wrong end */
+:root[dir='ltr'] :is(input, textarea)::placeholder {
+  unicode-bidi: plaintext;
+}
 
 /* A folder being reordered (useFolderReorder): a closed hand everywhere until it is dropped. */
 html.is-reorder-dragging,

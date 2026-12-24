@@ -1,4 +1,13 @@
 /** What the selection looks like in an editing host: read by the text's editor and by a note being typed in. */
+import type { PendingFormat } from './sentFormats'
+
+/** Bold / italic / underline once `pending` is on them. */
+export function looksWith(drawn: { bold: boolean; italic: boolean; underline: boolean }, pending: PendingFormat | null) {
+  if (!pending) return drawn
+  const base = pending.clear ? { bold: false, italic: false, underline: false } : drawn
+  const { bold, italic, underline, underlineStyle } = pending.format
+  return { bold: bold ?? base.bold, italic: italic ?? base.italic, underline: underline ?? (underlineStyle ? underlineStyle !== 'none' : base.underline) }
+}
 
 /**
  * The element holding the first character inside the selection (document order, whichever way it was made; a run

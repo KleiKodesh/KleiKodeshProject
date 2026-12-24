@@ -1,12 +1,20 @@
 /**
  * Spell checking in editing mode (notebooks): Windows' own checker through the service (Core SpellCheck - the
- * browser's checker has no Hebrew). Only the MOUNTED rows are checked and underlined (WINDOWED): each row's paragraph
- * text is checked once per text (debounced after typing, rows mounting or redrawn), and its misspelled words are drawn
- * with the CSS Custom Highlight API (no DOM change, so the editor's text reading is untouched). Right-clicking an
+ * browser's checker has no Hebrew). Only the MOUNTED rows are checked and underlined (WINDOWED), and of them only those whose
+ * drawing changed since (a moment after typing rests; LibreOffice layact.cxx SwLayIdle::DoIdleJob_: only a paragraph that
+ * IsWrongDirty): its text is asked about if it is not known here, and its misspelled words are drawn with the CSS Custom
+ * Highlight API (no DOM change, so the editor's text reading is untouched).
+ *
+ * The word the caret is in, its two ends included, is not underlined until the caret leaves it (LibreOffice wrong.cxx
+ * SwWrongList::Fresh: "so that the user is not annoyed while typing"); then at once, from the answer already here. As there:
+ * with text selected no word is left out (layact.cxx SwLayIdle::DoIdleJob_ gives a place only for a cursor without a mark), a caret
+ * at the paragraph's start is in no word (txtedt.cxx SwTextFrame::AutoSpell_: !nActPos), another window coming to the front changes
+ * nothing, the caret is still in the word (DoIdleJob_ asks the cursor, not the focus; crsrsh.cxx SwCursorShell::ShellLoseFocus only
+ * hides it), and a word underlined already stays underlined while it is typed in, until it is right. Right-clicking an
  * underlined word puts up to 5 suggestions and "ignore" at the top of the context menu; a suggestion replaces the word
  * through the editor's own edit path (undo / save as any edit). "Ignore" holds for this session.
  */
-import { onScopeDispose, shallowRef, type Ref } from 'vue'
+import { onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 import { useDebounceFn, useEventListener, useMutationObserver } from '@vueuse/core'
 import { IconTextGrammarDismiss20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -14,7 +22,7 @@ import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { t } from '@/i18n'
 import { spellCheckTexts, spellSuggest } from '@/webview-host/notebooksApi'
 import { domOffset, domPosition, domText } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowTextRoot } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 
 interface SpellingError { start: number; length: number }
 
@@ -39,6 +47,22 @@ const WORD_CHAR = /[\p{L}\p{M}\p{N}'"\u05F3\u05F4]/u
 
 /** Words ignored this session (every notebook, every window). */
 const ignoredWords = new Set<string>()
+/** Told when a word is ignored: every editor open takes its underlines off. */
+const ignoredListeners = new Set<() => void>()
+
+/** What is underlined in one drawn paragraph. */
+interface Underlined { block: number; text: string; errors: SpellingError[]; ranges: Range[]; /** Where the underlined words start. */ starts: number[] }
+type Caret = { block: number; at: number }
+
+/** Where `starts` of `before` are in `after`, one change between them (LibreOffice wrong.cxx SwWrongList::Move). */
+function movedStarts(starts: number[], before: string, after: string): Set<number> {
+  const shorter = Math.min(before.length, after.length)
+  let same = 0
+  while (same < shorter && before[same] === after[same]) same++
+  let tail = 0
+  while (tail < shorter - same && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++
+  return new Set(starts.flatMap((start) => (start <= same ? [start] : start >= before.length - tail ? [start + after.length - before.length] : [])))
+}
 
 export function useFastDocViewSpelling(options: {
   /** The editing host (the continuous view's scroller, or the Pages view's); null when not editing. */
@@ -60,17 +84,27 @@ export function useFastDocViewSpelling(options: {
   let disposed = false
   let checking = false
   let checkAgain = false
+  /** A check comes, or runs: it ends with looking at `held`. */
+  let isCheckDue = false
+  /** The last check failed; the caret's next move asks once more. */
+  let hasFailed = false, isAskedAgain = false
   /** Windows has no dictionary: this editor stops checking (logged once); a notebook opened later tries again (Core asks Windows again after a while). */
   let noDictionary = false
   /** The right-clicked word, moved with the editor's splices (null once its paragraph was replaced). */
   let target: Target | null = null
   onScopeDispose(options.onSpliced((first, oldLast, newLast) => {
+    for (const one of drawn.values()) if (one.block > oldLast) one.block += newLast - oldLast
+    if (held && held.block > oldLast) held.block += newLast - oldLast
     if (!target || target.block < first) return
     if (target.block > oldLast) target = { ...target, block: target.block + newLast - oldLast }
     else if (oldLast !== newLast || target.block !== first) target = null
   }))
-  /** This editor's ranges in the window's shared highlight. */
-  let ownRanges: Range[] = []
+  /** The mounted paragraphs' underlines (this editor's ranges in the window's shared highlight), by their drawing. */
+  const drawn = new Map<HTMLElement, Underlined>()
+  /** The rows (or what holds rows) whose drawing changed since they were last looked at. */
+  const changed = new Set<Element>()
+  /** The wrong word left without its underline because the caret is in it. */
+  let held: { block: number; start: number; end: number } | null = null
   /** The right-click the menu items are for: suggestions arriving late for an older one are dropped. */
   let menuToken = 0
 
@@ -86,22 +120,32 @@ export function useFastDocViewSpelling(options: {
     return highlight
   }
 
-  function setOwnRanges(ranges: Range[]): void {
+  function setRanges(one: Underlined, ranges: Range[]): void {
     const highlight = sharedHighlight()
-    if (!highlight) return
-    for (const range of ownRanges) highlight.delete(range)
-    for (const range of ranges) highlight.add(range)
-    ownRanges = ranges
+    for (const range of one.ranges) highlight?.delete(range)
+    for (const range of ranges) highlight?.add(range)
+    one.ranges = ranges
+  }
+  function takeAllOut(): void {
+    for (const one of drawn.values()) setRanges(one, [])
+    drawn.clear()
+    changed.clear()
+    held = null
   }
 
-  function mountedRoots(): { root: HTMLElement; text: string }[] {
-    // every drawn copy: a block cut by a page edge is underlined on both pages
-    const rows = options.host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []
-    const roots: { root: HTMLElement; text: string }[] = []
-    for (const row of rows) {
-      const root = rowTextRoot(row)
-      if (root) roots.push({ root, text: domText(root) })
+  /** The text roots of what changed that are still drawn (every copy: a block cut by a page edge is underlined on both pages). */
+  function changedRoots(): Set<HTMLElement> {
+    const roots = new Set<HTMLElement>()
+    const host = options.host.value
+    for (const element of changed) {
+      if (!host?.contains(element)) continue
+      const row = element.closest<HTMLElement>(BLOCK_ROW)
+      for (const one of row ? [row] : element.querySelectorAll<HTMLElement>(BLOCK_ROW)) {
+        const root = rowTextRoot(one)
+        if (root) roots.add(root)
+      }
     }
+    changed.clear()
     return roots
   }
 
@@ -110,7 +154,7 @@ export function useFastDocViewSpelling(options: {
     checked.set(text, errors)
   }
 
-  /** Checks the mounted rows' texts not checked yet (one call), then draws the underlines. */
+  /** Asks about the changed rows' texts not known yet (one call), then underlines those rows. */
   async function check(): Promise<void> {
     if (disposed || noDictionary) return
     if (checking) { checkAgain = true; return }
@@ -118,45 +162,127 @@ export function useFastDocViewSpelling(options: {
     try {
       do {
         checkAgain = false
-        const missing = [...new Set(mountedRoots().map((r) => r.text).filter((text) => text.trim() && !checked.has(text)))]
+        const roots = changedRoots()
+        const missing = [...new Set([...roots].map(domText).filter((text) => text.trim() && !checked.has(text)))]
         if (missing.length > 0) {
-          const results = await spellCheckTexts(missing)
-          missing.forEach((text, index) => remember(text, results[index] ?? []))
+          try {
+            const results = await spellCheckTexts(missing)
+            missing.forEach((text, index) => remember(text, results[index] ?? []))
+            hasFailed = false
+          } catch (error) {
+            // asked again with the next change; before that once, at the next caret move
+            for (const root of roots) changed.add(root)
+            isAskedAgain = !hasFailed
+            hasFailed = true
+            throw error
+          }
         }
-        draw()
+        if (!disposed && !noDictionary) draw(roots)
       } while (checkAgain && !disposed)
     } catch (error) {
       if (!stopIfNoDictionary(error)) console.error('[FastDocView] spell check failed', error)
     } finally {
-      checking = false
+      checking = isCheckDue = false
+      letGoOfHeld()
     }
   }
 
-  function draw(): void {
-    if (disposed) return
-    const ranges: Range[] = []
-    for (const { root, text } of mountedRoots()) {
-      for (const error of checked.get(text) ?? []) {
-        if (ignoredWords.has(text.slice(error.start, error.start + error.length))) continue
-        const start = domPosition(root, error.start)
-        const end = domPosition(root, error.start + error.length)
-        if (!start || !end) continue
-        const range = root.ownerDocument.createRange()
-        range.setStart(start.node, start.offset)
-        range.setEnd(end.node, end.offset)
-        ranges.push(range)
+  /** The caret in a paragraph's text; null with text selected, off the text, or at the paragraph's start. */
+  function caretNow(): Caret | null {
+    const selection = hostWindow.getSelection()
+    const node = selection?.anchorNode
+    if (!node || !selection.isCollapsed || !options.host.value?.contains(node)) return null
+    const row = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest<HTMLElement>(BLOCK_ROW)
+    const root = row && rowTextRoot(row)
+    const at = root?.contains(node) ? domOffset(root, node, selection.anchorOffset) : 0
+    return row && at > 0 ? { block: rowBlock(row), at } : null
+  }
+
+  /** Underlines the wrong words of `roots` from the answers here; a text not answered yet keeps what it has until its own check. */
+  function draw(roots: Iterable<HTMLElement>): void {
+    const caret = caretNow()
+    for (const root of roots) {
+      const row = root.closest<HTMLElement>(BLOCK_ROW)
+      if (!row) continue
+      const block = rowBlock(row), text = domText(root)
+      const own = drawn.get(root)
+      const errors = checked.get(text) ?? (own?.text === text ? own.errors : undefined)
+      if (!errors) {
+        // blank: nothing to ask; else changed while it was asked about: its own check follows
+        if (own && !text.trim()) { setRanges(own, []); drawn.delete(root) }
+        continue
       }
+      const isCaretHere = caret?.block === block
+      if (held?.block === block) held = null
+      // underlined before the caret came: from this drawing, or the one it replaced
+      const before = isCaretHere ? own ?? [...drawn.values()].find((one) => one.block === block) : undefined
+      const stays = before && movedStarts(before.starts, before.text, text)
+      const ranges: Range[] = [], starts: number[] = []
+      for (const error of errors) {
+        const end = error.start + error.length
+        if (ignoredWords.has(text.slice(error.start, end))) continue
+        if (isCaretHere && caret.at >= error.start && caret.at <= end && !stays?.has(error.start)) {
+          held = { block, start: error.start, end }
+          continue
+        }
+        const from = domPosition(root, error.start)
+        const to = domPosition(root, end)
+        if (!from || !to) continue
+        const range = root.ownerDocument.createRange()
+        range.setStart(from.node, from.offset)
+        range.setEnd(to.node, to.offset)
+        ranges.push(range)
+        starts.push(error.start)
+      }
+      const one: Underlined = own ?? { block, text, errors, ranges: [], starts }
+      setRanges(one, ranges)
+      drawn.set(root, Object.assign(one, { block, text, errors, starts }))
     }
-    setOwnRanges(ranges)
+    for (const [root, one] of drawn) if (!options.host.value?.contains(root)) { setRanges(one, []); drawn.delete(root) }
   }
 
-  const checkSoon = useDebounceFn(() => { void check() }, 400)
-  useEventListener(options.host, 'input', checkSoon)
-  // rows mounting / unmounting, a paragraph drawn again from the file
-  useMutationObserver(options.host, checkSoon, { childList: true, subtree: true, characterData: true })
+  // The caret out of the word left without its underline (an arrow, a click, a jump, a space): underlined now, nothing asked.
+  function letGoOfHeld(): void {
+    if (!held || disposed) return
+    const caret = caretNow()
+    if (caret?.block === held.block && caret.at >= held.start && caret.at <= held.end) return
+    const { block } = held
+    draw([...drawn].filter(([, one]) => one.block === block).map(([root]) => root))
+  }
+  // Texts a failed check left unanswered: asked once more (one failure is passing), then not before the text changes: LibreOffice, with
+  // no speller that answers, takes the paragraph as checked until it changes (txtedt.cxx SwTextFrame::AutoSpell_: bSpell false,
+  // SetWrongDirty(DONE); ndtxt.cxx sets TODO with the text's changes).
+  useEventListener(hostWindow.document, 'selectionchange', () => {
+    if (isCheckDue) return
+    if (isAskedAgain) checkSoon()
+    else letGoOfHeld()
+  })
+  const redrawAll = () => draw([...drawn.keys()])
+  ignoredListeners.add(redrawAll)
+
+  const checkAfterRest = useDebounceFn(() => { void check() }, 400)
+  function checkSoon(): void {
+    if (noDictionary) return
+    isCheckDue = true
+    isAskedAgain = false
+    void checkAfterRest()
+  }
+  // typing, rows mounting / unmounting, a paragraph drawn again from the file
+  useMutationObserver(options.host, (records) => {
+    for (const { type, target, addedNodes } of records) {
+      const element = target.nodeType === Node.ELEMENT_NODE ? target as Element : target.parentElement
+      const row = element?.closest(BLOCK_ROW)
+      if (row) changed.add(row)
+      else if (type === 'childList') for (const node of addedNodes) if (node.nodeType === Node.ELEMENT_NODE) changed.add(node as Element)
+    }
+    checkSoon()
+  }, { childList: true, subtree: true, characterData: true })
+  // the rows there already
+  watch(options.host, (host) => { if (host) { changed.add(host); checkSoon() } }, { immediate: true, flush: 'post' })
   onScopeDispose(() => {
     disposed = true
-    setOwnRanges([])
+    ignoredListeners.delete(redrawAll)
+    takeAllOut()
   })
 
   /** True for Core's "no dictionary" error: checking stops (logged once, full details). */
@@ -164,7 +290,7 @@ export function useFastDocViewSpelling(options: {
     if (!String((error as Error)?.message ?? error).includes(NO_DICTIONARY)) return false
     if (!noDictionary) console.error('[FastDocView] spell checking off: Windows has no Hebrew dictionary', error)
     noDictionary = true
-    setOwnRanges([])
+    takeAllOut()
     return true
   }
 
@@ -229,7 +355,7 @@ export function useFastDocViewSpelling(options: {
   }
 
   const ignoreItems = (word: string): ContextMenuItem[] => [
-    { label: t('notebooks.spelling.ignore'), icon: IconTextGrammarDismiss20Regular, action: () => { ignoredWords.add(word); draw() } },
+    { label: t('notebooks.spelling.ignore'), icon: IconTextGrammarDismiss20Regular, action: () => { ignoredWords.add(word); for (const redraw of [...ignoredListeners]) redraw() } },
     { type: 'separator' },
   ]
   const suggestionItem = (suggestion: string) => ({ label: suggestion, action: () => replaceWord(suggestion) })

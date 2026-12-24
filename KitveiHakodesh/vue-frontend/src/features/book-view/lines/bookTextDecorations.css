@@ -1,6 +1,7 @@
 /* The book's text decorations, whatever draws it (the lines view, the Pages view): the user's highlights and note
    markers, inline-note and word-link markers, the add-note tool. Both roots carry the `book-text` class. */
 .book-text .line mark.user-highlight {
+  color: inherit; /* a mark is black by default: unreadable in dark mode */
   border-radius: 2px;
 }
 .book-text .line .user-note-marker {

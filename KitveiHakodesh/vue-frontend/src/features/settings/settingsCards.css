@@ -94,7 +94,8 @@
 [data-section] .setting-row-item:last-child,
 [data-section] .setting-row-item:has(+ .settings-group-title),
 [data-section] .setting-row-item:has(+ .switch-list),
-[data-section] .setting-row-item:has(+ .font-display-flat) {
+[data-section] .setting-row-item:has(+ .font-display-flat),
+[data-section] .setting-row-item:has(+ p.zmanim-disclaimer) {
   padding-bottom: 20px;
   border-end-start-radius: 12px;
   border-end-end-radius: 12px;

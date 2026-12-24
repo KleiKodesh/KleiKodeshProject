@@ -185,6 +185,12 @@ function onFirstPaneEnter() {
 .app-shell-split > :deep(.pane) {
   direction: rtl;
 }
+/* English UI: left to right (main.ts sets the page's dir) - the rows above are LTR for their physical sides only. */
+:root[dir='ltr'] .app-shell-bar,
+:root[dir='ltr'] .app-shell-split-bar,
+:root[dir='ltr'] .app-shell-split > :deep(.pane) {
+  direction: ltr;
+}
 /* Stacked: the sash is the only line between the panes, exactly as between the book text and
    its bottom commentary - the second pane's bar drops its own top border. */
 .app-shell-split:not(.split-pane--beside) :deep(.title-bar--split-pane) {

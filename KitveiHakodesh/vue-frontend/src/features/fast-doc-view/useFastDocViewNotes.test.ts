@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest'
-import { effectScope, nextTick, shallowRef } from 'vue'
+import { effectScope, nextTick, ref, shallowRef } from 'vue'
 import { useFastDocViewNotes } from './useFastDocViewNotes'
 import type { FastDocViewApi, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 
@@ -64,6 +64,45 @@ describe('useFastDocViewNotes - provisional notes', () => {
     await settle()
     expect(notes.noteCount.value).toBe(3)
     expect(lists).toEqual(['saved'])
+    scope.stop()
+  })
+
+  it('a save (a new id, the same notes) reads nothing and keeps the notes shown; another document is read', async () => {
+    const lists: string[] = []
+    const notesAsked: string[] = []
+    const api = {
+      noteBlocks: async (id: string, from: number) => { lists.push(id); return Int32Array.from([0, 7]).slice(from) },
+      notes: async (id: string, first: number, count: number) => {
+        notesAsked.push(id)
+        return Array.from({ length: Math.min(2, first + count) - first }, (_, i) => ({ kind: 'footnote', number: first + i + 1, label: '', html: 'n' }) as FastDocViewNote)
+      },
+    } as unknown as FastDocViewApi
+    const openedTimes = ref(1)
+    const summary = shallowRef<FastDocViewSummary | null>({ documentId: 'doc', footnoteCount: 2, endnoteCount: 0, isIndexComplete: true } as unknown as FastDocViewSummary)
+    const scope = effectScope()
+    const notes = scope.run(() => useFastDocViewNotes({ api, summary, openedTimes }))!
+    await settle()
+    await notes.ensureNotes(0, 2)
+    const version = notes.contentVersion.value
+    lists.length = 0
+    notesAsked.length = 0
+    summary.value = { ...summary.value!, documentId: 'saved' }
+    await settle()
+    await notes.ensureNotes(0, 2)
+    expect(lists).toEqual([])
+    expect(notesAsked).toEqual([])
+    expect(notes.contentVersion.value).toBe(version)
+    // a big file: the saved copy's index is still building, then done - only what is not listed yet is asked
+    summary.value = { ...summary.value!, documentId: 'saved again', footnoteCount: 0, isIndexComplete: false }
+    await settle()
+    expect(notes.noteCount.value).toBe(2)
+    summary.value = { ...summary.value!, footnoteCount: 2, isIndexComplete: true }
+    await settle()
+    expect(notes.contentVersion.value).toBe(version)
+    openedTimes.value++
+    summary.value = { ...summary.value!, documentId: 'other' }
+    await settle()
+    expect(notes.contentVersion.value).toBe(version + 1)
     scope.stop()
   })
 })

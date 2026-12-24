@@ -32,11 +32,16 @@ function finish(how: 'enter' | 'away' | 'cancel') {
   else if (how === 'away') props.done(typed || null, !!typed)
   else props.done(null, false)
 }
-function onEnter() {
+// a key while an IME composes is the IME's
+function onEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
   finish('enter')
   emit('close')
 }
-function onEscape() {
+function onEscape(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
   finish('cancel')
   emit('close')
 }
@@ -56,8 +61,8 @@ onBeforeUnmount(() => finish('away'))
       :dir="nameDir"
       :placeholder="$t('components.sideBar.bookmarkNamePlaceholder')"
       :aria-label="$t('components.sideBar.bookmarkNamePlaceholder')"
-      @keydown.enter.prevent.stop="onEnter"
-      @keydown.esc.prevent.stop="onEscape"
+      @keydown.enter.stop="onEnter"
+      @keydown.esc.stop="onEscape"
     />
     </div>
   </div>

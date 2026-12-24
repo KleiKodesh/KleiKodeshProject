@@ -37,6 +37,9 @@ const query = ref('')
 useTabText(`fast-doc-view-toc|${usePaneNavigation().activeTab.localFilePath ?? ''}`, query)
 const sectionRef = ref<InstanceType<typeof TocTreeSection> | null>(null)
 const searchTree = computed(() => new SegmentSearchTree(props.outline))
+/** Headings changed by an edit are the same tree: the panel stays where the reader left it. The first headings are a new one. */
+const isEdited = ref(false)
+watch(() => props.outline, (outline, before) => { isEdited.value = before.length > 0 && outline.length > 0 })
 
 function focusList() {
   sectionRef.value?.containerRef?.()?.focus()
@@ -48,17 +51,22 @@ function onSelect(node: TreeNodeItem) {
 // ── Persistence (as BookViewTocTree) ───────────────────────────────────────
 // The panel is v-if'd away on close and on tab switch, so the page snapshots this on close /
 // save and hands it back through savedState. Expanded ids land before the scroll offset:
-// expanding changes the scroll height.
+// expanding changes the scroll height. Saved by position (plus one), the ids of a document just opened: an edited one's differ.
+function positionsOf(ids: readonly number[]): number[] {
+  const wanted = new Set(ids)
+  return props.outline.flatMap((node, position) => (wanted.has(node.id) ? [position + 1] : []))
+}
 function snapshotState(): FastDocViewTocState {
   return {
     searchQuery: query.value || undefined,
-    expanded: sectionRef.value?.getExpanded() ?? [],
+    expanded: positionsOf(sectionRef.value?.getExpanded() ?? []),
     scroll: sectionRef.value?.getScrollPosition() ?? null,
   }
 }
 function applyState(saved: FastDocViewTocState) {
   if (saved.searchQuery) query.value = saved.searchQuery
-  if (saved.expanded?.length || saved.scroll) sectionRef.value?.setExpanded(saved.expanded ?? [], saved.scroll)
+  const expanded = (saved.expanded ?? []).flatMap((position) => props.outline[position - 1]?.id ?? [])
+  if (expanded.length || saved.scroll) sectionRef.value?.setExpanded(expanded, saved.scroll)
 }
 onMounted(() => {
   const saved = props.savedState
@@ -88,7 +96,8 @@ defineExpose({ snapshotState })
       :entries="outline"
       :filter="query"
       :active-entry-id="activeNodeId"
-      :search-tree="searchTree"
+      :search-tree="query ? searchTree : undefined"
+      :nodes-update-in-place="isEdited"
       @select="onSelect"
     />
   </TocTreeLayout>

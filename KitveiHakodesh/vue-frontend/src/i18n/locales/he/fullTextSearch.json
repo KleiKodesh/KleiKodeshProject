@@ -9,7 +9,7 @@
     "placeholderMeaning": "חפש לפי משמעות...",
     "placeholderEnter": "הזן טקסט לחיפוש...",
     "placeholderFilterHint": "הוסף {'@'} לסינון לפי ספר או קטגוריה",
-    "filterCount": "סינון: {n} ספרים",
+    "filterCount": "סינון: ספר אחד | סינון: {n} ספרים",
     "filterResults": "סינון תוצאות",
     "filterBooks": "סינון ספרים",
     "searchOptions": "אפשרויות חיפוש",
@@ -42,7 +42,7 @@
   "tabTitle": "חיפוש",
   "tabTitleQuery": "חיפוש: {q}",
   "results": "תוצאות",
-  "booksCount": "{n} ספרים",
+  "booksCount": "ספר אחד | {n} ספרים",
   "overlay": {
     "finishing": "מסיים בניית האינדקס…",
     "pleaseWait": "אנא המתן בעת בניית האינדקס",

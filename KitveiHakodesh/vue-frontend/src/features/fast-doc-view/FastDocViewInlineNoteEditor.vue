@@ -2,14 +2,16 @@
 /**
  * A note typed where it stands (a footnote at its page's foot, an endnote after the text, a note in the notes pane): a
  * field laid exactly over the drawn note. It is not inside the page or the pane (every edit draws the note again, which
- * would take the caret with it); it follows the drawn note every frame, with its look. A footnote's field grows upward from
+ * would take the caret with it); it follows the drawn note, with its look, when something may have moved it
+ * (useWhenPlacesMove). A footnote's field grows upward from
  * the note's foot, the others downward, until the place laid out again has made the room. What is typed: useFastDocViewNoteField.
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
 import { useFastDocViewNoteField, type NoteContent } from './useFastDocViewNoteField'
+import { useWhenPlacesMove } from './useWhenPlacesMove'
 
 const props = defineProps<{
   content: NoteContent
@@ -52,7 +54,6 @@ const GIVE_UP_MS = 5000
 
 const hostWindow = useHostWindow()
 const field = ref<HTMLElement | null>(null)
-let frame = 0
 let keepInViewUntil = 0
 
 const model = useFastDocViewNoteField({
@@ -67,6 +68,7 @@ const model = useFastDocViewNoteField({
     syncMark()
     keepInViewUntil = Date.now() + KEEP_IN_VIEW_MS
     if (isPlacedOnce && !isDrawn.value) emit('reveal')
+    places.look()
   },
 })
 defineExpose({ model, element: field })
@@ -111,6 +113,9 @@ function readLook(note: HTMLElement): void {
   syncMark()
 }
 
+/** The row of a note that runs on beside its label in the pane (an inline box: no ResizeObserver tells of it), else null. */
+const rowOf = (note: HTMLElement) => note.matches('.note-body') && hostWindow.getComputedStyle(note).display === 'inline' ? note.parentElement : null
+
 /** The drawn note's box: of one cut between pages its first part, of one beside its label in the pane the whole row's text. */
 function boxOf(note: HTMLElement): { rect: DOMRect; scale: number } {
   const page = note.closest<HTMLElement>('.paged-page')
@@ -119,7 +124,7 @@ function boxOf(note: HTMLElement): { rect: DOMRect; scale: number } {
     const own = note.getBoundingClientRect(), shown = (note.closest<HTMLElement>('.paged-note-part') ?? note).getBoundingClientRect()
     return { rect: new DOMRect(own.left, shown.top, own.width, shown.height), scale }
   }
-  const row = note.matches('.note-body') && hostWindow.getComputedStyle(note).display === 'inline' ? note.parentElement : null
+  const row = rowOf(note)
   if (row) {
     const rect = row.getBoundingClientRect(), style = hostWindow.getComputedStyle(row)
     const left = Number.parseFloat(style.paddingLeft), top = Number.parseFloat(style.paddingTop)
@@ -130,11 +135,15 @@ function boxOf(note: HTMLElement): { rect: DOMRect; scale: number } {
 
 let missingSince = 0
 let isPlacedOnce = false
-function follow(): void {
-  frame = hostWindow.requestAnimationFrame(follow)
+const places = useWhenPlacesMove(follow)
+// drawn in another element, or its list read again
+watch(() => props.drawn()?.note, () => places.look(), { flush: 'post' })
+/** Puts the field over the note; true: to look again in the next frame (it moves, or it is not drawn yet). */
+function follow(): boolean {
   const drawn = props.drawn()
   const box = drawn && boxOf(drawn.note)
   if (!drawn || !box || box.rect.width === 0) {
+    places.watchForDrawing(drawn && (rowOf(drawn.note) ?? drawn.note))
     const now = Date.now()
     missingSince ||= now
     if (now - missingSince > HIDE_AFTER_MS && isDrawn.value) {
@@ -144,15 +153,17 @@ function follow(): void {
     }
     if (!isPlacedOnce && props.isRevealing()) missingSince = now
     if (!isPlacedOnce && now - missingSince > GIVE_UP_MS) {
-      hostWindow.cancelAnimationFrame(frame)
       emit('missing')
+      return false
     }
-    return
+    return isDrawn.value || !isPlacedOnce
   }
   missingSince = 0
   if (drawnView.value !== drawn.view) drawnView.value = drawn.view
   isDrawn.value = true
   const { note } = drawn, { rect, scale } = box
+  // the note, its view, and what the view scrolls (a picture above it loaded makes that longer)
+  places.watchThese([rowOf(note) ?? note, drawn.view, ...drawn.view.children], drawn.view)
   // drawn anew, or its size or colours changed in place (the pane's zoom, the theme)
   const style = hostWindow.getComputedStyle(note)
   const looks = `${style.fontSize} ${style.color} ${style.fontFamily} ${hostWindow.getComputedStyle(drawn.view).backgroundColor}`
@@ -168,13 +179,15 @@ function follow(): void {
     view: { left: view.left, top: view.top, width: view.width, height: view.height },
     left: rect.left - view.left, edge: (growsUp.value ? rect.bottom : rect.top) - view.top, width: rect.width / scale, minHeight: rect.height / scale, scale,
   }
-  if (JSON.stringify(next) !== JSON.stringify(place.value)) place.value = next
+  const isMoved = JSON.stringify(next) !== JSON.stringify(place.value)
+  if (isMoved) place.value = next
   if (!isPlacedOnce) {
     isPlacedOnce = true
     // once the field stands there
     hostWindow.requestAnimationFrame(caretToStart)
   }
   if (Date.now() < keepInViewUntil) keepInView(drawn.view, view)
+  return isMoved
 }
 
 /** The caret's line in view (a long note does not fit whole); the note itself while it has no caret. */
@@ -239,10 +252,9 @@ const fieldStyle = computed(() => {
 onMounted(() => {
   model.draw()
   model.focus()
-  follow()
+  places.look()
 })
 onBeforeUnmount(() => {
-  hostWindow.cancelAnimationFrame(frame)
   void model.sendNow()
 })
 </script>
