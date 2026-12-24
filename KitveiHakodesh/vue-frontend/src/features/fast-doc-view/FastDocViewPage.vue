@@ -2334,6 +2334,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :zoom="zoom"
           :initial-block="initialIndex ?? 0"
           :initial-anchor="initialPagedAnchor"
+          :has-draws-under-way="() => fastDocument.unacknowledgedDraws() > 0"
           :fit="pagesFit"
           :paper="pagesPaper"
           :flat="settingsStore.fastDocViewFlatPages"

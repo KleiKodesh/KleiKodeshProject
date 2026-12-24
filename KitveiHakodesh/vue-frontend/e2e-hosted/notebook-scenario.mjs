@@ -474,6 +474,65 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         await settle()
         return text
       }
+      /**
+       * Pages view, an Enter in a numbered list and the view wheeled away at once: the numbers read again later do not take it back
+       * (VS Code: viewModelImpl.ts reveals on the edit itself, not on a line changed later). Told: the frames in which a number was
+       * missing or wrong.
+       */
+      const enterInList = async () => {
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 40)
+        await settle()
+        await clickIn()
+        const blocksBeforeList = (await fdv()).blockCount
+        await dispatchPaste(`<ol>${Array.from({ length: 60 }, (_, i) => `<li>פריט ${i}</li>`).join('')}</ol><p>אחרי הפריטים</p>`, 'פריט')
+        await pasteDone('a list of 60')
+        const at = await page.evaluate(() => {
+          for (const root of document.querySelectorAll('.paged-block [data-fast-doc-view-text-root], .paged-block[data-fast-doc-view-text-root]')) {
+            if (!root.querySelector('.list-marker')) continue
+            const box = root.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root.getBoundingClientRect()
+            if (rect.height > 0 && rect.top > box.top + 40 && rect.bottom < box.bottom - 120) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+          }
+          return null
+        })
+        if (!at) throw new Error(`no list item in view; ${told.join('; ')}`)
+        const numbers = () => page.evaluate(() => window.__nbNumbers.now().join(' '))
+        await page.evaluate(() => {
+          const now = () => { const seen = new Map(); for (const block of document.querySelectorAll('.paged-block[data-block]')) { const marker = block.querySelector('.list-marker'); if (marker || /^פריט/.test(block.textContent)) seen.set(Number(block.dataset.block), parseInt(marker?.textContent ?? '', 10) || 0) } return [...seen].sort((a, b) => a[0] - b[0]).map(([, number]) => number) }
+          window.__nbNumbers = { now, frames: 0, missing: 0, wrong: 0, isOn: false }
+          const look = () => {
+            const it = window.__nbNumbers
+            if (!it.isOn) return
+            const shown = now()
+            it.frames++
+            if (shown.includes(0)) it.missing++
+            else if (shown.some((number, i) => i > 0 && number !== shown[i - 1] + 1)) it.wrong++
+            requestAnimationFrame(look)
+          }
+          window.__nbNumbers.start = () => { Object.assign(window.__nbNumbers, { frames: 0, missing: 0, wrong: 0, isOn: true }); requestAnimationFrame(look) }
+        })
+        await page.mouse.click(at.x, at.y)
+        await page.keyboard.press('End')
+        await settle()
+        const blocks = (await fdv()).blockCount
+        await page.evaluate(() => window.__nbNumbers.start())
+        await page.keyboard.press('Enter')
+        await page.keyboard.type('חדש')
+        await waitFor('the numbers right after an Enter in the list', async () => page.evaluate(() => { const shown = window.__nbNumbers.now(); return shown.length > 2 && !shown.includes(0) && shown.every((number, i) => i === 0 || number === shown[i - 1] + 1) }), 10_000)
+        const frames = await page.evaluate(() => { const it = window.__nbNumbers; it.isOn = false; return `${it.missing} frames without a number, ${it.wrong} with a wrong one, of ${it.frames}` })
+        told.push(`an Enter in a list: ${frames}; ${await numbers()}`)
+        // the second: wheeled away in the same moment
+        await page.keyboard.press('Enter')
+        await page.mouse.wheel(0, 2500)
+        const top = () => page.evaluate(() => document.querySelector('.paged-block[data-block]').closest('.windowed-scroller-viewport').scrollTop)
+        await sleep(400)
+        const left = await top()
+        if (left < 1) throw new Error('the wheel did not move the view: the test proves nothing')
+        await sleep(2500)
+        const now = await top()
+        if (Math.abs(now - left) > 1) throw new Error(`the view moved after the reader wheeled away: ${left} -> ${now}; ${told.join('; ')}`)
+        // back as it was: each step undone in the file
+        for (let i = 0; i < 12 && (await fdv()).blockCount !== blocksBeforeList; i++) { await page.keyboard.press('Control+z'); await settle() }
+      }
       await edited('continuous', CONTINUOUS)
       const targetText = await jumpAfterEnter('continuous')
       await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), 0)
@@ -495,6 +554,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await sleep(1500)
       await edited('Pages view', '.paged-row')
       await jumpAfterEnter('Pages view')
+      await enterInList()
     } finally {
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await settle()

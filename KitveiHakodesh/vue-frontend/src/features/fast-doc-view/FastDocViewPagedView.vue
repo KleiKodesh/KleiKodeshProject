@@ -37,6 +37,8 @@ const props = defineProps<{
   initialBlock: number
   /** The exact reading position saved with it (used when its block is `initialBlock`). */
   initialAnchor?: ReadingAnchor | null
+  /** Edits drawn here are still on their way to the file (useFastDocViewDocument.unacknowledgedDraws). */
+  hasDrawsUnderWay?: () => boolean
   /** The zoom follows the window (fit width / page / text / actual / auto); null = the reader's own zoom. */
   fit?: PagedFit | null
   /** How the pages are arranged: one column / as many per row as fit / snapping to page tops; one page or two side by side. */
@@ -292,16 +294,13 @@ async function openSource(): Promise<PagedDocumentSource> {
 // viewModelLines.ts onModelLinesInserted) and reads nothing. Read at once, the document's lock held the edit itself back 33-40 ms
 // (notebook-live run 51442861496)
 const { start: refreshSoon } = useTimeoutFn(() => source?.refresh().catch(logged('FastDocViewPagedView: refresh')), 500, { immediate: false })
-/** Blocks replaced as one whole (not moved by an edit): their index data is read at once. */
-let isReplacedWhole = false
 // the index grows: its data again, at most every 2 s, and once more when it completes (every note is listed then)
 let lastRefresh = 0
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
-  const isWhole = isReplacedWhole
-  isReplacedWhole = false
-  if (complete && wasComplete && !isWhole) { refreshSoon(); return }
+  // only for an edit drawn here and still on its way to the file: another's change, an undo (it can bring back a section) is read at once
+  if (complete && wasComplete && props.hasDrawsUnderWay?.()) { refreshSoon(); return }
   if (complete && !wasComplete) await Promise.all([source.refresh(), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
   else if (complete) refreshSoon()
@@ -365,7 +364,6 @@ defineExpose({
   },
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
   blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
-    if (source && first === 0 && oldLast > 0 && oldLast >= source.knownBlockCount() - 1) isReplacedWhole = true
     source?.renumber(first, oldLast, newLast)
     return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
   },
