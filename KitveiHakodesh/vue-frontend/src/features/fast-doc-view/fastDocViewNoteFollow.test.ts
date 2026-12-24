@@ -4,8 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { effectScope, type EffectScope } from 'vue'
 
 let resized: () => void
+let moved: (seen: { intersectionRatio: number }[]) => void
 beforeEach(() => {
   vi.useFakeTimers()
+  vi.stubGlobal('IntersectionObserver', class { constructor(callback: typeof moved) { moved = callback } observe() { moved([{ intersectionRatio: 1 }]) } disconnect() {} })
   vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resized = callback } observe() {} disconnect() {} })
 })
 let scope: EffectScope | null = null
@@ -17,6 +19,7 @@ it('nothing moves: no frame; each cause: a frame, and more while it moves', asyn
   const view = document.createElement('div'), note = document.createElement('p')
   view.append(note)
   document.body.append(view)
+  view.getBoundingClientRect = () => new DOMRect(10, 10, 100, 100)
   let moving = 0
   const follow = vi.fn(() => moving-- > 0)
   scope = effectScope()
@@ -33,12 +36,19 @@ it('nothing moves: no frame; each cause: a frame, and more while it moves', asyn
     ['drawn again', () => view.append(document.createElement('p'))],
     ['zoom', () => { view.style.zoom = '1.5' }],
     ['theme', () => { document.documentElement.className = 'dark' }],
+    ['its view moved, no size changed', () => moved([{ intersectionRatio: 0.9 }])],
     ['transition', () => view.dispatchEvent(new Event('transitionend', { bubbles: true }))],
   ]
   for (const [name, cause] of causes) { cause(); expect(await frames(), name).toBe(1) }
   moving = 5
   places.look()
   expect(await frames()).toBe(6)
+  // the other view is shown instead: looked for again once anything is drawn
+  places.watchForDrawing()
+  await frames()
+  expect(await frames()).toBe(0)
+  document.body.append(document.createElement('main'))
+  expect(await frames()).toBe(1)
   scope.stop()
   view.dispatchEvent(new Event('scroll'))
   expect(await frames()).toBe(0)

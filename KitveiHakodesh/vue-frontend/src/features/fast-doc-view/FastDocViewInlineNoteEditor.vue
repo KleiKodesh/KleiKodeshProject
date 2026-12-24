@@ -140,6 +140,7 @@ function follow(): boolean {
   const drawn = props.drawn()
   const box = drawn && boxOf(drawn.note)
   if (!drawn || !box || box.rect.width === 0) {
+    places.watchForDrawing()
     const now = Date.now()
     missingSince ||= now
     if (now - missingSince > HIDE_AFTER_MS && isDrawn.value) {
