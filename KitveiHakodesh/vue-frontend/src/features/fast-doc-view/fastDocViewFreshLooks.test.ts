@@ -210,6 +210,60 @@ describe('a command pressed again before the first is drawn', () => {
     expect(page.edits().slice(1)).toMatchObject([{ strike: true }, { vertAlign: 'superscript' }, { fontSizeHalfPoints: 48 }])
   })
 
+  /** A run of 24 pt in a paragraph whose style gives `points`. */
+  const styled = (page: Awaited<ReturnType<typeof opened>>, points: number, html?: string) => {
+    const paragraph = page.host.querySelector<HTMLElement>('[data-block="0"] p')!
+    paragraph.style.fontSize = `${points / 0.75}px`
+    if (html !== undefined) paragraph.innerHTML = html
+  }
+  const OWN_SIZE: [string, string] = ['<span style="font-size: 32px">אבג</span>', 'דהו']
+
+  it('formatting cleared, then grow font at once: the step waits for the size its style gives', async () => {
+    const page = await opened(OWN_SIZE, [{}, {}], true)
+    page.formatting.clearFormatting(false)
+    page.formatting.growFont(1)
+    page.formatting.growFont(1)
+    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
+    page.fileHtml.value = '<p>new</p>'
+    page.answers[0]!.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(page.edits()).toHaveLength(1)
+    expect(page.formatting.runLooks.value.sizePt).toBeNull()
+    page.select(1)      // the selection is the one it was pressed on
+    styled(page, 20, 'אבג')
+    await vi.waitFor(() => expect(page.answers).toHaveLength(2), 5000)
+    page.answers[1]!.resolve()
+    await vi.waitFor(() => expect(page.edits()).toHaveLength(3), 5000)
+    for (const edit of page.edits().slice(1)) expect(edit).toMatchObject({ block: 0, offset: 0, endBlock: 0, endOffset: 3, growSteps: 1, growBaseHalfPoints: 40 })
+  })
+
+  it('formatting cleared at a caret, then grow font: a step from the paragraph\'s size', async () => {
+    const page = await opened(OWN_SIZE, [{}, {}])
+    styled(page, 20)
+    page.formatting.clearFormatting(false)
+    page.formatting.growFont(1)
+    await vi.waitFor(() => expect(page.formatting.runLooks.value.sizePt).toBe(22), 5000)
+    page.formatting.growFont(1)
+    expect(page.formatting.runLooks.value.sizePt).toBe(24)
+    expect(page.edits()).toHaveLength(0)
+  })
+
+  it('all formatting cleared at a caret, then grow font twice at once: from the size the paragraph has once drawn', async () => {
+    const page = await opened(OWN_SIZE, [{}, {}])
+    styled(page, 30)
+    page.formatting.clearFormatting(true)
+    page.formatting.growFont(1)
+    page.formatting.growFont(1)
+    await vi.waitFor(() => expect(page.answers).toHaveLength(1), 5000)
+    page.fileHtml.value = '<p>new</p>'
+    page.answers[0]!.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(page.formatting.runLooks.value.sizePt).toBeNull()
+    styled(page, 20, 'אבג')
+    page.select(0)
+    await vi.waitFor(() => expect(page.formatting.runLooks.value.sizePt).toBe(24), 5000)
+  })
+
   it('grow font: the new size shows at once, a second step from it', async () => {
     const page = await opened(['<span style="font-size: 16px">אבג</span>', 'דהו'], [{}, {}], true)
     page.formatting.growFont(1)
