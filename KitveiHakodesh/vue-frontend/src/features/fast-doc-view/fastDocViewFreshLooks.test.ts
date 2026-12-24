@@ -261,8 +261,9 @@ describe('the ribbon\'s boxes and menus, pressed at once after the caret moved',
     return { ...page, control: (test: string) => root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)! }
   }
   const pressOn = async (control: HTMLElement) => {
+    // the ribbon keeps the focus in the text for all but its fields (FastDocViewRibbon keepFocusInText); jsdom's focus() moves the selection too
     control.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
-    control.focus()
+    if (control.matches('input, select, textarea')) control.focus()
     control.click()
     await nextTick()
   }
