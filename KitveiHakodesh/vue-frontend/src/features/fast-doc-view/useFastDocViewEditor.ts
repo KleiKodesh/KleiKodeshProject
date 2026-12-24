@@ -24,12 +24,11 @@ import {
   FAST_DOC_VIEW_EDIT_REFUSED, NO_EDIT_HISTORY,
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
-import { grownFontSize } from './fastDocViewFontChoices'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
-import { drawnLooksOf, paragraphSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
+import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
@@ -2780,7 +2779,7 @@ export function useFastDocViewEditor(options: {
    * the block's string in memory: another one ends at the first difference, no drawing is read.
    */
   const drawingsAwaited = new Set<() => void>()
-  onScopeDispose(() => { for (const stop of [...drawingsAwaited]) stop(); sentFormats.forget() })
+  onScopeDispose(() => { for (const stop of [...drawingsAwaited]) stop() })
   function untilDrawn(sent: SentFormat): (isChanged: boolean) => void {
     const htmlNow = () => fastDocument.isBlockFresh(sent.seen()) ? fastDocument.blockAt(sent.seen())?.html : undefined
     const before = fastDocument.blockAt(sent.seen())?.html
@@ -3047,8 +3046,6 @@ export function useFastDocViewEditor(options: {
 
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
   function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
-    const places = !target?.selected ? target?.places : null
-    if (format.growSteps && places && samePlace(places[0], places[1])) { growCaret(target!, places[0], format.growSteps); return }
     // what shows meanwhile, and what a caret keeps
     const { toggle: _toggle, ...shown } = format
     const sent = formatSent(target, shown)
@@ -3061,29 +3058,6 @@ export function useFastDocViewEditor(options: {
       if (samePlace(start, end)) return null
       return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }
     }, undefined, sent)
-  }
-
-  /**
-   * Grow / Shrink Font at a caret whose text was just cleared: a step from what its paragraph gives, once a clearing on its way there is
-   * drawn. A size that cannot be read: nothing is done, none is made up.
-   */
-  function growCaret(target: CapturedSelection, caret: Place, growSteps: number): void {
-    const cleared = sentFormats.untilCleared(caret, caret)
-    const step = () => {
-      const element = blockElement(caret.block)
-      const size = caretFormatAt(caret)?.format.fontSizeHalfPoints ?? (element && paragraphSizeAt(hostWindow, element, caret.offset))
-      if (!size) { console.warn('[FastDocView] the font size step was not made: the text is not drawn', caret); return }
-      placeCaretFormat(caret, { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, growSteps) * 2) }, false)
-      caretFormatVersion.value++
-    }
-    const moves = caretMoves
-    if (!cleared && !pendingInputs && !awaitingCaret && !replay.pending) step()
-    else inTurn(() => run(async () => {
-      await cleared
-      if (caretMoves === moves) step()
-      return null
-    }))
-    focusBackSoon(target)
   }
 
   /**
@@ -3122,7 +3096,10 @@ export function useFastDocViewEditor(options: {
           try {
             if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
             const now = captureFormatTarget()?.places
-            if (!now || !samePlace(now[0], now[1])) return
+            if (!now || !samePlace(now[0], now[1])) {
+              console.warn('[FastDocView] a format set at the caret was dropped: there is no caret once the keys before it are in', now)
+              return
+            }
             placeCaretFormat(now[0], format, clear)
             caretFormatVersion.value++
           } catch (error) {

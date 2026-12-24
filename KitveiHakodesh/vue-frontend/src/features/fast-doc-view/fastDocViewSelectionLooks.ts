@@ -1,6 +1,4 @@
 /** What the selection looks like in an editing host: read by the text's editor and by a note being typed in. */
-import { domPosition } from '@/features/notebooks/notebookDomText'
-import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import type { PendingFormat } from './sentFormats'
 
 /** Bold / italic / underline once `pending` is on them. */
@@ -40,12 +38,4 @@ export function drawnLooksOf(hostWindow: Window, root: HTMLElement | null): { bo
   for (let at: Element | null = element; at && at !== root; at = at.parentElement)
     if (hostWindow.getComputedStyle(at).textDecorationLine.includes('underline')) { underline = true; break }
   return { bold: Number(style.fontWeight) >= 600, italic: style.fontStyle === 'italic', underline }
-}
-
-/** The size, in half-points, of the paragraph itself at text offset `offset` of `root` (its style's: a run's own is on the run). */
-export function paragraphSizeAt(hostWindow: Window, root: HTMLElement, offset: number): number | null {
-  const node = domPosition(root, offset)?.node
-  const paragraph = (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element | undefined)?.closest(PARAGRAPH_SELECTOR) ?? root.querySelector(PARAGRAPH_SELECTOR) ?? root
-  const px = parseFloat(hostWindow.getComputedStyle(paragraph).fontSize)
-  return px > 0 ? Math.round(px * 0.75 * 2) : null
 }

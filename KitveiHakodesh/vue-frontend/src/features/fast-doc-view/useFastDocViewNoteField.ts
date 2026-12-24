@@ -14,8 +14,7 @@ import { domOffset, domText, placeCaret } from '@/features/notebooks/notebookDom
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
-import { drawnLooksOf, paragraphSizeAt, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
-import { grownFontSize } from './fastDocViewFontChoices'
+import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
 import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
@@ -505,12 +504,8 @@ export function useFastDocViewNoteField(options: {
     const drawn = formatSent(range, shown)
     inTurn(range, (at) => {
       if (!samePlace(at[0], at[1])) { edit([formatEdit(at, format)], at, undefined, drawn); return }
+      setCaretFormat(at[0], shown, false)
       drawn()
-      if (!format.growSteps) { setCaretFormat(at[0], shown, false); return }
-      // just cleared (it is drawn by its turn): from what its paragraph gives
-      const paragraph = drawnParagraphs()[at[0].paragraph]
-      const size = caretFormatAt(at[0])?.format.fontSizeHalfPoints ?? (paragraph instanceof HTMLElement ? paragraphSizeAt(hostWindow, paragraph, at[0].offset) : null)
-      if (size) setCaretFormat(at[0], { fontSizeHalfPoints: Math.round(grownFontSize(size / 2, format.growSteps) * 2) }, false)
     })
   }
   function clearFormatting(range: NoteRange, resetParagraphs: boolean): void {

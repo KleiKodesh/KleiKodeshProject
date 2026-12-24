@@ -37,6 +37,15 @@ it('the paragraph after it joined to its own: the joined text has not its format
   formats.spliced(0, 1, 0)
   expect([3, 4, 6, 7, 9].map((offset) => !!formats.at({ block: 0, offset }, { block: 0, offset: offset + 1 }))).toEqual([false, true, true, false, false])
 })
+it('the paragraph after it joined to its own, a letter typed before it: it moves with its word', () => {
+  const formats = createSentFormats((block) => blocks[block] ?? null, vi.fn())
+  const blocks = ['abc def', 'xyz']
+  formats.add({ block: 0, offset: 0 }, { block: 0, offset: 7 }, { bold: true })
+  blocks.splice(0, 2, 'abc defxyz')
+  formats.spliced(0, 1, 0)
+  blocks[0] = 'qabc defxyz'
+  expect([0, 1, 7, 8].map((offset) => !!formats.at({ block: 0, offset }, { block: 0, offset: offset + 1 }))).toEqual([false, true, true, false])
+})
 it('an edit in place over its block moves nothing', () => {
   const { formats, isBold } = opened(...all)
   formats.spliced(0, 2, 2)

@@ -12,6 +12,7 @@ import type { FastDocViewCaseChange, FastDocViewHighlight, FastDocViewParagraphS
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import { grownFontSize } from './fastDocViewFontChoices'
+import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { useWhenInputRests } from './useWhenInputRests'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
@@ -238,10 +239,12 @@ export function useFastDocViewFormatting(options: {
   }
   /** Word's Grow / Shrink Font (Ctrl+Shift+> / <): each run a step on Word's size list from its own size (the service's). */
   function growFont(steps: number) {
-    const { sizePt } = runLooksNow()
-    // a caret: the size the text typed next gets (Word's step from the size now, a pending one included; just cleared: the editor's)
-    if (sizePt !== null && hostWindow.getSelection()?.isCollapsed) applyFontSize(grownFontSize(sizePt, steps))
-    else format({ growSteps: steps })
+    if (!hostWindow.getSelection()?.isCollapsed) { format({ growSteps: steps }); return }
+    // a caret: the size the text typed next gets (Word's step from the size now, a pending one included; just cleared: its paragraph's)
+    const element = editor.firstTextInSelection()
+    const size = runLooksNow().sizePt ?? (element && host.value?.contains(element) ? looksOfRun(element.closest(PARAGRAPH_SELECTOR) ?? element, null).sizePt : null)
+    if (size === null) console.warn('[FastDocView] the font size step was not made: the size at the caret is not known')
+    else applyFontSize(grownFontSize(size, steps))
   }
   /** Word's Change Case (the Aa menu, Shift+F3); at a caret, the word around it. */
   function changeCase(mode: FastDocViewCaseChange) {

@@ -39,12 +39,6 @@ interface Edge { first: number; last: number; offset: number; text: string | nul
  */
 export function createSentFormats(textOf: (block: number) => string | null, changed: () => void) {
   let sent: (PendingFormat & { start: Edge; end: Edge; seen: Edge })[] = []
-  /** Waiting for formats on their way (untilCleared): told of each that is gone. */
-  const waiting = new Set<() => void>()
-  function gone(): void {
-    changed()
-    for (const look of [...waiting]) look()
-  }
   const edgeAt = ({ block, offset }: SentPlace): Edge => ({ first: block, last: block, offset, text: textOf(block) })
 
   function placeOf({ first, last, offset, text, isJoined }: Edge): SentPlace {
@@ -55,6 +49,9 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
     const shorter = Math.min(text.length, now.length)
     while (same < shorter && text[same] === now[same]) same++
     while (tail < shorter - same && text[text.length - 1 - tail] === now[now.length - 1 - tail]) tail++
+    // joined: its old text stands on, whatever was typed at one place of it
+    const typed = isJoined ? now.indexOf(text.slice(same), same) - same : 0
+    if (typed > 0) return { block: first, offset: offset >= same ? offset + typed : offset }
     let at = !isJoined && offset >= text.length - tail ? now.length - (text.length - offset) : Math.min(offset, same)
     let block = first
     for (const one of texts) {
@@ -65,14 +62,6 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
     return { block, offset: at }
   }
   const compare = (a: SentPlace, b: SentPlace) => (a.block === b.block ? 0 : a.block - b.block) || a.offset - b.offset
-  function over(start: SentPlace, end: SentPlace) {
-    const isCaret = compare(start, end) === 0
-    return sent.filter((one) => {
-      const first = placeOf(one.start), last = placeOf(one.end)
-      const from = compare(start, first), to = compare(start, last)
-      return compare(first, last) === 0 ? isCaret && from === 0 : isCaret ? from > 0 && to <= 0 : from >= 0 && to < 0
-    })
-  }
 
   return {
     /** `seen`: the block of the format's range that is drawn now. */
@@ -84,7 +73,7 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
         done: () => {
           if (!sent.includes(one)) return
           sent = sent.filter((other) => other !== one)
-          gone()
+          changed()
         },
       }
     },
@@ -104,24 +93,18 @@ export function createSentFormats(textOf: (block: number) => string | null, chan
     forget(): void {
       if (!sent.length) return
       sent = []
-      gone()
+      changed()
     },
-    /** The formats over the first character of [start, end), a caret's over the text before it, the first sent first. */
+    /** What the first character of [start, end) gets, a caret the text before it. */
     at(start: SentPlace, end: SentPlace): PendingFormat | null {
-      return over(start, end).reduce<PendingFormat | null>(withPending, null)
-    },
-    /** Once every clearing that is on its way there now is drawn (or not made); null: none is. */
-    untilCleared(start: SentPlace, end: SentPlace): Promise<void> | null {
-      const clearings = over(start, end).filter((one) => one.clear)
-      if (!clearings.length) return null
-      return new Promise((resolve) => {
-        const look = () => {
-          if (clearings.some((one) => sent.includes(one))) return
-          waiting.delete(look)
-          resolve()
-        }
-        waiting.add(look)
-      })
+      const isCaret = compare(start, end) === 0
+      let pending: PendingFormat | null = null
+      for (const one of sent) {
+        const first = placeOf(one.start), last = placeOf(one.end)
+        const from = compare(start, first), to = compare(start, last)
+        if (compare(first, last) === 0 ? isCaret && from === 0 : isCaret ? from > 0 && to <= 0 : from >= 0 && to < 0) pending = withPending(pending, one)
+      }
+      return pending
     },
   }
 }
