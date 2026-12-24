@@ -9,7 +9,10 @@ The main session is the orchestrator. If you were launched as a subagent, you ar
 and you never push.
 
 Where older text (CLAUDE.md, handoffs, briefs) says otherwise about who codes, tests, reviews or pushes, these rules win.
-The QA subagent on the staged diff before every commit (CLAUDE.md) stays.
+
+**QA subagent before a commit: only when it is worth it.** The orchestrator always reads the staged diff itself. It skips
+the QA subagent when the change is clearly simple (wording, docs, a small obvious edit), and uses one when the change is
+large, risky or touches core behaviour. In doubt, use one. This wins over older text that asks for QA on every commit.
 
 1. **Delegate only when it pays.** The orchestrator does small jobs directly. Subagents are for work that is large or
    can really run in parallel.
