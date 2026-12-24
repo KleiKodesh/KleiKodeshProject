@@ -175,7 +175,8 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     revealIndex: (index) => {
-      if (pagesView.value) void jumpInPages(index)
+      // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
+      if (pagesView.value) void pagedView.value?.jumpToBlock(index)
       else windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
