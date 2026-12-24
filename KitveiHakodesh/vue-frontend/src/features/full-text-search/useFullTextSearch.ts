@@ -23,7 +23,7 @@ import type { StreamBooks } from './useFullTextSearchFilters'
 import { relevanceKeyFactory, typedWordsOf } from './fullTextSearchRelevance'
 import { serviceCall } from '@/webview-host/serviceClient'
 import { indexBookOrder, type IndexBookOrder } from './useFullTextSearchIndexingStatus'
-import { seedSnippetTexts, seedStreamReferences, registerSnippetHits, snippetSearchChanged, type SnippetSearch } from './fullTextSearchSnippets'
+import { locatePendingHits, seedSnippetTexts, seedStreamReferences, registerSnippetHits, snippetSearchChanged, type SnippetSearch } from './fullTextSearchSnippets'
 import type { FtsSnippetText } from '@/webview-host/seforimApi'
 import { SNIPPET_MARK_STRIDE, matchedTermIdsOf } from './fullTextSearchTypes'
 import { WORD_OPTIONS, applyWordOptions } from './queryWordSyntax'
@@ -349,6 +349,11 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     if (sortOrder.value === streamedIn) {
       // The streamed order itself: nothing to sort.
     } else if (sortOrder.value === 'relevance') {
+      // An index with positions sends a hit's window when its row is shown: every hit is located first, so the
+      // order never depends on which rows were shown yet.
+      const set = streamedOrder
+      await locatePendingHits(sorted)
+      if (sortOrder.value !== 'relevance' || streamedOrder !== set) return
       // Score (fullTextSearchRelevance.ts): word distance (0 = adjacent) plus penalties for
       // out-of-order words, inexact words and a non-base book. Ties keep their streamed order. We
       // deliberately do NOT tiebreak on `score` (character span) — that reorders equally-adjacent

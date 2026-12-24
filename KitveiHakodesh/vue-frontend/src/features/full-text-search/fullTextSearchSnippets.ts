@@ -17,7 +17,7 @@ import { ftsResultRows, ftsEvaluateLines, type BookSummary, type FtsSnippetText 
 import { seedBookSummaries } from '@/stores/bookSummaries'
 import { logged } from '@/utils/errorLog'
 import {
-  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
+  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_PENDING, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
 } from './fullTextSearchTypes'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 
@@ -131,10 +131,11 @@ export function snippetSearchChanged(): void {
   snippetsVersion.value++
 }
 
-/** The hit's descriptor was located under other settings than its search's current ones. */
+/** The hit's descriptor was located under other settings than its search's current ones, or it has none
+ *  yet (SNIPPET_FLAG_PENDING: located now, for the rows shown only). */
 function needsRelocate(hit: FullTextSearchResult): boolean {
   const owner = owners.get(hit)
-  return !!owner && ((hit.snippetDistance || owner.maxWordDistance) !== owner.maxWordDistance
+  return !!owner && (((hit.snippetFlags ?? 0) & SNIPPET_FLAG_PENDING) !== 0 || (hit.snippetDistance || owner.maxWordDistance) !== owner.maxWordDistance
     || (hit.snippetContext || owner.contextWords) !== owner.contextWords)
 }
 
@@ -152,12 +153,12 @@ async function relocate(hits: readonly FullTextSearchResult[]): Promise<void> {
   snippetsVersion.value++
 }
 
-async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[]): Promise<void> {
-  for (let i = 0; i < hits.length; i += FETCH_BATCH) {
-    const batch = hits.slice(i, i + FETCH_BATCH)
+async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[], batchSize = FETCH_BATCH): Promise<void> {
+  for (let i = 0; i < hits.length; i += batchSize) {
+    const batch = hits.slice(i, i + batchSize)
     const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords }
     const { hits: located, terms } = await ftsEvaluateLines({
-      query: now.query, lineIds: batch.map((h) => h.lineId),
+      query: now.query, lineIds: batch.map((h) => h.lineId), positions: batch.map((h) => h.indexPosition ?? 0),
       maxWordDistance: now.d, requireOrdered: now.ordered, contextWords: now.ctx,
     })
     // Settings moved on meanwhile: the next pass locates under them.
@@ -175,13 +176,39 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
         hit.snippetMarks = marks
         hit.wordDistance = fresh.wordDistance
         hit.score = fresh.score
+      } else {
+        // A line that no longer passes keeps its old descriptor (the page filters it by distance); one that
+        // had none yet shows without a window rather than being asked again forever.
+        hit.snippetFlags = (hit.snippetFlags ?? 0) & ~SNIPPET_FLAG_PENDING
       }
-      // A line that no longer passes keeps its old descriptor (the page filters it by distance).
       hit.snippetDistance = now.d
       hit.snippetContext = now.ctx
       snippetHtml.delete(hit)
     }
   }
+}
+
+/** Ids per request when every pending hit of a result set is located (the relevance sort). */
+const PENDING_BATCH = 2000
+
+/**
+ * Locates every hit still flagged SNIPPET_FLAG_PENDING (an index with positions sends each hit's window only
+ * when its row is shown): the relevance sort reads each hit's word distance and marks, so it must not depend on
+ * which rows were shown yet. Hits already located are left as they are.
+ */
+export async function locatePendingHits(hits: readonly FullTextSearchResult[]): Promise<void> {
+  const bySearch = new Map<SnippetSearch, FullTextSearchResult[]>()
+  for (const hit of hits) {
+    if (((hit.snippetFlags ?? 0) & SNIPPET_FLAG_PENDING) === 0) continue
+    const owner = owners.get(hit)
+    if (!owner) continue
+    const list = bySearch.get(owner)
+    if (list) list.push(hit)
+    else bySearch.set(owner, [hit])
+  }
+  if (bySearch.size === 0) return
+  for (const [owner, ownHits] of bySearch) await relocateFor(owner, ownHits, PENDING_BATCH)
+  snippetsVersion.value++
 }
 
 /** Rows already on screen when the settings changed: located again, then shown. */

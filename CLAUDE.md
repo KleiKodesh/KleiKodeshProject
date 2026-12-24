@@ -64,6 +64,9 @@ portable, dev). Registry settings and file associations are outside this rule; a
   and say in the reply what was verified in CI and what was not.
 - Cloud sessions, when the task is done: end the reply with one line saying whether the session
   can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
+- Usage / spend limit stops an agent (user, 2026-12-23): set a reminder for the reset time the limit
+  message names and resume every stopped agent then (SendMessage); if the user says it reset earlier,
+  resume them right away.
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
@@ -107,10 +110,43 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   the path left out, is a finding. What differs is fixed or named with its reason; what was
   not opened is listed as "not verified", and nothing is built on that
   part until it is. The user is told "verified" only for what passed this.
+- "Bug" is a claim too (user, 2026-12-23: a coordinator called it a bug that pasting a picture deletes the selected text;
+  LibreOffice does the same and puts the picture there). Before anyone, the coordinator included, calls editor behaviour a bug,
+  gives someone the fix or accepts one, they read the source that decides it: LibreOffice for what a command does to the
+  document and for layout, VS Code for editing, rendering and speed, real Word for what is saved. If that source does the
+  same, it is not a bug and stays, even if it looks wrong or deletes text.
+  Every task, report and QA review about editor behaviour has the line "LibreOffice (or VS Code / Word) does: <what>,
+  <file:function>" (for Word: the run that shows it). A worker who gets a task without it looks it up first, and asks the
+  coordinator only if the source does not settle it. Agreeing with Word alone does not prove a command or layout: LibreOffice
+  is read as well, and a difference is named.
+  Not covered: a crash, text lost through our own error, slowness, or a breach of our own written rules. Those are bugs as
+  they stand.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
 - Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
   with Monaco in the same GitHub Actions run, never assumed.
+
+# A small change costs a small change (VITAL CANON, user 2026-12-23)
+
+- The work an action causes follows the size of WHAT CHANGED plus what is on screen, never the size of the document,
+  or of everything after the change. The bug this comes from: Enter threw away every paragraph after the caret and read
+  them all again, only because a list number might have changed. They are kept, as VS Code keeps the lines after an added
+  one and moves only their number (viewLayer.ts RenderedLinesCollection.onLinesInserted).
+- Keep and shift, never drop and read again. What depends on the change (list, note and field numbers, the neighbour's
+  spacing and borders) is told exactly: which blocks. "It might have changed" is not a reason to drop the rest.
+- Not allowed in an ordinary action: emptying or marking stale a whole cache, reloading all, a loop over all blocks,
+  rebuilding or sending again a whole index, laying out again more than the change reached, asking for data that is
+  then thrown away, a whole-document walk that a key press waits for. If one is truly unavoidable in an
+  ordinary action, ask the user first, and name it in NOTES.md with its reason and measured time.
+- Ordinary action = typing, Enter, Backspace, a paste, a format or a table command where the user stands, scrolling, and
+  undoing an edit. Commands on the whole document (Find, Replace All, select-all formatting, save) and the first index
+  or layout on open may walk it once: windowed, never held whole in memory, what is on screen first, the rest without
+  holding up input. They too change, send and lay out again only what they changed.
+- Every design and report says for each action what its work is proportional to, beside VS Code's or LibreOffice's.
+  Every QA review looks for this and treats a breach as a bug, not a nit.
+- Proof, for a change on an edit path (in GitHub Actions): count the blocks read, laid out and drawn by an ordinary
+  action on 1,000 and on 50,000 paragraphs; the counts must not grow with the document. What is kept must equal a fresh
+  read (random edits).
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 

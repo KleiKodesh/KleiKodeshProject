@@ -35,12 +35,27 @@ export interface FastDocViewEditResult {
   changedBlocks?: number[] | null
   /** A section's page setup changed (the edit, or an undo / redo of it): the sections are read again. */
   pageSetupChanged?: boolean
+  /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
+  blocksChanged?: FastDocViewBlocksChange[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
   noteOrdinal?: number
+}
+
+/** Blocks [first, oldLast] are [first, newLast] now, each change by the numbering the ones before it left. */
+export interface FastDocViewBlocksChange {
+  first: number
+  oldLast: number
+  newLast: number
+  /** the blocks from this one on show other numbers (a list, a note, a counted field); null: none */
+  renumbersFrom?: number | null
+  /** any block may look otherwise (a style, a section): drawn whole again */
+  isWhole: boolean
+  /** the blocks really changed, [first, last] pairs; null: the whole range */
+  changedBlocks?: number[] | null
 }
 
 /** A save: the saved file opened again, or `changedOutside` (nothing written, the edits kept: ask the user). */

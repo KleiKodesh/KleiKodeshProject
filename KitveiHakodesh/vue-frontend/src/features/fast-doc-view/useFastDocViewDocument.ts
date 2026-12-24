@@ -369,14 +369,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
-      const isRenumbered = change.renumbersLists && change.newLast === change.oldLast
-      if (change.newLast !== change.oldLast || isRenumbered) markStaleFrom(change.newLast + 1)
+      // a changed count has every later block drawn again anyway
+      const renumbersFrom = change.newLast !== change.oldLast ? undefined : change.renumbersFrom ?? (change.renumbersLists ? change.newLast + 1 : undefined)
+      if (change.newLast !== change.oldLast || renumbersFrom !== undefined) markStaleFrom(renumbersFrom ?? change.newLast + 1)
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
       blocksChanged(change.first, change.oldLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined, change.pageSetup === true)
       // nothing after moved: only read again
-      if (isRenumbered && change.newLast + 1 < blockCount.value) blocksChanged(change.newLast + 1, blockCount.value - 1, blockCount.value - 1, false, true)
+      if (renumbersFrom !== undefined && renumbersFrom < blockCount.value) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
@@ -974,6 +975,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     redrawFromFile,
     /** Own drawn edits whose change came back as the whole content (the live test). */
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
+    /** Enters / joins drawn here whose change has not come back: fetches are refused meanwhile (the live test reads it). */
+    unacknowledgedDraws: () => unacknowledgedDraws,
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
