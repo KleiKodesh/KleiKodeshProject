@@ -54,11 +54,11 @@ export function useFastDocViewEmbeddedFonts(
     added = []
   }
 
-  /** A face's data; asked again when a save changed the copy's id meanwhile. */
-  async function read(pictureId: string): Promise<string | null> {
+  /** A face's data for the opening `of`; asked again when a save changed the copy's id meanwhile. */
+  async function read(pictureId: string, of: unknown): Promise<string | null> {
     for (;;) {
       const id = documentId()
-      if (!id) return null
+      if (!id || opened() !== of) return null
       const source = await api.pictureSource(id, pictureId).catch(() => null)
       if (source || documentId() === id) return source
     }
@@ -66,7 +66,7 @@ export function useFastDocViewEmbeddedFonts(
 
   const declared = () => (documentId() && stylesheet() ? stylesheet()!.match(FONT_FACE_RULE)?.join('') ?? '' : '')
 
-  watch([opened, declared], async ([, rules]) => {
+  watch([opened, declared], async ([of, rules]) => {
     const current = ++generation
     clear()
     const fonts = embeddedFontsOf(rules)
@@ -75,7 +75,7 @@ export function useFastDocViewEmbeddedFonts(
     for (const font of fonts) {
       if (await isInstalled(font)) continue
       if (current !== generation) return
-      const source = await read(font.pictureId)
+      const source = await read(font.pictureId, of)
       if (!source) continue
       if (current !== generation) { if (source.startsWith('blob:')) URL.revokeObjectURL(source); return }
       const face = new FontFace(font.family, `url("${source}")`, { weight: font.weight, style: font.style })

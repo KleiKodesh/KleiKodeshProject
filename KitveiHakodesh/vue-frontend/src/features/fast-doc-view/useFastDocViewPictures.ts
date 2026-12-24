@@ -76,7 +76,9 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
   function load(id: string, pictureId: string): Promise<void> {
     // registered before the read starts (a synchronous failure must not leave a settled entry behind), removed only by
     // its own read (a read of the previous document must not remove the current document's entry for the same id)
-    const loading: Promise<void> = Promise.resolve().then(() => loadSource(id, pictureId)).finally(() => {
+    // which opening asks is known now: by the time the read starts, another document may be shown
+    const of = opened()
+    const loading: Promise<void> = Promise.resolve().then(() => loadSource(id, pictureId, of)).finally(() => {
       if (pending.get(pictureId) === loading) pending.delete(pictureId)
     })
     pending.set(pictureId, loading)
@@ -89,8 +91,7 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     sources.value = new Map(sources.value)
   }
 
-  async function loadSource(id: string, pictureId: string) {
-    const of = opened()
+  async function loadSource(id: string, pictureId: string, of: unknown) {
     try {
       const source = await api.pictureSource(id, pictureId)
       if (opened() !== of) { if (source) revoke(source); return }
