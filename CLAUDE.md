@@ -177,6 +177,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 English, short: first line = the answer, then only facts that matter (numbers, file:line, caveats,
 said once). No restating, no narration, no closers. Details only when asked.
+Always say which program a statement is about - the engine, our Otzaria copy (the fork's app), or
+Kitvei HaKodesh - never just "the update" or "the code" (user, 2026-12-24).
 
 # GitHub issues (user, 2026-12-10)
 
