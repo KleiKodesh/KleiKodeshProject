@@ -32,11 +32,16 @@ async function isInstalled(font: FastDocViewEmbeddedFont): Promise<boolean> {
   }
 }
 
+/**
+ * `opened`: changes when a document is opened, not when a save gives the same one a new id. Its fonts stay registered then,
+ * unless the saved file declares others: taken away and read again, the text would be drawn in another font meanwhile.
+ */
 export function useFastDocViewEmbeddedFonts(
   api: Pick<FastDocViewApi, 'pictureSource'>,
   documentId: () => string | undefined,
   stylesheet: () => string | undefined,
   fontSet: () => FontFaceSet | undefined = () => (typeof document === 'undefined' ? undefined : document.fonts),
+  opened: () => unknown = documentId,
 ) {
   let added: { set: FontFaceSet; face: FontFace; source: string }[] = []
   let generation = 0
@@ -49,17 +54,28 @@ export function useFastDocViewEmbeddedFonts(
     added = []
   }
 
-  watch([documentId, stylesheet], async ([id, css]) => {
+  /** A face's data; asked again when a save changed the copy's id meanwhile. */
+  async function read(pictureId: string): Promise<string | null> {
+    for (;;) {
+      const id = documentId()
+      if (!id) return null
+      const source = await api.pictureSource(id, pictureId).catch(() => null)
+      if (source || documentId() === id) return source
+    }
+  }
+
+  const declared = () => (documentId() && stylesheet() ? stylesheet()!.match(FONT_FACE_RULE)?.join('') ?? '' : '')
+
+  watch([opened, declared], async ([, rules]) => {
     const current = ++generation
     clear()
-    const fonts = id && css ? embeddedFontsOf(css) : []
+    const fonts = embeddedFontsOf(rules)
     const set = fontSet()
     if (!set || fonts.length === 0 || typeof FontFace === 'undefined') return
     for (const font of fonts) {
       if (await isInstalled(font)) continue
       if (current !== generation) return
-      let source: string | null = null
-      try { source = await api.pictureSource(id!, font.pictureId) } catch { source = null }
+      const source = await read(font.pictureId)
       if (!source) continue
       if (current !== generation) { if (source.startsWith('blob:')) URL.revokeObjectURL(source); return }
       const face = new FontFace(font.family, `url("${source}")`, { weight: font.weight, style: font.style })

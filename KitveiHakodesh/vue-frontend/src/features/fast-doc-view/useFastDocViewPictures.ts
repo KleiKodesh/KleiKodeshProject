@@ -40,15 +40,17 @@ function encodeAttribute(value: string): string {
 /**
  * `onMissing`: a picture came back empty (hosted: the service answers empty for a document that changed on disk and
  * closed, too) - once per document, so the page can check the document is still open and reopen it if not.
+ * `opened`: changes when a document is opened, not when a save gives the same one a new id. The blocks shown stay then,
+ * and so do the pictures read for them (VS Code textFileEditorModel.ts handleSaveSuccess: a save changes no content).
  */
 export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'>, documentId: () => string | undefined,
-                                       onMissing?: (documentId: string) => void, isBookPictures: () => boolean = () => false) {
+                                       onMissing?: (documentId: string) => void, isBookPictures: () => boolean = () => false,
+                                       opened: () => unknown = documentId) {
   /** pictureId -> source, for the current document; replaced (not mutated) so renders that read it re-run. */
   const sources = shallowRef(new Map<string, string>())
   /** pictureId -> its load under way */
   const pending = new Map<string, Promise<void>>()
   const failed = new Set<string>()
-  let sourcesDocumentId: string | undefined
   let missingReportedFor: string | undefined
 
   function revoke(source: string) {
@@ -62,11 +64,13 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     failed.clear()
   }
 
-  watch(documentId, (id) => {
-    if (id === sourcesDocumentId) return
-    sourcesDocumentId = id
-    clear()
-  }, { immediate: true })
+  /** The same document under its saved copy's id: a source that is an address of the old copy goes, one that holds the picture stays. */
+  function followSavedCopy() {
+    const kept = [...sources.value].filter(([, source]) => source.startsWith('blob:'))
+    if (kept.length < sources.value.size) sources.value = new Map(kept)
+  }
+
+  watch([opened, documentId], ([now], [before]) => { if (now !== before) clear(); else followSavedCopy() })
   onScopeDispose(clear)
 
   function load(id: string, pictureId: string): Promise<void> {
@@ -79,10 +83,19 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     return loading
   }
 
+  /** Asked for under the copy's id now, by the blocks that show it. */
+  function askAgain(pictureId: string) {
+    pending.delete(pictureId)
+    sources.value = new Map(sources.value)
+  }
+
   async function loadSource(id: string, pictureId: string) {
+    const of = opened()
     try {
       const source = await api.pictureSource(id, pictureId)
-      if (documentId() !== id) { if (source) revoke(source); return }
+      if (opened() !== of) { if (source) revoke(source); return }
+      // saved meanwhile: a picture that came is the same one, any other answer is the old copy's
+      if (documentId() !== id && !source?.startsWith('blob:')) { askAgain(pictureId); return }
       // no such picture (or the document closed meanwhile): the sized empty box stays, silently
       if (!source) {
         failed.add(pictureId)
@@ -100,7 +113,8 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
     } catch (error) {
       // a picture the service cannot give (gone, a format it does not serve) keeps its empty box
       // (the service call already printed its failure; one line per document, not per picture)
-      if (documentId() !== id) return
+      if (opened() !== of) return
+      if (documentId() !== id) { askAgain(pictureId); return }
       if (failed.size === 0) console.warn(`[fast-doc-view] picture ${pictureId}`, error)
       failed.add(pictureId)
     }
@@ -127,7 +141,7 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
    */
   async function withLoadedPictureSources(source: string): Promise<string> {
     const html = isBookPictures() ? withBookPictureIds(source) : source
-    const id = documentId()
+    const id = documentId(), of = opened()
     if (!id || !html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
     withPictureSources(html)     // starts the missing loads
     const loads: Promise<void>[] = []
@@ -136,7 +150,7 @@ export function useFastDocViewPictures(api: Pick<FastDocViewApi, 'pictureSource'
       if (loading) loads.push(loading)
     }
     await Promise.all(loads)
-    return documentId() === id ? withPictureSources(html) : html   // another document meanwhile: its sources do not apply
+    return opened() === of ? withPictureSources(html) : html   // another document meanwhile: its sources do not apply
   }
 
   /**

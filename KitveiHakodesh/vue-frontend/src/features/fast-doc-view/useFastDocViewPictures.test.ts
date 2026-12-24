@@ -47,6 +47,38 @@ describe('useFastDocViewPictures', () => {
     scope.stop()
   })
 
+  it('a save gives the document a new id: the pictures read stay, one on its way is asked again under the new id', async () => {
+    const requested: string[] = [], revoked: string[] = []
+    vi.stubGlobal('URL', { createObjectURL: () => '', revokeObjectURL: (url: string) => revoked.push(url) })
+    const documentId = ref('d1'), opened = ref(1)
+    let release: (value: string | null) => void = () => {}
+    const scope = effectScope()
+    const pictures = scope.run(() => useFastDocViewPictures(
+      { pictureSource: (id, pictureId) => { requested.push(`${id}/${pictureId}`); return pictureId === 'slow' && id === 'd1' ? new Promise((resolve) => { release = resolve }) : Promise.resolve(pictureId === 'address' ? `/p/${id}` : `blob:${id}/${pictureId}`) } },
+      () => documentId.value, undefined, undefined, () => opened.value))!
+    const of = (id: string) => `<img data-word-picture="${id}">`
+    for (const id of ['shown', 'address', 'slow']) pictures.withPictureSources(of(id))
+    await flush()
+    documentId.value = 'd2'
+    await flush()
+    expect(pictures.withPictureSources(of('shown'))).toContain('src="blob:d1/shown"')
+    expect(pictures.withPictureSources(of('address'))).toBe(of('address'))      // an address of the copy that is closed
+    release(null)
+    await flush()
+    pictures.withPictureSources(of('slow'))
+    await flush()
+    expect(pictures.withPictureSources(of('slow'))).toContain('src="blob:d2/slow"')
+    expect(requested).toEqual(['d1/shown', 'd1/address', 'd1/slow', 'd2/address', 'd2/slow'])
+    expect(revoked).toEqual([])
+    opened.value++                                               // opened again: read anew
+    documentId.value = 'd3'
+    await flush()
+    expect(pictures.sourceCount()).toBe(0)
+    expect(revoked.sort()).toEqual(['blob:d1/shown', 'blob:d2/slow'])
+    scope.stop()
+    vi.unstubAllGlobals()
+  })
+
   it('keeps a failed picture as its empty box without asking again', async () => {
     let calls = 0
     const scope = effectScope()

@@ -646,8 +646,8 @@ function closeReadAloud() {
   readAloudOpen.value = false
   readAloud.stop()
 }
-// Another file (or the same one reopened) in this tab: the reading belongs to the old one.
-watch(() => fastDocument.summary.value?.documentId, () => readAloud.stop())
+// Another file (or the same one reopened, not saved) in this tab: the reading belongs to the old one.
+watch(fastDocument.openedTimes, () => readAloud.stop())
 
 // The same landing in the notes pane, for the notes search.
 const { scrollToLine: landOnNote } = useWindowedRowLanding(
@@ -758,7 +758,7 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
 // An empty picture may mean the file changed on disk (the service closed it): a cheap call on the document finds out and reopens.
 const pictures = useFastDocViewPictures(fastDocViewApi, () => fastDocument.summary.value?.documentId, (documentId) => {
   void fastDocViewApi.sections(documentId).catch((caught: unknown) => fastDocument.reopenIfSourceChanged(caught, documentId))
-}, () => /toratemet/i.test(filePath ?? ''))   // a Torat Emet book's own pictures (relative to its install's Pics folder)
+}, () => /toratemet/i.test(filePath ?? ''), () => fastDocument.openedTimes.value)   // a Torat Emet book's own pictures (relative to its install's Pics folder)
 // A block's HTML as drawn (FastDocViewBlock): clean text, search marks (only while searching, only on blocks with
 // matches), the word read aloud and picture sources; rebuilt only when one of them changed.
 const { blockHtml } = useFastDocViewBlockHtml({
@@ -878,7 +878,7 @@ useFastDocViewCopy({
 const pageElement = ref<HTMLElement | null>(null)
 // the document's embedded fonts, registered when the machine lacks them (the stylesheet's @font-face rules)
 useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, () => fastDocument.summary.value?.stylesheet,
-  () => pageElement.value?.ownerDocument.fonts ?? document.fonts)
+  () => pageElement.value?.ownerDocument.fonts ?? document.fonts, () => fastDocument.openedTimes.value)
 const tocVisible = ref(false)
 /** A search result opened here: a contents panel restored beside it leaves the focus alone, until the reader opens or switches it. */
 const tocKeepsFocus = ref(false)
