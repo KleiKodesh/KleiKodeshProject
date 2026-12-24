@@ -88,8 +88,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// thread, outside every lock.</summary>
         internal event Action<FtsLib.Index.CommitRecord>? CommittedElsewhere;
 
-        /// <summary>Whether the index holds any line as the engine sees it now (a commit or a
-        /// build's refresh): "searchable". An index just emptied for a rebuild holds none.</summary>
+        /// <summary>Whether the index holds any line as the engine sees it now (a commit):
+        /// "searchable". An index just emptied for a rebuild holds none.</summary>
         public bool HasSearchableLines() => Index.HasLines();
 
         /// <summary>The extra libraries this engine's corpus covers (empty = the main library alone).</summary>

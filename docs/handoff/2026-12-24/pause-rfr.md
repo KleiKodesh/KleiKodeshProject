@@ -1,5 +1,0 @@
-rfr (refresh vs commit). Measured: app run 51666502228 (b = commit 20k/250k, no refresh: total within ~1% of a, same first-searchable 2.9-3.4 s, same search latency) -> refresh removed.
-Pushed: engine master d91e74ae (ABI 96, refresh removed everywhere), tantivy KleiKodesh/tantivy main 6d9961db (flush/reload_from_writer reverted); app master 65c3ae10a + one fix (measurement workflow).
-NOT pushed: app change = pin -> d91e74ae + FtsSeforimIndex commits at 20k then every 250k (no refresh) + delete fts-refresh-vs-commit workflow/rig: pause-rfr.patch (staged in worktree /home/user/app-rfr, detached at origin/master). Core + service build on Linux with it.
-Next: wait engine native-windows 51671833168 + push-checks 51671833130 green on d91e74ae; then commit (trailer User-facing: none or improved, check glossary), rebase, push app master, dispatch branch-check, verify.
-#55 item 99 marked resolved-by-removal in scratchpad i55_triage.md line 119. Engine worktree /home/user/wt-rfr (master = d91e74ae).
