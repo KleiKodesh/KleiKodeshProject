@@ -882,6 +882,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, find, ...range))).value : { places: [], nextBlock: -1 })
   }
 
+  /** Runs `read` after the edits queued before, none made while it runs: the copy holds exactly the edits told by then. */
+  function inEditOrder<T>(read: () => Promise<T>): Promise<T> {
+    return enqueue(read)
+  }
+
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
     return enqueue(async () => {})
@@ -900,7 +905,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, inEditOrder, settled,
     filePath: () => path,
   }
 }
@@ -1004,6 +1009,7 @@ export function useNotebookDocument() {
     paragraphLooks: (block: number, offset?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, offset, noteOrdinal) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     editHistory: () => shared.value?.editHistory() ?? Promise.resolve(NO_EDIT_HISTORY),
+    inEditOrder: <T>(read: () => Promise<T>): Promise<T> => shared.value?.inEditOrder(read) ?? read(),
     settled: () => shared.value?.settled() ?? Promise.resolve(),
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),

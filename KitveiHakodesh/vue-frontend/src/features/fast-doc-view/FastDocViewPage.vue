@@ -137,6 +137,7 @@ const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
   // editing mode: the copy's owner brings a lost copy back; a block with typing not sent keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
+  inEditOrder: props.editing ? (read) => props.editing!.inEditOrder(read) : undefined,
   isBlockHeld: (index) => editor?.isBlockHeld(index) ?? false,
   retainedRanges: () => {
     const ranges: (readonly [number, number])[] = [[renderedRange.value.start, renderedRange.value.end]]
@@ -1480,6 +1481,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),
         unacknowledgedDraws: fastDocument.unacknowledgedDraws(),
+        asksUnderWay: fastDocument.asksUnderWay(),
       }
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */

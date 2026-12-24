@@ -55,6 +55,8 @@ export interface FastDocViewEditingSession {
   findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number): Promise<FastDocViewPlainMatches>
   /** Consecutive blocks' texts for the editor's own find (useVsCodeFind), queued as `find`. */
   findTexts?(fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts>
+  /** Runs a read of the copy after the edits queued before, none made while it runs (blocks after an edit drawn here and not in the file yet). */
+  inEditOrder<T>(read: () => Promise<T>): Promise<T>
   /** Resolves once every edit queued before is made and its change told to the page. */
   settled(): Promise<void>
   /** The copy `documentId` failed a read (gone, changed on disk): the owner brings it back. */
