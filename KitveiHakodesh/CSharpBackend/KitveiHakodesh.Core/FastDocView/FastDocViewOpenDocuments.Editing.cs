@@ -695,8 +695,8 @@ public sealed partial class FastDocViewOpenDocuments
                         foreach (FastDocViewPastedParagraph paragraph in pastedParagraphs)
                             if (paragraph is { StyleId: { } id, Style: { } look }) brought[id] = look;
                         var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null : Notebooks.NotebookTemplate.StyleDefinition(id, docx.DefaultParagraphStyleId)
-                            ?? (brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(id, look, docx.DefaultParagraphStyleId) : null);
+                        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
+                            : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
                         var pasted = Array.ConvertAll(pastedParagraphs, paragraph => new DocxPastedParagraph(
                             Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
                                 run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
@@ -717,11 +717,10 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "style":
-                    // found by its Word name (a localized Word gives built-in styles other ids); a notebook made before its
-                    // template had the heading styles gets them with the edit (the save writes them)
+                    // found by its Word name (a localized Word gives built-in styles other ids); one of Word's own that the document
+                    // has not is made as Word makes it, with the edit (FastDocView, DocxWindowedDocument.BuiltInStyles.cs)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, WholeEndOf(args))));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
@@ -731,7 +730,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "updateStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args))));
+                        null, PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":
@@ -1054,8 +1053,11 @@ public sealed partial class FastDocViewOpenDocuments
             };
         });
 
+    /// <summary>Word's built-in styles the gallery always offers.</summary>
+    private static readonly string[] GalleryStyles = ["heading 1", "heading 2", "heading 3", "Title", "Subtitle"];
+
     /// <summary>
-    /// Home > Styles' gallery: the document's Quick Styles (styles.xml only), then the notebook's Heading 1-3 the document lacks (Word's
+    /// Home > Styles' gallery: the document's Quick Styles (styles.xml only), then those of <see cref="GalleryStyles"/> the document lacks (Word's
     /// gallery offers them from its built-in styles; applying one adds its definition, as the formatting bar's heading keys do).
     /// </summary>
     public FastDocViewQuickStyle[] QuickStyles(FastDocViewQuickStylesArgs args) =>
@@ -1069,27 +1071,19 @@ public sealed partial class FastDocViewOpenDocuments
                     Bold = style.Bold, Italic = style.Italic, Underline = style.Underline, AllCaps = style.AllCaps, Color = style.Color, FontName = style.FontName,
                     IsCustom = style.IsCustom,
                 });
-            // each after the heading above it (else after Normal), as Word's gallery has them: Normal, Heading 1, Heading 2...
+            // each after the one above it (else after Normal), as Word's gallery has them: Normal, Heading 1, Heading 2...
+            IReadOnlyList<DocxQuickStyle> missing = Editable(document).MissingBuiltInStyles(GalleryStyles);
             int at = styles.FindIndex(style => style.IsDefault) + 1;
-            for (int level = 1; level <= 3; level++)
-            {
-                string name = Notebooks.NotebookTemplate.StyleName($"Heading{level}")!;
-                int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
-                if (found >= 0) { at = found + 1; continue; }
-                // the look NotebookTemplate.HeadingStyle gives it
-                styles.Insert(at++, new FastDocViewQuickStyle { Name = name, Apply = $"Heading{level}", Bold = true, FontName = Notebooks.NotebookTemplate.HeadingFont, SizeHalfPoints = Notebooks.NotebookTemplate.HeadingHalfPoints(level) });
-            }
-            // then Title and Subtitle, in the look NotebookTemplate.TitleStyle gives them
-            foreach (string name in new[] { "Title", "Subtitle" })
+            foreach (string name in GalleryStyles)
             {
                 int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (found >= 0) { at = found + 1; continue; }
-                bool subtitle = name == "Subtitle";
-                styles.Insert(at++, new FastDocViewQuickStyle
-                {
-                    Name = name, Apply = name, Color = subtitle ? Notebooks.NotebookTemplate.SubtitleColor : null,
-                    SizeHalfPoints = subtitle ? Notebooks.NotebookTemplate.SubtitleHalfPoints : Notebooks.NotebookTemplate.TitleHalfPoints,
-                });
+                if (missing.FirstOrDefault(style => style.Name == name) is { } look)
+                    styles.Insert(at++, new FastDocViewQuickStyle
+                    {
+                        Name = name, Apply = look.Id, SizeHalfPoints = look.SizeHalfPoints, Bold = look.Bold, Italic = look.Italic, Underline = look.Underline, AllCaps = look.AllCaps,
+                        Color = look.Color, FontName = look.FontName,
+                    });
             }
             return styles.ToArray();
         });
