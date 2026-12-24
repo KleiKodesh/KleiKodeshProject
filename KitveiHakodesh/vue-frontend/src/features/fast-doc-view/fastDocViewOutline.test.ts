@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildFastDocViewOutline } from './fastDocViewOutline'
+import { buildFastDocViewOutline, outlineBreadcrumb } from './fastDocViewOutline'
 import { changedSpans, flattenVisible } from '@/components/treeViewRows'
 
 const heading = (blockIndex: number, level: number, text: string) => ({ blockIndex, level, text })
@@ -47,5 +47,18 @@ describe('the contents panel rows', () => {
     const after = buildFastDocViewOutline(HEADINGS.filter((one) => one.text !== 'd'), before)
     expect(after.map(({ id, hasChildren }) => [id, hasChildren])).toEqual([[1, true], [2, false], [3, false], [5, false]])
     expect(after[2]).not.toBe(before[2])
+  })
+})
+
+describe('the title bar\'s breadcrumb', () => {
+  it('headings only moved (an Enter above them): the list it was; renamed or added: a new one', () => {
+    const nodes = buildFastDocViewOutline(HEADINGS)
+    const shown = outlineBreadcrumb(nodes)
+    expect(shown.map((entry) => entry.fullPath)).toEqual(['a', 'a · b', 'c', 'c · d', 'e'])
+    const moved = buildFastDocViewOutline(HEADINGS.map((one) => ({ ...one, blockIndex: one.blockIndex + 1 })), nodes)
+    expect(outlineBreadcrumb(moved, shown)).toBe(shown)
+    const renamed = buildFastDocViewOutline(HEADINGS.map((one) => (one.text === 'c' ? { ...one, text: 'cc' } : one)), moved)
+    expect(outlineBreadcrumb(renamed, shown).map((entry) => entry.fullPath)).toEqual(['a', 'a · b', 'cc', 'cc · d', 'e'])
+    expect(outlineBreadcrumb(buildFastDocViewOutline([...HEADINGS, heading(30, 1, 'f')], moved), shown)).toHaveLength(6)
   })
 })

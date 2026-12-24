@@ -1,5 +1,6 @@
 import type { TreeNodeItem } from '@/components/treeTypes'
 import type { FastDocViewHeading } from '@/webview-host/fastDocViewApi'
+import type { PdfOutlineEntry } from '@/stores/bookViewStore'
 
 /** A TOC tree row for one heading. Its `id` stays the heading's own while the document is edited (see `previous` below). */
 export interface FastDocViewOutlineNode extends TreeNodeItem {
@@ -60,4 +61,23 @@ export function buildFastDocViewOutline(headings: readonly FastDocViewHeading[],
     ancestors.push(nodes[position]!)
   })
   return isSame ? previous : nodes
+}
+
+export const OUTLINE_SEPARATOR = ' · '
+
+/**
+ * The headings as the title bar's breadcrumb reads them, each with its path. An edit that only moved headings (an Enter above
+ * them) gives `previous` itself: the title bar does nothing.
+ */
+export function outlineBreadcrumb(nodes: readonly FastDocViewOutlineNode[], previous?: PdfOutlineEntry[]): PdfOutlineEntry[] {
+  const pathById = new Map<number, string>()
+  const entries = nodes.map((node) => {
+    const parentPath = node.parentId == null ? '' : (pathById.get(node.parentId as number) ?? '')
+    const fullPath = parentPath ? parentPath + OUTLINE_SEPARATOR + node.text : node.text
+    pathById.set(node.id as number, fullPath)
+    return { id: node.id as number, text: node.text, fullPath, parentPath }
+  })
+  const isSame = previous?.length === entries.length
+    && entries.every((entry, at) => entry.id === previous[at]!.id && entry.text === previous[at]!.text && entry.fullPath === previous[at]!.fullPath)
+  return isSame ? previous : entries
 }
