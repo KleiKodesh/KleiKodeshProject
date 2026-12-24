@@ -15,7 +15,7 @@ import { grownFontSize } from './fastDocViewFontChoices'
 import { useWhenInputRests } from './useWhenInputRests'
 
 export type FastDocViewFormatEditor = Pick<ReturnType<typeof useFastDocViewEditor>,
-  'captureFormatTarget' | 'caretFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
+  'captureFormatTarget' | 'pendingFormatHere' | 'caretFormatVersion' | 'firstTextInSelection' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'clearFormatting' | 'caretBlock'>
 
 /** The last colour / highlight used, for every notebook of the session (as Word's split buttons). */
 export const lastColor = ref('C00000')
@@ -65,8 +65,8 @@ export function useFastDocViewFormatting(options: {
     looks.value = editor.selectionLooks()
     selectionBlock.value = editor.captureFormatTarget()?.places?.[0].block ?? editor.caretBlock.value
     const drawn = readRunLooks(selection!)
-    // a caret format (a size or colour set with nothing selected): shown as the text typed next will look
-    const pending = editor.caretFormatHere()?.format
+    // a format sent and not drawn yet, or a caret format (a size or colour set with nothing selected): shown as the text will look
+    const pending = editor.pendingFormatHere()?.format
     runLooks.value = pending ? withFormat(drawn, pending) : drawn
   }
   /** `look` with run format `format` on it. */

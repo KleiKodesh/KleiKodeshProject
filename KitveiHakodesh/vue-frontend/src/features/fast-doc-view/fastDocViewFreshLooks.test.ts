@@ -2,7 +2,7 @@
 // A command that depends on how the text is now, pressed right after the caret moved: it acts on the new place, not on the look
 // the ribbon still shows (read a moment after the caret).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, ref, type EffectScope } from 'vue'
+import { createApp, effectScope, h, nextTick, ref, type App, type EffectScope } from 'vue'
 
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
@@ -11,10 +11,14 @@ import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { useFastDocViewFormatting } from './useFastDocViewFormatting'
 import { DEFAULT_LOOKS, useFastDocViewParagraph } from './useFastDocViewParagraph'
 import type { FastDocViewParagraphLooks } from '@/webview-host/notebooksApi'
+import { i18n } from '@/i18n'
+import { provideRibbonContext } from './ribbon/fastDocViewRibbon'
+import TextGroup from './ribbon/groups/TextGroup.vue'
 
 const TEXTS = ['אבג', 'דהו']
 let scope: EffectScope | null = null
-afterEach(() => { scope?.stop(); scope = null; document.body.innerHTML = '' })
+let app: App | null = null
+afterEach(() => { app?.unmount(); app = null; scope?.stop(); scope = null; document.body.innerHTML = '' })
 
 /** Two paragraphs drawn as `html`, the caret or selection in the first and its look shown; `looks`: the service's, per paragraph. */
 async function opened(html: [string, string], looks: [Partial<FastDocViewParagraphLooks>, Partial<FastDocViewParagraphLooks>], isSelected = false) {
@@ -23,8 +27,9 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
   host.tabIndex = 0
   host.innerHTML = html.map((text, index) => `<div class="paged-block" data-block="${index}" data-fast-doc-view-text-root><p class="fast-doc-view-block-text">${text}</p></div>`).join('')
   document.body.append(host)
+  const answers: { resolve: () => void; reject: (error: unknown) => void }[] = []
   const session = {
-    filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(),
+    filePath: 'x.docx', edit: vi.fn(() => new Promise((resolve, reject) => { answers.push({ resolve: () => resolve({ unformattedRuns: 0, skippedTables: 0 }), reject }) })), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => TEXTS[block]!), knownText: (block: number) => TEXTS[block]!,
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
@@ -58,7 +63,8 @@ async function opened(html: [string, string], looks: [Partial<FastDocViewParagra
     await vi.waitFor(() => expect(session.edit).toHaveBeenCalled())
     return (session.edit.mock.calls as unknown[][])[0]!.find((one) => !!one && typeof one === 'object' && 'action' in one)
   }
-  return { ...page, select, edit, asked, version }
+  const edits = () => (session.edit.mock.calls as unknown[][]).map((call) => call.find((one) => !!one && typeof one === 'object' && 'action' in one))
+  return { ...page, host, select, edit, edits, answers, asked, version }
 }
 
 describe('a command pressed at once after the caret moved to another paragraph', () => {
@@ -133,5 +139,88 @@ describe('the ribbon\'s look while keys and caret moves go on', () => {
     expect(page.formatting.runLooks.value.strike).toBe(true)
     page.formatting.applyFontSize(20)
     expect(page.formatting.runLooks.value.sizePt).toBe(20)
+  })
+})
+
+describe('a command pressed again before the first is drawn', () => {
+  const HTML: [string, string] = ['אבג', 'דהו']
+  const PRESSES: [string, (f: ReturnType<typeof useFastDocViewFormatting>) => void, (f: ReturnType<typeof useFastDocViewFormatting>) => boolean, object, object][] = [
+    ['bold', (f) => f.toggle('bold'), (f) => f.looks.value.bold, { bold: true }, { bold: false }],
+    ['strikethrough', (f) => f.toggleStrike(), (f) => f.runLooks.value.strike, { strike: true }, { strike: false }],
+    ['raised', (f) => f.toggleVertAlign('superscript'), (f) => f.runLooks.value.superscript, { vertAlign: 'superscript' }, { vertAlign: 'baseline' }],
+    ['lowered', (f) => f.toggleVertAlign('subscript'), (f) => f.runLooks.value.subscript, { vertAlign: 'subscript' }, { vertAlign: 'baseline' }],
+  ]
+  for (const [name, press, lit, on, off] of PRESSES)
+    it(`${name}: on, then off, the button with it however slow the answer`, async () => {
+      const page = await opened(HTML, [{}, {}], true)
+      press(page.formatting)
+      expect(lit(page.formatting)).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 500))      // the ribbon reads the look again meanwhile
+      expect(lit(page.formatting)).toBe(true)
+      press(page.formatting)
+      expect(lit(page.formatting)).toBe(false)
+      page.answers[0]!.resolve()
+      await vi.waitFor(() => expect(page.edits()).toHaveLength(2))
+      expect(page.edits()[0]).toMatchObject(on)
+      expect(page.edits()[1]).toMatchObject(off)
+    })
+
+  it('not made: the button is out again', async () => {
+    const page = await opened(HTML, [{}, {}], true)
+    page.formatting.toggleStrike()
+    await vi.waitFor(() => expect(page.answers).toHaveLength(1))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    page.answers[0]!.reject(new Error('refused'))
+    await vi.waitFor(() => expect(page.formatting.runLooks.value.strike).toBe(false))
+  })
+})
+
+describe('the ribbon\'s boxes and menus, pressed at once after the caret moved', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const HTML: [string, string] = ['<span style="font-size: 16px; font-family: Arial">אבג</span>', '<span style="font-size: 32px; font-family: David">דהו</span>']
+  async function shown(looks: [Partial<FastDocViewParagraphLooks>, Partial<FastDocViewParagraphLooks>] = [{}, {}], isSelected = false) {
+    const page = await opened(HTML, looks, isSelected)
+    const root = document.body.appendChild(document.createElement('div'))
+    root.className = 'fdv-ribbon'
+    app = createApp({
+      setup: () => { provideRibbonContext({ formatting: page.formatting, paragraph: page.paragraph, clipboard: null, editing: null, notes: null, styles: null, table: null }) },
+      render: () => h(TextGroup),
+    }).use(i18n)
+    app.mount(root)
+    await nextTick()
+    return { ...page, control: (test: string) => root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)! }
+  }
+  const pressOn = async (control: HTMLElement) => {
+    control.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    control.focus()
+    control.click()
+    await nextTick()
+  }
+
+  it('the size and font boxes show the new place\'s, and Enter leaves it so', async () => {
+    const page = await shown([{}, {}], true)
+    expect(page.control('ribbon-font-size').value).toBe('12')
+    page.select(1)
+    const size = page.control('ribbon-font-size')
+    await pressOn(size)
+    expect([size.value, page.control('ribbon-font-name').value]).toEqual(['24', 'David'])
+    size.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(await page.edit()).toMatchObject({ block: 1, fontSizeHalfPoints: 48 })
+  })
+
+  it('the list button takes a numbered paragraph\'s numbers off, the last kind shown being bullets', async () => {
+    const page = await shown([{}, { listKind: 'number' }])
+    page.select(1)
+    page.control('ribbon-list').click()
+    expect(await page.edit()).toMatchObject({ block: 1, list: 'none' })
+  })
+
+  it('the spacing menu says remove where the new paragraph has space', async () => {
+    const page = await shown([{}, { spaceBefore: 240 }])
+    page.select(1)
+    await pressOn(page.control('ribbon-line-spacing'))
+    const labels = () => [...document.querySelectorAll('.context-menu .item-label')].map((label) => label.textContent)
+    const { t } = i18n.global
+    await vi.waitFor(() => expect(labels()).toContain(t('fastDocView.paragraphGroup.removeSpaceBefore')), 150)
   })
 })

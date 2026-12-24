@@ -14,7 +14,8 @@ import { domOffset, domText, placeCaret } from '@/features/notebooks/notebookDom
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
-import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
+import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
+import { createSentFormats, withPending } from './sentFormats'
 import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 
@@ -75,6 +76,7 @@ export function useFastDocViewNoteField(options: {
   let isClosed = false
   let caretFormat: CaretFormat | null = null
   const caretFormatVersion = ref(0)
+  const sentFormats = createSentFormats<NotePlace>((a, b) => a.paragraph - b.paragraph || a.offset - b.offset, () => { caretFormatVersion.value++ })
 
   function endOfNote(): NoteRange {
     const last = Math.max(0, texts.length - 1)
@@ -274,15 +276,15 @@ export function useFastDocViewNoteField(options: {
 
   /**
    * Edits made by the service, the selection then `after`. False: not made, a paragraph it touches is not typed into.
-   * `decide`: awaited in the edits' turn, gives them as they are sent.
+   * `decide`: awaited in the edits' turn, gives them as they are sent. `drawn`: told once the note shows it, or it was not made.
    */
-  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[]>): boolean {
+  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[]>, drawn: () => void = () => {}): boolean {
     sendTyping()
     for (const { block, endBlock } of edits.slice(0, 1))
       for (let index = block; index <= endBlock && index < texts.length; index++)
-        if (isLocked(index)) { showToast(t('notebooks.cannotEditHere')); return false }
+        if (isLocked(index)) { showToast(t('notebooks.cannotEditHere')); drawn(); return false }
     const before = selection
-    void drawAgain(async () => await options.send(decide ? await decide() : edits) ? after : before)
+    void drawAgain(async () => await options.send(decide ? await decide() : edits) ? after : before).then(drawn)
     return true
   }
 
@@ -460,6 +462,7 @@ export function useFastDocViewNoteField(options: {
   }
 
   function undo(redo: boolean, steps = 1): void {
+    sentFormats.forget()
     whenIdle(() => {
       sendTyping()
       caretFormat = null
@@ -481,6 +484,9 @@ export function useFastDocViewNoteField(options: {
     return selection
   }
 
+  const caretFormatHere = () => { const [start, end] = selectionNow(); return samePlace(start, end) ? caretFormatAt(start) : null }
+  /** Of the text's editor (useFastDocViewEditor): what the drawing does not show at the selection yet. */
+  const pendingFormat = () => withPending(sentFormats.at(...selectionNow()), caretFormatHere())
   const caretFormatAt = (at: NotePlace) => caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null
   function setCaretFormat(at: NotePlace, format: FastDocViewRunFormat, clear: boolean): void {
     const before = clear ? null : caretFormatAt(at)
@@ -489,16 +495,19 @@ export function useFastDocViewNoteField(options: {
     if (hostWindow.document.activeElement !== field.value && mayTakeFocus()) focus([at, at])
   }
   function applyRunFormat(range: NoteRange, format: FastDocViewRunFormat): void {
+    const drawn = sentFormats.add(...range, format)
     inTurn(range, (at) => {
-      if (samePlace(at[0], at[1])) setCaretFormat(at[0], format, false)
-      else edit([formatEdit(at, format)], at)
+      if (samePlace(at[0], at[1])) { setCaretFormat(at[0], format, false); drawn() }
+      else edit([formatEdit(at, format)], at, undefined, drawn)
     })
   }
   function clearFormatting(range: NoteRange, resetParagraphs: boolean): void {
+    const drawn = sentFormats.add(...range, {}, true)
     inTurn(range, (at) => {
       const isCaret = samePlace(at[0], at[1])
       if (isCaret) setCaretFormat(at[0], {}, true)
-      if (!isCaret || resetParagraphs) edit([formatEdit(at, {}, true, resetParagraphs)], at)
+      if (!isCaret || resetParagraphs) edit([formatEdit(at, {}, true, resetParagraphs)], at, undefined, drawn)
+      else drawn()
     })
   }
   function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat | ((start: NotePlace) => Promise<FastDocViewParagraphFormat>)): void {
@@ -563,9 +572,10 @@ export function useFastDocViewNoteField(options: {
     }),
     selection: selectionNow,
     caretFormatVersion,
-    caretFormat: () => { const [start, end] = selectionNow(); return samePlace(start, end) ? caretFormatAt(start) : null },
+    caretFormat: caretFormatHere,
+    pendingFormat,
     firstText: () => firstTextInSelectionOf(hostWindow, field.value),
-    drawnLooks: () => drawnLooksOf(hostWindow, field.value),
+    looks: () => looksWith(drawnLooksOf(hostWindow, field.value), pendingFormat()),
   }
 }
 

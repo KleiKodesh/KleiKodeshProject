@@ -28,7 +28,8 @@ import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
-import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
+import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
+import { createSentFormats, withPending, type PendingFormat } from './sentFormats'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditingSession } from './fastDocViewEditing'
@@ -1560,6 +1561,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function undoOrRedo(redo: boolean, steps = 1): void {
+    sentFormats.forget()
     virtual = null
     const before = shownTexts()
     run(async () => {
@@ -2727,15 +2729,24 @@ export function useFastDocViewEditor(options: {
 
   /** How the selection's first character looks now (the bar toggles bold / italic / underline from it). */
   function selectionLooks(): { bold: boolean; italic: boolean; underline: boolean } {
-    const looks = drawnLooks()
-    // a caret format at the caret: shown as the text typed next will look
-    const pending = caretFormatHere()
-    if (!pending) return looks
-    const base = pending.clear ? { bold: false, italic: false, underline: false } : looks
-    return { bold: pending.format.bold ?? base.bold, italic: pending.format.italic ?? base.italic, underline: pending.format.underline ?? base.underline }
+    return looksWith(drawnLooksOf(hostWindow, host.value), pendingFormatHere())
   }
-  function drawnLooks(): { bold: boolean; italic: boolean; underline: boolean } {
-    return drawnLooksOf(hostWindow, host.value)
+  /** What the drawing does not show at the selection: the formats sent and not drawn yet, a caret format at the caret (the text typed next will look so). */
+  function pendingFormatHere(): PendingFormat | null {
+    const range = formatRange(captureFormatTarget())
+    return withPending(range && sentFormats.at(...range), caretFormatHere())
+  }
+  const sentFormats = createSentFormats<Place>((a, b) => a.block - b.block || a.offset - b.offset, () => { caretFormatVersion.value++ })
+  /** A target's two ends, the document's start and end as places before and after all others. */
+  function formatRange(target: CapturedSelection | null): [Place, Place] | null {
+    if (!target?.selected) return target?.places ?? null
+    const placeOf = (edge: Edge): Place => edge === 'documentStart' ? { block: 0, offset: 0 } : edge === 'documentEnd' ? { block: Infinity, offset: 0 } : edge
+    return [placeOf(target.selected.start), placeOf(target.selected.end)]
+  }
+  /** A run format on its way over `target`, until what this returns is called. */
+  function formatSent(target: CapturedSelection | null, format: FastDocViewRunFormat, clear = false): () => void {
+    const range = formatRange(target)
+    return range ? sentFormats.add(...range, format, clear) : () => {}
   }
 
   /** The service refused a format / style / table edit: its reason shown; other errors go on to the usual message. */
@@ -2752,6 +2763,18 @@ export function useFastDocViewEditor(options: {
   /** The drawing of the rows `blocks` (to see when an edit's redraw has replaced it). */
   function drawingsOf(blocks: number[]): (string | null)[] {
     return blocks.map((block) => blockElement(block)?.innerHTML ?? null)
+  }
+
+  /** Resolves once a row of `blocks` is drawn otherwise than `before`: the file's text is asked for first, however long that takes; a format that changes nothing is given a second more. */
+  async function drawnAnew(blocks: number[], before: (string | null)[]): Promise<void> {
+    for (let frame = 0, tries = 0; frame < 1800 && tries < 60; frame++) {
+      if (!blockElement(blocks[0]!)) return
+      if (fastDocument.isBlockFresh(blocks[0]!)) {
+        if (drawingsOf(blocks).some((html, index) => html !== before[index])) return
+        tries++
+      }
+      await nextFrame()
+    }
   }
 
   /** Selects [start, end) in the drawn rows; false when a row is not drawn. */
@@ -2933,9 +2956,10 @@ export function useFastDocViewEditor(options: {
    * selection go back where they were (refused or not). `decide`: awaited in that turn, before the action is made.
    */
   function applyFormatEdit(target: CapturedSelection | null, makeAction: (start: Place, end: Place) => FastDocViewEditAction | null,
-                           decide?: (start: Place) => Promise<void>): void {
+                           decide?: (start: Place) => Promise<void>, drawn: () => void = () => {}): void {
     if (!target) {
       showToast(t('fastDocView.formatBar.noSelection'))
+      drawn()
       return
     }
     focusBackSoon(target)
@@ -2971,6 +2995,8 @@ export function useFastDocViewEditor(options: {
           // every exit (refused, failed, nothing to do): the selection goes back. Not awaited: the edit's work ends
           // here (a flush never waits for frames)
           if (range) reselect(target, range, before, acts)
+          if (range && before) void drawnAnew([range[0].block, range[1].block], before).finally(drawn)
+          else drawn()
         }
       })
     })
@@ -2978,15 +3004,16 @@ export function useFastDocViewEditor(options: {
 
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
   function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
+    const drawn = formatSent(target, format)
     // a caret: the text typed next gets it (Word); nothing is edited now
-    if (setCaretFormat(target, format, false)) {
+    if (setCaretFormat(target, format, false, drawn)) {
       focusBackSoon(target!)
       return
     }
     applyFormatEdit(target, (start, end) => {
       if (samePlace(start, end)) return null
       return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }
-    })
+    }, undefined, drawn)
   }
 
   /**
@@ -3010,7 +3037,7 @@ export function useFastDocViewEditor(options: {
   /** Bumped when a caret format is set after the keys queued before it: the ribbon reads its looks again. */
   const caretFormatVersion = ref(0)
   /** A run format set at a collapsed caret: kept for the next typed text (true), or the target is not a caret (false). */
-  function setCaretFormat(target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean): boolean {
+  function setCaretFormat(target: CapturedSelection | null, format: FastDocViewRunFormat, clear: boolean, isSet: () => void = () => {}): boolean {
     const caret = !target?.selected && target?.places ? target.places : null
     if (!caret || !samePlace(caret[0], caret[1])) return false
     // keys still queued (Ctrl+B right after typing): set where they leave the caret, in turn after them (VS Code runs a
@@ -3031,11 +3058,12 @@ export function useFastDocViewEditor(options: {
           } catch (error) {
             console.error('[FastDocView] setting the caret format after the queued keys failed', error)
           }
-        }).finally(() => { pendingInputs-- })
+        }).finally(() => { pendingInputs--; isSet() })
       })
       return true
     }
     placeCaretFormat(caret[0], format, clear)
+    isSet()
     return true
   }
   function placeCaretFormat(at: Place, format: FastDocViewRunFormat, clear: boolean): void {
@@ -3058,12 +3086,13 @@ export function useFastDocViewEditor(options: {
    */
   function clearFormatting(target: CapturedSelection | null, resetParagraphs: boolean): void {
     // set now (or in turn after the keys still queued), before the edit: a key typed right after Ctrl+Space comes plain
+    const drawn = formatSent(target, {}, true)
     setCaretFormat(target, {}, true)
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (collapsed && !resetParagraphs) return null
       return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, clearFormat: true, resetParagraphs }
-    })
+    }, undefined, drawn)
   }
 
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
@@ -3351,6 +3380,7 @@ export function useFastDocViewEditor(options: {
     captureFormatTarget,
     placeToLookAt,
     caretFormatHere,
+    pendingFormatHere,
     caretFormatVersion,
     firstTextInSelection,
     selectionLooks,

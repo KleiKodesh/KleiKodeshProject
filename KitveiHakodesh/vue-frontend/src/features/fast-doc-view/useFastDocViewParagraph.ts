@@ -169,6 +169,11 @@ export function useFastDocViewParagraph(options: {
     const list = `continue:number:${lastNumber.value.format}:${lastNumber.value.text}`
     applyFrom((look) => ({ list: look?.listKind === 'number' ? 'none' : list }))
   }
+  /** The one button for both kinds: a list item, of whichever kind, loses its list; any other paragraph gets the last one used of `kind`. */
+  function toggleList(kind: 'bullet' | 'number') {
+    const list = kind === 'number' ? `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` : `bullet:${lastBullet.value}`
+    applyFrom((look) => ({ list: look?.listKind ? 'none' : list }))
+  }
   function applyBullet(bullet: string | null) {
     if (bullet) lastBullet.value = bullet
     apply({ list: bullet ? `bullet:${bullet}` : 'none' })
@@ -190,6 +195,11 @@ export function useFastDocViewParagraph(options: {
    *  OpenOrCloseUp, measured; after: no source found for Word's amount). */
   function toggleSpace(side: 'before' | 'after') {
     applyFrom((look) => side === 'before' ? { spaceBefore: (look?.spaceBefore ?? 0) > 0 ? 0 : 240 } : { spaceAfter: (look?.spaceAfter ?? 0) > 0 ? 0 : 240 })
+  }
+
+  /** As the menu's row says: the space added, or taken away. */
+  function setSpace(side: 'before' | 'after', on: boolean) {
+    apply(side === 'before' ? { spaceBefore: on ? 240 : 0 } : { spaceAfter: on ? 240 : 0 })
   }
 
   const lastShading = ref('FFFF00')
@@ -309,9 +319,11 @@ export function useFastDocViewParagraph(options: {
 
   refresh()
   return {
-    looks, showMarks, visualAlignment, align, setDirection, toggleBullets, toggleNumbering, applyBullet, applyNumbering, applyMultilevel,
-    lastBullet, lastNumber, indent, sort, lineSpacing, toggleSpace, lastShading, shade, lastBorder, border, borderLit,
+    looks, showMarks, visualAlignment, align, setDirection, toggleBullets, toggleNumbering, toggleList, applyBullet, applyNumbering, applyMultilevel,
+    lastBullet, lastNumber, indent, sort, lineSpacing, toggleSpace, setSpace, lastShading, shade, lastBorder, border, borderLit,
     dialog, openDialog, applyDialog, closeDialog, withKeys, refresh,
+    /** The look read now, not once the input rests: for a menu that opens on it. */
+    readNow: read,
   }
 }
 

@@ -45,14 +45,8 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     caretFormatVersion: computed(() => editor.caretFormatVersion.value + (note()?.caretFormatVersion.value ?? 0)),
     caretFormatHere: () => { const field = note(); return field ? field.caretFormat() : editor.caretFormatHere() },
     firstTextInSelection: () => { const field = note(); return field ? field.firstText() : editor.firstTextInSelection() },
-    selectionLooks: () => {
-      const field = note()
-      if (!field) return editor.selectionLooks()
-      const drawn = field.drawnLooks(), pending = field.caretFormat()
-      if (!pending) return drawn
-      const base = pending.clear ? { bold: false, italic: false, underline: false } : drawn
-      return { bold: pending.format.bold ?? base.bold, italic: pending.format.italic ?? base.italic, underline: pending.format.underline ?? base.underline }
-    },
+    pendingFormatHere: () => { const field = note(); return field ? field.pendingFormat() : editor.pendingFormatHere() },
+    selectionLooks: () => { const field = note(); return field ? field.looks() : editor.selectionLooks() },
     applyRunFormat: (to: Target, format: Parameters<Editor['applyRunFormat']>[1]) =>
       on(to, (field, range) => field.applyRunFormat(range, format), () => editor.applyRunFormat(to, format)),
     clearFormatting: (to: Target, resetParagraphs: boolean) =>
