@@ -94,6 +94,16 @@ namespace KitveiHakodeshLib
         /// </summary>
         public static async Task<Image> CaptureViewPictureAsync(Control host)
         {
+            byte[] png = await CaptureViewPngAsync(host, 1500);
+            return png == null ? null : Image.FromStream(new MemoryStream(png));   // the stream lives as long as the image (GDI+ reads from it)
+        }
+
+        /// <summary>
+        /// The view inside <paramref name="host"/> as PNG bytes, with its pixel size; null when there is
+        /// no view or the capture took longer than <paramref name="timeoutMs"/>.
+        /// </summary>
+        public static async Task<byte[]> CaptureViewPngAsync(Control host, int timeoutMs)
+        {
             WebView2 view = null;
             foreach (Control child in host.Controls) if (child is WebView2 w) { view = w; break; }
             if (view?.CoreWebView2 == null || view.Width <= 0) return null;
@@ -101,13 +111,27 @@ namespace KitveiHakodeshLib
             {
                 var stream = new MemoryStream();
                 Task capture = view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
-                if (await Task.WhenAny(capture, Task.Delay(1500)) != capture) return null;
+                if (await Task.WhenAny(capture, Task.Delay(timeoutMs)) != capture) return null;
                 await capture;
-                stream.Position = 0;
-                // The stream stays open: GDI+ reads from it for as long as the image lives.
-                return Image.FromStream(stream);
+                return stream.ToArray();
             }
             catch (Exception) { return null; }
+        }
+
+        /// <summary>A startup picture will get the app's last look (<see cref="SetSplashSnapshot"/>): its book waits for it.</summary>
+        public static void ExpectSplashSnapshot(Control splash)
+        {
+            if (splash is SplashOverlay overlay && !overlay.IsDisposed) overlay.ExpectSnapshot();
+        }
+
+        /// <summary>
+        /// The app's last look, already faded over the splash's BackColor, for a startup picture;
+        /// null = none (the book shows). The splash owns the image.
+        /// </summary>
+        public static void SetSplashSnapshot(Control splash, Image faded)
+        {
+            if (splash is SplashOverlay overlay && !overlay.IsDisposed) overlay.SetSnapshot(faded);
+            else faded?.Dispose();
         }
 
         /// <summary>
