@@ -191,6 +191,8 @@ export interface FastDocViewApi {
   sections(documentId: string): Promise<FastDocViewSection[]>
   /** One weight (estimated text length) per block. */
   weights(documentId: string): Promise<Int32Array>
+  /** Headings, weights, note blocks and kinds, and page breaks at once, of one version. Optional: a host without it gives headings and weights apart. */
+  lists?(documentId: string): Promise<FastDocViewWholeLists>
   /** Builds `blocks` more of the index (renders nothing) and returns the new state; its sections only when they are
    * newer than `sectionsVersion` (the version the caller holds; 0 or absent = none). */
   scan(documentId: string, blocks: number, sectionsVersion?: number): Promise<FastDocViewScanState>
@@ -262,6 +264,29 @@ export interface FastDocViewPageAnchor {
   blockIndex: number
   isAtBlockStart: boolean
   pageIndex: number
+}
+
+/** The lists' entries of blocks [first, first + lengths.length), as an edit's reply tells them. */
+export interface FastDocViewBlockLists {
+  first: number
+  lengths: ArrayLike<number>
+  headings: FastDocViewHeading[]
+  /** The block of each note reference (body order), and its kind (0 footnote, 1 endnote). */
+  noteBlocks: ArrayLike<number>
+  noteKinds: ArrayLike<number>
+  pageAnchors: FastDocViewPageAnchor[]
+}
+
+/** What `fastDocViewLists` returns: every list the page holds of the whole document, of one `version`. */
+export interface FastDocViewWholeLists {
+  version: number
+  /** False: the index is still being built, the lists hold what is known so far. */
+  isComplete: boolean
+  lengths: Int32Array
+  headings: readonly FastDocViewHeading[]
+  noteBlocks: Int32Array
+  noteKinds: Uint8Array
+  pageAnchors: readonly FastDocViewPageAnchor[]
 }
 
 /** What `fastDocViewPicture` returns: one picture's bytes. */
@@ -365,6 +390,10 @@ const serviceFastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewSection[]>('fastDocViewSections', { documentId })) ?? [],
   weights: async (documentId) =>
     decodeFastDocViewWeights(await serviceCall<Uint8Array>('fastDocViewWeights', { documentId })),
+  lists: async (documentId) => {
+    const reply = await serviceCall<Omit<FastDocViewWholeLists, 'lengths' | 'noteBlocks'> & { lengths: Uint8Array; noteBlocks: Uint8Array }>('fastDocViewLists', { documentId })
+    return { ...reply, lengths: decodeFastDocViewWeights(reply.lengths), noteBlocks: decodeFastDocViewWeights(reply.noteBlocks) }
+  },
   scan: (documentId, blocks, sectionsVersion) =>
     serviceCall<FastDocViewScanState>('fastDocViewScan', { documentId, blocks, sectionsVersion: sectionsVersion ?? 0 }),
   pictureSource: async (documentId, pictureId) => {

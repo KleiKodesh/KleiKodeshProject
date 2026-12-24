@@ -13,6 +13,7 @@ import {
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
+import { withDraws, type FastDocViewDraw } from './fastDocViewLists'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
@@ -98,7 +99,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   const isIndexComplete = ref(true)
   /** The background index build gave up after its retries: the count stops at what is known. */
   const indexBuildFailed = ref(false)
-  const headings = shallowRef<FastDocViewHeading[]>([])
+  const headings = shallowRef<readonly FastDocViewHeading[]>([])
   const weights = shallowRef<Int32Array | null>(null)
   /** Page text width per section (block order); empty until loaded. */
   const sections = shallowRef<FastDocViewSection[]>([])
@@ -242,6 +243,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const stops = [
       held.onReplaced((saved) => followSavedCopy(held, saved)),
       held.onContentChanged((change) => followContentChange(held, change)),
+      held.lists.onRead(() => { if (copy === held) takeLists() }),
       // after the retiring holder's own open began (it opens right after retiring): this view attaches to that copy
       held.onRetired(() => { void Promise.resolve().then(() => { if (copy === held) void reopenOrShowFailure(reopenCopy) }) }),
     ]
@@ -277,12 +279,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (!saved.isIndexComplete) void buildIndexInBackground(saved.documentId, generation)
   }
 
-  /** Outline loads: only the latest one's answer is taken. */
-  let outlineToken = 0
-  /** The outline asked again a moment after content changes stop (typing changes headings' text, not each key's worth). */
-  let isOutlineDue = false
+  /** The lists read whole a moment after changes stop: only after a change that did not tell its part of them. */
   const loadOutlineSoon = useDebounceFn(() => {
-    isOutlineDue = false
     if (summary.value) void loadOutline(summary.value.documentId, openGeneration)
   }, 500)
 
@@ -291,8 +289,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * the copy's plus this, so a change from another holder meanwhile keeps the view's own blocks.
    */
   let localDelta = 0
-  /** Structural edits this view drew (an Enter, a join) whose change has not come back: the file numbers blocks the old way. */
-  let unacknowledgedDraws = 0
+  /** Structural edits this view drew (an Enter, a join) whose change has not come back, in order: the file numbers blocks the old way. */
+  let pendingDraws: FastDocViewDraw[] = []
   /** Own drawn edits whose change came back as the whole content (the live test reads it). */
   let ownEditsCameBackWhole = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
@@ -339,11 +337,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // still queued after it stay counted (the notebook marks the view stale and draws it whole once they are in).
       if (change.origin !== undefined && change.origin === origin) {
         ownEditsCameBackWhole++
-        editTrail('own edit came back whole', () => ({ localDelta, unacknowledgedDraws, shift: change.drawnShift, count: change.blockCount }))
-        if (unacknowledgedDraws > 0) {
-          unacknowledgedDraws--
+        editTrail('own edit came back whole', () => ({ localDelta, pendingDraws: pendingDraws.length, shift: change.drawnShift, count: change.blockCount }))
+        if (pendingDraws.length > 0) {
+          pendingDraws.shift()
           localDelta -= change.drawnShift ?? 0
-          if (unacknowledgedDraws === 0) localDelta = 0
+          if (pendingDraws.length === 0) localDelta = 0
         }
       }
       const count = change.blockCount + localDelta
@@ -355,25 +353,33 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     } else if (change.origin === origin) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const structural = !(change.newLast === change.oldLast && change.first === change.oldLast)
-      if (structural && unacknowledgedDraws > 0) {
-        unacknowledgedDraws--
+      if (structural && pendingDraws.length > 0) {
+        pendingDraws.shift()
         localDelta -= change.newLast - change.oldLast
-        if (unacknowledgedDraws === 0) localDelta = 0
+        if (pendingDraws.length === 0) localDelta = 0
       }
       if (change.newLast === change.oldLast && change.first === change.oldLast) {
         cache.markStale([change.first])
         blocksChanged(change.first, change.first, change.first, true)
       } else {
-        markStaleFrom(change.first)
+        // the later blocks only where the file says their numbers differ (not told: any may)
+        const isTold = change.renumbersFrom !== undefined
+        if (isTold) cache.markStaleRange(change.first, change.newLast)
+        else markStaleFrom(change.first)
+        // told by the file's numbering: the draws still out may have moved those blocks
+        const renumbersFrom = change.renumbersFrom == null ? undefined : pendingDraws.length ? change.newLast + 1 : change.renumbersFrom
+        if (renumbersFrom !== undefined) markStaleFrom(renumbersFrom)
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+        if (renumbersFrom !== undefined && renumbersFrom < blockCount.value) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
-      // a changed count has every later block drawn again anyway
-      const renumbersFrom = change.newLast !== change.oldLast ? undefined : change.renumbersFrom ?? (change.renumbersLists ? change.newLast + 1 : undefined)
-      if (change.newLast !== change.oldLast || renumbersFrom !== undefined) markStaleFrom(renumbersFrom ?? change.newLast + 1)
+      // not told: any later number may differ after a changed count or a list item's change
+      const isTold = change.renumbersFrom !== undefined, isMoved = change.newLast !== change.oldLast
+      const renumbersFrom = change.renumbersFrom ?? (!isTold && change.renumbersLists && !isMoved ? change.newLast + 1 : undefined)
+      if (renumbersFrom !== undefined || (isMoved && !isTold)) markStaleFrom(renumbersFrom ?? change.newLast + 1)
       storeDrawn(change)
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
@@ -384,10 +390,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
-    // typing in a paragraph that is no heading: the headings hold, and one length a letter off moves no scroll bar - both lists were read again
-    // after each pause in typing (VS Code reads nothing whole: textModel.ts _doApplyEdits tells the changed lines). One due already waits on, as before.
-    if (change.kind === 'blocks' && change.outlineKept && !isOutlineDue) return
-    isOutlineDue = true
+    takeLists()
+    // the change told its part of the lists (VS Code reads nothing whole: textModel.ts _doApplyEdits tells the changed lines)
+    if (held.lists.isCurrent) return
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
   }
 
@@ -397,7 +402,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function storeDrawn(change: Extract<FastDocViewContentChange, { kind: 'blocks' }>) {
     const drawn = change.drawnBlocks
-    if (!drawn || unacknowledgedDraws > 0 || drawn.length !== change.newLast - change.first + 1 || drawn.some((block, i) => block.index !== change.first + i)) return
+    if (!drawn || pendingDraws.length > 0 || drawn.length !== change.newLast - change.first + 1 || drawn.some((block, i) => block.index !== change.first + i)) return
     const held = options.isBlockHeld
     cache.store(held ? drawn.filter((block) => !(held(block.index) && cache.has(block.index))) : drawn, [change.first, change.newLast + 1], retainedRanges())
   }
@@ -407,7 +412,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (!summary.value) return
     contentEpoch++
     localDelta = 0
-    unacknowledgedDraws = 0
+    pendingDraws = []
     const countBefore = blockCount.value
     if (copy && copy.summary.blockCount !== blockCount.value) {
       if (copy.summary.blockCount < blockCount.value) cache.splice(copy.summary.blockCount, blockCount.value - 1, copy.summary.blockCount - 1, withIndex)
@@ -419,6 +424,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     // the count unchanged: only read again (the Pages view lays out a page when it is shown); else renumbered from 0
     if (countBefore === blockCount.value) blocksChanged(0, countBefore - 1, countBefore - 1, false, true)
     else blocksChanged(0, countBefore - 1, blockCount.value - 1)
+    takeLists()
   }
 
   /** Editing mode: these blocks fetched from the file again now (a drawing found to differ from the file's text). */
@@ -462,16 +468,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.store(drawn.map((one, i) => ({ index: first + i, kind: one.kind, html: one.html, notes: [] })), [first, newLast + 1], retainedRanges())
     blockCount.value += newLast - oldLast
     localDelta += newLast - oldLast
-    unacknowledgedDraws++
+    pendingDraws.push({ first, oldLast, newLast })
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
     for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, true)
+    takeLists()
     blocksChanged(first, oldLast, newLast)
   }
 
   function applySummary(opened: FastDocViewSummary) {
     localDelta = 0
-    unacknowledgedDraws = 0
+    pendingDraws = []
     summary.value = opened
     blockCount.value = opened.blockCount
     isIndexComplete.value = opened.isIndexComplete
@@ -480,22 +487,29 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.clear()
   }
 
+  /** The copy's lists as this view numbers its blocks: what it drew and the file does not hold yet is put on top. */
+  function takeLists() {
+    const held = copy, lists = held?.lists.held
+    if (!held || !lists) return        // not read yet: what is shown stays
+    const shown = withDraws(lists.lengths, lists.headings, pendingDraws)
+    headings.value = shown.headings
+    weights.value = shown.lengths
+    // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
+    // for every view that attaches later
+    if (summary.value?.isIndexComplete && held.lists.isCurrent && summary.value.headingCount !== lists.headings.length) {
+      summary.value = { ...summary.value, headingCount: lists.headings.length }
+      held.noteHeadingCount(lists.headings.length)
+    }
+  }
+
+  /** The lists read whole, unless the copy's are current (another view read them, or a save's went over): then only taken. */
   async function loadOutline(documentId: string, generation: number) {
-    const token = ++outlineToken
+    const held = copy
+    if (!held || generation !== openGeneration) return
     try {
       // Sections (the margins) are not fetched here: they arrive with the open and scan replies.
-      // Weights only once the index is complete: rowWeights takes them only when they cover every block.
-      const withWeights = summary.value?.documentId === documentId && summary.value.isIndexComplete
-      const [loadedHeadings, loadedWeights] = await Promise.all([api.headings(documentId), withWeights ? api.weights(documentId) : Promise.resolve(null)])
-      if (generation !== openGeneration || summary.value?.documentId !== documentId || token !== outlineToken) return
-      headings.value = loadedHeadings
-      weights.value = loadedWeights
-      // the complete index's heading count (the open reply's counted only the part indexed then): for this view and
-      // for every view that attaches later
-      if (summary.value.isIndexComplete && summary.value.headingCount !== loadedHeadings.length) {
-        summary.value = { ...summary.value, headingCount: loadedHeadings.length }
-        if (copy?.documentId === documentId) copy.noteHeadingCount(loadedHeadings.length)
-      }
+      if (held.lists.isCurrent) takeLists()
+      else await held.lists.load()       // (onRead takes them)
     } catch (caught) {
       // The outline is a convenience: the text reads without it. A changed file reopens (which loads it again).
       void reopenIfSourceChanged(caught, documentId)
@@ -679,7 +693,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     const epoch = contentEpoch
     // asked while this view's own Enter / join is not in the file: the file's numbering is not the cache's - asked again
     // once the change comes back (it bumps the refetch), not at once (no loop of asks meanwhile)
-    const numberedOld = unacknowledgedDraws > 0
+    const numberedOld = pendingDraws.length > 0
     let fetched
     try {
       fetched = await api.blocks(documentId, start, count)
@@ -994,7 +1008,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     /** Own drawn edits whose change came back as the whole content (the live test). */
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     /** Enters / joins drawn here whose change has not come back: fetches are refused meanwhile (the live test reads it). */
-    unacknowledgedDraws: () => unacknowledgedDraws,
+    unacknowledgedDraws: () => pendingDraws.length,
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */

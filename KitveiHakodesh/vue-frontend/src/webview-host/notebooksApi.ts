@@ -3,7 +3,7 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { serviceCall } from './serviceClient'
-import type { FastDocViewBlock, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+import type { FastDocViewBlock, FastDocViewBlockLists, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -33,8 +33,11 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
   changedBlocks?: number[] | null
-  /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
+  /** The block ranges the edit, or the steps undone, changed, in the order they were made (empty: nothing changed) */
   blocksChanged?: FastDocViewBlocksChange[] | null
+  /** The version of the copy's lists (fastDocViewLists) before and after this action */
+  listsFrom?: number
+  listsVersion?: number
   /** Asked with `returnsBlocks`: the blocks the edit changed, as drawn now; null: too many, or in several places (asked for as shown) */
   drawnBlocks?: FastDocViewBlock[] | null
   /** With `drawnBlocks`, 'undo' / 'redo': the text of `caretBlock`, as edits count its places */
@@ -43,8 +46,6 @@ export interface FastDocViewEditResult {
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
-  /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
-  outlineKept?: boolean
   /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
   noteOrdinal?: number
 }
@@ -60,6 +61,8 @@ export interface FastDocViewBlocksChange {
   isWhole: boolean
   /** the blocks really changed, [first, last] pairs; null: the whole range */
   changedBlocks?: number[] | null
+  /** the lists' entries of the changed blocks, one a pair of `changedBlocks` (else one, of the whole range); null: not told */
+  lists?: FastDocViewBlockLists[] | null
 }
 
 /** A save: the saved file opened again, or `changedOutside` (nothing written, the edits kept: ask the user). */
@@ -70,6 +73,8 @@ export interface FastDocViewSaveResult {
   cannotOverwrite: boolean
   /** Undo goes on across the save (false: the saved file differed, undo starts anew). */
   historyKept: boolean
+  /** The version of the lists that went over to the saved copy; 0: its lists are its own */
+  listsVersion?: number
 }
 
 /** The service's error when the file changed on disk while unsaved edits are held (the copy stays open). */

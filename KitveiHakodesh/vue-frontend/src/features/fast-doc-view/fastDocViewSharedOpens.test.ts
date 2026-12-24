@@ -137,39 +137,37 @@ describe('fastDocViewSharedOpens', () => {
     expect(closed).toEqual(['saved-1'])
   })
 
-  it('typing in a paragraph that is no heading asks for no headings and no lengths; an Enter and typing in a heading do', async () => {
+  it('edits that tell their lists have nothing read whole, for any view; the views hold them at once', async () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
     const { api, opened } = fakeApi()
-    const headings = vi.fn(async () => []), weights = vi.fn(async () => new Int32Array(10))
-    const fullApi = {
-      ...api, headings, weights,
-      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
-    } as unknown as FastDocViewApi
+    const lists = vi.fn(async () => ({ version: 1, isComplete: true, lengths: new Int32Array(10).fill(5), headings: [{ blockIndex: 6, level: 1, text: 'h' }], noteBlocks: new Int32Array(0), noteKinds: new Uint8Array(0), pageAnchors: [] }))
+    const fullApi = { ...api, lists, open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) } } as unknown as FastDocViewApi
     const scope = effectScope()
-    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
     onTestFinished(() => scope.stop())
-    await view.open('C:/x.docx')
+    const [one, two] = scope.run(() => [useFastDocViewDocument({ api: fullApi }), useFastDocViewDocument({ api: fullApi })])!
+    await Promise.all([one!.open('C:/x.docx'), two!.open('C:/x.docx')])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(lists).toHaveBeenCalledTimes(1)
     const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    const made = (lengths: number[]) => [{ first: 3, lengths, headings: [], noteBlocks: [], noteKinds: [], pageAnchors: [] }]
+    // an Enter this view drew: its rows keep their weights before the file has it
+    one!.drawLocally(3, 3, [{ kind: 'paragraph', html: '' }, { kind: 'paragraph', html: '' }])
+    expect([...one!.rowWeights.value!]).toEqual([5, 5, 5, 3, 3, 5, 5, 5, 5, 5, 5])
+    expect(one!.headings.value[0]!.blockIndex).toBe(7)
+    expect(two!.headings.value[0]!.blockIndex).toBe(6)
+    editor.noteListsTold({ listsFrom: 1, listsVersion: 2, blocksChanged: [{ first: 3, oldLast: 3, newLast: 4, lists: made([1, 4]) }] })
+    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4, renumbersFrom: null })
+    expect([...two!.rowWeights.value!]).toEqual([5, 5, 5, 1, 4, 5, 5, 5, 5, 5, 5])
+    expect(two!.headings.value[0]!.blockIndex).toBe(7)
+    editor.replace(summaryOf('doc-2', { isIndexComplete: true, blockCount: 11, knownBlockCount: 11 }), 2)
     await vi.advanceTimersByTimeAsync(1000)
-    const asked = () => [headings.mock.calls.length, weights.mock.calls.length]
-    const [first] = asked()
-    const letter = (outlineKept: boolean) => editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, outlineKept })
-    letter(true)
+    expect(lists).toHaveBeenCalledTimes(1)
+    // one that tells nothing: read once, a moment later, for both views
+    editor.noteListsTold({ listsFrom: 2, listsVersion: 3, blocksChanged: [{ first: 0, oldLast: 10, newLast: 10, isWhole: true }] })
+    editor.noteContentChanged({ kind: 'all', blockCount: 11 })
     await vi.advanceTimersByTimeAsync(1000)
-    expect(asked()).toEqual([first, first])
-    expect(view.rowWeights.value).toHaveLength(10)
-    letter(false)                                       // a heading's letter
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(asked()).toEqual([first! + 1, first! + 1])
-    // an Enter's request is due: typing right after it still puts it off until the keys stop
-    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
-    await vi.advanceTimersByTimeAsync(300)
-    letter(true)
-    await vi.advanceTimersByTimeAsync(300)
-    expect(asked()).toEqual([first! + 1, first! + 1])
-    await vi.advanceTimersByTimeAsync(300)
-    expect(asked()).toEqual([first! + 2, first! + 2])
+    expect(lists).toHaveBeenCalledTimes(2)
   })
 
   it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {

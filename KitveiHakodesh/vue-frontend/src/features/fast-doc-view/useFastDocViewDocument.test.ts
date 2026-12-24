@@ -103,7 +103,7 @@ describe('useFastDocViewDocument', () => {
     const scope = effectScope()
     const document = scope.run(() => useFastDocViewDocument({ api, isBlockHeld: (index) => index === 12 }))!
     await document.open('C:/drawn.docx')
-    await document.ensureRange(0, 40)
+    await document.ensureBlocks(0, 40)
     await flush()
     const other = await acquireSharedOpen(api, 'C:/drawn.docx', 'other')      // the notebook's hold: it tells the edits
     const asked = () => calls.filter((call) => call.op === 'blocks').length

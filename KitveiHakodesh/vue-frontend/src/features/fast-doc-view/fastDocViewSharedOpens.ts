@@ -1,5 +1,6 @@
-import type { FastDocViewApi, FastDocViewBlock, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewApi, FastDocViewBlock, FastDocViewScanState, FastDocViewSection, FastDocViewSummary, FastDocViewWholeLists } from '@/webview-host/fastDocViewApi'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
+import { FastDocViewLists, type FastDocViewListsTold } from './fastDocViewLists'
 import { logged } from '@/utils/errorLog'
 
 /**
@@ -33,6 +34,8 @@ interface SharedOpen {
   /** The openId the service's open runs under (the one `cancelOpen` must name). */
   creatorOpenId: string
   retired: boolean
+  /** What the page holds of the whole document (headings, lengths, note references), once for all views. */
+  lists: FastDocViewLists
 }
 
 /**
@@ -44,11 +47,10 @@ export type FastDocViewContentChange =
   /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
   /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
-  /** `renumbersFrom`: the same, from this block on (an undo tells where) */
+  /** `renumbersFrom`: the same, from this block on, as the file tells it; null: none do. Absent: not told */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
-  /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
   /** `drawnBlocks`: every block of [first, newLast] as the file has it now (it came with the edit's reply): shown without a fetch. */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; drawnBlocks?: readonly FastDocViewBlock[]; outlineKept?: boolean }
+  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number | null; changedBlocks?: readonly number[]; drawnBlocks?: readonly FastDocViewBlock[] }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 
@@ -58,20 +60,25 @@ export interface SharedOpenHandle {
   readonly documentId: string
   /** The copy's facts as last known by any of its holders. */
   readonly summary: FastDocViewSummary
+  /** The copy's lists, kept by what its edits tell. */
+  readonly lists: FastDocViewLists
   /** Called when another holder's save gave the copy a new id; `summary` is the saved file's. Returns the unsubscribe. */
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void
   /** Another holder changed the copy's content (an edit, a journal replayed). Returns the unsubscribe. */
   onContentChanged(listener: (change: FastDocViewContentChange) => void): () => void
   /** Another holder found the copy stale (`retire`): this holder opens the file again. Returns the unsubscribe. */
   onRetired(listener: () => void): () => void
+  /** This holder's edit came back: what it says of the lists. Before its `noteContentChanged`, which has the views read them. */
+  noteListsTold(told: FastDocViewListsTold): void
   /** This holder changed the copy's content: kept in its summary (the block count) and told to every other holder. */
   noteContentChanged(change: FastDocViewContentChange): void
   /** A scan step's state: kept in the copy's summary (counts only grow, newer sections win). Returns the merged summary. */
   noteScanState(state: FastDocViewScanState): FastDocViewSummary
   /** The heading count the complete index knows (the open reply's may be partial). */
   noteHeadingCount(count: number): void
-  /** A save opened the saved file again: the copy is that one now, under `summary.documentId`; every other holder is told. */
-  replace(summary: FastDocViewSummary): void
+  /** A save opened the saved file again: the copy is that one now, under `summary.documentId`; every other holder is told.
+   * `listsVersion`: the lists went over to it (0 or absent: read anew). */
+  replace(summary: FastDocViewSummary, listsVersion?: number): void
   /** The copy is stale: the next open of its file opens a fresh one; every other holder is told. */
   retire(): void
   /** Lets go (once; later calls do nothing). The last holder closes the copy in the service. */
@@ -132,6 +139,7 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
 
   get documentId(): string { return this.entry.summary!.documentId }
   get summary(): FastDocViewSummary { return this.entry.summary! }
+  get lists(): FastDocViewLists { return this.entry.lists }
 
   onReplaced(listener: (summary: FastDocViewSummary) => void): () => void {
     this.listeners.add(listener)
@@ -163,6 +171,10 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     for (const listener of [...this.retiredListeners]) listener()
   }
 
+  noteListsTold(told: FastDocViewListsTold): void {
+    if (!this.released) this.entry.lists.tell(told)
+  }
+
   noteContentChanged(change: FastDocViewContentChange): void {
     if (this.released) return
     const current = this.entry.summary!
@@ -181,12 +193,13 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     this.entry.summary = { ...this.entry.summary!, headingCount: count }
   }
 
-  replace(summary: FastDocViewSummary): void {
+  replace(summary: FastDocViewSummary, listsVersion?: number): void {
     if (this.released) return
     const registry = registryOf(this.api)
     const oldId = this.entry.summary!.documentId
     if (registry.byId.get(oldId) === this.entry) registry.byId.delete(oldId)
     this.entry.summary = summary
+    this.entry.lists.replaced(listsVersion)
     registry.byId.set(summary.documentId, this.entry)
     for (const other of this.entry.handles) if (other !== this) other.tellReplaced(summary)
   }
@@ -207,12 +220,20 @@ class SharedOpenHandleImpl implements SharedOpenHandle {
     this.retiredListeners.clear()
     this.entry.handles.delete(this)
     if (--this.entry.holders > 0) return Promise.resolve()
+    this.entry.lists.close()
     const registry = registryOf(this.api)
     if (registry.byKey.get(this.entry.key) === this.entry) registry.byKey.delete(this.entry.key)
     const documentId = this.entry.summary!.documentId
     if (registry.byId.get(documentId) === this.entry) registry.byId.delete(documentId)
     return this.api.close(documentId)
   }
+}
+
+/** Every list of the copy; a host that has no such call (a test rig): the two the text view needs, of no version - any edit has them read again. */
+async function readLists(api: FastDocViewApi, documentId: string, isIndexComplete: boolean): Promise<FastDocViewWholeLists> {
+  if (api.lists) return api.lists(documentId)
+  const [headings, lengths] = await Promise.all([api.headings(documentId), isIndexComplete ? api.weights(documentId) : new Int32Array(0)])
+  return { version: 0, isComplete: isIndexComplete, headings, lengths, noteBlocks: new Int32Array(0), noteKinds: new Uint8Array(0), pageAnchors: [] }
 }
 
 /** Opens `path` or attaches to its open copy. Every resolved handle must be released once. */
@@ -223,6 +244,11 @@ export function acquireSharedOpen(api: FastDocViewApi, path: string, openId: str
   if (!entry) {
     const created: SharedOpen = {
       key, opened: null!, summary: null, holders: 0, handles: new Set(), openIds: new Set(), creatorOpenId: openId, retired: false,
+      lists: new FastDocViewLists({
+        documentId: () => created.summary!.documentId,
+        isIndexComplete: () => created.summary!.isIndexComplete,
+        read: (documentId) => readLists(api, documentId, created.summary!.isIndexComplete),
+      }),
     }
     created.opened = api.open(path, openId).then(
       (summary) => {

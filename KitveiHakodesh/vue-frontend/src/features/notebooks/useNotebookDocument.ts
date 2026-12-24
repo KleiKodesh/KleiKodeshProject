@@ -624,12 +624,18 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const undone = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && result.blocksChanged
       && !result.blocksChanged.some((one) => one.isWhole)
       && result.blocksChanged.reduce((count, one) => count + one.newLast - one.oldLast, before) === result.blockCount ? result.blocksChanged : null
+    // before the content change, which has the views take the lists. A copy opened again meanwhile has lists of its own, not read yet
+    copy?.noteListsTold(result)
+    // an edit's own change says which later blocks show other numbers (null: none); not told when it reached outside the blocks the page sent
+    const [made] = result.blocksChanged ?? []
+    const renumbersFrom = result.listsVersion !== undefined && result.blocksChanged?.length === 1 && made && !made.isWhole && 'block' in action && made.first >= action.block
+      && made.oldLast <= last && made.newLast - made.oldLast === result.blockCount - before ? made.renumbersFrom ?? null : undefined
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
-      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined,
+      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? null, changedBlocks: one.changedBlocks ?? undefined,
       drawnBlocks: undone.length === 1 ? result.drawnBlocks ?? undefined : undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          outlineKept: action.action === 'text' && result.outlineKept === true,
+          renumbersFrom,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined,
@@ -744,7 +750,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** The saved file opened again: its copy is the one edited now (the undo history went over to it). */
   function adoptSaved(saved: FastDocViewSaveResult): void {
     // the copy's holders follow it to the new id (no reopen, no redraw)
-    copy?.replace(saved.summary!)
+    copy?.replace(saved.summary!, saved.listsVersion)
     summary.value = saved.summary!
     if (!saved.historyKept) firstView()?.notify('undoDropped')      // the old text undo needs could not be kept (a full disk)
     hasUnsavedEdits.value = false      // the saved file holds the same paragraphs: their texts stay known
