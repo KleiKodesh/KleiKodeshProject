@@ -38,3 +38,12 @@ large, risky or touches core behaviour. In doubt, use one. This wins over older 
    - Locally: quick, targeted checks that this machine can run.
    - GitHub Actions: full builds, full suites, long runs, speed numbers, and what needs Windows or MS Word. Group
      changes so that one run covers them.
+   - Do not set up the same environment and data again and again in GitHub Actions: cache dependencies and test data
+     between runs, reuse what an earlier run already built (artifacts, releases), put checks that need the same setup in
+     one job, and re-run only the failed jobs. A cache key follows what it holds, so stale data is never tested.
+9. **Build or type check when it is worth it.** Not after every small edit, where it only holds up the work.
+   - Prudent: a changed signature, type, interface or shared code; project files, dependencies or a submodule pin; a
+     large or risky change; before a release; before others build on it.
+   - Skip: docs, wording, comments, or a small edit that clearly cannot break the build. Several small edits: one check
+     at the end.
+   - While a build runs, go on with other work. Say in the reply what was not built.

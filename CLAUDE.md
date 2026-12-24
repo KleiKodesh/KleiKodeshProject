@@ -64,7 +64,7 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before a
   commit, unless the change is clearly simple (orchestrator skill; user, 2026-12-25). Build + type check run in GitHub Actions (`branch-check.yml`: after pushing to
   master, `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches
-  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there whenever possible,
+  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there when it is worth it (orchestrator skill, rule 9),
   and say in the reply what was verified in CI and what was not.
 - Cloud sessions, when the task is done: end the reply with one line saying whether the session
   can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
