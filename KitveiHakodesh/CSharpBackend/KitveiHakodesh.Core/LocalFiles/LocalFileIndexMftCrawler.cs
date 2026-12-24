@@ -623,6 +623,9 @@ namespace KitveiHakodesh.Core.LocalFiles
             return result;
         }
 
+        /// <summary>MFT record number of an NTFS volume's root folder.</summary>
+        private const ulong NtfsRootFrn = 5;
+
         /// <summary>
         /// Resolves a full path for an FRN using a snapshot dictionary.
         /// Returns null if the ancestor chain cannot be resolved (e.g. entry was deleted)
@@ -637,6 +640,9 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             for (int depth = 0; depth < 64; depth++)
             {
+                // The volume's root folder ends the chain. FSCTL_ENUM_USN_DATA need not list it, and
+                // requiring it in the snapshot dropped every file the journal added.
+                if (curParent == NtfsRootFrn) break;
                 MftSnapshotEntry entry;
                 if (!snapshot.TryGetValue(curParent, out entry)) return null;
                 // Stop at the MFT volume root (self-referential FRN or the "." entry).
