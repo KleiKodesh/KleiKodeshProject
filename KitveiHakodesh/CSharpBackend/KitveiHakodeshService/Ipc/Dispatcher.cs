@@ -265,6 +265,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEdits(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveEditsArgs>(req.Args))));
+                case "fastDocViewKeptVersions":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.FastDocView.FastDocViewKeptVersions.Ask(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewKeptVersionsArgs>(req.Args))));
                 // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
                 case "notebookFile":
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookFiles.Locate(MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookFileArgs>(req.Args))));

@@ -1,4 +1,5 @@
 using FastDocView.Docx;
+using KitveiHakodesh.Core.FastDocView;
 using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.Notebooks;
 
@@ -56,13 +57,26 @@ public static class NotebookSetAsideCheck
         Expect(found.Exists && Holds(one, "one"), "the missing notebook is found with its words, no empty one made");
         Expect(Pass() is { MovedToDeleted: 0, Uploaded: 0 }, "and its backup is still its own");
 
-        Expect(!Locate(from, "four", create: false).Exists && DocxSetAside.KeptOf(four) is { } older && Holds(older, "four"), "deleted after a save that finished: it does not come back, its older version is kept");
+        Expect(!Locate(from, "four", create: false).Exists && DocxSetAside.KeptFilesOf(four) is [{ } older] && Holds(older, "four"), "deleted after a save that finished: it does not come back, its older version is kept");
         DocxSetAside.FilesOf(four).ToList().ForEach(File.Delete);
         File.Delete(DocxSetAside.OriginalPathFor(one).Replace(".fdvold", ".test.tmp"));
+
+        // its new version taken by a cleaning program: nothing brings the notebook back, the version kept of it is told, once for ever
+        string swept = Make("swept");
+        File.Move(swept, DocxSetAside.OriginalPathFor(swept));
+        string[] Told(params string[] told) => FastDocViewKeptVersions.Ask(new FastDocViewKeptVersionsArgs { Path = swept, Told = told }).Paths;
+        bool isThere = Locate(from, "swept", create: false).Exists;
+        string[] untold = Told();
+        Expect(!isThere && untold is [{ } keptOne] && Path.GetExtension(keptOne) == ".docx" && Holds(keptOne, "swept"), "missing for good: the version kept of it is named for the user: " + string.Join(", ", untold.Select(Path.GetFileName)));
+        Expect(Told().Length == 1, "until the user was told");
+        Expect(Told(untold).Length == 0 && Told().Length == 0, "then never again");
+        // the notebook is there again, and the folder moves: the kept version goes along with it, not as a notebook of its own
+        File.WriteAllText(swept, "the words of swept");
 
         CutShort(one);
         NotebooksMoveResult moved = NotebookFiles.MoveTo(new NotebooksMoveArgs { From = from, To = to });
         Expect(moved.Skipped == 0 && !Directory.EnumerateFileSystemEntries(from).Any(), $"the notebooks folder moved, nothing left in the old one ({moved.Moved} moved, {moved.Skipped} left)");
+        Expect(moved.Moved == 2 && DocxSetAside.KeptFilesOf(Path.Combine(to, "shelf", "swept.docx")).Length == 1, $"a kept version moved with its notebook, not counted as one ({moved.Moved})");
         foreach (string title in new[] { "one", "two", "kept" })
             Expect(Holds(Locate(to, title, create: true).Path, title), "found in the new folder with its words: " + title);
 
@@ -84,7 +98,7 @@ public static class NotebookSetAsideCheck
             else
             {
                 string bin = Path.Combine(Path.GetPathRoot(binned)!, "$Recycle.Bin");
-                bool inBin = Directory.EnumerateFiles(bin, "$R*.fdvkept", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 })
+                bool inBin = Directory.EnumerateFiles(bin, "$R*.docx", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 })
                                       .Any(file => File.ReadAllText(file) == words);
                 Expect(answer is null && DocxSetAside.FilesOf(binned).Length == 0 && inBin, $"to the Recycle Bin: the version kept beside the notebook is there too ({answer ?? "deleted"}, in the bin: {inBin})");
             }

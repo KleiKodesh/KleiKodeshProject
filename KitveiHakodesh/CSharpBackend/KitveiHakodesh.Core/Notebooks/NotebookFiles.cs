@@ -85,6 +85,7 @@ public static class NotebookFiles
             throw new ArgumentException("The new notebooks folder is inside the old one.", nameof(args));
         foreach (string file in Directory.EnumerateFiles(from, "*.docx", SearchOption.AllDirectories))
         {
+            if (DocxSetAside.IsKept(file)) continue;      // goes with its notebook, or stays with it, below
             string target = Path.Combine(to, Path.GetRelativePath(from, file));
             try
             {

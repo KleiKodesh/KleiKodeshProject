@@ -12,7 +12,8 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// <see cref="Offset"/>), "join" (the paragraph and the next become one), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
-/// took the file's version after it changed outside; the page opens it again), "undo", "redo", "flush" (the crash journal
+/// took the file's version after it changed outside; the page opens it again), "deleted" (the same once
+/// the user deleted the file: edits of other app versions go too), "undo", "redo", "flush" (the crash journal
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
 /// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
@@ -429,8 +430,9 @@ public sealed class FastDocViewEditResult
     public bool DroppedEdits { get; set; }
     /// <summary>"start": unsaved edits of an earlier session whose file was changed outside since were saved as this separate file.</summary>
     public string? RescuedPath { get; set; }
-    /// <summary>"start": the newest other version of the document kept beside it (DocxSetAside's .fdvkept: a save cut short, or another program saving just then); each is told once a run.</summary>
-    public string? KeptVersionPath { get; set; }
+    /// <summary>"start": the other versions of the document kept beside it (DocxSetAside.KeptFilesOf: a save cut short, or another program saving just then),
+    /// newest first, until the page says the user was told (<see cref="FastDocViewKeptVersions"/>).</summary>
+    public string[] KeptVersionPaths { get; set; } = [];
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
@@ -570,9 +572,6 @@ public sealed partial class FastDocViewOpenDocuments
     /// </summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> _startGates = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The kept versions the user was told of in this run of the service.</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _keptVersionsTold = new(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>Blocks one index step scans under the document's lock: a reader's fetches on a shared copy go between steps.</summary>
     private const int StartScanStepBlocks = 2000;
 
@@ -600,7 +599,7 @@ public sealed partial class FastDocViewOpenDocuments
             FastDocViewEditResult started = ApplyEditAction(args);
             started.RescuedPath = rescued;
             started.DroppedEdits |= unreadable;
-            if (DocxSetAside.KeptOf(path) is { } kept && _keptVersionsTold.TryAdd(kept, true)) started.KeptVersionPath = kept;
+            started.KeptVersionPaths = FastDocViewKeptVersions.Untold(path);
             return started;
         }
     }
@@ -705,6 +704,9 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "revert":
                     docx.DiscardJournal();
+                    break;
+                case "deleted":
+                    docx.DiscardJournal(withOtherVersions: true);
                     break;
                 case "text":
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
@@ -918,7 +920,7 @@ public sealed partial class FastDocViewOpenDocuments
             if (LogsEditTimings) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms"));
             KeepOriginalMeanwhile(flushed);
         }
-        if (args.Action == "revert") Close(args.DocumentId);
+        if (args.Action is "revert" or "deleted") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
         return edited;

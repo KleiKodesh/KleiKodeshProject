@@ -25,9 +25,9 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
       else hostWindow.alert(t('notebooks.keepAsCopyFailed', { message: messageOf(kept.error) }))
     },
   )
-  notebook.onNotice((notice, path) => {
+  notebook.onNotice((notice, path, count) => {
     if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
-    else if (notice === 'keptVersion') showToast(t('notebooks.keptVersion'), { duration: 10000, onClick: () => { void revealFileInFolder(path!) } })
+    else if (notice === 'keptVersion') showToast(t('notebooks.keptVersion', { count: count! }), { duration: 10000, onClick: () => { void revealFileInFolder(path!) } })
     else if (notice === 'undoDropped') showToast(t('notebooks.undoDropped'), { variant: 'error', duration: 8000 })
     else if (notice === 'recovered') onRecovered()
     else if (notice === 'rescuedEdits') onRescued(path!)
