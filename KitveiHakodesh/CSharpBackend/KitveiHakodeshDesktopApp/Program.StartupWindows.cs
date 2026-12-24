@@ -37,6 +37,7 @@ namespace KitveiHakodeshDesktopApp
                 if (!name.StartsWith(AppWindowName, StringComparison.Ordinal)) continue;
                 var window = new PageWindowForm(main, null) { StartPosition = FormStartPosition.Manual, Bounds = bounds };
                 if (maximized) window.WindowState = FormWindowState.Maximized;
+                ShowStartupSnapshot(window, name.Substring(AppWindowName.Length));
                 if (snapZone.IsEmpty) { ShowWaitingWindow(main, name, window); continue; }
                 ScreenDocking.Attach(window, Docking);
                 ScreenDocking.ShowSnapped(window, snapZone, bounds, () => ShowWaitingWindow(main, name, window));
@@ -121,6 +122,7 @@ namespace KitveiHakodeshDesktopApp
         private static void RememberStartupWindows(MainForm main)
         {
             var entries = new List<string>();
+            var keys = new List<string>();
             foreach (PageWindowForm window in PageWindows)
             {
                 // A window the reader just closed is hidden for a moment (PageWindowForm.CloseWhenAnotherWindowStays): when the app quits it still comes back.
@@ -135,9 +137,11 @@ namespace KitveiHakodeshDesktopApp
                     state = 2;
                     snap = string.Format(CultureInfo.InvariantCulture, ",{0},{1},{2},{3}", snapped.X, snapped.Y, snapped.Width, snapped.Height);
                 }
+                keys.Add(window.WindowKey);
                 entries.Add(string.Format(CultureInfo.InvariantCulture, "{0}@{1},{2},{3},{4},{5}",
                     AppWindowName + window.WindowKey, normal.X, normal.Y, normal.Width, normal.Height, state) + snap);
             }
+            DeleteForgottenSnapshots(keys);
             try { AppSettingsRegistry.SetStartupWindows(main.WindowId, string.Join("|", entries)); }
             catch (Exception) { /* registry unwritable: the next start shows one window */ }
         }

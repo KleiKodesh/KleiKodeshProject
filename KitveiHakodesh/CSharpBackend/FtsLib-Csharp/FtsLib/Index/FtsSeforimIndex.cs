@@ -190,8 +190,8 @@ namespace FtsLib.Index
             return new CommitRecord(state != null, state?.Complete == true, state?.Source, info.NumLines);
         }
 
-        /// <summary>Whether the index as this handle sees it holds any line (a commit or a build's
-        /// refresh): what "searchable" means. An index just emptied for a rebuild holds none.</summary>
+        /// <summary>Whether the index as this handle sees it holds any line (a commit): what
+        /// "searchable" means. An index just emptied for a rebuild holds none.</summary>
         public bool HasLines()
         {
             if (!IsBuilt) return false;
@@ -873,7 +873,9 @@ namespace FtsLib.Index
             long maxHits = long.MaxValue)
         {
             if (!IsBuilt) return null;
-            var state = ExternalFormat ? null : ReadBuildState();
+            BuildState state;
+            try { state = ExternalFormat ? null : ReadBuildState(); }
+            catch (SeforimEngineException) { return null; }   // cannot be read now: the caller scans
             if (!ExternalFormat && (state == null || !state.Complete)) return null;
             var engineRanges = new List<(long First, long Last)>(ranges.Count);
             foreach (var (first, last) in ranges)
@@ -1005,11 +1007,14 @@ namespace FtsLib.Index
             }
         }
 
+        /// <summary>The last commit's build state; null when there is none or the index is damaged (a
+        /// build then starts over). A failure that may pass (<see cref="EngineErrorKind.Passing"/>: a
+        /// file in use) is thrown: it says nothing about the index, which must not be emptied for it.</summary>
         BuildState ReadBuildState()
         {
             if (!IsBuilt) return null;
             try { return BuildState.Parse(Engine().GetInfo().Payload); }
-            catch (SeforimEngineException) { return null; }
+            catch (SeforimEngineException e) when (e.Kind != EngineErrorKind.Passing) { return null; }
         }
 
         /// <summary>Where an interrupted build stopped: last committed line, the corpus size it
@@ -1100,21 +1105,22 @@ namespace FtsLib.Index
         /// <summary>
         /// Builds (or resumes) the index under the engine's update lock, so another program sharing
         /// the folder waits and <see cref="IsBuildInProgress"/> sees it. <paramref name="onProgress"/>
-        /// counts lines of THIS session; <paramref name="onFlush"/> fires after every committed batch
-        /// and every refresh (new lines searchable, not yet durable). The final phase (merge into one
+        /// gets the lines the index holds so far (a resumed build's earlier lines too), every
+        /// <see cref="ProgressEvery"/> lines and at the end; <paramref name="onFlush"/> gets them after
+        /// every committed batch (searchable and durable: what a resumed build keeps). The final phase (merge into one
         /// segment, then the FM sidecar) reports through <paramref name="onMergeProgress"/> as (0, 2),
         /// (1, 2), (2, 2), at normal priority. <paramref name="onFreshIndex"/> runs right after the
         /// folder was emptied for a build from the start (the engine's create wipes the host's own
         /// files in it: write them again there). <paramref name="onUpdateLockHeld"/> runs first, once
         /// the update lock is held, before anything changes. <paramref name="onComplete"/> runs once the index is
         /// complete, still under the update lock (so no other program can have emptied it in between):
-        /// the place for the host's own record that it is complete. <paramref name="resumeOffset"/> and
-        /// <paramref name="forceMergeOnComplete"/> are accepted for signature compatibility. True when
+        /// the place for the host's own record that it is complete.
+        /// <paramref name="forceMergeOnComplete"/> is accepted for signature compatibility. True when
         /// the index is complete (also when it already was). Another program updating the folder:
         /// <see cref="IndexWriteLockException"/>, nothing changed.
         /// </summary>
-        public bool BuildIndex(int limit = 0, Action<long> onProgress = null, Action onFlush = null,
-                               long totalLines = 0, long resumeOffset = 0, bool forceMergeOnComplete = false,
+        public bool BuildIndex(int limit = 0, Action<long> onProgress = null, Action<long> onFlush = null,
+                               long totalLines = 0, bool forceMergeOnComplete = false,
                                CancellationToken ct = default, bool backgroundPriority = false,
                                Action<int, int> onMergeProgress = null, Action onFreshIndex = null, Action onComplete = null,
                                Action onUpdateLockHeld = null)
@@ -1282,18 +1288,23 @@ namespace FtsLib.Index
             }
         }
 
-        /// <summary>Lines per commit: a committed batch is what a resumed build keeps.</summary>
-        const int LinesPerCommit = 1_000_000;
-        const int ProgressEvery = 1000;
-        /// <summary>Refreshes (search before the commit): one early in each run so the first
-        /// lines are searchable at once, then every LinesPerRefresh. A quarter of a commit, so
-        /// a batch is cut into four equal segments that the build's merge ladder (four
-        /// same-level neighbours) folds into one. The early refresh leaves one small segment
-        /// (20k lines) that joins no ladder run; the final merge folds it in.</summary>
-        const int FirstRefreshAt = 20_000;
-        const int LinesPerRefresh = LinesPerCommit / 4;
+        /// <summary>Commits: a committed batch is searchable and is what a resumed build keeps.
+        /// One early in each run (<see cref="FirstCommitAt"/>) so the first lines are searchable at
+        /// once, then every LinesPerCommit: four equal segments that the build's merge ladder (four
+        /// same-level neighbours) folds into one. The early commit leaves one small segment (20k
+        /// lines) that joins no ladder run; the final merge folds it in. No slower than refreshing
+        /// between rarer commits (KleiKodeshProject run 51666502228: full library, one runner).
+        /// A commit that fails ends the run, never retried on the same writer: tantivy's prepare_commit
+        /// returns a failed indexing thread's error with that thread's lines lost and no thread left in
+        /// its place (IndexWriter::prepare_commit), so a later commit could leave lines out. A new run
+        /// goes on from the last commit. An indexing thread's own I/O error between commits comes back
+        /// as tantivy's ErrorInThread, whose cause is lost: <see cref="EngineErrorKind.Other"/>, never
+        /// Passing, so the host's retry of a passing failure does not cover it.</summary>
+        const int LinesPerCommit = 250_000;
+        const int FirstCommitAt = 20_000;
+        const int ProgressEvery = 5000;
 
-        void BuildLines(BuildState state, int limit, Action<long> onProgress, Action onFlush, Action onFreshIndex, CancellationToken ct)
+        void BuildLines(BuildState state, int limit, Action<long> onProgress, Action<long> onFlush, Action onFreshIndex, CancellationToken ct)
         {
             bool resume = state != null && !state.Complete && state.LinesDone > 0;
             if (!resume)
@@ -1302,6 +1313,16 @@ namespace FtsLib.Index
                 onFreshIndex?.Invoke();
                 using var c = _openCorpus();
                 state = new BuildState { TotalLines = c.CountDocuments() };
+            }
+            else if (Engine().GetInfo().NumLines != state.LinesDone)
+            {
+                // The snapshot may be older than the last commit: reloaded before it is believed. Still
+                // different: a merge that ended right after a failed commit saved that commit's segments
+                // under the old payload (tantivy SegmentUpdater::end_merge); going on would index them twice.
+                Engine().Reload();
+                long lines = Engine().GetInfo().NumLines;
+                if (lines != state.LinesDone)
+                    throw new CorpusChangedException($"the index holds {lines} lines, its last commit says {state.LinesDone}");
             }
             state.Source = SourceStamp;
 
@@ -1339,7 +1360,6 @@ namespace FtsLib.Index
             bool verifyFirst = resume, sawFirst = false;
             long session = 0;
             int sinceCommit = 0;
-            bool refreshFailed = false;
             foreach (var (id, text) in ordered.ReadDocumentsInResultOrder(skip, ct))
             {
                 ct.ThrowIfCancellationRequested();
@@ -1361,38 +1381,19 @@ namespace FtsLib.Index
                 state.LinesDone++;
                 state.LastLineId = id;
                 session++;
-                if (session % ProgressEvery == 0) onProgress?.Invoke(session);
-                if (++sinceCommit >= LinesPerCommit)
+                if (session % ProgressEvery == 0) onProgress?.Invoke(state.LinesDone);
+                if (++sinceCommit >= LinesPerCommit || session == FirstCommitAt)
                 {
                     writer.Commit(state.Serialize());
                     sinceCommit = 0;
-                    onFlush?.Invoke();
-                }
-                else if (!refreshFailed && (session == FirstRefreshAt || sinceCommit % LinesPerRefresh == 0))
-                {
-                    // Near-real-time: the lines added so far become searchable now,
-                    // without a commit (a resumed build still keeps only committed batches).
-                    // Optional: a failed refresh is logged, refreshing stops for this run and
-                    // the build goes on; the commit reports a real write error.
-                    bool refreshed = false;
-                    try
-                    {
-                        writer.Refresh();
-                        refreshed = true;
-                    }
-                    catch (Exception e) when (e is not OperationCanceledException)
-                    {
-                        refreshFailed = true;
-                        FtsLog.Write("FtsSeforimIndex", $"refresh at {state.LinesDone:N0} lines failed, build goes on without refreshing: {e}");
-                    }
-                    if (refreshed) onFlush?.Invoke();
+                    onFlush?.Invoke(state.LinesDone);
                 }
             }
             if (resume && !sawFirst)
                 throw new CorpusChangedException($"the corpus has fewer than {state.LinesDone} lines");
             writer.Commit(state.Serialize());
-            onFlush?.Invoke();
-            onProgress?.Invoke(session);
+            onFlush?.Invoke(state.LinesDone);
+            onProgress?.Invoke(state.LinesDone);
         }
     }
 

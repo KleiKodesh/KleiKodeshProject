@@ -21,8 +21,8 @@ static class FtsScopeBench
         indexer.Prepare();
         long last = 0, linesDone = 0, firstHitAt = -1;
         int midSearches = 0, midErrors = 0;
-        // Search while it builds (the engine's refresh): another thread searches over and over;
-        // lines must be searchable long before the first commit (1M lines).
+        // Search while it builds (the build's early commit at 20,000 lines): another thread searches over
+        // and over; lines must be searchable long before 1,000,000 are read.
         using var stopMid = new CancellationTokenSource();
         var mid = Task.Run(() =>
         {

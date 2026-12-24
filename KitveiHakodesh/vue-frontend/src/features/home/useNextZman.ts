@@ -1,7 +1,7 @@
 import { ref, shallowRef, computed, onMounted, type Ref } from 'vue'
 import { t } from '@/i18n'
 import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
-import { ZMAN_NAMES } from 'kleikodesh-zmanim'
+import { ZMAN_NAMES, type ZmanName } from 'kleikodesh-zmanim'
 import { OPTIONAL_ZMANIM, zmanLabelKey, type CalendarZmanim } from '@/features/hebrew-calendar/calendarTypes'
 import { lsSet } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
@@ -99,32 +99,48 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
   const city = shallowRef<Place | null>(null)
 
   // Lazily-loaded engine + per-day cached Date computations.
-  let calc: ((place: Place, date: Date) => DayTimedZmanim) | null = null
+  let calc: ((place: Place, date: Date, which: readonly ZmanName[]) => DayTimedZmanim) | null = null
   const ready = ref(false)
+
+  /**
+   * Only the shown lines are computed (the bar and the popup show nothing else), plus tzeit for the
+   * date roll-over: the terrain and elevated lines cost most, and a cold start pays for each one.
+   */
+  const lines = computed<ZmanName[]>(() => ZMAN_NAMES.filter((n) => n === 'tzeit' || shownNames.value.has(n)))
 
   let cachedDayKey = ''
   let cachedToday: DayTimedZmanim | null = null
+  // Tomorrow is computed only when asked: once today's shown zmanim have all passed.
   let cachedTomorrow: DayTimedZmanim | null = null
+  let cachedReference: Date | null = null
   // The one other day picked (calendar / widget day nav): one slot, replaced on each pick.
   let pickedKey = ''
   let pickedDay: DayTimedZmanim | null = null
 
   function ensureDay(reference: Date) {
     if (!calc || !city.value) return
-    const dayKey = reference.toDateString()
+    const dayKey = `${reference.toDateString()}|${lines.value.join()}`
     if (dayKey === cachedDayKey && cachedToday) return
     cachedDayKey = dayKey
-    const tomorrow = new Date(reference)
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    cachedToday = calc(city.value, reference)
-    cachedTomorrow = calc(city.value, tomorrow)
+    cachedReference = reference
+    cachedToday = calc(city.value, reference, lines.value)
+    cachedTomorrow = null
+  }
+
+  function tomorrowDay(): DayTimedZmanim | null {
+    if (!cachedTomorrow && calc && city.value && cachedReference) {
+      const tomorrow = new Date(cachedReference)
+      tomorrow.setDate(tomorrow.getDate() + 1)
+      cachedTomorrow = calc(city.value, tomorrow, lines.value)
+    }
+    return cachedTomorrow
   }
 
   const next = computed<NextZman | null>(() => {
     if (!ready.value) return null
     const current = now.value
     ensureDay(current)
-    if (!cachedToday || !cachedTomorrow) return null
+    if (!cachedToday) return null
 
     // Days are keyed by the actual civil date only — the post-tzeit Hebrew-date
     // advance (HomePageDateBar's dateReference) is display-only and never leaks
@@ -132,7 +148,9 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
     // passed, so the bar always has an upcoming zman to show.
     // The list keeps each variant beside its counterpart, so it is not strictly
     // chronological: take the earliest upcoming zman of the day, not the first listed.
-    for (const src of [cachedToday, cachedTomorrow]) {
+    for (let d = 0; d < 2; d++) {
+      const src = d === 0 ? cachedToday : tomorrowDay()
+      if (!src) break
       let best: { key: keyof CalendarZmanim; label: string; zman: NonNullable<DayTimedZmanim[keyof DayTimedZmanim]> } | null = null
       for (const { key, label } of ZMAN_ORDER) {
         if (!shownNames.value.has(key)) continue
@@ -180,8 +198,8 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
     const picked = shownDay?.value
     if (picked && picked.toDateString() !== current.toDateString()) {
       if (!calc || !city.value) return []
-      const key = `${city.value.id}|${picked.toDateString()}`
-      if (key !== pickedKey || !pickedDay) { pickedKey = key; pickedDay = calc(city.value, picked) }
+      const key = `${city.value.id}|${picked.toDateString()}|${lines.value.join()}`
+      if (key !== pickedKey || !pickedDay) { pickedKey = key; pickedDay = calc(city.value, picked, lines.value) }
       return dayRows(pickedDay, null, null)
     }
     pickedKey = ''
@@ -194,7 +212,7 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
     // advanced too, so the popup stays consistent with the bar and the row of
     // the next zman is actually present to highlight).
     const fromTomorrow = !!n && cachedToday![n.key]?.time.getTime() !== nextTime
-    const day = fromTomorrow && cachedTomorrow ? cachedTomorrow : cachedToday!
+    const day = (fromTomorrow ? tomorrowDay() : null) ?? cachedToday!
     return dayRows(day, nextTime ?? null, current)
   })
 

@@ -205,8 +205,12 @@ function startProcess(name, exe, args, env) {
   const child = spawn(exe, args, { cwd: path.dirname(exe), env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false })
   if (!commandSpeed) idle(child)       // Monaco, beside it, runs at the normal priority too
   child.stdout.on('data', (d) => process.stdout.write(`[${name}] ${d}`))
-  child.stderr.on('data', (d) => process.stderr.write(`[${name}] ${d}`))
-  started.push({ name, child })
+  const told = { name, child, errors: '' }
+  child.stderr.on('data', (d) => {
+    process.stderr.write(`[${name}] ${d}`)
+    if (told.errors.length < 1_000_000) told.errors += d      // what the checks read of it is at its start
+  })
+  started.push(told)
   return child
 }
 
@@ -476,7 +480,7 @@ async function main() {
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log })
+    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '' })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })

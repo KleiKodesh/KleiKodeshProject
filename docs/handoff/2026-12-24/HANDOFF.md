@@ -35,18 +35,14 @@ review its diff and CI yourself, report finished results only. Short English rep
    (engine/tantivy submodule + engine test). Next: confirm test fails without the fix, full units, commit
    tantivy main + engine pin + test, push, verify push-checks + native-windows. Then read speed run
    51658920294 (cross-line before/after).
-2. pause-rfr.md / pause-rfr.patch - refresh removed from the engine (d91e74ae, ABI 96, measured: not needed).
-   App-repo patch (Kitvei HaKodesh pin -> d91e74ae, build commits at 20k then every 250k, delete the
-   measurement workflow) waits for native-windows 51671833168 + push-checks 51671833130 green on d91e74ae;
-   then commit, push app master, dispatch branch-check, verify.
-3. pause-w55.md / pause-w55.patch - engine repo, kitveihakodesh/lib + otzaria/lib: old-index "adopt" path
+2. pause-w55.md / pause-w55.patch - engine repo, kitveihakodesh/lib + otzaria/lib: old-index "adopt" path
    deleted (and OtzariaIndexBuilder now saves its per-book record), #55 item 208 (a replaced user document
    gets a new number; old hits are stale). Next: read seforim-db-columns run 51663499903; if no seforim.db
    with db_schema_version >= 8 lacks book.contentHash, delete the contentHash null checks too; one commit, push.
    Open for the user (ask one at a time): Kitvei HaKodesh folder search shows a stale hit as an empty entry
    (UserSpaceFolderIndexSearch.cs:193-206) - add "file changed, search again"; three more old-data paths
    (Dart book_updates.dart:183 adopt path, OtzariaBookUpdates old footnote layout, user_index.dart older key).
-4. pause-p55.md - all pushed. Next: read full-library-correctness 51662577536 to settle #55 item 25. Left by
+3. pause-p55.md - all pushed. Next: read full-library-correctness 51662577536 to settle #55 item 25. Left by
    choice (large): items 44, 45, 51, 72, 41; 35 partial; 63 reverted on purpose.
 
 ## Slow searches (user wants them one by one)
