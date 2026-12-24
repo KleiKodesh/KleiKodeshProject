@@ -156,6 +156,11 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
 - Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")
   unless you checked it in the code or measured it in this session. Unchecked = say "not checked".
+- New over old, whole jobs, no fallbacks (user, 2026-12-24): when a new design replaces an old one, the old
+  code is deleted in the same change - never kept "for older data", "just in case" or as a fallback path,
+  and no switch to reach it. Agents tend to keep the old method beside the new one and call it done: that
+  is a half job. If a case truly can't be served by the new design, stop and report it with the code
+  line; never fall back silently. Every brief and QA review checks for this.
 - No guessing, ever (user, 2026-12-24): every claim about how the code works, why something is slow or
   broken, and every plan to fix it, is read in the code first (file:function), in this session, before it
   is said, including explanations to the user, plans, briefs and reports. A plan built on how the code
