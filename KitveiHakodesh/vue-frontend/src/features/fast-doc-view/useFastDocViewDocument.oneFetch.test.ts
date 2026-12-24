@@ -407,8 +407,10 @@ describe('one fetch of a place at a time', () => {
       await until(queue)
       await settled()
       countBeyond()
-      // the window once a press and once after the last; the rows beyond it, one ask a side, once per half read-ahead (50 rows) and at rest
-      const most = 2 * (Math.ceil(240 / 50) + 1)
+      // The window once a press and once after the last. Beyond it: only the rows above have none drawn (those below come up with the
+      // joins, as fast as the window), so one ask to begin with and one each half read-ahead (50 rows) the window moves up, by 200 rows
+      // (the caret needs 40 presses to reach its top); and at rest one a side.
+      const most = 1 + 200 / 50 + 2
       expect(beyond.length, JSON.stringify(beyond)).toBeLessThanOrEqual(most)
       expect(file.asked.length).toBeLessThanOrEqual(241 + most)
       expect(failed()).toBe(0)

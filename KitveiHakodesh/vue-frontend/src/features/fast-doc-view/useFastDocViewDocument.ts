@@ -1,5 +1,5 @@
 import { editTrail } from './editTrail'
-import { computed, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, nextTick, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import {
   FastDocViewOpenCancelledError,
@@ -973,8 +973,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (ask.isDrawn && ask.isSuperseded) return
       const asks = askFor(start, end, isHad, [start, end])
       if (asks.length > 0) await Promise.all(asks)
-      else if (drawsInFile && !isEach(start, end, isHad)) await drawsInFile.promise
-      else return
+      else if (drawsInFile && !isEach(start, end, isHad)) {
+        await drawsInFile.promise
+        // told with a change: the scroller asks in this tick for all it shows now (refetchVersion), and that goes on with this ask or stops
+        // it - asked for before that, the rows of a window that moved since would be read beside the new one's
+        await nextTick()
+      } else return
     }
   }
 
@@ -1053,12 +1057,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     else if (ask.isGoingBack) readAheadOver(ask.start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, ask.start, [ask.start, ask.end])
     else readAheadOver(ask.end, ask.end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [ask.start, ask.end])
   }
-  function readAheadBothSides(isHad?: (index: number) => boolean): Promise<void>[] {
+  function readAheadBothSides() {
     const start = lastEnsureStart, end = lastEnsureEnd
-    return [
-      ...readAheadOver(start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, start, [start, end], isHad),
-      ...readAheadOver(end, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [start, end], isHad),
-    ]
+    readAheadOver(start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, start, [start, end])
+    readAheadOver(end, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [start, end])
   }
   let stopRestTimer = () => {}
   function readAheadOnceEditsRest() {
@@ -1072,8 +1074,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   let readingBeyondOf = -1, isBeyondDue = false
   /**
    * While edits go on (a held key) that rest does not come, and each one brings a row into the window: once fewer than half of the
-   * rows beyond the last window have a drawing, those with none are read, before the window reaches them (an old drawing is the rest
-   * timer's: the next edit would make it old again). One such read at a time, as for the window ("there is already a request running,
+   * rows beyond the last window on a side have a drawing, those with none there are read, before the window reaches them (an old drawing
+   * is the rest timer's: the next edit would make it old again; a side with enough of them costs nothing).
+   * After an edit made between the ask and its reading the reply's rows are the later version's, so one asked for may not be in it:
+   * it is read the next time. One such read at a time, as for the window ("there is already a request running,
    * let it finish", documentSemanticTokens.ts); once it is back, looked at again if an ask came meanwhile (there: `rescheduleIfNeeded`).
    */
   function keepRowsBeyondDrawn() {
@@ -1083,9 +1087,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return
     }
     const start = lastEnsureStart, end = lastEnsureEnd, half = FAST_DOC_VIEW_READ_AHEAD_BLOCKS / 2
-    if (!isAnyMissing(Math.max(0, start - half), start) && !isAnyMissing(end, Math.min(end + half, blockCount.value))) return
-    const asks = readAheadBothSides((index) => cache.has(index))
-    if (asks.length === 0) return          // none can be read now (numberToRead)
+    const isDrawn = (index: number) => cache.has(index), asks: Promise<void>[] = []
+    if (isAnyMissing(Math.max(0, start - half), start)) asks.push(...readAheadOver(start - FAST_DOC_VIEW_READ_AHEAD_BLOCKS, start, [start, end], isDrawn))
+    if (isAnyMissing(end, Math.min(end + half, blockCount.value))) asks.push(...readAheadOver(end, end + FAST_DOC_VIEW_READ_AHEAD_BLOCKS, [start, end], isDrawn))
+    if (asks.length === 0) return          // enough on both sides, or none can be read now (numberToRead)
     const shown = readingBeyondOf = copiesShown
     isBeyondDue = false
     void Promise.all(asks).then(() => true, () => false).then((isRead) => {
