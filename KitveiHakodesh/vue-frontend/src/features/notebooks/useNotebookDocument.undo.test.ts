@@ -44,12 +44,14 @@ describe('an undo tells the views the blocks it changed', () => {
 })
 
 describe('an edit in place tells the views where the numbers change', () => {
-  async function toldOnEdit(answer: object, drawn?: { text: string; origin: string }) {
-    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: true, recovered: false, droppedEdits: false, ...(action.action === 'text' ? answer : {}) }))
+  type Edit = Parameters<ReturnType<typeof useNotebookDocument>['edit']>[0]
+  const letter: Edit = { action: 'text', block: 40, offset: 0, length: 0, text: 'x' }
+  async function toldOnEdit(answer: object, drawn?: { text: string; origin: string }, made: Edit = letter) {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: true, recovered: false, droppedEdits: false, ...(action.action === made.action ? answer : {}) }))
     const notebook = useNotebookDocument()
     await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'letter.docx' })
     noted.mockClear()
-    await notebook.edit({ action: 'text', block: 40, offset: 0, length: 0, text: 'x' }, drawn)
+    await notebook.edit(made, drawn)
     const told = noted.mock.calls.map(([change]) => change)
     await notebook.close()
     return told
@@ -59,6 +61,17 @@ describe('an edit in place tells the views where the numbers change', () => {
       const told = await toldOnEdit({ renumbersFrom: 41 }, drawn)
       expect(told).toHaveLength(1)
       expect(told[0]).toMatchObject({ kind: 'blocks', first: 40, oldLast: 40, newLast: 40, renumbersFrom: 41 })
+    }
+  })
+  it('all formatting cleared, or paragraphs sorted: where the file says', async () => {
+    const edits: Edit[] = [
+      { action: 'format', block: 40, offset: 0, endBlock: 41, endOffset: 3, clearFormat: true, resetParagraphs: true },
+      { action: 'sortParagraphs', block: 40, endBlock: 41 },
+    ]
+    for (const made of edits) {
+      const told = await toldOnEdit({ renumbersFrom: 42 }, undefined, made)
+      expect(told).toHaveLength(1)
+      expect(told[0]).toMatchObject({ kind: 'blocks', first: 40, oldLast: 41, newLast: 41, renumbersFrom: 42 })
     }
   })
   it('an ordinary letter: no numbers (the service answers null)', async () => {

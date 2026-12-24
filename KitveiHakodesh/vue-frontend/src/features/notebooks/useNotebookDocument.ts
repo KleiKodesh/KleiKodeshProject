@@ -637,7 +637,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
-          // a list paragraph that ends a section became an item (its first letter) or stopped being one: told by the file, an undo's as well
+          // the edit's own blocks count otherwise in their lists now (a style, a sort, the first letter of a section's end): told by the file, an undo's as well
           renumbersFrom: result.renumbersFrom ?? undefined,
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })

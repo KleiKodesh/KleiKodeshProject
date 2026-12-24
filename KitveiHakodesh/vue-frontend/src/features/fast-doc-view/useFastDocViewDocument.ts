@@ -388,6 +388,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+        // as many paragraphs as before, in other places of their list: the pages after read again (a changed count had them drawn again already)
+        if (change.newLast === change.oldLast && change.renumbersFrom !== undefined && change.renumbersFrom < blockCount.value)
+          blocksChanged(change.renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)

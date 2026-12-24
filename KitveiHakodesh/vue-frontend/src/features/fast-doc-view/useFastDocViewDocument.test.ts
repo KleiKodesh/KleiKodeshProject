@@ -202,6 +202,9 @@ describe('useFastDocViewDocument', () => {
         expect(renumbered.blocks).toBeGreaterThanOrEqual(35)       // the 35 shown after the letter
         expect(renumbered.blocks).toBeLessThanOrEqual(140)         // and at most the read-ahead, whatever the document's length
         expect(heard).toEqual([[4, 4, 4, isTypedHere, false], [5, total - 1, total - 1, false, true]])
+        // a range of as many paragraphs, drawn here or not
+        await readBy({ oldLast: 5, newLast: 5, renumbersFrom: 6 })
+        expect(heard).toEqual([[4, 5, 5, false, false], [6, total - 1, total - 1, false, true]])
         // the last block: nothing after it
         await readBy({ first: total - 1, oldLast: total - 1, newLast: total - 1, renumbersFrom: total })
         expect(heard).toHaveLength(1)
