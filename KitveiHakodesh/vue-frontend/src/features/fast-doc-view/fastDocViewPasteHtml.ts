@@ -173,9 +173,15 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     else current.runs.push({ text, look })
     open = true
   }
+  /** The blank that waits for what comes after it (one at a line's end is not shown). */
+  function addWaitingSpace(look: RunLook) {
+    if (pendingSpace && open && !current.runs.at(-1)?.text.endsWith('\n')) add(' ', current.runs.at(-1)?.look ?? look)
+    pendingSpace = false
+  }
   function addText(raw: string, look: RunLook) {
     if (look.blanks) raw = raw.replace(/[\u00a0\r\n]/g, ' ')
     if (look.pre) {
+      if (raw) addWaitingSpace(look)
       const lines = raw.replace(/\r\n?/g, '\n').split('\n')
       lines.forEach((line, i) => { if (i > 0) add('\n', look); add(line, look) })
       return
@@ -187,9 +193,8 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     const trailing = text.endsWith(' ')
     if (trailing) text = text.slice(0, -1)
     if (text) {
-      if (pendingSpace && open && !current.runs.at(-1)?.text.endsWith('\n')) add(' ', current.runs.at(-1)?.look ?? look)
+      addWaitingSpace(look)
       add(text, look)
-      pendingSpace = false
     }
     if (trailing) pendingSpace = true
   }
@@ -202,17 +207,17 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     if (SKIPPED_TAGS.has(tag) || tag.includes(':')) return
     const own = lookOf(element, look, sheet)
     if (!own) return
+    // Word's list label (bullet / number, then its spacing) is drawn by the list, not text
+    if (/mso-list\s*:\s*ignore/i.test(element.getAttribute('style') ?? '')) return
     // Word's tabs: what is inside only takes their room
     const tabs = tag === 'SPAN' ? Number(declaration(element.getAttribute('style') ?? '', 'mso-tab-count') ?? 0) : 0
-    if (tabs > 0) { add('\t'.repeat(Math.min(tabs, 100)), own); pendingSpace = false; return }
+    if (tabs > 0) { addWaitingSpace(own); add('\t'.repeat(Math.min(tabs, 100)), own); return }
     if (tag === 'BR') { add('\n', look); pendingSpace = false; return }
     if (tag === 'TD' || tag === 'TH') {
       if (element.previousElementSibling) { add('\t', look); pendingSpace = false } // an empty cell keeps its tab: the columns stay
       for (const child of element.childNodes) walk(child, own, style, list, depth)
       return
     }
-    // Word's list label (bullet / number, then its spacing) is drawn by the list, not text
-    if (/mso-list\s*:\s*ignore/i.test(element.getAttribute('style') ?? '')) return
     const block = BLOCK_TAGS.has(tag)
     const heading = /^H([1-6])$/.exec(tag)
     const named = block && !heading ? sheet.paragraphStyle(element) : undefined

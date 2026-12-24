@@ -22,7 +22,7 @@ const markedBlanks = (text: string, isStart: boolean, isEnd: boolean) => text.re
 
 export function withBlanksKept(html: string): string {
   let drawings = 0      // inside an <svg>: no spans there
-  let isStart = false
+  let isStart = true      // (Word drops one blank a copied part of a line begins with; one at its end it keeps)
   return html.replace(PIECE, (piece, at: number) => {
     if (piece[0] !== '<') {
       if (drawings > 0 || piece.includes('\n')) return piece
