@@ -13,8 +13,20 @@ import {
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
-import { withDraws, type FastDocViewDraw } from './fastDocViewLists'
+import { withDraws, type FastDocViewDraw, type FastDocViewNotesTold } from './fastDocViewLists'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
+
+/** Whether ascending [first, last] pairs hold the block. */
+function isInPairs(pairs: readonly number[], block: number): boolean {
+  let low = 0, high = pairs.length / 2 - 1
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    if (block < pairs[2 * middle]!) high = middle - 1
+    else if (block > pairs[2 * middle + 1]!) low = middle + 1
+    else return true
+  }
+  return false
+}
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
@@ -298,7 +310,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. */
   const wholeChangeListeners = new Set<() => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
-  const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
+  const notesChangedListeners = new Set<(kind: 'list' | 'text', told?: FastDocViewNotesTold) => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -315,6 +327,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     return cache.markStaleWhere((block) => block.index >= first)
   }
 
+  /** The blocks of [first, last] pairs: the later items of a list an edit changed, told one by one (LibreOffice SwNumberTree.cxx NotifyInvalidChildren). */
+  function markStalePairs(pairs?: readonly number[] | null) {
+    if (pairs?.length) cache.markStaleWhere((block) => isInPairs(pairs, block.index))
+  }
+  function pairsRenumbered(pairs?: readonly number[] | null) {
+    if (pairs?.length) blocksChanged(pairs[0]!, pairs[pairs.length - 1]!, pairs[pairs.length - 1]!, false, true, pairs)
+  }
+
   /**
    * Another holder (a notebook's editing) changed the copy under the same id. Fetches begun before are stale (the epoch).
    * The changed blocks still numbered are marked stale (fetched again on screen; their drawing stays meanwhile), the
@@ -327,7 +347,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (copy !== held || !summary.value) return
     contentEpoch++
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
-    if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
+    if (change.notesChanged) {
+      const lists = held.lists.isCurrent ? held.lists.held : null
+      const told = lists ? { blocks: lists.noteBlocks, changed: change.kind === 'blocks' && !change.isOneOfMany ? { first: change.first, oldLast: change.oldLast } : null } : undefined
+      for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list', told)
+    }
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       cache.markStaleWhere(() => true)
@@ -368,10 +392,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         else markStaleFrom(change.first)
         // told by the file's numbering: the draws still out may have moved those blocks
         const renumbersFrom = change.renumbersFrom == null ? undefined : pendingDraws.length ? change.newLast + 1 : change.renumbersFrom
-        if (renumbersFrom !== undefined) markStaleFrom(renumbersFrom)
+        const renumbered = pendingDraws.length ? null : change.renumbered
+        if (renumbersFrom !== undefined || (pendingDraws.length && change.renumbered?.length)) markStaleFrom(renumbersFrom ?? change.newLast + 1)
+        markStalePairs(renumbered)
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+        pairsRenumbered(renumbered)
         if (renumbersFrom !== undefined && renumbersFrom < blockCount.value) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       }
     } else {
@@ -380,11 +407,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const isTold = change.renumbersFrom !== undefined, isMoved = change.newLast !== change.oldLast
       const renumbersFrom = change.renumbersFrom ?? (!isTold && change.renumbersLists && !isMoved ? change.newLast + 1 : undefined)
       if (renumbersFrom !== undefined || (isMoved && !isTold)) markStaleFrom(renumbersFrom ?? change.newLast + 1)
+      markStalePairs(change.renumbered)
       storeDrawn(change)
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
       refetchVersion.value++
       blocksChanged(change.first, change.oldLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+      pairsRenumbered(change.renumbered)
       // nothing after moved: only read again
       if (renumbersFrom !== undefined && renumbersFrom < blockCount.value) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
     }
@@ -1013,7 +1042,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     refetchBlocks,
     refetchRange,
     /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
-    onNotesChanged: (listener: (kind: 'list' | 'text') => void) => {
+    onNotesChanged: (listener: (kind: 'list' | 'text', told?: FastDocViewNotesTold) => void) => {
       notesChangedListeners.add(listener)
       return () => notesChangedListeners.delete(listener)
     },

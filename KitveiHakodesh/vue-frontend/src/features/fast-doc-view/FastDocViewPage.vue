@@ -1560,9 +1560,9 @@ const fastNotes = useFastDocViewNotes({
 watch(fastNotes.noteCount, (count) => { listedNoteCount.value = count }, { immediate: true, flush: 'sync' })
 // Edits that changed the notes (made, deleted, renumbered, a note's text): the note list and its cache read again
 // (the blocks themselves are fetched again by the content change; the Pages view waits for the list).
-onScopeDispose(fastDocument.onNotesChanged((kind) => {
+onScopeDispose(fastDocument.onNotesChanged((kind, told) => {
   if (kind === 'text') fastNotes.refetchTexts()
-  else fastNotes.reload()
+  else fastNotes.reload(told)
   pagedView.value?.notesChanged(kind)
   inlineNoteEditor.value?.model.followOutside()
 }))

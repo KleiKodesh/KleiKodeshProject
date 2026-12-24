@@ -24,11 +24,17 @@ export interface FastDocViewListedChange {
   lists?: readonly FastDocViewBlockLists[] | null
 }
 
+/** The note list after an edit, as the edit told it: each note's block, and the blocks (as numbered before) the edit changed; null: more than one range. */
+export interface FastDocViewNotesTold {
+  blocks: Int32Array
+  changed: { first: number; oldLast: number } | null
+}
+
 /** The version of lists nothing told can be put into: read whole again. */
 const NO_VERSION = -1
 
 /** The first of `count` places whose block (ascending) is `block` or later. */
-function firstAtOrAfter(count: number, blockAt: (place: number) => number, block: number): number {
+export function firstAtOrAfter(count: number, blockAt: (place: number) => number, block: number): number {
   let low = 0, high = count
   while (low < high) {
     const middle = (low + high) >> 1

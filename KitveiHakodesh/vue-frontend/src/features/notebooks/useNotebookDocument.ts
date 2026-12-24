@@ -631,11 +631,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const renumbersFrom = result.listsVersion !== undefined && result.blocksChanged?.length === 1 && made && !made.isWhole && 'block' in action && made.first >= action.block
       && made.oldLast <= last && made.newLast - made.oldLast === result.blockCount - before ? made.renumbersFrom ?? null : undefined
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', first: one.first, oldLast: one.oldLast, newLast: one.newLast,
-      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? null, changedBlocks: one.changedBlocks ?? undefined,
+      madeBy, isOneOfMany: undone.length > 1, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? null, renumbered: one.renumbered, changedBlocks: one.changedBlocks ?? undefined,
       drawnBlocks: undone.length === 1 ? result.drawnBlocks ?? undefined : undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
       ? { kind: 'blocks', first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          renumbersFrom,
+          renumbersFrom, renumbered: renumbersFrom !== undefined ? made?.renumbered : undefined,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined,

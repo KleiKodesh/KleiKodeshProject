@@ -473,6 +473,8 @@ public sealed class FastDocViewBlocksChange
     public int NewLast { get; set; }
     /// <summary>The blocks from this one on show other numbers (a list, a note, a counted field); null: none.</summary>
     public int? RenumbersFrom { get; set; }
+    /// <summary>Later blocks known one by one to show other numbers, [first, last] pairs before <see cref="RenumbersFrom"/>; null: none.</summary>
+    public int[]? Renumbered { get; set; }
     /// <summary>Any block may look otherwise (a style, a section): the document is drawn again.</summary>
     public bool IsWhole { get; set; }
     /// <summary>The blocks really changed, [first, last] pairs; null: the whole range.</summary>
@@ -955,7 +957,7 @@ public sealed partial class FastDocViewOpenDocuments
                 ChangedBlocks = told, BlocksChanged = (undone?.Blocks ?? []).Select((change, k) => new FastDocViewBlocksChange
                 {
                     First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
-                    RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
+                    RenumbersFrom = change.RenumbersFrom, Renumbered = change.Renumbered, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
                     Lists = lists[k] is { } listed ? Array.ConvertAll(listed, ListsOf) : null,
                 }).ToArray(),
                 ListsFrom = made.From, ListsVersion = listsVersion,

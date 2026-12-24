@@ -48,9 +48,11 @@ export type FastDocViewContentChange =
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
   /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
   /** `renumbersFrom`: the same, from this block on, as the file tells it; null: none do. Absent: not told */
+  /** `renumbered`: later blocks that show other numbers, [first, last] pairs ascending, before `renumbersFrom` (the later items of the list) */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
   /** `drawnBlocks`: every block of [first, newLast] as the file has it now (it came with the edit's reply): shown without a fetch. */
-  | { kind: 'blocks'; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number | null; changedBlocks?: readonly number[]; drawnBlocks?: readonly FastDocViewBlock[] }
+  /** `isOneOfMany`: one step of an undo or redo of several; the lists are told as of after them all */
+  | { kind: 'blocks'; isOneOfMany?: boolean; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number | null; renumbered?: readonly number[] | null; changedBlocks?: readonly number[]; drawnBlocks?: readonly FastDocViewBlock[] }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; drawnShift?: number }
 

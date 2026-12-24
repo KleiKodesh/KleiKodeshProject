@@ -180,6 +180,37 @@ describe('fastDocViewSharedOpens', () => {
     expect(lists).toHaveBeenCalledTimes(5)
   })
 
+  it('the later items of a list, told one by one, are fetched again; the blocks between them are not', async () => {
+    const { api, opened } = fakeApi()
+    const asked: number[][] = []
+    const fullApi = {
+      ...api,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+      headings: async () => [],
+      weights: async () => new Int32Array(10),
+      blocks: async (_id: string, first: number, count: number) => {
+        asked.push([first, first + count - 1])
+        return Array.from({ length: count }, (_, i) => ({ index: first + i, kind: 'paragraph', html: `${first + i}`, notes: [] }))
+      },
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await view.ensureBlocks(0, 9)
+    const told: unknown[][] = []
+    view.onBlocksChanged((...change) => told.push(change))
+    asked.length = 0
+    editor.noteContentChanged({ kind: 'blocks', first: 1, oldLast: 1, newLast: 1, renumbersFrom: null, renumbered: [3, 3, 7, 8] })
+    expect(told).toEqual([[1, 1, 1, false, false, undefined], [3, 8, 8, false, true, [3, 3, 7, 8]]])
+    await view.ensureBlocks(0, 9)
+    const again = new Set(asked.flatMap(([first, last]) => Array.from({ length: last! - first! + 1 }, (_, i) => first! + i)))
+    for (const block of [1, 3, 7, 8]) expect(again.has(block)).toBe(true)
+    for (const block of [0, 9]) expect(again.has(block)).toBe(false)
+    await editor.release()
+  })
+
   it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {
     const { api, opened } = fakeApi()
     const pending: ((blocks: unknown[]) => void)[] = []

@@ -1,6 +1,7 @@
 import { onScopeDispose, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue'
 import { isFastDocViewSourceChangedError, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
+import { firstAtOrAfter, type FastDocViewNotesTold } from './fastDocViewLists'
 import type { FastDocViewPlacedNote } from './useFastDocViewDocument'
 import { logged } from '@/utils/errorLog'
 
@@ -175,18 +176,48 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
 
   /**
    * The notes were edited (a note made, deleted, renumbered or its text changed: the editing copy's note version moved):
-   * the note -> block list (index data, an Int32 per note) is read again, then the rows; what is drawn stays until then.
+   * the note -> block list (index data, an Int32 per note) is taken as the edit told it, or read again; what is drawn stays until then.
    */
-  function reload() {
+  function reload(told?: FastDocViewNotesTold) {
     const documentId = options.summary.value?.documentId
     if (!documentId) return
     notesGeneration++
     for (const span of [...inFlight]) inFlight.delete(span)
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = null
+    if (told) {
+      takeTold(documentId, told)
+      return
+    }
     isListStale.value = true
     requestedFor = documentId
     startRefresh(documentId)
+  }
+
+  /** The list an edit told, in place of the one held: the notes before the edit's blocks are untouched, those after move with their texts. */
+  function takeTold(documentId: string, { blocks, changed }: FastDocViewNotesTold) {
+    // a list being read is of before this one
+    listRequest++
+    refreshing = null
+    isRefreshing.value = false
+    requestedFor = documentId
+    const before = noteBlocks.value
+    let isRedrawn = true
+    const from = changed ? firstAtOrAfter(before.length, (place) => before[place]!, changed.first) : 0
+    const to = changed ? firstAtOrAfter(before.length, (place) => before[place]!, changed.oldLast + 1) : 0
+    const end = blocks.length - (before.length - to)      // where the later notes start now
+    if (changed && loadedFor.value === documentId && !isListStale.value && end >= from) {
+      cache.splice(from, to - 1, end - 1, (note, index) => ({ ...note, index }))
+      // a note more or less: the later ones show other numbers, so they are fetched again when shown
+      const marked = end !== to ? cache.markStaleWhere((note) => note.index >= from) : cache.markStaleRange(from, end - 1)
+      isRedrawn = end !== to || marked > 0
+    } else cache.markStaleWhere(() => true)
+    isListStale.value = false
+    loadedFor.value = documentId
+    unplacedNotes.clear()
+    noteBlocks.value = blocks
+    noteCount.value = blocks.length
+    if (isRedrawn) refetchVersion.value++
   }
 
   /** A note's text was edited, the list the same: the cached notes stay shown and are fetched again when asked. */
@@ -415,7 +446,9 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   }
 
   function noteAt(index: number): FastDocViewIndexedNote | undefined {
-    return cache.get(index)
+    const note = cache.get(index), block = noteBlocks.value[index]
+    // the list says where a note is: an edit before it moves it, its text unread
+    return !note || block === undefined || block === note.blockIndex ? note : { ...note, blockIndex: block }
   }
 
   /** The first note whose reference is at or after block `blockIndex` (noteCount when none). */

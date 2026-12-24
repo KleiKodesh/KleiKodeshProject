@@ -2759,6 +2759,40 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     }
   })
 
+  await check('notebook: an Enter in the middle of 50k paragraphs, its undo and redo read no whole list', async () => {
+    if (!big) throw new Error('no 50k document')
+    const whole = /^\[service\] -> (fastDocViewLists|fastDocViewHeadings|fastDocViewWeights|fastDocViewNoteBlocks|fastDocViewNoteKinds|fastDocViewPageAnchors)\b/
+    const asked = [], steps = {}
+    let step = null, edits = 0
+    const listen = (message) => {
+      const text = message.text()
+      if (text.startsWith('[service] -> fastDocViewEdit')) edits++
+      const found = whole.exec(text)
+      if (found && step) asked.push(`${step}: ${found[1]}`)
+    }
+    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(25_000))
+    await sleep(500)
+    await page.locator('[data-index="25000"] [data-fast-doc-view-text-root]').first().click()
+    await editorIdle('the caret in the middle')
+    await sleep(1500)      // what the open and the checks before still read
+    const blocks = (await fdv()).blockCount
+    page.on('console', listen)
+    try {
+      for (const [name, key, count] of [['Enter', 'Enter', blocks + 1], ['undo', 'Control+z', blocks], ['redo', 'Control+y', blocks + 1], ['undo again', 'Control+z', blocks]]) {
+        step = name
+        const t = Date.now()
+        await page.keyboard.press(key)
+        await waitFor(name, async () => (await fdv()).blockCount === count, 15_000)
+        steps[name] = Date.now() - t
+        await editorIdle(name)
+        await sleep(1200)      // the lists were read again 500 ms after a change; the autosave is inside too
+      }
+    } finally { page.off('console', listen) }
+    if (edits < 4) throw new Error(`the page's calls were not seen (${edits} edits)`)
+    if (asked.length) throw new Error(`whole lists read: ${asked.join(', ')}`)
+    return `0 whole lists; ${Object.entries(steps).map(([name, ms]) => `${name} ${ms} ms`).join(', ')}`
+  })
+
   await check('notebook: find lands on an off-screen match: inside the viewport, an inactive selection while the bar has the focus', async () => {
     if (!big) throw new Error('no 50k document')
     await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(0))

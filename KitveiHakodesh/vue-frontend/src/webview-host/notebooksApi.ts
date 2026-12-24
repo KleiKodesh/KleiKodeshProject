@@ -57,6 +57,8 @@ export interface FastDocViewBlocksChange {
   newLast: number
   /** the blocks from this one on show other numbers (a list, a note, a counted field); null: none */
   renumbersFrom?: number | null
+  /** later blocks known one by one to show other numbers, [first, last] pairs before `renumbersFrom`; null: none */
+  renumbered?: number[] | null
   /** any block may look otherwise (a style, a section): drawn whole again */
   isWhole: boolean
   /** the blocks really changed, [first, last] pairs; null: the whole range */
