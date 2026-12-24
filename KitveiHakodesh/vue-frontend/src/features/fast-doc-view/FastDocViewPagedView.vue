@@ -5,6 +5,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
 // Fontwork and shape text, and the document's own colour variables.
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useTimeoutFn } from '@vueuse/core'
 import { withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
@@ -286,13 +287,24 @@ async function openSource(): Promise<PagedDocumentSource> {
   return withEndnotes(source, endnotes)
 }
 
+// an edit moved the blocks (renumber): the index data moved with them here, so nothing is read before its pages are drawn; the
+// service's own (the edited blocks' lengths) once the edits pause. VS Code moves its own too (linesLayout.ts onLinesInserted,
+// viewModelLines.ts onModelLinesInserted) and reads nothing. Read at once, the document's lock held the edit itself back 33-40 ms
+// (notebook-live run 51442861496)
+const { start: refreshSoon } = useTimeoutFn(() => source?.refresh().catch(logged('FastDocViewPagedView: refresh')), 500, { immediate: false })
+/** Blocks replaced as one whole (not moved by an edit): their index data is read at once. */
+let isReplacedWhole = false
 // the index grows: its data again, at most every 2 s, and once more when it completes (every note is listed then)
 let lastRefresh = 0
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
+  const isWhole = isReplacedWhole
+  isReplacedWhole = false
+  if (complete && wasComplete && !isWhole) { refreshSoon(); return }
   if (complete && !wasComplete) await Promise.all([source.refresh(), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
+  else if (complete) refreshSoon()
   indexChanged?.()
 })
 
@@ -348,6 +360,7 @@ defineExpose({
   blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
   blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+    if (source && first === 0 && oldLast > 0 && oldLast >= source.knownBlockCount() - 1) isReplacedWhole = true
     source?.renumber(first, oldLast, newLast)
     return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
   },
