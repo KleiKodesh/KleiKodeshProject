@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOrderedPairs, mergeDirtyRanges, nextIdleRange, takeDirty, type DirtyRange } from '../../../../FastDocView/paged-view/src/pagedDirtyRanges'
+import { isOrderedPairs, joinedSpans, mergeDirtyRanges, nextIdleRange, takeDirty, type DirtyRange } from '../../../../FastDocView/paged-view/src/pagedDirtyRanges'
 
 const BLOCKS = 50_000
 
@@ -70,3 +70,27 @@ function pairsInside(pairs: readonly number[], from: number, to: number): number
   for (let k = 0; k < pairs.length; k += 2) if (pairs[k]! >= from && pairs[k + 1]! <= to) count++
   return count
 }
+
+describe('Pages view: the pages drawn, in the groups that follow each other', () => {
+  it('a list counted on while the reader is at its end: the caret\'s page and the end, never the pages between', () => {
+    // the caret's page and the one after it, and three at the end, in the order the rows were drawn
+    const pages = [{ from: 49_885, end: 49_941 }, { from: 0, end: 55 }, { from: 49_995, end: 50_002 }, { from: 54, end: 110 }, { from: 49_940, end: 49_995 }]
+    const spans = joinedSpans(pages)
+    expect(spans).toEqual([{ from: 0, end: 110 }, { from: 49_885, end: 50_002 }])
+    let dirty: DirtyRange[] = [{ first: 1, last: 50_001 }], laidOut = 0
+    for (const { from, end } of spans) {
+      const { span, kept } = takeDirty(dirty, from, end - 1)
+      laidOut += span!.last - span!.first + 1
+      dirty = kept
+    }
+    expect(laidOut).toBe(109 + 117)
+    expect(dirty).toEqual([{ first: 110, last: 49_884 }])
+  })
+
+  it('leaves the pages given as they are, and takes an empty list', () => {
+    const pages = [{ from: 5, end: 9 }, { from: 0, end: 5 }]
+    expect(joinedSpans(pages)).toEqual([{ from: 0, end: 9 }])
+    expect(pages).toEqual([{ from: 5, end: 9 }, { from: 0, end: 5 }])
+    expect(joinedSpans([])).toEqual([])
+  })
+})
