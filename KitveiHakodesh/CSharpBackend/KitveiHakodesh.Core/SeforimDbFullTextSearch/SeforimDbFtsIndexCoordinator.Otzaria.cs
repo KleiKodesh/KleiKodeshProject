@@ -85,6 +85,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         if (!HasDb) return false;
         // an extra library added, removed or changed: the engine reads the new set; the step rebuilds their index
         var libraries = _currentLibraries();
+        bool changed = false;
         lock (_lock)
         {
             if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
@@ -92,8 +93,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _libraries = libraries;
                 _engine?.Invalidate(close: true);
                 _engine = null;
+                changed = true;
             }
         }
+        if (changed) _otzaria!.ExtrasChanged();
         _otzaria!.Refresh();
         NotifyProgress();
         return true;

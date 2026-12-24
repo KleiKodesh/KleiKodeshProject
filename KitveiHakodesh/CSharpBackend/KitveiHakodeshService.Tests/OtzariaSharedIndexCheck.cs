@@ -120,7 +120,9 @@ internal static class OtzariaSharedIndexCheck
         File.Copy(otzDb, ownDb);
         Quiet(ownDb);
         var library = new global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary(1, extraDb, "extra");
-        IReadOnlyList<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> Libraries() => new[] { library };
+        bool removed = false;
+        IReadOnlyList<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> Libraries() =>
+            removed ? Array.Empty<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary>() : new[] { library };
         string appIndex = Path.Combine(dir, "app2", "FtsIndex");
         var otz = new SeforimDbFtsIndexCoordinator(otzDb, appIndex, false, Log, null, null, null, true, Libraries);
         var own = new SeforimDbFtsIndexCoordinator(ownDb, Path.Combine(dir, "app2", "FtsIndexOwn"), false, Log, null, null, null, false, Libraries);
@@ -152,6 +154,16 @@ internal static class OtzariaSharedIndexCheck
             SameLines(otz, own, new[] { "אלפא", "בית גימל", "\"מים דבר\"", "שלום | תורה ברכה", "דתן אבירם" }, noted);
             Relevance(otz, own, "בית גימל");
             LinesSearch(otz, own, extraDb, new[] { "לפ" }, new[] { 50_000_000 + 1 }, lifted: true);
+
+            // the extra library removed: Otzaria's index alone again, at once
+            removed = true;
+            otz.RebuildIfDbChanged();
+            Check(WaitReady(otz), "extra library removed: ready");
+            var after = otz.Search("אלפא", 0, 10, false, 8);
+            Check(after.Results.Count == firstExtra && after.Results.All(h => h.LineId < 1L << 40),
+                  $"extra library removed: only the main library's hits ({after.Results.Count}, was {firstExtra} of {stream.Results.Count})");
+            Check(otz.Search("דתן אבירם", 0, 10, false, 8).Results.Count == 0, "extra library removed: its line no longer found");
+            Check(!Directory.Exists(Path.Combine(dir, "app2", "FtsIndex-OtzariaExtras")), "extra library removed: its index folder deleted");
         }
         finally
         {

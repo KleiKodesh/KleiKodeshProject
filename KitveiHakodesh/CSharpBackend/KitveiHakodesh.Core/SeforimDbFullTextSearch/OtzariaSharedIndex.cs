@@ -93,6 +93,17 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>The extra libraries' own index folder (<see cref="OtzariaExtrasIndex"/>).</summary>
         public string? ExtrasFolder => _extrasFolder;
 
+        /// <summary>The set of extra libraries changed: not ready until the next step (<see cref="Refresh"/>) has
+        /// checked their index (or deleted it, none left), so no search reads the old index under the new set.</summary>
+        public void ExtrasChanged()
+        {
+            if (ExtrasNeedStep()) _extrasReady = false;
+            Changed();
+        }
+
+        /// <summary>Extra libraries to index, or their index left after they were removed.</summary>
+        private bool ExtrasNeedStep() => _extrasFolder != null && (_libraries().Count > 0 || Directory.Exists(_extrasFolder));
+
         /// <param name="databasePath">Otzaria's seforim.db.</param>
         /// <param name="folder">Its library index folder (<see cref="FolderFor"/>).</param>
         /// <param name="log">The coordinator's log sink.</param>
@@ -107,6 +118,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             _extrasFolder = extrasFolder;
             _libraries = libraries ?? (() => Array.Empty<SeforimDbAdditionalLibrary>());
+            // not ready until the step has checked them (a search meanwhile would miss them) or deleted a left index
+            _extrasReady = !ExtrasNeedStep();
             _releaseReader = releaseReader;
             _db = databasePath ?? throw new ArgumentNullException(nameof(databasePath));
             _dir = folder ?? throw new ArgumentNullException(nameof(folder));
@@ -274,6 +287,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private void EnsureExtras(IProgress<OtzariaBuildProgress> progress, CancellationToken ct)
         {
             var libraries = _libraries();
+            if (_extrasFolder != null && libraries.Count == 0 && Directory.Exists(_extrasFolder))
+            {
+                // the extra libraries removed: their index goes, after the searching handle let go of it
+                _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): no extra libraries; deleting " + _extrasFolder, null);
+                DropReader();
+                OtzariaExtrasIndex.Remove(_extrasFolder, ct);
+            }
             if (_extrasFolder == null || libraries.Count == 0) { _extrasReady = true; return; }
             if (OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries)) { _extrasReady = true; return; }
             _extrasReady = false;
