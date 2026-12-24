@@ -374,6 +374,8 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await page.keyboard.press('End')
     await settle()
     const CONTINUOUS = '.windowed-scroller-row'
+    // the page of the change and the one after it, for the edit as drawn and as it comes back from the file
+    const MOST_PAGES_DRAWN = 4
     const rowsMounted = () => page.evaluate((s) => document.querySelectorAll(s).length, CONTINUOUS)
     const before = await rowsMounted()
     await dispatchPaste('', Array.from({ length: 400 }, (_, i) => `שורה ${i}`).join('\n'))
@@ -397,16 +399,32 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await page.keyboard.press('End')
       await settle()
     }
-    /** Enter, join, undo and redo: every row shown before stays the same element, one new row at most. */
+    // the first text that starts in view and where: it must not move (the caret is further down); and the pages drawn from now on
+    const readerText = () => page.evaluate(() => {
+      const roots = [...document.querySelectorAll('[data-fast-doc-view-text-root]')], box = roots[0].closest('.windowed-scroller-viewport').getBoundingClientRect()
+      const seen = roots.map((root) => ({ text: root.textContent, top: root.getBoundingClientRect().top - box.top, height: root.getBoundingClientRect().height })).filter((one) => one.height > 0 && one.top >= 0)
+      return seen.sort((a, b) => a.top - b.top)[0]
+    })
+    const watchPages = () => page.evaluate(() => {
+      window.__nbPages = { drawn: 0, observer: new MutationObserver((records) => { for (const { addedNodes } of records) for (const node of addedNodes) if (node.nodeType === 1 && node.matches('.paged-page')) window.__nbPages.drawn++ }) }
+      window.__nbPages.observer.observe(document.body, { childList: true, subtree: true })
+    })
+    const pagesDrawn = () => page.evaluate(() => { window.__nbPages.observer.disconnect(); return window.__nbPages.drawn })
+    /** Enter, join, undo and redo: every row shown before stays the same element, one new row at most, the reader's text in its place. */
     const keepsRows = async (where, selector) => {
       for (const [name, key] of [['Enter', 'Enter'], ['join', 'Backspace'], ['undo of the join', 'Control+z'], ['redo of the join', 'Control+y'], ['undo of the join again', 'Control+z'], ['undo of the Enter', 'Control+z']]) {
         const blocks = (await fdv()).blockCount
         const rows = await page.evaluate((s) => { const all = [...document.querySelectorAll(s)]; for (const row of document.querySelectorAll(s)) row.__nbKept = true; return all.length }, selector)
+        const reader = await readerText()
+        await watchPages()
         await page.keyboard.press(key)
         await waitFor(`${where}: ${name} drawn`, async () => (await fdv()).blockCount !== blocks, 20_000)
         await settle()
         const now = await page.evaluate((s) => { const all = [...document.querySelectorAll(s)]; return { all: all.length, made: all.filter((row) => !row.__nbKept).length } }, selector)
-        told.push(`${where}, ${name}: ${rows} -> ${now.all} rows, ${now.made} made`)
+        const pages = await pagesDrawn(), after = await readerText()
+        told.push(`${where}, ${name}: ${rows} -> ${now.all} rows, ${now.made} made${pages ? `, ${pages} pages drawn` : ''}`)
+        if (after?.text !== reader.text || Math.abs(after.top - reader.top) > 1) throw new Error(`the reader's text moved: ${JSON.stringify(reader)} became ${JSON.stringify(after)}; ${told.join('; ')}`)
+        if (pages > MOST_PAGES_DRAWN) throw new Error(`pages drawn again: ${told.join('; ')}`)
         if (now.all > rows + 1 || now.made > 1) throw new Error(told.join('; '))
       }
     }
@@ -425,7 +443,8 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     } finally {
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await settle()
-      // back to the text the next checks expect
+      // back to the text the next checks expect (the caret back in the text first: the view was switched under it)
+      await clickIn()
       for (let i = 0; i < 4 && (await fdv()).blockCount !== blocksBefore; i++) { await page.keyboard.press('Control+z'); await settle() }
       await page.keyboard.press('Control+Home')
       await settle()
