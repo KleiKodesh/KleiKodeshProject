@@ -116,8 +116,8 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         const problems = []
         if (numbers.keys !== HELD_PRESSES || numbers.shown !== HELD_PRESSES) problems.push(`${numbers.shown} of ${HELD_PRESSES} presses drawn, ${numbers.keys} came`)
         if (written > IN_FILE_WITHIN_MS) problems.push(`the last press in the file only after ${written} ms`)
-        // one ask a press and window at most, with the one read ahead of it
-        if (held > HELD_PRESSES * 2 * windows) problems.push(`${held} asks for blocks`)
+        // one ask a press and window at most (the rows on screen after it, nothing off screen), and the rows the caret's way down brings
+        if (held > HELD_PRESSES * windows + HELD_PRESSES / 2) problems.push(`${held} asks for blocks`)
         if (shown > SHOWN_WITHIN_MS) problems.push(`the middle only after ${shown} ms`)
         if (problems.length) throw new Error(`${problems.join('; ')} (${notes})`)
         return notes
