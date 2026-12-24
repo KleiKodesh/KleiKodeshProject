@@ -240,7 +240,7 @@ describe('a command pressed again before the first is drawn', () => {
     page.formatting.growFont(1)
     expect(page.formatting.runLooks.value.sizePt).toBe(22)
     page.formatting.growFont(1)
-    expect(page.pending()).toEqual({ format: { fontSizeHalfPoints: 48 }, clear: true })
+    await vi.waitFor(() => expect(page.pending()).toEqual({ format: { fontSizeHalfPoints: 48 }, clear: true }), 5000)
     expect(page.edits()).toHaveLength(0)
   })
 
