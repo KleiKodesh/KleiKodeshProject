@@ -430,16 +430,24 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     }
     try {
       const middle = await page.evaluate(() => { const r = document.querySelector('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
-      await page.mouse.move(middle.x, middle.y)
-      for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 500); await sleep(60) }
-      await settle()
-      await clickIn()
-      await keepsRows('continuous', CONTINUOUS)
+      // in the middle of the document and at its end (scrolled to the last line: what is above it must not slide either)
+      const edited = async (where, selector) => {
+        for (const place of ['middle', 'end']) {
+          await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 200)
+          await settle()
+          await page.mouse.move(middle.x, middle.y)
+          if (place === 'end') for (let i = 0; i < 40; i++) { await page.mouse.wheel(0, 1500); await sleep(40) }
+          await settle()
+          if (place === 'end' && !await page.evaluate(() => { const v = document.querySelector('[data-fast-doc-view-text-root]').closest('.windowed-scroller-viewport'); return v.scrollTop >= v.scrollHeight - v.clientHeight - 1 })) throw new Error(`${where}: the end was not reached`)
+          await clickIn()
+          await keepsRows(`${where}, ${place}`, selector)
+        }
+      }
+      await edited('continuous', CONTINUOUS)
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
       await waitFor('pages drawn', async () => page.evaluate(() => document.querySelector('.paged-block[data-block]') !== null && !document.querySelector('.paged-page-loading')), 60_000)
       await sleep(1500)
-      await clickIn()
-      await keepsRows('Pages view', '.paged-row')
+      await edited('Pages view', '.paged-row')
     } finally {
       await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
       await settle()

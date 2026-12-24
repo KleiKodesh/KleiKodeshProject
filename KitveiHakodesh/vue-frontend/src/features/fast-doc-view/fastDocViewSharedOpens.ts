@@ -267,7 +267,7 @@ export function cancelSharedOpen(api: FastDocViewApi, openId: string): void {
   }
 }
 
-/** For tests: how many views hold the copy of `documentId` (0 when it is closed). */
+/** How many hold the copy of `documentId` (0 when it is closed): each view of it, and the notebook editing it. */
 export function sharedOpenHolders(api: FastDocViewApi, documentId: string): number {
   return registryOf(api).byId.get(documentId)?.holders ?? 0
 }

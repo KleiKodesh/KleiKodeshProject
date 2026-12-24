@@ -35,6 +35,7 @@ import { showToast } from '@/composables/useToast'
 import { isLibraryAppLink, parseBookLink, parseSearchLink, type ParsedBookLink } from '@/utils/appDeepLink'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
 import { useFastDocViewPdfConversion } from './useFastDocViewPdfConversion'
+import { sharedOpenHolders } from './fastDocViewSharedOpens'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
 import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
@@ -125,6 +126,8 @@ const renderedRange = computed(() => windowedScroller.value?.renderedRange ?? { 
 /** The document as pages (the paged view, FastDocViewPagedView) instead of one continuous column; per tab. */
 const pagesView = ref(true)
 const pagedView = ref<InstanceType<typeof FastDocViewPagedView> | null>(null)
+/** The document shown here is open in another view too: its holders but this view, and the notebook when it is edited here. */
+const isEditedElsewhere = () => !!fastDocument.summary.value && sharedOpenHolders(fastDocViewApi, fastDocument.summary.value.documentId) > (isEditable ? 2 : 1)
 /** The Pages view's scrolling element (null until its pages opened). */
 const pagedHostElement = computed(() => pagedView.value?.hostElement() ?? null)
 
@@ -2333,6 +2336,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :scope-id="contentRootId"
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :editable="isEditable"
+          :is-edited-elsewhere="isEditedElsewhere"
           :page-filled="pagedEditing?.pageFilled"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"

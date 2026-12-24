@@ -70,6 +70,8 @@ const props = defineProps<{
    * the selection stay mounted, and Ctrl+A is the editor's.
    */
   editable?: boolean
+  /** Another view of the document is open: its edits leave the reader's text here where it is, unless the focus is here. */
+  isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): the document type's own work on it (editing locks, the caret put back). */
   pageFilled?: (page: HTMLElement) => void
 }>()
@@ -191,6 +193,8 @@ const viewport: PagedViewport = {
     // after the rows took their new size (the next render)
     void nextTick(applyAcross)
   },
+  // VS Code: viewModelImpl.ts onDidChangeContentOrInjectedText (!_hasFocus && getAttachedEditorCount() >= 2)
+  holdsText: () => !!props.isEditedElsewhere?.() && !(hostWindow.document.hasFocus() && host.value?.contains(hostWindow.document.activeElement)),
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
     if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
@@ -201,6 +205,7 @@ const viewport: PagedViewport = {
       if (pinnedRows.value.some((row) => row >= at)) pinnedRows.value = pinnedRows.value.flatMap((row) => row < at ? [row] : row < at + removed ? [] : [row + inserted - removed])
     }
     readRows()
+    return nextTick()
   },
   rowsReplaced(start) {
     editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
