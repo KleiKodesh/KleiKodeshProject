@@ -6,14 +6,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.Settings;
 using KitveiHakodeshLib;
 
 namespace KitveiHakodeshDesktopApp
 {
     // The app as it last looked: when the reader closes an app window, a picture of its page is kept
-    // beside the app (snapshots\<key>@<dpi>-<d|l>.png); the next cold start shows it faded in that
+    // beside the app (KitveiHakodesh\snapshots\<key>@<dpi>-<d|l>.png); the next cold start shows it faded in that
     // window's startup picture, so the app looks loaded and only finishing up. A picture taken at
     // another DPI or theme, or of another window size, is not shown (the book shows, as before).
     internal static partial class Program
@@ -25,7 +24,8 @@ namespace KitveiHakodeshDesktopApp
         // same moment would see this one still open and close their tabs for good.
         private const int SnapshotCaptureTimeoutMs = 300;
 
-        private static string SnapshotDir => AppFileLocator.ResolveWritablePath("snapshots");
+        // Beside the app, as the host's other files (AppViewer.AppDir, the word cache): the host does not reference Core's AppFileLocator.
+        private static string SnapshotDir => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "KitveiHakodesh", "snapshots");
 
         private static string SnapshotKey(string windowKey)
         {
