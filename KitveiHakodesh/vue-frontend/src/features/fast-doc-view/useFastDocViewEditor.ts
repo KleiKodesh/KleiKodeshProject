@@ -26,7 +26,7 @@ import {
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf } from './fastDocViewSelectionLooks'
@@ -431,13 +431,18 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A place read from a table's drawing as the file's text counts it, for what needs only its cell paragraph (a table command,
-   * a paragraph's format, the ends of a copy): a cell that shows a link does not stop these.
+   * A place read from the drawing as the file's text counts it, for what is done to whole paragraphs (a table command, a paragraph's format or
+   * style): text the file does not count (a tracked insertion, a content control) does not stop these, and a place after it is not moved by it.
    */
   async function placeInFile(place: Place): Promise<Place> {
-    if (kindAt(place.block) !== 'table') return place
+    const kind = kindAt(place.block)
+    if (kind !== undefined && !isTextKind(kind) || kind !== 'table' && place.isInFile) return place
     const text = await session.paragraphText(place.block, true)
     const element = blockElement(place.block)
+    if (kind !== 'table') {
+      const drawn = element ? domText(element) : place.drawn ? drawnTextBeside(place.drawn, text) : null
+      return drawn === null || drawn === text ? place : { block: place.block, offset: placeInOther(drawn, text, place.offset) }
+    }
     if (!element && !place.drawn) return place
     const drawn = element ? domText(element) : drawnTextBeside(place.drawn!, text)
     const offset = drawn === null ? null : sameCellParagraph(drawn, text, place.offset)
