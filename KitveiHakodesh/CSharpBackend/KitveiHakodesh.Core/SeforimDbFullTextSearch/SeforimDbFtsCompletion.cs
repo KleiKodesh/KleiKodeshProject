@@ -125,7 +125,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         // a reset waits for it before closing the engine; while the index is not ready, nothing
         lock (_lock)
         {
-            if (!_isReady)
+            if (!Ready)
             {
                 lock (_completions) if (run.Current == mine) run.Current = null;
                 mine.Dispose();

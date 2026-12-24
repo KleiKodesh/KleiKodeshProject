@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { effectScope } from 'vue'
 import { FAST_DOC_VIEW_SOURCE_CHANGED, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { acquireSharedOpen, sharedOpenHolders } from './fastDocViewSharedOpens'
@@ -135,6 +135,72 @@ describe('fastDocViewSharedOpens', () => {
     expect(sharedOpenHolders(fullApi, 'saved-1')).toBe(1)
     await editor.release()
     expect(closed).toEqual(['saved-1'])
+  })
+
+  it('typing in a paragraph that is no heading asks for no headings and no lengths; an Enter and typing in a heading do', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { api, opened } = fakeApi()
+    const headings = vi.fn(async () => []), weights = vi.fn(async () => new Int32Array(10))
+    const fullApi = {
+      ...api, headings, weights,
+      open: async (path: string) => { opened.push(path); return summaryOf(`doc-${opened.length}`, { isIndexComplete: true }) },
+    } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    onTestFinished(() => scope.stop())
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await vi.advanceTimersByTimeAsync(1000)
+    const asked = () => [headings.mock.calls.length, weights.mock.calls.length]
+    const [first] = asked()
+    const letter = (outlineKept: boolean) => editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, outlineKept })
+    letter(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(asked()).toEqual([first, first])
+    expect(view.rowWeights.value).toHaveLength(10)
+    letter(false)                                       // a heading's letter
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(asked()).toEqual([first! + 1, first! + 1])
+    // an Enter's request is due: typing right after it still puts it off until the keys stop
+    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    await vi.advanceTimersByTimeAsync(300)
+    letter(true)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(asked()).toEqual([first! + 1, first! + 1])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(asked()).toEqual([first! + 2, first! + 2])
+    // a read that failed is still due: the next letter asks again
+    headings.mockRejectedValueOnce(new Error('the service did not answer'))
+    editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 4 })
+    await vi.advanceTimersByTimeAsync(1000)
+    letter(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(asked()).toEqual([first! + 4, first! + 4])
+  })
+
+  it('a letter, then its autosave: no headings and no lengths asked; a heading\'s letter, saved before it was read again: asked', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const { api } = fakeApi()
+    const headings = vi.fn(async () => []), weights = vi.fn(async () => new Int32Array(10))
+    const fullApi = { ...api, headings, weights, open: async () => summaryOf('doc-1', { isIndexComplete: true }) } as unknown as FastDocViewApi
+    const scope = effectScope()
+    const view = scope.run(() => useFastDocViewDocument({ api: fullApi }))!
+    onTestFinished(() => scope.stop())
+    await view.open('C:/x.docx')
+    const editor = await acquireSharedOpen(fullApi, 'C:/x.docx', 'editor')
+    await vi.advanceTimersByTimeAsync(1000)
+    const typedAndSaved = async (outlineKept: boolean, id: string) => {
+      headings.mockClear()
+      weights.mockClear()
+      editor.noteContentChanged({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, outlineKept })
+      editor.replace(summaryOf(id, { isIndexComplete: true }))
+      await vi.advanceTimersByTimeAsync(0)
+      return [headings.mock.calls.length, weights.mock.calls.length]
+    }
+    expect(await typedAndSaved(true, 'saved-1')).toEqual([0, 0])
+    expect(await typedAndSaved(false, 'saved-2')).toEqual([1, 1])
   })
 
   it('a block fetch pending across a content change is stale: never stored, the blocks after move with the edit', async () => {

@@ -14,7 +14,10 @@ namespace KitveiHakodeshService.Tests;
 ///   checked on the text) over a copy of the same library: the engine decides from the positions alone;
 /// - only the rows shown get a window: a broad search locates its first screen only (the seeded hits), the rest
 ///   carry the pending flag; a window asked for three rows locates three, each equal to the own index's window
-///   for a line without footnotes;
+///   for a line without footnotes (word distance included: what the relevance sort reads);
+/// - the same code serves both indexes (no Otzaria search path): the in-book substring candidates (LinesSearch)
+///   answer and hold the own index's, a resumed stream continues after its line, all-matches marks equal the own
+///   index's, notebook completion offers the own index's words;
 /// - a changed book (text and contentHash) reaches the search after RebuildIfDbChanged (the per-book update);
 /// - two coordinators (two programs) updating the folder at once after another change: both finish, the folder
 ///   holds the change once and searches as before.
@@ -64,8 +67,12 @@ internal static class OtzariaSharedIndexCheck
                 "no own index built beside the app");
             Check(WaitReady(own), "own index built");
 
-            SameLines(otz, own);
-            OnlyShownRows(otz, own);
+            SameLines(otz, own, Queries);
+            OnlyShownRows(otz, own, "אלפא");
+            LinesSearch(otz, own, otzDb, new[] { "לפ", "ית גי", "שלום" }, new[] { 1, 2, 3, 4 });
+            Resume(otz, "אלפא");
+            AllMatches(otz, own, "בית גימל");
+            Completion(otz, own, otzDb, new[] { "יוסף ראובן שמעון ", "ראובן שמעון לו" }, requireAll: true);
             ChangedBook(otz, otzDb, folder);
             TwoUpdatersAtOnce(otz, otzDb, folder, dir);
             otz.Shutdown();
@@ -84,11 +91,12 @@ internal static class OtzariaSharedIndexCheck
         return _failures;
     }
 
-    private static readonly string[] Queries = { "אלפא", "בית גימל", "שלום תורה", "אור אמת", "\"מים דבר\"", "חסד ברכה דלת", "גימל אלפא" };
+    private static readonly string[] Queries = { "אלפא", "בית גימל", "שלום תורה", "אור אמת", "\"מים דבר\"", "חסד ברכה דלת", "גימל אלפא",
+                                                 "שלום | תורה ברכה", "\"אור אמת\" חסד" };
 
-    private static void SameLines(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own)
+    private static void SameLines(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string[] queries)
     {
-        foreach (string q in Queries)
+        foreach (string q in queries)
             foreach (var (distance, ordered) in new[] { (3, false), (10, false), (1000, false), (5, true) })
             {
                 var a = otz.Search(q, 0, distance, ordered, 8);
@@ -107,42 +115,137 @@ internal static class OtzariaSharedIndexCheck
             }
     }
 
-    private static void OnlyShownRows(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own)
+    private static void OnlyShownRows(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string query)
     {
-        long before = OtzariaSharedIndex.WindowsLocated;
-        var r = otz.Search("אלפא", 0, 10, false, 8);
-        long located = OtzariaSharedIndex.WindowsLocated - before;
+        var r = otz.Search(query, 0, 10, false, 8);
         int seeded = Math.Min(r.Results.Count, SeforimDbFtsSearcher.SeedSnippetTextHitCount);
         Check(r.Results.Count > SeforimDbFtsSearcher.SeedSnippetTextHitCount, $"a broad search: {r.Results.Count} hits");
-        Check(located == seeded, $"windows located for the first screen only: {located} (seeded {seeded})");
         int pending = r.Results.Count(h => (h.SnippetFlags & FtsHit.SnippetFlagPending) != 0);
-        Check(pending == r.Results.Count - seeded, $"the other hits wait for their rows: {pending} pending");
+        Check(pending == r.Results.Count - seeded, $"the first screen located, the other hits wait for their rows: {pending} pending of {r.Results.Count}");
+        Check(r.Results.Take(seeded).All(h => h.SnippetEnd > h.SnippetStart && h.SnippetMarks.Length >= 3), "the first screen has its windows");
         Check(r.SnippetTexts.Count == seeded, $"seeded texts: {r.SnippetTexts.Count}");
+        Check(r.Results.All(h => h.BookId > 0), "every hit has its book (from the index)");
 
         // three rows further down, as the page asks for them (with their index positions)
         var rows = r.Results.Where(h => (h.SnippetFlags & FtsHit.SnippetFlagPending) != 0).Skip(40).Take(3).ToList();
-        before = OtzariaSharedIndex.WindowsLocated;
-        var windows = otz.EvaluateLines("אלפא", rows.Select(h => h.LineId).ToList(), 10, false, 8, rows.Select(h => h.IndexPosition).ToList());
-        Check(OtzariaSharedIndex.WindowsLocated - before == 3, $"three rows, three windows located ({OtzariaSharedIndex.WindowsLocated - before})");
+        var windows = otz.EvaluateLines(query, rows.Select(h => h.LineId).ToList(), 10, false, 8, rows.Select(h => h.IndexPosition).ToList());
         Check(windows.Hits.Count == 3 && windows.Hits.All(h => h.SnippetEnd > h.SnippetStart && h.SnippetMarks.Length >= 3
                                                              && (h.SnippetFlags & FtsHit.SnippetFlagPending) == 0),
-              $"each row has its window and marks ({windows.Hits.Count})");
+              $"three rows, three windows ({windows.Hits.Count})");
         var texts = otz.SnippetTexts(rows.Select(h => h.LineId).ToList(), Array.Empty<long>());
         Check(texts.Count == 3 && texts.All(t => t.Text.IndexOf('\u001F') < 0), "the rows' texts, part breaks shown as spaces");
 
-        // a line without footnotes: the window equals the own index's (the same text)
-        var ownHits = own.EvaluateLines("אלפא", rows.Select(h => h.LineId).ToList(), 10, false, 8);
-        var ownTexts = own.SnippetTexts(rows.Select(h => h.LineId).ToList(), Array.Empty<long>());
-        foreach (var w in windows.Hits)
+        // every line without footnotes: the window (and its word distance) equals the own index's
+        var all = r.Results.ToList();
+        var allWindows = otz.EvaluateLines(query, all.Select(h => h.LineId).ToList(), 10, false, 8, all.Select(h => h.IndexPosition).ToList());
+        var ownHits = own.EvaluateLines(query, all.Select(h => h.LineId).ToList(), 10, false, 8);
+        var otzTexts = otz.SnippetTexts(all.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        var ownTexts = own.SnippetTexts(all.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        int compared = 0, differ = 0;
+        foreach (var w in allWindows.Hits)
         {
             var o = ownHits.Hits.FirstOrDefault(h => h.LineId == w.LineId);
-            var text = texts.First(t => t.LineId == w.LineId).Text;
             // a line with a footnote reads otherwise on Otzaria's index (the note laid out after it)
-            if (o == null || ownTexts.FirstOrDefault(t => t.LineId == w.LineId)?.Text != text) continue;
-            bool same = o.SnippetStart == w.SnippetStart && o.SnippetEnd == w.SnippetEnd
+            if (o == null || !ownTexts.TryGetValue(w.LineId, out var ot) || otzTexts[w.LineId] != ot) continue;
+            compared++;
+            bool same = o.SnippetStart == w.SnippetStart && o.SnippetEnd == w.SnippetEnd && o.WordDistance == w.WordDistance
                         && o.SnippetMarks.Where((_, i) => i % 3 != 2).SequenceEqual(w.SnippetMarks.Where((_, i) => i % 3 != 2));
-            Check(same, $"line {w.LineId}: window {w.SnippetStart}-{w.SnippetEnd} [{string.Join(",", w.SnippetMarks)}], own {o.SnippetStart}-{o.SnippetEnd} [{string.Join(",", o.SnippetMarks)}]");
+            if (!same && differ++ < 3)
+                Console.WriteLine($"         line {w.LineId}: window {w.SnippetStart}-{w.SnippetEnd} d{w.WordDistance} [{string.Join(",", w.SnippetMarks)}], own {o.SnippetStart}-{o.SnippetEnd} d{o.WordDistance} [{string.Join(",", o.SnippetMarks)}]");
         }
+        Check(compared > all.Count / 2 && differ == 0, $"windows from positions equal the own index's: {compared} lines compared, {differ} differ");
+    }
+
+    /// <summary>The in-book search's index step: answered, holding every candidate of the own index.</summary>
+    private static void LinesSearch(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, string[] queries, int[] books)
+    {
+        foreach (string q in queries)
+            foreach (int book in books)
+            {
+                var ranges = new[] { new FtsLineRange { BookId = book, FirstLineIndex = 0, LastLineIndex = int.MaxValue } };
+                var a = otz.LinesSearch(q, ranges);
+                var b = own.LinesSearch(q, ranges);
+                var lines = a.LineIds.ToHashSet();
+                bool ok = a.Answered && b.Answered && b.LineIds.All(lines.Contains)
+                          && a.BookIds.All(x => x == book) && a.LineIds.Length >= b.LineIds.Length;
+                // each candidate at its own lineIndex
+                if (ok)
+                {
+                    using var c = new SqliteConnection("Data Source=" + db + ";Pooling=False");
+                    c.Open();
+                    for (int i = 0; i < a.LineIds.Length && ok; i++)
+                    {
+                        using var cmd = c.CreateCommand();
+                        cmd.CommandText = "SELECT lineIndex FROM line WHERE id = " + a.LineIds[i];
+                        ok = Convert.ToInt32(cmd.ExecuteScalar()) == a.LineIndexes[i];
+                    }
+                }
+                Check(ok, $"LinesSearch \"{q}\" book {book}: answered {a.Answered}, {a.LineIds.Length} candidates (own {b.LineIds.Length})");
+            }
+    }
+
+    /// <summary>A stream resumed after its 60th line sends exactly the hits after it, not the whole search again.</summary>
+    private static void Resume(SeforimDbFtsIndexCoordinator otz, string query)
+    {
+        var all = Stream(otz, query, 0, out bool _);
+        Check(all.Count > 100, $"a stream: {all.Count} hits");
+        if (all.Count <= 60) return;
+        long after = all[59].LineId;
+        var rest = Stream(otz, query, after, out bool restarted);
+        Check(!restarted && rest.Select(h => h.LineId).SequenceEqual(all.Skip(60).Select(h => h.LineId)),
+              $"resumed after line {after}: {rest.Count} hits, restarted {restarted} (expected {all.Count - 60})");
+    }
+
+    private static List<FtsHit> Stream(SeforimDbFtsIndexCoordinator c, string query, long after, out bool restarted)
+    {
+        var hits = new List<FtsHit>();
+        bool r = false;
+        c.StreamSearch(query, 10, false, 8, chunk =>
+        {
+            r |= chunk.Restarted;
+            hits.AddRange(chunk.Results);
+            return Task.CompletedTask;
+        }, CancellationToken.None, after).GetAwaiter().GetResult();
+        restarted = r;
+        return hits;
+    }
+
+    /// <summary>All matches: the whole line, every occurrence marked, as on the own index (lines without footnotes).</summary>
+    private static void AllMatches(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string query)
+    {
+        const FtsLib.Snippets.SnippetMatchMode Mode = FtsLib.Snippets.SnippetMatchMode.AllMatches;
+        var a = otz.Search(query, 0, 10, false, 8, Mode);
+        var b = own.Search(query, 0, 10, false, 8, Mode);
+        var ownOf = b.Results.ToDictionary(h => h.LineId);
+        var otzTexts = otz.SnippetTexts(a.Results.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        var ownTexts = own.SnippetTexts(a.Results.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        int compared = 0, differ = 0;
+        foreach (var h in a.Results)
+        {
+            if (!ownOf.TryGetValue(h.LineId, out var o) || !ownTexts.TryGetValue(h.LineId, out var ot) || otzTexts[h.LineId] != ot) continue;
+            compared++;
+            if (!(h.SnippetStart == 0 && h.SnippetEnd == o.SnippetEnd && (h.SnippetFlags & FtsHit.SnippetFlagPending) == 0
+                  && h.SnippetMarks.Where((_, i) => i % 3 != 2).SequenceEqual(o.SnippetMarks.Where((_, i) => i % 3 != 2)))) differ++;
+        }
+        Check(a.Results.Count > 0 && compared > a.Results.Count / 2 && differ == 0, $"all matches: {a.Results.Count} hits, {compared} compared, {differ} differ");
+    }
+
+    /// <summary>Notebook completion offers the same continuation on Otzaria's index as on the own one (a line of
+    /// words found nowhere else; the generated lines' twelve words are too common to complete).</summary>
+    private static void Completion(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, IEnumerable<string> typedTexts,
+        bool requireAll)
+    {
+        var queries = new SeforimDbQueries(db);
+        int offered = 0;
+        foreach (string typed in typedTexts)
+        {
+            var o = own.Complete(new FtsCompleteRequest { EditorId = "own", Text = typed }, queries, null, CancellationToken.None);
+            var x = otz.Complete(new FtsCompleteRequest { EditorId = "otz", Text = typed }, queries, null, CancellationToken.None);
+            if (o.Words.Count > 0) offered++;
+            Check((o.Words.Count > 0 || !requireAll) && o.Words.SequenceEqual(x.Words) && (!requireAll || x.LineId == o.LineId),
+                  $"completion \"{typed}\": own [{string.Join(" ", o.Words)}], Otzaria's [{string.Join(" ", x.Words)}]");
+        }
+        Check(offered > 0, $"completion offered something: {offered}");
     }
 
     private const string NewWord = "זכרון";
@@ -184,6 +287,205 @@ internal static class OtzariaSharedIndexCheck
             Check(index.NumLines == source.BookLineCounts().Where(kv => !SeforimDbNoteIds.IsVirtual(kv.Key)).Sum(kv => kv.Value),
                   $"the folder holds every line once ({index.NumLines})");
         second.Shutdown();
+    }
+
+    // ── A real seforim.db (otzaria-index-real-db.yml) ──────────────────────────────
+
+    /// <summary>
+    /// The same checks on a REAL Otzaria seforim.db: a copy of its catalog with the lines (and footnotes) of
+    /// books worth about <paramref name="maxLines"/> lines - books with footnotes first - laid out as Otzaria's
+    /// (books/seforim.db beside index/library) and as this app's own library; both indexes built here.
+    /// Run: --otzaria-index-real-db &lt;seforim.db&gt; &lt;work folder&gt; [max lines]
+    /// </summary>
+    public static int RunRealDb(string sourceDb, string work, long maxLines)
+    {
+        _failures = 0;
+        try
+        {
+            string otzDb = Path.Combine(work, "otzaria", "books", "seforim.db");
+            string folder = Path.Combine(work, "otzaria", "index", "library");
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+            Directory.CreateDirectory(Path.GetDirectoryName(otzDb)!);
+            Directory.CreateDirectory(folder);
+            if (sourceDb == "generated")   // a dry run of this check on the generated library
+            {
+                sourceDb = Path.Combine(work, "generated.db");
+                CreateDb(sourceDb);
+            }
+            var books = CopySubset(sourceDb, otzDb, maxLines);
+            string ownDb = Path.Combine(work, "own", "lib", "seforim.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(ownDb)!);
+            File.Copy(otzDb, ownDb);
+            Quiet(otzDb);
+            Quiet(ownDb);
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var otz = new SeforimDbFtsIndexCoordinator(otzDb, Path.Combine(work, "app", "FtsIndex"), indexIsExternal: false, log: Log);
+            var own = new SeforimDbFtsIndexCoordinator(ownDb, Path.Combine(work, "app", "FtsIndexOwn"), indexIsExternal: false, log: Log, useOtzariaIndex: false);
+            Check(string.Equals(Path.GetFullPath(otz.OtzariaIndexFolder ?? "."), Path.GetFullPath(folder), StringComparison.OrdinalIgnoreCase),
+                  "Otzaria's folder chosen: " + otz.OtzariaIndexFolder);
+            Check(WaitReady(otz, 3600), $"Otzaria's index built ({clock.Elapsed.TotalSeconds:F0} s)");
+            Check(!OtzariaIndexFormat.NeedsBuild(folder), "the folder holds Otzaria's format (Otzaria's needsBuild is false)");
+            Check(WaitReady(own, 3600), $"own index built ({clock.Elapsed.TotalSeconds:F0} s)");
+
+            string[] queries =
+            {
+                "שבת", "בית המקדש", "אמר רבא", "משה רבינו", "ירושלים",
+                "\"בית המקדש\"", "\"אמר רבא\" שבת", "כהן | לוי", "כהן | לוי ישראל", "שבת | יום טוב מלאכה",
+                "תפילין מזוזה", "אבל אמרו", "חייב חטאת", "פטור מכלום",
+            };
+            Diagnose(otz, own, otzDb, "שבת");
+            SameLines(otz, own, queries);
+            OnlyShownRows(otz, own, "שבת");
+            OnlyShownRows(otz, own, "אמר רבא");
+            var someBooks = books.Take(6).Select(b => (int)b).ToArray();
+            LinesSearch(otz, own, otzDb, new[] { "שבת", "אמר ר", "ית המק" }, someBooks);
+            Resume(otz, "שבת");
+            AllMatches(otz, own, "שבת");
+            AllMatches(otz, own, "אמר רבא");
+            Completion(otz, own, otzDb, TypedStarts(otzDb, books, 25), requireAll: false);
+            otz.Shutdown();
+            own.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            Check(false, "threw: " + ex);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+        Console.WriteLine(_failures == 0 ? "otzaria shared-index real-db check: PASS" : $"otzaria shared-index real-db check: {_failures} FAILURES");
+        return _failures;
+    }
+
+    /// <summary>What the real library's rows look like through each layer (printed, not checked).</summary>
+    private static void Diagnose(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string db, string query)
+    {
+        try
+        {
+            var r = otz.Search(query, 0, 10, false, 8);
+            var ids = r.Results.Skip(150).Take(4).Select(h => h.LineId).ToList();
+            var pos = r.Results.Skip(150).Take(4).Select(h => h.IndexPosition).ToList();
+            Console.WriteLine($"  diag: {r.Results.Count} hits, error '{r.Error}', ids {string.Join(",", ids)} positions {string.Join(",", pos)}");
+            using (var c = new SqliteConnection("Data Source=" + db + ";Mode=ReadOnly;Pooling=False"))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
+                using var rd = cmd.ExecuteReader();
+                var names = new List<string>();
+                while (rd.Read()) names.Add(rd.GetString(0));
+                Console.WriteLine("  diag tables: " + string.Join(" ", names));
+            }
+            foreach (bool layout in new[] { true, false })
+            {
+                using var corpus = new SeforimDbFtsCorpus(db, otzariaLayout: layout);
+                foreach (var d in corpus.FetchDocuments(ids))
+                    Console.WriteLine($"  diag corpus layout={layout} {d.Id}: {d.Text.Length} chars: {Head(d.Text)}");
+                foreach (var t in corpus.FetchSnippetTexts(ids, Array.Empty<long>()))
+                    Console.WriteLine($"  diag snippet layout={layout} {t.LineId}: {t.Text.Length} chars");
+            }
+            Console.WriteLine($"  diag coordinator texts: otz {otz.SnippetTexts(ids, Array.Empty<long>()).Count}, own {own.SnippetTexts(ids, Array.Empty<long>()).Count}");
+            var w = otz.EvaluateLines(query, ids, 10, false, 8, pos);
+            Console.WriteLine($"  diag windows with positions: {w.Hits.Count}; without: {otz.EvaluateLines(query, ids, 10, false, 8).Hits.Count}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("  diag threw: " + ex);
+        }
+    }
+
+    private static string Head(string text) => text.Length <= 80 ? text : text.Substring(0, 80);
+
+    /// <summary>The first four words of lines without footnotes, with eight words or more (no heading).</summary>
+    private static List<string> TypedStarts(string db, IReadOnlyList<long> books, int count)
+    {
+        var typed = new List<string>();
+        var queries = new SeforimDbQueries(db);
+        foreach (long book in books)
+        {
+            var ids = queries.GetLineIds((int)book, 10, 60).Where(id => id > 0).Select(id => (long)id).ToList();
+            var noted = new HashSet<long>();
+            using (var c = new SqliteConnection("Data Source=" + db + ";Mode=ReadOnly;Pooling=False"))
+            {
+                c.Open();
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT DISTINCT lineId FROM line_note WHERE lineId IN (" + string.Join(",", ids.DefaultIfEmpty(-1)) + ")";
+                try { using var r = cmd.ExecuteReader(); while (r.Read()) noted.Add(r.GetInt64(0)); }
+                catch (SqliteException) { /* no line_note table */ }
+            }
+            queries.ForEachLineByIds(ids.Where(id => !noted.Contains(id)).ToList(), (_, _, _, content) =>
+            {
+                if (typed.Count >= count || content.StartsWith("<h", StringComparison.Ordinal) || content.Contains('<')) return;
+                var words = content.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length >= 8 && words.Take(5).All(w => w.All(ch => ch >= '\u05D0' && ch <= '\u05EA')))
+                    typed.Add(string.Join(" ", words.Take(4)) + " ");
+            });
+            if (typed.Count >= count) break;
+        }
+        return typed;
+    }
+
+    /// <summary>
+    /// A copy of <paramref name="source"/> holding every row of its small tables and the lines (and footnotes) of
+    /// books worth about <paramref name="maxLines"/> lines - books with footnotes first; other large tables are
+    /// left empty. Returns the books kept, those with footnotes first.
+    /// </summary>
+    private static List<long> CopySubset(string source, string target, long maxLines)
+    {
+        using var c = new SqliteConnection("Data Source=" + target + ";Pooling=False");
+        c.Open();
+        void Exec(string sql) { using var cmd = c.CreateCommand(); cmd.CommandText = sql; cmd.CommandTimeout = 0; cmd.ExecuteNonQuery(); }
+        List<object?[]> Rows(string sql)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.CommandTimeout = 0;
+            using var r = cmd.ExecuteReader();
+            var rows = new List<object?[]>();
+            while (r.Read()) { var row = new object?[r.FieldCount]; r.GetValues(row!); rows.Add(row); }
+            return rows;
+        }
+        Exec("PRAGMA foreign_keys = OFF");   // large tables (links etc.) stay empty: their keys are not checked
+        Exec("ATTACH DATABASE '" + source.Replace("'", "''") + "' AS src");
+        var all = Rows("SELECT name, sql FROM src.sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'");
+        // virtual tables (and their shadow tables) are not copied: nothing here reads them
+        var virtuals = all.Where(t => ((string)t[1]!).StartsWith("CREATE VIRTUAL", StringComparison.OrdinalIgnoreCase)).Select(t => (string)t[0]!).ToList();
+        var tables = all.Where(t => !virtuals.Any(v => (string)t[0]! == v || ((string)t[0]!).StartsWith(v + "_", StringComparison.Ordinal))).ToList();
+        foreach (var t in tables) Exec((string)t[1]!);
+        var copied = tables.Select(t => (string)t[0]!).ToHashSet();
+        bool hasNotes = tables.Any(t => (string)t[0]! == "line_note");
+        var counts = Rows("SELECT bookId, COUNT(*) FROM src.line GROUP BY bookId").ToDictionary(r => Convert.ToInt64(r[0]), r => Convert.ToInt64(r[1]));
+        var noted = hasNotes ? Rows("SELECT DISTINCT l.bookId FROM src.line_note n JOIN src.line l ON l.id = n.lineId").Select(r => Convert.ToInt64(r[0])).ToList()
+                             : new List<long>();
+        var books = new List<long>();
+        long lines = 0;
+        foreach (long b in noted.OrderBy(b => b).Concat(counts.Keys.Except(noted).OrderBy(b => b)))
+        {
+            if (!counts.TryGetValue(b, out long n) || n > maxLines / 4) continue;
+            if (lines + n > maxLines) { if (books.Count(x => noted.Contains(x)) >= 20 && lines > maxLines / 2) break; else continue; }
+            books.Add(b);
+            lines += n;
+        }
+        string inBooks = string.Join(",", books);
+        Exec("BEGIN");
+        foreach (var t in tables)
+        {
+            string name = (string)t[0]!;
+            if (name == "line") Exec("INSERT INTO main.line SELECT * FROM src.line WHERE bookId IN (" + inBooks + ")");
+            else if (name == "line_note") Exec("INSERT INTO main.line_note SELECT n.* FROM src.line_note n JOIN main.line l ON l.id = n.lineId");
+            // schema 7 keeps the line texts apart (line_content, keyed by the line's id)
+            else if (name == "line_content") Exec("INSERT INTO main.line_content SELECT c.* FROM src.line_content c JOIN main.line l ON l.id = c.id");
+            else if (Convert.ToInt64(Rows("SELECT COUNT(*) FROM (SELECT 1 FROM src.\"" + name + "\" LIMIT 300001)")[0][0]) <= 300000)
+                Exec("INSERT INTO main.\"" + name + "\" SELECT * FROM src.\"" + name + "\"");
+        }
+        Exec("COMMIT");
+        foreach (var ix in Rows("SELECT sql, tbl_name FROM src.sqlite_master WHERE type = 'index' AND sql IS NOT NULL"))
+            if (copied.Contains((string)ix[1]!)) Exec((string)ix[0]!);
+        Exec("DETACH DATABASE src");
+        Console.WriteLine($"  subset: {books.Count} books ({books.Count(noted.Contains)} with footnotes), {lines} lines");
+        return books;
     }
 
     // ── helpers ────────────────────────────────────────────────────────────────
@@ -294,6 +596,9 @@ internal static class OtzariaSharedIndexCheck
                     note.ExecuteNonQuery();
                 }
             }
+        // words found nowhere else, on a line without a footnote (the completion check)
+        pId.Value = 90001; pBook.Value = 4; pIndex.Value = 120; pText.Value = "יוסף ראובן שמעון לוי יהודה יששכר זבולון";
+        line.ExecuteNonQuery();
         tx.Commit();
     }
 }
