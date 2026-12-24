@@ -484,6 +484,13 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         requestAnimationFrame(() => setTimeout(() => { void window.__fastDocViewTest.scrollToBlock(block); resolve() }))
       }), jumpTarget)
       await comesUp('a jump while the Pages view opens', jumpTarget, targetText)
+      // and in the very turn of the switch, when there is no Pages view at all
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await settle()
+      await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), 0)
+      await settle()
+      await page.evaluate((block) => { window.__fastDocViewTest.setPagesView(true); void window.__fastDocViewTest.scrollToBlock(block) }, jumpTarget)
+      await comesUp('a jump in the turn of the switch to the Pages view', jumpTarget, targetText)
       await waitFor('pages drawn', async () => page.evaluate(() => document.querySelector('.paged-block[data-block]') !== null && !document.querySelector('.paged-page-loading')), 60_000)
       await sleep(1500)
       await edited('Pages view', '.paged-row')
