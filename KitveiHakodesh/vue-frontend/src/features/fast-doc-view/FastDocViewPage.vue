@@ -67,6 +67,8 @@ import { documentSearchLanguage } from '@/utils/searchLanguage'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
+import { useFastDocViewPagedDrag } from './useFastDocViewPagedDrag'
+import { selectedText } from './fastDocViewSelectedDrawing'
 import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
@@ -156,6 +158,7 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
 const editingHost = computed(() => pagesView.value ? pagedHostElement.value : scrollerElement.value)
 /** The copy of a block to work in: the Pages view's choice (a page-cut block is drawn twice); undefined in the continuous view. */
 const editingBlockElement = (index: number) => pagesView.value ? pagedEditing?.blockElement(index) ?? null : undefined
+useFastDocViewPagedDrag({ host: pagedHostElement, isEditable })
 // The Pages view is edited the same way: the same editor, on the pages (useFastDocViewPagedEditing).
 const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
@@ -627,6 +630,8 @@ function startReadAloud() {
     {
       // Read on each pass: the count grows while the document's index is still being built.
       get totalLines() { return fastDocument.blockCount.value },
+      // (over a page's edge the browser's text of it has the hidden lines and the footer)
+      selectedText: () => { const selection = hostWindow.getSelection(); return selection?.rangeCount ? selectedText(selection.getRangeAt(0)) : '' },
       // the page's own block cache (shared with the rows and the Pages view): a block on screen is not fetched again
       fetch: async (offset, count) =>
         (await fastDocument.readBlocks(offset, Math.min(count, 100))).map((block) => ({
@@ -862,8 +867,6 @@ const isPagedSelectAll = ref(false)
 const isSelectAllShown = computed(() => pagesView.value ? isPagedSelectAll.value : isContinuousSelectAll.value)
 useFastDocViewCopy({
   viewport: () => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value,
-  rowSelector: () => pagesView.value ? '.paged-block[data-block]:not(:has(> .paged-endnote))' : '[data-index]',
-  rowIndex: (row) => Number(pagesView.value ? row.dataset.block : row.dataset.index),
   isSelectAll: isSelectAllShown,
   blockCount: () => fastDocument.blockCount.value,
   isRightToLeft: () => isRightToLeft.value,

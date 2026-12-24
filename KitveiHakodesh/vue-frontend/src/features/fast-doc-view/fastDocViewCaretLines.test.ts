@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { hasLineBeside, nearestOnLine, positionOffLine, drawnCaretBox } from './fastDocViewCaretLines'
+import { hasLineBeside, nearestOnLine, placeAtOrBefore, positionOffLine, drawnCaretBox } from './fastDocViewCaretLines'
 import { offsetAt } from './fastDocViewTableLines'
 
 // jsdom draws nothing: a page of letters 10 wide on lines 20 high, `WIDTH` letters to a line, a page break starting a new one
@@ -82,6 +82,11 @@ describe('the drawn lines around a caret', () => {
     expect(positionOffLine(text, 8_040, line, false)).toEqual({ node: text, offset: 7_999 })
     expect(reads).toBeLessThan(90)
     expect(positionOffLine(text, 19_990, drawnCaretBox(text, 19_990)!, true)).toBeNull()
+  })
+  it('takes a joined emoji for one letter from any place inside it', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', text = `ab${family}${family}cd`
+    for (let at = 3; at < 2 + family.length; at++) expect(placeAtOrBefore(text, at)).toBe(2)
+    for (let at = 3 + family.length; at < 2 + 2 * family.length; at++) expect(placeAtOrBefore(text, at)).toBe(2 + family.length)
   })
   it('finds a table cell\'s place across from a few boxes', () => {
     const paragraph = draw('a'.repeat(20_000))

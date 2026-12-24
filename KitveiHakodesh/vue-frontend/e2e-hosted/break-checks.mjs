@@ -168,6 +168,7 @@ async function breakKeys(page, waitFor, setView, only) {
     await undone(LINKED, 'go:link, on')
   }
   /** Selected over a page's edge inside one paragraph (drawn whole on both pages): the text selected, and it alone, is copied, cut, deleted, typed and composed over. */
+  const OFF_TEXT = ['a drag to the footer', 'a drag to the gap']
   const selectionsOverAPage = async () => {
     await page.evaluate(() => {
       const clipboard = navigator.clipboard
@@ -212,29 +213,37 @@ async function breakKeys(page, waitFor, setView, only) {
         }, [LONG_BLOCK, line.y])
         if (!to) throw new Error('the page after the long paragraph\'s cut is not drawn')
         await page.mouse.move(line.x, line.y); await page.mouse.down(); await page.mouse.move((line.x + to.x) / 2, (line.y + to.y) / 2); await page.mouse.move(to.x, to.y, { steps: 4 }); await page.mouse.up()
+      } else if (OFF_TEXT.includes(how)) {
+        // to the page's end: the nearest text to a point off the text, as LibreOffice
+        const to = await page.evaluate(([x, y, inGap]) => {
+          const page = document.elementFromPoint(x, y)?.closest('.paged-page'), area = page?.querySelector('.paged-page-body').getBoundingClientRect()
+          return area && { x: area.right - 30, y: inGap ? page.getBoundingClientRect().bottom + 4 : area.bottom + 20 }
+        }, [line.x, line.y, how.endsWith('gap')])
+        await page.mouse.move(line.x, line.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, { steps: 5 }); await page.mouse.up()
       } else {
         await page.mouse.click(line.x, line.y)
         if (how === 'Shift+ArrowDown') await press(how)
         else { await press('End', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft'); await press(...Array(8).fill(how)) }
       }
       let got = null
-      await waitFor(`Pages view: ${how} over a page's edge`, async () => { got = await ends(); return got?.isOverPages && got.to > got.from }, 10_000)
+      await waitFor(`Pages view: ${how} over a page's edge`, async () => { got = await ends(); return got && got.isOverPages !== OFF_TEXT.includes(how) && got.to > got.from }, 10_000)
         .catch((error) => { throw new Error(`${error.message}: the selection is ${JSON.stringify(got)}`) })
       await idle()
-      return got
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      return await ends()
     }
     const failed = []
-    for (const how of ['Shift+ArrowDown', 'Shift+ArrowRight', 'a drag']) {
+    for (const how of ['Shift+ArrowDown', 'Shift+ArrowRight', 'a drag', ...OFF_TEXT]) {
       for (const [what, act, typed] of [['Ctrl+C', () => press('Control+c'), null], ['Ctrl+X', () => press('Control+x'), ''], ['a key', () => press('Q'), 'Q'], ['Delete', () => press('Delete'), ''], ['an IME', () => compose('xy'), 'xy']]) {
         const { from, to } = await select(how), name = `Pages view: ${what} on what ${how} selected over a page's edge`
         const before = await pagesWhole()
         if (before.feet < 2 || before.broken > 0) throw new Error(`the pages before ${name}: ${JSON.stringify(before)}`)
-        await page.evaluate(() => { window.__copiedText = null })
+        await page.evaluate(async () => { await navigator.clipboard.writeText('nothing copied'); window.__copiedText = null })
         await act()
         try {
           if (what.startsWith('Ctrl')) {
             let copied = null
-            await waitFor(name, async () => { copied = await page.evaluate(() => window.__copiedText); return copied === LONG.slice(from, to) }, 5_000)
+            await waitFor(name, async () => { copied = await page.evaluate(() => window.__copiedText ?? navigator.clipboard.readText()); return copied === LONG.slice(from, to) }, 5_000)
               .catch(async (error) => { throw new Error(`${error.message}: copied ${JSON.stringify((copied ?? await page.evaluate(() => navigator.clipboard.readText().catch(String)))?.slice(0, 200))}, selected ${JSON.stringify(LONG.slice(from, to))}`) })
           }
           if (typed !== null) await reads(name, LONG_BLOCK, LONG.slice(0, from) + typed + LONG.slice(to)).catch((error) => { throw new Error(error.message.slice(0, 200)) })

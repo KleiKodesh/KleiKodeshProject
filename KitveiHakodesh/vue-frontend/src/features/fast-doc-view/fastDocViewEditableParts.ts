@@ -68,7 +68,7 @@ export const rowBlock = (row: HTMLElement) => Number(row.dataset.index ?? row.da
 export function isOverRows(range: { startContainer: Node; endContainer: Node }): boolean {
   if (range.startContainer === range.endContainer) return false
   const [start, end] = [range.startContainer, range.endContainer].map((node) => (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW) ?? null)
-  return !!start && !!end && start !== end
+  return start !== end
 }
 /** A row's text root (the row itself on a page). */
 export const rowTextRoot = (row: HTMLElement) => row.matches(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ? row : row.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)

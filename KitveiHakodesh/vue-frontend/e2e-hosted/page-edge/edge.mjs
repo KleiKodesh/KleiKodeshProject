@@ -1,0 +1,141 @@
+// A selection over a page's edge, in real Chromium: pages built by the real buildFlow, the real useFastDocViewEditor and useFastDocViewCopy, over a
+// service made here (stub.js: the app's own toast, i18n and window). Each edit must be one of exactly the text selected, and no copy may hold what a page draws.
+//   node e2e-hosted/page-edge/edge.mjs        (the FastDocView and vue-windowed-scroller submodules checked out; PAGED_CHROMIUM: another browser;
+//   SAVE_COPIES=<folder>: the copies' HTML, for FastDocView's scripts/word-copied-html-probe.ps1)
+import fs from 'node:fs'
+import path from 'node:path'
+import { serve, load, app } from './vite.mjs'
+const { chromium } = await load('playwright-core/index.mjs')
+const { server, url } = await serve()
+const browser = await chromium.launch(process.env.PAGED_CHROMIUM ? { executablePath: process.env.PAGED_CHROMIUM } : {})
+const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'], viewport: { width: 700, height: 900 } }), page = await context.newPage()
+page.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
+const cdp = await context.newCDPSession(page)
+let wrong = 0
+const check = (name, isRight, detail = '') => { if (!isRight) wrong++; console.log(isRight ? 'PASS' : 'FAIL', name, isRight ? '' : detail) }
+/** Pages of `html` blocks; `mode` 'edit': the editor over a fake service, 'read': the read-only copy. */
+async function setUp(html, pages, mode) {
+  await page.goto(`${url}/page.html`)
+  await page.evaluate(async ([html, pages, mode, app]) => {
+    const at = (file) => import(/* @vite-ignore */ `/@fs/${app.replace(/^\//, '')}/${file}`), F = 'vue-frontend/src/features/'
+    const flow = await at('FastDocView/paged-view/src/pagedFlow.ts'), dom = await at(F + 'notebooks/notebookDomText.ts'), parts = await at(F + 'fast-doc-view/fastDocViewEditableParts.ts')
+    const { ref, effectScope } = await at('vue-frontend/node_modules/vue/dist/vue.runtime.esm-browser.js')
+    const view = document.getElementById('v')
+    view.innerHTML = `<style>${flow.PAGED_FLOW_CSS}</style><div id=host style="outline:none"></div>`
+    const host = document.getElementById('host')
+    if (mode === 'edit') host.contentEditable = 'true'
+    for (const one of pages) {
+      const sheet = document.createElement('div'), body = document.createElement('div'), foot = document.createElement('div')
+      sheet.className = 'paged-page'; body.className = 'paged-page-body'; body.style.height = `${one.h}px`; foot.textContent = 'FOOT'; if (mode === 'edit') foot.contentEditable = 'false'
+      sheet.append(body, foot); host.append(sheet)
+      flow.buildFlow(body, one.items.map((index) => ({ index, html: html[index] })), [{ firstBlockIndex: 0, columnCount: 1 }], one.start, one.items[0] > 0 ? html[one.items[0] - 1] : undefined)
+      for (const block of body.querySelectorAll('.paged-block')) { block.setAttribute('data-fast-doc-view-text-root', ''); parts.lockDrawnPartsIfEditable(block, parts.FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR) }
+    }
+    const texts = window.texts = html.map((one) => { const div = document.createElement('div'); div.innerHTML = one; return dom.domText(div) })
+    const copies = (block) => [...host.querySelectorAll(`.paged-block[data-block="${block}"]`)]
+    const edits = window.edits = []
+    window.select = (from, to) => {
+      const place = ([sheet, block, offset]) => { const at = dom.domPosition(host.querySelectorAll('.paged-page')[sheet].querySelector(`[data-block="${block}"]`), offset); return [at.node, at.offset] }
+      host.focus(); getSelection().setBaseAndExtent(...place(from), ...place(to ?? from))
+    }
+    window.where = () => { const s = getSelection(), root = s.focusNode.parentElement.closest('.paged-block') ?? s.focusNode.closest?.('.paged-block'); return [Number(root.dataset.block), dom.domOffset(root, s.focusNode, s.focusOffset)] }
+    if (mode === 'read') {
+      const { useFastDocViewCopy } = await at(F + 'fast-doc-view/useFastDocViewCopy.ts')
+      effectScope().run(() => useFastDocViewCopy({ viewport: () => view, isSelectAll: ref(false), blockCount: () => html.length, isRightToLeft: () => false, readBlocks: async (first, count) => html.slice(first, first + count) }))
+      return
+    }
+    const { useFastDocViewEditor } = await at(F + 'fast-doc-view/useFastDocViewEditor.ts')
+    const edit = async (one) => {
+      edits.push(JSON.parse(JSON.stringify(one)))
+      if (one.action === 'text') { texts[one.block] = texts[one.block].slice(0, one.offset) + one.text + texts[one.block].slice(one.offset + one.length); for (const copy of copies(one.block)) copy.querySelector('p').textContent = texts[one.block] }
+      return { blockCount: html.length, caretBlock: 0, hasEdits: true, canUndo: true, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
+    }
+    const nothing = () => {}
+    const session = { filePath: 'x.docx', edit, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {}, selectionText: async (block, offset, endBlock, endOffset) => texts.slice(block, endBlock + 1).map((text, i) => text.slice(i === 0 ? offset : 0, block + i === endBlock ? endOffset : undefined)).join('\n'), noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
+    const fastDocument = { blockAt: (block) => block < html.length ? { kind: 'paragraph', html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: nothing, refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
+    const shows = (copy, offset) => { const at = dom.domPosition(copy, offset); if (!at) return false; const range = document.createRange(); range.setStart(at.node, at.offset); const box = range.getClientRects()[0], area = copy.closest('.paged-page-body').getBoundingClientRect(); return !!box && box.left >= area.left - 2 && box.left <= area.right + 2 && box.top >= area.top - 2 && box.bottom <= area.bottom + 2 }
+    effectScope().run(() => useFastDocViewEditor({ session, fastDocument, host: ref(host), blockElement: (block) => copies(block).find((copy) => copy.contains(getSelection().anchorNode)) ?? copies(block)[0] ?? null, copyShowing: (block, offset) => copies(block).find((copy) => shows(copy, offset)) ?? copies(block)[0] ?? null, revealIndex: nothing, scrollToIndex: nothing }))
+  }, [html, pages, mode, app])
+}
+const feet = () => page.evaluate(() => (document.getElementById('host').textContent.match(/FOOT/g) ?? []).length)
+const WORDS = Array.from({ length: 60 }, (_, i) => `w${i}`).join(' '), from = WORDS.indexOf('w20'), to = WORDS.indexOf('w40')
+const two = [{ h: 60, items: [0], start: { block: 0, offset: 0, y0: 0 } }, { h: 60, items: [0], start: { block: 0, offset: 0, y0: 60 } }]
+
+// edits of a selection over the edge: one edit of exactly the text selected, the pages' feet still there
+const press = (key) => () => page.keyboard.press(key), ime = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+const acts = { 'a letter': [press('Q'), 'Q'], Space: [press('Space'), ' '], 'Shift+Enter': [press('Shift+Enter'), '\n'], Tab: [press('Tab'), '\t'], Backspace: [press('Backspace'), ''], 'Ctrl+Backspace': [press('Control+Backspace'), ''], cut: [press('Control+x'), ''],
+  'an IME': [async () => { await ime('x'); await ime('xy'); await cdp.send('Input.insertText', { text: 'xy' }) }, 'xy'], 'an IME given up': [async () => { await ime('x'); await ime('') }, ''] }
+for (const [name, [act, text]] of Object.entries(acts)) for (const back of [false, true]) {
+  await setUp([`<p>${WORDS}</p>`], two, 'edit')
+  await page.evaluate(([a, b, back]) => (back ? window.select([1, 0, b], [0, 0, a]) : window.select([0, 0, a], [1, 0, b])), [from, to, back])
+  await act(); await page.waitForTimeout(400)
+  const edits = (await page.evaluate(() => window.edits)).filter((one) => one.action)
+  check(`${name}${back ? ', selected backwards' : ''}`, edits.length === 1 && edits[0].offset === from && edits[0].length === to - from && edits[0].text === text && await feet() === 2, JSON.stringify(edits))
+}
+// dragged elsewhere: what is put in is what was taken out, put in first; with Ctrl nothing is taken out
+const drag = async (grabbed, point) => {
+  await page.mouse.move(...grabbed); await page.mouse.down(); await page.mouse.move(grabbed[0] - 20, grabbed[1] - 5, { steps: 4 }); await page.mouse.move(...point, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(1500)
+}
+const points = () => page.evaluate(() => {
+  const box = getSelection().getRangeAt(0).getClientRects()[0], [first, second] = [...document.querySelectorAll('.paged-page-body')].map((body) => body.getBoundingClientRect())
+  return { grabbed: [box.left + 5, box.top + 5], before: [first.left + 30, first.top + 8], after: [second.left + 100, second.bottom - 8] }
+})
+const moved = WORDS.slice(from, to)
+for (const [name, where, ctrl] of [['up', 'before', false], ['down', 'after', false], ['up with Ctrl', 'before', true]]) {
+  await setUp([`<p>${WORDS}</p>`], two, 'edit')
+  await page.evaluate(([a, b]) => window.select([0, 0, a], [1, 0, b]), [from, to])
+  const at = await points()
+  if (ctrl) await page.keyboard.down('Control')
+  await drag(at.grabbed, at[where])
+  if (ctrl) await page.keyboard.up('Control')
+  const [put, taken, more] = (await page.evaluate(() => window.edits)).filter((one) => one.action), start = where === 'before' ? from + moved.length : from
+  check(`dragged ${name}`, put?.text === moved && (where === 'before' ? put.offset < from : put.offset > to) && !more && await feet() === 2
+    && (ctrl ? !taken : taken?.offset === start && taken.length === moved.length && taken.text === ''), JSON.stringify([put, taken, more]).slice(0, 400))
+}
+// dragged out of the read-only view: the data of a copy
+await setUp([`<p>${WORDS}</p>`], two, 'read')
+await page.evaluate(([a, b]) => { document.addEventListener('dragstart', (event) => { window.data = ['text/plain', 'text/html'].map((type) => event.dataTransfer.getData(type)) }); window.select([0, 0, a], [1, 0, b]) }, [from, to])
+const out = await points()
+await drag(out.grabbed, out.before)
+const data = await page.evaluate(() => window.data)
+check('dragged out of the read-only view', data?.[0] === moved && data[1].includes(moved.trim()) && !/FOOT|paged-/.test(data[1]), JSON.stringify(data)?.slice(0, 300))
+
+// Left / Right over hidden breaks: [block, offset] after each press
+const B = '<span class="page-break" data-break-waits=""></span>', R = 'ArrowRight', L = 'ArrowLeft'
+for (const [name, html, start, keys, want] of [
+  ['three breaks', [`<p>ab${B}${B}${B}cd</p>`], [0, 0, 1], [R, R, R, L, L, L], [[0, 2], [0, 5], [0, 6], [0, 5], [0, 2], [0, 1]]],
+  ['two at the start', ['<p>gh</p>', `<p>${B}${B}cd</p>`, '<p>ij</p>'], [0, 0, 1], [R, R, R, L, L, L], [[0, 2], [1, 0], [1, 2], [1, 0], [0, 2], [0, 1]]],
+  ['two at the end', [`<p>ab${B}${B}</p>`, '<p>cd</p>'], [0, 0, 1], [R, R, R, L, L], [[0, 2], [0, 4], [1, 0], [0, 4], [0, 2]]],
+  ['right to left', [`<p dir=rtl>אב${B}${B}גד</p>`], [0, 0, 1], [L, L, L, R, R], [[0, 2], [0, 4], [0, 5], [0, 4], [0, 2]]],
+]) {
+  await setUp(html, [{ h: 200, items: html.map((_, i) => i), start: { block: 0, offset: 0, y0: 0 } }], 'edit')
+  await page.evaluate((at) => window.select(at), start)
+  const got = []
+  for (const key of keys) { await page.keyboard.press(key); await page.waitForTimeout(120); got.push(await page.evaluate(() => window.where())) }
+  check(`Left / Right, ${name}`, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got))
+}
+
+// the read-only copy
+const copied = async (name, html, pages, a, b) => {
+  await setUp(html, pages, 'read')
+  await page.evaluate(([a, b]) => window.select(a, b), [a, b])
+  await page.keyboard.press('Control+c'); await page.waitForTimeout(400)
+  const on = await page.evaluate(async () => { const item = (await navigator.clipboard.read())[0]; return { text: await (await item.getType('text/plain')).text(), html: await (await item.getType('text/html')).text() } })
+  if (process.env.SAVE_COPIES) fs.writeFileSync(path.join(process.env.SAVE_COPIES, `${name}.html`), on.html)
+  return on
+}
+const pageParts = (html) => /paged-|FOOT|\u200b|margin-top:\s*-/.test(html)
+const bold = `<p style="text-align:center"><b><span style="color:red">${WORDS}</span></b></p>`
+let got = await copied('one-run', [bold], two, [0, 0, from], [1, 0, to])
+check('copy in one run: the text', got.text === WORDS.slice(from, to), got.text)
+check('copy in one run: its look', /red/.test(got.html) && /<(b|strong)|font-weight/.test(got.html), got.html.slice(0, 200))
+const table = `<table><tbody><tr data-header-row=""><td><p>HEAD</p></td></tr>${Array.from({ length: 8 }, (_, i) => `<tr><td><p>row${i}</p></td></tr>`).join('')}</tbody></table>`
+got = await copied('table', [table], [{ h: 100, items: [0], start: { block: 0, offset: 0, y0: 0 } }, { h: 100, items: [0], start: { block: 0, offset: 0, y0: 90, repeatsHeader: true } }], [0, 0, 5], [1, 0, 35])
+check('copy in a table: still a table', /<table/.test(got.html) && !pageParts(got.html), got.html.slice(0, 300))
+got = await copied('two-paragraphs', [bold, '<p>next</p>'], [{ h: 60, items: [0], start: { block: 0, offset: 0, y0: 60 } }, { h: 60, items: [0, 1], start: { block: 0, offset: 0, y0: 100 } }], [0, 0, from], [1, 1, 4])
+check('copy over two blocks: nothing of the page', !pageParts(got.html), got.html.slice(0, 200))
+got = await copied('one-page', ['<p>ab<span class="page-break"></span></p>', '<p>cd</p>'], [{ h: 200, items: [0, 1], start: { block: 0, offset: 2, y0: 5 } }], [0, 0, 0], [0, 1, 2])
+check('copy on one page: nothing of the page', !pageParts(got.html), got.html.slice(0, 200))
+await browser.close(); await server.close()
+console.log(wrong ? `${wrong} FAILED` : 'ALL PASSED')
+process.exitCode = wrong ? 1 : 0

@@ -17,6 +17,7 @@ import { removePageDrawing } from '@fast-doc-view-paged'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
+import { isShownAt, isShownOnPage as isShown } from './useFastDocViewPagedDrag'
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
 const PAGE_BLOCK = '.paged-block[data-block]'
@@ -40,17 +41,6 @@ export function useFastDocViewPagedEditing(options: {
   const copiesOf = (index: number) => [...options.host.value?.querySelectorAll<HTMLElement>(`.paged-block[data-block="${index}"]:not(:has(> .paged-endnote))`) ?? []]
   const elementOf = (node: Node | null | undefined) => node ? (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement) : null
 
-  /** The part of the page's text area a rectangle is in, or false (the hidden columns beside it, or another page). */
-  function isShown(rect: DOMRect | undefined, root: Element): boolean {
-    const body = root.closest('.paged-page-body')
-    if (!rect || !body) return false
-    if (rect.width === 0 && rect.height === 0 && rect.x === 0 && rect.y === 0) return true    // nothing to measure: left alone
-    const box = body.getBoundingClientRect()
-    // a caret after a line's last spaces: they hang past the text area's edge (a justified line's always), still on the line;
-    // what the page hides is a page's width away (pagedView.ts: the body's column gap)
-    const hang = rect.width === 0 ? Math.min(box.width, 4 * rect.height) : 1
-    return rect.left >= box.left - hang && rect.right <= box.right + hang && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
-  }
   const rectOf = (range: Range) => range.getClientRects()[0] ?? range.getBoundingClientRect()
 
   /**
@@ -90,13 +80,6 @@ export function useFastDocViewPagedEditing(options: {
   function copyShowing(index: number, offset: number): HTMLElement | null {
     for (const pending of renumbering.values()) if (index >= pending) return null
     return copiesOf(index).find((copy) => isShown(boxAt(copy, offset) ?? undefined, copy)) ?? null
-  }
-
-  /** Whether a page shows the caret put at (node, offset). `endsLine`: a caret at a wrapped line's end counts as on that line. */
-  function isShownAt(node: Node, offset: number, endsLine = false): boolean {
-    const block = elementOf(node)?.closest<HTMLElement>(PAGE_BLOCK)
-    const box = block && drawnCaretBox(node, offset)
-    return !box || isShown(box, block) || (endsLine && isShown(caretBox(node, offset) ?? undefined, block))
   }
 
   /**
@@ -139,37 +122,10 @@ export function useFastDocViewPagedEditing(options: {
   // key looks for it. Only that collapse, no mouse button down (a click or drag of the user's own, select all on the host
   // root and the virtual selections are left alone).
   let buttonsDown = 0
-  // A drag from the text into the endnotes drawn after it (locked, not text): the browser cannot end the selection there
-  // and leaves it collapsed in the endnote - Word selects from where the drag began to the text's end
-  let dragFrom: { node: Node; offset: number } | null = null
-  const endnoteOf = (element: Element | null) => element?.closest<HTMLElement>(PAGE_BLOCK)?.querySelector(':scope > .paged-endnote') ? element.closest<HTMLElement>(PAGE_BLOCK) : null
-  useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => {
-    buttonsDown = event.buttons
-    dragFrom = null
-    if (event.button !== 0 || event.shiftKey || !options.host.value?.contains(event.target as Node)) return
-    const at = hostWindow.document.caretRangeFromPoint?.(event.clientX, event.clientY)
-    const block = elementOf(at?.startContainer)?.closest<HTMLElement>(PAGE_BLOCK)
-    if (at && block && block.hasAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE)) dragFrom = { node: at.startContainer, offset: at.startOffset }
-  }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerdown', (event: PointerEvent) => { buttonsDown = event.buttons }, { capture: true })
   // a touch or pen gesture taken over (a scroll): no pointerup comes
-  useEventListener(hostWindow.document, 'pointercancel', () => { buttonsDown = 0; dragFrom = null }, { capture: true })
-  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => {
-    buttonsDown = event.buttons
-    const from = dragFrom
-    dragFrom = null
-    showCaret()
-    const endnote = endnoteOf(hostWindow.document.elementFromPoint(event.clientX, event.clientY))
-    if (!from || !endnote || !from.node.isConnected) return
-    // the last text root drawn before the endnote: the text's end
-    const roots = [...options.host.value?.querySelectorAll<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`) ?? []]
-    const last = roots.filter((root) => root.compareDocumentPosition(endnote) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
-    if (!last) return
-    hostWindow.requestAnimationFrame(() => {
-      if (!from.node.isConnected || !last.isConnected) return
-      options.host.value?.focus({ preventScroll: true })
-      hostWindow.getSelection()?.setBaseAndExtent(from.node, from.offset, last, last.childNodes.length)
-    })
-  }, { capture: true })
+  useEventListener(hostWindow.document, 'pointercancel', () => { buttonsDown = 0 }, { capture: true })
+  useEventListener(hostWindow.document, 'pointerup', (event: PointerEvent) => { buttonsDown = event.buttons; showCaret() }, { capture: true })
   function caretBackFromRemovedPage(): void {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode

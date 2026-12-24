@@ -72,8 +72,10 @@ function* textsFromPosition(paragraph: Element, node: Node, offset: number, forw
 
 /** The next caret place (grapheme) of `data` after `at`, and the one at or before it. */
 const placeAfter = (data: string, at: number) => Math.min(data.length, at + Math.max(1, nextCharLength(data, at)))
-function placeAtOrBefore(data: string, at: number): number {
+export function placeAtOrBefore(data: string, at: number): number {
   if (at <= 0 || at >= data.length) return Math.max(0, Math.min(at, data.length))
+  // (between the halves of one letter the length before it is not known: the rest of a joined emoji would be taken for one)
+  if (/[\uDC00-\uDFFF]/.test(data[at]!) && /[\uD800-\uDBFF]/.test(data[at - 1]!)) at--
   const before = at - Math.max(1, prevCharLength(data, at))
   return placeAfter(data, before) === at ? at : before
 }

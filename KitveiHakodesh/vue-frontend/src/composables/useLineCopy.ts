@@ -88,7 +88,8 @@ export function htmlToPlainText(html: string, keepEmptyLines = false): string {
   // blank line in "Keep Text Only" pastes and plain-text editors. A user's own document
   // (the notebook) keeps its empty paragraphs.
   const text = tempDiv.textContent ?? ''
-  return (keepEmptyLines ? text : text.replace(/[ \t]*\n\s*/g, '\n')).trim()
+  // (its blanks at the ends too: a part of a line put into another line)
+  return keepEmptyLines ? text.replace(/\n$/, '') : text.replace(/[ \t]*\n\s*/g, '\n').trim()
 }
 
 /**
