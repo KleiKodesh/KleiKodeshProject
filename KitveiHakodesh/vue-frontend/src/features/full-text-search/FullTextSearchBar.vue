@@ -265,7 +265,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         ref="filterBtnRef"
         class="bar-btn"
         :class="{ 'filter-active': filterActive || filterCount > 0 || atFilterCount > 0 }"
-        :title="filterCount > 0 ? $t('fullTextSearch.bar.filterCount', { n: filterCount }) : $t('fullTextSearch.bar.filterResults')"
+        :title="filterCount > 0 ? $t('fullTextSearch.bar.filterCount', { n: filterCount }, filterCount) : $t('fullTextSearch.bar.filterResults')"
         @click.stop="$emit('toggleFilter')"
       >
         <IconFilter20Regular />

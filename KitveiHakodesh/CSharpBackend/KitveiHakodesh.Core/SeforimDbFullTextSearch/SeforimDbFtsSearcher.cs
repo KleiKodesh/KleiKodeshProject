@@ -129,6 +129,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             if (terms == null) throw new ArgumentNullException(nameof(terms));
             var index = engine.Index;
             if (string.IsNullOrWhiteSpace(query)) yield break;
+            // An index with positions (Otzaria's): the engine's hits are verified already; their windows come
+            // from the positions, for the rows shown only (the first screen here, the rest by EvaluateLines).
+            // All-matches marks every occurrence of the whole line: located on the text, as without positions.
+            bool positions = index.HasPositions;
 
             // Only stage CHANGES are reported: the label follows the stream back to
             // fetch/snippets/enrich per batch without re-sending a stage twice in a row.
@@ -163,7 +167,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     using (unreadable.Enter())
                         hits = index.Search(query, cap: 0, ct: walkStop.Token,
                                             onStage: walkStage, batchSizeAt: BatchSizeAt, withPlacement: false,
-                                            afterPosition: afterPosition, scope: scope, skipPositions: skipPositions).GetEnumerator();
+                                            afterPosition: afterPosition, scope: scope, skipPositions: skipPositions,
+                                            maxWordDistance: maxWordDistance, requireOrdered: requireOrdered).GetEnumerator();
                     while (true)
                     {
                         bool more;
@@ -216,7 +221,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
                     SeforimDbFtsHitBatch built;
                     using (unreadable.Enter())
-                        built = BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds);
+                        built = positions
+                            ? BuildPositionsBatch(index, Corpus, query, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds)
+                            : BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds);
                     built.UnreadableLineIds = unreadable.TakeNew();
                     batch.Clear();
                     batchIndex++;
@@ -231,7 +238,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     SeforimDbFtsHitBatch built;
                     using (unreadable.Enter())
                         built = batch.Count > 0
-                            ? BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds)
+                            ? positions
+                                ? BuildPositionsBatch(index, Corpus, query, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds)
+                                : BuildBatch(index, Corpus, batch, requireOrdered, contextWords, maxWordDistance, terms, seedLeft, cancellationToken, stage, matchMode, hiddenBookIds)
                             : new SeforimDbFtsHitBatch(new List<FtsHit>(), new List<FtsSnippetText>());
                     built.UnreadableLineIds = unreadable.TakeNew();
                     if (built.Hits.Count > 0 || built.UnreadableLineIds.Count > 0) yield return built;
@@ -254,8 +263,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public List<FtsHit> EvaluateLines(
             SeforimDbFtsEngine engine, string query, IReadOnlyList<long> lineIds,
             int maxWordDistance, bool requireOrdered, int contextWords, FtsTermTable terms,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default, IReadOnlyList<long>? positions = null, bool relevanceOnly = false)
         {
+            if (relevanceOnly) return RelevanceInputs(engine.Index, query, lineIds, positions, maxWordDistance, requireOrdered, contextWords, terms, cancellationToken);
+            if (engine.Index.HasPositions)
+                return WindowsFromPositions(engine.Index, query, lineIds, positions, maxWordDistance, requireOrdered, contextWords, terms, out _, cancellationToken);
             var results = new List<SearchResult>(engine.Index.EvaluateLines(query, lineIds, cancellationToken));
             if (results.Count == 0) return new List<FtsHit>();
             ISeforimDbFtsSearchCorpus? corpus = null;
@@ -321,6 +333,140 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 : SeedSnippetTexts(corpus, results, built, seeded);
             return new SeforimDbFtsHitBatch(passing, snippetTexts);
         }
+
+        /// <summary>
+        /// One batch on an index with positions: the engine decided every hit (distance, order, phrases) and gave
+        /// its book, so nothing is read to verify it. Each hit goes out flagged <see cref="FtsHit.SnippetFlagPending"/>:
+        /// its window is computed from its positions when its row is shown (<see cref="EvaluateLines"/> with its
+        /// index position). Only the first <paramref name="seedSnippetTextHitCount"/> hits - the first screen - get
+        /// their windows and texts now. All matches: the lines are read and located on the text
+        /// (<see cref="BuildBatch"/>), every hit.
+        /// </summary>
+        private static SeforimDbFtsHitBatch BuildPositionsBatch(
+            FtsSeforimIndex index, Func<ISeforimDbFtsSearchCorpus> corpus, string query, IReadOnlyList<SearchResult> results,
+            bool requireOrdered, int contextWords, int maxWordDistance, FtsTermTable terms, int seedSnippetTextHitCount,
+            CancellationToken cancellationToken, Action<string>? onStage, SnippetMatchMode matchMode, IReadOnlySet<int>? hiddenBookIds)
+        {
+            if (matchMode == SnippetMatchMode.AllMatches)
+            {
+                var ids = new List<long>(results.Count);
+                foreach (var r in results) ids.Add(r.LineId);
+                var withText = new List<SearchResult>(index.EvaluateLines(query, ids, cancellationToken));
+                return BuildBatch(index, corpus, withText, requireOrdered, contextWords, maxWordDistance, terms, seedSnippetTextHitCount,
+                                  cancellationToken, onStage, matchMode, hiddenBookIds);
+            }
+            var passing = new List<FtsHit>(results.Count);
+            foreach (var r in results)
+            {
+                var hit = new FtsHit
+                {
+                    LineId = r.LineId, BookId = r.Placement.BookId, IndexPosition = r.IndexPosition,
+                    SnippetFlags = FtsHit.SnippetFlagPending | FtsHit.SnippetFlagPositions,
+                };
+                if (hiddenBookIds != null && hiddenBookIds.Contains((int)hit.SourceBookId)) continue;
+                passing.Add(hit);
+            }
+            var snippetTexts = new List<FtsSnippetText>();
+            int seed = Math.Min(seedSnippetTextHitCount, passing.Count);
+            if (seed > 0)
+            {
+                onStage?.Invoke("snippets");
+                var seeded = passing.GetRange(0, seed);
+                var located = WindowsFromPositions(index, query, seeded.ConvertAll(h => h.LineId), seeded.ConvertAll(h => h.IndexPosition),
+                    maxWordDistance, requireOrdered, contextWords, terms, out var texts, cancellationToken);
+                var byLine = new Dictionary<long, FtsHit>(located.Count);
+                foreach (var h in located) byLine[h.LineId] = h;
+                List<long>? shortIds = null;
+                foreach (var hit in seeded)
+                {
+                    if (!byLine.TryGetValue(hit.LineId, out var w)) continue;
+                    hit.SnippetStart = w.SnippetStart;
+                    hit.SnippetEnd = w.SnippetEnd;
+                    hit.SnippetMarks = w.SnippetMarks;
+                    hit.SnippetFlags = w.SnippetFlags;
+                    hit.Score = w.Score;
+                    hit.WordDistance = w.WordDistance;
+                    if ((hit.SnippetFlags & FtsHit.SnippetFlagShort) != 0) (shortIds ??= new List<long>()).Add(hit.LineId);
+                    else snippetTexts.Add(new FtsSnippetText { LineId = hit.LineId, Text = texts[hit.LineId] });
+                }
+                if (shortIds != null) snippetTexts.AddRange(corpus().FetchSnippetTexts(Array.Empty<long>(), shortIds));
+            }
+            return new SeforimDbFtsHitBatch(passing, snippetTexts);
+        }
+
+        /// <summary>
+        /// The windows of the given lines from their index positions (<see cref="FtsSeforimIndex.WindowsFromPositions"/>)
+        /// as finished hits: descriptor, word distance, marks in the search's term table, short flag. A line that is
+        /// gone or no longer passes is absent. <paramref name="texts"/>: each located line's text as shown.
+        /// </summary>
+        private static List<FtsHit> WindowsFromPositions(FtsSeforimIndex index, string query, IReadOnlyList<long> lineIds,
+            IReadOnlyList<long>? positions, int maxWordDistance, bool requireOrdered, int contextWords, FtsTermTable terms,
+            out Dictionary<long, string> texts, CancellationToken cancellationToken)
+        {
+            texts = new Dictionary<long, string>();
+            var hits = new List<FtsHit>();
+            var located = index.WindowsFromPositions(query, lineIds, positions ?? Array.Empty<long>(), maxWordDistance, requireOrdered,
+                contextWords, out var sessionTerms, cancellationToken);
+            foreach (var (lineId, bookId, text, s) in located)
+            {
+                var marks = new int[s.Marks.Length];
+                for (int m = 0; m + 2 < marks.Length; m += 3)
+                {
+                    marks[m] = s.Marks[m];
+                    marks[m + 1] = s.Marks[m + 1];
+                    int term = s.Marks[m + 2];
+                    marks[m + 2] = terms.IdOf(term >= 0 && term < sessionTerms.Count ? sessionTerms[term] : "");
+                }
+                hits.Add(new FtsHit
+                {
+                    LineId = lineId,
+                    BookId = bookId,
+                    SnippetStart = s.Start,
+                    SnippetEnd = s.End,
+                    Score = s.Score,
+                    WordDistance = s.WordDistance,
+                    SnippetMarks = marks,
+                    SnippetFlags = FtsHit.SnippetFlagPositions
+                                 | (s.LeadingEllipsis ? FtsHit.SnippetFlagLeadingEllipsis : 0)
+                                 | (s.TrailingEllipsis ? FtsHit.SnippetFlagTrailingEllipsis : 0)
+                                 | (s.IsShort(contextWords) ? FtsHit.SnippetFlagShort : 0),
+                });
+                texts[lineId] = ShownText(text);
+            }
+            return hits;
+        }
+
+        /// <summary>
+        /// What the relevance sort reads of each hit, with no text: on an index with positions its word distance and
+        /// the term ids of its snippet marks in document order (<see cref="FtsSeforimIndex.RelevanceInputs"/>), as
+        /// hits whose <see cref="FtsHit.SnippetMarks"/> hold (0, 0, term id) triples and no window
+        /// (<see cref="FtsHit.SnippetFlagPositions"/>). Without positions: every hit was located during the search
+        /// and carries its marks already, so nothing is returned.
+        /// </summary>
+        private static List<FtsHit> RelevanceInputs(FtsSeforimIndex index, string query, IReadOnlyList<long> lineIds,
+            IReadOnlyList<long>? positions, int maxWordDistance, bool requireOrdered, int contextWords, FtsTermTable terms,
+            CancellationToken cancellationToken)
+        {
+            var hits = new List<FtsHit>();
+            if (!index.HasPositions) return hits;
+            var found = index.RelevanceInputs(query, lineIds, positions ?? Array.Empty<long>(), maxWordDistance, requireOrdered,
+                contextWords, out var sessionTerms, cancellationToken);
+            foreach (var (lineId, distance, termIds) in found)
+            {
+                var marks = new int[termIds.Length * 3];
+                for (int m = 0; m < termIds.Length; m++)
+                {
+                    int t = termIds[m];
+                    marks[m * 3 + 2] = terms.IdOf(t >= 0 && t < sessionTerms.Count ? sessionTerms[t] : "");
+                }
+                hits.Add(new FtsHit { LineId = lineId, WordDistance = distance, SnippetMarks = marks, SnippetFlags = FtsHit.SnippetFlagPositions });
+            }
+            return hits;
+        }
+
+        /// <summary>A line's text as the index holds it, shown: Otzaria's part breaks (U+001F between the line and
+        /// its footnotes) as spaces - the same length, so the window's offsets hold.</summary>
+        internal static string ShownText(string text) => text.Replace('\u001F', ' ');
 
         /// <summary>
         /// The book id of every hit of the batch that passed the locate, read in one query

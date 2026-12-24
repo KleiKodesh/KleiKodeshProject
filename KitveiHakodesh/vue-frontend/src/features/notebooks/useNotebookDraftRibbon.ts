@@ -25,9 +25,11 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     return keys ? `${label} (${keys})` : label
   }
 
+  const runLooks = shallowRef<RunLooks>({ sizePt: 12, color: null, highlight: null, fontName: 'Frank Ruehl Libre', // NotebookTemplate's text
+    strike: false, superscript: false, subscript: false })
   const formatting: RibbonFormatting = {
-    runLooks: shallowRef<RunLooks>({ sizePt: 12, color: null, highlight: null, fontName: 'Frank Ruehl Libre', // NotebookTemplate's text
-      strike: false, superscript: false, subscript: false }),
+    runLooks,
+    runLooksNow: () => runLooks.value,
     captureTarget: () => null,
     looks,
     paragraphStyle: computed<FastDocViewParagraphStyleId>(() => 'Normal'),
@@ -65,6 +67,8 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     setDirection: (rtl) => press((ribbon) => ribbon.paragraph?.setDirection(rtl)),
     toggleBullets: () => press((ribbon) => ribbon.paragraph?.toggleBullets()),
     toggleNumbering: () => press((ribbon) => ribbon.paragraph?.toggleNumbering()),
+    toggleList: (kind) => press((ribbon) => ribbon.paragraph?.toggleList(kind)),
+    readNow: async () => {},
     applyBullet: (bullet) => press((ribbon) => ribbon.paragraph?.applyBullet(bullet)),
     applyNumbering: (choice) => press((ribbon) => ribbon.paragraph?.applyNumbering(choice)),
     applyMultilevel: (scheme) => press((ribbon) => ribbon.paragraph?.applyMultilevel(scheme)),
@@ -74,6 +78,7 @@ export function useNotebookDraftRibbon(press: (command: NotebookRibbonCommand) =
     sort: (descending) => press((ribbon) => ribbon.paragraph?.sort(descending)),
     lineSpacing: (multiple) => press((ribbon) => ribbon.paragraph?.lineSpacing(multiple)),
     toggleSpace: (side) => press((ribbon) => ribbon.paragraph?.toggleSpace(side)),
+    setSpace: (side, on) => press((ribbon) => ribbon.paragraph?.setSpace(side, on)),
     lastShading: ref('FFFF00'),
     shade: (fill) => press((ribbon) => ribbon.paragraph?.shade(fill)),
     lastBorder: ref('bottom'),

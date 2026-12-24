@@ -112,6 +112,7 @@ function onKeydown(e: KeyboardEvent) {
     if (highlighted.value >= 0) choose(props.options[highlighted.value]!.value)
   } else if (e.key === 'Escape' || e.key === 'Tab') {
     isOpen.value = false
+    if (e.key === 'Escape') e.preventDefault()      // the menu it is in stays open
     return
   } else return
   e.preventDefault()

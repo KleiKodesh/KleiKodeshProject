@@ -50,6 +50,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// (<see cref="SeforimDbFtsLibrarySet.Current"/>), read at start and again by
     /// <see cref="RebuildIfDbChanged"/>. Empty = the main library alone, as before extra libraries.</summary>
     private IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> _libraries;
+    /// <summary>Where the extra libraries are read from (the configured ones; a check passes its own).</summary>
+    private readonly Func<IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary>> _currentLibraries;
 
     /// <summary>Never fails a search: a provider that throws hides nothing for this search.</summary>
     private IReadOnlySet<int>? HiddenBookIds()
@@ -65,6 +67,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// <param name="log">The host's log sink.</param>
     /// <param name="relatedFormExpander">Rewrites a query with related forms when a search asks
     /// for '+' or '='-marked words; null leaves queries unexpanded.</param>
+    /// <param name="useOtzariaIndex">When the library is Otzaria's, search Otzaria's own index
+    /// (<see cref="OtzariaSharedIndex"/>) instead of building one beside the app. False: always this app's own.</param>
     /// <param name="indexMove">The background job carrying the index over to <paramref name="indexPath"/>
     /// (the user chose another folder); nothing opens or wipes the index until it completes, and
     /// the status says so meanwhile. Null = no move.</param>
@@ -73,15 +77,31 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         Action<FtsIndexLogLevel, string, Exception?> log,
         SeforimDbFtsRelatedFormExpander? relatedFormExpander = null,
         Func<IReadOnlySet<int>>? hiddenBookIds = null,
-        Task? indexMove = null)
+        Task? indexMove = null,
+        bool useOtzariaIndex = true)
+        : this(databasePath, indexPath, indexIsExternal, log, relatedFormExpander, hiddenBookIds, indexMove, useOtzariaIndex, null)
     {
+    }
+
+    /// <param name="libraries">The extra libraries' source (null: the configured ones, <see cref="SeforimDbFtsLibrarySet.Current"/>).</param>
+    internal SeforimDbFtsIndexCoordinator(
+        string? databasePath, string indexPath, bool indexIsExternal,
+        Action<FtsIndexLogLevel, string, Exception?> log,
+        SeforimDbFtsRelatedFormExpander? relatedFormExpander,
+        Func<IReadOnlySet<int>>? hiddenBookIds,
+        Task? indexMove,
+        bool useOtzariaIndex,
+        Func<IReadOnlyList<KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary>>? libraries)
+    {
+        _currentLibraries = libraries ?? SeforimDbFtsLibrarySet.Current;
         _expander = relatedFormExpander;
         _hiddenBookIds = hiddenBookIds;
         _dbPath = databasePath;
         _indexPath = indexPath;
         _external = indexIsExternal;
         _log = log;
-        _libraries = SeforimDbFtsLibrarySet.Current();
+        _libraries = _currentLibraries();
+        _otzaria = useOtzariaIndex && !indexIsExternal ? OtzariaFor(databasePath) : null;
         if (indexMove is null || indexMove.IsCompleted)
         {
             _bookOrder = ReadSavedBookOrder();
@@ -147,7 +167,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     }
 
     /// <summary>The order the index is (being) built in - the order results stream in.</summary>
-    public string BookOrder { get { lock (_lock) return _bookOrder; } }
+    public string BookOrder { get { if (_otzaria != null && !OtzariaSharedIndex.ResortsOtzariaIndex) return SeforimDbFtsBookOrder.Catalog; lock (_lock) return _bookOrder; } }
 
     /// <summary>
     /// Makes <paramref name="order"/> the index's order: saves it and rebuilds the index in it
@@ -157,6 +177,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     public string SetBookOrder(string? order)
     {
         if (_external) return BookOrder;
+        if (_otzaria != null) return OtzariaSetBookOrder(order);
         string normalized = SeforimDbFtsBookOrder.Normalize(order);
         if (normalized == BookOrder) return normalized;
         lock (_lock)
@@ -328,7 +349,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     /// <summary>True while background work is running (index build or live search
     /// sessions) — the idle memory trimmer must not run then.</summary>
-    public bool IsBusy => _isIndexing || !_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0;
+    public bool IsBusy => _isIndexing || _otzaria?.IsWorking == true || !_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0;
 
     /// <summary>What the FTS side keeps resident right now (diagnostics).</summary>
     public string DescribeResidentState()
@@ -357,11 +378,12 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         lock (_lock)
         {
             if (_isIndexing || !_sessions.IsEmpty || _activeOneShotSearches > 0) return false;
+            if (_otzaria?.IsWorking == true) return false;
             bool released = _engine?.IsOpen == true;
             _engine?.Invalidate();
             // Another program's commits are noticed only by an open engine (each reload): while it
             // is released one could land unseen, so the next search checks the index once (Prepare).
-            if (released && _isReady && !_external && !_buildFailed)
+            if (released && _isReady && !_external && _otzaria == null && !_buildFailed)
             {
                 _buildPending = true;
                 _buildStarted = false;
@@ -383,7 +405,11 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             if (_engine == null)
             {
                 // An index handed to the host (FTS_INDEX_PATH) is not ours: opened read-only.
-                var engine = new SeforimDbFtsEngine(_indexPath, _dbPath!, _bookOrder, _libraries, readOnly: _external);
+                // Otzaria's index: its folder, searched read-only through the same code (built by Otzaria's feed).
+                // with extra libraries, their own index in Otzaria's format is attached to it (OtzariaExtrasIndex)
+                var engine = new SeforimDbFtsEngine(_otzaria?.Folder ?? _indexPath, _dbPath!, _bookOrder, _libraries, readOnly: _external,
+                                                    otzariaFormat: _otzaria != null,
+                                                    otzariaExtrasFolder: _otzaria != null && _libraries.Count > 0 ? _otzaria.ExtrasFolder : null);
                 engine.CommittedElsewhere += record => OnCommittedElsewhere(engine, record);
                 _engine = engine;
             }
@@ -403,7 +429,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// </summary>
     private void OnCommittedElsewhere(SeforimDbFtsEngine engine, FtsLib.Index.CommitRecord record)
     {
-        if (_external || _shuttingDown) return;
+        if (_external || _otzaria != null || _shuttingDown) return;   // Otzaria's index: its own step follows its commits
         _ = Task.Run(() =>
         {
             try
@@ -412,7 +438,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 lock (_lock) { if (!ReferenceEquals(engine, _engine) || _buildTask is { IsCompleted: false } || _resetInFlight) return; }
 
                 // An extra library added or removed meanwhile changes this app's stamp (as in RebuildIfDbChanged).
-                var libraries = SeforimDbFtsLibrarySet.Current();
+                var libraries = _currentLibraries();
                 lock (_lock)
                 {
                     if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
@@ -482,6 +508,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// </summary>
     public void EnsureIndexing()
     {
+        if (_otzaria != null) { if (HasDb && !_shuttingDown) _otzaria.Start(); return; }
         if (!HasDb || (_isReady && !_buildPending) || _shuttingDown) return;
         lock (_lock)
         {
@@ -828,13 +855,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// </summary>
     public bool RebuildIfDbChanged()
     {
+        if (_otzaria != null) return OtzariaDbChanged();
         if (_external || !HasDb || _movingIndex) return false;   // moving: FinishIndexMove checks the stamp itself
         // Not now: a file still being written reads as "changed". The watcher asks again.
         if (!SeforimDbReadiness.IsReadyToIndex(_dbPath!, out _)) return false;
 
         // An extra library added or removed: the stamp of the new set no longer matches the
         // index's, so the check below rebuilds it.
-        var libraries = SeforimDbFtsLibrarySet.Current();
+        var libraries = _currentLibraries();
         lock (_lock)
         {
             if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
@@ -875,6 +903,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         if (_external) return; // an externally-supplied index (FTS_INDEX_PATH) isn't ours to wipe
         if (_shuttingDown) return; // a late watcher callback must not wipe the index on the way out
+        if (_otzaria != null) { OtzariaReset(reason, onlyIfStale); return; }
 
         // One reset at a time. A second DoReset running concurrently would cancel the
         // rebuild the first one just started, and the two finallys would race to null
@@ -1139,6 +1168,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         try { build?.Wait(TimeSpan.FromSeconds(25)); }
         catch { /* OperationCanceledException / AggregateException on cancel */ }
+        _otzaria?.Dispose();   // waits for its background step (service shutdown, never the UI thread)
         _log(FtsIndexLogLevel.Information, "FTS build stopped for graceful shutdown", null);
     }
 
@@ -1159,7 +1189,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
         var result = new FtsSearchResult();
-        if (!HasDb || !_isReady)
+        if (!HasDb || !Ready)
         {
             result.Ready = false;      // still building (or no DB) — frontend shows the indexing overlay
             return result;
@@ -1217,7 +1247,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         EnsureIndexing();
         var result = new FtsLinesSearchResult();
-        if (!HasDb || !_isReady || string.IsNullOrWhiteSpace(query)) return result;
+        if (!HasDb || !Ready || string.IsNullOrWhiteSpace(query)) return result;
         lock (_lock) _activeOneShotSearches++;
         try
         {
@@ -1287,15 +1317,17 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// no longer passes is absent. Errors are logged and rethrown to the caller.
     /// </summary>
     public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds,
-                                           int maxWordDistance, bool requireOrdered, int contextWords)
+                                           int maxWordDistance, bool requireOrdered, int contextWords,
+                                           IReadOnlyList<long>? positions = null, bool relevanceOnly = false)
     {
-        if (!HasDb || !_isReady || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
+        if (!HasDb || !Ready || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
         lock (_lock) _activeOneShotSearches++;   // a reset waits for it before closing the engine
         try
         {
             var terms = new FtsTermTable();
-            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms);
+            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms,
+                                              positions: positions, relevanceOnly: relevanceOnly);
             return new FtsEvaluateResult { Hits = hits, Terms = terms.TakeNewTerms() };
         }
         catch (Exception ex)
@@ -1364,7 +1396,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             try { await emit(new FtsStreamChunk { Stage = "rewrite" }); } catch { /* client gone */ }
             query = RewriteRelated(query);
         }
-        if (!HasDb || !_isReady) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
+        if (!HasDb || !Ready) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
         if (string.IsNullOrWhiteSpace(query)) { await emit(new FtsStreamChunk { Done = true }); return; }
 
         var session = new SearchSession();
@@ -1514,9 +1546,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         List<Task>? seedReferences = null;
         try
         {
-            foreach (var batch in Searcher.SearchInBatches(
+            var source = Searcher.SearchInBatches(
                          GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, afterPosition, unreadable,
-                         matchMode, HiddenBookIds(), scope, skipPositions))
+                         matchMode, HiddenBookIds(), scope, skipPositions);
+            foreach (var batch in source)
             {
                 Mark("send");
                 await onBatch(batch.Hits, terms.TakeNewTerms(), batch.SnippetTexts, batch.UnreadableLineIds);
@@ -1639,7 +1672,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         _log(FtsIndexLogLevel.Information, "FTS index building: " + reason, null);
     }
 
-    private FtsIndexStatus Snapshot() => new()
+    private FtsIndexStatus Snapshot() => _otzaria != null ? OtzariaSnapshot() : new()
     {
         BuildReason = _lastBuildReason,
         IsReady = _isReady,

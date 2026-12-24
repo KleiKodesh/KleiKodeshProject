@@ -50,7 +50,7 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
   - `fastDocViewParagraphText` `{ documentId, block }` -> the paragraph's text as edit offsets count it.
   - `fastDocViewSaveEdits` `{ documentId, overwrite }` -> `{ summary, changedOutside, cannotOverwrite, historyKept }`: the saved file opened
     again (`summary`, a new `documentId`), or `changedOutside` (nothing written: ask the user; `overwrite` writes over it, refused
-    with `cannotOverwrite` when the references the body uses are gone); `historyKept`: undo goes on across the save.
+    with `cannotOverwrite` when the references the body uses are gone); `historyKept`: undo goes on across the save (false: the old text it needs could not be kept, told to the user).
   - `fastDocViewSelectionText` `{ documentId, block, offset, endBlock, endOffset }` -> the plain text of that range (copy / cut,
     select-all included) as the page copy shapes it: one line per paragraph (edit offsets; hyperlink text and text boxes included),
     table cells one per line, no trailing line end, blocks clamped; tables and field / tracked-deletion paragraphs whole.
@@ -64,3 +64,5 @@ Ops go through `serviceCall` (MessagePack envelope, camelCase keys) - see `webvi
 - Errors: the file changed on disk, or an unknown / idle-closed `documentId`, must fail with a message containing `FastDocViewSourceChanged`; the page reopens the path and retries once.
 - `stylesheet` is plain CSS for the rendered blocks; the page scopes it, so it must not rely on `html` / `body` selectors.
 - **fastDocViewFontwork.ts** (`v-fast-doc-view-fontwork` on the block HTML): finishes WordArt text effects with the browser's font metrics, as LibreOffice's Fontwork does - the single-outline fit factor from measured text widths, and glyphs bent between paired outlines (drawn once in a canvas, copied column by column between the curves); the library marks each line with `data-fontwork-*` attributes.
+- Nothing in an edit's turn (the editor's queue) ever waits for the drawing: a block whose read failed is not drawn again, and the typing after it and the save would wait with it.
+- Known: Clear formatting, then Grow / Shrink Font at once, steps from the size drawn at the press; wrong when that size was set on the text itself (the style's is not known here until the text is drawn).

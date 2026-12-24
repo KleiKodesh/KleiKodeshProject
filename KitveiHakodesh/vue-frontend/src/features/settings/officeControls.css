@@ -132,6 +132,10 @@
 .office-controls .fluent-switch {
   align-self: flex-start;
 }
+/* in a switch list: level with its name */
+.office-controls .switch-list .fluent-switch {
+  align-self: center;
+}
 
 /* The font list is teleported to <body>: while an .office-controls block is open, it is an Office menu too. */
 body:has(.office-controls) .select-dropdown {
@@ -193,6 +197,10 @@ body:has(.office-controls) .select-dropdown .select-option .opt-badge {
 .office-controls .setting-row-item .fluent-switch {
   align-self: center;
 }
+/* A long caption wraps; it never squeezes the switch. */
+.office-controls .setting-row-item > .setting-control:has(> .fluent-switch) {
+  flex: none;
+}
 /* Slider value on the caption's line (far side), above the slider - not beside it. */
 .office-controls .card-slider {
   position: relative;
@@ -209,6 +217,10 @@ body:has(.office-controls) .select-dropdown .select-option .opt-badge {
 .settings-page.office-controls .card-slider .card-slider-value {
   top: 10px;
   inset-inline-end: var(--settings-row-inset);
+}
+/* the first row of a card is padded 20px (settingsCards.css) */
+.settings-page.office-controls :is(.card-slider:first-child, .section-label + .card-slider, .settings-group-title + .card-slider) .card-slider-value {
+  top: 20px;
 }
 /* Tighter font list: less padding around and inside the rows. */
 body:has(.office-controls) .select-dropdown {

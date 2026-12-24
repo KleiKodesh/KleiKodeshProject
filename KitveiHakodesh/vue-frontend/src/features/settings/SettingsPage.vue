@@ -172,7 +172,7 @@ function clearSearch() {
             <button
               v-if="searchQuery"
               class="search-clear"
-              :aria-label="$t('fullTextSearch.clear')"
+              :aria-label="$t('fullTextSearch.options.clear')"
               @click="clearSearch"
             >
               <IconDismiss16Regular />

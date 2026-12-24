@@ -348,7 +348,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public FastDocViewPagedLayoutResult PagedLayoutLoad(string documentId, string key) =>
         Use(documentId, document =>
         {
-            string? path = PagedLayoutPath(document.FilePath, key);
+            string? path = PagedLayoutPath(document, key);
             return new FastDocViewPagedLayoutResult { Data = path is not null && File.Exists(path) ? File.ReadAllBytes(path) : [] };
         });
 
@@ -357,7 +357,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void PagedLayoutSave(string documentId, string key, byte[] data) =>
         Use(documentId, document =>
         {
-            string? path = PagedLayoutPath(document.FilePath, key);
+            string? path = PagedLayoutPath(document, key);
             if (path is null) return 0;
             Directory.CreateDirectory(IndexCacheDirectory);
             string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
@@ -375,14 +375,15 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             return 0;
         });
 
-    /// <summary>{hash of the file's path}.{hash of path + size + write time}.{key}.pages: the first part groups every version of one file.</summary>
-    private static string? PagedLayoutPath(string filePath, string key)
+    /// <summary>{hash of the file's path}.{hash of path + size + write time + index version}.{key}.pages: the first part groups every version of one
+    /// file. The page starts are block numbers, and an index of another version may count the blocks differently.</summary>
+    private static string? PagedLayoutPath(IWordWindowedDocument document, string key)
     {
-        var file = new FileInfo(filePath);
+        var file = new FileInfo(document.FilePath);
         if (!file.Exists) return null;
         static string Hash(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..24];
         string pathHash = Hash(file.FullName);
-        string versionHash = Hash($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}");
+        string versionHash = Hash($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{document.IndexFormatVersion()}");
         string safeKey = new string(key.Where(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_').Take(32).ToArray());
         return Path.Combine(IndexCacheDirectory, $"{pathHash}.{versionHash}.{safeKey}.pages");
     }
@@ -531,11 +532,29 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             return _earlyCancels.Remove(openId, out DateTime at) && DateTime.UtcNow - at <= EarlyCancelLifetime;
     }
 
-    private T Use<T>(string documentId, Func<IWordWindowedDocument, T> action)
+    private T Use<T>(string documentId, Func<IWordWindowedDocument, T> action, [System.Runtime.CompilerServices.CallerMemberName] string asked = "")
     {
-        try { return _documents.Use(documentId, action); }
+        try { return LogsEditTimings ? _documents.Use(documentId, Timed(action, asked)) : _documents.Use(documentId, action); }
         catch (WordDocumentClosedException exception) { throw new FastDocViewSourceChangedException(exception.Message); }
         catch (WordDocumentChangedOutsideException exception) { throw new FastDocViewChangedOutsideException(exception.Message); }
+    }
+
+    /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it.</summary>
+    private static Func<IWordWindowedDocument, T> Timed<T>(Func<IWordWindowedDocument, T> action, string asked)
+    {
+        const double LongMs = 100;
+        long from = System.Diagnostics.Stopwatch.GetTimestamp();
+        return document =>
+        {
+            double waited = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalMilliseconds;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { return action(document); }
+            finally
+            {
+                double held = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+                if (waited >= LongMs || held >= LongMs) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {asked}: waited {waited:0.0}ms for the document, held it {held:0.0}ms"));
+            }
+        };
     }
 
     private static string NoteKindName(WordDocumentNoteKind kind) => kind == WordDocumentNoteKind.Endnote ? "endnote" : "footnote";
@@ -552,6 +571,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void Dispose()
     {
         WordDocumentBlockRenderGuard.BlockRenderFailed -= OnBlockRenderFailed;
+        WaitForOriginals();
         _documents.Dispose();
     }
 }

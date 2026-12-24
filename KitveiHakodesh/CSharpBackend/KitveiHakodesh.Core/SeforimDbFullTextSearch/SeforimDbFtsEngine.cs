@@ -35,6 +35,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private readonly IReadOnlyList<SeforimDbAdditionalLibrary> _libraries;
 
         private readonly bool _readOnly;
+        private readonly bool _otzariaFormat;
+        private readonly string? _otzariaExtrasFolder;
 
         private FtsSeforimIndex? _index;
         private bool _disposed;
@@ -52,10 +54,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// main library alone, exactly as before extra libraries existed.</param>
         /// <param name="readOnly">The index is not this app's (an index handed to it to use as built):
         /// opened read-only, never built into or reset.</param>
+        /// <param name="otzariaFormat">The index is Otzaria's (<see cref="OtzariaSharedIndex"/>): built and updated
+        /// by Otzaria's feed, searched read-only here through the same code as this app's own index; its corpus is
+        /// the library as that feed lays it out (<see cref="SeforimDbFtsCorpus"/> otzariaLayout).</param>
+        /// <param name="otzariaExtrasFolder">With <paramref name="otzariaFormat"/> and extra libraries: their own index
+        /// (<see cref="OtzariaExtrasIndex"/>), attached to Otzaria's as a peer: one search over both.</param>
         public SeforimDbFtsEngine(string indexPath, string seforimDbPath, string? bookOrder = null,
                                   IReadOnlyList<SeforimDbAdditionalLibrary>? additionalLibraries = null,
-                                  bool readOnly = false)
+                                  bool readOnly = false, bool otzariaFormat = false, string? otzariaExtrasFolder = null)
         {
+            _otzariaExtrasFolder = otzariaFormat ? otzariaExtrasFolder : null;
             if (string.IsNullOrWhiteSpace(indexPath))
                 throw new ArgumentException("indexPath is required", nameof(indexPath));
             if (string.IsNullOrWhiteSpace(seforimDbPath))
@@ -65,7 +73,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             _seforimDbPath = seforimDbPath;
             _bookOrder = SeforimDbFtsBookOrder.Normalize(bookOrder);
             _libraries = additionalLibraries ?? Array.Empty<SeforimDbAdditionalLibrary>();
-            _readOnly = readOnly;
+            _readOnly = readOnly || otzariaFormat;
+            _otzariaFormat = otzariaFormat;
         }
 
         public string BookOrder => _bookOrder;
@@ -108,7 +117,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     // share one connection — so the engine opens one per operation and disposes it.
                     if (_index == null)
                     {
-                        _index = new FtsSeforimIndex(_indexPath, () => OpenCorpus(), _readOnly, UpdateOwner);
+                        _index = new FtsSeforimIndex(_indexPath, () => OpenCorpus(), _readOnly, UpdateOwner) 
+                        {
+                            ExternalFormat = _otzariaFormat,
+                            // only a finished build: the corpus places the extra libraries by its base (OpenCorpus)
+                            PeerFolders = _otzariaExtrasFolder != null && OtzariaExtrasIndex.BuiltBase(_otzariaExtrasFolder) != null
+                                ? new[] { _otzariaExtrasFolder } : null,
+                        };
                         var opened = _index;
                         opened.CommittedElsewhere += record =>
                         {
@@ -127,7 +142,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// engine's own API does not carry (snippet descriptors need neighbour line IDS, not
         /// just their text). One per operation; the caller disposes it.
         /// </summary>
-        internal ISeforimDbFtsSearchCorpus OpenCorpus() => SeforimDbFtsLibrarySet.OpenCorpus(_seforimDbPath, _bookOrder, _libraries);
+        internal ISeforimDbFtsSearchCorpus OpenCorpus() => _otzariaFormat
+            ? _otzariaExtrasFolder != null && _libraries.Count > 0 && OtzariaExtrasIndex.BuiltBase(_otzariaExtrasFolder) is long extrasBase
+                ? new SeforimDbFtsCompositeCorpus(_seforimDbPath, SeforimDbFtsBookOrder.Catalog, _libraries, extrasBase)
+                : new SeforimDbFtsCorpus(_seforimDbPath, otzariaLayout: true)
+            : SeforimDbFtsLibrarySet.OpenCorpus(_seforimDbPath, _bookOrder, _libraries);
 
         /// <summary>
         /// The index position of a line — what a search resumes after

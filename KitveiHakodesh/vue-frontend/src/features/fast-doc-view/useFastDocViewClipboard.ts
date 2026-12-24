@@ -50,8 +50,8 @@ export interface FastDocViewCopiedFormat {
   style: FastDocViewParagraphStyleId
 }
 
-/** What a paste reads: the clipboard's HTML (a rich paste) and its plain text. */
-export interface ClipboardContent { html: string | null; text: string }
+/** What a paste reads: the clipboard's HTML (a rich paste) and its plain text; `picture`: it holds a picture's own data. */
+export interface ClipboardContent { html: string | null; text: string; picture?: boolean }
 
 /** The system clipboard's content, read in `hostWindow` (at the press that asked, while the click's focus holds). */
 async function readClipboardContent(hostWindow: Window): Promise<ClipboardContent> {
@@ -62,6 +62,7 @@ async function readClipboardContent(hostWindow: Window): Promise<ClipboardConten
     const read = clipboard.read.bind(clipboard) as (options?: { unsanitized: string[] }) => Promise<ClipboardItems>
     for (const item of await read({ unsanitized: ['text/html'] }).catch(() => read())) {
       if (item.types.includes('text/html')) content.html = await (await item.getType('text/html')).text()
+      if (item.types.some((type) => type.startsWith('image/'))) content.picture = true
       if (item.types.includes('text/plain')) content.text = await (await item.getType('text/plain')).text()
     }
     return content
@@ -111,6 +112,15 @@ export function useFastDocViewClipboard(options: {
     const dismissedBefore = dismissals
     try {
       const { lines, paragraphs } = buildPaste(content, option)
+      // STOPGAP, goes when pictures can be pasted: LibreOffice then deletes the selection and puts the picture in its place,
+      // one undo step (swdtflvr.cxx SwTransferable::PasteData bDelSel, wrtsh1.cxx SwWrtShell::InsertGraphic). Without a
+      // picture to put there, a clipboard holding nothing else leaves the text and the selection as they are.
+      const pictureInHtml = /<(img|svg)\b/i.test(content.html ?? '')
+      const holdsText = lines.some((line) => line.trim() !== '')
+      if (pictureInHtml || (content.picture && !holdsText)) {
+        if (!at) showToast(t('fastDocView.clipboard.picturesNotPasted'))
+        if (!holdsText) return
+      }
       const range = await editor.pasteContent(lines, paragraphs, at)
       if (!range) { lastPaste.value = null; return }
       // options only where they differ (HTML on the clipboard), as Word shows them for formatted content
@@ -173,8 +183,8 @@ export function useFastDocViewClipboard(options: {
     event.stopImmediatePropagation()
     if (!data) return
     const html = data.types.includes('text/html') ? data.getData('text/html') : ''
-    const content: ClipboardContent = { html: html || null, text: data.getData('text/plain') }
-    if (!content.text && !content.html) return
+    const content: ClipboardContent = { html: html || null, text: data.getData('text/plain'), picture: [...data.files].some((file) => file.type.startsWith('image/')) }
+    if (!content.text && !content.html && !content.picture) return
     dismissOptions()
     // Word's default for content from another document or the web: Keep Source Formatting
     void paste(content, content.html ? 'keepSource' : 'textOnly').catch(logged('useFastDocViewClipboard: paste'))
@@ -183,7 +193,7 @@ export function useFastDocViewClipboard(options: {
   /** The right-click menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
   async function pasteFromClipboard(option?: FastDocViewPasteOption): Promise<void> {
     const content = await readClipboardContent(hostWindow)
-    if (!content.text && !content.html) return
+    if (!content.text && !content.html && !content.picture) return
     dismissOptions()
     await paste(content, option ?? (content.html ? 'keepSource' : 'textOnly'))
   }
@@ -194,10 +204,10 @@ export function useFastDocViewClipboard(options: {
   /** The brush is on: 'once' (one click on the button) or 'sticky' (a double click), null when off. */
   const painter = ref<'once' | 'sticky' | null>(null)
 
-  /** The formatting at the selection, as the formatting bar shows it (B / I / U, colour, highlight, size, paragraph style). */
+  /** The formatting at the selection now (B / I / U, colour, highlight, size, paragraph style). */
   function readFormat(): FastDocViewCopiedFormat {
     const looks = editor.selectionLooks()
-    const runLooks = formatting.runLooks.value
+    const runLooks = formatting.runLooksNow()
     const run: FastDocViewRunFormat = { bold: looks.bold, italic: looks.italic, underline: looks.underline }
     // black text is the automatic colour (the page draws auto text black)
     run.color = runLooks.color && runLooks.color !== '000000' ? runLooks.color : 'auto'

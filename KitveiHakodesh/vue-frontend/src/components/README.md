@@ -14,7 +14,7 @@ Shared reusable components used across multiple features. Only add a component h
 
 **FloatingSearchBar.vue** (`common/`) — floating search bar that overlays content. Supports match navigation, mode toggle, and auto-focus.
 
-**ContextMenu.vue** — right-click / long-press context menu. Item types: text, separator, checkbox (persistent toggle, does not close the menu), component (custom row), and submenu (one level of nesting only — a submenu holds text/separator/checkbox items and opens on hover or tap toward the inline-start side, flipping and shifting to stay inside the viewport). Items carry no icons — labels only.
+**ContextMenu.vue** — right-click / long-press context menu. Item types: text, separator, checkbox (persistent toggle, does not close the menu), component (custom row), and submenu (one level of nesting only — a submenu holds text/separator/checkbox items and opens on hover or tap toward the inline-start side, flipping and shifting to stay inside the viewport). Items carry no icons — labels only. Esc pressed in a field of a component row goes to that field first; a field in a component row's side panel would not get it first (there is none today).
 
 **ConfirmDialog.vue** — modal confirmation dialog. Use this for any destructive action confirmation.
 

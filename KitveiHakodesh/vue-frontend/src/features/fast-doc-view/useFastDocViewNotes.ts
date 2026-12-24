@@ -19,6 +19,8 @@ export type FastDocViewIndexedNote = FastDocViewPlacedNote & { index: number }
 export interface FastDocViewNotesOptions {
   api: FastDocViewApi
   summary: Ref<FastDocViewSummary | null>
+  /** useFastDocViewDocument's openedTimes: a new document id without a new open is the shown document saved. */
+  openedTimes?: Ref<number>
   /** The notes pane's mounted rows: never evicted. */
   retainedRanges?: () => ReadonlyArray<readonly [number, number]>
   /** A failed call: reopens on a "source changed" error (true), else false - useFastDocViewDocument's reopenIfSourceChanged. */
@@ -100,6 +102,9 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     }
   }
 
+  /** `options.openedTimes` when the summary was last looked at. */
+  let openedTimes: number | undefined
+
   /** A note-list refresh is under way: the known notes may still grow. */
   const isRefreshing = ref(false)
   function startRefresh(documentId: string) {
@@ -135,7 +140,23 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
         return
       }
       const [documentId, total, isComplete] = state
+      const isSaved = options.openedTimes !== undefined && options.openedTimes.value === openedTimes
+      openedTimes = options.openedTimes?.value
+      // saved: the same notes under a new id. A whole list with nothing on its way stays, and what is cached with it
+      if (documentId !== requestedFor && isSaved && requestedFor !== null && loadedFor.value === requestedFor && !isListStale.value &&
+          !isRefreshing.value && !refreshTimer && inFlight.size === 0 && (total === noteCount.value || !isComplete)) {
+        requestedFor = documentId
+        loadedFor.value = documentId
+        return
+      }
       if (documentId !== requestedFor) {
+        // the copy a save opened, its index not built to the end yet: the list stays as it is until then (a pane closed for that
+        // moment grew the text's viewport: what a find had just centred was no longer in the middle)
+        if (!isComplete && noteCount.value > 0) {
+          isListStale.value = true
+          requestedFor = documentId
+          return
+        }
         if (total > 0 && noteCount.value > 0) isListStale.value = true
         else {
           reset()

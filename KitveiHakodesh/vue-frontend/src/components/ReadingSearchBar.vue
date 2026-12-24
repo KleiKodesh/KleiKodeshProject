@@ -364,15 +364,15 @@ defineExpose({ focus: focusInput })
       </template>
       <span class="sep" />
 
-      <button class="nav-btn" :disabled="props.matchCount === 0" @click="emit('prev')">
+      <button class="nav-btn" :disabled="props.matchCount === 0" :title="$t('bookView.search.previousResult')" @click="emit('prev')">
         <IconChevronUp20Regular />
       </button>
-      <button class="nav-btn" :disabled="props.matchCount === 0" @click="emit('next')">
+      <button class="nav-btn" :disabled="props.matchCount === 0" :title="$t('bookView.search.nextResult')" @click="emit('next')">
         <IconChevronDown20Regular />
       </button>
 
       <span class="sep" />
-      <button class="close-btn" @click="onClose"><IconDismiss20Regular /></button>
+      <button class="close-btn" :title="$t('components.close')" @click="onClose"><IconDismiss20Regular /></button>
 
       <slot name="panel" />
 

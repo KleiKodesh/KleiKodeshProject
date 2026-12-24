@@ -1,3 +1,7 @@
+# How every session works: orchestrator (user, 2026-12-25)
+
+@.claude/skills/orchestrator/SKILL.md
+
 # Commits
 
 Every commit body ends with one line per change the user will notice:
@@ -57,19 +61,24 @@ portable, dev). Registry settings and file associations are outside this rule; a
   Before committing, `git checkout -B master origin/master` so the stop hook checks master.
 - GitHub issues: put `Fixes #N` in the fix commit; pushing it to master closes the issue
   (no separate close call); the comment is as in "GitHub issues" below.
-- Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before every
-  commit, no exceptions. Build + type check run in GitHub Actions (`branch-check.yml`: after pushing to
+- Every session, cloud or local (user, 2026-12-10): QA subagent on the staged diff before a
+  commit, unless the change is clearly simple (orchestrator skill; user, 2026-12-25). Build + type check run in GitHub Actions (`branch-check.yml`: after pushing to
   master, `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches
-  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there whenever possible,
+  -f ref=master`, then the newest of `gh api ".../actions/runs?event=workflow_dispatch&branch=master"`; no `check/*` branches); verify there when it is worth it (orchestrator skill, rule 9),
   and say in the reply what was verified in CI and what was not.
 - Cloud sessions, when the task is done: end the reply with one line saying whether the session
   can be archived now (all pushed, CI result known if CI ran) or what still blocks it (user, 2026-12-10).
+- Usage / spend limit (user, 2026-12-24): the limit stops the coordinator too, so a reminder set after the
+  stop may never be set. While agents or long work run, keep a recurring scheduled task that wakes this
+  session every 5 hours (cron at a non-zero minute, e.g. `25 */5 * * *`); each wake resumes every agent a
+  limit stopped (SendMessage) and continues the work; delete it when the work is done. If the user says
+  the limit reset, resume right away.
 - Separate branch/folder (`../KleiKodeshProject-work/<name>`) only when asked or for multi-day work.
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
   SendMessage; none found: ask the user); then commit only your hunks (patch + `git apply --cached`).
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
-  changes or when asked (long runs in GitHub Actions). QA review of the staged diff before each commit.
+  changes or when asked (long runs in GitHub Actions). QA review of the staged diff: as in the orchestrator skill.
 
 # Lazy loading / windowed = all the way down (VITAL, user 2026-12-11)
 
@@ -79,6 +88,17 @@ list into memory to then serve windows from it - that is NOT lazy loading, do no
 Small metadata (counts, ids) may be fetched when needed, but nothing may rely on holding the whole
 data set. If a full read is truly unavoidable for one feature (e.g. a search), say so plainly up front.
 
+# Data as MS Word, everything else as LibreOffice (VITAL CANON, user 2026-12-23)
+
+- The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
+- That is a rule about DATA: what Word wrote in the .docx is kept, and what we write is what Word writes and
+  expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
+- Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
+  LibreOffice's actual code, read, never remembered (below).
+- VS Code / Monaco stays the model for instant windowed rendering, editing and speed (below).
+- Not a difference to fix: commands the user left off the ribbon on purpose because they are elsewhere
+  (search and replace, copy and paste, side bar and tab strip buttons).
+
 # Two sources of truth: VS Code and LibreOffice (VITAL CANON, user 2026-12-21)
 
 - Why: LibreOffice is a real, fully featured paged layout editor like Word; VS Code has the windowed
@@ -87,12 +107,52 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - Every editor, viewer, layout or docx change, and anything else where VS Code or LibreOffice has an
   answer, is checked against the REAL source, read in full along the whole path, BEFORE design or
   code: VS Code (github.com/microsoft/vscode) for editing, rendering and speed; LibreOffice
-  (github.com/LibreOffice/core, sw/...) for pages, layout, docx and Word semantics.
+  (github.com/LibreOffice/core, sw/...) for pages, layout, docx handling and
+  what commands do; what is saved in the file follows Word (above).
   Never from memory or a guess; cite file:function in code comments and reports.
+- Written "read" is not proof (user, 2026-12-23): no design, plan or report is accepted, and nothing is built on
+  it, until someone other than its author (the coordinator or a QA reviewer) has opened the cited functions in the
+  real source and compared them with it line by line. They also look for what was not cited: a rule with no citation, or a function on
+  the path left out, is a finding. What differs is fixed or named with its reason; what was
+  not opened is listed as "not verified", and nothing is built on that
+  part until it is. The user is told "verified" only for what passed this.
+- "Bug" is a claim too (user, 2026-12-23: a coordinator called it a bug that pasting a picture deletes the selected text;
+  LibreOffice does the same and puts the picture there). Before anyone, the coordinator included, calls editor behaviour a bug,
+  gives someone the fix or accepts one, they read the source that decides it: LibreOffice for what a command does to the
+  document and for layout, VS Code for editing, rendering and speed, real Word for what is saved. If that source does the
+  same, it is not a bug and stays, even if it looks wrong or deletes text.
+  Every task, report and QA review about editor behaviour has the line "LibreOffice (or VS Code / Word) does: <what>,
+  <file:function>" (for Word: the run that shows it). A worker who gets a task without it looks it up first, and asks the
+  coordinator only if the source does not settle it. Agreeing with Word alone does not prove a command or layout: LibreOffice
+  is read as well, and a difference is named.
+  Not covered: a crash, text lost through our own error, slowness, or a breach of our own written rules. Those are bugs as
+  they stand.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
 - Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
   with Monaco in the same GitHub Actions run, never assumed.
+
+# A small change costs a small change (VITAL CANON, user 2026-12-23)
+
+- The work an action causes follows the size of WHAT CHANGED plus what is on screen, never the size of the document,
+  or of everything after the change. The bug this comes from: Enter threw away every paragraph after the caret and read
+  them all again, only because a list number might have changed. They are kept, as VS Code keeps the lines after an added
+  one and moves only their number (viewLayer.ts RenderedLinesCollection.onLinesInserted).
+- Keep and shift, never drop and read again. What depends on the change (list, note and field numbers, the neighbour's
+  spacing and borders) is told exactly: which blocks. "It might have changed" is not a reason to drop the rest.
+- Not allowed in an ordinary action: emptying or marking stale a whole cache, reloading all, a loop over all blocks,
+  rebuilding or sending again a whole index, laying out again more than the change reached, asking for data that is
+  then thrown away, a whole-document walk that a key press waits for. If one is truly unavoidable in an
+  ordinary action, ask the user first, and name it in NOTES.md with its reason and measured time.
+- Ordinary action = typing, Enter, Backspace, a paste, a format or a table command where the user stands, scrolling, and
+  undoing an edit. Commands on the whole document (Find, Replace All, select-all formatting, save) and the first index
+  or layout on open may walk it once: windowed, never held whole in memory, what is on screen first, the rest without
+  holding up input. They too change, send and lay out again only what they changed.
+- Every design and report says for each action what its work is proportional to, beside VS Code's or LibreOffice's.
+  Every QA review looks for this and treats a breach as a bug, not a nit.
+- Proof, for a change on an edit path (in GitHub Actions): count the blocks read, laid out and drawn by an ordinary
+  action on 1,000 and on 50,000 paragraphs; the counts must not grow with the document. What is kept must equal a fresh
+  read (random edits).
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 
@@ -100,6 +160,17 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
 - Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")
   unless you checked it in the code or measured it in this session. Unchecked = say "not checked".
+- New over old, whole jobs, no fallbacks (user, 2026-12-24): when a new design replaces an old one, the old
+  code is deleted in the same change - never kept "for older data", "just in case" or as a fallback path,
+  and no switch to reach it. Agents tend to keep the old method beside the new one and call it done: that
+  is a half job. If a case truly can't be served by the new design, stop and report it with the code
+  line; never fall back silently. Every brief and QA review checks for this.
+- No guessing, ever (user, 2026-12-24): every claim about how the code works, why something is slow or
+  broken, and every plan to fix it, is read in the code first (file:function), in this session, before it
+  is said, including explanations to the user, plans, briefs and reports. A plan built on how the code
+  "probably" works is a guess: read first, then plan. If it was not read, say "not checked" and read it
+  before saying more. (Cause: a coordinator told the user the line regex should "look up long words in
+  the word list" without reading the code, which already does exactly that.)
 
 # Shabbat (VITAL)
 
@@ -110,6 +181,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 English, short: first line = the answer, then only facts that matter (numbers, file:line, caveats,
 said once). No restating, no narration, no closers. Details only when asked.
+Always say which program a statement is about - the engine, our Otzaria copy (the fork's app), or
+Kitvei HaKodesh - never just "the update" or "the code" (user, 2026-12-24).
 
 # GitHub issues (user, 2026-12-10)
 
@@ -135,3 +208,7 @@ and do the whole handoff it describes in one pass. Not auto-loaded, to save toke
 # Semantic search: cloud handoff
 
 @docs/SEMANTIC-CLOUD-HANDOFF.md
+
+# Search engine / Otzaria issues: paused handoff (2026-12-24)
+
+@docs/handoff/2026-12-24/HANDOFF.md

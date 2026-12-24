@@ -15,8 +15,8 @@ VS Code-grade performance.
    and says plainly which bodies were only skimmed.
 3. The ONLY two allowed differences from VS Code:
    a) our docx block/paragraph index instead of VS Code's line index (block counts instead of line-feed counts);
-   b) a rich-text editor like MS Word (docx formatting, footnotes, pages), not a code editor. For Word
-      semantics follow Word; where Word's rule is unknown, read LibreOffice's source (sw/...) and cite it.
+   b) a rich-text editor like MS Word (docx formatting, footnotes, pages), not a code editor. What is
+      in the file follows Word; everything else follows LibreOffice's source (sw/...), read and cited (dogma 11).
 4. Windowed / lazy ALL THE WAY DOWN: UI, service AND storage read. Never load the whole document into memory or
    into the page to serve windows from it. If a full read is truly unavoidable, say so up front.
 5. Edits are LOCAL: change, re-index and redraw only where the edit happened. Never rescan/redraw/re-read the
@@ -28,7 +28,7 @@ VS Code-grade performance.
 8. No hacks (user, 2026-12-17): good, solid code. Where the result is not up to par, research more. When VS Code's source has no
    solution, look for it in LibreOffice's source the same way (file and function read, not remembered).
 9. CANON (user, 2026-12-20): ALWAYS check the source code - VS Code's, and LibreOffice's whenever relevant (pages, layout,
-   Word semantics where Word's rule is unknown, anything VS Code has no answer for) - BEFORE any design or code change, never after it and never
+   what formatting and document commands do, anything VS Code has no answer for) - BEFORE any design or code change, never after it and never
    from memory. Read the real files in full (not skimmed) along the whole path the change touches, and write the
    side-by-side table (their function next to ours, each difference with its reason) into the NOTES.md of the area
    changed. A change, a subagent brief or a report without that reading is not done. On the path the change touches
@@ -36,12 +36,33 @@ VS Code-grade performance.
 10. CANON (user, 2026-12-20), part of difference 3b: docx fidelity with MS Word, BOTH ways, for every FastDocView / notebook (booknotes) editing
    feature. (a) What we write shows the same in MS Word: only standard OOXML (ECMA-376, Word's behaviour per [MS-OI29500]),
    schema element order kept, every part / attribute / child we did not edit copied unchanged (inside an edited part, elements we did not edit kept as written); Word opens it without
-   repair. (b) What Word writes we read and show as Word does, and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
+   repair. (b) What Word writes we read in full, show by LibreOffice's rules (dogma 11), and keep on save everything Word wrote, including the parts we do not show or support. Each feature: a CI check against the
    ECMA-376 schema, a read-back of the saved values (LibreOffice headless), harness tests on docx files saved by Word, and
    the "Word opens without repair" check in real MS Word. Word runs in GitHub Actions (windows runner, installed by the
    Office Deployment Tool, not activated: no license is needed to drive it by COM; see docx-package-save.yml), so every
    feature IS checked in Word; "not checked in Word" only for a step that truly could not run. A LibreOffice read-back is not proof of Word fidelity; where they differ, Word wins (3b).
    Applies to existing features too: auditing them is a queued task (handoff, task 9).
+11. CANON (user, 2026-12-23): DATA AS MS WORD, EVERYTHING ELSE AS LIBREOFFICE. The user edits the same document in Word and
+    in our app, back and forth, and feels no real difference. That is a rule about data: what Word wrote is kept, what we
+    write is what Word writes and expects, in the .docx itself (track changes included; dogma 10 is how it is checked).
+    Everything else (what a formatting or document command does, layout, lists, tables, views) goes by LibreOffice's actual code, read and
+    cited. VS Code / Monaco stays the model for instant windowed rendering, editing and speed (dogma 1, 4-6).
+
+12. CANON (user, 2026-12-23): THE SOURCE CHECK IS DONE TWICE. The author reads LibreOffice's / VS Code's source before designing;
+    then someone else (the coordinator or a QA reviewer) opens the cited functions and compares, BEFORE the design is accepted
+    or code is built on it. An author's "read" is not proof. They also look for what
+    was not cited: a rule with no citation, or a function on the path left out, is a finding. Differences are fixed or named; the rest is
+    "not verified" and not built on until it is.
+13. CANON (user, 2026-12-23): A SMALL CHANGE COSTS A SMALL CHANGE. An action's work follows what changed plus what is on
+    screen, never the document's size (whole-document commands and the first open: see there): keep and shift, never drop
+    and read again; the service tells exactly which blocks a change reaches (list, note and field numbers, the neighbour).
+    A breach found in existing code is fixed, never copied. Rules and proof: root CLAUDE.md, "A small change costs a small
+    change".
+14. CANON (user, 2026-12-23): "BUG" IS A CLAIM. Before anyone, the coordinator included, calls editor behaviour a bug, gives
+    someone the fix or accepts one, they read the source that decides it: LibreOffice for what a command does to the document
+    and for layout, VS Code for editing, rendering and speed, real Word for what is saved. If that source does the same, it is
+    not a bug and stays. The line every task, report and QA review needs, and what is not covered: root CLAUDE.md, "Two sources
+    of truth".
 
 ## Standing rules
 
@@ -143,7 +164,7 @@ our windowed on-disk index.
    blockNoteReferences; find 879 ms / Replace All 1.78 s (was 0.5-0.8 s / 1.1 s) - measure and fix.
 3. Select-all bold under 150 ms on 50k paragraphs, the VS Code way.
 4. Word-ribbon roadmap: every MS Word ribbon button, tab by tab, Home first. Everyday authoring first; page
-   setup is everyday (now); print, word count, links, TOC, comments, track changes much later.
+   setup is everyday (now); print, word count, links, TOC, comments much later; track changes now (user, 2026-12-23).
    - Home: Clipboard (cut/copy/paste, paste options keep/merge/text only, rich paste from Word and the web
      converted to docx - the browser never pastes by itself, format painter); Font (font, size, grow/shrink,
      change case, clear formatting, B/I/U + underline styles, strikethrough, sub/superscript, highlight, font

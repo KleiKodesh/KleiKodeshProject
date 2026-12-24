@@ -41,6 +41,12 @@ export interface FullTextSearchResult {
    *  hit arrives). A row shown under other settings has its descriptor located again. */
   snippetDistance: number
   snippetContext: number
+  /** An index with positions (SNIPPET_FLAG_POSITIONS): the term ids (the search's table) of the hit's marks in
+   *  document order and its word distance, read from the positions for the relevance sort, under the settings
+   *  `relevanceStamp` names. Page-only: not cached, not on the wire as a hit field. */
+  relevanceTerms?: number[]
+  relevanceDistance?: number
+  relevanceStamp?: string
 }
 
 /** The hit's (source) book is not a base book (book.isBaseBook): the relevance sort ranks it down. */
@@ -52,6 +58,12 @@ export const SNIPPET_FLAG_LEADING_ELLIPSIS = 1
 export const SNIPPET_FLAG_TRAILING_ELLIPSIS = 2
 /** The window holds fewer words than the requested context: shown with its neighbour lines as plain context. */
 export const SNIPPET_FLAG_SHORT = 4
+/** The hit has no descriptor yet (Otzaria's shared index: the engine decided the hit from the index
+ *  positions; its window is located when its row is shown, ftsEvaluateLines with its index position). */
+export const SNIPPET_FLAG_PENDING = 8
+/** The hit comes from an index with positions (Otzaria's): the relevance sort reads its word distance and matched
+ *  terms from the positions (`relevanceTerms`, ftsEvaluateLines with relevanceOnly), never its text. */
+export const SNIPPET_FLAG_POSITIONS = 16
 /** Ints per entry of `snippetMarks`: start, length, termId. */
 export const SNIPPET_MARK_STRIDE = 3
 

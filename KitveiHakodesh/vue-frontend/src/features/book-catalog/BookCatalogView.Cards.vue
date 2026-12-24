@@ -59,7 +59,7 @@ function activateIndex(index: number, openInNewTab = false) {
 function getSecondaryLine(item: FsItem): string {
   if (item.kind !== 'folder') return ''
   const count = item.node.bookCount ?? item.node.subtreeBookIds?.length ?? 0
-  return count ? t('bookCatalog.bookCount', { n: count }) : ''
+  return count ? t('bookCatalog.bookCount', { n: count }, count) : ''
 }
 
 function getTitle(item: FsItem): string {

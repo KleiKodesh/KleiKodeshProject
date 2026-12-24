@@ -1,5 +1,6 @@
 using KitveiHakodesh.Core.FastDocView;
 using KitveiHakodesh.Core.LocalFiles;
+using global::FastDocView;
 using MessagePack;
 
 namespace KitveiHakodesh.Core.UserSpace;
@@ -25,6 +26,9 @@ public sealed class UserSpaceFolderChangeMarker
     public List<UserSpaceFolderVolumeCursor> Cursors { get; set; } = new();
     /// <summary>Unix milliseconds.</summary>
     public long UtcMs { get; set; }
+    /// <summary>FastDocView's text version the files were read with (<see cref="WordDocumentIndexing.TextVersion"/>; 0 in markers stored
+    /// before): the files a newer one reads differently - other block numbers, more text - count as changed in the next scan.</summary>
+    public int TextVersion { get; set; }
 }
 
 /// <summary>What changed under the folders since a marker, and the marker to scan from next time.</summary>
@@ -44,7 +48,8 @@ public sealed class UserSpaceFolderChanges
 /// Finds the files that changed since a search read them, so a stored search is brought up to date by reading only those. Per volume
 /// the NTFS change journal tells it at once (it needs administrator rights); where the journal cannot be read - no rights, not NTFS,
 /// recreated or wrapped, or a folder was created, moved or deleted - the files under the folders are listed and those written or
-/// created after the marker's time are the changed ones.
+/// created after the marker's time are the changed ones. The files of a type FastDocView has come to read differently since the marker
+/// (<see cref="UserSpaceFolderChangeMarker.TextVersion"/>) are changed ones too: found by listing the folders once, only those are read again.
 /// </summary>
 public static class UserSpaceFolderChangeScan
 {
@@ -53,7 +58,7 @@ public static class UserSpaceFolderChangeScan
 
     public static UserSpaceFolderChangeMarker Capture(IReadOnlyList<string> folders)
     {
-        var marker = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+        var marker = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TextVersion = WordDocumentIndexing.TextVersion };
         IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
         foreach (string drive in DevicesOf(folders, volumes))
         {
@@ -72,7 +77,8 @@ public static class UserSpaceFolderChangeScan
         Func<string, bool>? isScannedFile = null, Func<string, FileInfo, bool>? differsFromStored = null)
     {
         isScannedFile ??= FastDocViewFileTypes.IsSupported;
-        var next = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
+        var next = new UserSpaceFolderChangeMarker { UtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), TextVersion = WordDocumentIndexing.TextVersion };
+        bool IsReadDifferently(string path) => WordDocumentIndexing.TextVersionOf(path) > marker.TextVersion;
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fullFolders = folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)).Select(f => Path.GetFullPath(f).TrimEnd('\\', '/')).ToList();
@@ -117,6 +123,11 @@ public static class UserSpaceFolderChangeScan
                 if (Math.Max(info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks) >= since || differsFromStored?.Invoke(path, info) == true) changed.Add(path);
             }
         }
+
+        // also the ones without hits: a text read only now may hold the words
+        if (marker.TextVersion < WordDocumentIndexing.TextVersion)
+            foreach (string path in UserSpaceFolderTextSearch.ListFiles(folders, skipped, token, isListedFile: path => isScannedFile(path) && IsReadDifferently(path)))
+                changed.Add(path);
 
         foreach (string path in knownPaths)
             if (!File.Exists(path)) deleted.Add(path);

@@ -9,7 +9,7 @@
     "placeholderMeaning": "Search by meaning...",
     "placeholderEnter": "Enter text to search...",
     "placeholderFilterHint": "Add {'@'} to filter by book or category",
-    "filterCount": "Filter: {n} books",
+    "filterCount": "Filter: 1 book | Filter: {n} books",
     "filterResults": "Filter results",
     "filterBooks": "Filter books",
     "searchOptions": "Search options",
@@ -42,7 +42,7 @@
   "tabTitle": "Search",
   "tabTitleQuery": "Search: {q}",
   "results": "results",
-  "booksCount": "{n} books",
+  "booksCount": "1 book | {n} books",
   "overlay": {
     "finishing": "Finishing index build…",
     "pleaseWait": "Please wait while the index is being built",

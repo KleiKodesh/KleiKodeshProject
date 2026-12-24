@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { effectScope, shallowRef } from 'vue'
 import { useFastDocViewDocument, FAST_DOC_VIEW_SCAN_RETRY_DELAYS_MS } from './useFastDocViewDocument'
 import { useFastDocViewNotes } from './useFastDocViewNotes'
+import { acquireSharedOpen } from './fastDocViewSharedOpens'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import {
   FAST_DOC_VIEW_SOURCE_CHANGED,
@@ -137,6 +138,37 @@ describe('useFastDocViewDocument', () => {
     opens[2]!.resolve()
     await third
   })
+
+  for (const isIndexComplete of [true, false])
+    it(`a save keeps the contents list and the lengths, nothing read again (saved index ${isIndexComplete ? 'whole' : 'still building'})`, async () => {
+      const { api } = fakeApi(100)
+      const asked: string[] = []
+      const { headings, weights } = api
+      api.headings = async (id) => { asked.push(`headings ${id}`); return headings(id) }
+      api.weights = async (id) => { asked.push(`weights ${id}`); return weights(id) }
+      const scope = effectScope()
+      const document = scope.run(() => useFastDocViewDocument({ api }))!
+      await document.open('C:/saved.docx')
+      await flush()
+      const holder = await acquireSharedOpen(api, 'C:/saved.docx', 'holder')      // the notebook: it saves
+      const shown = document.headings.value
+      expect(shown.length).toBe(3)
+      asked.length = 0
+      holder.replace({ ...holder.summary, documentId: 'saved', isIndexComplete, headingCount: isIndexComplete ? 3 : 1 })
+      for (let i = 0; i < 10; i++) await flush()
+      expect(document.isIndexComplete.value).toBe(true)
+      expect(asked).toEqual([])
+      expect(document.headings.value).toBe(shown)
+      expect(document.rowWeights.value?.length).toBe(100)
+      expect(document.summary.value).toMatchObject({ documentId: 'saved', headingCount: 3 })
+      // an edit not read yet when the save comes: the lists are read under the new id
+      holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4 })
+      holder.replace({ ...holder.summary, documentId: 'saved again', isIndexComplete: true })
+      await flush()
+      expect(asked).toEqual(['headings saved again', 'weights saved again'])
+      await holder.release()
+      scope.stop()
+    })
 
   it('fetches only the missing blocks and stays within capacity', async () => {
     const { api, calls } = fakeApi(10_000)
@@ -429,6 +461,78 @@ describe('useFastDocViewNotes', () => {
     summary.value = { ...summary.value!, footnoteCount: 1, isIndexComplete: true }
     expect(await found).toBe(0)
     scope.stop()
+  })
+})
+
+describe('a landing while another reader reads far away', () => {
+  it('keeps the rows a landing asked for until they are mounted (Pages still laying out: the rows were blank for good)', async () => {
+    vi.useFakeTimers()
+    const total = 50_000
+    const { api } = fakeApi(total)
+    api.blocks = async (_documentId, first, count) => {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return Array.from({ length: count }, (_, i) => block(first + i))
+    }
+    let mounted: [number, number] = [0, 0]
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api, retainedRanges: () => [mounted] }))!
+    await document.open('/a.docx')
+    // the Pages view's layout has filled the cache around the reader and goes on reading, far on
+    const filled = document.readBlocks(24_966, 790)
+    await vi.advanceTimersByTimeAsync(20)
+    await filled
+    let reads = 0
+    const layout = (async () => { for (; reads < 20; reads++) await document.readBlocks(26_000 + reads * 300, 300) })()
+    // the continuous view opens at block 24966: its first row, then its first window (12 rows above, 36 from it on)
+    const landing = (async () => {
+      await document.ensureBlocks(24_966, 24_967)
+      await document.ensureBlocks(24_954, 25_002)
+      mounted = [24_954, 25_002]
+    })()
+    await vi.advanceTimersByTimeAsync(200)
+    await Promise.all([landing, layout])
+    const blank = []
+    for (let index = 24_954; index < 25_002; index++) if (!document.blockAt(index)) blank.push(index)
+    expect(blank).toEqual([])
+    expect(document.cachedBlockCount()).toBeLessThanOrEqual(1200)
+    scope.stop()
+    vi.useRealTimers()
+  })
+
+  it('lets go of asks that failed, and one never answered keeps no more than its own rows and a few beside it', async () => {
+    vi.useFakeTimers()
+    const { api } = fakeApi(50_000)
+    let answer: 'blocks' | 'fails' | 'never' = 'blocks'
+    api.blocks = async (_documentId, first, count) => {
+      const how = answer
+      if (how === 'never') return new Promise(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      if (how === 'fails') throw new Error('transient')
+      return Array.from({ length: count }, (_, i) => block(first + i))
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api, cacheCapacity: 300 }))!
+    await document.open('/a.docx')
+    const run = async (work: Promise<unknown>) => { await Promise.all([work.catch(() => {}), vi.advanceTimersByTimeAsync(50)]) }
+    // rows had, then an ask beside them that fails: once over, a far read may trim them
+    await run(document.ensureBlocks(1000, 1040))
+    answer = 'fails'
+    await run(document.ensureBlocks(1140, 1180))
+    answer = 'blocks'
+    await run(document.readBlocks(20_000, 300))
+    expect(document.blockAt(1000)).toBeUndefined()
+    // an ask never answered, then a long scroll elsewhere
+    answer = 'never'
+    void document.ensureBlocks(5000, 5040)
+    await vi.advanceTimersByTimeAsync(50)
+    answer = 'blocks'
+    for (let at = 30_000; at < 34_000; at += 40) await run(document.ensureBlocks(at, at + 40))
+    expect(document.cachedBlockCount()).toBeLessThanOrEqual(300 + 5 * 40)
+    expect(document.blockAt(33_990)).toBeDefined()
+    scope.stop()
+    vi.mocked(console.error).mockRestore()
+    vi.useRealTimers()
   })
 })
 

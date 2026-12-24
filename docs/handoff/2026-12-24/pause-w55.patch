@@ -1,0 +1,471 @@
+diff --git a/ENGINE-REFERENCE.md b/ENGINE-REFERENCE.md
+index 0f1693d8..a938a82e 100644
+--- a/ENGINE-REFERENCE.md
++++ b/ENGINE-REFERENCE.md
+@@ -1160,8 +1160,8 @@ way: every query, collector and statistic sees one index with more segments.
+   lowerCamelCase. Hosts (C# `LineIndexAdapter.UpdateChangedBooks`, demo `update [--wait]
+   [--watch]`; Dart `updateChangedBooks` in `otzaria/demo/lib/update_command.dart`, demo
+   `update [--wait] [--watch]`): the payload records each book's seforim.db
+-  `book.contentHash` and line counts (an index built before records them at its first update
+-  while its DB is unchanged); on app start and on a DB change (`--watch`: the DB file stamp,
++  `book.contentHash` and line counts (every complete build stores them with its last commit:
++  C# `LineIndexAdapter.BuildLines`, `OtzariaIndexBuilder`, Dart `index_builder`); on app start and on a DB change (`--watch`: the DB file stamp,
+   file + WAL) every changed, new or removed book is deleted and its current lines added,
+   with its virtual notes book (issue #13); the books to write are recorded in the payload
+   first (`Pending`), each commit holds whole books only (issue #32) with their new hashes,
+@@ -3195,9 +3195,12 @@ or file formats is in the engine: the host extracts the text and feeds lines.
+   `2^62 + (n << 22) + line` (4M lines per document), `n` = 40 bits of a fixed
+   hash of the normalized path. A put picks a number free in its own index AND
+   in every user index open in the process (a process-wide pool of document
+-  numbers; it re-hashes with a salt until free), and a re-put of a replaced
+-  document whose number another path has taken since gets a fresh one, so
+-  indexes searched together never collide as long as they are open when
++  numbers; it re-hashes with a salt until free). A replaced document always
++  gets a NEW number (issue #55 item 208: the salt goes on after the one that
++  made its old number), so a hit of a search opened before the replace
++  resolves to nothing: `LineSources` / `lineSources` give null and
++  `UserSpaceIndex.IsStale` / `UserIndex.isStale` say it is stale (the file
++  changed: search again), never the new version's line. Indexes searched together never collide as long as they are open when
+   written (the host opens its set before writing). The same path in two
+   attached indexes (overlapping folders) is refused at attach. The one
+   remaining case, two indexes written while the other was closed, is found at
+diff --git a/kitveihakodesh/demo/SelfTest.UserIndexes.cs b/kitveihakodesh/demo/SelfTest.UserIndexes.cs
+index 0e76d0b3..d88b5ffb 100644
+--- a/kitveihakodesh/demo/SelfTest.UserIndexes.cs
++++ b/kitveihakodesh/demo/SelfTest.UserIndexes.cs
+@@ -249,6 +249,34 @@ namespace SeforimSearch.Demo
+             int R(string q) => Hits(raw.Index, new SearchOptions(FtsQuerySyntax.Terms(q)) { SameSection = true }).Count;
+             Check(R("alpha beta") == 0, "no scope key: each line is a scope of its own");
+             Check(R("beta delta") > 0, "the caller's scope keys are stored as given");
++
++            // issue #55 item 208: a replaced document gets a new number, so the hits of a search opened before the
++            // replace come back stale (no source, no text), never as the new version's lines; a fresh search finds it
++            using var rp = UserSpaceIndex.Create(Path.Combine(root, "replace"));
++            void PutOne(string stamp, params string[] texts)
++            {
++                var w = rp.OpenWriter(50_000_000, 1);
++                w.PutDocument("c:/changing.txt", stamp, texts.Select(t => new UserDocumentLine(t)).ToArray());
++                w.Commit();
++                w.Dispose();
++            }
++            PutOne("s1", "omega one", "omega two");
++            var before = Hits(rp.Index, new SearchOptions(FtsQuerySyntax.Terms("omega")));
++            Check(before.Count == 2 && rp.LineSources(before).All(x => x != null), "before the replace: two current hits");
++            var seen = new HashSet<long> { rp.Documents()[0].BookId };
++            for (int round = 2; round <= 4; round++)
++            {
++                PutOne("s" + round, "psi one", "omega new", "omega newer");
++                var stale = rp.LineSources(before);
++                Check(stale.All(x => x == null) && before.All(id => UserSpaceIndex.IsStale(id, null)),
++                    "round " + round + ": hits of the earlier search are stale");
++                Check(rp.LineTexts(before).All(t => t == null), "round " + round + ": no text for a stale hit");
++                Check(seen.Add(rp.Documents()[0].BookId), "round " + round + ": a new document number, never one used before");
++                var fresh = Hits(rp.Index, new SearchOptions(FtsQuerySyntax.Terms("omega")));
++                Check(fresh.Count == 2 && rp.LineTexts(fresh).SequenceEqual(new[] { "omega new", "omega newer" }),
++                    "round " + round + ": a fresh search finds the new version");
++                before = fresh;
++            }
+         }
+     }
+ }
+diff --git a/kitveihakodesh/demo/SelfTest.cs b/kitveihakodesh/demo/SelfTest.cs
+index 653580eb..a74125a9 100644
+--- a/kitveihakodesh/demo/SelfTest.cs
++++ b/kitveihakodesh/demo/SelfTest.cs
+@@ -133,11 +133,9 @@ namespace SeforimSearch.Demo
+             using (var engine = new SeforimDbFtsEngine(index, new SeforimDbSqliteDataSource(db)))
+             {
+                 engine.Index.BuildLines(linesPerCommit: 500, heapBytes: 60_000_000);
++                Check(engine.Index.ReadBuildState()!.Books != null, "the build records the book hashes");
+                 var r = engine.Index.UpdateChangedBooks();
+-                Check(r.Applicable && r.Changed + r.Added + r.Removed == 0, "adopt: " + r);
+-                Check(engine.Index.ReadBuildState()!.Books != null, "book hashes recorded");
+-                r = engine.Index.UpdateChangedBooks();
+-                Check(r.Applicable && r.Changed == 0 && !r.MergeStarted, "nothing changed: " + r);
++                Check(r.Applicable && r.Changed + r.Added + r.Removed == 0 && !r.MergeStarted, "nothing changed: " + r);
+ 
+                 // book 1 changed, same line count: plain merge, positions kept, book 2 untouched
+                 Sql("UPDATE line SET content = 'omega beta' WHERE id = 2; UPDATE book SET contentHash = 1001 WHERE id = 1;");
+diff --git a/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.BookUpdates.cs b/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.BookUpdates.cs
+index 74b00142..dc0da6ea 100644
+--- a/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.BookUpdates.cs
++++ b/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.BookUpdates.cs
+@@ -14,8 +14,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
+     public sealed class BookUpdateReport
+     {
+         /// <summary>False: a per-book update cannot serve this change (no complete index, the
+-        /// index format or DB path changed, the DB has no <c>book.contentHash</c>, or an index
+-        /// built before issue #29 whose DB already changed): rebuild with <c>BuildLines</c>.</summary>
++        /// index format or DB path changed, the DB has no <c>book.contentHash</c>): rebuild with
++        /// <c>BuildLines</c>.</summary>
+         public bool Applicable;
+         public string Reason = "";
+         public int Changed, Added, Removed;
+@@ -80,19 +80,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
+             var order = corpus.CatalogBookOrder();
+             string orderStamp = OrderStamp(order);
+             report.Applicable = true;
+-            if (state.Books == null)
+-            {
+-                // An index built before the per-book record: adopt the DB's hashes when it still
+-                // is the database the index was built from; otherwise nothing tells which books changed.
+-                if (change != null) return NotApplicable("index has no per-book record and the DB changed: " + change);
+-                state.Books = FormatBooks(current, orderStamp);
+-                using (var w = Engine().OpenWriter(30_000_000, 1)) w.Commit(state.Serialize());
+-                log?.Invoke($"recorded {current.Count:N0} book hashes");
+-                report.Elapsed = sw.Elapsed;
+-                return report;
+-            }
+-
+-            var recorded = ParseBooks(state.Books, out string? recordedOrder);
++            // every complete build records its books (BuildLinesCore)
++            var recorded = ParseBooks(state.Books!, out string? recordedOrder);
+             var todo = new HashSet<long>(ParsePending(state.Pending));
+             foreach (var kv in current)
+                 if (!recorded.TryGetValue(kv.Key, out var was) || was.Hash != kv.Value.Hash) todo.Add(kv.Key);
+diff --git a/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs b/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs
+index 478ea5e8..6f7bea91 100644
+--- a/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs
++++ b/kitveihakodesh/lib/SeforimDbReading/FullTextSearch/LineIndexAdapter.cs
+@@ -400,8 +400,8 @@ namespace KitveiHakodesh.SeforimDbReading.FullTextSearch
+             public long TotalLines;
+             public bool Complete;
+             public string Fingerprint = "";
+-            /// <summary>"bookId:contentHash:lines:notes;..." (null = not recorded: an index built
+-            /// before issue #29, adopted at the next update when its fingerprint still matches).</summary>
++            /// <summary>"bookId:contentHash:lines:notes;..." (null while a build is not complete;
++            /// every complete build records it).</summary>
+             public string? Books;
+             /// <summary>"bookId,bookId,..." of a per-book update in progress (null or "" = none).</summary>
+             public string? Pending;
+diff --git a/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaBookUpdates.cs b/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaBookUpdates.cs
+index a3ec743f..20624050 100644
+--- a/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaBookUpdates.cs
++++ b/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaBookUpdates.cs
+@@ -12,8 +12,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
+     public sealed class OtzariaBookUpdateReport
+     {
+         /// <summary>False: a per-book update cannot serve this change (no built index, the database has no
+-        /// <c>book.contentHash</c>, an index of another layout, or an index without the per-book record whose
+-        /// database already changed): rebuild.</summary>
++        /// <c>book.contentHash</c>, or an index of another layout): rebuild.</summary>
+         public bool Applicable { get; internal set; } = true;
+         public string Reason { get; internal set; } = "";
+         public int Changed { get; internal set; }
+@@ -45,6 +44,35 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
+     /// </summary>
+     public static class OtzariaBookUpdates
+     {
++        /// <summary>The library books in catalog order (no virtual notes books): the order positions follow.</summary>
++        internal static List<long> BookOrder(OtzariaSeforimSource db)
++        {
++            var order = new List<long>();
++            foreach (long b in db.CatalogBookOrder()) if (!SeforimDbNoteIds.IsVirtual(b)) order.Add(b);
++            return order;
++        }
++
++        /// <summary>The per-book record: id -&gt; [hash, lines, notes] (notes 0: a line's notes are its parts),
++        /// Dart <c>bookRecord</c>.</summary>
++        private static Dictionary<long, long[]> Record(Dictionary<long, long> hashes, Dictionary<long, long> counts)
++        {
++            var current = new Dictionary<long, long[]>();
++            foreach (var e in hashes)
++                current[e.Key] = new[] { e.Value, counts.TryGetValue(e.Key, out long n) ? n : 0, 0 };
++            return current;
++        }
++
++        /// <summary>A build's final payload with its per-book record (<c>books</c>, <c>order</c>) as of the
++        /// build's start, as Dart's index_builder writes it, so the next update finds what changed.</summary>
++        internal static string WithBookRecord(string payload, Dictionary<long, long> hashes,
++            Dictionary<long, long> counts, IReadOnlyList<long> order)
++        {
++            var p = Payload.Parse(payload)!;
++            p.SetBooks(Record(hashes, counts));
++            p.Set("order", Json(OrderStamp(order)));
++            return p.ToString();
++        }
++
+         /// <summary>A stamp of the catalog book order the positions follow (Dart <c>_orderStamp</c>: FNV-1a over
+         /// the ids, 32 bit, lower-case hex without leading zeros).</summary>
+         public static string OrderStamp(IReadOnlyList<long> order)
+@@ -90,8 +118,7 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
+             if (!info.TextParts) return NotApplicable("not an index of lines of parts: rebuild it");
+             if (info.Payload != null && !OtzariaIndexFormat.HasOtzariaNoteLayout(info))
+                 return NotApplicable("index built with the old appended footnote layout: rebuild it");
+-            var order = new List<long>();
+-            foreach (long b in db.CatalogBookOrder()) if (!SeforimDbNoteIds.IsVirtual(b)) order.Add(b);
++            var order = BookOrder(db);
+             var counts = db.BookLineCounts();
+             var first = new Dictionary<long, long>();   // engine positions, from 0
+             long next = 0;
+@@ -100,21 +127,10 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
+                 first[b] = next;
+                 next += counts.TryGetValue(b, out long n) ? n : 0;
+             }
+-            var current = new Dictionary<long, long[]>();
+-            foreach (var e in hashes)
+-                current[e.Key] = new[] { e.Value, counts.TryGetValue(e.Key, out long n) ? n : 0, 0 };
++            var current = Record(hashes, counts);
+ 
+-            var recorded = payload.Books();
+-            if (recorded == null)
+-            {
+-                // built before the per-book record: adopt the database's hashes when it still is the one built from
+-                if (dbChanged) return NotApplicable("index has no per-book record and the DB changed");
+-                payload.SetBooks(current);
+-                payload.Set("order", Json(OrderStamp(order)));
+-                using (var w = index.OpenWriter(30000000, 1)) w.Commit(payload.ToString());
+-                log?.Invoke("recorded " + current.Count + " book hashes");
+-                return report;
+-            }
++            // every complete build records its books (OtzariaIndexBuilder, Dart index_builder)
++            var recorded = payload.Books()!;
+ 
+             var todo = new List<long>();
+             var inTodo = new HashSet<long>();
+diff --git a/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaIndexBuilder.cs b/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaIndexBuilder.cs
+index add6e5e7..7095b1d7 100644
+--- a/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaIndexBuilder.cs
++++ b/kitveihakodesh/lib/SeforimDbReading/OtzariaIndex/OtzariaIndexBuilder.cs
+@@ -1,6 +1,7 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Globalization;
++using System.Linq;
+ using System.Threading;
+ using KitveiHakodesh.Search;
+ 
+@@ -333,6 +334,16 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
+             }
+             // The engine's create empties the folder, or replaces the index in place at the first commit while
+             // another program has it open: never a folder delete.
++            // the per-book record as of the build's start (Dart index_builder), stored with the last commit
++            var hashes = db.BookContentHashes();
++            if (hashes != null && maxBooks > 0)
++            {
++                // a partial build records only the books it fed (the next update adds the rest)
++                var fed = new HashSet<long>(db.CatalogBookOrder().Take(maxBooks));
++                hashes = hashes.Where(e => fed.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value);
++            }
++            var counts = db.BookLineCounts();
++            var order = OtzariaBookUpdates.BookOrder(db);
+             var index = SeforimIndex.Create(directory, OtzariaIndexFormat.Options());
+             try
+             {
+@@ -358,7 +369,8 @@ namespace KitveiHakodesh.SeforimDbReading.OtzariaIndex
+                             if (sinceCommit >= LinesPerCommit) { w.Commit(); sinceCommit = 0; }
+                         }
+                     }
+-                    w.Commit(OtzariaIndexFormat.BuildPayload(position, db.Fingerprint(), db.HasNotes));
++                    string payload = OtzariaIndexFormat.BuildPayload(position, db.Fingerprint(), db.HasNotes);
++                    w.Commit(hashes == null ? payload : OtzariaBookUpdates.WithBookRecord(payload, hashes, counts, order));
+                 }
+                 catch
+                 {
+diff --git a/kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs b/kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs
+index 5b421e47..d7d8e8a0 100644
+--- a/kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs
++++ b/kitveihakodesh/lib/SeforimDbReading/UserSpaceIndex.cs
+@@ -255,9 +255,16 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
+         /// <summary>The documents of this index, by internal book id.</summary>
+         public IReadOnlyList<UserDocumentInfo> Documents() => Committed.Infos();
+ 
+-        /// <summary>Where each line comes from (path, locator, line number); null for a library line or an unknown id.</summary>
++        /// <summary>Where each line comes from (path, locator, line number); null for a library line, an unknown id,
++        /// or a STALE hit: a line of a document replaced or deleted since the search ran (a replaced document gets a
++        /// new number, so its old line ids never resolve to the new version; see <see cref="IsStale"/>: the file
++        /// changed, search again).</summary>
+         public IReadOnlyList<UserLineSource?> LineSources(IReadOnlyList<long> lineIds) => UserSpaceIndexSet.Sources(new[] { this }, lineIds);
+ 
++        /// <summary>True for a hit of the user range whose <see cref="LineSources"/> entry is null: its document was
++        /// replaced or deleted after the search ran (the app shows "the file changed, search again"), not an error.</summary>
++        public static bool IsStale(long lineId, UserLineSource? source) => source == null && IsUserId(lineId);
++
+         /// <summary>The stored text of each line; null for a line without one (a library line, an unknown id, or a
+         /// document put with <c>storeText: false</c>: the host reads that text by locator).</summary>
+         public IReadOnlyList<string?> LineTexts(IReadOnlyList<long> lineIds) => UserSpaceIndexSet.Texts(new[] { this }, lineIds);
+@@ -305,7 +312,8 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
+         public IReadOnlyList<UserDocumentInfo> Documents() =>
+             Indexes.SelectMany(i => i.Committed.Infos()).OrderBy(d => d.BookId).ToList();
+ 
+-        /// <summary>Path, locator and line number of each line (null for an unknown id).</summary>
++        /// <summary>Path, locator and line number of each line (null for an unknown id or a stale hit, see
++        /// <see cref="UserSpaceIndex.IsStale"/>).</summary>
+         public IReadOnlyList<UserLineSource?> LineSources(IReadOnlyList<long> lineIds) => Sources(Indexes, lineIds);
+ 
+         /// <summary>The stored text of each line (null where <see cref="UserLineSource.Stored"/> is false).</summary>
+@@ -690,23 +698,21 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
+         }
+ 
+         /// <summary>Records the document at <paramref name="path"/> (normalized) with no lines yet; returns its
+-        /// number and the number it had when it replaces one. A new number is salted until it is free here and,
+-        /// through <paramref name="taken"/>, in every other open user index; a replaced document whose number
+-        /// is now taken by another path gets a fresh one (its old lines go with the old number).</summary>
++        /// number and the number it had when it replaces one. A number is salted until it is free here and,
++        /// through <paramref name="taken"/>, in every other open user index. A replaced document always gets a
++        /// NEW number (issue #55 item 208): its salt goes on after the one that made the old number, so a hit
++        /// of a search opened before the replace resolves to nothing (a stale hit, never the new version's
++        /// line); the old lines go with the old number.</summary>
+         public (long No, long? Old) Put(string path, string stamp, bool stored, Func<long, string, bool> taken)
+         {
+             long? old = Docs.TryGetValue(path, out var was) ? was.No : (long?)null;
++            ulong salt = old.HasValue ? SaltOf(path, old.Value) + 1 : 0;
+             long no;
+-            if (old.HasValue && !taken(old.Value, path)) no = old.Value;
+-            else
++            while (true)
+             {
+-                ulong salt = 0;
+-                while (true)
+-                {
+-                    no = UserSpaceIndex.DocNumber(path, salt);
+-                    if ((!_byNo.TryGetValue(no, out var k) || k == path) && !taken(no, path)) break;
+-                    if (++salt > 100_000) throw new SeforimEngineException("no free document number for this path");
+-                }
++                no = UserSpaceIndex.DocNumber(path, salt);
++                if (no != old && !_byNo.ContainsKey(no) && !taken(no, path)) break;
++                if (++salt > MaxSalt) throw new SeforimEngineException("no free document number for this path");
+             }
+             if (old.HasValue && old.Value != no) _byNo.Remove(old.Value);
+             Docs[path] = new Entry { Stored = stored, No = no, Stamp = stamp, Lines = 0 };
+@@ -714,6 +720,17 @@ namespace KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch
+             return (no, old);
+         }
+ 
++        private const ulong MaxSalt = 1_000_000;
++
++        /// <summary>The salt that made <paramref name="no"/> for <paramref name="path"/> (every number of a path
++        /// comes from <see cref="UserSpaceIndex.DocNumber"/> of that path).</summary>
++        private static ulong SaltOf(string path, long no)
++        {
++            for (ulong s = 0; s <= MaxSalt; s++)
++                if (UserSpaceIndex.DocNumber(path, s) == no) return s;
++            throw new SeforimEngineException("a document number that its path does not give: " + path);
++        }
++
+         /// <summary>The book ids of the documents under <paramref name="prefix"/> (a folder or a file path,
+         /// whole segments; empty = every document).</summary>
+         public IEnumerable<long> BooksUnder(string prefix)
+diff --git a/otzaria/demo/test/user_index_test.dart b/otzaria/demo/test/user_index_test.dart
+index ea448d8d..8efc6328 100644
+--- a/otzaria/demo/test/user_index_test.dart
++++ b/otzaria/demo/test/user_index_test.dart
+@@ -174,6 +174,50 @@ void main() {
+     tmp.deleteSync(recursive: true);
+   });
+ 
++  test('a replaced document gets a new number: earlier hits are stale (issue #55 item 208)', () async {
++    SeforimNative.load(_nativePath());
++    final tmp = Directory.systemTemp.createTempSync('se_user_replace_');
++    final lib = SeforimIndex.create('${tmp.path}/lib');
++    final w = lib.openWriter(heapBytes: 30000000, threads: 1);
++    w.add(const LineDocument(lineId: 5, position: 0, bookId: 1, text: 'alpha'));
++    w.commit();
++    w.close();
++    lib.close();
++    final worker = await SearchWorker.spawn('${tmp.path}/lib', nativePath: _nativePath());
++    final (user, _) = await UserIndex.open(worker, '${tmp.path}/user', create: true, library: const IndexOptions());
++    Future<List<int>> omega() async {
++      final r = await worker.search(SearchOptions(terms: ftsTerms('omega'), sources: SearchSources.peers));
++      final hits = [for (final h in await r.hits(0, 100)) h.lineId];
++      await r.close();
++      return hits;
++    }
++
++    await user.update(put: [
++      ('c:/changing.txt', 's1', const [UserDocumentLine('omega one'), UserDocumentLine('omega two')], true),
++    ]);
++    var before = await omega();
++    expect(before, hasLength(2));
++    expect(user.lineSources(before).every((s) => s != null), isTrue);
++    final seen = {user.documents().single.bookId};
++    for (var round = 2; round <= 4; round++) {
++      await user.update(put: [
++        ('c:/changing.txt', 's$round',
++            const [UserDocumentLine('psi one'), UserDocumentLine('omega new'), UserDocumentLine('omega newer')], true),
++      ]);
++      final stale = user.lineSources(before);
++      expect(stale.every((s) => s == null), isTrue, reason: 'round $round: earlier hits are stale');
++      expect([for (var i = 0; i < before.length; i++) UserIndex.isStale(before[i], stale[i])].every((x) => x), isTrue);
++      expect(await user.lineTexts(before), [null, null]);
++      expect(seen.add(user.documents().single.bookId), isTrue, reason: 'round $round: a number never used before');
++      final fresh = await omega();
++      expect(await user.lineTexts(fresh), ['omega new', 'omega newer']);
++      before = fresh;
++    }
++    await user.close();
++    await worker.close();
++    tmp.deleteSync(recursive: true);
++  });
++
+   test('user documents: same-section scopes by the host rule (headings, page changes)', () async {
+     SeforimNative.load(_nativePath());
+     final tmp = Directory.systemTemp.createTempSync('se_user_scope_');
+diff --git a/otzaria/lib/user_index.dart b/otzaria/lib/user_index.dart
+index 9bcbee7b..ebf9a02a 100644
+--- a/otzaria/lib/user_index.dart
++++ b/otzaria/lib/user_index.dart
+@@ -236,22 +236,36 @@ class _Registry {
+     return r;
+   }
+ 
+-  /// Records [path] with no lines; returns its number and the one it had.
++  /// Records [path] with no lines; returns its number and the one it had. A
++  /// replaced document always gets a NEW number (issue #55 item 208): its
++  /// salt goes on after the one that made the old number, so a hit of a search
++  /// opened before the replace resolves to nothing (stale), never to the new
++  /// version's line.
+   (int, int?) put(String path, String stamp, bool stored) {
+     final old = docs[path]?.no;
+-    var no = old;
+-    if (no == null) {
+-      for (var salt = 0;; salt++) {
+-        no = userDocNumber(path, salt);
+-        if (!byNo.containsKey(no)) break;
+-        if (salt > 100000) throw SeforimEngineException('no free document number for this path');
+-      }
++    late int no;
++    for (var salt = old == null ? 0 : _saltOf(path, old) + 1;; salt++) {
++      no = userDocNumber(path, salt);
++      if (no != old && !byNo.containsKey(no)) break;
++      if (salt > _maxSalt) throw SeforimEngineException('no free document number for this path');
+     }
++    if (old != null) byNo.remove(old);
+     docs[path] = _Entry(no, stamp, stored);
+     byNo[no] = path;
+     return (no, old);
+   }
+ 
++  static const _maxSalt = 1000000;
++
++  /// The salt that made [no] for [path] (every number of a path comes from
++  /// [userDocNumber] of that path).
++  static int _saltOf(String path, int no) {
++    for (var s = 0; s <= _maxSalt; s++) {
++      if (userDocNumber(path, s) == no) return s;
++    }
++    throw SeforimEngineException('a document number that its path does not give: $path');
++  }
++
+   /// The stored key of [path] (normalized): itself, or the same path stored
+   /// without its POSIX root (an older key).
+   String? find(String path) {
+@@ -375,9 +389,17 @@ final class UserIndex {
+     return out;
+   }
+ 
+-  /// Where each line comes from (null for a library line or an unknown id).
++  /// Where each line comes from: null for a library line, an unknown id, or a
++  /// STALE hit, a line of a document replaced or deleted since the search ran
++  /// (a replaced document gets a new number; see [isStale]: the file changed,
++  /// search again).
+   List<UserLineSource?> lineSources(List<int> lineIds) => [for (final id in lineIds) _reg.resolve(id)];
+ 
++  /// True for a hit of the user range whose [lineSources] entry is null: its
++  /// document was replaced or deleted after the search ran (the app shows "the
++  /// file changed, search again"), not an error.
++  static bool isStale(int lineId, UserLineSource? source) => source == null && lineId >= userIdBase;
++
+   /// The stored text of each line (null for a library line, an unknown id, or
+   /// a document put with `storeText: false`).
+   Future<List<String?>> lineTexts(List<int> lineIds) async {

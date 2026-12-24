@@ -64,12 +64,12 @@ export interface RibbonGroupMeta {
 export interface RibbonGroupEntry extends RibbonGroupMeta { component: Component }
 
 /** The formatting the ribbon uses (a notebook not made yet hands a stand-in that makes it first: NotebookFastDocView). */
-export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
+export type RibbonFormatting = Pick<FastDocViewFormatting, 'runLooks' | 'runLooksNow' | 'captureTarget' | 'looks' | 'paragraphStyle' | 'lastColor' | 'lastHighlight'
   | 'toggle' | 'applyColor' | 'applyHighlight' | 'applyFontSize' | 'applyStyle' | 'clearFormatting' | 'withKeys'
   | 'toggleStrike' | 'toggleVertAlign' | 'applyUnderlineStyle' | 'applyFontName' | 'growFont' | 'changeCase' | 'openFontDialog'>
 /** Home's paragraph controls: the paragraph's look and the actions (a notebook not made yet hands a stand-in: useNotebookDraftRibbon). */
 export type RibbonParagraph = Pick<FastDocViewParagraph, 'looks' | 'showMarks' | 'visualAlignment' | 'align' | 'setDirection' | 'toggleBullets'
-  | 'toggleNumbering' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
+  | 'toggleNumbering' | 'toggleList' | 'readNow' | 'setSpace' | 'applyBullet' | 'applyNumbering' | 'applyMultilevel' | 'lastBullet' | 'lastNumber' | 'indent' | 'sort' | 'lineSpacing'
   | 'toggleSpace' | 'lastShading' | 'shade' | 'lastBorder' | 'border' | 'borderLit' | 'openDialog' | 'withKeys'>
 /** The clipboard actions the ribbon uses: the Format Painter. */
 export type RibbonClipboard = Pick<FastDocViewClipboard, 'painter' | 'togglePainter' | 'withKeys'>
@@ -158,10 +158,10 @@ export function useRibbonMenu() {
   // placed under its control at open; the layout moving (a resize) would leave it behind, so it closes
   useEventListener(hostWindow, 'resize', () => { if (menuRef.value?.isOpen()) menuRef.value.hide() })
   useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || !menuRef.value?.isOpen()) return
+    if (event.key !== 'Escape' || event.isComposing || !menuRef.value?.isOpen()) return
+    if ((event.target as Element | null)?.closest?.('.context-menu')) return      // a field or a list in the menu has it first (ContextMenu)
     event.stopImmediatePropagation() // the overflow panel and the page listen here too: one Esc closes the menu only
-    event.preventDefault()
-    menuRef.value.hide()
+    menuRef.value.onEscape(event)
   }, { capture: true })
   /**
    * Under the control pressed (its event, or the element itself when items were awaited: an event forgets its currentTarget).

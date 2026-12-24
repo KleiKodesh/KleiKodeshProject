@@ -37,7 +37,7 @@ import { useHostSearchStore } from '@/stores/hostSearchStore'
 import { useFastDocViewPdfConversion } from './useFastDocViewPdfConversion'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
 import { useFastDocViewEmbeddedFonts, withoutEmbeddedFonts } from './useFastDocViewEmbeddedFonts'
-import { buildFastDocViewOutline, type FastDocViewOutlineNode } from './fastDocViewOutline'
+import { buildFastDocViewOutline, OUTLINE_SEPARATOR, outlineBreadcrumb, type FastDocViewOutlineNode } from './fastDocViewOutline'
 import FastDocViewToolbar from './FastDocViewToolbar.vue'
 import { useNotebookDelete } from './ribbon/fastDocViewRibbon'
 import FastDocViewRibbon from './ribbon/FastDocViewRibbon.vue'
@@ -221,6 +221,7 @@ const paragraph = typing ? useFastDocViewParagraph({
     if (kind !== undefined && kind !== 'paragraph' && kind !== 'table') return Promise.resolve(null)
     return props.editing!.paragraphLooks!(block, offset)
   } : undefined,
+  isOneParagraph: (block) => fastDocument.blockAt(block)?.kind === 'paragraph',
   contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value + (fastDocument.blockCount.value > 0 ? 1 : 0), // the file just opened: its start's look
 }) : null
 // Home > Styles: the document's Quick Style gallery, the paragraph's style lit, a pick over the selection
@@ -877,7 +878,7 @@ useFastDocViewCopy({
 // ── Side panel (TOC) and notes pane ──────────────────────────────────────────
 const pageElement = ref<HTMLElement | null>(null)
 // the document's embedded fonts, registered when the machine lacks them (the stylesheet's @font-face rules)
-useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, () => fastDocument.summary.value?.stylesheet,
+useFastDocViewEmbeddedFonts(fastDocViewApi, () => fastDocument.summary.value?.documentId, fastDocument.openedTimes, () => fastDocument.summary.value?.stylesheet,
   () => pageElement.value?.ownerDocument.fonts ?? document.fonts)
 const tocVisible = ref(false)
 /** A search result opened here: a contents panel restored beside it leaves the focus alone, until the reader opens or switches it. */
@@ -899,47 +900,42 @@ function saveTocState(state: FastDocViewTocState | undefined) {
 watch(tocVisible, (visible, wasVisible) => { if (wasVisible && !visible) snapshotTocState() }, { flush: 'sync' })
 onBeforeUnmount(snapshotTocState)
 const tocToggleButton = ref<HTMLElement | null>(null)
-const outline = computed(() => buildFastDocViewOutline(fastDocument.headings.value))
+const outline = computed<FastDocViewOutlineNode[]>((previous) => buildFastDocViewOutline(fastDocument.headings.value, previous))
 /** The block at the top of the view, read on every scroll - the TOC's current heading. */
 const firstVisibleIndex = ref(0)
 /** The last heading at or above the reader's position (headings are in block order). */
-const activeOutlineNodeId = computed(() => {
+const activeOutlineIndex = computed(() => {
   const nodes = outline.value
   let low = 0
   let high = nodes.length - 1
-  let found: number | undefined
+  let found = -1
   while (low <= high) {
     const middle = (low + high) >> 1
-    if (nodes[middle]!.blockIndex <= firstVisibleIndex.value) { found = nodes[middle]!.id; low = middle + 1 } else high = middle - 1
+    if (nodes[middle]!.blockIndex <= firstVisibleIndex.value) { found = middle; low = middle + 1 } else high = middle - 1
   }
   return found
 })
+const activeOutlineNodeId = computed(() => outline.value[activeOutlineIndex.value]?.id)
 /** The commentary panels' view of the reader's place: the heading at the top and its parents, root first. */
 function headingPlace(): readonly string[] | null {
   const nodes = outline.value
   const path: string[] = []
-  // a node's id is its position plus one; a parent always comes before its child
-  for (let id = activeOutlineNodeId.value; id != null; id = nodes[id - 1]?.parentId ?? undefined) {
-    const node = nodes[id - 1]
-    if (!node) break
-    path.unshift(node.text)
+  // a parent always comes before its child
+  let wanted: number | null = activeOutlineNodeId.value ?? null
+  for (let at = activeOutlineIndex.value; at >= 0 && wanted !== null; at--) {
+    if (nodes[at]!.id !== wanted) continue
+    path.unshift(nodes[at]!.text)
+    wanted = nodes[at]!.parentId
   }
   return path.length ? path : null
 }
 // The title bar's breadcrumb (as the book view and PDF): the headings as path-keyed entries,
 // the current heading's path published as the tab's tocPath.
-const OUTLINE_SEPARATOR = ' · '
-const breadcrumbEntries = computed<PdfOutlineEntry[]>(() => {
-  const pathById = new Map<number, string>()
-  return outline.value.map((node) => {
-    const parentPath = node.parentId == null ? '' : (pathById.get(node.parentId as number) ?? '')
-    const fullPath = parentPath ? parentPath + OUTLINE_SEPARATOR + node.text : node.text
-    pathById.set(node.id as number, fullPath)
-    return { id: node.id as number, text: node.text, fullPath, parentPath }
-  })
-})
-watch([activeOutlineNodeId, breadcrumbEntries], ([id]) => {
-  const tocPath = id != null ? breadcrumbEntries.value.find((entry) => entry.id === id)?.fullPath : undefined
+const breadcrumbEntries = computed<PdfOutlineEntry[]>((previous) => outlineBreadcrumb(outline.value, previous))
+// The current heading's path. (LibreOffice's Navigator compares too, and shows its list again only when it differs: content.cxx
+// SwContentTree::TimerUpdate, HasContentChanged.)
+const currentTocPath = computed(() => headingPlace()?.join(OUTLINE_SEPARATOR))
+watch(currentTocPath, (tocPath) => {
   const tab = tabStore.tabs.find((t) => t.id === tabId)
   if (tab && tab.tocPath !== tocPath) tabStore.updateTabWithoutHistory(tabId, { tocPath })
 }, { immediate: true })
@@ -1483,6 +1479,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),
+        unacknowledgedDraws: fastDocument.unacknowledgedDraws(),
       }
     },
     /** Saves the TOC's per-file state (search, expanded headings, scroll) as closing the panel does. */
@@ -1550,6 +1547,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
 const fastNotes = useFastDocViewNotes({
   api: fastDocViewApi,
   summary: fastDocument.summary,
+  openedTimes: fastDocument.openedTimes,
   reopenIfSourceChanged: fastDocument.reopenIfSourceChanged,
   retainedRanges: () => {
     const range = notesPaneRef.value?.renderedRange()
