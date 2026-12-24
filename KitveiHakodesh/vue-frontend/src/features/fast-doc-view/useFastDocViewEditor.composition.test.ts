@@ -1,0 +1,388 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref } from 'vue'
+
+vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
+
+import { showToast } from '@/composables/useToast'
+import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { FastDocViewPlaceOutsideParagraph } from './fastDocViewEditing'
+
+type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number }
+
+const running: (() => void)[] = []
+beforeEach(() => vi.mocked(showToast).mockClear())
+afterEach(() => { for (const stop of running.splice(0)) stop() })
+
+/**
+ * An editor over a small document whose edits are really made in `file`, its rows drawn from it (never a held one). `undos`: the
+ * paragraphs each undo leaves; an undo is answered when the test calls `answer()`. `mountsRows` false: a new row is drawn by `draw()`.
+ */
+function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] = []) {
+  let file = [...texts]
+  const host = document.createElement('div')
+  host.contentEditable = 'true'
+  host.tabIndex = 0
+  document.body.append(host)
+  let splice: ((first: number, oldLast: number, newLast: number, own: boolean) => void) = () => {}
+  const count = ref(file.length)
+  const state = { mountsRows: true, isRenumbering: false }
+  const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
+  const drawRow = (block: number) => {
+    const row = document.createElement('div')
+    row.dataset.index = String(block)
+    row.innerHTML = '<div data-fast-doc-view-text-root><p></p></div>'
+    row.querySelector('p')!.textContent = file[block]!
+    const old = host.querySelector(`[data-index="${block}"]`)
+    if (old) old.replaceWith(row)
+    else host.append(row)
+  }
+  const draw = () => {
+    for (const row of host.querySelectorAll<HTMLElement>('[data-index]')) if (Number(row.dataset.index) >= file.length) row.remove()
+    for (let block = 0; block < file.length; block++) if (rootOf(block)?.textContent !== file[block] && !editor?.isBlockHeld(block)) drawRow(block)
+  }
+  const answers: (() => void)[] = []
+  const known = new Map<number, string>()
+  const edits: Edit[] = []
+  const edit = vi.fn(async (action: Edit, drawn?: object) => {
+    edits.push(action)
+    if (drawn && action.action !== 'text') return { caretBlock: action.block }      // made in the page already (drawLocally)
+    if (action.action === 'undo') {
+      const undo = undos.shift()!
+      await new Promise<void>((resolve) => { answers.push(resolve) })
+      const before = file.length
+      file = [...undo.file]
+      known.clear()
+      count.value = file.length
+      splice(undo.caretBlock, undo.caretBlock + Math.max(0, before - file.length), undo.caretBlock + Math.max(0, file.length - before), true)
+      draw()
+      return { caretBlock: undo.caretBlock }
+    }
+    if (action.action === 'text') {
+      const text = file[action.block]!
+      if (action.offset + action.length > text.length) throw new FastDocViewPlaceOutsideParagraph(action.block, action.block, 'past the text', new Error('past the text'))
+      file[action.block] = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
+    } else if (action.action === 'replace') {
+      const lines = [...action.lines]
+      lines[0] = file[action.block]!.slice(0, action.offset) + lines[0]
+      lines[lines.length - 1] += file[action.endBlock]!.slice(action.endOffset)
+      file.splice(action.block, action.endBlock - action.block + 1, ...lines)
+      count.value = file.length
+    }
+    known.clear()
+    queueMicrotask(() => { if (state.mountsRows) draw() })      // read from the file again
+    return { caretBlock: action.block, noteOrdinal: 0 }
+  })
+  const session = {
+    filePath: 'x.docx', edit,
+    // an Enter or a join the page draws: the texts are this view's at once
+    drawLocally: vi.fn((first: number, _was: number, now: [number, string][]) => {
+      const isSplit = now.length > 1
+      file.splice(first, isSplit ? 1 : file.length - count.value + 1, ...now.map(([, text]) => text))
+    }),
+    paragraphText: vi.fn(async (block: number) => { known.set(block, file[block]!); return file[block]! }),
+    knownText: (block: number) => known.get(block),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+  }
+  const fastDocument = {
+    blockAt: () => ({ kind: 'paragraph' }), isBlockFresh: () => true, blockCount: count,
+    drawLocally: vi.fn((first: number, last: number, blocks: unknown[]) => {
+      count.value += blocks.length - (last - first + 1)
+      splice(first, last, first + blocks.length - 1, true)
+      // Vue draws in a microtask, the new row a frame later
+      queueMicrotask(() => { if (state.mountsRows) draw() })
+    }),
+    redrawFromFile: vi.fn(), refetchRange: vi.fn(),
+    refetchBlocks: vi.fn((blocks: number[]) => { for (const block of blocks) if (block < file.length && !editor!.isBlockHeld(block)) drawRow(block) }),
+    onSpliced: (listener: typeof splice) => { splice = listener; return () => {} },
+    onWholeChange: () => () => {}, readBlocks: vi.fn(), origin: {}, summary: ref(null),
+  }
+  let editor: ReturnType<typeof useFastDocViewEditor> | undefined
+  draw()
+  const scope = effectScope()
+  editor = scope.run(() => useFastDocViewEditor({ session: session as never, fastDocument: fastDocument as never, host: ref(host), blockElement: () => state.isRenumbering ? null : undefined, revealIndex: () => {}, scrollToIndex: () => {} }))!
+  running.push(() => { scope.stop(); host.remove() })
+  host.focus()
+  for (let block = 0; block < file.length; block++) known.set(block, file[block]!)
+  const selectionChanged = () => document.dispatchEvent(new Event('selectionchange'))
+  const caretAt = (block: number, offset: number) => {
+    const root = rootOf(block)!
+    getSelection()!.collapse(root.firstChild ?? root, offset)
+    selectionChanged()
+  }
+  const send = (type: string, data: string | null = null) => host.dispatchEvent(Object.assign(
+    new InputEvent('beforeinput', { inputType: type, data, bubbles: true, cancelable: true }), { getTargetRanges: () => [] }))      // (jsdom has none)
+  const ime = {
+    start: () => host.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })),
+    /** The browser draws `text` in the node the caret is in. */
+    draws: (text: string) => {
+      const selection = getSelection()!
+      const { startContainer, startOffset } = selection.getRangeAt(0)
+      const node = startContainer.nodeType === Node.TEXT_NODE ? startContainer as Text : startContainer.appendChild(document.createTextNode(''))
+      node.insertData(Math.min(startOffset, node.length), text)
+      selection.collapse(node, Math.min(startOffset, node.length) + text.length)
+      host.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true, data: text, bubbles: true }))
+    },
+    end: (data: string) => host.dispatchEvent(new CompositionEvent('compositionend', { data, bubbles: true })),
+  }
+  return {
+    editor, host, session, fastDocument, edits, state, draw, drawRow, rootOf, caretAt, send, ime,
+    file: () => file, splice: (first: number, oldLast: number, newLast: number, own: boolean) => splice(first, oldLast, newLast, own),
+    othersEdit: (block: number, text: string) => { file[block] = text; known.delete(block); splice(block, block, block, false) },
+    answer: async () => { await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0)); answers.shift()!(); await new Promise((resolve) => setTimeout(resolve, 60)) },
+    idle: () => vi.waitFor(() => { expect(editor!.inputIdle()).toBe(true); for (let block = 0; block < file.length; block++) expect(editor!.isBlockHeld(block)).toBe(false) }, { timeout: 3000 }),
+    caret: () => {
+      const selection = getSelection()!
+      const row = (selection.anchorNode as Node).parentElement?.closest<HTMLElement>('[data-index]')
+      return { block: row ? Number(row.dataset.index) : -1, offset: selection.anchorOffset }
+    },
+  }
+}
+
+describe('an IME begun before the caret an edit left is drawn', () => {
+  it('after Enter: the word goes into the new paragraph, the caret after it', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.ime.start()                       // the new row is not drawn yet: the caret is still in the paragraph before
+    t.ime.draws('נס')
+    t.state.mountsRows = true
+    t.draw()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.fastDocument.drawLocally).toHaveBeenCalledTimes(1)      // the page drew the Enter
+    expect(t.file()).toEqual(['אב', 'גד', 'נסהו'])
+    expect(t.rootOf(1)!.textContent).toBe('גד')
+    expect(t.caret()).toEqual({ block: 2, offset: 2 })
+  })
+
+  it('after Enter in the Pages view, its pages still laid out again: no row is known, the word goes into the new paragraph', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.state.isRenumbering = true
+    t.ime.start()
+    t.ime.draws('נס')
+    t.ime.end('נס')
+    t.state.isRenumbering = false
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', 'נסהו'])
+  })
+
+  it('after a Backspace that joins two paragraphs: the word goes where they meet', async () => {
+    const t = setUp(['אב', 'גד'])
+    t.caretAt(1, 0)
+    t.state.mountsRows = false
+    t.send('deleteContentBackward')
+    t.ime.start()
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.fastDocument.drawLocally).toHaveBeenCalledTimes(1)
+    expect(t.file()).toEqual(['אבנסגד'])
+  })
+
+  it('after a delete over two paragraphs: the word goes at its start', async () => {
+    const t = setUp(['אב', 'גד'])
+    getSelection()!.setBaseAndExtent(t.rootOf(0)!.firstChild!, 1, t.rootOf(1)!.firstChild!, 1)
+    t.state.mountsRows = false
+    t.send('deleteContentBackward')
+    t.ime.start()
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אנסד'])
+  })
+
+  it('a word begun behind a queued key goes after it', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.send('insertText', 'x')           // waits for the new row
+    t.ime.start()
+    t.ime.end('נס')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', 'xנסהו'])
+  })
+})
+
+describe("another view's edit while an IME composes behind an undo", () => {
+  it('in the paragraph the word goes in: refused and told, not put at an old offset', async () => {
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    t.caretAt(1, 3)
+    t.editor.undo()
+    t.ime.start()
+    t.ime.draws('נס')
+    await t.answer()
+    t.othersEdit(1, 'אחרגד')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחרגד'])
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(t.rootOf(1)!.textContent).toBe('אחרגד')
+  })
+
+  it('in another paragraph: the word goes in', async () => {
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    t.caretAt(1, 3)
+    t.editor.undo()
+    t.ime.start()
+    await t.answer()
+    t.othersEdit(0, 'אחר')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אחר', 'גדנס'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+})
+
+describe('a composition whose node was taken out of the document', () => {
+  // as tried in Chromium (2026-12-25): no compositionend; nothing else is told
+  const composing = (isInModel: boolean) => {
+    const t = setUp(['אב', isInModel ? 'גדx' : 'גד'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    t.caretAt(1, isInModel ? 3 : 2)
+    if (isInModel) t.editor.undo()
+    t.ime.start()
+    t.ime.draws('נ')
+    expect(t.editor.composedBlock()).toBe(1)
+    return t
+  }
+  for (const isInModel of [false, true]) {
+    const kind = isInModel ? 'begun behind an undo' : 'drawn as typing'
+    it(`${kind}: its block is let go at once, with no key after it`, async () => {
+      const t = composing(isInModel)
+      if (isInModel) await t.answer()
+      t.drawRow(1)
+      await Promise.resolve()           // the mutation observer's turn: before any other event
+      expect(t.editor.composedBlock()).toBeNull()
+      expect(t.editor.isBlockHeld(1)).toBe(false)
+      await t.idle()
+      expect(t.rootOf(1)!.textContent).toBe('גד')
+      expect(t.caret()).toEqual({ block: 1, offset: 2 })
+      // a command right after
+      await t.editor.pasteContent(['ק'])
+      await t.idle()
+      expect(t.file()).toEqual(['אב', 'גדק'])
+    })
+
+    it(`${kind}: still running while another row is drawn again, or its own row's look changes`, async () => {
+      const t = composing(isInModel)
+      if (isInModel) await t.answer()
+      t.drawRow(0)
+      t.rootOf(1)!.className = 'x'
+      await Promise.resolve()
+      expect(t.editor.composedBlock()).toBe(1)
+      t.ime.end('נס')
+      await t.idle()
+      expect(t.file()).toEqual(['אב', 'גדנס'])
+    })
+  }
+
+  it('the browser itself put the word in another node: still running', async () => {
+    const t = setUp(['אב', 'גד'])
+    t.caretAt(1, 2)
+    t.ime.start()
+    const text = document.createTextNode('גדנ')
+    t.rootOf(1)!.firstChild!.replaceWith(text)
+    getSelection()!.collapse(text, 3)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true, data: 'נ', bubbles: true }))
+    await Promise.resolve()
+    expect(t.editor.composedBlock()).toBe(1)
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גדנס'])
+  })
+
+  it('after an Enter: the word sent as a plain key goes into the new paragraph', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.ime.start()
+    t.state.mountsRows = true
+    t.drawRow(1)
+    t.draw()
+    await Promise.resolve()
+    expect(t.editor.composedBlock()).toBeNull()
+    t.send('insertText', 'נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', 'נסהו'])
+  })
+
+  it('composed over a selection of two paragraphs: the selected text went with the first letter', async () => {
+    const t = setUp(['אב', 'גד'])
+    getSelection()!.setBaseAndExtent(t.rootOf(0)!.firstChild!, 1, t.rootOf(1)!.firstChild!, 1)
+    t.ime.start()
+    t.rootOf(0)!.firstChild!.nodeValue = 'א'
+    getSelection()!.collapse(t.rootOf(0)!.firstChild!, 1)
+    t.ime.draws('נ')
+    t.drawRow(0)
+    await Promise.resolve()
+    t.send('insertText', 'נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אנסד'])
+  })
+})
+
+describe('an edit made at once after an undo', () => {
+  it('a paste goes where the undo left the caret', async () => {
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    t.caretAt(1, 3)
+    t.editor.undo()
+    const pasted = t.editor.pasteContent(['קר'])
+    await t.answer()
+    await expect(pasted).resolves.not.toBeNull()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גדקר'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a note goes where the undo left the caret', async () => {
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1 }])
+    t.caretAt(1, 3)
+    t.editor.undo()
+    const inserted = vi.fn()
+    t.editor.insertNote(inserted)
+    await t.answer()
+    await vi.waitFor(() => expect(inserted).toHaveBeenCalledWith(1, 0))
+    expect(t.edits.at(-1)).toMatchObject({ action: 'insertNote', block: 1, offset: 2 })
+  })
+
+  it('a place the service refuses is told: the text is in no paragraph', async () => {
+    const t = setUp(['אב', 'גד'])
+    t.caretAt(1, 2)
+    t.session.edit.mockImplementationOnce(async () => { throw new FastDocViewPlaceOutsideParagraph(1, 1, 'past the text', new Error('past the text')) })
+    await expect(t.editor.pasteContent(['קר'])).resolves.toBeNull()
+    await vi.waitFor(() => expect(t.fastDocument.refetchRange).toHaveBeenCalledWith(1, 1))
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('a word composed over two paragraphs is not put against a text its places were not read from', async () => {
+    const t = setUp(['אב', 'גד'])
+    t.rootOf(0)!.firstChild!.nodeValue = 'אבג'      // the drawing is behind the file
+    getSelection()!.setBaseAndExtent(t.rootOf(0)!.firstChild!, 3, t.rootOf(1)!.firstChild!, 1)
+    t.ime.start()
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד'])
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('a second undo leaves the caret where it changed the text, not where both did', async () => {
+    const t = setUp(['אב', '1x2y3'], [{ file: ['אב', '1x23'], caretBlock: 1 }, { file: ['אב', '123'], caretBlock: 1 }])
+    t.caretAt(1, 5)
+    t.editor.undo()
+    t.editor.undo()
+    await t.answer()
+    await t.answer()
+    await t.idle()
+    expect(t.caret()).toEqual({ block: 1, offset: 1 })
+  })
+})

@@ -176,7 +176,7 @@ describe('typing in flight, wired into the editor', () => {
       if (isAnsweredFirst) {
         await answered()
         expect([getSelection()!.anchorNode, getSelection()!.anchorOffset]).toEqual([text, 4])
-        expect(t.editor.forTests.compositionStart()?.places).toEqual([{ block: 1, offset: 2 }, { block: 1, offset: 2 }])
+        expect(t.editor.forTests.compositionStart()?.places).toEqual([{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }])
       }
       t.editor.forTests.onCompositionEnd({ data: 'נס' } as CompositionEvent)
       expect(t.editor.isBlockHeld(1)).toBe(true)      // until the file has the word
@@ -192,7 +192,7 @@ describe('typing in flight, wired into the editor', () => {
       t.stop()
     })
 
-  // Chromium: the row composed in replaced (its page drawn again) - no compositionend, the word comes as a plain insertText
+  // Chromium: the row composed in replaced (its page drawn again) - no compositionend, nothing else told (useFastDocViewEditor.composition.test.ts)
   it('a composition whose row was drawn again under it does not hold its block for good', async () => {
     const t = setUp()
     const root = document.querySelector('[data-index="1"] p')!
@@ -202,7 +202,8 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.undo()                                  // pending: the IME composes into the model
     t.editor.forTests.onCompositionStart()
     expect(t.editor.composedBlock()).toBe(1)
-    t.host.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: 'נס', bubbles: true, cancelable: true }))
+    root.replaceWith(root.cloneNode(true))
+    await Promise.resolve()
     expect(t.editor.composedBlock()).toBeNull()
     expect(t.editor.isBlockHeld(1)).toBe(false)
     expect(t.fastDocument.refetchBlocks).toHaveBeenCalledWith([1])
@@ -287,7 +288,7 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.forTests.sentInFlight.send(1, 'שו')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.editor.forTests.onCompositionStart()
-    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2 }, { block: 1, offset: 2 }], selected: null })
+    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }], selected: null })
     t.stop()
   })
 
