@@ -156,6 +156,17 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
 - Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")
   unless you checked it in the code or measured it in this session. Unchecked = say "not checked".
+- New over old, whole jobs, no fallbacks (user, 2026-12-24): when a new design replaces an old one, the old
+  code is deleted in the same change - never kept "for older data", "just in case" or as a fallback path,
+  and no switch to reach it. Agents tend to keep the old method beside the new one and call it done: that
+  is a half job. If a case truly can't be served by the new design, stop and report it with the code
+  line; never fall back silently. Every brief and QA review checks for this.
+- No guessing, ever (user, 2026-12-24): every claim about how the code works, why something is slow or
+  broken, and every plan to fix it, is read in the code first (file:function), in this session, before it
+  is said, including explanations to the user, plans, briefs and reports. A plan built on how the code
+  "probably" works is a guess: read first, then plan. If it was not read, say "not checked" and read it
+  before saying more. (Cause: a coordinator told the user the line regex should "look up long words in
+  the word list" without reading the code, which already does exactly that.)
 
 # Shabbat (VITAL)
 
@@ -166,6 +177,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 English, short: first line = the answer, then only facts that matter (numbers, file:line, caveats,
 said once). No restating, no narration, no closers. Details only when asked.
+Always say which program a statement is about - the engine, our Otzaria copy (the fork's app), or
+Kitvei HaKodesh - never just "the update" or "the code" (user, 2026-12-24).
 
 # GitHub issues (user, 2026-12-10)
 
@@ -191,3 +204,7 @@ and do the whole handoff it describes in one pass. Not auto-loaded, to save toke
 # Semantic search: cloud handoff
 
 @docs/SEMANTIC-CLOUD-HANDOFF.md
+
+# Search engine / Otzaria issues: paused handoff (2026-12-24)
+
+@docs/handoff/2026-12-24/HANDOFF.md

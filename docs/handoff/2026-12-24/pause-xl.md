@@ -1,0 +1,5 @@
+- Done + pushed: engine master b351fe37 (cross-line = shifted per-segment tantivy intersection, old driver code deleted); earlier f44c4e82, 81f62f8e, 9926cadb. push-checks 51658888418 + native-windows 51658888369 green on b351fe37.
+- Speed run 51658920294 (baseline 5a002e99, only=cross-line-forms,cross-line,phrase) was still in progress at pause; results not read.
+- Uncommitted (pause-xl.patch): issue #53 fix - tantivy span_query.rs collect_matched_terms reports every slot (no break at an empty slot) + regression test cross_line_phrase_across_segments_finds_every_pair (40 lines, even/odd segments, 39 pairs). Passes with fix; fails-without-fix check NOT run yet.
+- Next: confirm test fails without fix, full units, commit tantivy (KleiKodesh/tantivy main, base 6d9961db) + engine pin + test, push, verify push-checks + native-windows; then read 51658920294 and report the before/after table.
+- Worktree /home/user/wt-xl (detached at origin/master d91e74ae, tantivy at 6d9961db with the edit); target /home/user/tgt-xl kept.
