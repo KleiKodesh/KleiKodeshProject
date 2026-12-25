@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
@@ -69,7 +69,11 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       else if (index > newLast) row.remove()
     }
   }
+  /** The rows get their new numbers at the next tick, as Vue draws them (FastDocViewPage.vue): till then they have the old ones (the editor's notRenumbered). */
+  let renumbers: [number, number, number][] = []
+  const renumberRows = () => { for (const one of renumbers.splice(0)) renumber(...one) }
   const draw = () => {
+    renumberRows()
     for (const row of host.querySelectorAll<HTMLElement>('[data-index]')) if (Number(row.dataset.index) >= file.length) row.remove()
     for (let block = 0; block < file.length; block++) if (rootOf(block)?.textContent !== file[block] && !editor?.isBlockHeld(block)) drawRow(block)
   }
@@ -117,6 +121,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
           count.value = file.length
           splice(first, first + now - 1, first + was.length - 1, true, () => null)
           if (continues) continue
+          await nextTick()
           draw()
           return caret ?? { caretBlock: first + was.length - 1, caretOffset: was.at(-1)!.length }
         }
@@ -127,6 +132,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       known.clear()
       count.value = file.length
       splice(undo.caretBlock, undo.caretBlock + Math.max(0, before - file.length), undo.caretBlock + Math.max(0, file.length - before), true, () => null)
+      await nextTick()
       draw()
       return { caretBlock: undo.caretBlock, caretOffset: undo.caretOffset, selectionStartBlock: undo.from?.[0], selectionStartOffset: undo.from?.[1] }
     }
@@ -185,6 +191,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
         known.clear()
         splice(first, first + now - 1, first + was.length - 1, true)
       }
+      await nextTick()
       draw()
     }),
     save: vi.fn(), selectionText: vi.fn(), noteText: vi.fn(),
@@ -195,13 +202,21 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     drawLocally: vi.fn((first: number, last: number, blocks: unknown[]) => {
       count.value += blocks.length - (last - first + 1)
       splice(first, last, first + blocks.length - 1, true)
-      // Vue draws in a microtask, the new row a frame later
-      queueMicrotask(() => { if (state.mountsRows) draw() })
+      // Vue draws the rows there are in a microtask (their blocks are in the cache at once: useFastDocViewDocument.ts drawLocally), the new row a frame later
+      queueMicrotask(() => {
+        if (state.mountsRows) return draw()
+        renumberRows()
+        for (let block = first; block < first + blocks.length; block++) if (rootOf(block) && rootOf(block)!.textContent !== file[block] && !editor?.isBlockHeld(block)) drawRow(block)
+      })
     }),
     redrawFromFile: vi.fn(), refetchRange: vi.fn(),
     refetchBlocks: vi.fn((blocks: number[]) => { for (const block of blocks) if (block < file.length && !editor!.isBlockHeld(block)) drawRow(block) }),
     onSpliced: (listener: typeof splice) => {
-      splice = (first, oldLast, newLast, ...rest) => { renumber(first, oldLast, newLast); listener(first, oldLast, newLast, ...rest) }
+      splice = (first, oldLast, newLast, ...rest) => {
+        renumbers.push([first, oldLast, newLast])
+        void nextTick(renumberRows)
+        listener(first, oldLast, newLast, ...rest)
+      }
       return () => {}
     },
     onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(), origin: {}, summary: ref(null),
@@ -2272,6 +2287,153 @@ it('typing, an Enter, another view types in the paragraph just left: the caret s
   await t.editor.flush()
   await t.idle()
   expect(t.file()).toEqual(['אבגד', '1234aZZ', 'd5678', 'הוזח'])
+})
+
+it('the caret put back in the paragraph whose typing is being sent, its row drawn without it: the next keys go after that typing', async () => {
+  const t = setUp(['אב', '1234'])
+  t.caretAt(1, 2)
+  let open = () => {}
+  t.state.editGate = new Promise((resolve) => { open = resolve })
+  typeAtCaret(t, 'a')
+  t.editor.sendPendingTyping()
+  t.editor.caretTo({ block: 1, offset: 3 })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  t.drawRow(1)
+  t.editor.keepCaret()
+  for (const key of 'bc') typeAtCaret(t, key)
+  open()
+  t.state.editGate = null
+  await t.idle()
+  await t.editor.flush()
+  await t.idle()
+  expect(t.file()).toEqual(['אב', '12abc34'])
+  expect(showToast).not.toHaveBeenCalled()
+})
+
+describe('a word composed where the user has put the caret, inputs from before still waiting', () => {
+  const soon = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+  const click = (t: ReturnType<typeof setUp>, block: number, offset: number) => {
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(block, offset)
+    window.dispatchEvent(new Event('pointerup'))
+  }
+  const compose = (t: ReturnType<typeof setUp>, text: string) => { t.ime.start(); t.ime.draws(text); t.ime.end(text) }
+  const settled = async (t: ReturnType<typeof setUp>) => {
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    await t.editor.flush()
+    await t.idle()
+  }
+  const opened = () => {
+    const t = setUp(['ABCD', 'EFGH', 'IJKL'])
+    t.state.renumbers = true
+    return t
+  }
+
+  it('a key that waits, then a word: the word after the key', async () => {
+    const t = opened()
+    t.caretAt(2, 0)
+    t.state.mountsRows = false
+    void t.editor.pasteContent(['', ''])
+    await soon(5)
+    click(t, 0, 2)
+    t.send('insertText', '1')
+    compose(t, '2')
+    await settled(t)
+    expect(t.file()).toEqual(['AB12CD', 'EFGH', '', 'IJKL'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a key and a word that wait, then a click elsewhere: still one after the other', async () => {
+    const t = opened()
+    t.caretAt(1, 1)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    await soon()
+    t.send('insertText', '1')
+    compose(t, '2')
+    t.state.mountsRows = true
+    t.draw()
+    click(t, 0, 0)
+    await soon()
+    click(t, 1, 0)
+    await settled(t)
+    expect(t.file()).toEqual(['ABCD', 'E', '12FGH', 'IJKL'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('an Enter above it made while the word waits: the word where it was composed', async () => {
+    const t = opened()
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    await soon()
+    for (const key of ['1', null]) t.send(key ? 'insertText' : 'insertParagraph', key)
+    click(t, 3, 1)
+    compose(t, '2')
+    await settled(t)
+    expect(t.file()).toEqual(['ABCD', 'EF', '1', 'GH', 'I2JKL'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it.each([46, 53, 61, 110, 121, 160, 201, 352, 364, 389, 396, 546, ...Array.from({ length: 50 }, (_, index) => index + 1)])('words, clicks, keys and saves, rows drawn or not: each at its own caret (%i)', async (seed) => {
+    let state = seed * 2654435761 >>> 0
+    const below = (n: number) => {      // mulberry32
+      state = state + 0x6D2B79F5 >>> 0
+      let x = Math.imul(state ^ state >>> 15, state | 1)
+      x ^= x + Math.imul(x ^ x >>> 7, x | 61)
+      return ((x ^ x >>> 14) >>> 0) % n
+    }
+    const t = opened(), texts = ['ABCD', 'EFGH', 'IJKL'], caret = { block: 1, offset: 2 }, log: string[] = []
+    let letters = 0x4E00, word: string | null = null
+    const slow = { open: null as (() => void) | null }
+    const letter = () => String.fromCharCode(letters++)
+    const type = (text: string) => {
+      texts[caret.block] = withTextChange(texts[caret.block]!, { offset: caret.offset, length: 0, text })
+      caret.offset += text.length
+    }
+    const endWord = () => { if (word) { log.push(`end ${word}`); t.ime.end(word) } word = null }
+    t.caretAt(1, 2)
+    for (let step = 0, count = 4 + below(9); step < count; step++) {
+      const roll = below(100)
+      if (word) {
+        if (roll < 25) { log.push('save'); void t.editor.flush() } else if (roll < 80) endWord()
+      } else if (roll < 25) { const key = letter(); log.push(`key ${key}`); type(key); typeAtCaret(t, key) }
+      else if (roll < 40) {
+        if (slow.open) continue
+        log.push('Enter')
+        texts.splice(caret.block, 1, texts[caret.block]!.slice(0, caret.offset), texts[caret.block]!.slice(caret.offset))
+        caret.block++; caret.offset = 0
+        t.send('insertParagraph')
+      } else if (roll < 52) { word = letter(); log.push(`word ${word}`); t.ime.start(); t.ime.draws(word); type(word) }
+      else if (roll < 68) { log.push('save'); void t.editor.flush() }
+      else if (roll < 90) {
+        const rows = [...t.host.querySelectorAll<HTMLElement>('[data-index]')].filter((row) => row.textContent), row = rows[below(rows.length)]
+        if (!row) continue
+        const text = row.textContent!, at = below(text.length), block = texts.findIndex((one) => one.includes(text[at]!))
+        if (block < 0) continue
+        log.push(`click before ${text[at]}`)
+        caret.block = block; caret.offset = texts[block]!.indexOf(text[at]!)
+        click(t, Number(row.dataset.index), at)
+      } else if (slow.open) { log.push('made'); slow.open(); slow.open = null; t.state.editGate = null }
+      else { log.push('slow'); t.state.editGate = new Promise((resolve) => { slow.open = resolve }) }
+      if (below(4) === 0) {
+        t.state.mountsRows = !t.state.mountsRows
+        log.push(t.state.mountsRows ? 'rows drawn' : 'rows wait')
+        if (t.state.mountsRows) t.draw()
+      }
+      const wait = below(3) === 0 ? below(12) : 0
+      if (wait) log.push(`${wait} ms`)
+      await soon(wait)
+    }
+    endWord()
+    slow.open?.()
+    t.state.editGate = null
+    await settled(t)
+    expect(t.file(), log.join(' | ')).toEqual(texts)
+    expect(showToast, log.join(' | ')).not.toHaveBeenCalled()
+  })
 })
 
 describe('words composed among everything else, at random', () => {

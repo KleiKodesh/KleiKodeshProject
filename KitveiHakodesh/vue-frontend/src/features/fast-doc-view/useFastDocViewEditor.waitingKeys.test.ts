@@ -697,6 +697,22 @@ describe('the row does not show an edit yet', () => {
     expect(t.file()[2]).toBe('aef')
   })
 
+  it.each([[0, 6], [6, 0], [1, 5], [5, 1]])('selected in a row not drawn since (%i to %i), a key while that is put back: it takes what was selected', async (from, to) => {
+    for (const type of ['deleteContentBackward', 'insertText']) for (const then of ['save', 'click, save', 'nothing']) {
+      const t = await deleted()
+      t.select(from, to, 2)
+      await tick(30)      // (in the file's places by now, its row still to be drawn)
+      t.send(type, type === 'insertText' ? { char: 'Y', isDeleted: false } : undefined)
+      if (then === 'click, save') t.click(0, 1)
+      if (then.includes('save')) void t.editor.flush()
+      await tick()
+      await idle(t)
+      expect(t.file()[2], `${type}, ${then}`).toBe((from + to === 6 && Math.min(from, to) === 0 ? '' : 'af').replace(/^(a?)/, `$1${type === 'insertText' ? 'Y' : ''}`))
+      expect(showToast).not.toHaveBeenCalled()
+      stop!()
+    }
+  })
+
   it('the menu\'s cut of letters taken out already: told', async () => {
     const t = await deleted()
     t.select(2, 4, 2)
