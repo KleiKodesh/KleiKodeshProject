@@ -326,6 +326,16 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult anew = Edit(again, "start");
         Expect(anew is { Recovered: false, DroppedEdits: false, CanUndo: false } && TextOf(again, 1) == "newer 1", $"opened again: the file's text, no edits told of ({TextOf(again, 1)})");
         Edit(again, "revert");
+        documents.Close(again);
+
+        // changed by another program the moment it stands there: the undo is of the text written, not of this one
+        FastDocViewOpenDocuments.SavedAsForTest = file => { WriteDocx(file + ".new", Body("others")); File.Move(file + ".new", file, overwrite: true); };
+        try { documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = first, TargetPath = target }); }
+        finally { FastDocViewOpenDocuments.SavedAsForTest = null; }
+        again = documents.Open(target).DocumentId;
+        Expect(Edit(again, "start") is { CanUndo: false } && TextOf(again, 9) == "others 9", $"changed by another program right after a Save As: its text, with no undo ({TextOf(again, 9)})");
+        Edit(again, "revert");
+        documents.Close(again);
         Edit(first, "revert");
         Console.WriteLine(failures == 0 ? "Save As undo selftest: all ok" : $"Save As undo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;

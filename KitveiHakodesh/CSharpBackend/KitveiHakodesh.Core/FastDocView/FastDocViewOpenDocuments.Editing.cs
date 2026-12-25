@@ -1321,6 +1321,9 @@ public sealed partial class FastDocViewOpenDocuments
         }
     }
 
+    /// <summary>For tests: runs when a Save As has just put its file in place.</summary>
+    internal static Action<string>? SavedAsForTest;
+
     /// <summary>Save As: written beside the target first, then moved over it, so a failed write leaves a file there as it was.</summary>
     private FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)
     {
@@ -1332,8 +1335,11 @@ public sealed partial class FastDocViewOpenDocuments
         try
         {
             bool textOnly = docx.SaveEditsAsCopy(written);
-            File.Move(written, target, overwrite: true);
-            DocxEditHistory? history = textOnly ? null : docx.CopyEditHistory(target);
+            // taken of the file written, before it stands where another program can write it too: its undo is never put over another's text
+            DocxEditHistory? history = textOnly ? null : docx.CopyEditHistory(written);
+            try { File.Move(written, target, overwrite: true); }
+            catch { history?.Dispose(); throw; }
+            SavedAsForTest?.Invoke(target);
             KeepSavedAsHistory(target, history);
             return new FastDocViewSaveCopyResult { Path = target, TextOnly = textOnly, UndoDropped = history is null && (docx.CanUndo || docx.CanRedo) };
         }
