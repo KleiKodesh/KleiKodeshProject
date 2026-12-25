@@ -58,7 +58,9 @@ export interface FastDocViewBlocksChange {
   renumbered?: { list: number | null; levels: number; first: number; end: number }[] | null
   /** the notes of the blocks from this one on have another number; null: none */
   notesFrom?: number | null
-  /** every block from this one on may read otherwise (a counted field); null: none */
+  /** the counted fields (SEQ, AUTONUM, LISTNUM) of blocks [first, end) may show another number; null: none */
+  counted?: { first: number; end: number } | null
+  /** every block from this one on may read otherwise (a field open over the range's end); null: none */
   renumbersFrom?: number | null
   /** what a field elsewhere may read of the changed blocks is another now */
   isReadElsewhere?: boolean

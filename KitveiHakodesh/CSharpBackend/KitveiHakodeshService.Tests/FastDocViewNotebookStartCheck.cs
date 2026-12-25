@@ -110,6 +110,79 @@ public static class FastDocViewNotebookStartCheck
     private static int[]? Blocks(FastDocViewEditResult result) => result.BlocksChanged is [var only] ? only.ChangedBlocks : null;
 
     /// <summary>
+    ///   --fastdocview-renumber-selftest: SEQ captions on a small .docx. An edit that moves their numbers tells which captions show another one
+    ///   (<see cref="FastDocViewBlocksChange.Counted"/>), a letter tells none; what is read right after shows them.
+    /// </summary>
+    public static int RunRenumberSelftest()
+    {
+        int failures = 0;
+        void Expect(bool ok, string what)
+        {
+            if (!ok) failures++;
+            Console.WriteLine((ok ? "  ok:   " : "  FAIL: ") + what);
+        }
+        string folder = Path.Combine(AppContext.BaseDirectory, "TestOutput", "renumber");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "captions.docx");
+        // a caption every tenth paragraph from 5 on, each counted anew after a heading (\s 1)
+        string body = string.Concat(Enumerable.Range(0, 100).Select(i => i % 10 == 5
+            ? "<w:p><w:r><w:t xml:space=\"preserve\">Figure </w:t></w:r><w:fldSimple w:instr=\" SEQ Figure \\s 1 \"><w:r><w:t>0</w:t></w:r></w:fldSimple></w:p>"
+            : $"<w:p><w:r><w:t>line {i}</w:t></w:r></w:p>"));
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            void Entry(string entry, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
+                writer.Write(text);
+            }
+            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/></Types>");
+            Entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+            Entry("word/_rels/document.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>");
+            Entry("word/styles.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr></w:style></w:styles>");
+            Entry("word/document.xml", $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
+        }
+
+        using var documents = new FastDocViewOpenDocuments();
+        FastDocViewSummary opened = documents.Open(path);
+        FastDocViewEditResult Edit(FastDocViewEditArgs args) { args.DocumentId = opened.DocumentId; return documents.Edit(args); }
+        Edit(new FastDocViewEditArgs { Action = "start" });
+        string Shown(int block) => System.Text.RegularExpressions.Regex.Replace(documents.Blocks(opened.DocumentId, block, 1).Blocks.Single().Html, "<[^>]*>", "").Trim();
+        // the captions told to show another number, as a page picks them (isReached)
+        string Told(FastDocViewEditResult after)
+        {
+            var told = new SortedSet<int>();
+            foreach (FastDocViewBlocksChange change in after.BlocksChanged ?? [])
+            {
+                Expect(!change.IsWhole && change.RenumbersFrom is null, "told by the captions, not all from here on");
+                if (change.Counted is not { } counted) continue;
+                for (int block = counted.First; block < Math.Min(counted.End, after.BlockCount); block++)
+                    if (documents.Blocks(opened.DocumentId, block, 1).Blocks.Single().ShowsCounter) told.Add(block);
+            }
+            return string.Join(" ", told);
+        }
+
+        Expect(Shown(5) == "Figure 1" && Shown(35) == "Figure 4", $"the captions as opened ({Shown(5)} | {Shown(35)})");
+        string told = Told(Edit(new FastDocViewEditArgs { Action = "text", Block = 1, Offset = 0, Length = 0, Text = "q" }));
+        Expect(told == "", $"a letter moves no number ({told})");
+
+        told = Told(Edit(new FastDocViewEditArgs { Action = "style", Block = 32, Offset = 0, EndBlock = 32, EndOffset = 0, StyleId = "Heading1" }));
+        Expect(Shown(35) == "Figure 1" && Shown(45) == "Figure 2" && Shown(25) == "Figure 3", $"a heading made above captions: they count from it ({Shown(25)} | {Shown(35)} | {Shown(45)})");
+        Expect(told == "35 45 55 65 75 85 95", $"the captions after it are told, no other ({told})");
+
+        // the heading deleted with the ends of the lines around it: two blocks fewer, the captions counted on
+        told = Told(Edit(new FastDocViewEditArgs { Action = "replace", Block = 31, Offset = 7, EndBlock = 33, EndOffset = 0, Lines = [""] }));
+        Expect(Shown(33) == "Figure 4", $"a heading deleted: the captions below count on ({Shown(33)})");
+        Expect(told == "33 43 53 63 73 83 93", $"all of them told ({told})");
+        told = Told(Edit(new FastDocViewEditArgs { Action = "undo" }));
+        Expect(Shown(35) == "Figure 1", $"put back by an undo: counted from it again ({Shown(35)})");
+        Expect(told == "35 45 55 65 75 85 95", $"the undo tells the captions below it, no other ({told})");
+        Edit(new FastDocViewEditArgs { Action = "revert" });
+        Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILURE(S)");
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>
     ///   --fastdocview-replace-undo-selftest: a Replace All that renames headings and body lines (the block count kept), on a .docx
     /// written here; its undo and redo through Core tell the same changed blocks as the edit (the page then redraws only them,
     /// never all), as VS Code's textModel._applyUndo / _applyRedo -> _doApplyEdits send the edit's own content changes.

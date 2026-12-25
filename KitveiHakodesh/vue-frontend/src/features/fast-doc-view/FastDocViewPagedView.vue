@@ -185,7 +185,7 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
         index: block.index,
         html: await shownHtmlOf(block),
         // what an edit elsewhere is checked against (isReached)
-        list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks,
+        list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks, showsCounter: block.showsCounter,
         notes: await Promise.all((block.notes?.length ? notesByBlock.get(block.index) ?? [] : []).map(async note => ({
           kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
         }))),

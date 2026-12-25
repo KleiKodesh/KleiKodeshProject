@@ -100,6 +100,8 @@ export interface FastDocViewBlock {
   levels?: number
   /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
   readsOtherBlocks?: boolean
+  /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
+  showsCounter?: boolean
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */

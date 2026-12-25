@@ -157,7 +157,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 foreach (WordDocumentNoteHtml note in block.Notes)
                     notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
                 blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional,
-                    List = block.ListId, Levels = block.ListLevels, ReadsOtherBlocks = block.ReadsOtherBlocks });
+                    List = block.ListId, Levels = block.ListLevels, ReadsOtherBlocks = block.ReadsOtherBlocks, ShowsCounter = block.ShowsCounter });
             }
             return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), BlockCount = document.BlockCount, Blocks = blocks };
         });

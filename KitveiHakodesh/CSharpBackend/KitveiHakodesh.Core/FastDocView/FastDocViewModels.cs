@@ -109,6 +109,8 @@ public sealed class FastDocViewBlock
     public int Levels { get; set; }
     /// <summary>A field in it read other blocks. With the list: what an edit elsewhere is checked against (<see cref="FastDocViewBlocksChange"/>).</summary>
     public bool ReadsOtherBlocks { get; set; }
+    /// <summary>A counted field (SEQ, AUTONUM, LISTNUM) in it.</summary>
+    public bool ShowsCounter { get; set; }
 }
 
 /// <summary>What <c>fastDocViewBlocks</c> returns.</summary>

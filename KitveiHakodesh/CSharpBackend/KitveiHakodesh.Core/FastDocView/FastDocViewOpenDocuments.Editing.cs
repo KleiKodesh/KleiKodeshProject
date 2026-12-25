@@ -472,7 +472,9 @@ public sealed class FastDocViewBlocksChange
     public FastDocViewListRenumbered[]? Renumbered { get; set; }
     /// <summary>The notes of the blocks from this one on have another number; null: none.</summary>
     public int? NotesFrom { get; set; }
-    /// <summary>Every block from this one on may read otherwise (a counted field, a field going on past the range); null: none.</summary>
+    /// <summary>The counted fields (SEQ, AUTONUM, LISTNUM) of these blocks, [first, end), may show another number; null: none.</summary>
+    public FastDocViewBlockSpan? Counted { get; set; }
+    /// <summary>Every block from this one on may read otherwise (a field going on past the range); null: none.</summary>
     public int? RenumbersFrom { get; set; }
     /// <summary>What a field elsewhere may read of the changed blocks is another now.</summary>
     public bool IsReadElsewhere { get; set; }
@@ -485,9 +487,18 @@ public sealed class FastDocViewBlocksChange
     {
         First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
         Renumbered = change.Renumbered is { } lists ? Array.ConvertAll(lists, one => new FastDocViewListRenumbered { List = one.List, Levels = one.Levels, First = one.First, End = one.End }) : null,
-        NotesFrom = change.NotesFrom, RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
+        NotesFrom = change.NotesFrom, Counted = change.Counted is { } counted ? new FastDocViewBlockSpan { First = counted.First, End = counted.End } : null,
+        RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
         IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
     };
+}
+
+/// <summary>Blocks [First, End).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewBlockSpan
+{
+    public int First { get; set; }
+    public int End { get; set; }
 }
 
 /// <summary>The items of a list (null: of any) in blocks [First, End) whose label shows one of the levels (a bit each) count otherwise (<see cref="DocxListRenumbered"/>).</summary>
