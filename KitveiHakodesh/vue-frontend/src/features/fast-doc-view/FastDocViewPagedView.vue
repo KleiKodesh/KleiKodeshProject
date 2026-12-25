@@ -336,6 +336,7 @@ defineExpose({
   /** The note (body order) drawn as block `block` after the text, or null. */
   noteOfEndnoteBlock: (block: number): number | null => source && endnotes ? endnotes.positions()[block - source.knownBlockCount()] ?? null : null,
   jumpToBlock: (block: number) => host.value?.jumpToBlock(block),
+  revealBlock: (block: number, offset?: number) => host.value?.revealBlock(block, offset),
   goToPage: (page: number) => host.value?.goToPage(page),
   thumbnailSource: () => host.value?.thumbnailSource(),
   topBlock: () => host.value?.topBlock() ?? props.initialBlock,

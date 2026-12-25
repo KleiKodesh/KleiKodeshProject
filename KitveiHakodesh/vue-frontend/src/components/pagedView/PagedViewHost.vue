@@ -194,6 +194,7 @@ const viewport: PagedViewport = {
     if (!scroller.value) await until(scroller).toBeTruthy()
     return disposed ? false : scroller.value!.scrollToIndex(row, { offsetPx: offset })
   },
+  isRowShown: (row) => scroller.value?.isRowRendered(row) ?? false,
   scrollAcross(left) {
     pendingAcross = left
     // after the rows took their new size (the next render)
@@ -533,6 +534,8 @@ defineExpose({
     if (!view.value) await until(view).toBeTruthy()              // its document still opens
     await view.value!.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock'))
   },
+  /** The page of a caret's place brought in; nothing moves when the scroller has it (the editor shows the caret's own line once drawn). */
+  revealBlock: (block: number, offset?: number) => view.value?.revealBlock(block, offset).catch(logged('PagedViewHost: revealBlock')),
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),

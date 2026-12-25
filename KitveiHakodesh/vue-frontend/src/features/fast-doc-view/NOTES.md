@@ -86,6 +86,11 @@ An Enter, a join, a paste, an undo, here or in another view: the rows after it k
 | Wholly below | nothing | nothing |
 | A letter typed with the caret off the screen | cursor.ts `_executeEdit`: `revealAll` after the edit | the caret's row is brought in first, then the key is typed (useFastDocViewEditor.ts `caretOutOfWindow`): its element is only kept for the selection, in a box of no size at the content's top, and a letter the browser typed there scrolled the view to that box |
 | A jump or a scroll after an Enter | the reveal is made in the edit's own turn, so what comes after it stands | the caret is placed later, once its row is drawn: `viewSent` counts jumps and scrolls since the key, and the caret is then not brought into view |
+| The caret's place on the screen already | viewLines.ts `_computeMinimumScrolling`: the scroll position is kept | the row: `revealIndex`. The Pages view: `PagedView.revealBlock` moves nothing when the scroller has the caret's page, then `revealCaretLine` shows its line |
+
+The Pages view's `revealIndex` was a jump (`jumpToBlock`), which puts the page's top at the view's: after an Enter no page has the new number until
+it is laid out, so every Enter moved a reader standing part of the way down a page to its top. Difference left: after a format, a selection on a
+page just beside the view is not scrolled to (LibreOffice's cursor is shown after every action, `SwCursorShell::EndAction` with `SCROLLWIN`).
 
 LibreOffice, for the caret in view: crsrsh.cxx `SwCursorShell::UpdateCursor` -> `MakeSelVisible` makes the cursor's own rectangle visible (`MakeVisible(m_aCharRect)`): `revealCaret`.
 The Pages view: its rows are pages; what they keep is in FastDocView's NOTES.md ("An edit keeps the page rows after it").

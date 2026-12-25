@@ -118,8 +118,11 @@ export function useFastDocViewEditor(options: {
   copyShowing?: (index: number, offset: number) => HTMLElement | null | undefined
   /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). */
   isShownAt?: (node: Node, offset: number) => boolean
-  /** Brings a row into view (the caret's after an edit). */
-  revealIndex: (index: number) => void
+  /**
+   * Brings a row into view (the caret's after an edit). The Pages view: the page showing the text at `offset`; one the scroller has already
+   * stays where it is (it may be just beside the view), the caret's own line is shown once drawn (revealCaretLine).
+   */
+  revealIndex: (index: number, offset?: number) => void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
   scrollToIndex: (index: number, align: 'start' | 'end') => void
   /** How often the view was sent elsewhere (a jump asked for, the wheel): an edit made before that does not bring its caret into view. */
@@ -1227,7 +1230,7 @@ export function useFastDocViewEditor(options: {
           const isSentElsewhere = viewSent() !== sent
           // a key typed after the view went elsewhere: it waits for no row that is not there, it brings its own caret back (typeReplayed)
           if (isSentElsewhere && !isShown && replay.pending) { leaveCaretUndrawn(place); return false }
-          if (tries === 0 && !isSentElsewhere) options.revealIndex(place.block)
+          if (tries === 0 && !isSentElsewhere) options.revealIndex(place.block, place.offset)
           await nextFrame()
         }
         const element = blockElement(place.block)
@@ -2547,6 +2550,7 @@ export function useFastDocViewEditor(options: {
         const target = forward ? references[0] : references[references.length - 1]
         if (!target) return false
         caretBeforeReference(target)
+        revealCaretLine()
         return true
       }
       await nextFrame()
@@ -3332,7 +3336,7 @@ export function useFastDocViewEditor(options: {
       revealCaretLine()
       return to
     }
-    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) options.revealIndex(to.block) }, extend)
+    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) options.revealIndex(to.block, to.offset) }, extend)
     return true
   }
 
@@ -3664,7 +3668,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; before && ends.length && tries < 60 && userActs === actsBefore && host.value?.isConnected; tries++) {
       const now = drawingsOf(ends)
       if (now.every((html) => html !== null) && now.some((html, index) => html !== before[blocks.indexOf(ends[index]!)])) break
-      if (tries === 0 && !target.selected && viewSent() === sent) options.revealIndex(range[0].block)
+      if (tries === 0 && !target.selected && viewSent() === sent) options.revealIndex(range[0].block, range[0].offset)
       await nextFrame()
     }
     // the document closed meanwhile: the selection is someone else's

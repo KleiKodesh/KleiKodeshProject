@@ -3602,12 +3602,13 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await goTo(far)
     await settle()
     // the Pages view opens where the reader was at the switch: at the caret's paragraph if the Enter brought it into the view already
+    const blocks = (await fdv()).blockCount      // (one more than the paragraphs: the section's own)
     const { first: seen } = await enterAndInItsTurn(page, { pages: true })
     place = Number(/\d+/.exec(seen?.text ?? '')?.[0] ?? NaN)
     if (Number.isNaN(place)) throw new Error(`no paragraph on the screen at the switch: ${JSON.stringify(seen)}`)
     const opened = place
     await stays('the Pages view opened in the turn of an Enter far above')
-    if ((await fdv()).blockCount !== count + 1) throw new Error(`no Enter was made: ${(await fdv()).blockCount} blocks`)
+    if ((await fdv()).blockCount !== blocks + 1) throw new Error(`no Enter was made: ${blocks} blocks, then ${(await fdv()).blockCount}`)
     // with a jump in it, in the same turn: the caret of the Enter is put a moment later, when there is no Pages view yet, and does not
     // say where that opens
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
@@ -3620,7 +3621,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await enterAndInItsTurn(page, { pages: true, block: far + 2 })
     place = far
     await stays('the Pages view and a jump in it, in the turn of an Enter')
-    if ((await fdv()).blockCount !== count + 2) throw new Error(`no second Enter was made: ${(await fdv()).blockCount} blocks`)
+    if ((await fdv()).blockCount !== blocks + 2) throw new Error(`no second Enter was made: ${blocks} blocks, then ${(await fdv()).blockCount}`)
     // the Pages view opens at the top of the reader's page (openingPosition): the paragraph there is the place from now on
     const topText = (JSON.parse(await screenNow(page)).first ?? [])[1] ?? ''
     place = Number(/\d+/.exec(topText)?.[0] ?? NaN)
@@ -3653,8 +3654,9 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     const session = await page.context().newCDPSession(page)
     const compose = async () => {
       for (let to = 1; to <= word.length; to++) await session.send('Input.imeSetComposition', { text: word.slice(0, to), selectionStart: to, selectionEnd: to })
-      // what is drawn while it is composed: in no paragraph
-      const within = await page.evaluate((part) => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((root) => root.textContent.includes(part)).map((root) => root.textContent), word)
+      // the paragraphs it is drawn in while it is composed
+      const within = await page.evaluate((part) => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((root) => root.textContent.includes(part))
+        .map((root) => ({ block: Number(root.closest('[data-index]')?.dataset.index), text: root.textContent })), word)
       await session.send('Input.insertText', { text: word })
       return within
     }
@@ -3665,7 +3667,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.data.trim() && !node.parentElement.closest('.windowed-scroller-row')) found.push(node.data)
       return found
     })
-    // at once (the Enter's paragraph is not drawn yet), and when the wait for it is over (the caret stands in no paragraph)
+    // at once, and when the wait for it is over (the caret stands in no paragraph)
     for (const [when, wait] of [['at once', 0], ['a moment later', 1500]]) {
       await page.evaluate(() => { void window.__fastDocViewTest.scrollToBlock(0) })
       await settle()
@@ -3677,7 +3679,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       await enterAndInItsTurn(page, { down: 20_000 })
       if (wait > 0) await sleep(wait)
       const within = await compose()
-      if (within.length > 0) throw new Error(`${when}: composed in ${JSON.stringify(within)}`)
+      // the new paragraph is drawn in the Enter's own turn: the word is composed in it, or in no paragraph when its row is not shown by then
+      if (within.length > 1 || within.some((one) => one.block !== edited + 1 || one.text !== word)) throw new Error(`${when}: composed in ${JSON.stringify(within)}`)
       const shown = () => onTheScreen(page, { block: edited + 1 })
       await waitFor(`${when}: the word composed in its own paragraph, on the screen`, async () => (await shown())?.text === word, 10_000)
         .catch(async (e) => { throw new Error(`${e.message}; paragraphs with it: ${JSON.stringify((await pageParagraphs(page)).filter((one) => one.includes(word)))}; on the screen: ${await screenNow(page)}; loose: ${JSON.stringify(await loose())}`) })

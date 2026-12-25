@@ -33,7 +33,7 @@ function scrolledAway(html = '<p>אב</p>') {
     onSpliced: () => () => {}, onWholeChange: () => () => {}, readBlocks: vi.fn(async (block: number) => [{ kind: 'paragraph', html: blocks[block] }]), origin: {}, summary: ref(null),
   }
   // the scroller lands on the row: it is one of the rows shown again
-  const revealIndex = vi.fn((index: number) => { host.children[index]!.classList.remove('pinned-out-of-window') })
+  const revealIndex = vi.fn((index: number, _offset?: number) => { host.children[index]!.classList.remove('pinned-out-of-window') })
   const scope = effectScope()
   stop = () => { scope.stop(); host.remove() }
   const view = { sent: 0 }
@@ -67,7 +67,7 @@ describe('a key typed after the view was scrolled away from the caret', () => {
       expect(type('ג').defaultPrevented).toBe(true)
       expect(session.edit).not.toHaveBeenCalled()
       await vi.waitFor(() => expect(session.edit).toHaveBeenCalled())
-      expect(revealIndex.mock.calls).toEqual([[1]])
+      expect(revealIndex.mock.calls).toEqual([[1, offset]])
       expect((session.edit.mock.calls as unknown[][])[0]![0]).toMatchObject({ action: 'text', block: 1, offset, text: 'ג' })
     })
 
@@ -85,7 +85,7 @@ describe('a key typed after the view was scrolled away from the caret', () => {
     expect(compose('יום')).toEqual(['א', 'אב', 'גד'])
     expect(looseText()).toEqual([])
     await vi.waitFor(() => expect(session.edit).toHaveBeenCalled())
-    expect(revealIndex.mock.calls).toEqual([[1]])
+    expect(revealIndex.mock.calls).toEqual([[1, 1]])
     expect(session.edit).toHaveBeenCalledTimes(1)
     expect((session.edit.mock.calls as unknown[][])[0]![0]).toMatchObject({ action: 'text', block: 1, offset: 1, text: 'יום' })
   })
