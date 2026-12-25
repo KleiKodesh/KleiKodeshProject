@@ -123,7 +123,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     // from the last to the first: the numbers before are as they were
     for (const { at, what } of UNLIKE_HALVES) {
       await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), at)
-      const row = page.locator(`.paged-block[data-block="${at}"]:visible`, { hasText: `שורה ${at} ` }).first()
+      const row = page.locator(`.paged-block[data-block="${at}"]:visible`, { hasText: `שורה ${at} ` }).last()          // (a page holds the next one's first paragraphs too, cut off: the last copy is the one shown)
       await row.click({ timeout: 15_000 })
       await page.keyboard.press('End')
       await page.waitForTimeout(1000)
