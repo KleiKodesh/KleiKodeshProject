@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, isDrawnAsFile, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, isDrawnAsFile, joinDrawnParagraphs, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -259,6 +259,18 @@ describe('a page or column break (one character of the text, as the service coun
       expect(halves.every(isDrawnAsFile)).toBe(true)
     }
     expect(splitDrawnParagraph(draw('<p style="line-height:0">ab</p>'), 2)!.every(isDrawnAsFile)).toBe(false)
+  })
+
+  it('an empty half joined with text again has no line of its own any more: its runs carry it, as in the file', () => {
+    const html = '<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
+    for (const offset of [0, 1, 2]) {
+      const [first, second] = splitDrawnParagraph(draw(html), offset)!
+      const joined = draw(joinDrawnParagraphs(draw(first), draw(second))!).querySelector('p')!
+      expect([joined.textContent, joined.style.lineHeight, joined.style.fontSize, joined.getAttributeNames()]).toEqual(['ab', '0', '11pt', ['style']])
+    }
+    // both halves empty: still a paragraph with no text, with the line it was given
+    const [, empty] = splitDrawnParagraph(draw(html), 2)!, [one, two] = splitDrawnParagraph(draw(empty), 0)!
+    expect(draw(joinDrawnParagraphs(draw(one), draw(two))!).querySelector('p')!.style.lineHeight).toBe('1.2')
   })
 
   it('a break a page before had is one that breaks again in a new drawing', () => {

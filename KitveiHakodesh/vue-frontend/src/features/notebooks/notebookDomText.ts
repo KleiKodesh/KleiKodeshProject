@@ -423,9 +423,22 @@ function giveLineOfRun(half: HTMLElement): boolean {
   const size = runs.find((run) => run.style.fontSize)?.style.fontSize, height = runs.find((run) => run.style.lineHeight)?.style.lineHeight
   const hasNoLine = Number.parseFloat(half.style.lineHeight) === 0
   if (hasNoLine && !(Number.parseFloat(height ?? '') > 0)) return false
+  if ((size || hasNoLine) && !half.hasAttribute(LINE_OF_RUN_ATTRIBUTE)) half.setAttribute(LINE_OF_RUN_ATTRIBUTE, [half.style.lineHeight, half.style.fontSize].join('|'))
   if (size) half.style.fontSize = size
   if (hasNoLine) half.style.lineHeight = height!
   return true
+}
+
+/** On a half with no text: the line height and font size the paragraph has of its own, by which it is drawn again once it has text (takeOwnLine). */
+const LINE_OF_RUN_ATTRIBUTE = 'data-line-of-run'
+
+/** A paragraph that was an empty half (giveLineOfRun) and has text again, joined or typed: its runs carry the lines, as in the file. */
+function takeOwnLine(paragraph: HTMLElement): void {
+  const own = paragraph.getAttribute(LINE_OF_RUN_ATTRIBUTE)?.split('|')
+  if (!own || paragraph.textContent === '') return
+  paragraph.style.lineHeight = own[0]!
+  paragraph.style.fontSize = own[1]!
+  paragraph.removeAttribute(LINE_OF_RUN_ATTRIBUTE)
 }
 
 /**
@@ -437,6 +450,7 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   const copy = drawnCopy(block)
   const paragraph = drawnParagraph(copy)
   if (!paragraph) return null
+  takeOwnLine(paragraph)
   const range = copy.ownerDocument.createRange()
   const at = domPosition(paragraph, offset)
   if (at) range.setStart(at.node, at.offset)
@@ -481,6 +495,7 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
   into.append(...from.childNodes)
+  takeOwnLine(into)
   return into.outerHTML
 }
 
@@ -490,6 +505,7 @@ export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): st
   const from = drawnParagraph(drawnCopy(second))
   if (!into || !from) return null
   into.append(...from.childNodes)
+  takeOwnLine(into)
   return into.outerHTML
 }
 
