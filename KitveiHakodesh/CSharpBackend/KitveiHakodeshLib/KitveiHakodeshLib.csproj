@@ -127,6 +127,7 @@
     <Compile Include="AppViewer.cs">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="WebView2Requirement.cs" />
     <Compile Include="AppViewerSplash.cs">
       <DependentUpon>AppViewer.cs</DependentUpon>
       <SubType>UserControl</SubType>

@@ -120,9 +120,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         _index = new FtsSeforimIndex(_indexPath, () => OpenCorpus(), _readOnly, UpdateOwner) 
                         {
                             ExternalFormat = _otzariaFormat,
-                            // only a finished build: the corpus places the extra libraries by its base (OpenCorpus)
-                            PeerFolders = _otzariaExtrasFolder != null && OtzariaExtrasIndex.BuiltBase(_otzariaExtrasFolder) != null
-                                ? new[] { _otzariaExtrasFolder } : null,
+                            PeerFolders = ExtrasAttached ? new[] { _otzariaExtrasFolder! } : null,
                         };
                         var opened = _index;
                         opened.CommittedElsewhere += record =>
@@ -137,28 +135,29 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             }
         }
 
+        /// <summary>The extra libraries' own index is attached to Otzaria's: it held a finished build when this
+        /// engine opened. Decided once per open engine (the build drops the engine before and after,
+        /// <see cref="OtzariaSharedIndex"/>), so a search opens that index once, not for every corpus.</summary>
+        private bool ExtrasAttached
+        {
+            get
+            {
+                lock (_lock)
+                    return _extrasAttached ??= _otzariaExtrasFolder != null && _libraries.Count > 0 && OtzariaExtrasIndex.IsBuilt(_otzariaExtrasFolder);
+            }
+        }
+        private bool? _extrasAttached;
+
         /// <summary>
         /// A fresh corpus over the same library the index reads — for Core-side reads the
         /// engine's own API does not carry (snippet descriptors need neighbour line IDS, not
         /// just their text). One per operation; the caller disposes it.
         /// </summary>
         internal ISeforimDbFtsSearchCorpus OpenCorpus() => _otzariaFormat
-            ? _otzariaExtrasFolder != null && _libraries.Count > 0 && OtzariaExtrasIndex.BuiltBase(_otzariaExtrasFolder) is long extrasBase
-                ? new SeforimDbFtsCompositeCorpus(_seforimDbPath, SeforimDbFtsBookOrder.Catalog, _libraries, extrasBase)
+            ? ExtrasAttached
+                ? new SeforimDbFtsCompositeCorpus(_seforimDbPath, SeforimDbFtsBookOrder.Catalog, _libraries, otzariaLayout: true)
                 : new SeforimDbFtsCorpus(_seforimDbPath, otzariaLayout: true)
             : SeforimDbFtsLibrarySet.OpenCorpus(_seforimDbPath, _bookOrder, _libraries);
-
-        /// <summary>
-        /// The index position of a line — what a search resumes after
-        /// (<see cref="SeforimDbFtsCorpus.PositionOfLine"/>). Null when the line cannot be placed
-        /// (gone from the library, or a book this index does not hold): the caller then starts over.
-        /// </summary>
-        public long? PositionOfLine(long lineId)
-        {
-            var books = BookPositions();
-            using var corpus = OpenCorpus();
-            return corpus.PositionOfLine(lineId, books);
-        }
 
         /// <summary>
         /// Whether an engine is currently open. False before the first use and after a
@@ -217,9 +216,18 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>
         /// Gets the book positions into memory ahead of the first search that needs them (the
         /// in-book and commentary searches, a resumed result stream) - and, for an index built
-        /// before the block table, works them out and stores them. Safe from any thread.
+        /// before the block table, works them out and stores them. On Otzaria's index, whose books are asked by
+        /// id, only the books' scope keys (a filtered search needs them). Safe from any thread.
         /// </summary>
-        public void WarmBookPositions() => BookPositions();
+        public void Warm()
+        {
+            if (_otzariaFormat) Index.WarmBlockKeys();
+            else BookPositions();
+        }
+
+        /// <summary>The identity of the index as a search now would read it (<see cref="FtsLib.FtsSnapshot.Stamp"/>);
+        /// null when there is none.</summary>
+        public string? CurrentStamp() => Index.CurrentStamp();
 
         /// <summary>
         /// The lines inside the given (book, first lineIndex, last lineIndex) ranges whose
@@ -233,6 +241,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             string query, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> lineRanges, CancellationToken ct = default,
             long maxHits = long.MaxValue)
         {
+            if (_otzariaFormat) return OtzariaSubstringCandidates(query, lineRanges, ct, maxHits);
             var books = BookPositions();
             // One index query per BOOK, over the span of that book's ranges, and the rows
             // filtered back to the exact ranges afterwards. Each FTS5 MATCH execution costs
@@ -279,6 +288,65 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 result.Add((owner.BookId, (int)(position - owner.First), lineId));
             }
             return result;
+        }
+
+        /// <summary>
+        /// <see cref="SubstringCandidates"/> on Otzaria's index: where its books lie is Otzaria's own order, so the
+        /// index is asked by book, and each found line's place in its book is read from the database by line id.
+        /// Null also while the index was built from another state of the database (Otzaria's update still to come),
+        /// for an extra library's book not indexed, and when more lines are found than asked about (reading those
+        /// is less work).
+        /// </summary>
+        private List<(int BookId, int LineIndex, long LineId)>? OtzariaSubstringCandidates(
+            string query, IReadOnlyList<(int BookId, int FirstLineIndex, int LastLineIndex)> lineRanges, CancellationToken ct, long maxHits)
+        {
+            var wanted = new Dictionary<long, List<(long First, long Last)>>();
+            var bookOrder = new Dictionary<long, int>();
+            long wantedLines = 0;
+            foreach (var (bookId, firstLine, lastLine) in lineRanges)
+            {
+                if (bookId >= SeforimDb.SeforimDbLibraryId.SmallIdBand && !ExtrasAttached) return null;
+                long first = Math.Max(0, firstLine), last = lastLine;
+                if (last < first) continue;
+                if (!wanted.TryGetValue(bookId, out var list))
+                {
+                    wanted[bookId] = list = new List<(long, long)>();
+                    bookOrder[bookId] = bookOrder.Count;
+                }
+                list.Add((first, last));
+                wantedLines += last - first + 1;
+            }
+            if (wanted.Count == 0) return new List<(int, int, long)>();
+            var index = Index;
+            if (DatabaseOf(index.CommittedPayload()) != KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaSeforimSource.Fingerprint(_seforimDbPath))
+                return null;
+            var found = index.FindSubstringCandidatesInBooks(query, wanted.Keys, MaxTermsPerSubstringFragment, ct, Math.Min(maxHits, wantedLines));
+            if (found == null) return null;
+            foreach (var list in wanted.Values) list.Sort((a, b) => a.First.CompareTo(b.First));
+            var result = new List<(int BookId, int LineIndex, long LineId)>(found.Count);
+            if (found.Count == 0) return result;
+            ct.ThrowIfCancellationRequested();
+            using (var corpus = OpenCorpus())
+                foreach (var entry in corpus.FetchPlacements(found.ConvertAll(hit => hit.LineId)))
+                    if (wanted.TryGetValue(entry.Value.BookId, out var ranges) && InsideAny(ranges, entry.Value.LineIndex))
+                        result.Add(((int)entry.Value.BookId, (int)entry.Value.LineIndex, entry.Key));
+            result.Sort((a, b) => a.BookId != b.BookId ? bookOrder[a.BookId].CompareTo(bookOrder[b.BookId])
+                                : a.LineIndex != b.LineIndex ? a.LineIndex.CompareTo(b.LineIndex) : a.LineId.CompareTo(b.LineId));
+            return result;
+        }
+
+        /// <summary>The database state Otzaria's index covers, as its builder stamps it into the payload once every
+        /// book is written (<c>OtzariaIndexBuilder</c>: <c>{"lines":N,"db":"..."}</c>); null when it has none.</summary>
+        private static string? DatabaseOf(string? payload)
+        {
+            if (string.IsNullOrEmpty(payload)) return null;
+            try
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(payload);
+                return json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && json.RootElement.TryGetProperty("db", out var db) && db.ValueKind == System.Text.Json.JsonValueKind.String ? db.GetString() : null;
+            }
+            catch (System.Text.Json.JsonException) { return null; }
         }
 
         /// <summary>Whether <paramref name="position"/> falls inside one of the sorted,
@@ -358,7 +426,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public void Invalidate(bool close = false)
         {
             FtsSeforimIndex? dropped;
-            lock (_lock) { dropped = _index; _index = null; _bookPositions = null; _bookPositionsGeneration++; }
+            lock (_lock) { dropped = _index; _index = null; _extrasAttached = null; _bookPositions = null; _bookPositionsGeneration++; }
             if (close) dropped?.Dispose();
         }
 

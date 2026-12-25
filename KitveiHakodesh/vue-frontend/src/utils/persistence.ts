@@ -434,6 +434,9 @@ export function idbUpdate<T>(key: string, change: (value: T | null) => T): Promi
 export function idbDeleteByPrefix(prefix: string): Promise<void> {
   return dbDeleteByPrefix('app-search-cache', prefix)
 }
+export function idbListEntriesWithPrefix<T>(prefix: string): Promise<Array<[string, T]>> {
+  return dbListEntriesWithPrefix<T>('app-search-cache', prefix)
+}
 
 // ── Dictionary cache DB ──────────────────────────────────────────────────────
 

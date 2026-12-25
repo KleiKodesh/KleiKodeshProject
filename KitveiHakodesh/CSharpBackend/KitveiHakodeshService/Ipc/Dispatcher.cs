@@ -1994,13 +1994,23 @@ public sealed class Dispatcher(
                         fts.Coordinator, seforim.Queries, a)));
                 }
 
-                // Held results' lines rebuilt under changed settings (context size, a smaller word
-                // distance) for the rows a page shows - no search.
-                case "ftsEvaluateLines":
+                // The rows a page shows marked with their search's saved matcher - no search, no index.
+                case "ftsMarkLines":
                 {
-                    var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions, a.RelevanceOnly)));
+                    var a = MsgPack.De<FtsMarkLinesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.MarkLines(a.Matcher ?? Array.Empty<byte>(), a.LineIds ?? new(), a.ContextWords)));
                 }
+
+                // A clicked or previewed hit: where its marked words stand in the stored line and its footnotes.
+                case "ftsHitPlace":
+                {
+                    var a = MsgPack.De<FtsHitPlaceArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.HitPlace(a.LineId, a.Marks ?? new())));
+                }
+
+                // The identity of the index now: cached results of another one are searched again.
+                case "ftsIndexStamp":
+                    return RpcResponse.Ok(MsgPack.Ser(new FtsIndexStampResult { Stamp = fts.IndexStamp() }));
 
                 // Notebook autocomplete: the words that follow the text before the caret (Core
                 // SeforimDbFtsCompletion). A newer call from the same editor cancels this one.
@@ -2226,6 +2236,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.Ocr.PdfOcrAreaResult { Text = text }));
                 }
 
+                // What the indexes hold under a search's folders, as one text (a restored tab searches again only when it differs).
+                case "userSpaceFolderIndexStamp":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexStampResult
+                    {
+                        Stamp = await userSpaceFolderIndexes.StampAsync(a.Folders ?? new(), ct),
+                    }));
+                }
+
+                // The index holding a changed file takes it in; answers when that is over ("search again" waits for it).
+                case "userSpaceFolderIndexUpdateFile":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFileArgs>(req.Args);
+                    await userSpaceFolderIndexes.UpdateFileAsync(a.Path ?? "", ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 
@@ -2352,9 +2380,10 @@ public sealed class Dispatcher(
                 var a = MsgPack.De<FtsSearchStreamArgs>(req.Args);
                 await fts.StreamSearch(
                     a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords,
-                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
+                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterPosition,
                     selection: a.Selection, atBookIds: a.AtBookIds,
-                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions);
+                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions,
+                    indexStamp: a.IndexStamp, afterOthers: a.AfterOthers);
                 return true;
             }
 
@@ -2367,7 +2396,7 @@ public sealed class Dispatcher(
                 await global::KitveiHakodesh.Core.SemanticSearch.CombinedSearch.StreamAsync(a.Query ?? "", a.Selection, a.AtBookIds,
                     semantic.Search,
                     emit => fts.StreamSearch(a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords, emit, ct,
-                        selection: a.Selection, atBookIds: a.AtBookIds),
+                        selection: a.Selection, atBookIds: a.AtBookIds, afterOthers: a.AfterOthers),
                     chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct);
                 return true;
             }

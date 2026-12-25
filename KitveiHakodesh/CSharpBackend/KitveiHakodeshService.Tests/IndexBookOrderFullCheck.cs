@@ -123,11 +123,9 @@ internal static class IndexBookOrderFullCheck
             if (hits.Count > 10)
             {
                 int cut = hits.Count / 2;
-                long? position = engine.PositionOfLine(hits[cut - 1].LineId);
                 var rest = new List<long>();
-                if (position is long p)
-                    foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(engine, query, 10, false, 5, new FtsTermTable(), afterPosition: p))
-                        rest.AddRange(batch.Hits.Select(h => h.LineId));
+                foreach (var batch in new SeforimDbFtsSearcher().SearchInBatches(engine, query, 10, false, 5, new FtsTermTable(), afterPosition: hits[cut - 1].IndexPosition))
+                    rest.AddRange(batch.Hits.Select(h => h.LineId));
                 Check(rest.SequenceEqual(hits.Skip(cut).Select(h => h.LineId)), $"'{query}': resume after hit {cut} continues exactly");
             }
 

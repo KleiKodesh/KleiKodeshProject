@@ -3130,7 +3130,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       'word/numbering.xml': `${head}<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
       'word/document.xml': `${head}<w:document ${W}><w:body><w:p><w:pPr>${item}<w:bidi/></w:pPr><w:r><w:t>לפני המעבר</w:t></w:r></w:p><w:p><w:pPr>${item}<w:bidi/>${section}</w:pPr></w:p><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>אחרי המעבר</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`,
     })
-    /** The notebook's rows around the break: text, label, whether the row draws the section break; the caret's row marked. */
+    /** The notebook's rows around the break: text, label (null: none), whether the row draws the section break; the caret's row marked. */
     const rows = () => page.evaluate(() => {
       const all = [...document.querySelectorAll('[data-index]')].filter((row) => row.offsetParent)
       const from = all.findIndex((row) => row.textContent.includes('לפני המעבר'))
@@ -3139,17 +3139,21 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
         const root = row.querySelector('[data-fast-doc-view-text-root]')
         const copy = root?.cloneNode(true)
         for (const locked of copy?.querySelectorAll('[contenteditable="false"], .list-marker') ?? []) locked.remove()
-        return { text: (copy?.textContent ?? '').replace(/\u200b/g, '').trim(), item: !!row.querySelector('.list-marker'), break: !!row.querySelector('.section-break'), caret: row.contains(anchor) }
+        return { text: (copy?.textContent ?? '').replace(/\u200b/g, '').trim(), label: row.querySelector('.list-marker')?.textContent.trim() ?? null, break: !!row.querySelector('.section-break'), caret: row.contains(anchor) }
       }).slice(0, 4)
     })
-    const want = async (what, second, more = () => true) => {
-      let last = null
-      let idle = null
+    /** What the ribbon's list button shows for the caret's paragraph: pressed in a list item, by the file (its number may not be drawn). */
+    const inList = () => page.evaluate(() => [...document.querySelectorAll('[data-test="ribbon-list"]')].find((button) => button.offsetParent)?.getAttribute('aria-pressed') ?? null)
+    /** The paragraph that ends the section: its text, and no label unless something is in it; the caret in it, in the list or not. */
+    const want = async (what, { listed, text = '', label = null }) => {
+      let last = null, idle = null, pressed = null
       await waitFor(what, async () => {
         last = await rows()
         idle = (await fdv())?.editorIdle
-        return last && (await fdv())?.editorIdle === true && last[0].item && last[1]?.text === '' && last[1].break && last[1].item === second && last[2]?.text === 'אחרי המעבר' && !last[2].break && more(last)
-      }, 15_000).catch((e) => { throw new Error(`${e.message}: idle ${idle}, rows ${JSON.stringify(last)}, trail ${trail.slice(-25).join(' | ')}`) })
+        pressed = await inList()
+        return last && idle === true && pressed === String(listed) && last[0].label === '1.' && last[1]?.text === text && last[1].break && last[1].label === label && last[1].caret
+          && last[2]?.text === 'אחרי המעבר' && !last[2].break
+      }, 15_000).catch((e) => { throw new Error(`${e.message}: idle ${idle}, list button ${pressed}, rows ${JSON.stringify(last)}, trail ${trail.slice(-25).join(' | ')}`) })
     }
     const seen = async () => JSON.stringify({ paragraphs: await pageParagraphs(page), rows: await rows(), pages: await page.evaluate(() => document.querySelectorAll('.paged-block[data-block]').length) })
     // drawn first: the view switch is the shown notebook's own (a notebook opens in the Pages view)
@@ -3160,8 +3164,12 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('its continuous view drawn', async () => (await rows())?.length >= 3, 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: ${await seen()}`) })
-    // a click on the item's own line, then one on the break's line (the caret is then beside the paragraph)
-    for (const part of ['.list-marker', '.section-break']) {
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
+    await closeBanner()
+    await page.locator('[data-test="ribbon-tab-home"]:visible').first().click()
+    await waitFor("the ribbon's list button shown", async () => (await inList()) !== null, 10_000)
+    /** A click on the empty item's own line (`p`), or on its break's line (the caret is then beside the paragraph). */
+    const clickOn = async (part) => {
       const at = await page.evaluate((selector) => {
         const all = [...document.querySelectorAll('[data-index]')].filter((row) => row.offsetParent)
         const root = all[all.findIndex((row) => row.textContent.includes('לפני המעבר')) + 1].querySelector('[data-fast-doc-view-text-root]')
@@ -3169,14 +3177,24 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
         return { x: box.left + box.width / 2, y: line.top + line.height / 2 }
       }, part)
       await page.mouse.click(at.x, at.y)
-      await want(`${part} clicked: the caret in the empty item`, true, (r) => r[1].caret)
+      await want(`${part} clicked: the caret in the empty item, no number shown on it (Word)`, { listed: true })
+    }
+    // a letter in it: it is counted now
+    await clickOn('p')
+    await page.keyboard.type('א')
+    await want('a letter typed in the empty item: its number shown', { listed: true, text: 'א', label: '2.' })
+    await page.keyboard.press('Control+z')
+    await want('undo: the letter and the number gone', { listed: true })
+    for (const part of ['p', '.section-break']) {
+      await clickOn(part)
       await page.keyboard.press('Enter')
-      await want(`${part} clicked, Enter: no list item, the break in the same paragraph, no paragraph added`, false, (r) => r[1].caret)
+      await want(`${part} clicked, Enter: no list item, the break in the same paragraph, no paragraph added`, { listed: false })
       await page.keyboard.press('Control+z')
-      await want('undo: the item again', true)
+      await want('undo: the item again, without a number', { listed: true })
     }
     await page.keyboard.press('Control+y')
-    await want('redo', false)
+    await want('redo', { listed: false })
+    await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     await page.keyboard.press('Control+s')
     let saved = null
     await waitFor('saved', async () => {
@@ -3185,7 +3203,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
     const paragraphs = saved.split('</w:p>')
     if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
-    return 'the item left the list in place; its section break stayed in page, undo, redo and docx'
+    return 'no number on the empty item, "2." with a letter in it; Enter took it out of the list in place; its section break stayed in page, undo, redo and docx'
   })
 
   await check('notebook: no console errors', async () => {
