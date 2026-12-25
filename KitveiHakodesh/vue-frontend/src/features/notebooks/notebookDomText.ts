@@ -381,9 +381,9 @@ export function domPosition(root: Node, offset: number): DomPosition | null {
 interface DomPosition { node: Node; offset: number; emptyParagraph?: Element }
 
 /** The paragraph element a block draws (its only element child), or null when the drawing is another shape. */
-function drawnParagraph(block: Element): Element | null {
+function drawnParagraph(block: Element): HTMLElement | null {
   const children = [...block.childNodes].filter((node) => node.nodeType !== Node.TEXT_NODE || (node as Text).data.trim() !== '')
-  return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as Element : null
+  return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as HTMLElement : null
 }
 
 /** A block's drawing to make new HTML of: a copy without what one page added to it. */
@@ -462,7 +462,7 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   second.removeAttribute('id')
   second.append(range.extractContents())
   givePlaceAfterEnter(second)
-  for (const half of [paragraph as HTMLElement, second]) {
+  for (const half of [paragraph, second]) {
     // only blanks, in runs that carry the lines: the file draws them as a line of the paragraph's
     if (half.textContent !== '' && half.textContent!.trim() === '' && Number.parseFloat(half.style.lineHeight) === 0) isKnown = false
     if (!giveLineOfRun(half)) isKnown = false
