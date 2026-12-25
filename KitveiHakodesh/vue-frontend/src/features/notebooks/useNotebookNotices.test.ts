@@ -108,6 +108,15 @@ describe('banners beside one that stays', () => {
     vi.advanceTimersByTime(3500)
     expect([toast.message.value, toast.targetWindow.value === window]).toEqual(['stays', true])
   })
+  it('waits for an error of another window', () => {
+    toast.showToast('error', { variant: 'error' })
+    active.window = {} as Window
+    toast.showToast('stays', { stays: true })
+    expect(toast.message.value).toBe('error')
+    toast.closeToast()
+    expect(toast.message.value).toBe('stays')
+    toast.closeToast()
+  })
   it('a job\'s banner waiting behind it is updated and closed by its id', () => {
     toast.showToast('stays', { stays: true })
     const id = toast.showToast('job', { duration: 0, progress: 0 })

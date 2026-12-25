@@ -32,7 +32,7 @@ import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
 import { NotebookNotDeleted, saveHeldFiles, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
-import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import { fastDocViewKeptVersions, type FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { useNotebookNotices } from './useNotebookNotices'
 
 const props = defineProps<{ location: NotebookLocation; /** The tab of a file of the user's own: Save As moves it to the new file. */ tabId?: string }>()
@@ -500,8 +500,12 @@ async function deleteNotebook(permanent: boolean) {
   await endDeleteQuestion()
   try {
     await flushEditor()
+    const path = notebook.filePath()
     const kept = await notebook.remove(permanent)
-    if (kept.length) showToast(t('notebooks.delete.keptVersions', { count: kept.length }), { duration: 10000, stays: true, onClick: () => { void revealFileInFolder(kept[0]!) } })
+    const onEnd = (isTold: boolean) => {
+      if (isTold) fastDocViewKeptVersions(path!, kept).catch((error) => console.error('[notebooks] the kept versions will be told again', error))
+    }
+    if (kept.length) showToast(t('notebooks.delete.keptVersions', { count: kept.length }), { duration: 10000, stays: true, onEnd, onClick: () => { void revealFileInFolder(kept[0]!) } })
   } catch (error) {
     const reason = messageOf(error)
     if (error instanceof NotebookNotDeleted && reason === 'cancelled') return

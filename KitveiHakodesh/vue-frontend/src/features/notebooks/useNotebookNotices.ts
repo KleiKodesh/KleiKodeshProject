@@ -21,8 +21,7 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   notebook.onChangedOutside(
     () => hostWindow.confirm(t('notebooks.changedOutsideKeepMine')),
     (kept) => {
-      if ('path' in kept) hostWindow.alert(t(kept.nothingToKeep ? 'notebooks.cannotOverwriteNothingToKeep' : kept.editedTextOnly ? 'notebooks.cannotOverwriteEditedTextOnly' : kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
-      else hostWindow.alert(t('notebooks.keepAsCopyFailed', { message: messageOf(kept.error) }))
+      hostWindow.alert(t(kept.nothingToKeep ? 'notebooks.cannotOverwriteNothingToKeep' : kept.editedTextOnly ? 'notebooks.cannotOverwriteEditedTextOnly' : kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
     },
   )
   // `stays`: what the user cannot learn again, or that a "saved" or a failed opening right after it would cover

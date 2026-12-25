@@ -80,8 +80,8 @@ export function showToast(text: string, options: ToastOptions = {}): number {
       return banner.id
     }
     waiting.unshift(shown)      // an error does not wait, nor what another window's would hold up; it comes back after this one
-  } else if (shown && isPassingError(shown) && options.stays && shown.window === banner.window) {
-    waiting.push(banner)      // the error was not read yet
+  } else if (shown && isPassingError(shown) && options.stays) {
+    waiting.push(banner)      // the error was not read yet, in whichever window
     return banner.id
   }
   show(banner)

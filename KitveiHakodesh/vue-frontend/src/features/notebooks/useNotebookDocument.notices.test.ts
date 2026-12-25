@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const edit = vi.hoisted(() => vi.fn())
 const saveEdits = vi.hoisted(() => vi.fn())
 const saveCopy = vi.hoisted(() => vi.fn())
+const editHistory = vi.hoisted(() => vi.fn(async () => ({ undo: [], redo: [] })))
 const keptVersions = vi.hoisted(() => vi.fn(async (_path: string, _told?: string[]): Promise<string[]> => []))
 const notebookFile = vi.hoisted(() => vi.fn())
 const openShared = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewSaveEditsAsCopy: saveCopy, fastDocViewKeptVersions: keptVersions, notebookFile }))
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewSaveEditsAsCopy: saveCopy, fastDocViewKeptVersions: keptVersions, fastDocViewEditHistory: editHistory, notebookFile }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: vi.fn(async (...args: unknown[]) => openShared(...args) ?? ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
@@ -18,7 +19,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 import { useNotebookDocument } from './useNotebookDocument'
 
 const STARTED = { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
-afterEach(() => { edit.mockReset(); keptVersions.mockReset(); keptVersions.mockResolvedValue([]); openShared.mockReset() })
+afterEach(() => { edit.mockReset(); keptVersions.mockReset(); keptVersions.mockResolvedValue([]); openShared.mockReset(); saveEdits.mockReset() })
 
 describe('a notebook closed after its save failed', () => {
   const where = { folder: 'n', categoryPath: [], title: 'held' }
@@ -56,6 +57,79 @@ describe('a notebook closed after its save failed', () => {
     await vi.advanceTimersByTimeAsync(3000)
     expect(release).toHaveBeenCalledTimes(1)
     expect(useBookViewStore().unsavedTabIds()).toEqual([])
+  })
+  it('puts its version beside the file another program saved, before the file\'s is taken; not written: it stays held', async () => {
+    journalFails = true
+    const release = await closed()
+    const order: string[] = []
+    const answer = edit.getMockImplementation()!
+    edit.mockImplementation((id: string, action: { action: string }) => { order.push(action.action); return answer(id, action) })
+    saveEdits.mockResolvedValue({ changedOutside: true })
+    saveCopy.mockImplementation(async () => { order.push('copy'); throw new Error('the disk is full') })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect([order.includes('copy'), order.includes('revert'), release.mock.calls.length, useBookViewStore().unsavedTabIds().length]).toEqual([true, false, 0, 1])
+    saveCopy.mockImplementation(async () => { order.push('copy written'); return { path: 'n/held (kept 1).docx' } })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(order.slice(order.indexOf('copy written'), order.indexOf('copy written') + 3)).toEqual(['copy written', 'revert', 'start'])
+    expect(saveCopy).toHaveBeenLastCalledWith('one', { asKept: true })
+    expect(saveEdits.mock.calls.filter(([, overwrites]) => overwrites)).toEqual([])
+    expect(useBookViewStore().unsavedTabIds()).toEqual([])
+  })
+  it('opens again while neither its save nor its journal can be written, and goes on trying', async () => {
+    journalFails = true
+    const release = await closed()
+    const again = view()
+    await again.notebook.load(where)
+    expect([again.notebook.hasUnsavedEdits.value, release.mock.calls.length]).toEqual([true, 0])
+    const summary = { documentId: 'two', blockCount: 1 }
+    saveEdits.mockResolvedValue({ summary, changedOutside: false, historyKept: true })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(again.notebook.hasUnsavedEdits.value).toBe(false)
+    await again.notebook.close()
+  })
+  it('is saved again once every few seconds while Word holds the file, not by a chain for each refusal', async () => {
+    journalFails = true
+    await closed()
+    saveEdits.mockRejectedValue(new Error('FastDocViewFileBusy'))
+    await vi.advanceTimersByTimeAsync(9000)
+    saveEdits.mockClear()
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(saveEdits.mock.calls.length).toBe(3)
+  })
+})
+
+describe('a version another program saved meanwhile', () => {
+  const changed = async (_id: string, overwrites?: boolean) => overwrites ? { cannotOverwrite: true } : { changedOutside: true }
+  async function edited(filePath: string) {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ ...STARTED, hasEdits: action.action === 'split' }))
+    saveEdits.mockImplementation(changed)
+    saveCopy.mockReset()
+    const one = view()
+    await one.show(filePath)
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    return one
+  }
+  const reverts = () => edit.mock.calls.filter(([, action]) => action.action === 'revert').length
+  it('with the last view closed is not written over: this one goes beside it', async () => {
+    const one = await edited('no-view.docx')
+    const asked = vi.fn(() => true)
+    one.notebook.onChangedOutside(asked, () => {})
+    saveCopy.mockResolvedValue({ path: 'no-view (kept 1).docx' })
+    await one.notebook.close()
+    expect([asked.mock.calls.length, saveCopy.mock.calls, reverts()]).toEqual([0, [['one', { asKept: true }]], 1])
+    expect(saveEdits.mock.calls.every(([, overwrites]) => !overwrites)).toBe(true)
+  })
+  it('with a view: the edits stay when keeping them as a copy fails', async () => {
+    const one = await edited('copy-fails.docx')
+    const told = vi.fn()
+    one.notebook.onChangedOutside(() => true, told)
+    saveCopy.mockRejectedValue(new Error('the disk is full'))
+    await expect(one.notebook.save()).rejects.toThrow('the disk is full')
+    expect([reverts(), told.mock.calls.length, one.notebook.hasUnsavedEdits.value]).toEqual([0, 0, true])
+    saveCopy.mockResolvedValue({ path: 'copy.docx' })
+    await one.notebook.save()
+    expect([reverts(), told.mock.calls.length, one.notebook.hasUnsavedEdits.value]).toEqual([1, 1, false])
+    await one.notebook.close()
   })
 })
 

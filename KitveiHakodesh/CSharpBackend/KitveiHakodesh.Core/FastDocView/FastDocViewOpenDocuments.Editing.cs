@@ -525,6 +525,8 @@ public sealed class FastDocViewSaveCopyArgs
     public string DocumentId { get; set; } = "";
     /// <summary>Save As: the .docx to write (one already there is replaced); null = a free name beside the file.</summary>
     public string? TargetPath { get; set; }
+    /// <summary>Beside the file as a kept version (<see cref="DocxSetAside.KeptFilesOf"/>): the page has nobody to tell now, the next "start" does.</summary>
+    public bool AsKept { get; set; }
 }
 
 /// <summary>The rescue copy written beside the file: its path; <see cref="TextOnly"/> when only the text could be kept.</summary>
@@ -629,7 +631,7 @@ public sealed partial class FastDocViewOpenDocuments
             // A page that reloaded (or a window that went away) left its copy open with the journal attached: the newest
             // copy takes the document over, and the journal brings back what the old one had not saved. Only copies being
             // edited are closed: read-only copies of the file belong to other views (shared tabs) and stay open.
-            _documents.CloseOtherEditingCopiesOf(args.DocumentId);
+            _documents.CloseOtherEditingCopiesOf(args.DocumentId, other => KeepWhatIsOnlyHere(other, path));
             bool unreadable = false;
             bool isEditing = Use(args.DocumentId, document => Editable(document).IsEditing);
             string? rescued = isEditing ? null : RescueEdits(path, out unreadable);
@@ -639,6 +641,21 @@ public sealed partial class FastDocViewOpenDocuments
             started.DroppedEdits |= unreadable;
             started.KeptVersionPaths = FastDocViewKeptVersions.Untold(path);
             return started;
+        }
+    }
+
+    /// <summary>
+    /// Before an editing copy is closed for another one: its unsaved edits are on the journal's disk, or stand beside the file as a kept version, which the start told by it
+    /// tells the user of. Neither: the start fails, and the copy stays.
+    /// </summary>
+    private static void KeepWhatIsOnlyHere(DocxWindowedDocument copy, string path)
+    {
+        if (!copy.HasEdits) return;
+        try { copy.FlushJournalToDisk(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            HandledErrorLog.Report("The edits of a copy about to be closed are not in its journal: kept beside the file", exception);
+            SaveEditsBeside(copy, Path.GetDirectoryName(path)!, path, asKept: true);
         }
     }
 
@@ -1316,17 +1333,18 @@ public sealed partial class FastDocViewOpenDocuments
             DocxWindowedDocument docx = Editable(document);
             string path = Path.GetFullPath(docx.FilePath);
             if (args.TargetPath is { Length: > 0 } target) return SaveAs(docx, path, Path.GetFullPath(target));
-            return SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path);
+            return SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path, args.AsKept);
         });
 
     /// <summary>The held edited version as a new file in <paramref name="folder"/>, named after <paramref name="path"/>.</summary>
-    private static FastDocViewSaveCopyResult SaveEditsBeside(DocxWindowedDocument docx, string folder, string path)
+    /// <param name="asKept">Named as a version kept there, for the next opening to tell of.</param>
+    private static FastDocViewSaveCopyResult SaveEditsBeside(DocxWindowedDocument docx, string folder, string path, bool asKept = false)
     {
         string name = Path.GetFileNameWithoutExtension(path);
         string extension = Path.GetExtension(path);
         for (int number = 1; ; number++)
         {
-            string copy = Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
+            string copy = asKept ? DocxSetAside.NewKeptPathFor(path) : Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
             if (File.Exists(copy)) continue;
             try
             {
