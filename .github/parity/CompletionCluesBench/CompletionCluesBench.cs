@@ -128,6 +128,7 @@ static class CompletionCluesBench
         }
         static string Norm(string w) => new string(w.Where(char.IsLetter).ToArray());
         var lines = new string[docs.Count];
+        long[] okAt = new long[9];   // [n]: shown keystrokes whose first n offered words are all right (offer cut to n words)
         long[] byR = new long[7], byW = new long[7], fR = new long[7], fW = new long[7];   // by quote words already typed (6 = 6+): every shown keystroke, and the first one
         long keys = 0, shown = 0, right = 0, wrong = 0, firstRight = 0, firstWrong = 0, firstWord = 0, none = 0, withBook = 0;
         bool anchorQuote = Environment.GetEnvironmentVariable("BENCH_ANCHOR_QUOTE") == "1";
@@ -175,6 +176,7 @@ static class CompletionCluesBench
                         var got = r.Words.Select(Norm).ToList();
                         int k = 0; while (k < got.Count && k < expect.Count && got[k] == expect[k]) k++;
                         bool ok = k == got.Count || k == expect.Count;
+                        for (int n = 1; n <= 8; n++) if (k >= Math.Min(n, Math.Min(got.Count, expect.Count))) Interlocked.Increment(ref okAt[n]);
                         int b = Math.Min(done, 6);
                         Interlocked.Increment(ref (ok ? byR : byW)[b]);
                         if (first == "-") Interlocked.Increment(ref (ok ? fR : fW)[b]);
@@ -199,6 +201,7 @@ static class CompletionCluesBench
         Console.WriteLine();
         Console.WriteLine($"TOTAL sample | documents {docs.Count} (book from path {withBook}) | quotes {firstRight + firstWrong + none}: first suggestion right {firstRight}, wrong {firstWrong} (first word right {firstWord}), none {none} | keystrokes {keys} shown {shown} right {right} wrong {wrong}");
         for (int b = 0; b < 7; b++) Console.WriteLine($"TOTAL words typed {b}{(b == 6 ? "+" : "")}: first suggestion right {fR[b]} wrong {fW[b]} | keystrokes right {byR[b]} wrong {byW[b]}");
+        for (int n = 1; n <= 8; n++) Console.WriteLine($"TOTAL offer cut to {n} words: keystrokes right {okAt[n]} of {shown}");
         Console.WriteLine($"TIME typing {sw.Elapsed.TotalMinutes:F1} min");
         return 0;
     }
