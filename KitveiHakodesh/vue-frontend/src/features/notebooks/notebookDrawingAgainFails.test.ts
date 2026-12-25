@@ -186,3 +186,25 @@ it('an edit that failed after the service made it and was never told: the next e
   expect(view.blockAt(35)?.html).toBe('<p>p34</p>')
   await notebook.close()
 })
+
+it('an Enter drawn in one view: another view of the file moves its blocks and reads again only those after it', async () => {
+  const other = scope.run(() => useNotebookDocument())!
+  await other.load({ folder: '', categoryPath: [], title: 'x', filePath: 'C:/again.docx' })
+  const { notebook, pressEnter } = await openedEditor()
+  const shown = scope.run(() => useFastDocViewDocument({ api: fastDocViewApi }))!
+  await shown.open('C:/again.docx')
+  await shown.ensureBlocks(0, 20)
+  await wait()
+  const redrawn = vi.fn(() => shown.redrawFromFile())
+  other.attachDrawer({ shapeOf: () => ({ before: shown.blockCount.value, last: -1 }), beforeRedraw: () => {}, redrawn, flush: async () => {} })
+  pressEnter(() => {})
+  await wait(50)
+  expect(service.texts).toHaveLength(301)
+  expect(redrawn).not.toHaveBeenCalled()
+  expect(shown.blockCount.value).toBe(301)
+  expect(shown.isBlockFresh(2)).toBe(true)          // before the Enter: nothing of it changed
+  expect(shown.blockAt(6)?.html).toBe('<p>p5</p>')          // after it: drawn in its new place, read again when asked for
+  expect(shown.isBlockFresh(6)).toBe(false)
+  await notebook.close()
+  await other.close()
+})

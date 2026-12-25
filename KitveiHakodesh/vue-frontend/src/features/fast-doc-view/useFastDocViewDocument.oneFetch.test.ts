@@ -277,6 +277,34 @@ describe('one fetch of a place at a time', () => {
     await done()
   })
 
+  it('a held Enter in another view, each reply read after the next one is in the file: the rows stay one request, however many Enters', async () => {
+    const { view, tell, asked, answer, turn, done } = await answeredByHand()
+    const first = view.ensureBlocks(900, 970)
+    await turn()
+    for (let k = 0; k < asked.length; k++) await answer(k)
+    await first
+    const before = asked.length, enters = 30
+    let version = 0
+    const enter = async () => {
+      tell({ kind: 'blocks', first: version, oldLast: version, newLast: version + 1 })
+      version++
+      void view.ensureBlocks(900 + version, 970 + version)          // the scroller's window goes with its rows
+      await turn()
+    }
+    await enter()
+    const ofRows = () => asked.map(([start, count], k) => ({ start, count, k })).slice(before).filter(({ start }) => start >= 900)
+    let answered = 0
+    for (let press = 1; press < enters; press++) {
+      // read by the service after the next Enter was made, which is told after them
+      for (const { k } of ofRows().slice(answered)) { await answer(k, undefined, version + 1, 1000 + version + 1); answered++ }
+      await enter()
+    }
+    expect(answered).toBeGreaterThan(enters / 2)          // rounds did run
+    // one request for each Enter, of the window or of what it lacks: never pieces of it beside each other
+    expect(ofRows().length).toBeLessThanOrEqual(enters + 1)
+    await done()
+  })
+
   it('a save while a fetch is out: the same blocks under a new id, no second ask for them', async () => {
     const { view, editor, asked, answer, turn, done } = await answeredByHand()
     const ask = view.ensureBlocks(0, 80)

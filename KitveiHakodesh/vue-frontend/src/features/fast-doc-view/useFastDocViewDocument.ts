@@ -936,10 +936,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * asked again - "there is already a request running, let it finish", documentSemanticTokens.ts) and new ones for the rest.
    * `isDrawn`: every row has an old drawing, no reader waits for the rest: nothing is asked beside a fetch that has some of them. What
    * another holder's change moved while it ran is old again when it is back, and the rows are one request then: asked for around it, each change would
-   * leave one piece more.
+   * leave one piece more. `isChangedSince`: the file changed since the ask began. A reply read after the next edit lacks a row of the window
+   * (its numbers are the later file's), the round for that row leaves the others old, and so on: every edit would split the rows into one more
+   * piece, so they are asked for from the first to the last in one request, as VS Code asks for the whole of what it shows after a change
+   * (viewportSemanticTokens.ts onDidChangeModelContent: `_cancelAll`, then `_tokenizeViewportNow`). The rows asked for in vain are the window's.
    */
-  function askFor(start: number, end: number, isHad: (index: number) => boolean, focus: readonly [number, number], isDrawn = false): Promise<void>[] {
-    const spans: [number, number][] = []
+  function askFor(start: number, end: number, isHad: (index: number) => boolean, focus: readonly [number, number], isDrawn = false, isChangedSince = false): Promise<void>[] {
+    let spans: [number, number][] = []
     for (let index = start; index < end; index++) {
       const number = isHad(index) ? -1 : numberToRead(index), last = spans.at(-1)
       if (number < 0) continue
@@ -949,6 +952,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (isDrawn) {
       const running = [...inFlight].filter((one) => spans.some(([first, spanEnd]) => one.start < spanEnd && one.end > first))
       if (running.length > 0) return running.map((one) => one.reply.catch(() => {}))      // failed: that ask's error; fetched here in the next round
+      if (isChangedSince && spans.length > 1) spans = [[spans[0]![0], spans.at(-1)![1]]]
     }
     const asks: Promise<void>[] = []
     for (const [first, spanEnd] of spans) {
@@ -979,6 +983,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   async function bringWindow(ask: WindowAsk) {
     // a block the editor holds would not be stored: read once let go (the editor tells: refetchBlocks)
     const isHad = (index: number) => cache.isFresh(index) || isDrawingHeld(index)
+    const versionAtStart = toldVersion
     while (true) {
       if (!summary.value || ask.generation !== openGeneration) throw staleFetch()
       const { start } = ask, end = Math.min(ask.end, blockCount.value)
@@ -988,7 +993,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         ask.tellDrawn()
       }
       if (ask.isDrawn && ask.isSuperseded) return
-      const asks = askFor(start, end, isHad, [start, end], hasDrawings)
+      const asks = askFor(start, end, isHad, [start, end], hasDrawings, toldVersion !== versionAtStart)
       if (asks.length > 0) await Promise.all(asks)
       else if (drawsInFile && !isEach(start, end, isHad)) {
         await drawsInFile.promise
