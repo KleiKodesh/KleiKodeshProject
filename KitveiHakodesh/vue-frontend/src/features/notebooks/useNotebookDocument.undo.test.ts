@@ -61,6 +61,29 @@ describe("another view's edit made before an edit that waits its turn", () => {
     expect(notebook.knownText(3)).toBeUndefined()      // the text it was sent with lacks the other view's
     await notebook.close()
   })
+  it("both drawn in one paragraph, neither moved: neither view's text is taken for the file's", async () => {
+    edit.mockImplementation(answered)
+    const mine = useNotebookDocument(), other = useNotebookDocument()
+    for (const one of [mine, other]) await one.load({ folder: '', categoryPath: [], title: 'x', filePath: 'both.docx' })
+    await Promise.all([other.edit({ action: 'text', block: 3, offset: 4, length: 0, text: 'XY' }, { text: 'abcdXY', origin: {} }, {}),
+      mine.edit({ action: 'text', block: 3, offset: 2, length: 0, text: 'Q' }, { text: 'abQcd', origin: {} }, {})])      // the file: abQcdXY
+    expect(mine.knownText(3)).toBeUndefined()
+    expect(other.knownText(3)).toBeUndefined()
+    await mine.close()
+    await other.close()
+  })
+  it('an Enter, a join and a replace over paragraphs say where they were made', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: action.action === 'split' ? 101 : 100, caretOffset: 7, hasEdits: true, recovered: false, droppedEdits: false }))
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'where.docx' })
+    noted.mockClear()
+    await notebook.edit({ action: 'split', block: 3, offset: 2 }, { origin: {} })
+    await notebook.edit({ action: 'join', block: 3 }, { origin: {} })
+    await notebook.edit({ action: 'replace', block: 3, offset: 1, endBlock: 4, endOffset: 2, lines: ['a', 'b'] }, { origin: {} })
+    expect(noted.mock.calls.map(([change]) => change.replaced)).toEqual([
+      { offset: 2, endBlock: 3, endOffset: 2, lines: ['', ''] }, { offset: 7, endBlock: 4, endOffset: 0, lines: [''] }, { offset: 1, endBlock: 4, endOffset: 2, lines: ['a', 'b'] }])
+    await notebook.close()
+  })
   it('its place lost: refused, the edit is not sent to the service', async () => {
     edit.mockImplementation(answered)
     const notebook = useNotebookDocument()

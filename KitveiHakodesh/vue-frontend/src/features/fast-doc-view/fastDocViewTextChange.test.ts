@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
-import { caretAfterTextChange, movedAction, movedTextChange, spliceAfter, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -87,6 +87,59 @@ describe("an edit of this view's that waits, and another view's made before it",
       expect(onPage, JSON.stringify({ action, block, change })).toEqual(inFile)
     }
     expect(known).toBeGreaterThan(900)
+  })
+
+  /** `action` as another view's edit of `texts`, told as useNotebookDocument tells it. */
+  const told = (action: FastDocViewEditAction): FastDocViewSplice => {
+    const replaced = replacedBy(action, 'block' in action ? { block: action.block + 1, offset: texts[action.block]!.length } : undefined)!
+    const first = 'block' in action ? action.block : 0
+    return { first, oldLast: replaced.endBlock, newLast: first + replaced.lines.length - 1, textIn: () => null, replaced }
+  }
+  const overParagraphs: FastDocViewEditAction[] = [
+    ...[0, 1, 2, 3, 4].map((offset) => ({ action: 'split', block: 1, offset }) as const), { action: 'join', block: 0 }, { action: 'join', block: 1 },
+    { action: 'replace', block: 0, offset: 3, endBlock: 1, endOffset: 1, lines: [''] }, { action: 'replace', block: 1, offset: 1, endBlock: 1, endOffset: 3, lines: ['X', 'YZ'] },
+    { action: 'replace', block: 0, offset: 1, endBlock: 2, endOffset: 2, lines: ['X', 'Y'] },
+  ]
+
+  it("goes with its letters over another view's Enter, join or replace over paragraphs", () => {
+    for (const action of overParagraphs) {
+      const after = make(texts, action)
+      texts.forEach((text, block) => {
+        for (let offset = 0; offset < text.length; offset++) {
+          const letter = text[offset]!, at = after.findIndex((one) => one.includes(letter)), place = followedPlace(told(action), { block, offset: offset + 1 })
+          if (at >= 0) expect(place, JSON.stringify({ action, letter })).toEqual({ block: at, offset: after[at]!.indexOf(letter) + 1 })
+        }
+      })
+    }
+    // an Enter right at the caret: it goes to the new paragraph (AlwaysGrowsWhenTypingAtEdges, its end)
+    expect(followedPlace(told({ action: 'split', block: 1, offset: 2 }), { block: 1, offset: 2 })).toEqual({ block: 2, offset: 0 })
+    // inside text replaced by other text: not known; inside text taken out: where it was
+    expect(followedPlace(told(overParagraphs.at(-1)!), { block: 1, offset: 2 })).toBeNull()
+    expect(followedPlace(told({ action: 'replace', block: 0, offset: 1, endBlock: 2, endOffset: 2, lines: [''] }), { block: 1, offset: 2 })).toEqual({ block: 0, offset: 1 })
+  })
+
+  it("comes to one document over another view's Enter, join or replace, whichever the page shows first", () => {
+    let known = 0
+    for (const { action, joinedAt } of own) for (const other of overParagraphs) {
+      const splice = told(other), moved = movedAction(splice, action)
+      if (!moved) continue
+      const inFile = make(make(texts, other), moved)
+      const after = spliceAfter(splice, action, joinedAt)
+      if (!after.replaced) continue
+      known++
+      expect(after.newLast - after.oldLast).toBe(splice.newLast - splice.oldLast)
+      expect(make(make(texts, action), { action: 'replace', block: after.first, offset: after.replaced.offset, endBlock: after.replaced.endBlock, endOffset: after.replaced.endOffset, lines: [...after.replaced.lines] }),
+        JSON.stringify({ action, other })).toEqual(inFile)
+    }
+    expect(known).toBeGreaterThan(25)
+  })
+
+  it('a join drawn here over what stands between its two paragraphs takes one paragraph away, no more', () => {
+    const join = { action: 'join', block: 1 } as const, joinedAt = { block: 4, offset: 4 }      // two section marks between
+    expect(spliceAfter(typedIn(6, { offset: 0, length: 0, text: 'x' }), join, joinedAt)).toMatchObject({ first: 5, oldLast: 5, newLast: 5 })
+    const inSecond = spliceAfter(typedIn(4, { offset: 1, length: 0, text: 'x' }), join, joinedAt)
+    expect(inSecond).toMatchObject({ first: 1, oldLast: 1, newLast: 1 })
+    expect(textChangeAt(inSecond, 1)).toEqual({ offset: 5, length: 0, text: 'x' })
   })
 
   it('moves with the paragraphs added or taken away above it, and is not known among them', () => {

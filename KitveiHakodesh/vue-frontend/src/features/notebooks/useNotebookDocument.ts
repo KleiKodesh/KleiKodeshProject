@@ -27,7 +27,7 @@ import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph } from '@/features/fast-doc-view/fastDocViewEditing'
-import { textChangeOf } from '@/features/fast-doc-view/fastDocViewTextChange'
+import { replacedBy, textChangeOf, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { typedServiceError } from '@/webview-host/serviceClient'
@@ -477,9 +477,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     for (const view of caughtUp(targets)) view.beforeRedraw()
   }
   /** `view` drew an Enter or a join itself (in its own blocks): `texts` are the paragraph texts it now knows, by block. */
-  function drawLocally(_view: NotebookView, first: number, removed: number, texts: [number, string][]): void {
+  function drawLocally(view: NotebookView, first: number, removed: number, texts: [number, string][]): void {
     editTrail('drawn locally', () => ({ first, removed, texts }))
     paragraphTexts.clear()
+    if (othersAhead(view)) return      // (as in edit)
     for (const [index, text] of texts) paragraphTexts.set(index, text)
   }
 
@@ -526,12 +527,24 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
   }
 
+  /** The one change over paragraphs `action` made, for the other views' places; undefined: told as `textChange`, or not known (markup kept between, a table's cell). */
+  function replacedOf(action: FastDocViewEditAction, last: number, added: number, result: FastDocViewEditResult): FastDocViewReplacedRange | undefined {
+    if (textChangeOf(action) !== undefined || !('block' in action)) return undefined
+    if (action.action === 'join') return added === -1 && result.caretOffset !== undefined ? replacedBy(action, { block: last, offset: result.caretOffset }) : undefined
+    const replaced = replacedBy(action)
+    return replaced?.endBlock === last && action.block + replaced.lines.length - 1 === last + added ? replaced : undefined
+  }
+
   /**
    * Applies one edit made in `view` (making the notebook first when this is its first), then draws what changed.
    * `drawn`: `view` has drawn it already (typing: the paragraph's new text; an Enter or a join: after `drawLocally`).
    */
   function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, inTurn?: NotebookEditInTurn): Promise<FastDocViewEditResult> {
-    if (drawn?.text !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawn.text)
+    if (drawn?.text !== undefined && action.action === 'text') {
+      // drawn while another view's drawing waits too: neither shows what the file will hold
+      if (othersAhead(view)) paragraphTexts.delete(action.block)
+      else paragraphTexts.set(action.block, drawn.text)
+    }
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
     if (drawn) view.ahead++
@@ -668,14 +681,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, first: one.first, oldLast: one.oldLast, newLast: one.newLast,
       madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
-      ? { kind: 'blocks', version: result.version, first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), textChange: textChangeOf(action), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
+      ? { kind: 'blocks', version: result.version, first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), textChange: textChangeOf(action),
+          replaced: replacedOf(action, last, drawn ? drawnShift : result.blockCount - before, result), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
           // the edit's own blocks count otherwise in their lists now (a style, a sort, the first letter of a section's end): told by the file, an undo's as well
           renumbersFrom: result.renumbersFrom ?? undefined,
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
-      : { kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+      : { kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back

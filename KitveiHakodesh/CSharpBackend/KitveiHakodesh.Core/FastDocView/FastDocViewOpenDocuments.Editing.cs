@@ -418,7 +418,7 @@ public sealed class FastDocViewEditResult
     public int Version { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
-    /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
+    /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
     public int CaretOffset { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
@@ -890,7 +890,8 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = args.Block + 1;
                     break;
                 case "join":
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
+                    int joinedAt = docx.ParagraphText(args.Block, keepsCodes: true).Length;
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext()) with { CaretOffset = joinedAt };
                     caret = args.Block;
                     break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
