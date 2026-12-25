@@ -106,6 +106,9 @@ public static class FastDocViewNotebookStartCheck
         return 0;
     }
 
+    /// <summary>The blocks an edit in place, its undo or its redo really changed ([first, last] pairs), null: told as whole ranges.</summary>
+    private static int[]? Blocks(FastDocViewEditResult result) => result.BlocksChanged is [var only] ? only.ChangedBlocks : null;
+
     /// <summary>
     ///   --fastdocview-replace-undo-selftest: a Replace All that renames headings and body lines (the block count kept), on a .docx
     /// written here; its undo and redo through Core tell the same changed blocks as the edit (the page then redraws only them,
@@ -145,11 +148,11 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult replaced = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
             EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "ab", Text = "X" });
         int[] expected = Enumerable.Range(0, 300).Where(i => i % 50 == 3 || i % 25 == 9).SelectMany(i => new[] { i, i }).ToArray();
-        Expect(replaced.ChangedBlocks is { } c && c.SequenceEqual(expected), $"Replace All tells its {expected.Length / 2} changed blocks ({replaced.ChangedBlocks?.Length ?? -1} numbers)");
+        Expect(Blocks(replaced) is { } c && c.SequenceEqual(expected), $"Replace All tells its {expected.Length / 2} changed blocks ({Blocks(replaced)?.Length ?? -1} numbers)");
         FastDocViewEditResult undone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
-        Expect(undone.ChangedBlocks is { } u && u.SequenceEqual(expected), $"its undo tells the same blocks ({undone.ChangedBlocks?.Length ?? -1} numbers)");
+        Expect(Blocks(undone) is { } u && u.SequenceEqual(expected), $"its undo tells the same blocks ({Blocks(undone)?.Length ?? -1} numbers)");
         FastDocViewEditResult redone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
-        Expect(redone.ChangedBlocks is { } r && r.SequenceEqual(expected), $"its redo tells them too ({redone.ChangedBlocks?.Length ?? -1} numbers)");
+        Expect(Blocks(redone) is { } r && r.SequenceEqual(expected), $"its redo tells them too ({Blocks(redone)?.Length ?? -1} numbers)");
 
         string? TextOf(int block) => documents.FindTexts(new FastDocViewFindTextsArgs { DocumentId = opened.DocumentId, FromBlock = block, MaxBlocks = 1 }).Texts[0];
         // a typing step, then a second Replace All over the same blocks; undone one by one, each step tells its own blocks
@@ -157,21 +160,26 @@ public static class FastDocViewNotebookStartCheck
         Expect(TextOf(1) == "qline 1" && TextOf(3) == "part 3 X", $"the typed letter went in ({TextOf(1)}), the replaced heading stays ({TextOf(3)})");
         FastDocViewEditResult second = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
             EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = "X", Text = "Y" });
-        Expect(second.ChangedBlocks is { } s2 && s2.SequenceEqual(expected), $"a second Replace All tells the same blocks ({second.ChangedBlocks?.Length ?? -1} numbers)");
+        Expect(Blocks(second) is { } s2 && s2.SequenceEqual(expected), $"a second Replace All tells the same blocks ({Blocks(second)?.Length ?? -1} numbers)");
         FastDocViewEditResult undoSecond = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
-        Expect(undoSecond.ChangedBlocks is { } a && a.SequenceEqual(expected), $"its undo tells them ({undoSecond.ChangedBlocks?.Length ?? -1} numbers)");
+        Expect(Blocks(undoSecond) is { } a && a.SequenceEqual(expected), $"its undo tells them ({Blocks(undoSecond)?.Length ?? -1} numbers)");
         FastDocViewEditResult undoTyping = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
-        Expect(undoTyping.ChangedBlocks is null, "the typing step's undo tells no Replace All blocks (its own block is redrawn)");
-        Expect(undoTyping.BlocksChanged is [{ First: 1, OldLast: 1, NewLast: 1, RenumbersFrom: null, IsWhole: false }], $"it tells its own block, 1 ({undoTyping.BlocksChanged?.Length ?? -1} ranges)");
+        Expect(Blocks(undoTyping) is null, "the typing step's undo tells no Replace All blocks (its own block is redrawn)");
+        Expect(undoTyping.BlocksChanged is [{ First: 1, OldLast: 1, NewLast: 1, Renumbered: null, NotesFrom: null, RenumbersFrom: null, IsReadElsewhere: false, IsWhole: false }], $"it tells its own block, 1 ({undoTyping.BlocksChanged.Length} ranges)");
         FastDocViewEditResult undoFirst = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
-        Expect(undoFirst.ChangedBlocks is { } b && b.SequenceEqual(expected), $"then the first Replace All's undo tells its blocks ({undoFirst.ChangedBlocks?.Length ?? -1} numbers)");
+        Expect(Blocks(undoFirst) is { } b && b.SequenceEqual(expected), $"then the first Replace All's undo tells its blocks ({Blocks(undoFirst)?.Length ?? -1} numbers)");
         Expect(TextOf(1) == "line 1" && TextOf(3) == "part 3 ab" && TextOf(9) == "line 9 ab" && TextOf(4) == "line 4",
                $"after the last undo the texts are the file's ({TextOf(1)} | {TextOf(3)} | {TextOf(9)} | {TextOf(4)})");
+        // an edit tells itself as its undo does: an Enter its two halves, what else reads otherwise beside them
+        FastDocViewEditResult entered = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = 7, Offset = 2 });
+        Expect(entered.BlocksChanged is [{ First: 7, OldLast: 7, NewLast: 8, Renumbered: null, NotesFrom: null, RenumbersFrom: null, IsWhole: false }], $"an Enter tells its own blocks, 7 ({entered.BlocksChanged.Length} ranges)");
+        FastDocViewEditResult joined = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "join", Block = 7 });
+        Expect(joined.BlocksChanged is [{ First: 7, OldLast: 8, NewLast: 7, IsWhole: false }], $"and a join ({joined.BlocksChanged.Length} ranges)");
         // two Enters far from each other undone at once: each its own range, in the order undone
         foreach (int block in new[] { 20, 200 }) documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = block, Offset = 2 });
         FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
         Expect(enters.BlockCount == 301 && enters.BlocksChanged is [{ First: 200, OldLast: 201, NewLast: 200 }, { First: 20, OldLast: 21, NewLast: 20 }],
-               $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged?.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}") ?? [])})");
+               $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}"))})");
         // the version a blocks reply carries: raised by what changed the copy, the edit's own in its result, carried on by a save
         int Version() => documents.Blocks(opened.DocumentId, 0, 1).Version;
         FastDocViewEditResult Edited(string action, int block = 0) => documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action, Block = block, Offset = 2 });
@@ -180,7 +188,7 @@ public static class FastDocViewNotebookStartCheck
         Expect(Edited("split", 5).Version == before + 1 && Version() == before + 1, "an Enter raises it by one");
         Expect(Edited("undo").Version == before + 2 && Edited("redo").Version == before + 3 && Edited("undo").Version == before + 4, "an undo and a redo raise it too");
         Expect(Edited("flush").Version == before + 4 && Version() == before + 4, "a flush does not");
-        while (Edited("undo").BlocksChanged is { Length: > 0 }) { }
+        while (Edited("undo").BlocksChanged.Length > 0) { }
         int emptied = Version();
         Expect(Edited("undo").Version == emptied && Version() == emptied, "nor an undo with nothing to undo");
         try { Edited("split", 100_000); Expect(false, "a split past the end is refused"); }
@@ -253,21 +261,22 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult again = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "start" });
         Expect(!again.Recovered && !again.DroppedEdits && again.BlockCount == started.BlockCount, "start again on the same copy: no error, nothing replayed");
 
-        // undo / redo of an edit in place tell the blocks the edit changed; several steps at once: none (their whole range)
+        // undo / redo of an edit in place tell the blocks the edit changed; several steps at once: those of all
         FastDocViewEditArgs Replace(string query, string text) => new() { DocumentId = opened.DocumentId, Action = "replacePlain", Block = 0, Offset = 0,
             EndBlock = started.BlockCount - 1, EndOffset = int.MaxValue, Query = query, Text = text };
         FastDocViewEditResult replaced = documents.Edit(Replace(" ", "  "));
-        if (replaced.ChangedBlocks is { Length: > 0 } changed)
+        if (Blocks(replaced) is { Length: > 0 } changed)
         {
             FastDocViewEditResult undone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
-            Expect(undone.ChangedBlocks is { } u && u.SequenceEqual(changed), $"one undo of a Replace All tells its {changed.Length / 2} block ranges");
+            Expect(Blocks(undone) is { } u && u.SequenceEqual(changed), $"one undo of a Replace All tells its {changed.Length / 2} block ranges");
             FastDocViewEditResult redone = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
-            Expect(redone.ChangedBlocks is { } r && r.SequenceEqual(changed), "its redo tells them too");
+            Expect(Blocks(redone) is { } r && r.SequenceEqual(changed), "its redo tells them too");
             documents.Edit(Replace("  ", "   "));
             FastDocViewEditResult twoSteps = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
-            Expect(twoSteps.ChangedBlocks is null, "two undo steps at once tell no blocks");
+            static IEnumerable<int> Each(int[] pairs) => Enumerable.Range(0, pairs.Length / 2).SelectMany(k => Enumerable.Range(pairs[2 * k], pairs[2 * k + 1] - pairs[2 * k] + 1));
+            Expect(Blocks(twoSteps) is { } both && Each(both).SequenceEqual(Each(changed)), "two undo steps at once, both in place, tell the blocks of both");
         }
-        else Expect(false, $"a Replace All of the spaces changed blocks in place (changed: {replaced.ChangedBlocks?.Length ?? -1})");
+        else Expect(false, $"a Replace All of the spaces changed blocks in place (changed: {Blocks(replaced)?.Length ?? -1})");
 
         FastDocViewSaveCopyResult first = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = opened.DocumentId });
         FastDocViewSaveCopyResult second = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = opened.DocumentId });

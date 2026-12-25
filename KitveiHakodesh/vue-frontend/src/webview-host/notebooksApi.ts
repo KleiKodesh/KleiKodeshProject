@@ -33,12 +33,8 @@ export interface FastDocViewEditResult {
   skippedTables: number
   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
   replaced?: number
-  /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
-  changedBlocks?: number[] | null
-  /** an edit in place whose list paragraph that ends a section got its first text or lost its last: the blocks from this one on show other numbers; null: none */
-  renumbersFrom?: number | null
-  /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
-  blocksChanged?: FastDocViewBlocksChange[] | null
+  /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
+  blocksChanged?: FastDocViewBlocksChange[]
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
@@ -54,8 +50,14 @@ export interface FastDocViewBlocksChange {
   first: number
   oldLast: number
   newLast: number
-  /** the blocks from this one on show other numbers (a list, a note, a counted field); null: none */
+  /** the lists that count otherwise after the range: the items of `list` (null: of any) in [first, end) whose label shows one of `levels` (a bit each) */
+  renumbered?: { list: number | null; levels: number; first: number; end: number }[] | null
+  /** the notes of the blocks from this one on have another number; null: none */
+  notesFrom?: number | null
+  /** every block from this one on may read otherwise (a counted field); null: none */
   renumbersFrom?: number | null
+  /** what a field elsewhere may read of the changed blocks is another now */
+  isReadElsewhere?: boolean
   /** any block may look otherwise (a style, a section): drawn whole again */
   isWhole: boolean
   /** the blocks really changed, [first, last] pairs; null: the whole range */

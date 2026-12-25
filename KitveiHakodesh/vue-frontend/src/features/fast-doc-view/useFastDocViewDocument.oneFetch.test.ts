@@ -4,6 +4,7 @@ import { effectScope, watch } from 'vue'
 import { FAST_DOC_VIEW_SOURCE_CHANGED, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { acquireSharedOpen, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
+import type { PagedEditReach } from '@fast-doc-view-paged'
 
 /**
  * How many times the page asks the service for blocks while they are edited: one fetch of a place runs at a time, what an edit
@@ -11,9 +12,12 @@ import { useFastDocViewDocument } from './useFastDocViewDocument'
  */
 
 /** The service: a file of paragraphs behind a lock, one call at a time in the order asked, each `ms.blocks` / `ms.edit` long. */
-function fileOf(paragraphs: number, ms: { blocks: number; edit: number }) {
+function fileOf(paragraphs: number, ms: { blocks: number; edit: number }, isItem: (text: string) => boolean = () => false) {
   const texts = Array.from({ length: paragraphs }, (_, i) => `p${i}`)
   const asked: { id: string; first: number; count: number }[] = []
+  /** Block `index` as drawn: an item of the one list (`isItem`) with its number in it. */
+  const drawn = (index: number) => isItem(texts[index]!) ? `${texts.slice(0, index + 1).filter(isItem).length}. ${texts[index]}` : texts[index]!
+  const blockOf = (index: number) => ({ index, kind: 'paragraph', html: drawn(index), notes: [], ...(isItem(texts[index]!) ? { list: 1, levels: 1 } : {}) })
   let running = 0, most = 0, opens = 0, version = 0
   let lock: Promise<unknown> = Promise.resolve()
   const inTurn = <T>(wait: number, run: () => T): Promise<T> => {
@@ -34,7 +38,7 @@ function fileOf(paragraphs: number, ms: { blocks: number; edit: number }) {
     blocks: async (id: string, first: number, count: number) => {
       asked.push({ id, first, count })
       most = Math.max(most, ++running)
-      const reply = await inTurn(ms.blocks, () => id !== `doc-${opens}` ? null : { version, blockCount: texts.length, blocks: texts.slice(first, first + count).map((html, i) => ({ index: first + i, kind: 'paragraph', html, notes: [] })) })
+      const reply = await inTurn(ms.blocks, () => id !== `doc-${opens}` ? null : { version, blockCount: texts.length, blocks: texts.slice(first, first + count).map((_, i) => blockOf(first + i)) })
       running--
       if (!reply) throw new Error(`[${FAST_DOC_VIEW_SOURCE_CHANGED}] no such document`)          // a save gave it a new id
       return reply
@@ -42,7 +46,7 @@ function fileOf(paragraphs: number, ms: { blocks: number; edit: number }) {
   } as unknown as FastDocViewApi
   /** An edit made and answered: the version it gave the file. A save (`isSave`) changes nothing. */
   const edit = (run: () => void, isSave = false) => inTurn(ms.edit, () => { run(); return isSave ? version : ++version })
-  return { api, texts, asked, summary, most: () => most, edit, forget: () => { asked.length = 0; most = 0 } }
+  return { api, texts, drawn, asked, summary, most: () => most, edit, forget: () => { asked.length = 0; most = 0 } }
 }
 
 /** The owner's edit queue (useNotebookDocument `enqueue`): edits, saves and the reads among them, one at a time. */
@@ -93,13 +97,16 @@ describe('one fetch of a place at a time', () => {
   beforeEach(() => { vi.useFakeTimers(); queue = Promise.resolve() })
   afterEach(() => { vi.useRealTimers() })
 
+  /** An edit that reaches everything after it (a counted field, a list to the end): what is asked for then is the most an edit can cause. */
+  const ALL_AFTER = (first: number): PagedEditReach => ({ renumbersFrom: first })
+
   /** The editor's Enter in block `at`: drawn at once, sent after the edits before it, told when the service has made it. */
-  function enter(file: ReturnType<typeof fileOf>, editor: SharedOpenHandle, view: ReturnType<typeof useFastDocViewDocument>, at: number, name: string) {
+  function enter(file: ReturnType<typeof fileOf>, editor: SharedOpenHandle, view: ReturnType<typeof useFastDocViewDocument>, at: number, name: string, reach = ALL_AFTER(at)) {
     const text = view.blockAt(at)!.html
     view.drawLocally(at, at, [{ kind: 'paragraph', html: text }, { kind: 'paragraph', html: name }])
     return enqueue(async () => {
       const version = await file.edit(() => { file.texts.splice(at + 1, 0, name) })
-      editor.noteContentChanged({ kind: 'blocks', version, first: at, oldLast: at, newLast: at + 1, origin: view.origin, madeBy: view.origin })
+      editor.noteContentChanged({ kind: 'blocks', version, first: at, oldLast: at, newLast: at + 1, origin: view.origin, madeBy: view.origin, reach })
     })
   }
 
@@ -160,7 +167,7 @@ describe('one fetch of a place at a time', () => {
     const turn = () => vi.advanceTimersByTimeAsync(1)
     let allTold = () => {}
     editor.tellsChanges(() => new Promise<void>((resolve) => { allTold = resolve }))
-    const tell = (edit: Edit) => editor.noteContentChanged({ ...edit, version: ++version } as FastDocViewContentChange)
+    const tell = (edit: Edit) => editor.noteContentChanged({ ...(edit.kind === 'blocks' && edit.newLast !== edit.oldLast ? { reach: ALL_AFTER(edit.first) } : {}), ...edit, version: ++version } as FastDocViewContentChange)
     return { view, editor, tell, allTold: () => allTold(), asked, opens: () => opens, answer: async (k: number, error?: Error, version?: number, blockCount?: number) => { replies[k]!(error, version, blockCount); await turn() }, turn, done: async () => { scope.stop(); await editor.release() } }
   }
   const SPLIT = [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }]
@@ -443,7 +450,7 @@ describe('one fetch of a place at a time', () => {
         view.drawLocally(at - 1, at, [{ kind: 'paragraph', html: joined }])
         void enqueue(async () => {
           const version = await file.edit(() => { file.texts.splice(at - 1, 2, joined) })
-          editor.noteContentChanged({ kind: 'blocks', version, first: at - 1, oldLast: at, newLast: at - 1, origin: view.origin, madeBy: view.origin })
+          editor.noteContentChanged({ kind: 'blocks', version, first: at - 1, oldLast: at, newLast: at - 1, origin: view.origin, madeBy: view.origin, reach: ALL_AFTER(at - 1) })
         })
         window.start = Math.min(window.start, at - 1)
         window.end = window.start + 87
@@ -779,6 +786,85 @@ describe('one fetch of a place at a time', () => {
       scope.stop()
       await editor.release()
     })
+
+  for (const paragraphs of [1_000, 50_000]) for (const hasList of [false, true])
+    it(`60 Enters, one after the other, ${paragraphs} paragraphs, ${hasList ? 'a list of three items after them' : 'no list'}: only what each made and reaches is read again`, async () => {
+      const file = fileOf(paragraphs, { blocks: 5, edit: 3 }, (text) => hasList && ['p70', 'p72', 'p74'].includes(text) || text.startsWith('item'))
+      const { view, scope, settled } = await viewOf(file.api, { start: 0, end: 150 })
+      const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
+      await settled()
+      await vi.advanceTimersByTimeAsync(500)
+      file.forget()
+      for (let press = 0; press < 60; press++) {
+        // with a list the new paragraph is an item of it: the three after count one more
+        await until(enter(file, editor, view, press, hasList ? `item${press}` : `n${press}`, hasList ? { renumbered: [{ list: 1, levels: 1, first: press + 2, end: paragraphs + press + 1 }] } : {}))
+        await settled()
+        await vi.advanceTimersByTimeAsync(500)
+      }
+      const read = file.asked.reduce((sum, { count }) => sum + count, 0)
+      // the two halves; with the list from them to its last item, at most 75 rows further
+      expect(file.asked.length).toBe(60)
+      if (hasList) expect(read).toBeLessThanOrEqual(60 * 78)
+      else expect(read).toBe(60 * 2)
+      expect(shown(view, 0, 150)).toEqual(Array.from({ length: 150 }, (_, i) => file.drawn(i)))
+      scope.stop()
+      await editor.release()
+    })
+
+  it('random Enters, joins and letters of two views in a document with a list: what is kept is what the file holds', async () => {
+    let seed = 11
+    const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below
+    const isItem = (text: string) => text.startsWith('item')
+    let kept = 0
+    for (let run = 0; run < 200; run++) {
+      const began = seed
+      const file = fileOf(200, { blocks: 1 + random(20), edit: 1 + random(5) }, isItem)
+      for (let index = 0; index < 200; index++) if (random(3) === 0) file.texts[index] = `item ${index}`
+      const { view, scope, settled } = await viewOf(file.api, { start: 0, end: 120 })
+      const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+      editor.tellsChanges(settledEdits)
+      await settled()
+      /** Blocks [first, oldLast] are `texts` now, told as the service tells it: the list from there on when it counts otherwise. */
+      const change = (first: number, oldLast: number, texts: string[], isOwn: boolean) => enqueue(async () => {
+        let reach: PagedEditReach = {}
+        const version = await file.edit(() => {
+          const gone = file.texts.splice(first, oldLast - first + 1, ...texts)
+          if (gone.filter(isItem).length !== texts.filter(isItem).length) reach = { renumbered: [{ list: 1, levels: 1, first: first + texts.length, end: file.texts.length }] }
+        })
+        editor.noteContentChanged({ kind: 'blocks', version, first, oldLast, newLast: first + texts.length - 1, reach, ...(isOwn ? { origin: view.origin, madeBy: view.origin } : {}) })
+      })
+      for (let step = 0; step < 25; step++) {
+        const at = random(110), name = `${random(2) === 0 ? 'item' : 'n'} r${run}s${step}`, kind = random(4)
+        if (kind === 0) {          // Enters of this view, one or two before the file has the first
+          const at2 = at + 1 + random(20)
+          for (const place of random(2) === 0 ? [at] : [at, at2]) {
+            const text = `${name} at ${place}`
+            view.drawLocally(place, place, [{ kind: 'paragraph', html: 'drawn' }, { kind: 'paragraph', html: text }])
+            void change(place, place, [`n ${text}`, text], true)
+          }
+        } else if (kind === 1) void change(at, at + 1, [name], false)
+        else if (kind === 2) void change(at, at, [name], false)
+        else void change(at, at, [name, `n ${name}`], false)
+        // another view's edit of the count comes once this one's Enters are in the file (crossing ones: the test below)
+        if (kind !== 2 || random(2) === 0) await until(queue)
+        await vi.advanceTimersByTimeAsync(random(15))
+      }
+      await until(queue)
+      await settled()
+      await vi.advanceTimersByTimeAsync(500)
+      const count = view.blockCount.value
+      expect(count).toBe(file.texts.length)
+      for (let index = 0; index < count; index++) if (view.isBlockFresh(index)) {
+        kept++
+        if (view.blockAt(index)!.html !== file.drawn(index)) throw new Error(`run ${run} (seed ${began}): block ${index} is kept as "${view.blockAt(index)!.html}", the file has "${file.drawn(index)}"`)
+      }
+      expect(shown(view, 0, 120)).toEqual(Array.from({ length: 120 }, (_, i) => file.drawn(i)))
+      scope.stop()
+      await editor.release()
+    }
+    expect(kept).toBeGreaterThan(200 * 120)
+  })
 
   it('random edits, joins, deletes over paragraphs, undos, Replace All, saves, held blocks and other readers while fetches are out: what is kept, and what a reader is given, is what the file holds', async () => {
     let seed = 7

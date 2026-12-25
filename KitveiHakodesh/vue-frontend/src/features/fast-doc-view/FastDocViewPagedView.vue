@@ -5,7 +5,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
 // Fontwork and shape text, and the document's own colour variables.
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { withEndnotes, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
+import { withEndnotes, type PagedDocumentSource, type PagedEditReach, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
@@ -181,6 +181,8 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       return Promise.all(blocks.map(async block => ({
         index: block.index,
         html: await shownHtmlOf(block),
+        // what an edit elsewhere is checked against (isReached)
+        list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks,
         notes: await Promise.all((block.notes?.length ? notesByBlock.get(block.index) ?? [] : []).map(async note => ({
           kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
         }))),
@@ -318,7 +320,7 @@ async function notesChanged(kind: 'list' | 'text'): Promise<void> {
   if (now === before) {
     if (now > 0) await host.value?.blocksRefetched(body, body + now - 1)
   // from the body's last block: with no endnote before (or left) there is no endnote block to name
-  } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now)
+  } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now, {})
 }
 
 defineExpose({
@@ -339,11 +341,11 @@ defineExpose({
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
-  /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+  blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve(),
+  /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. `reach`: what else reads otherwise. */
+  blocksChanged: (first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null = null, drawnHtml?: string) => {
     source?.renumber(first, oldLast, newLast)
-    return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
+    return host.value?.blocksChanged(first, oldLast, newLast, reach, keep, drawnHtml) ?? Promise.resolve()
   },
 })
 </script>

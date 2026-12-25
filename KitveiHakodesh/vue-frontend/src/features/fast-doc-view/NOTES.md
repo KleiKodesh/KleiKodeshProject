@@ -20,7 +20,7 @@ nearer to that) and src/vs/editor/browser/view/viewLayer.ts.
 | Changes meanwhile | `_fetchDocumentSemanticTokensNow`: `onDidChangeContent` pushes to `pendingChanges` | `fileChanged` -> `fileChanges`, kept while a fetch runs; the running fetches' own numbers move too (`InFlightSpan`) | Each of ours has the version it gave the file, as a reply may hold some of them already |
 | The reply | `_setDocumentSemanticTokens`: the tokens are moved through `pendingChanges` (sparseMultilineTokens.ts `applyEdit`) and kept. `_requestRange`: `requestVersionId = model.getVersionId()` before, all dropped on another one after | `fetchBlocks`: the reply says its version; `whereNow` moves each block through the changes of a higher version, then through the edits drawn here and not in the file. A block a change replaced goes; one it may have changed is kept only where nothing is drawn, and read again. A reply of a version not told yet waits for its notice; never told, the reply itself is the notice (`whenTold`) | There the request knows its version; ours is read in another process, so the reply tells it. Theirs is dropped as the change is the user's and a new request is due; ours would be a row blank for another round trip. The notice of an edit already made is on its way, so the wait is short |
 | Asked again | `rescheduleIfNeeded`: once, if anything changed meanwhile | the next round of `bringWindow`: once, only the blocks a change reached | Theirs covers the document |
-| The rows shown, the file changed since their ask began | viewportSemanticTokens.ts `onDidChangeModelContent`: `_cancelAll`, `_tokenizeViewportNow` asks for the whole visible ranges again | `askFor` (`isChangedSince`): from the first old row to the last in one request | Asked for one by one, a reply read after the next Enter lacks a row of the window; the round for it leaves the others old, and each two Enters add a piece. Live, 60 Enters with the end in a second window: 873 requests, up to 32 at once, every second row (run 51697616565) |
+| The rows shown, the file changed since their ask began | viewportSemanticTokens.ts `onDidChangeModelContent`: `_cancelAll`, `_tokenizeViewportNow` asks for the whole visible ranges again | `askFor`: rows not had with others between them are one request, up to its 100 blocks (a list's items are scattered too) | Asked for one by one, a reply read after the next Enter lacks a row of the window; the round for it leaves the others old, and each two Enters add a piece. Live, 60 Enters with the end in a second window: 873 requests, up to 32 at once, every second row (run 51697616565) |
 | When | `RunOnceScheduler`, languageFeatureDebounce.ts: 300-2000 ms (100-500 for the viewport) | what is on screen: as soon as the reply is back | Colors may come late, text may not. The round trip spaces the asks |
 | An edit drawn here, not in the file yet | none: the model is in the process | A block with nothing to show (a jump, a scroll) is read at once by the file's numbers (`numberToRead`: `inFile`), and placed by `whereNow` whatever was made or drawn meanwhile. A block still shown waits for `drawsInFile` | A block shown would be old again with the next of those edits; meanwhile it shows its drawing, moved with the Enters (only list, note and field numbers can be old) |
 | Beyond the screen | viewportSemanticTokens.ts `_tokenizeViewportNow`: `getVisibleRangesPlusViewportAboveBelow`, scheduled again by each scroll and each change (100 ms and up) | `readAhead`: after a scroll at once, in its direction; after a change, and with an edit drawn here not in the file yet, both sides, once the edits rest for 100 ms (`readAheadOnceEditsRest`, on the clock of the window the view is in). While edits go on (`keepRowsBeyondDrawn`): a side as soon as a row within 50 of the window there has no drawing at all, since each join or Enter brings one in; only the rows with none, and one such read at a time. A row scrolled to whose drawing is old is mounted with it (`ensureBlocks` resolves) and read again meanwhile | Theirs may come late: a line without colors is still text. A row without its block is blank |
@@ -58,16 +58,21 @@ Limit: another holder's change of the block count while this view's own Enters a
 past it waits until those are in the file. The Enters' places are the view's from before that change, and the notebook does not move them:
 it draws the view whole once they are in (useNotebookDocument.ts `stale`).
 
-Not changed here: an Enter in one view still marks every cached block after it stale (`markStaleFrom`: list numbers may have
-changed), so a second window further down reads its window again on each Enter (the blocks before the Enter it keeps: useNotebookDocument.ts
-`applyEdit` no longer has the other views drawn whole from the file for it). Ending that needs the service to tell which
-blocks a change renumbers.
+## What an edit changes elsewhere
 
-The Pages view pays more for the same rule: its own cache drops every block after an Enter too (pagedBlockCache.ts `splice`, the count
-changed), so each Enter reads the pages laid out again - up to the last one shown - and one pass more, asked for ahead
-(pagedLayout.ts `measurePass`) and dropped by the next Enter. Measured (live 51691375439): 920 requests for 60 presses, 8 a press at
-first, 16 once more pages are shown; one window of the continuous view: 4. It was so before this work. It ends with the list numbers:
-both caches keep and shift what no list renumbers, and the pass ahead is asked for only while the edit has pages left to replace.
+An Enter used to make every block after it old, in the view's cache and the pages', as its list number might have changed. Now the file tells it.
+
+| Step | VS Code / LibreOffice | Ours |
+|---|---|---|
+| The edit tells what it changed | textModel.ts `_doApplyEdits` (an undo by the same way, `_applyUndo`): `ModelRawLinesInserted` and the like name the lines. SwNumberTree.cxx `SwNumberTreeNode::NotifyInvalidChildren` tells the later items of a list | FastDocView's `DocxEditOutcome.Told` -> service `BlocksChanged`, for an edit, an undo and a redo alike: the range, and beside it lists by level and from where to where, notes, fields (`PagedEditReach`). Named, never listed block by block |
+| To the views | `onDidChangeContent` | useNotebookDocument.ts `applyEdit` -> `FastDocViewContentChange.reach`. A view's own drawn edit, and one that changes the count, is told by the blocks it is of, since the places after them move by it; the rest of the file's range goes in `reach.beside` |
+| The lines after it | viewLayer.ts `RenderedLinesCollection.onLinesInserted`: kept, their number moved | `cache.splice` moves them; `reachBlocks` marks old only what `isReached` says (one rule with the pages, pagedBlockCache.ts): a list item by the list and levels its label shows, a note, a field |
+| Replies under way | `pendingChanges` | `FileChange.reach`: `whereNow` asks the same rule of each block of the reply |
+| An edit drawn here, not in the file yet | none | `movedReach`: what the file tells is moved through those edits to the view's numbers. Where another holder's edit crossed them they no longer tell the numbers (`isMapped`): everything from there on is read again once they are in |
+| The Pages view | | `PagedView.blocksChanged` / `blocksChangedInPlace` take the `reach`. What reaches the page typed into waits until the editor lets the typed block go (`dueAfterTyping`) |
+
+Work: an Enter reads its two halves again, and the items after it that are cached, in one request (`askFor` joins them), whatever the document's length.
+An edit of a style others are in, or of a section, is told as the whole document.
 
 Key to paint is another matter: an Enter draws every row below it again, as rows are keyed by their index (WindowedScroller.vue
 `renderedGroups`, key `r${index}`; nobody calls `replaceRows` for an Enter), so each is given its neighbour's HTML. VS Code keeps

@@ -93,6 +93,11 @@ export interface FastDocViewBlock {
   /** Drawn before the index was final with something only the final index knows (an .odt connector
    * glued to shapes in other blocks): fetched again once the index is complete. */
   provisional?: boolean
+  /** The list its label is counted in (null: no number), and the levels, a bit each, whose numbers the label shows. */
+  list?: number | null
+  levels?: number
+  /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
+  readsOtherBlocks?: boolean
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */
