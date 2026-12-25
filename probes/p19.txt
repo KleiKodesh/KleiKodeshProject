@@ -1,0 +1,30 @@
+describe('PROBE19', () => {
+  const items = (text: string) => [...text].map((char): Item => ({ char, isDeleted: false }))
+  const tick = (wait = 0) => new Promise<void>((resolve) => setTimeout(resolve, wait))
+  it('all', async () => {
+    for (const [from, to] of [[1, 5], [5, 1]] as const) for (const gap of [0, 5, 30]) for (const what of ['end', 'home', 'shiftRight', 'newsel', 'newsel+end', 'newsel pointer', 'newcaret']) for (const lag of [0, 5]) {
+      vi.mocked(showToast).mockClear(); let e = ''
+      const t = setUp([items('zz'), items('abcdef'), items('mnop')], () => tick(4))
+      try {
+        t.click(0, 1); t.send('insertParagraph'); await tick()
+        const row = Number([...t.host.children].findIndex((one) => one.textContent === 'abcdef'))
+        t.select(2, 4, row); t.send('deleteContentBackward'); t.state.mountsRows = false
+        await vi.waitFor(() => expect(t.file()[2]).toBe('abef'), { interval: 1 }); await tick(5)
+        t.select(from, to, 2); await tick(gap)
+        const key = (key: string, control: boolean) => t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: control, shiftKey: true, bubbles: true, cancelable: true }))
+        const n = t.rootOf(3)!.firstChild!
+        if (what === 'newsel pointer') t.select(1, 3, 3)
+        else if (what.startsWith('newsel')) { getSelection()!.setBaseAndExtent(n, 1, n, 3); await tick(lag); document.dispatchEvent(new Event('selectionchange')) }
+        if (what === 'newcaret') { getSelection()!.collapse(n, 2); await tick(lag); document.dispatchEvent(new Event('selectionchange')) }
+        await tick(lag)
+        if (what === 'end' || what === 'newsel+end') key('End', true)
+        if (what === 'home') key('Home', true)
+        if (what === 'shiftRight') key('ArrowRight', false)
+        await tick(lag)
+        t.send('insertText', { char: 'Y', isDeleted: false })
+        t.state.mountsRows = true; t.refresh(); await vi.waitFor(() => expect(t.isIdle()).toBe(true), { timeout: 700 }); await tick(30)
+      } catch (x) { e = ' ERR ' + String(x).slice(0, 90) }
+      console.log(`P ${from}-${to} ${gap}ms ${what} lag ${lag} => ${JSON.stringify(t.file())} told ${(showToast as any).mock.calls.length}${e}`); stop!()
+    }
+  }, 200000)
+})

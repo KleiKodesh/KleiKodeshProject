@@ -1,0 +1,50 @@
+describe('PROBE7', () => {
+  const wait = (n = 60) => new Promise((r) => setTimeout(r, n))
+  const pin = (t: any, on: boolean) => t.rootOf(1)!.closest('[data-index]')!.classList.toggle('pinned-out-of-window', on)
+  const comp = (t: any, s: string) => { t.ime.start(); t.ime.draws(s) }
+  const P = (name: string, f: () => Promise<any>) => it(name, async () => {
+    vi.mocked(showToast).mockClear()
+    const t = await f(); let idle = 'idle'
+    try { await t.idle(); await t.editor.flush(); await wait(100); await t.idle() } catch { idle = 'NOT IDLE' }
+    console.log('RES ' + name + ' => ' + JSON.stringify(t.file()) + ' toasts ' + (showToast as any).mock.calls.length + ' ' + idle) })
+  for (const box of [false, true]) for (const saved of [false, true]) for (const [where, at] of [['before', 0], ['at the caret', 2], ['inside the word', 3], ['after', 4]] as const) {
+    if (!saved && at === 3) continue
+    P(`1 box ${box} saved ${saved} other types ${where}`, async () => {
+      const t = setUp(['אב', '1234']); t.caretAt(1, 2); if (box) pin(t, true)
+      comp(t, 'נס'); if (saved) { await t.editor.flush(); await wait() }
+      t.othersEdit(1, { offset: Math.min(at, t.file()[1]!.length), length: 0, text: 'Z' }); await wait(10)
+      if (box) pin(t, false); t.ime.draws('ק'); t.ime.end('נסק'); return t })
+  }
+  for (const saved of [false, true]) P(`2 selection, other types inside it, saved ${saved}`, async () => {
+    const t = setUp(['אב', '1234']); const n = t.rootOf(1)!.firstChild!; getSelection()!.setBaseAndExtent(n, 1, n, 3); document.dispatchEvent(new Event('selectionchange'))
+    t.ime.start(); getSelection()!.getRangeAt(0).deleteContents(); t.ime.draws('נ'); if (saved) { await t.editor.flush(); await wait() }
+    t.othersEdit(1, { offset: 2, length: 0, text: 'Z' }); await wait(10); t.ime.end('נס'); return t })
+  const gate = (t: any) => { let o = () => {}; t.state.editGate = new Promise((r) => { o = r as any }); return async () => { o(); t.state.editGate = null; await wait() } }
+  for (const [what, block, offset, type] of [['Enter', 1, 2, 'insertParagraph'], ['join', 1, 0, 'deleteContentBackward']] as const) for (const save of [0, 1, 2]) for (const key of [false, true]) P(`3 ${what} being made${key ? ', x' : ''}, word, ${save} saves`, async () => {
+    const t = setUp(['אב', '1234']); t.caretAt(block, offset); const open = gate(t); t.send(type); await wait(20)
+    if (key) { t.send('insertText', 'x'); await wait(20) }
+    comp(t, 'נ'); await wait(20); if (save) { void t.editor.flush(); await wait(20) } if (save > 1) { await open(); await t.editor.flush(); await wait() }
+    t.ime.end('נס'); await wait(20); if (save < 2) await open(); return t })
+  for (const type of ['insertParagraph', 'deleteContentBackward']) P(`3b paste being made, ${type}, word, save, end`, async () => {
+    const t = setUp(['אב', '1234']); t.caretAt(1, 2); const open = gate(t); void t.editor.pasteContent(['p']); await wait(20); t.send(type); await wait(20); comp(t, 'נ'); void t.editor.flush(); await wait(20); t.ime.end('נס'); await wait(20); await open(); return t })
+  P('4 Backspace at a start waits for its row, save, then x', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 0); pin(t, true); t.send('deleteContentBackward'); void t.editor.flush(); await wait(20); pin(t, false); t.send('insertText', 'x'); return t })
+  P('4b Backspace at a start waits, word, save, end', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 0); pin(t, true); t.send('deleteContentBackward'); comp(t, 'נ'); void t.editor.flush(); await wait(20); pin(t, false); t.ime.end('נס'); return t })
+  for (const saved of [false, true]) P(`5 word, other types above, undo, commit comes as text; saved ${saved}`, async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); comp(t, 'נס'); if (saved) { await t.editor.flush(); await wait() } t.othersEdit(0, { offset: 0, length: 0, text: 'Z' }); await wait(20); t.editor.undo(); await wait(60); return t })
+  P('5b word in the row, undo at once', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); comp(t, 'נס'); t.editor.undo(); await wait(60); return t })
+  P('5c word, undo, end event comes anyway', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); comp(t, 'נס'); t.editor.undo(); t.ime.end('נס'); await wait(60); return t })
+  P('8 dropped saved word, then an emoji with no key', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); comp(t, 'נס'); await t.editor.flush(); await wait(); t.drawRow(1); await wait(); if (t.send('insertText', '!')) t.ime.draws('!'); return t })
+  P('9 a row never drawn: a save resolves', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); t.state.mountsRows = false; t.send('insertParagraph'); t.send('insertText', 'x'); comp(t, 'נ'); const b = Date.now(); await t.editor.flush(); console.log('TIME 9', Date.now() - b); t.state.mountsRows = true; t.draw(); t.ime.end('נ'); return t })
+  P('9b paste whose row never comes, keys, save resolves', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); t.state.mountsRows = false; void t.editor.pasteContent(['a', 'b']); await wait(20); t.send('insertText', 'x'); const b = Date.now(); await t.editor.flush(); console.log('TIME 9b', Date.now() - b); t.state.mountsRows = true; t.draw(); return t })
+  P('9c frames stopped, two keys through the model, save', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); const raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; t.state.mountsRows = false; void t.editor.pasteContent(['a', 'b']); await wait(20); t.send('insertText', 'x'); t.send('insertText', 'y'); const b = Date.now(); const r = await Promise.race([t.editor.flush().then(() => 'done'), wait(1500).then(() => 'HANGS')]); console.log('TIME 9c', r, Date.now() - b, JSON.stringify(t.file())); window.requestAnimationFrame = raf; t.state.mountsRows = true; t.draw(); return t })
+  P('9d frames stopped, pastes one after another, save', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); const raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; t.state.mountsRows = false; void t.editor.pasteContent(['a', 'b']); await wait(20); void t.editor.pasteContent(['c']); const b = Date.now(); const r = await Promise.race([t.editor.flush().then(() => 'done'), wait(1500).then(() => 'HANGS')]); console.log('TIME 9d', r, Date.now() - b, JSON.stringify(t.file())); window.requestAnimationFrame = raf; t.state.mountsRows = true; t.draw(); return t })
+})
+describe('PROBE8', () => {
+  const wait = (n = 60) => new Promise((r) => setTimeout(r, n))
+  const comp = (t: any, s: string) => { t.ime.start(); t.ime.draws(s) }
+  const P = (name: string, f: () => Promise<any>) => it(name, async () => { vi.mocked(showToast).mockClear(); const t = await f(); try { await t.idle() } catch { console.log('NOT IDLE') } await wait(150); console.log('RES ' + name + ' => ' + JSON.stringify(t.file()) + ' toasts ' + JSON.stringify((showToast as any).mock.calls.map((c: any) => String(c[0]).slice(0, 60)))) })
+  P('refused Enter, word composed behind it, ends', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); t.state.mountsRows = false; t.state.refuses = true; t.send('insertParagraph'); comp(t, 'נ'); await wait(20); t.state.refuses = false; t.state.mountsRows = true; t.draw(); t.ime.end('נס'); return t })
+  P('refused Enter, word ended before the refusal', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); let o = () => {}; t.state.editGate = new Promise((r) => { o = r as any }); t.state.mountsRows = false; t.state.refuses = true; t.send('insertParagraph'); comp(t, 'נ'); t.ime.end('נס'); await wait(20); o(); t.state.editGate = null; await wait(20); t.state.refuses = false; t.state.mountsRows = true; t.draw(); return t })
+  P('refused Enter, x, a save before the refusal', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); let o = () => {}; t.state.editGate = new Promise((r) => { o = r as any }); t.state.mountsRows = false; t.state.refuses = true; t.send('insertParagraph'); t.send('insertText', 'x'); void t.editor.flush(); await wait(20); o(); t.state.editGate = null; await wait(20); t.state.refuses = false; t.state.mountsRows = true; t.draw(); return t })
+  P('refused join, x', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 0); t.state.mountsRows = false; t.state.refuses = true; t.send('deleteContentBackward'); t.send('insertText', 'x'); await wait(20); t.state.refuses = false; t.state.mountsRows = true; t.draw(); await wait(); console.log('caret', JSON.stringify(t.caret())); return t })
+  P('two saves, the read of the second fails once, later keys', async () => { const t = setUp(['אב', '1234']); t.caretAt(1, 2); comp(t, 'נ'); await t.editor.flush(); await wait(); t.session.paragraphText.mockRejectedValueOnce(new Error('read')); t.othersEdit(1, '12נ34ZZ'); t.ime.end('נס'); return t })
+})

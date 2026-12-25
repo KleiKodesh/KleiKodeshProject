@@ -1,0 +1,13 @@
+describe('PROBE13', () => {
+  const wait = (n = 60) => new Promise((r) => setTimeout(r, n))
+  for (const [keys, oth, n] of [['abc', true, 1], ['abc', true, 2], ['abc', false, 2], ['', true, 2], ['a', true, 2], ['abc', true, 3]] as const) for (const settle of [20, 300]) it('x' + keys + oth + n + settle, async () => {
+    const t = setUp(['אבגד', '12345678', 'הוזח']); (t.state as any).renumbers = true; t.caretAt(1, 4); const log: string[] = []
+    for (const k of keys) typeAtCaret(t, k)
+    const c = (w: string) => log.push(w + ' ' + t.caret().block + ':' + t.caret().offset + ' ' + t.file().slice(1, -1).join('/') + ' edits ' + t.edits.length)
+    t.send('insertParagraph'); await t.idle(); await wait(settle); document.dispatchEvent(new Event('selectionchange')); await wait(5); c('E1')
+    if (oth) t.othersEdit(1, { offset: 5, length: 0, text: 'ZZ' }); await wait(settle); c('oth')
+    for (let i = 0; i < n; i++) { t.send('insertParagraph'); await wait(settle); c('E') }
+    typeAtCaret(t, 'd'); await wait(settle); await t.idle(); c('d')
+    console.log('LOG ' + keys + ' ' + oth + ' ' + settle + ' ' + log.join(' | ') + ' ' + JSON.stringify(t.edits.map((e: any) => [e.action, e.block, e.offset, e.text])))
+  })
+})

@@ -1,0 +1,16 @@
+describe('PROBE10', () => {
+  const wait = (n = 60) => new Promise((r) => setTimeout(r, n))
+  const first = { enter: (t: any) => t.send('insertParagraph'), paste: (t: any) => { void t.editor.pasteContent(['p']) } } as const
+  for (const f of ['enter', 'paste'] as const) for (const keys of ['E', 'xE', 'EE', 'Ex']) for (const gated of [false, true]) for (const gap of [-1, 0, 20]) it(`ES ${f} ${keys} gated ${gated} gap ${gap}`, async () => {
+    const t = setUp(['אב', '1234', 'zz']); (t.state as any).renumbers = true; t.caretAt(1, 2)
+    let o = () => {}; if (gated) t.state.editGate = new Promise((r) => { o = r as any })
+    t.state.mountsRows = false
+    first[f](t); if (f === 'paste') await wait(1)
+    for (const k of keys) k === 'E' ? t.send('insertParagraph') : t.send('insertText', 'x')
+    void t.editor.flush(); if (gap >= 0) await wait(gap)
+    t.send('insertText', 'y'); await wait(10); o(); t.state.editGate = null; await wait(20); t.state.mountsRows = true; t.draw(); await t.idle(); await t.editor.flush(); await wait(20); await t.idle()
+    let want = f === 'enter' ? '12/' : '12p'; for (const k of keys) want += k === 'E' ? '/' : 'x'; want += 'y34'
+    const got = t.file().slice(1, -1).join('/')
+    console.log((got === want ? 'OK ' : 'BAD ') + `${f} ${keys} gated ${gated} gap ${gap} got ${got} want ${want} told ` + (showToast as any).mock.calls.length)
+  })
+})

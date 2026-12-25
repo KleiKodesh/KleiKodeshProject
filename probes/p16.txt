@@ -1,0 +1,43 @@
+describe('PROBE16', () => {
+  const wait = (n = 0) => new Promise((r) => setTimeout(r, n))
+  it('words, clicks, keys, saves', async () => {
+    const bad: string[] = [], FROM = Number(process.env.R_FROM ?? 1), N = Number(process.env.R_N ?? 400)
+    for (let seed = FROM; seed < FROM + N; seed++) {
+      let st = (seed * 2654435761) >>> 0; const rnd = (n: number) => { st = (st + 0x6D2B79F5) >>> 0; let x = Math.imul(st ^ st >>> 15, st | 1); x ^= x + Math.imul(x ^ x >>> 7, x | 61); return ((x ^ x >>> 14) >>> 0) % n }
+      vi.mocked(showToast).mockClear()
+      const t: any = setUp(['ABCD', 'EFGH', 'IJKL']); t.state.renumbers = true
+      const m = ['ABCD', 'EFGH', 'IJKL'], c = { b: 1, o: 2 }; let nl = 0x4E00, open: null | (() => void) = null; const log: string[] = []
+      const L = () => String.fromCharCode(nl++)
+      const ins = (s: string) => { m[c.b] = m[c.b]!.slice(0, c.o) + s + m[c.b]!.slice(c.o); c.o += s.length }
+      t.caretAt(1, 2)
+      let word: { b: number; o: number; text: string } | null = null
+      const endWord = (extra: string) => { if (!word) return; const s = word.text + extra; const box = t.host.querySelector('div[style*="position"]'); if (extra) { t.ime.draws(extra) } ; log.push('end ' + s); t.ime.end(s); m[c.b] = m[c.b]!.slice(0, word.o) + s + m[c.b]!.slice(word.o + word.text.length); c.o = word.o + s.length; word = null; void box }
+      for (let i = 0, n = 4 + rnd(9); i < n; i++) {
+        const r = rnd(100)
+        if (word) { if (r < 25) { log.push('save'); void t.editor.flush() } else if (r < 80) endWord('') ; }
+        else if (r < 25) { const s = L(); log.push('key ' + s); ins(s); typeAtCaret(t, s) }
+        else if (r < 40) { if (open) continue; log.push('Enter'); m.splice(c.b, 1, m[c.b]!.slice(0, c.o), m[c.b]!.slice(c.o)); c.b++; c.o = 0; t.send('insertParagraph') }
+        else if (r < 52) { const s = L(); log.push('word ' + s); word = { b: c.b, o: c.o, text: s }; t.ime.start(); t.ime.draws(s); ins(s) }
+        else if (r < 68) { log.push('save'); void t.editor.flush() }
+        else if (r < 90) {
+          const rows = [...t.host.querySelectorAll('[data-index]')].filter((x: any) => x.textContent && x.isConnected) as HTMLElement[]
+          const row = rows[rnd(rows.length)]; if (!row) continue
+          const text = row.querySelector('p')!.textContent!, at = rnd(text.length), ch = text[at]!, b = m.findIndex((one) => one.includes(ch))
+          if (b < 0) continue
+          log.push('click before ' + ch); c.b = b; c.o = m[b]!.indexOf(ch)
+          const node = row.querySelector('p')!.firstChild!
+          t.host.dispatchEvent(new Event('pointerdown', { bubbles: true })); getSelection()!.collapse(node, at); document.dispatchEvent(new Event('selectionchange')); window.dispatchEvent(new Event('pointerup'))
+        } else if (open) { log.push('open'); open(); open = null; t.state.editGate = null }
+        else { log.push('gate'); t.state.editGate = new Promise((x) => { open = x as any }) }
+        if (rnd(4) === 0) { t.state.mountsRows = !t.state.mountsRows; log.push(t.state.mountsRows ? 'draw' : 'nodraw'); if (t.state.mountsRows) t.draw() }
+        const w = rnd(3) === 0 ? rnd(12) : 0; if (w) log.push('w' + w); await wait(w)
+      }
+      endWord('')
+      ;(open as any)?.(); t.state.editGate = null; t.state.mountsRows = true; t.draw()
+      let e = ''; try { await t.idle(); await t.editor.flush(); await wait(10); await t.idle() } catch { e = 'NOTIDLE' }
+      if (e || JSON.stringify(t.file()) !== JSON.stringify(m) || (showToast as any).mock.calls.length) bad.push(`${seed} ${e} ${log.join(' | ')}\n   GOT ${JSON.stringify(t.file())}\n   NOT ${JSON.stringify(m)} told ${JSON.stringify((showToast as any).mock.calls.map((x: any) => String(x[0]).slice(0, 40)))}`)
+      for (const stop of running.splice(0)) stop()
+    }
+    bad.sort((a, b) => a.length - b.length); console.log('BADN ' + bad.length + ' of ' + N + '\n' + bad.slice(0, 8).join('\n'))
+  }, 300000)
+})

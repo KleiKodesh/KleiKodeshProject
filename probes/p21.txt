@@ -1,0 +1,13 @@
+describe('PROBE21', () => {
+  const wait = (n = 0) => new Promise((r) => setTimeout(r, n))
+  const click = (t: any, b: number, o: number) => { t.host.dispatchEvent(new Event('pointerdown', { bubbles: true })); t.caretAt(b, o); window.dispatchEvent(new Event('pointerup')) }
+  const w = (t: any, s: string) => { t.ime.start(); t.ime.draws(s); t.ime.end(s) }
+  const steps: Record<string, (t: any) => any> = { g: (t) => { t.state.editGate = new Promise((r) => { t.open = r }) }, k: (t) => typeAtCaret(t, '1'), s: (t) => { void t.editor.flush() }, w: (t) => w(t, '2'), n: (t) => { t.state.mountsRows = false }, K: (t) => typeAtCaret(t, '3'), x: () => wait(11), W: (t) => w(t, '4'), c: (t) => click(t, 2, 2), Z: (t) => w(t, '5'), z: (t) => typeAtCaret(t, '5') }
+  it('all', async () => { for (const seq of ['gkswnKxWxcZ', 'gkswKxWxcZ', 'gkwnKxWxcZ', 'gksKxWxcZ', 'gswKxWxcZ', 'gwKxWxcZ', 'gwKxWxc', 'gwKxWxcz', 'gwKWcZ', 'gwKWcz', 'gwKW', 'gkKWcZ', 'gwWcZ', 'gwKcZ', 'wKWcZ', 'wKxWcz']) {
+    vi.mocked(showToast).mockClear(); const t: any = setUp(['ABCD', 'EFGH', 'IJKL']); t.state.renumbers = true; t.caretAt(1, 2)
+    let e = ''; try { for (const s of seq) { await steps[s]!(t); await wait() } t.open?.(); t.state.editGate = null; t.state.mountsRows = true; t.draw(); await t.idle(); await t.editor.flush(); await t.idle() } catch (x) { e = 'ERR' }
+    let a = '', b = ''; for (const s of seq) a += ({ k: '1', w: '2', K: '3', W: '4' } as any)[s] ?? ''; b = /[zZ]/.test(seq) ? '5' : ''
+    const ok = t.file()[1] === `EF${a}GH` && t.file()[2] === `IJ${b}KL`
+    console.log(`P ${ok ? 'OK ' : 'BAD'} ${seq} ${t.file()[1]} ${t.file()[2]} told ${(showToast as any).mock.calls.length} ${e}`); for (const stop of running.splice(0)) stop()
+  } }, 90000)
+})
