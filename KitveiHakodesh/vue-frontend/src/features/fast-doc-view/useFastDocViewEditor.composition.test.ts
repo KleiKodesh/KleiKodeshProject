@@ -159,7 +159,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
       known.delete(block)
       splice(block, block, block, false, () => typeof change === 'string' ? null : change)
       hooks!.beforeRedraw()
-      draw()
+      if (state.mountsRows) draw()
     },
     answer: async () => { await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0)); answers.shift()!(); await new Promise((resolve) => setTimeout(resolve, 60)) },
     idle: () => vi.waitFor(() => { expect(editor!.inputIdle()).toBe(true); for (let block = 0; block < file.length; block++) expect(editor!.isBlockHeld(block)).toBe(false) }, { timeout: 3000 }),
@@ -868,6 +868,36 @@ describe('an IME that runs while something else is done', () => {
     t.state.gate = null
     await t.idle()
     expect(t.file()).toEqual(['אב', '12xנ34'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  // the random probe's seed 22, two views
+  it("a Backspace that waits for its row to be drawn after another view's edit, a word begun meanwhile: it is made, and the word goes in", async () => {
+    const t = setUp(['אב', '1234'])
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.caretAt(1, 2)
+    t.send('insertText', 'x')
+    t.send('deleteContentBackward')
+    t.state.mountsRows = false      // the row is read from the file, slowly
+    const read = t.fastDocument.refetchBlocks.getMockImplementation()!
+    t.fastDocument.refetchBlocks.mockImplementation(() => {})
+    open()
+    t.state.gate = null
+    await vi.waitFor(() => expect(t.file()).toEqual(['אב', '12x34']))
+    t.fastDocument.refetchBlocks.mockClear()
+    t.othersEdit(1, { offset: 0, length: 0, text: 'אחר' })
+    await vi.waitFor(() => expect(t.fastDocument.refetchBlocks).toHaveBeenCalledWith([1]))
+    t.ime.start()
+    t.ime.draws('נ')
+    await vi.waitFor(() => expect(t.file()).toEqual(['אב', 'אחר1234']))
+    t.fastDocument.refetchBlocks.mockImplementation(read)
+    t.state.mountsRows = true
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר12נ34'])
+    expect(t.rootOf(1)!.textContent).toBe('אחר12נ34')
     expect(showToast).not.toHaveBeenCalled()
   })
 })

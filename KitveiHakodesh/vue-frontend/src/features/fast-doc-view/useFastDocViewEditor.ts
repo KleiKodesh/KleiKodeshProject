@@ -321,7 +321,13 @@ export function useFastDocViewEditor(options: {
     }
     return null
   }
-  const drawnAs = (element: HTMLElement, text: string) => domText(element) === text ? text : null
+  /**
+   * `place` is one of the file's `text`: its paragraph shows that, or did when the place was read; or it is the model's caret and the row
+   * is held (a word composed, typing): it shows more than the file and is not drawn again before this edit. Asked again at each look: a
+   * word may begin while a row is waited for.
+   */
+  const isInText = (place: Place, element: HTMLElement, text: string) =>
+    place.inModel && isBlockHeld(place.block) ? true : (!place.inModel && place.shown === text) || domText(element) === text
 
   /**
    * The length of `place`'s paragraph, when its drawing shows its text as the file holds it (as it was when
@@ -338,17 +344,13 @@ export function useFastDocViewEditor(options: {
     const kind = kindAt(place.block)
     if (kind !== undefined && !isTextKind(kind)) throw new RefusedEdit()
     const text = await session.paragraphText(place.block)
-    if (place.shown !== undefined && !place.inModel) {
-      if (place.shown === text) return text.length
-      if (isBlockHeld(place.block)) throw new RefusedEdit()      // its row is not drawn from the file before this edit
-    }
     const element = blockElement(place.block)
-    // a held row shows more than the file (a word composed, typing) and is not drawn again before this edit: the model's caret does
-    // not come from that drawing; a place that was read from it is still never sent against another text
-    if (!element || (place.inModel && isBlockHeld(place.block)) || domText(element) === text) return text.length
+    if (!element || isInText(place, element, text)) return text.length
+    // read from the drawing, and never drawn from the file before this edit
+    if (place.shown !== undefined && !place.inModel && isBlockHeld(place.block)) throw new RefusedEdit()
     fastDocument.refetchBlocks([place.block])
     // the edit's offsets come from the drawing: never send them against different text (refused, even while hidden)
-    const drawn = await whenDrawn(place, text, drawnAs)
+    const drawn = await whenDrawn(place, text, (element, text) => isInText(place, element, text) ? text : null)
     if (drawn === null) throw new RefusedEdit()
     return drawn.length
   }
@@ -364,7 +366,7 @@ export function useFastDocViewEditor(options: {
     if (!element) return place
     const offset = sameCellParagraph(domText(element), text, place.offset)
     if (offset !== null) return { block: place.block, offset }
-    if (await whenDrawn(place, text, drawnAs, true) === null) throw new RefusedEdit()
+    if (await whenDrawn(place, text, (element, text) => isInText(place, element, text) || null, true) === null) throw new RefusedEdit()
     return place
   }
 
@@ -380,8 +382,7 @@ export function useFastDocViewEditor(options: {
       return place
     }
     const text = await session.paragraphText(place.block, true)
-    const inFile = (element: HTMLElement, text: string) => domText(element) === text ? place.offset : alignDrawing(element, text).placeAt(place.offset, place.fields)
-    if (place.shown === text) return { block: place.block, offset: place.offset }
+    const inFile = (element: HTMLElement, text: string) => isInText(place, element, text) ? place.offset : alignDrawing(element, text).placeAt(place.offset, place.fields)
     const now = blockElement(place.block)
     let offset = now && inFile(now, text)
     if (offset === null) {
