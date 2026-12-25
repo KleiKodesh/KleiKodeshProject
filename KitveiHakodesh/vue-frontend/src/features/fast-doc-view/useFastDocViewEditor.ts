@@ -983,7 +983,7 @@ export function useFastDocViewEditor(options: {
     if (kind === 'delete' && (end.offset === start.offset || line.end - line.start - (end.offset - start.offset) <= 0)) return false
     const backward = type === 'deleteContentBackward' || type === 'deleteWordBackward'
     const from = backward ? end.offset : start.offset
-    // over a selection: a step of its own (cursorDeleteOperations.ts deleteLeft: it goes on only from a delete, and moving the cursor ends that)
+    // over a selection: a step of its own (coreCommands.ts BaseMoveToCommand.runCoreEditorCommand: making one pushes a stack element)
     const isOver = start.offset !== end.offset && !hostWindow.getSelection()?.isCollapsed
     const continues = !isOver && !!lastTyping && lastTyping.block === block && lastTyping.kind === kind && lastTyping.caret === from
       && (kind === 'delete' || start.offset === end.offset) && !(kind === 'insert' && lastTyping.endsWithSpace && !/^\s/.test(text))
