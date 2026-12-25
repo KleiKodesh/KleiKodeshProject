@@ -441,6 +441,18 @@ function takeOwnLine(paragraph: HTMLElement): void {
   paragraph.removeAttribute(LINE_OF_RUN_ATTRIBUTE)
 }
 
+/** The browser drew typed text in `block`: takeOwnLine, once that text stands in a run with a line of its own (else the paragraph's 0 would leave it none). */
+export function takeOwnLineOfTyped(block: HTMLElement): void {
+  const paragraph = drawnParagraph(block), own = paragraph?.getAttribute(LINE_OF_RUN_ATTRIBUTE)
+  if (!paragraph || own == null) return
+  const walker = paragraph.ownerDocument.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+    const run = text.parentElement!
+    if (text.data !== '' && (run === paragraph || ![...paragraph.querySelectorAll<HTMLElement>('span[style]')].some((one) => one.contains(run) && (one.style.lineHeight || one.style.fontSize)))) return
+  }
+  takeOwnLine(paragraph)
+}
+
 /**
  * Enter drawn by the page: the HTML of the two paragraphs a block's drawing becomes when split at text offset `offset`
  * (the second a copy of the paragraph element with the content after the place, its formatting kept), or null when the

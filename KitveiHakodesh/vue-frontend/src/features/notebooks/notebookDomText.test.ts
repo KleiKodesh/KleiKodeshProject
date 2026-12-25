@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, isDrawnAsFile, joinDrawnParagraphs, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, isDrawnAsFile, joinDrawnParagraphs, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, takeOwnLineOfTyped, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -261,6 +261,14 @@ describe('a page or column break (one character of the text, as the service coun
     expect(splitDrawnParagraph(draw('<p style="line-height:0">ab</p>'), 2)!.every(isDrawnAsFile)).toBe(false)
   })
 
+  it('an empty half typed into: its run carries the line again; text the browser put beside the run keeps the line given', () => {
+    const [, second] = splitDrawnParagraph(draw('<p style="line-height:0"><span style="line-height:1.2;font-size:20pt">ab</span></p>'), 2)!
+    const inRun = draw(second), beside = draw(second)
+    inRun.querySelector('span')!.append('c')
+    beside.querySelector('p')!.append('c')
+    for (const root of [inRun, beside]) takeOwnLineOfTyped(root)
+    expect([inRun, beside].map((root) => root.querySelector('p')!.style.lineHeight)).toEqual(['0', '1.2'])
+  })
   it('an empty half joined with text again has no line of its own any more: its runs carry it, as in the file', () => {
     const html = '<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
     for (const offset of [0, 1, 2]) {
