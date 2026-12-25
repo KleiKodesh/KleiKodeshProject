@@ -112,6 +112,8 @@ interface DrawnPiece { text: string; part: 'field' | 'link' | null; start: numbe
 export function alignDrawing(root: Element, text: string): {
   /** The drawn place in `text`; `fields`: fieldPartsBefore. Null: inside a link, or not known for certain. */
   placeAt(offset: number, fields?: number): number | null
+  /** The other way: the place `offset` of `text` in the drawing; one in a field's result is before the field. Null: not known for certain. */
+  drawnAt(offset: number): number | null
   /** A link whose text the file's does not count is drawn in from..to. */
   hasLinkIn(from: number, to: number): boolean
 } {
@@ -152,6 +154,11 @@ export function alignDrawing(root: Element, text: string): {
     placeAt(offset, before) {
       const piece = pieces.find((one) => !one.part && offset >= one.start && offset <= one.start + one.text.length && (before === undefined || one.fields === Math.min(before, fields)))
       return piece?.inFile ? piece.inFile.start + offset - piece.start : null
+    },
+    drawnAt(offset) {
+      const holds = (one: DrawnPiece) => !!one.inFile && offset >= one.inFile.start && offset <= one.inFile.end
+      const piece = pieces.find((one) => !one.part && holds(one)) ?? pieces.find((one) => one.part === 'field' && holds(one))
+      return piece ? piece.start + (piece.part ? 0 : offset - piece.inFile!.start) : null
     },
     hasLinkIn: (from, to) => pieces.some((one) => one.part === 'link' && one.text !== '' && one.start >= from && one.start + one.text.length <= to
       && !!one.inFile && one.inFile.start === one.inFile.end),

@@ -124,6 +124,12 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const start = alignDrawing(drawn(`<p>${FIELD} of ${FIELD} x</p>`), '3 of 10 x')
     expect([start.placeAt(0, 0), start.placeAt(0, 1), start.placeAt(6, 2)]).toEqual([0, 1, 9])
   })
+  it('from the file to the drawing: in a field\'s result, before the field', () => {
+    const at = alignDrawing(drawn(`<p>Page ${FIELD} of</p>`), 'Page 13 of')
+    expect([4, 5, 6, 7, 9].map((offset) => at.drawnAt(offset))).toEqual([4, 5, 5, 5, 7])
+    expect(alignDrawing(drawn('<p>see <a href="#x">link</a> now</p>'), 'see  now').drawnAt(6)).toBe(10)
+    expect(alignDrawing(drawn('<p>old text</p>'), 'new text').drawnAt(3)).toBeNull()
+  })
   it('text that fits in two ways, or not at all, is not known', () => {
     const twice = alignDrawing(drawn(`<p>a${FIELD}1${FIELD}b</p>`), 'a111b')
     expect([twice.placeAt(1, 0), twice.placeAt(1, 1), twice.placeAt(3, 2)]).toEqual([1, null, 5])

@@ -5,6 +5,8 @@ import { effectScope, ref } from 'vue'
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { showToast } from '@/composables/useToast'
+import { FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
+import { ServiceError } from '@/webview-host/serviceClient'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
@@ -32,13 +34,18 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   let hooks: FastDocViewEditorHooks | null = null
   const count = ref(file.length)
   /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one, and the reads too; `editGate`: the edits alone. */
+  /** `scrolledAway`: rows not drawn; `drawnAs`: a paragraph's HTML, where it reads otherwise than its text (a field), which the service refuses for typing. */
+  const scrolledAway = new Set<number>(), drawnAs = new Map<number, string>()
   const state = { mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null }
   const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
   const drawRow = (block: number) => {
+    if (scrolledAway.has(block)) return
     const row = document.createElement('div')
     row.dataset.index = String(block)
     row.innerHTML = '<div data-fast-doc-view-text-root><p></p></div>'
-    row.querySelector('p')!.textContent = file[block]!
+    const drawnHtml = drawnAs.get(block)
+    if (drawnHtml === undefined) row.querySelector('p')!.textContent = file[block]!
+    else row.querySelector('p')!.innerHTML = drawnHtml
     const old = host.querySelector(`[data-index="${block}"]`)
     if (old) {
       old.replaceWith(row)
@@ -103,13 +110,18 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       const isSplit = now.length > 1
       file.splice(first, isSplit ? 1 : file.length - count.value + 1, ...now.map(([, text]) => text))
     }),
-    paragraphText: vi.fn(async (block: number) => { if (state.gate) await state.gate; known.set(block, file[block]!); return file[block]! }),
+    paragraphText: vi.fn(async (block: number, keepsCodes = false) => {
+      if (state.gate) await state.gate
+      if (drawnAs.has(block)) { if (keepsCodes) return file[block]!; throw new ServiceError('a field', FAST_DOC_VIEW_EDIT_REFUSED, { reason: 'Field' }) }
+      known.set(block, file[block]!)
+      return file[block]!
+    }),
     knownText: (block: number) => known.get(block),
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
   const fastDocument = {
-    blockAt: () => ({ kind: 'paragraph' }), isBlockFresh: () => true, blockCount: count,
+    blockAt: (block: number) => ({ kind: 'paragraph', html: drawnAs.has(block) ? `<p>${drawnAs.get(block)}</p>` : undefined }), isBlockFresh: () => true, blockCount: count,
     drawLocally: vi.fn((first: number, last: number, blocks: unknown[]) => {
       count.value += blocks.length - (last - first + 1)
       splice(first, last, first + blocks.length - 1, true)
@@ -152,7 +164,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   return {
     /** The page does not know the text of `block` (not read yet). */
     forget: (block: number) => { known.delete(block) },
-    editor, host, session, fastDocument, edits, state, draw, drawRow, rootOf, caretAt, send, ime,
+    scrolledAway, drawnAs, editor, host, session, fastDocument, edits, state, draw, drawRow, rootOf, caretAt, send, ime,
     file: () => file, splice: (first: number, oldLast: number, newLast: number, own: boolean) => splice(first, oldLast, newLast, own),
     /** Another view's edit of paragraph `block`: to `change` (a whole text: how it came to it is not told), as useNotebookDocument tells it. */
     othersEdit: (block: number, change: string | FastDocViewTextChange) => {
@@ -1258,6 +1270,110 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     await t.idle()
     expect(t.file()).toEqual(['אב', '1x56'])
     expect(t.caret()).toEqual({ block: 1, offset: 2 })
+  })
+
+  it('an arrow right after the undo: the selection does not come back', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    await t.answer()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.isCollapsed).toBe(true)
+    t.drawRow(1)
+    t.editor.keepCaret()
+    expect(getSelection()!.isCollapsed).toBe(true)
+  })
+
+  it('a click while the selection lands: the click stays', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    t.state.isRenumbering = true
+    await t.answer()
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(0, 1)
+    t.state.isRenumbering = false
+    await t.idle()
+    await landed()
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  for (const isPaste of [false, true]) {
+    it(`its start scrolled away: ${isPaste ? 'a paste' : 'keys'} before the undo is answered: all of it replaced, once`, async () => {
+      const t = setUp(['אד', 'הו'], [{ file: ['אב', 'גד', 'הו'], caretBlock: 1, caretOffset: 1, from: [0, 1] }])
+      t.caretAt(1, 1)
+      t.scrolledAway.add(0)
+      t.host.querySelector('[data-index="0"]')!.remove()
+      t.editor.undo()
+      if (isPaste) void t.editor.pasteContent(['xy'])
+      else { t.send('insertText', 'x'); t.send('insertText', 'y') }
+      await t.answer()
+      t.scrolledAway.clear()
+      t.draw()
+      await t.idle()
+      expect(t.file()).toEqual(['אxyד', 'הו'])
+      t.send('insertText', 'z')
+      t.editor.sendPendingTyping()
+      await t.idle()
+      expect(t.edits.at(-1)).not.toMatchObject({ action: 'replace' })      // (the selection is gone)
+      expect(showToast).not.toHaveBeenCalled()
+    })
+  }
+
+  it('its start scrolled away: a key pressed while the key that replaces it is being made goes after that one', async () => {
+    const t = setUp(['אד', 'הו'], [{ file: ['אב', 'גד', 'הו'], caretBlock: 1, caretOffset: 1, from: [0, 1] }])
+    t.caretAt(1, 1)
+    t.scrolledAway.add(0)
+    t.host.querySelector('[data-index="0"]')!.remove()
+    t.editor.undo()
+    t.send('insertText', 'x')
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1))
+    let open = () => {}
+    t.state.editGate = new Promise((resolve) => { open = resolve })
+    await t.answer()
+    expect(getSelection()!.isCollapsed).toBe(false)
+    t.send('insertText', 'y')
+    t.scrolledAway.clear()
+    open()
+    await t.idle()
+    expect(t.file()).toEqual(['אxyד', 'הו'])
+  })
+
+  it('another view changes the paragraph it starts in, not told how: a bare caret, and the key that waits is refused and told', async () => {
+    const t = setUp(['אד'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 1, from: [0, 1] }])
+    t.caretAt(0, 1)
+    t.editor.undo()
+    t.send('insertText', 'x')
+    t.state.isRenumbering = true
+    await t.answer()
+    t.othersEdit(0, 'אחר')
+    t.state.isRenumbering = false
+    await t.idle()
+    await landed()
+    expect(t.file()).toEqual(['אחר', 'גד'])
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(t.caret()).toEqual({ block: 1, offset: 1 })
+  })
+
+  it('a format undone in a paragraph with a field: selected again, nothing refused', async () => {
+    const texts = ['אב', '12 7 34']      // the field's saved result is 7
+    const t = setUp(texts, [{ file: texts, caretBlock: 1, caretOffset: 6, from: [1, 1] }])
+    t.drawnAs.set(1, '12 <span data-field="PAGE" contenteditable="false">#</span> 34')
+    t.drawRow(1)
+    t.forget(1)
+    t.caretAt(0, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    const { startContainer, startOffset, endContainer, endOffset } = getSelection()!.getRangeAt(0)
+    const root = t.rootOf(1)!
+    expect([startContainer, startOffset, endContainer, endOffset]).toEqual([root.firstChild, 1, root.lastChild, 2])
+    expect(showToast).not.toHaveBeenCalled()
   })
 
   it('a word composed before the undo is answered replaces it too', async () => {
