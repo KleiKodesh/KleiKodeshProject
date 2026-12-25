@@ -38,23 +38,23 @@ Issue #385 is closed and answered.
 ## Next steps, in landing order
 Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished work saved at the pause (next section).
 1. FONTS: DONE, landed 2026-12-25 (FDV c08470fe, app 8a8fc1911; the check of the next master commit, 51686357591, is green).
-2. UNDONE LETTER: app wip/undo-redraw-2 41f9f8499, NOT ready. Live 51685044387 red: Ctrl+Z together with the start of an IME takes
-   back the step before; the review: an idle caret, an Enter, a paste, a queued cut do not follow another view's edit, and a save in the
-   middle of a composed word loses its end. One rule for all of them in the turn of the edit. On top of it, local only until
-   pushed: undo-caret (the undo step keeps the caret; an undone deleted selection is selected again).
-3. ONE FETCH: app wip/one-fetch-2; round 3 (a version in the blocks reply, no read in the edit queue) not pushed yet, two checks red.
-4. SECTION MARK NUMBER: FDV wip/section-mark-number-2 4fe84d72, app 422b1c573: Word's full rule (runs 51682135614, 51682902882,
-   51683550771, 51683317755); second review running, then harness, package save, branch check, live.
-5. JOINED LANDING: FDV wip/land-fidelity-master 5ffcc851 (with the fonts merged: dbe124cc, local), app 13075454 (docx fidelity, notes, page-top fix; layout version
-   42, journal version 5). Golden 51555547052 finished red; head / verify / tiny and lost letters NOT yet compared (some files
-   still report lost or doubled letters: compare each with base). Then merge fonts, harness, package save, live, branch
-   check, QA, record golden, land. Then "top of a page" (snapshot fdv-top) and the line of a section-ending paragraph
-   (snapshot fdv-line).
+2. UNDONE LETTER: app wip/undo-redraw-3 (on top of 3 + 4); QA of 2026-12-25 found places wrong with two views in one paragraph, being
+   fixed. On top of it, local only until pushed: undo-caret (the undo step keeps the caret; an undone deleted selection is selected again).
+3. ONE FETCH and 4. SECTION MARK NUMBER, landing together: app wip/land-section-one-fetch, FDV wip/section-mark-number-2 608eeabd.
+   Harness, real Word, branch check 51691370183 green; full live 51691372717 one red (an old check clicks the label Word does not show;
+   being rewritten). Held Enter, one window: 4 asks, in the file after 619 ms (51691375439).
+   Left to later steps, both on master too: Pages view, held Enter asks 920 times (step 8) and shows a press after 2.2 s (step 12).
+5. JOINED LANDING: FDV wip/land-fidelity-3 26938b3a, app wip/land-fidelity-app-3 dee6df46d (on top of 3 + 4; layout version 42, journal
+   version 5). Harness 51692288260 green, QA of the merges: nothing that blocks. Running: package save 51692290976, golden 51692350357 (base
+   = master c08470fe: compare head / verify / tiny and lost letters with base), branch check 51693095814, live 51693098415. Then record
+   golden, land. Then "top of a page" (snapshot fdv-top) and the line of a section-ending paragraph (snapshot fdv-line).
 6. CUT SPEED: FDV wip/cut-speed 17667be0, ready, right after the joined landing.
 7. THE GAP FIX: rows after a hole in the page layout vanish (27 s) after an Enter near the top. One fix for list numbers,
    Enter and Layout: snapshot t1-hole (FDV) with rowsAfterEditCheck.mjs. Check red before.
 8. LIST NUMBERS: FDV wip/list-numbers 19860748, app 040aa564 (live 51553942999 red). QA's 2 musts + 5 shoulds partly
    written in snapshots fold (FDV) and foldapp (app), unbuilt. Tell only items of a list whose counter changed.
+   Also here: after a changed block count both caches keep and shift the blocks no list renumbers (pagedBlockCache.ts splice, the app's
+   markStaleFrom), and pagedLayout.ts:720 asks ahead only while the edit has pages to replace (held Enter in Pages: 920 asks).
 9. UNDO NEXT: FDV wip/undo-follow-up f5a1675b (undo-next merged in); harness 51553950491 (8d1fca77) and branch
    check 51554908870 (app ecba8b78) were green; full live not run.
 10. LAYOUT TAB: FDV pages-layout-rebased-4 (newest tip), app c1ede08d, scroller pages-layout-rebased 71a5452. Harness and
