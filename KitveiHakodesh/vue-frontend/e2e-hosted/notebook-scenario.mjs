@@ -3601,6 +3601,61 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return `paragraph ${far}'s page stayed on the screen (paragraph ${place} at its top), the caret in paragraph ${edited}`
   })
 
+  await check('notebook: a word an IME composes after an Enter and a scroll away goes in the new paragraph, never loose in the view', async () => {
+    const title = 'מחברת הרכבה', count = 200, edited = 5, word = 'שלום'
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const text = (n) => `שורה מספר ${n} כאן`
+    await openWrittenNotebook(BOOK_ID + 5, title, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${Array.from({ length: count }, (_, n) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${text(n)}</w:t></w:r></w:p>`).join('')}<w:sectPr/></w:body></w:document>`,
+    })
+    await waitFor('the notebook drawn', async () => (await pageParagraphs(page)).includes(text(0)), 30_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settle()
+    const blocks = (await fdv()).blockCount
+    const session = await page.context().newCDPSession(page)
+    const compose = async () => {
+      for (let to = 1; to <= word.length; to++) await session.send('Input.imeSetComposition', { text: word.slice(0, to), selectionStart: to, selectionEnd: to })
+      // what is drawn while it is composed: in no paragraph
+      const within = await page.evaluate((part) => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((root) => root.textContent.includes(part)).map((root) => root.textContent), word)
+      await session.send('Input.insertText', { text: word })
+      return within
+    }
+    /** Text in the view that is in no row. */
+    const loose = () => page.evaluate(() => {
+      const view = [...document.querySelectorAll('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])')].find((one) => one.offsetParent !== null)
+      const found = [], walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.data.trim() && !node.parentElement.closest('.windowed-scroller-row')) found.push(node.data)
+      return found
+    })
+    // at once (the Enter's paragraph is not drawn yet), and when the wait for it is over (the caret stands in no paragraph)
+    for (const [when, wait] of [['at once', 0], ['a moment later', 1500]]) {
+      await page.evaluate(() => { void window.__fastDocViewTest.scrollToBlock(0) })
+      await settle()
+      const at = await onTheScreen(page, { text: text(edited) })
+      if (!at) throw new Error(`${when}: paragraph ${edited} is not on the screen: ${await screenNow(page)}`)
+      await page.mouse.click(at.x, at.y)
+      await page.keyboard.press('End')
+      await settle()
+      await enterAndInItsTurn(page, { down: 20_000 })
+      if (wait > 0) await sleep(wait)
+      const within = await compose()
+      if (within.length > 0) throw new Error(`${when}: composed in ${JSON.stringify(within)}`)
+      const shown = () => onTheScreen(page, { block: edited + 1 })
+      await waitFor(`${when}: the word composed in its own paragraph, on the screen`, async () => (await shown())?.text === word, 10_000)
+        .catch(async (e) => { throw new Error(`${e.message}; paragraphs with it: ${JSON.stringify((await pageParagraphs(page)).filter((one) => one.includes(word)))}; on the screen: ${await screenNow(page)}; loose: ${JSON.stringify(await loose())}`) })
+      await settle()
+      const left = await loose()
+      if (left.length > 0) throw new Error(`${when}: text in no paragraph: ${JSON.stringify(left)}`)
+      const around = (await pageParagraphs(page)).filter((one) => one.includes(word))
+      if (around.length !== 1 || around[0] !== word) throw new Error(`${when}: the word is in ${JSON.stringify(around)}`)
+      for (let step = 0; step < 4 && (await fdv()).blockCount !== blocks; step++) { await page.keyboard.press('Control+z'); await settle() }
+      if ((await fdv()).blockCount !== blocks) throw new Error(`${when}: not undone: ${(await fdv()).blockCount} paragraphs`)
+    }
+    return `composed at once and 1.5 s after the scroll: in paragraph ${edited + 1} both times, none loose`
+  })
+
   await check('notebook: keys beside a page or column break inside a paragraph, and at a page\'s first line (both views)', async () => {
     await openWrittenNotebook(BOOK_ID + 3, 'מחברת מעבר עמוד', BREAK_NOTEBOOK)
     await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)

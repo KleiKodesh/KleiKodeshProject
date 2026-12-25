@@ -939,7 +939,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * leave one piece more. `isChangedSince`: the file changed since the ask began. A reply read after the next edit lacks a row of the window
    * (its numbers are the later file's), the round for that row leaves the others old, and so on: every edit would split the rows into one more
    * piece, so they are asked for from the first to the last in one request, as VS Code asks for the whole of what it shows after a change
-   * (viewportSemanticTokens.ts onDidChangeModelContent: `_cancelAll`, then `_tokenizeViewportNow`). The rows asked for in vain are the window's.
+   * (viewportSemanticTokens.ts onDidChangeModelContent: `_cancelAll()`, then `scheduleTokenizeViewport()`, which asks for all of it 100-500 ms after
+   * the last change). It cancels, ours waits for the fetch under way: a block call cannot be called back from the service, and its reply is used. The rows asked for in vain are the window's.
    */
   function askFor(start: number, end: number, isHad: (index: number) => boolean, focus: readonly [number, number], isDrawn = false, isChangedSince = false): Promise<void>[] {
     let spans: [number, number][] = []

@@ -185,9 +185,13 @@ export function useFastDocViewEditor(options: {
 
   /** The caret stands in no paragraph, at the text's own start: its paragraph is not drawn (caretAway). The next key goes to lastCaret. */
   let isCaretAway = false
+  /** The caret went away while the focus was elsewhere: the drawn one still stands in another paragraph (caretAway). */
+  let isAwayAtFocus = false
   /** Takes the drawn caret out of the text; no place is read from where it stands (selectionPlaces), so lastCaret stays. */
   function caretAway(): void {
-    if (!host.value || hostWindow.document.activeElement !== host.value) return
+    // the focus is in another field (the ribbon, the find bar): a caret set here would take it. Done when it comes back
+    isAwayAtFocus = !!host.value && hostWindow.document.activeElement !== host.value
+    if (!host.value || isAwayAtFocus) return
     isCaretAway = true
     hostWindow.getSelection()?.collapse(host.value, 0)
   }
@@ -1097,7 +1101,7 @@ export function useFastDocViewEditor(options: {
       return
     }
     if (input.action) { input.action(); return }
-    if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo'); return }
+    if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo', 1, input.sent); return }
     if (input.type.startsWith('format')) {
       if (session.format) session.format(input.type)
       else console.warn('[FastDocView] a queued format key was dropped: formatting is not supported here yet', input.type)
@@ -1206,6 +1210,7 @@ export function useFastDocViewEditor(options: {
       try {
         await nextTick()        // the edit drawn first (a row's new HTML would take a caret placed before it)
         for (let tries = 0; tries < 60; tries++) {
+          if (composeBox) return false      // the caret is the IME's until it ends; what it wrote goes to lastCaret then
           const element = elementShowing(place)
           const drawn = element && text !== undefined ? domText(element) : undefined
           // a table with text the file's does not count (a link holding a field's code): never the same, its cell is found once the drawing is the file's
@@ -1215,6 +1220,7 @@ export function useFastDocViewEditor(options: {
           const isShown = !!element && !isKeptOutOfWindow(element)
           if (isShown && offset !== null) {
             placeCaret(element, offset)
+            isAwayAtFocus = false
             if (viewSent() === sent) revealCaretLine()
             return true
           }
@@ -1653,6 +1659,7 @@ export function useFastDocViewEditor(options: {
   let selectionActs = 0
   function userMovedCaret(): void {
     caretMoves++
+    isAwayAtFocus = false
     typedCaret = null
     cellSelection.value = null
     // keys still queued from before the move keep their model caret (modelCaretFor: by the count they were queued with)
@@ -1733,7 +1740,11 @@ export function useFastDocViewEditor(options: {
   }
   useEventListener(host, 'focus', () => {
     const places = landedSelection
-    if (!places) return
+    if (!places) {
+      if (isAwayAtFocus) caretAway()
+      return
+    }
+    isAwayAtFocus = false
     landedSelection = null
     drawInactiveSelection(null)
     if (!selectPlaces(places[0], places[1])) console.warn('[FastDocView] the find match was not selected: its row is not drawn', places)
@@ -1841,7 +1852,8 @@ export function useFastDocViewEditor(options: {
     return before
   }
 
-  function undoOrRedo(redo: boolean, steps = 1): void {
+  /** `sent`: viewSent at the key (one that waited: at its press). */
+  function undoOrRedo(redo: boolean, steps = 1, sent = viewSent()): void {
     sentFormats.forget()
     virtual = null
     const before = shownTexts()
@@ -1850,7 +1862,7 @@ export function useFastDocViewEditor(options: {
       if (result.caretBlock < 0) return null
       const text = await textOfCaretBlock(result.caretBlock)
       return { block: result.caretBlock, offset: text === undefined ? 0 : changeEnd(before.get(result.caretBlock) ?? '', text) }
-    })
+    }, false, undefined, sent)
   }
 
   function onBeforeInput(event: InputEvent) {
@@ -2577,8 +2589,58 @@ export function useFastDocViewEditor(options: {
   // too) the finished text is one service edit over the range it started on (checked against the text shown before it
   // began), and the DOM it changed is drawn from the file again.
   let compositionStart: { places: [Place, Place] | null; selected: VirtualSelection | null; shown?: string; format?: NonNullable<typeof caretFormat> } | null = null
+  /**
+   * Where an IME composes when the drawn caret is not the text's (composesAway): a box of its own over the text, so that what it draws is in no
+   * paragraph. VS Code: the IME always writes into a text area beside the text, textAreaEditContextInput.ts. Null: it composes in the text.
+   */
+  let composeBox: HTMLElement | null = null
+  /** caretMoves when it began there. */
+  let composeMoves = 0
+  /** The caret has no drawn place of its own: its row is not shown, or an edit before it is still on its way (onBeforeInput makes a key wait then). */
+  function composesAway(): boolean {
+    const selection = hostWindow.getSelection()
+    if (virtual || !selection || (selection.rangeCount > 0 && !selection.isCollapsed)) return false
+    if (awaitingCaret > 0 || replay.pending || pendingInputs > 0) return true
+    const away = caretOutOfWindow()
+    if (away) lastCaret = away
+    return !!lastCaret && (!!away || !selectionPlaces())
+  }
+  /** Chromium reads the selection after compositionstart (input_method_controller.cc SetComposition: DispatchCompositionStartEvent, then InsertTextDuringCompositionWithEvents), so the IME writes where it is put here. */
+  function composeInBox(): void {
+    const root = host.value!, view = root.getBoundingClientRect(), caret = caretRect()
+    const isCaretShown = !!caret && caret.bottom > view.top && caret.top < view.bottom
+    composeBox?.remove()
+    composeBox = hostWindow.document.createElement('div')
+    composeBox.style.cssText = `position:fixed;z-index:1;top:${isCaretShown ? caret.top : view.top}px;left:${isCaretShown ? caret.left : view.left + view.width / 2}px;`
+      + 'min-width:1px;min-height:1.5em;white-space:pre;background:Field;color:FieldText'
+    composeMoves = caretMoves
+    root.append(composeBox)
+    caretPlace.value = null
+    hostWindow.getSelection()!.collapse(composeBox, 0)
+  }
+  /** The composed word is typed as a key that waited: at the model's caret, its row brought into view first. */
+  function composedInBox(text: string): void {
+    composeBox!.remove()
+    composeBox = null
+    caretAway()
+    // a click ended it: the word goes where the caret was, not to the place clicked
+    if (text && caretMoves !== composeMoves && lastCaret && pendingInputs === 0) {
+      typeReplayedIntoModel({ type: 'insertText', data: text }, [{ ...lastCaret }, { ...lastCaret }])
+      return
+    }
+    // (an edit still on its way places the caret itself, or the word does)
+    if (lastCaret && pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) caretSoon(lastCaret)
+    if (text) replay.push({ type: 'insertText', data: text, refusals, opens: opensOf(null), sent: viewSent() })
+    else replay.push({ type: 'action', data: null, action: () => { if (lastCaret && !selectionPlaces()) caretSoon(lastCaret) } })
+  }
   function onCompositionStart() {
     userActs++
+    if (composesAway()) {
+      sendTyping()
+      compositionStart = null
+      composeInBox()
+      return
+    }
     // the caret's row lost the page's typing (a relayout drew the copy): the IME is not composed into that stale row's
     // offsets - the typing goes first, and the finished text is one model edit at the typing's caret (below), the row
     // then drawn from the file (VS Code: the composition ends in a model edit at the model's cursor, cursor.ts
@@ -2620,6 +2682,7 @@ export function useFastDocViewEditor(options: {
     }
   }
   function onCompositionEnd(event: CompositionEvent) {
+    if (composeBox) { composedInBox(event.data ?? ''); return }
     if (composing.value) {
       composing.value = false
       // the IME's result over the range it started on, applied to the typed text (as a key is)
@@ -3102,8 +3165,8 @@ export function useFastDocViewEditor(options: {
     if (control && !event.altKey && (event.code === 'KeyZ' || event.code === 'KeyY')) {
       event.preventDefault()
       event.stopPropagation()
-      const redo = event.code === 'KeyY' || event.shiftKey
-      inTurn(() => undoOrRedo(redo))
+      const redo = event.code === 'KeyY' || event.shiftKey, sent = viewSent()
+      inTurn(() => undoOrRedo(redo, 1, sent))
     } else if (control && !event.altKey && event.code === 'KeyS') {
       event.preventDefault()
       event.stopPropagation()
@@ -4212,7 +4275,7 @@ export function useFastDocViewEditor(options: {
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */
     undo: () => undoOrRedo(false),
     /** The ribbon's Undo / Redo: as Ctrl+Z / Ctrl+Y, after the keys typed before the press. */
-    undoInTurn: (redo: boolean, steps = 1) => { userActs++; inTurn(() => undoOrRedo(redo, steps)) },
+    undoInTurn: (redo: boolean, steps = 1) => { userActs++; const sent = viewSent(); inTurn(() => undoOrRedo(redo, steps, sent)) },
     /** The undo and redo steps, the keys typed before the press among them. */
     editHistory: () => new Promise<FastDocViewEditHistory>((resolve, reject) => inTurn(() => {
       sendTyping()
