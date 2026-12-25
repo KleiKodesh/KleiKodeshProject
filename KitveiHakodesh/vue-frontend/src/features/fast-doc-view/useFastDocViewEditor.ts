@@ -84,7 +84,7 @@ export function editRefusalReason(told: unknown): (typeof EDIT_REFUSAL_REASONS)[
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -691,16 +691,26 @@ export function useFastDocViewEditor(options: {
     }).catch((error) => console.error('[FastDocView] after a typed edit was saved, releasing its row failed', { block, error }))
   }
 
+  /** The drawing from the file that a failed edit asked for, while it runs. */
+  let drawingAgain: Promise<void> | null = null
+  function drawAgain(): void {
+    drawingAgain ??= session.reloadAll().catch((caught) => {
+      console.error('[FastDocView] drawing the document again failed', caught)
+      fastDocument.drawingAgainFailed(caught, drawAgain)
+    }).finally(() => { drawingAgain = null })
+  }
+
   /** A drawn edit failed: the page shows what the file does not hold; drawn from the file again. */
   function drawnEditFailed(error: unknown): void {
-    if (error instanceof FastDocViewEditSkipped) return
+    // after a failed one the owner skips the rest until the page is drawn from the file: that runs, or it failed and is tried again
+    if (error instanceof FastDocViewEditSkipped) return drawAgain()
     console.error('[FastDocView] an edit could not be saved', error)
     typing = null
     typedRootDirty()
     sentInFlight.allUnknown()        // drawn from the file again: the flights still out land later (and go then)
     lastTyping = null
     showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : messageOf(error), { variant: 'error', duration: 6000 })
-    void session.reloadAll().catch((caught) => console.error('[FastDocView] drawing the document again failed', caught))
+    drawAgain()
   }
   const sendTypingSoon = useDebounceFn(() => sendTyping(), 100, { maxWait: 500 })
 
