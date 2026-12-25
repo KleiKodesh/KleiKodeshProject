@@ -629,30 +629,29 @@ public sealed partial class FastDocViewOpenDocuments
     }
 
     /// <summary>
-    /// The undo histories of files a Save As wrote, by path, until the file is opened for editing: the document goes on in it, undo too
-    /// (LibreOffice objstor.cxx SfxObjectShell::DoSaveCompleted). Closed with the service, or when another Save As writes the file.
+    /// The undo history of the file the last Save As wrote, until that file is opened for editing: the document goes on in it, undo too
+    /// (LibreOffice objstor.cxx SfxObjectShell::DoSaveCompleted). One only: the page opens the file right after its Save As, so one still
+    /// here at the next was not opened. Closed with the service, or by the next Save As.
     /// </summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DocxEditHistory> _savedAsHistories = new(StringComparer.OrdinalIgnoreCase);
+    private SavedAsHistory? _savedAsHistory;
 
-    private void KeepSavedAsHistory(string path, DocxEditHistory? history)
-    {
-        if (_savedAsHistories.TryRemove(path, out DocxEditHistory? older)) older.Dispose();
-        if (history is not null && !_savedAsHistories.TryAdd(path, history)) history.Dispose();
-    }
+    private sealed record SavedAsHistory(string Path, DocxEditHistory History);
+
+    private void KeepSavedAsHistory(string path, DocxEditHistory? history) =>
+        Interlocked.Exchange(ref _savedAsHistory, history is null ? null : new SavedAsHistory(path, history))?.History.Dispose();
 
     /// <summary>The copy that starts being edited goes on with the history its file was written with (before its journal is attached); a file changed since has none.</summary>
     private void TakeSavedAsHistory(string documentId, string path)
     {
-        if (!_savedAsHistories.TryRemove(path, out DocxEditHistory? history)) return;
+        if (_savedAsHistory is not { } kept || !string.Equals(kept.Path, path, StringComparison.OrdinalIgnoreCase)
+            || Interlocked.CompareExchange(ref _savedAsHistory, null, kept) != kept) return;
+        DocxEditHistory history = kept.History;
         try { Use(documentId, document => { Editable(document).AdoptEditHistory(history); return 0; }); }
         catch (DocxEditRefusedException exception) { HandledErrorLog.Report("Save As: the file changed since, its undo is not taken over", exception); }
         catch { history.Dispose(); throw; }
     }
 
-    private void DisposeSavedAsHistories()
-    {
-        foreach (string path in _savedAsHistories.Keys) KeepSavedAsHistory(path, null);
-    }
+    private void DisposeSavedAsHistory() => KeepSavedAsHistory("", null);
 
     /// <summary>Where a rescued version goes when the document's own folder cannot be written.</summary>
     private static string RescuedEditsDirectory => Path.Combine(AppFileLocator.DataRoot, "FastDocViewRescuedEdits");

@@ -336,6 +336,18 @@ public static class FastDocViewNotebookStartCheck
         Expect(Edit(again, "start") is { CanUndo: false } && TextOf(again, 9) == "others 9", $"changed by another program right after a Save As: its text, with no undo ({TextOf(again, 9)})");
         Edit(again, "revert");
         documents.Close(again);
+
+        // two files written, neither opened yet: the history held is the last one's
+        string other = Path.Combine(folder, "third.docx");
+        documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = first, TargetPath = target });
+        documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = first, TargetPath = other });
+        foreach ((string file, bool undoes) in new[] { (target, false), (other, true) })
+        {
+            again = documents.Open(file).DocumentId;
+            Expect(Edit(again, "start").CanUndo == undoes, $"two Save As, then opened: {Path.GetFileName(file)} has {(undoes ? "its undo" : "none")}");
+            Edit(again, "revert");
+            documents.Close(again);
+        }
         Edit(first, "revert");
         Console.WriteLine(failures == 0 ? "Save As undo selftest: all ok" : $"Save As undo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
