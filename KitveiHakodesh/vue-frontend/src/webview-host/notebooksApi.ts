@@ -88,7 +88,7 @@ export interface FastDocViewSaveResult {
 /** The service's error when the file changed on disk while unsaved edits are held (the copy stays open). */
 export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
 /**
- * The service's error when a format / style edit was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
+ * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
  * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), ChangedOutside (a big
  * file changed on disk during edits), Other.
  */
