@@ -73,23 +73,51 @@ it('an IME ends when PagedView takes its page out or moves it to another row, no
   moved.stop()
 })
 
+/** Block `block` drawn anew at the end of `page`. */
+function drawAnew(page: HTMLElement, block: number) {
+  const fresh = document.createElement('div')
+  fresh.className = 'paged-block'
+  fresh.dataset.block = String(block)
+  fresh.textContent = 'abc'
+  page.firstElementChild!.append(fresh)
+}
+
 it('an IME ends when its paragraph is drawn anew in the page that stands, not when another one is', () => {
   const t = setUp(0), replaced = vi.fn()
-  t.root.removeAttribute('data-fast-doc-view-text-root')      // (drawn now)
-  t.editing.pageFilled(t.page)
   rootTypedInto(t.root, () => true, replaced)
-  const drawAnew = (block: number) => {
-    const fresh = document.createElement('div')
-    fresh.className = 'paged-block'
-    fresh.dataset.block = String(block)
-    fresh.textContent = 'abc'
-    t.page.firstElementChild!.append(fresh)
-    t.editing.pageFilled(t.page)
-  }
-  drawAnew(1)
+  drawAnew(t.page, 1)
+  t.editing.pageFilled(t.page)
   expect(replaced).not.toHaveBeenCalled()
   t.root.remove()
-  drawAnew(0)
+  drawAnew(t.page, 0)
+  t.editing.pageFilled(t.page)
+  expect(replaced).toHaveBeenCalledTimes(1)
+  t.stop()
+})
+
+it('an IME ends when its paragraph, carried to another page with its typing, is drawn anew there', () => {
+  const t = setUp(0), replaced = vi.fn(), next = t.host.querySelectorAll<HTMLElement>('.paged-page')[1]!
+  t.editing.pageFilled(t.page)
+  next.firstElementChild!.replaceChildren(t.root)      // (adoptTypedCopy)
+  t.editing.pageFilled(next)
+  rootTypedInto(t.root, () => true, replaced)
+  t.root.remove()
+  drawAnew(next, 0)
+  t.editing.pageFilled(next)
+  expect(replaced).toHaveBeenCalledTimes(1)
+  t.stop()
+})
+
+it('an IME ends when its paragraph goes over to the next page, nothing drawn anew on its own', () => {
+  const t = setUp(0), replaced = vi.fn(), next = t.host.querySelectorAll<HTMLElement>('.paged-page')[1]!
+  getSelection()!.removeAllRanges()      // (jsdom measures no caret)
+  t.editing.pageFilled(t.page)
+  rootTypedInto(t.root, () => true, replaced)
+  drawAnew(next, 0)
+  t.editing.pageFilled(next)
+  expect(replaced).not.toHaveBeenCalled()
+  t.root.remove()
+  t.editing.pageFilled(t.page)
   expect(replaced).toHaveBeenCalledTimes(1)
   t.stop()
 })

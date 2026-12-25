@@ -134,27 +134,42 @@ async function steps(page, key, want) {
   check('Tab through a table wider than the text area: each cell in the window, none waited for', !failed && took < 6000, failed ?? `${took} ms for 40 cells`)
   await page.close()
 }
-// an undo's caret, and its selection, in a paragraph cut over pages: on the page that shows the place, brought into the window
-{
-  const text = Array.from({ length: 4000 }, (_, i) => `w${i}`).join(' '), block = 30
-  const page = await open(block, `<p>${text}</p>`)
-  const offsets = await page.evaluate(() => [...document.querySelectorAll('.paged-page')].length)
-  const go = async (name, start, end) => {
+// an undo's caret, and its selection, in a paragraph and in a table row cut over pages: on the page that shows the place, brought into the window
+/** The document `html` after 30 paragraphs, the caret at its start; undo(name, start, end): what an undo leaves there, checked. */
+async function undoing(html) {
+  const block = 30, page = await open(block, html)
+  const undo = async (name, start, end) => {
     await page.evaluate(([block, start, end]) => window.undo({ blockCount: 0, caretBlock: block, caretOffset: end, ...(start === end ? {} : { selectionStartBlock: block, selectionStartOffset: start }) }), [block, start, end])
     const isThere = await page.waitForFunction(([block, start, end]) => {
       const ends = window.ends()
       return ends[0]?.block === block && ends[0].offset === start && ends[1].block === block && ends[1].offset === end && ends[1].onPage && ends[1].inView
     }, [block, start, end], { timeout: 5000 }).catch(() => null)
-    check(`an undo's ${name}`, !!isThere, JSON.stringify([start, end, offsets, await page.evaluate(() => window.ends())]))
+    check(`an undo's ${name}`, !!isThere, JSON.stringify([start, end, await page.evaluate(() => window.ends())]))
   }
   await page.evaluate(() => window.pages().revealBlock(0, 0))
   await page.waitForFunction(() => window.select(0, 0), null, { timeout: 10_000 })
-  const at = (word) => text.indexOf(`w${word} `)
-  await go('caret three pages down', at(3700), at(3700))
-  await go('caret back up on the paragraph\'s first page', at(5), at(5))
-  await go('caret a page on', at(1500), at(1500))
-  await go('selection on another page', at(3000), at(3010))
-  await go('selection over a page\'s edge', at(100), at(1500))
+  return { page, undo }
+}
+{
+  const text = Array.from({ length: 4000 }, (_, i) => `w${i}`).join(' '), at = (word) => text.indexOf(`w${word} `)
+  const { page, undo } = await undoing(`<p>${text}</p>`)
+  await undo('caret three pages down', at(3700), at(3700))
+  await undo('caret back up on the paragraph\'s first page', at(5), at(5))
+  await undo('caret a page on', at(1500), at(1500))
+  await undo('selection on another page', at(3000), at(3010))
+  await undo('selection over a page\'s edge', at(100), at(1500))
+  await page.close()
+}
+{
+  // (as notebookDomText counts: one character between two paragraphs and between two cells)
+  const lines = Array.from({ length: 150 }, (_, i) => `a${i}`), text = [...lines, 'b', 'c', 'd'].join('.'), at = (part) => text.indexOf(`${part}.`)
+  const { page, undo } = await undoing(`<table><tr><td>${lines.map((line) => `<p>${line}</p>`).join('')}</td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></table>`)
+  await undo('caret in a cell that goes on, its last page', at('a149'), at('a149'))
+  await undo('caret in the short cell beside it, on the first page', at('b'), at('b'))
+  await undo('caret in the long cell, two pages on', at('a100'), at('a100'))
+  await undo('caret in the next row', at('c'), at('c'))
+  await undo('selection in the long cell on another page', at('a60'), at('a62'))
+  await undo('selection in the long cell over a page\'s edge', at('a10'), at('a90'))
   await page.close()
 }
 await browser.close(); await server.close()

@@ -1281,11 +1281,11 @@ export function useFastDocViewEditor(options: {
   let pendingInputs = 0
 
   /**
-   * The reader scrolled (the bar, touch, the middle button, keys). While an edit's caret is on its way, a scroll that leaves the
+   * The reader scrolled (the bar, touch, the middle button, keys). While an edit's caret or its page (bringIn) is on its way, a scroll that leaves the
    * caret off the screen stands, as a jump does. One that leaves it on the screen can be the browser's own, showing the letter typed.
    */
   function readerMoved(): void {
-    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) return
+    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending && bringsRunning === 0) return
     if (caretOutOfWindow()) { scrolledAway++; return }
     const rect = caretRect(), view = host.value?.getBoundingClientRect()
     if (!rect || !view || rect.bottom <= view.top || rect.top >= view.bottom) scrolledAway++

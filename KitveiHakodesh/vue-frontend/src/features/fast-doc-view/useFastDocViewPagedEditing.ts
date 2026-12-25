@@ -212,8 +212,6 @@ export function useFastDocViewPagedEditing(options: {
 
   /** The layer (PagedView's, one a row) each page was last told in: another one now, and PagedView moved the page. */
   const layerOf = new WeakMap<Element, Element | null>()
-  /** The page each block was drawn on. */
-  const pageOf = new WeakMap<Element, Element>()
   /**
    * PagedView drew a row, took one out, or filled a page: a page composed in that it took out or moved drops the IME (Chromium's
    * composition ends with its node taken out, put back too). The browser's own editing takes nodes out inside a page, never the page
@@ -242,21 +240,19 @@ export function useFastDocViewPagedEditing(options: {
 
   /** A page drawn: its blocks are text roots, the rest locked (those that stand from the drawing before are already); the caret put back if its block was drawn again. */
   function pageFilled(page: HTMLElement): void {
-    const composedIn = options.editor()?.composedRoot()
-    let isComposedReplaced = false
     for (const child of page.children) if (!child.matches('.paged-page-body, [contenteditable]')) child.setAttribute('contenteditable', 'false')
     for (const block of page.querySelectorAll<HTMLElement>(PAGE_BLOCK)) {
       if (block.matches(`[contenteditable], [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)) continue
-      // the page stands and this block of it was drawn anew: the one composed in is gone, and the IME with it
-      if (composedIn && !composedIn.isConnected && pageOf.get(composedIn) === page) isComposedReplaced = true
-      pageOf.set(block, page)
       // an endnote drawn after the text (withEndnotes: block bodyBlocks + k) is not a body paragraph: never a text root
       if (block.querySelector(':scope > .paged-endnote')) { block.setAttribute('contenteditable', 'false'); continue }
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
       if (block.classList.contains('paged-break-only')) addBreakLine(block)
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
-    if (composedIn && isComposedReplaced) rootReplaced(composedIn)
+    // The paragraph composed in is out of the document (drawn anew on this page or another, or gone over to one not drawn): the IME with it.
+    // The browser's own editing cannot be what took it: the editor reads its new root in that edit's own input event, before any page is drawn.
+    const composedIn = options.editor()?.composedRoot()
+    if (composedIn && !composedIn.isConnected) rootReplaced(composedIn)
     else rowDrawn()
     layerOf.set(page, page.parentElement)
     adoptTypedCopy(page)
