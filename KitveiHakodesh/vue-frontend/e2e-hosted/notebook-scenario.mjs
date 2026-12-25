@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
+import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -1661,6 +1662,31 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     } finally {
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
     }
+  })
+
+  await check('notebook: Ctrl+B at the caret, then Enter: both paragraph marks and what is typed next bold (Word)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Control+Space')
+    await page.keyboard.type('שורהרגילה', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Control+b')
+    await settle()
+    const before = await pageParagraphs(page)
+    await page.keyboard.press('Enter')
+    await settle()
+    await page.keyboard.type('שורהבאה', { delay: 15 })
+    await settle()
+    const d = await saveAndRead((x) => x.paragraphs.some((p) => p.endsWith('שורהבאה')), 'bold, then Enter')
+    const markOf = (text) => d.documentXml.split('</w:p>').find((p) => p.includes(text))?.match(/<w:pPr>[\s\S]*?<\/w:pPr>/)?.[0].match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? ''
+    if (!toggleOn(markOf('שורהרגילה'), 'b') || !toggleOn(markOf('שורהבאה'), 'b')) throw new Error(`the paragraph marks are not bold: ${markOf('שורהרגילה')} | ${markOf('שורהבאה')}`)
+    const plain = runPropertiesOf(d.documentXml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/g, ''), 'שורהרגילה'), next = runPropertiesOf(d.documentXml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/g, ''), 'שורהבאה')
+    if (plain && toggleOn(plain, 'b')) throw new Error(`the line before became bold: ${plain}`)
+    if (!next || !toggleOn(next, 'b')) throw new Error(`the next line is not bold: ${next}`)
+    for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+z'); await settle() }
+    const undone = await pageParagraphs(page)
+    if (JSON.stringify(undone) !== JSON.stringify(before)) throw new Error(`undo of the typing and the Enter: ${JSON.stringify(undone)} want ${JSON.stringify(before)}`)
+    return 'the marks and the next line bold, the line before plain; undone in two steps'
   })
 
   await check('notebook: find & replace, Replace All is one undo step', async () => {
@@ -3700,6 +3726,14 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
     return checkBreakKeys(page, waitFor)
+  })
+
+  await check('notebook: keys beside and inside a tracked insertion and a content control (both views)', async () => {
+    const title = 'מחברת הוספה'
+    await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
+    await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`), scratch).documentXml)
   })
 
   await check('notebook: no console errors', async () => {
