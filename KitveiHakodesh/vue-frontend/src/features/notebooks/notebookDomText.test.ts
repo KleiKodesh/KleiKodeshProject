@@ -128,7 +128,10 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const at = alignDrawing(drawn(`<p>Page ${FIELD} of</p>`), 'Page 13 of')
     expect([4, 5, 6, 7, 9].map((offset) => at.drawnAt(offset))).toEqual([4, 5, 5, 5, 7])
     expect(alignDrawing(drawn('<p>see <a href="#x">link</a> now</p>'), 'see  now').drawnAt(6)).toBe(10)
-    expect(alignDrawing(drawn('<p>old text</p>'), 'new text').drawnAt(3)).toBeNull()
+    const other = alignDrawing(drawn('<p>old text</p>'), 'new text')
+    expect([other.drawnAt(3), other.nearestBefore(3)]).toEqual([null, null])
+    const twice = alignDrawing(drawn(`<p>a${FIELD}1${FIELD}b</p>`), 'a111b')      // which 1 is not told
+    expect([twice.drawnAt(2), twice.nearestBefore(2), twice.nearestBefore(0)]).toEqual([null, 1, 0])
   })
   it('text that fits in two ways, or not at all, is not known', () => {
     const twice = alignDrawing(drawn(`<p>a${FIELD}1${FIELD}b</p>`), 'a111b')

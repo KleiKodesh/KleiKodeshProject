@@ -98,6 +98,9 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       lines[lines.length - 1] += file[action.endBlock]!.slice(action.endOffset)
       file.splice(action.block, action.endBlock - action.block + 1, ...lines)
       count.value = file.length
+    } else if (action.action === 'join') {
+      file.splice(action.block, 2, file[action.block]! + file[action.block + 1]!)
+      count.value = file.length
     }
     known.clear()
     queueMicrotask(() => { if (state.mountsRows) draw() })      // read from the file again
@@ -278,6 +281,99 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     await t.idle()
     expect(t.file()).toEqual(['אנסב', 'גד', 'הו'])
     expect(showToast).not.toHaveBeenCalled()
+  })
+
+  /** Enter, then `keys` before its new row is drawn, then a click in the first paragraph. */
+  const clickedAfter = async (keys: (t: ReturnType<typeof setUp>) => void, after?: (t: ReturnType<typeof setUp>) => void) => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    keys(t)
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(0, 1)
+    after?.(t)
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    return t
+  }
+  const press = (t: ReturnType<typeof setUp>, key: string, init: KeyboardEventInit = {}) => t.host.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+
+  it('after Enter, keys and then a click elsewhere: the keys go into the new paragraph, the caret stays at the click', async () => {
+    const t = await clickedAfter((t) => { t.send('insertText', 'x'); t.send('insertText', 'y') })
+    expect(t.file()).toEqual(['אב', 'גד', 'xyהו'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('and a key after the click goes there', async () => {
+    const t = await clickedAfter((t) => { t.send('insertText', 'x') }, (t) => { t.send('insertText', 'z') })
+    expect(t.file()).toEqual(['אzב', 'גד', 'xהו'])
+  })
+
+  it('two clicks with keys between: each key where the caret was', async () => {
+    const t = await clickedAfter((t) => { t.send('insertText', 'x') }, (t) => {
+      t.send('insertText', 'z')
+      t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      t.caretAt(0, 2)
+      t.send('insertText', 'w')
+    })
+    expect(t.file()).toEqual(['אzבw', 'גד', 'xהו'])
+  })
+
+  it('a click after the place, in the same paragraph: the caret moves with the letter, the Enter or the Backspace made before it', async () => {
+    for (const [type, data, file, caret] of [['insertText', 'x', ['אב', 'גד', 'xהו'], { block: 2, offset: 2 }], ['insertParagraph', null, ['אב', 'גד', '', 'הו'], { block: 3, offset: 1 }],
+      ['deleteContentBackward', null, ['אב', 'גדהו'], { block: 1, offset: 3 }]] as const) {
+      const t = setUp(['אב', 'גדהו'])
+      t.caretAt(1, 2)
+      t.send('insertParagraph')
+      t.state.isRenumbering = true      // drawn, its caret not in yet
+      await vi.waitFor(() => expect(t.rootOf(2)).not.toBeNull())
+      t.send(type, data)
+      t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      t.caretAt(2, 1)
+      t.state.isRenumbering = false
+      await t.idle()
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(t.file()).toEqual(file)
+      expect(t.caret()).toEqual(caret)
+    }
+  })
+
+  it('a paste, a Tab, an arrow or Ctrl+A before the click too', async () => {
+    let t = await clickedAfter((t) => { void t.editor.pasteContent(['xy']) })
+    expect(t.file()).toEqual(['אב', 'גד', 'xyהו'])
+    t = await clickedAfter((t) => { t.send('insertText', 'x'); press(t, 'Tab') })
+    expect(t.file()).toEqual(['אב', 'גד', 'x\tהו'])
+    t = await clickedAfter((t) => { press(t, 'ArrowRight'); t.send('insertText', 'x') })
+    expect(t.file()).toEqual(['אב', 'גד', 'הxו'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+    expect(showToast).not.toHaveBeenCalled()
+    t = await clickedAfter((t) => { press(t, 'a', { ctrlKey: true, code: 'KeyA' }); t.send('insertText', 'x') })
+    expect(t.file()).toEqual(['אב', 'גד', 'הו'])      // (refused and told)
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('Ctrl+End and a key before the click: the key at the end, the caret at the click', async () => {
+    const t = await clickedAfter((t) => { press(t, 'End', { ctrlKey: true }); t.send('insertText', 'x') })
+    expect(t.file()).toEqual(['אב', 'גד', 'הוx'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('a selection put back (a dialog closed), then a click before it lands: the click stays', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.state.isRenumbering = true
+    t.editor.selectionTo({ selected: null, places: [{ block: 1, offset: 1 }, { block: 1, offset: 3 }] })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(0, 1)
+    t.state.isRenumbering = false
+    await t.idle()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
   })
 
   it('a word begun behind a queued key goes after it', async () => {
@@ -1357,6 +1453,57 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     expect(showToast).toHaveBeenCalledTimes(1)
     expect(getSelection()!.isCollapsed).toBe(true)
     expect(t.caret()).toEqual({ block: 1, offset: 1 })
+  })
+
+  /** jsdom has no Selection.modify: a step of one character in the caret's text node. */
+  const withModify = async (test: () => Promise<void>) => {
+    const prototype = Selection.prototype as unknown as { modify?: unknown }
+    prototype.modify = function (this: Selection, alter: string, direction: string) {
+      const by = direction === 'right' || direction === 'forward' ? 1 : -1
+      if (alter === 'extend') this.extend(this.focusNode!, this.focusOffset + by)
+      else this.collapse(this.focusNode!, this.focusOffset + by)
+    }
+    try { await test() } finally { delete prototype.modify }
+  }
+  it('Shift+arrow before the undo is answered: its selection grows from its own start', () => withModify(async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', 'x')
+    await t.answer()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1x6'])
+  }))
+  it('and with its start scrolled away', () => withModify(async () => {
+    const t = setUp(['אד', 'הו'], [{ file: ['אב', 'גדז', 'הו'], caretBlock: 1, caretOffset: 1, from: [0, 1] }])
+    t.caretAt(1, 1)
+    t.scrolledAway.add(0)
+    t.host.querySelector('[data-index="0"]')!.remove()
+    t.editor.undo()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', 'x')
+    await t.answer()
+    t.scrolledAway.clear()
+    await t.idle()
+    expect(t.file()).toEqual(['אxז', 'הו'])
+  }))
+
+  it('text between two fields that fits in two ways: the caret at the nearest place known, without waiting on', async () => {
+    const texts = ['אב', 'a111b']
+    const t = setUp(texts, [{ file: texts, caretBlock: 1, caretOffset: 2 }])
+    const field = '<span data-field="PAGE" contenteditable="false">#</span>'
+    t.drawnAs.set(1, `a${field}1${field}b`)
+    t.drawRow(1)
+    t.caretAt(0, 1)
+    const warned = vi.spyOn(console, 'warn')
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    expect(t.caret()).toEqual({ block: 1, offset: 1 })
+    expect(warned.mock.calls.some(([text]) => String(text).includes('the caret was not placed'))).toBe(false)
+    warned.mockRestore()
   })
 
   it('a format undone in a paragraph with a field: selected again, nothing refused', async () => {

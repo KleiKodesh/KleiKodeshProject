@@ -355,6 +355,7 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {
+    await caretInWord([...expected.keys()].at(-1))      // Ctrl+S is the document's while its text has the focus, whatever a check above left
     await page.keyboard.press('Control+s')
     let texts = []
     await waitFor('the save', async () => {

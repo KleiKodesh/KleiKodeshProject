@@ -7,6 +7,7 @@ import { computed, onScopeDispose, type ComputedRef, type Ref } from 'vue'
 import { hasHostBridge } from '@/webview-host/seforimDb'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { isFromWebsiteFrame } from '@/features/websites/websiteFrameSource'
+import { isInEditedText } from '@/features/fast-doc-view/fastDocViewEditableParts'
 import { sendFastDocViewCommand } from '@/composables/fastDocViewCommands'
 import { useEventListener } from '@vueuse/core'
 import { useAppNavigation } from '@/composables/useAppNavigation'
@@ -373,7 +374,7 @@ export function useAppTitleBarShortcuts(options: {
   function isTextEditingKey(e: KeyboardEvent): boolean {
     const target = e.target as Element | null
     if (shortcuts.capturing || !target?.closest) return false
-    const isInText = !!target.closest('.fast-doc-view-scroller[contenteditable="true"]')
+    const isInText = isInEditedText(target)
     const isFindShown = !!target.closest('.fast-doc-view')?.querySelector('[data-doc-find-bar]')
       || !!target.closest('[data-doc-find-shown]')      // a note's editor, drawn outside its page
     if (!isInText && !isFindShown) return false

@@ -26,6 +26,11 @@ export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
   `.${GHOST_TEXT_CLASS}`,
 ].join(',')
 
+/** The element holding the document's editable text in either view: the scroller, or the Pages view's (PagedViewHost). */
+const EDITED_TEXT = ':is(.fast-doc-view-scroller, .paged-view-scroll)[contenteditable="true"]'
+/** `element` is in a document's text while it is edited: the text-editing keys are the document's there, not the app's. */
+export const isInEditedText = (element: Element) => !!element.closest(EDITED_TEXT)
+
 /** Marks every `selector` match inside `root` contenteditable="false" when `root` is an editable block's text root. */
 export function lockDrawnPartsIfEditable(root: Element, selector: string): void {
   if (!root.hasAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE)) return
