@@ -1836,8 +1836,14 @@ export function useFastDocViewEditor(options: {
   const isFresh = (block: number) => fastDocument.isBlockFresh(splicing ? movedBlock(splicing, block) : block)
   /** The splices whose numbers the rows do not have yet (Vue draws them in the next tick). */
   let notRenumbered: FastDocViewSplice[] = []
+  /** (told by its namespace: the rows of a window of their own are of another HTMLElement) */
+  const isHtmlElement = (element: Element): element is HTMLElement => element.namespaceURI === 'http://www.w3.org/1999/xhtml'
+  function rowOf(node: Node): HTMLElement | null {
+    const row = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW)
+    return row && isHtmlElement(row) ? row : null
+  }
   const undrawnNow = (one: UndrawnRow) => {
-    const row = one.root.isConnected ? one.root.closest(BLOCK_ROW) : null
+    const row = one.root.isConnected ? rowOf(one.root) : null
     return !!row && blockShownIn(row) === one.block && undrawnIn(one.root) === one || isBlockHeld(one.block) || !isFresh(one.block)
   }
   /** The browser typed in a row: drawn again with what was read before (another number: an Enter above), it is without that till it is read again. */
@@ -1847,10 +1853,10 @@ export function useFastDocViewEditor(options: {
     if (root && !undrawnRows.some((one) => one.block === block)) undrawnRows.push({ root, shown, was: block, block, splices: [] })
     for (const one of undrawnRows) one.splices.push({ first: block, oldLast: block, newLast: block, textIn: () => change })
   }
-  const blockShownIn = (row: Element) => notRenumbered.reduce((at, before) => movedBlock(before, at), rowBlock(row))
+  const blockShownIn = (row: HTMLElement) => notRenumbered.reduce((at, before) => movedBlock(before, at), rowBlock(row))
   /** What the row `node` is in does not show yet; undefined: it shows its paragraph. */
   function undrawnIn(node: Node): UndrawnRow | undefined {
-    const row = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW), root = row && rowTextRoot(row)
+    const row = rowOf(node), root = row && rowTextRoot(row)
     if (!root || undrawnRows.length === 0) return undefined
     const block = blockShownIn(row), text = domText(root)
     const known = undrawnRows.filter((one) => one.block === block && one.shown === text)

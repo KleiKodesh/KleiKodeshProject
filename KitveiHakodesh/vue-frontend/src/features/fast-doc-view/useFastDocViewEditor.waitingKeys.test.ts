@@ -49,7 +49,7 @@ class PlainModel {
     item.isDeleted = true
     item.then = this.items.find((other, index) => index > this.items.indexOf(item) && !other.isDeleted)
   }
-  private previous() { return this.items.slice(0, this.at()).findLast((item) => !item.isDeleted) }
+  private previous() { return this.items.slice(0, this.at()).filter((item) => !item.isDeleted).at(-1) }
   type(char: string) {
     const item = { char, isDeleted: false }, at = this.at(), after = this.before
     this.items.splice(at, 0, item)
