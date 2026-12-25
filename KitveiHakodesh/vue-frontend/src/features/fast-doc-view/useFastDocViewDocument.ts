@@ -493,13 +493,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const structural = !(change.newLast === change.oldLast && change.first === change.oldLast)
       if (structural && draws.length > 0) drawIsInFile(change.newLast - change.oldLast)
-      fileChanged({ ...change, oldFrom: structural ? change.first : Infinity })
+      const renumbersFrom = change.renumbersFrom !== undefined && change.renumbersFrom < blockCount.value ? change.renumbersFrom : undefined
+      fileChanged({ ...change, oldFrom: structural ? change.first : renumbersFrom ?? Infinity })
       if (!structural) {
         noteChanged(change.first, change.first, false)
+        if (renumbersFrom !== undefined) noteChanged(renumbersFrom, Infinity, true)
         cache.markStale([change.first])
         // the letter drawn here changed the numbers after it: those blocks from the file (what the cache holds and the screen shows), the
         // typed one as the browser drew it
-        const renumbersFrom = change.renumbersFrom !== undefined && change.renumbersFrom < blockCount.value ? change.renumbersFrom : undefined
         if (renumbersFrom !== undefined) { markStaleFrom(renumbersFrom); refetchVersion.value++ }
         blocksChanged(change.first, change.first, change.first, true)
         if (renumbersFrom !== undefined) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
@@ -511,8 +512,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
         // as many paragraphs as before, in other places of their list: the pages after read again (a changed count had them drawn again already)
-        if (change.newLast === change.oldLast && change.renumbersFrom !== undefined && change.renumbersFrom < blockCount.value)
-          blocksChanged(change.renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
+        if (change.newLast === change.oldLast && renumbersFrom !== undefined)
+          blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)

@@ -26,6 +26,8 @@ function fakeApi(total: number) {
   const calls: { op: string; args: unknown[] }[] = []
   let generation = 0
   let failNextBlocksWithSourceChanged = false
+  /** The changes made to the open copy, as the service counts them. */
+  const file = { version: 0 }
   const api: FastDocViewApi = {
     open: async (path) => {
       calls.push({ op: 'open', args: [path] })
@@ -44,7 +46,7 @@ function fakeApi(total: number) {
       }
       const result: FastDocViewBlock[] = []
       for (let index = first; index < Math.min(first + count, total); index++) result.push(block(index))
-      return { version: 0, blockCount: total, blocks: result }
+      return { version: file.version, blockCount: total, blocks: result }
     },
     headings: async () => [
       { blockIndex: 0, level: 1, text: 'a' },
@@ -70,7 +72,7 @@ function fakeApi(total: number) {
     pictureSource: async (documentId, pictureId) => `/picture/${documentId}/${pictureId}`,
     close: async (documentId) => { calls.push({ op: 'close', args: [documentId] }) },
   }
-  return { api, calls, failSourceChanged: () => { failNextBlocksWithSourceChanged = true } }
+  return { api, calls, file, failSourceChanged: () => { failNextBlocksWithSourceChanged = true } }
 }
 
 async function flush() {
@@ -173,7 +175,7 @@ describe('useFastDocViewDocument', () => {
   for (const total of [1_000, 50_000])
     for (const isTypedHere of [true, false])
       it(`a letter that changes the numbers after it: the blocks shown are read again, not the ${total} (typed ${isTypedHere ? 'here' : 'in another view'})`, async () => {
-        const { api, calls } = fakeApi(total)
+        const { api, calls, file } = fakeApi(total)
         const scope = effectScope()
         const document = scope.run(() => useFastDocViewDocument({ api, isBlockHeld: (index) => isTypedHere && index === 4 }))!
         await document.open(`C:/numbers-${total}-${isTypedHere}.docx`)
@@ -188,7 +190,7 @@ describe('useFastDocViewDocument', () => {
           calls.length = 0
           heard.length = 0
           const version = document.refetchVersion.value
-          holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4, outlineKept: true, origin, ...change })
+          holder.noteContentChanged({ kind: 'blocks', version: ++file.version, first: 4, oldLast: 4, newLast: 4, outlineKept: true, origin, ...change })
           const asksAgain = document.refetchVersion.value !== version
           if (asksAgain) await document.ensureBlocks(0, 40)
           await flush()
