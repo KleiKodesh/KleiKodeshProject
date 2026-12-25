@@ -35,6 +35,10 @@ with their letters over it too (`caretAfterReplaced`, `followedRange`). Where th
 - the whole content (its undo of a style): what waits goes in only if its paragraph says what it said when the place was read (`settleLost`); an edit
   given to the session already is refused and told.
 - a place read from a row not drawn again yet (`Place.shown`): moved by what the text was changed by since; a selection only if its letters are the same.
+- a Backspace or Delete that waits: the letter beside the caret is followed as text from the key on (`deleteBeside`; VS Code takes it at the key,
+  cursorDeleteOperations.ts `deleteLeft` / `deleteRight`). The other view took that letter out itself: nothing is deleted, and nothing told.
+  Ctrl+Backspace / Ctrl+Delete take the word as the file has it when their turn comes, the other view's letters in it too.
+- paragraphs added or taken away above the caret: the drawn caret is put back in its own (`keepRenumberedCaret`): the rows are drawn by number.
 Work: the paragraphs of the places that wait, never the document.
 
 Known, not as VS Code: a delete or cut of a selection the other view pressed Enter or typed in is refused (VS Code takes that out too); a replace over

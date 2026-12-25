@@ -90,6 +90,24 @@ describe("another view's edit made before an edit that waits its turn", () => {
     await mine.close()
     await other.close()
   })
+  it('asked for before letters were drawn and read after: not kept; a text an edit not drawn waits to change is asked again', async () => {
+    edit.mockImplementation(answered)
+    paragraphRead.mockImplementation(async () => 'abcd')
+    const mine = useNotebookDocument(), other = useNotebookDocument()
+    for (const one of [mine, other]) await one.load({ folder: '', categoryPath: [], title: 'x', filePath: 'asked.docx' })
+    const first = other.edit({ action: 'text', block: 5, offset: 0, length: 0, text: 'z' }, undefined, {})
+    const read = mine.paragraphText(3)      // behind that edit
+    const typed = mine.edit({ action: 'text', block: 3, offset: 4, length: 0, text: 'x' }, { text: 'abcdx', origin: {} }, {})
+    await Promise.all([first, read, typed])
+    expect(mine.knownText(3)).not.toBe('abcd')
+    await mine.paragraphText(4)
+    expect(mine.knownText(4)).toBe('abcd')
+    const waits = mine.edit({ action: 'text', block: 4, offset: 0, length: 1, text: '' }, undefined, {})
+    expect(mine.knownText(4)).toBeUndefined()
+    await waits
+    await mine.close()
+    await other.close()
+  })
   it('an Enter, a join and a replace over paragraphs say where they were made', async () => {
     edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: action.action === 'split' ? 101 : 100, caretOffset: 7, hasEdits: true, recovered: false, droppedEdits: false }))
     const notebook = useNotebookDocument()

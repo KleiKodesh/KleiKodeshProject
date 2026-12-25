@@ -1001,6 +1001,85 @@ describe('an IME that runs while something else is done', () => {
     expect(t.caret()).toEqual({ block: 1, offset: 4 })
   })
 
+  it("a Backspace whose letter the other view took out meanwhile takes no other letter", async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 3)
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.send('deleteContentBackward')
+    t.othersEdit(1, { offset: 2, length: 1, text: '' })
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '124'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('the same, the row not drawn again yet', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(0, 1)
+    t.state.mountsRows = false
+    t.othersEdit(1, { offset: 2, length: 1, text: '' })
+    t.caretAt(1, 3)
+    t.send('deleteContentBackward')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '124'])
+  })
+
+  it('a Backspace takes the letter it was pressed behind, not what the other view typed right there meanwhile', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.send('deleteContentBackward')
+    t.othersEdit(1, { offset: 2, length: 0, text: 'אחר' })
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1אחר34'])
+  })
+
+  it('the same, what the other view typed not drawn yet', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(0, 1)
+    t.state.mountsRows = false
+    t.othersEdit(1, { offset: 2, length: 0, text: 'אחר' })
+    t.caretAt(1, 2)
+    t.send('deleteContentBackward')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1אחר34'])
+  })
+
+  it('an Enter in a paragraph above, while the caret an edit left is put back: it goes to its paragraph, and the next key there', async () => {
+    const t = setUp(['אבגד', '1234', '56'])
+    t.caretAt(1, 2)
+    void t.editor.pasteContent(['קר'])
+    await vi.waitFor(() => expect(t.file()[1]).toBe('12קר34'))
+    t.othersReplace(0, enterAt(0, 2))
+    await t.idle()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(t.caret()).toEqual({ block: 2, offset: 4 })
+    type(t, 'x')
+    t.editor.sendPendingTyping()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', '12קרx34', '56'])
+  })
+
+  it('a caret at rest below an Enter of the other view stays in its paragraph', async () => {
+    const t = setUp(['אבגד', '1234', '56'])
+    t.caretAt(1, 3)
+    t.othersReplace(0, enterAt(0, 2))
+    await t.idle()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(t.caret()).toEqual({ block: 2, offset: 3 })
+  })
+
   it('a selection made backward stays backward', async () => {
     const t = setUp(['אב', '1234'])
     getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 3, t.rootOf(1)!.firstChild!, 1)
