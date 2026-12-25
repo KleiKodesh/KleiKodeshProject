@@ -175,3 +175,6 @@ Page numbers carry on across a new section break, unlike Word. The usage limit s
   by a jump or a reset): read in code, seen once in a verify warmup at page 721. Must go on by itself.
 - Letters the golden's letters check finds on no page or on two, in 76 of 931 documents (FDV test-data/paged-golden/letters.txt), older than this work:
   look at the real books first (paged-real/hon-yosef.doc 414 lost, hon-yosef-libreoffice.docx 271), then the largest. Fault or a miscount of the check: not known.
+- Tables by rows (FDV docs/paged-view/TABLE-ROWS-DESIGN.md on undo-next-2): the consultant accepted the design with conditions (written there). First two Word runs:
+  Word's saved w:tblGrid against the widths it shows; a row added with the rows below keeping their w:cnfStyle. A big table nested in one cell
+  stays one unit until its own step (needs the user's yes to leave it longer).
