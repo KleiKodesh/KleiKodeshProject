@@ -93,6 +93,8 @@ public sealed class FastDocViewNote
     /// <summary>Drawn while the index was still building with something only the final index knows (a field, a
     /// numbering format): the notes pane fetches it again, and the notes search searches it again, once the index is complete.</summary>
     public bool Provisional { get; set; }
+    /// <summary>A field in its text read the body (REF ...): the page reads it again after an edit that tells something elsewhere. Told with the text only (<c>fastDocViewNotes</c>).</summary>
+    public bool ReadsOtherBlocks { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]

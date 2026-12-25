@@ -113,6 +113,32 @@ describe('one fetch of a place at a time', () => {
     })
   }
 
+  it('the notes are told of what their fields may read: an edit told elsewhere, a paragraph more, the whole content - not a letter', async () => {
+    const file = fileOf(10, { blocks: 1, edit: 1 })
+    const { view, scope, settled } = await viewOf(file.api, { start: 0, end: 5 })
+    const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
+    await settled()
+    const heard: string[] = []
+    view.onNotesChanged((kind) => heard.push(kind))
+    const tell = (change: Partial<Extract<FastDocViewContentChange, { kind: 'blocks' }>>) => {
+      heard.length = 0
+      editor.noteContentChanged({ kind: 'blocks', version: 0, first: 2, oldLast: 2, newLast: 2, ...change })
+      return [...heard]
+    }
+    expect(tell({})).toEqual([])
+    expect(tell({ reach: { isReadElsewhere: true } })).toEqual(['fields'])
+    expect(tell({ reach: { counted: { first: 4, end: 6 } } })).toEqual(['fields'])
+    expect(tell({ newLast: 3 })).toEqual(['fields'])
+    expect(tell({ reach: { isReadElsewhere: true }, notesChanged: 'text' })).toEqual(['text'])
+    expect(tell({ reach: { isReadElsewhere: true }, notesChanged: true })).toEqual(['list'])
+    heard.length = 0
+    editor.noteContentChanged({ kind: 'all', version: 0, blockCount: 10 })
+    expect(heard).toEqual(['fields'])
+    await settled()
+    scope.stop()
+    editor.release()
+  })
+
   for (const paragraphs of [1_000, 50_000]) for (const blocks of [12, 90])
     it(`Enter held, ${paragraphs} paragraphs, a fetch ${blocks} ms long: never more asks than presses, the last press in the file at once`, async () => {
       const file = fileOf(paragraphs, { blocks, edit: 3 })

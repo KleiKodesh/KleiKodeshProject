@@ -1343,6 +1343,23 @@ describe('an IME that runs while something else is done', () => {
     expect(showToast).not.toHaveBeenCalled()
   })
 
+  it('Bold in an empty document, then Ctrl+A and Enter while a save is on its way: the Enter with the look at a place, not at the document\'s edges', async () => {
+    const t = setUp([''])
+    t.caretAt(0, 0)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.editor.selectAll()
+    getSelection()!.removeAllRanges()
+    t.send('insertParagraph')
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(t.edits).toEqual([{ action: 'replace', block: 0, offset: 0, endBlock: 0, endOffset: 0, lines: ['', ''], bold: true }])
+    expect(t.file()).toEqual(['', ''])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
   it('an Enter before the place a caret rests at: the caret goes with its letters, and the next key there', async () => {
     const t = setUp(['אב', '123456'])
     t.caretAt(1, 4)

@@ -855,7 +855,11 @@ export function useFastDocViewEditor(options: {
     // a caret format set here (Ctrl+B, then Enter) goes in the same edit: the service puts it on the marks (DocxParagraphEnter)
     if (look) caretFormat = null
     if (at.offset === 0 && await isEmptyListItem(at.block)) return leaveList(at.block)
-    return replaceLines(at, at, ['', ''], undefined, look ? caretFormatFields(look) : {})
+    if (!look) return replaceLines(at, at, ['', ''])
+    // the look goes at a place of the text (DocxParagraphEnter): select all of an empty document names its edges, which are no such place
+    const place = { ...at }
+    delete place.isDocumentEdge
+    return replaceLines(place, place, ['', ''], undefined, caretFormatFields(look))
   }
 
   /**

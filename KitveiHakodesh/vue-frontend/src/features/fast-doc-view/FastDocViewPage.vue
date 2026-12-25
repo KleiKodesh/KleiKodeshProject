@@ -1610,6 +1610,8 @@ watch(fastNotes.noteCount, (count) => { listedNoteCount.value = count }, { immed
 // Edits that changed the notes (made, deleted, renumbered, a note's text): the note list and its cache read again
 // (the blocks themselves are fetched again by the content change; the Pages view waits for the list).
 onScopeDispose(fastDocument.onNotesChanged((kind) => {
+  // (the pages these notes stand on are laid out again by the content change: FastDocViewPagedView renderBlocks)
+  if (kind === 'fields') return fastNotes.refetchFields()
   if (kind === 'text') fastNotes.refetchTexts()
   else fastNotes.reload()
   pagedView.value?.notesChanged(kind)

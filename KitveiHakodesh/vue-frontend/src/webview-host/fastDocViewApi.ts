@@ -83,6 +83,8 @@ export interface FastDocViewNote {
   /** Drawn before the index was final with something only the final index knows (a field, a numbering
    * format): fetched again (and searched again by the notes search) once the index is complete. */
   provisional?: boolean
+  /** A field in its text read the body (REF ...). Told with the text (`notes`), never with a block's note keys. */
+  readsOtherBlocks?: boolean
 }
 
 export interface FastDocViewBlock {
