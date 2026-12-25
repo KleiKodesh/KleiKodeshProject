@@ -244,7 +244,7 @@ const settingsStore = useSettingsStore()
 
 // Table of contents: the PDF's outline in the readers' side panel (a dropdown from its
 // toolbar button - SidePanel).
-const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber)
+const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber, pdf.loading)
 // Outline editing; outlineEdit.buildSaveOutline() is what the save passes as saveDocument({ outline }).
 const outlineEdit = usePdfOutlineEdit(outline, pdf.pdfDocument, pdf.pageNumber, ocrSourceOf)
 const tocVisible = ref(false)
