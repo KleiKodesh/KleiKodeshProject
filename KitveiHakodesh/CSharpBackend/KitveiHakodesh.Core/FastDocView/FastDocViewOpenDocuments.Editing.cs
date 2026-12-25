@@ -45,7 +45,7 @@ public sealed class FastDocViewEditArgs
     public string? Text { get; set; }
     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
     public bool ContinuesUndoStep { get; set; }
-    /// <summary>"text" / "replace": what it takes out was selected (not beside a Backspace's caret), so its undo selects it again.</summary>
+    /// <summary>What it takes out ("text" / "replace") or formats ("format", "paragraph", "style", "createStyle", "updateStyle") was selected, not beside a caret: its undo selects it again, and so does a format's redo.</summary>
     public bool OfSelection { get; set; }
     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
     public int Steps { get; set; }
@@ -422,7 +422,7 @@ public sealed class FastDocViewEditResult
     public int CaretBlock { get; set; } = -1;
     /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
     public int CaretOffset { get; set; }
-    /// <summary>"undo" of an edit <see cref="FastDocViewEditArgs.OfSelection"/>: where the selection put back starts (it ends at the caret); null: a bare caret.</summary>
+    /// <summary>"undo" of an edit <see cref="FastDocViewEditArgs.OfSelection"/>, or "redo" of a format: where the selection put back starts (it ends at the caret); null: a bare caret.</summary>
     public int? SelectionStartBlock { get; set; }
     public int? SelectionStartOffset { get; set; }
     public bool HasEdits { get; set; }
@@ -650,7 +650,7 @@ public sealed partial class FastDocViewOpenDocuments
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
         },
-        args.ResetParagraphs);
+        args.ResetParagraphs) { OfSelection = args.OfSelection };
 
     /// <summary>The "paragraph" edit of <paramref name="args"/> (the body's blocks, or a note's paragraphs).</summary>
     private static DocxParagraphSetFormat ParagraphEditOf(FastDocViewEditArgs args) => new(args.EndBlock, new DocxParagraphFormat
@@ -659,7 +659,7 @@ public sealed partial class FastDocViewOpenDocuments
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         DeleteTextStart = args.DeleteTextStart,
-    }, args.Offset, args.EndOffset);
+    }, args.Offset, args.EndOffset) { OfSelection = args.OfSelection };
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -763,17 +763,17 @@ public sealed partial class FastDocViewOpenDocuments
                     // template had the heading styles gets them with the edit (the save writes them)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset)));
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, args.EndOffset,
-                        PendingLookOf(args))));
+                        PendingLookOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, args.EndOffset,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args))));
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":

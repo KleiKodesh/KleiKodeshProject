@@ -567,8 +567,12 @@ export function useFastDocViewEditor(options: {
     // a table alone has no item to move (the service refuses it)
     if (last === start.block && (kindAt(last) ?? 'paragraph') !== 'paragraph') return false
     const before = drawingsOf([start.block, end.block])
+    // (what an undo and a redo select again: to the end of the last paragraph taken)
+    const [first, final] = follow({ ...start }, last === end.block ? { ...end } : { block: last, offset: 0 })
+    if (last !== end.block && kindAt(last) !== 'table') final.offset = (await session.paragraphText(last, true)).length
+    if (first.isLost || final.isLost) throw new RefusedEdit()
     try {
-      const result = await editHere({ action: 'paragraph', block: start.block, offset: 0, endBlock: last, endOffset: 0, indentSteps: steps, listItemsOnly: true })
+      const result = await editHere({ action: 'paragraph', ...formatPlaces(first, final), indentSteps: steps, listItemsOnly: true })
       if (!result.hasListItem) return false
     } catch (error) {
       const refusal = formatRefusal(error)
@@ -1007,7 +1011,7 @@ export function useFastDocViewEditor(options: {
     if (typedInto === typedRoot && typedTruth !== null) typedTruth = typed.text
     else { typedRoot = typedInto; typedTruth = null }
     modelCaret = null      // typed where the page's caret is: that is the caret now
-    cellSelection.value = null
+    selectionMade.value = null
     editTrail('key in page', () => ({ type, text, block, from: start.offset, to: end.offset, sent: typed.sentText, typed: typed.text }))
     return true
   }
@@ -1154,6 +1158,9 @@ export function useFastDocViewEditor(options: {
           if (element && offset !== null && isFromDrawn) {
             if (place.from) {
               if (!selectPlaces(place.from, place)) selectFromUndrawn(place.from, place)
+              // its rows may be drawn again yet: a format taken back changes no text to wait for
+              caretPlace.value = null
+              selectionMade.value = [placeOnly(place.from), placeOnly(place)]
               return true
             }
             placeCaret(element, offset)
@@ -1335,6 +1342,7 @@ export function useFastDocViewEditor(options: {
   function caretAfterDrawnEdit(place: Place): void {
     modelCaret = place
     modelCaretMoves = caretMoves
+    selectionMade.value = null
     caretSoon(place)
   }
 
@@ -1365,8 +1373,11 @@ export function useFastDocViewEditor(options: {
   const caretPlace = shallowRef<Place | null>(null)
   /** The caret's last place in the text (kept when its row is windowed away; pinned while editing). */
   let lastCaret: Place | null = null
-  /** The cell contents Tab selected, until a key, an edit or the user's own move: selected again when their drawing is replaced. */
-  const cellSelection = shallowRef<[Place, Place] | null>(null)
+  /**
+   * What the editor selected itself (an undo's selection put back, the cell contents Tab went to), until a key, an edit or the user's own
+   * move: selected again when its drawing is replaced (VS Code: the selection is the model's, drawn with the lines).
+   */
+  const selectionMade = shallowRef<[Place, Place] | null>(null)
   /** The selection is inside one table (the ribbon's table commands). */
   const isInTable = ref(false)
   /** The selection reaches over more than one of its cells (Merge Cells). */
@@ -1501,22 +1512,33 @@ export function useFastDocViewEditor(options: {
       // now, which the service refuses. Best effort (the first key reads it anyway): a failure is a warning
       void session.paragraphText(places[0].block).catch((error) => console.warn('[FastDocView] reading the caret\'s paragraph ahead failed', error))
   })
-  const keptPlace = () => caretPlace.value ?? cellSelection.value?.[1] ?? null
-  watch(() => { const at = keptPlace(); return at && fastDocument.blockAt(at.block) }, () => keepCaret(keptPlace()), { flush: 'post' })
+  const keptPlace = () => caretPlace.value ?? selectionMade.value?.[1] ?? null
+  const blockOf = (place: Place | null | undefined) => place && fastDocument.blockAt(place.block)
+  watch([() => blockOf(keptPlace()), () => blockOf(selectionMade.value?.[0])], () => keepCaret(keptPlace()), { flush: 'post' })
   /** The caret put back at `place` when its drawing went away (its row or page drawn again) while the host has the focus. */
   function keepCaret(place: Place | null): void {
     const root = host.value
     if (!place || !root || hostWindow.document.activeElement !== root) return
+    if (selectionMade.value && !compositionStart) { keepSelectionMade(...selectionMade.value); return }
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     const anchorElement = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
     if (anchor && root.contains(anchor) && anchor.isConnected && anchorElement?.closest(BLOCK_ROW)) return
-    if (cellSelection.value && selectPlaces(...cellSelection.value)) return
     // the editor's own typing wins: its caret (typedCaret, set as each key is typed) over a place read from the selection
     // before the row was drawn again, which may lag the last key (VS Code: the cursor is the model's, not the DOM's)
     const at = typedCaret && typedCaret.block === place.block && !compositionStart ? typedCaret : place
     const element = blockElement(at.block)
     if (element) placeCaret(element, Math.min(at.offset, domText(element).length))
+  }
+
+  /** The editor's own selection selected again when the drawing does not show it. Its end scrolled away: not till it is drawn. */
+  function keepSelectionMade(start: Place, end: Place): void {
+    const shown = virtual ? null : selectionPlaces()
+    // (one put back backward stands from its end)
+    const isShown = virtual ? virtualShown() : !!shown && [[start, end], [end, start]].some(([from, to]) => samePlace(shown[0], from!) && samePlace(shown[1], to!))
+    if (isShown || !elementShowing(end) || selectPlaces(start, end)) return
+    // keys on their way take the model's selection, which a selection made now would drop (selectVirtual)
+    if (pendingInputs === 0 && awaitingCaret === 0 && start.block < end.block) selectFromUndrawn(start, end)
   }
 
   // The document drawn anew shorter (an "all" change): the caret's places stay inside it.
@@ -1555,7 +1577,7 @@ export function useFastDocViewEditor(options: {
     typedRootDirty()      // an undo, a model edit or another view's: the typed row's truth is read again
     if (!own) {
       othersEdits++
-      cellSelection.value = null      // its offsets are not known after another's edit
+      selectionMade.value = null      // its offsets are not known after another's edit
       undoUnknown()      // this view's own edit: its result tells, after this
       // made in the file before the edits that wait: they move, and it comes after those the page shows as if it were made on them
       for (const sent of sentEdits) {
@@ -1742,7 +1764,7 @@ export function useFastDocViewEditor(options: {
   function userMovedCaret(): void {
     caretMoves++
     typedCaret = null
-    cellSelection.value = null
+    selectionMade.value = null
     // keys still queued from before the move keep their model caret (modelCaretFor: by the count they were queued with)
     if (pendingInputs === 0) modelCaret = null
     if (landedSelection) drawInactiveSelection(null)
@@ -1847,9 +1869,9 @@ export function useFastDocViewEditor(options: {
       return work()
     }
     inputs = inputs.then(() => {
-      const held = cellSelection.value
+      const held = selectionMade.value
       // an edit changes its offsets; what this work itself selected stays
-      return runNow(inTurn, workEnded, moves).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
+      return runNow(inTurn, workEnded, moves).finally(() => { if (selectionMade.value === held) selectionMade.value = null })
     }).finally(() => {
       pendingInputs--
       workEnded()
@@ -1979,7 +2001,7 @@ export function useFastDocViewEditor(options: {
     virtual = null
     run(async () => {
       const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
-      // where the undo step itself keeps it, a selection whose text it took out selected again (VS Code editStack.ts SingleModelEditStackElement.undo:
+      // where the undo step itself keeps it, a selection whose text it took out or that it formatted selected again (VS Code editStack.ts SingleModelEditStackElement.undo:
       // beforeCursorState; LibreOffice undobj.cxx SwUndRng::SetPaM)
       const { caretBlock, caretOffset, selectionStartBlock, selectionStartOffset } = result
       if (caretBlock < 0) return null
@@ -2246,7 +2268,7 @@ export function useFastDocViewEditor(options: {
     // the caret is here now, not where the typing left it: a page drawn again meanwhile gives this selection back
     typedCaret = null
     caretPlace.value = null
-    cellSelection.value = [first, last]
+    selectionMade.value = [first, last]
     revealCaretInTable()
     return null
   }
@@ -3584,6 +3606,10 @@ export function useFastDocViewEditor(options: {
     })
   }
 
+  /** Where a format or a style goes; of a selection, not of a caret's paragraph: an undo and a redo of it select it again (unattr.cxx SwUndoAttr::UndoImpl / RedoImpl). */
+  const formatPlaces = (start: Place, end: Place) =>
+    ({ block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...(!samePlace(start, end) && { ofSelection: true }) })
+
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
   function applyRunFormat(target: CapturedSelection | null, format: FastDocViewRunFormat): void {
     const sent = formatSent(target, format)
@@ -3594,7 +3620,7 @@ export function useFastDocViewEditor(options: {
     }
     applyFormatEdit(target, (start, end) => {
       if (samePlace(start, end)) return null
-      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...format }
+      return { action: 'format', ...formatPlaces(start, end), ...format }
     }, undefined, sent)
   }
 
@@ -3673,23 +3699,23 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (collapsed && !resetParagraphs) return null
-      return { action: 'format', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, clearFormat: true, resetParagraphs }
+      return { action: 'format', ...formatPlaces(start, end), clearFormat: true, resetParagraphs }
     }, undefined, sent)
   }
 
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
   function applyParagraphStyle(target: CapturedSelection | null, styleId: FastDocViewParagraphStyleId | string | null): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'style', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleId }))
+    applyFormatEdit(target, (start, end) => ({ action: 'style', ...formatPlaces(start, end), styleId }))
   }
 
   /** Word's Create a Style: a new paragraph style with the look of the selection's first text, on every paragraph it touches. */
   function createParagraphStyle(target: CapturedSelection | null, styleName: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'createStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleName, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+    applyFormatEdit(target, (start, end) => ({ action: 'createStyle', ...formatPlaces(start, end), styleName, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
   }
 
   /** Word's Update to Match Selection: the style gets the look of the selection's first text, and goes on every paragraph it touches. */
   function updateParagraphStyle(target: CapturedSelection | null, styleId: string, pending: { format: FastDocViewRunFormat; clear: boolean } | null): void {
-    applyFormatEdit(target, (start, end) => ({ action: 'updateStyle', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, styleId, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
+    applyFormatEdit(target, (start, end) => ({ action: 'updateStyle', ...formatPlaces(start, end), styleId, ...pending?.format, ...(pending?.clear ? { clearFormat: true } : {}) }))
   }
 
   /**
@@ -3728,7 +3754,7 @@ export function useFastDocViewEditor(options: {
   function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat | ((start: Place) => Promise<FastDocViewParagraphFormat>)): void {
     let decided = typeof format === 'function' ? null : format
     applyFormatEdit(target,
-      (start, end) => decided && { action: 'paragraph', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, ...decided },
+      (start, end) => decided && { action: 'paragraph', ...formatPlaces(start, end), ...decided },
       typeof format === 'function' ? async (start) => { decided = await format(start) } : undefined)
   }
 

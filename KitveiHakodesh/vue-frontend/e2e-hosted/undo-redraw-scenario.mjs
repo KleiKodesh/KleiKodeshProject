@@ -286,9 +286,9 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
 
     // LibreOffice undobj.cxx SwUndRng::SetPaM, VS Code cursor.ts (beforeCursorState): the selection comes back; VS Code: not for a single key
     const reselected = block + 2      // (the paragraph after `split` was asked above)
+    const selection = () => page.evaluate(() => getSelection().toString().replace(/[\u200b\u200e\u200f\r\n]/g, ''))
     for (const [name, isOverTwo] of [['in a paragraph', false], ['over two paragraphs', true]]) await check(`undo redraw: ${view}, a selection ${name} deleted and undone is selected again, and typed over`, async () => {
       const before = lineText(reselected), after = lineText(reselected + 1)
-      const selection = () => page.evaluate(() => getSelection().toString().replace(/[\u200b\u200e\u200f\r\n]/g, ''))
       await caretInWord(reselected)
       if (isOverTwo) await page.keyboard.press('Shift+ArrowDown')
       else for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft')
@@ -313,6 +313,45 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       await holds(reselected + 1, after)
       return `"${chosen}"`
     }, 60_000)
+
+    // LibreOffice unattr.cxx SwUndoAttr::UndoImpl / RedoImpl (AddUndoRedoPaM), VS Code cursor.ts (beforeCursorState / afterCursorState). The
+    // text stays the same, so the rows drawn again after the answer must keep the selection
+    const isFormatted = {
+      'Control+b': (root) => [...root.querySelectorAll('*')].some((one) => one.childElementCount === 0 && Number(getComputedStyle(one).fontWeight) >= 600),
+      'Control+e': (root) => [root, ...root.querySelectorAll('p')].some((one) => getComputedStyle(one).textAlign === 'center'),
+    }
+    for (const [key, name] of [['Control+b', 'made bold'], ['Control+e', 'centered']]) {
+      let chosen = ''
+      const holdsFormat = async (what, isOn) => {
+        for (const one of [reselected, reselected + 1]) {
+          must(await inBlock(one, isFormatted[key]) === isOn, `paragraph ${one} is ${isOn ? 'not ' : ''}${name} ${what}`)
+          await holds(one, lineText(one))
+        }
+        must(await selection() === chosen, `selected ${what}: "${await selection()}", not "${chosen}"`)
+      }
+      await check(`undo redraw: ${view}, a selection ${name} and undone is selected again`, async () => {
+        await caretInWord(reselected)
+        await page.keyboard.press('Shift+ArrowDown')
+        chosen = await selection()
+        must(chosen.length >= 3, `selected: "${chosen}"`)
+        await page.keyboard.press(key)
+        await settled()
+        await holdsFormat('after it', true)
+        await page.keyboard.press('Control+z')
+        await settled()
+        await holdsFormat('after the undo', false)
+        return `"${chosen}"`
+      }, 60_000)
+      await check(`undo redraw: ${view}, a selection ${name}, undone and made again is selected again`, async () => {
+        await page.keyboard.press('Control+y')
+        await settled()
+        await holdsFormat('after the redo', true)
+        await page.keyboard.press('Control+z')
+        await settled()
+        await holdsFormat('after the second undo', false)
+        return `"${chosen}"`
+      }, 60_000)
+    }
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {

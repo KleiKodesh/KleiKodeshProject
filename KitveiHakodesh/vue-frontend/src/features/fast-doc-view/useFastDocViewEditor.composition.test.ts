@@ -61,7 +61,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     const action = inTurn?.(asked) ?? asked
     edits.push(action)
     if (drawn && action.action !== 'text') return { caretBlock: action.block }      // made in the page already (drawLocally)
-    if (action.action === 'undo') {
+    if (action.action === 'undo' || action.action === 'redo') {
       const undo = undos.shift()
       if (!undo) {      // the last edit of a paragraph's text taken back
         const [block, text, edit] = texts0.pop()!
@@ -700,7 +700,7 @@ describe("another view's edit in the paragraph typed in here", () => {
       getSelection()!.setBaseAndExtent(node, 1, node, 3)
       t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
     })
-    expect(t.edits.at(-1)).toMatchObject({ action: 'format', block: 1, offset: 4, endBlock: 1, endOffset: 6 })
+    expect(t.edits.at(-1)).toMatchObject({ action: 'format', block: 1, offset: 4, endBlock: 1, endOffset: 6, ofSelection: true })
   })
 
   it('made before an Enter given already: the paragraph is split where the Enter was made', async () => {
@@ -1176,8 +1176,8 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
 
   it('a selection in a paragraph: selected again; the next letter replaces it', async () => {
     const t = setUp(['אב', '123456'])
-    t.forget(1)
     select(t, [1, 1], [1, 4])
+    t.forget(1)      // (the selection's paragraph was read ahead: the delete goes through the model)
     t.send('deleteContentBackward')
     await t.idle()
     expect(t.file()).toEqual(['אב', '156'])
@@ -1224,6 +1224,47 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     await landed()
     const { startContainer, startOffset, endContainer, endOffset } = getSelection()!.getRangeAt(0)
     expect([startContainer, startOffset, endContainer, endOffset]).toEqual([t.rootOf(0)!.firstChild, 1, t.rootOf(1)!.firstChild, 1])
+  })
+
+  it('a format over paragraphs undone and made again: selected again, and still when its rows are drawn after that', async () => {
+    const texts = ['אב', 'גדה']
+    const t = setUp(texts, [{ file: texts, caretBlock: 1, caretOffset: 2, from: [0, 1] }, { file: texts, caretBlock: 1, caretOffset: 2, from: [0, 1] }])
+    const isSelected = () => {
+      const { startContainer, startOffset, endContainer, endOffset } = getSelection()!.getRangeAt(0)
+      expect([startContainer, startOffset, endContainer, endOffset]).toEqual([t.rootOf(0)!.firstChild, 1, t.rootOf(1)!.firstChild, 2])
+    }
+    t.caretAt(0, 0)
+    for (const redo of [false, true]) {
+      t.editor.undoInTurn(redo)
+      await t.answer()
+      await t.idle()
+      await landed()
+      isSelected()
+      // one row after the other, then a page of both (the Pages view tells the editor)
+      for (const blocks of [[0], [1], [0, 1]]) {
+        for (const block of blocks) t.drawRow(block)
+        t.editor.keepCaret()
+        isSelected()
+      }
+    }
+    // the user's own caret: not selected again
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(0, 1)
+    t.drawRow(1)
+    t.editor.keepCaret()
+    expect(getSelection()!.isCollapsed).toBe(true)
+  })
+
+  it('a style given at a caret is no selection\'s, one given on a selection is', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.editor.applyParagraphStyle(t.editor.captureFormatTarget(), 'Heading1')
+    await t.idle()
+    expect(t.edits.at(-1)).toEqual({ action: 'style', block: 1, offset: 2, endBlock: 1, endOffset: 2, styleId: 'Heading1' })
+    select(t, [0, 1], [1, 2])
+    t.editor.applyParagraphStyle(t.editor.captureFormatTarget(), 'Heading1')
+    await t.idle()
+    expect(t.edits.at(-1)).toEqual({ action: 'style', block: 0, offset: 1, endBlock: 1, endOffset: 2, ofSelection: true, styleId: 'Heading1' })
   })
 
   it('a Backspace: a bare caret', async () => {
