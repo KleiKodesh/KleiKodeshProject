@@ -392,8 +392,10 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   stop = () => { scope.stop(); host.remove() }
   host.focus()
   const select = (from: number, to: number, block: number) => {
+    const root = rootOf(block)!, node = root.firstChild ?? root, range = getSelection()!.rangeCount > 0 ? getSelection()!.getRangeAt(0) : null
     host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    const root = rootOf(block)!, node = root.firstChild ?? root
+    // (a click inside a selection gives it up only after pointerup: Chromium's event_handler.cc HandleMouseReleaseEvent)
+    if (from === to && range && !range.collapsed && range.isPointInRange(node, from)) window.dispatchEvent(new Event('pointerup'))
     getSelection()!.setBaseAndExtent(node, from, node, to)
     document.dispatchEvent(new Event('selectionchange'))
     window.dispatchEvent(new Event('pointerup'))
@@ -676,6 +678,20 @@ describe('the row does not show an edit yet', () => {
     await idle(t)
     expect(t.file()[2]).toBe('abef')
     expect(vi.mocked(showToast).mock.calls).toEqual([[i18n('notebooks.nothingLeftToCut')]])
+  })
+
+  it.each([['insertText', 'aYbef'], ['deleteContentBackward', 'bef']])('a click inside a selection, given up only after pointerup, then %s: at the click', async (type, result) => {
+    for (const wait of [null, 0, 10]) {
+      const t = await deleted()
+      t.select(0, 5, 2)
+      if (wait !== null) await tick(wait)
+      t.click(2, 1)
+      if (wait !== null) await tick(wait)
+      t.send(type, type === 'insertText' ? { char: 'Y', isDeleted: false } : undefined)
+      await idle(t)
+      expect(t.file()[2]).toBe(result)
+      stop!()
+    }
   })
 
   it('a drag that ends before its last selectionchange comes: all of it is selected', async () => {

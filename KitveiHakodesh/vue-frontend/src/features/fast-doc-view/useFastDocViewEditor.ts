@@ -1786,6 +1786,8 @@ export function useFastDocViewEditor(options: {
   let isUsersSelection = false
   /** The mouse is down in the text: a selection may be being dragged. */
   let isSelecting = false
+  /** What was selected when it was pressed: a click inside that gives it up only after pointerup (Chromium), so till then it says nothing new. */
+  let selectedAtPress: [Place, Place] | null = null
   /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
   let keptSelection: { places: [Place, Place]; drawn: [Place, Place]; moves: number; isBackward: boolean; caret: Place | null } | null = null
   const sameRange = (a: readonly [Place, Place], b: readonly [Place, Place]) => samePlace(a[0], b[0]) && samePlace(a[1], b[1])
@@ -3559,9 +3561,12 @@ export function useFastDocViewEditor(options: {
   useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
   useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
-  useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret(); isSelecting = true })
+  useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret(); isSelecting = true; selectedAtPress = selectionPlaces() })
   useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => {
-    if (isSelecting) usersSelection()      // (where the drag ended: its selectionchange comes after this)
+    if (isSelecting) {      // where the drag ended: its selectionchange comes after this
+      const drawn = selectionPlaces()
+      if (drawn && !(selectedAtPress && sameRange(drawn, selectedAtPress))) usersSelection()
+    }
     isSelecting = false
   }, { capture: true })
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
