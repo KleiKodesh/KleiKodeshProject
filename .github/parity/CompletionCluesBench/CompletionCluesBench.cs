@@ -134,6 +134,18 @@ static class CompletionCluesBench
             var e = expect.Take(n + 2).Select(Loose).ToHashSet();
             return got.Take(n).Count(g => e.Contains(Loose(g))) * 2 >= n + 1;
         }
+        // what kind of rank offered it: right / wrong passage per kind (clue, clue group, notebook, its commentaries, base group, library)
+        var byKind = new System.Collections.Concurrent.ConcurrentDictionary<string, long[]>();
+        static List<string> KindsOf(Clues.Clue clue, List<long> nb, List<List<long>> bases)
+        {
+            var k = new List<string>();
+            if (clue.Books.Count > 0) k.Add("clue books");
+            foreach (int g in clue.Groups) if (g < bases.Count && bases[g].Count > 0) k.Add($"clue group {g}");
+            if (nb is { Count: > 0 }) { k.Add("notebook book"); if (nb.Count > 1) k.Add("notebook commentaries"); }
+            for (int g = 0; g < bases.Count; g++) if (bases[g].Count > 0) k.Add($"base group {g}");
+            k.Add("library");
+            return k;
+        }
         long passageShown = 0, passageQuotes = 0, keysToPassage = 0, quoteKeys = 0;
         static string Norm(string w) => new string(w.Where(char.IsLetter).ToArray());
         var lines = new string[docs.Count];
@@ -185,7 +197,12 @@ static class CompletionCluesBench
                         var got = r.Words.Select(Norm).ToList();
                         int k = 0; while (k < got.Count && k < expect.Count && got[k] == expect[k]) k++;
                         bool ok = k == got.Count || k == expect.Count;
-                        if (SamePassage(got, expect)) { Interlocked.Increment(ref passageShown); if (!passageSeen) { passageSeen = true; Interlocked.Increment(ref passageQuotes); Interlocked.Add(ref keysToPassage, pos); } }
+                        var kinds = KindsOf(clue, nb, bases);
+                        string kind = r.Rank >= 0 && r.Rank < kinds.Count ? kinds[r.Rank] : "rank " + r.Rank;
+                        bool samePassage = SamePassage(got, expect);
+                        var tally = byKind.GetOrAdd((passageSeen ? "later " : "before right ") + kind, _ => new long[2]);
+                        Interlocked.Increment(ref tally[samePassage ? 0 : 1]);
+                        if (samePassage) { Interlocked.Increment(ref passageShown); if (!passageSeen) { passageSeen = true; Interlocked.Increment(ref passageQuotes); Interlocked.Add(ref keysToPassage, pos); } }
                         for (int n = 1; n <= 8; n++) if (k >= Math.Min(n, Math.Min(got.Count, expect.Count))) Interlocked.Increment(ref okAt[n]);
                         int b = Math.Min(done, 6);
                         Interlocked.Increment(ref (ok ? byR : byW)[b]);
@@ -212,6 +229,7 @@ static class CompletionCluesBench
         Console.WriteLine($"TOTAL sample | documents {docs.Count} (book from path {withBook}) | quotes {firstRight + firstWrong + none}: first suggestion right {firstRight}, wrong {firstWrong} (first word right {firstWord}), none {none} | keystrokes {keys} shown {shown} right {right} wrong {wrong}");
         for (int b = 0; b < 7; b++) Console.WriteLine($"TOTAL words typed {b}{(b == 6 ? "+" : "")}: first suggestion right {fR[b]} wrong {fW[b]} | keystrokes right {byR[b]} wrong {byW[b]}");
         Console.WriteLine($"TOTAL passage | shown keystrokes offering the quoted passage {passageShown} of {shown} | quotes where it was offered {passageQuotes} of {firstRight + firstWrong + none}, after {(passageQuotes > 0 ? (double)keysToPassage / passageQuotes : 0):F1} letters on average | quote letters {quoteKeys}");
+        foreach (var kv in byKind.OrderBy(x => x.Key, StringComparer.Ordinal)) Console.WriteLine($"TOTAL rank {kv.Key}: right passage {kv.Value[0]} wrong {kv.Value[1]}");
         for (int n = 1; n <= 8; n++) Console.WriteLine($"TOTAL offer cut to {n} words: keystrokes right {okAt[n]} of {shown}");
         Console.WriteLine($"TIME typing {sw.Elapsed.TotalMinutes:F1} min");
         return 0;
