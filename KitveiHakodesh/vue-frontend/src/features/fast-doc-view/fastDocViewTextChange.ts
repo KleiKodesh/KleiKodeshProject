@@ -97,14 +97,14 @@ export function followedPlace(splice: FastDocViewSplice, { block, offset }: Fast
 }
 
 /** The text `shown` of `place`'s paragraph as the edit left the paragraph the place is in now; undefined: not told. */
-export function shownAfter(splice: FastDocViewSplice, place: FastDocViewTextPlace, shown: string): string | undefined {
+export function shownAfter(splice: FastDocViewSplice, place: FastDocViewTextPlace, shown: string, at: FastDocViewTextPlace | null = followedPlace(splice, place)): string | undefined {
   const change = textChangeAt(splice, place.block)
   if (change === 'none') return shown
   if (change) return withTextChange(shown, change)
   if (!splice.replaced) return shown
   const { offset, endBlock, endOffset, lines } = splice.replaced
   if (splice.first !== endBlock || lines.length === 1) return undefined
-  return followedPlace(splice, place)?.block === place.block ? shown.slice(0, offset) + lines[0] : lines.at(-1)! + shown.slice(endOffset)
+  return at?.block === place.block ? shown.slice(0, offset) + lines[0] : lines.at(-1)! + shown.slice(endOffset)
 }
 
 /**
@@ -132,11 +132,12 @@ export function followedRange(splice: FastDocViewSplice, start: FastDocViewTextP
   return range && [{ ...from, offset: range.offset }, { ...to, offset: range.offset + range.length }]
 }
 
+export interface FastDocViewSelectionEnd extends FastDocViewTextPlace { isEmptied?: true }
 /**
  * Where a caret (`start` and `end` the same) or a selection the user made after the edit was pressed is, the page not showing it yet: the letters
- * selected that are left, with what the edit put in between them; none left: a caret after what replaced them. Null: what the edit did is not told.
+ * selected that are left, with what the edit put in between them; none left: a caret after what replaced them, `isEmptied`. Null: what the edit did is not told.
  */
-export function followedSelection(splice: FastDocViewSplice, start: FastDocViewTextPlace, end: FastDocViewTextPlace): [FastDocViewTextPlace, FastDocViewTextPlace] | null {
+export function followedSelection(splice: FastDocViewSplice, start: FastDocViewTextPlace, end: FastDocViewTextPlace): [FastDocViewSelectionEnd, FastDocViewSelectionEnd] | null {
   const block = [start.block, end.block].find((one) => textChangeAt(splice, one) !== 'none')
   const change = block === undefined ? 'none' : textChangeAt(splice, block)
   if (change === null && !splice.replaced) return null
@@ -146,7 +147,7 @@ export function followedSelection(splice: FastDocViewSplice, start: FastDocViewT
   const after = followedPlace(splice, to)!, moved = (place: FastDocViewTextPlace) => followedPlace(splice, place) ?? after
   if (!isBefore(start, end)) return [moved(start), moved(end)]
   const isStartTaken = !isBefore(start, from) && isBefore(start, to)
-  if (isStartTaken && !isBefore(to, end)) return [after, after]
+  if (isStartTaken && !isBefore(to, end)) return [{ ...after, isEmptied: true }, { ...after, isEmptied: true }]
   return [isStartTaken ? after : moved(start), !isBefore(from, end) ? end : isBefore(to, end) ? moved(end) : from]
 }
 

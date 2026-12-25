@@ -17,6 +17,7 @@
   "chooseFolderTitle": "Folder for your notes",
   "backToCatalog": "Back to notebooks",
   "editorPlaceholder": "Write your notes here...",
+  "nothingLeftToCut": "The selected text was already gone, so nothing was cut.",
   "cannotEditHere": "This paragraph can't be edited here (it has a list number, a field or other special content). Open the notebook in Word to change it.",
   "saveFailed": "The notebook could not be saved: {message}",
   "openFailed": "The notebook could not be opened: {message}",

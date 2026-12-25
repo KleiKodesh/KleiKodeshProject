@@ -216,7 +216,8 @@ describe('a selection made in a row that does not show an edit yet', () => {
     expect(followedSelection(typed, at(1), at(6))).toEqual([at(1), at(7)])
     expect(followedSelection(typed, at(1), at(3))).toEqual([at(1), at(2)])
     expect(followedSelection(typed, at(3), at(6))).toEqual([at(5), at(7)])
-    expect(followedSelection(typed, at(2), at(4))).toEqual([at(5), at(5)])
+    expect(followedSelection(typed, at(2), at(4))).toEqual([{ ...at(5), isEmptied: true }, { ...at(5), isEmptied: true }])
+    expect(followedSelection(typed, at(6), at(6))).toEqual([at(7), at(7)])
     expect(followedSelection({ ...typed, textIn: () => null }, at(0), at(2))).toBeNull()
   })
   it('over paragraphs: an Enter inside it, before it', () => {

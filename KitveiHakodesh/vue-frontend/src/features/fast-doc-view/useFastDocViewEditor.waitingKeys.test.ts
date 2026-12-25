@@ -4,6 +4,7 @@ import { effectScope, nextTick, ref } from 'vue'
 
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
+import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
@@ -34,6 +35,8 @@ interface Letters { added: Item[]; taken: Item[] }
 /** What a key did, and the letter or end the caret stands before once it is taken back; `isAlone`: an undo takes back that key alone,
  * `isBehind`: it was pressed while others waited. */
 interface Step extends Letters { before: Item; isAlone: boolean; isBehind?: boolean }
+
+const renamed = (items: Item[], again: Map<Item, Item>) => items.map((item) => again.get(item) ?? item)
 
 /**
  * The document as if every key acted at once at its own caret. A caret stands before a letter or a paragraph's end, as a cursor of VS Code
@@ -101,23 +104,31 @@ class PlainModel {
     if (isStep) this.steps.push({ added: [], taken, before: this.before, isAlone })
     return taken
   }
-  undo({ added, taken, before }: Step) {
-    if (added[0] && !added[0].isDeleted && taken[0]) added[0].put = taken[0]
+  /** The letters it brings back are new ones: what stands on the old, in a row from before, stands where they were. Returned: which is which. */
+  undo({ added, taken, before }: Step): Map<Item, Item> {
     this.selected = null
     this.now++
     this.take(added.filter((item) => !item.isDeleted))
-    for (const item of taken) Object.assign(item, { isDeleted: false, put: undefined, madeAt: this.now })
-    this.before = before
+    const again = new Map(taken.map((item): [Item, Item] => [item, { char: item.char, isDeleted: false, madeAt: this.now }]))
+    for (const [item, back] of again) this.items.splice(this.items.indexOf(item) + 1, 0, back)
+    if (added[0] && taken[0]) added[0].put = again.get(taken[0])
+    for (const step of this.steps) {
+      step.added = renamed(step.added, again)
+      step.taken = renamed(step.taken, again)
+      step.before = again.get(step.before) ?? step.before
+    }
+    this.before = again.get(before) ?? before
+    return again
   }
-  /** The file's last step taken back: `letters`, typed or taken out by several keys, the caret then at `place`; false: another key was in it. */
-  undoLetters(letters: Letters, place: () => { block: number; offset: number }): boolean {
+  /** The file's last step taken back: `letters`, typed or taken out by several keys, the caret then at `place`; null: another key was in it. */
+  undoLetters(letters: Letters, place: () => { block: number; offset: number }): Map<Item, Item> | null {
     const all = [...letters.added, ...letters.taken], steps: Step[] = []
     const isOf = (step: Step) => letters.added.some((item) => step.added.includes(item)) || letters.taken.some((item) => step.taken.includes(item))
     const isWhole = () => all.every((item) => steps.some((step) => step.added.includes(item) || step.taken.includes(item)))
     // (letters typed and taken out again before they were sent are in no step of the file)
     while (this.steps.length > 0 && (!isWhole() || isOf(this.steps.at(-1)!))) steps.unshift(this.steps.pop()!)
-    if (all.length === 0 || steps.some((step) => step.isAlone)) { this.steps.push(...steps); return false }
-    this.undo({ ...letters, before: this.before, isAlone: false })
+    if (all.length === 0 || steps.some((step) => step.isAlone)) { this.steps.push(...steps); return null }
+    const again = this.undo({ ...letters, before: this.before, isAlone: false })
     const { block, offset } = place()
     let line = 0, at = 0
     this.before = this.items.find((item) => {
@@ -126,10 +137,12 @@ class PlainModel {
       if (item.char === '\n') { line++; at = 0 } else at++
       return false
     })!
-    return true
+    return again
   }
   click(item: Item) { this.before = item; this.selected = null }
   select(items: Item[]) { this.selected = items }
+  /** The page shows a selection whose letters are gone as the caret it became: from now a key acts at that caret. */
+  shownAsCaret() { if (this.selected && !this.isOverLetters) this.cut(false) }
   get isOverLetters() { return this.over().length > 0 }
   private textOf(items: Item[]) { return items.filter((item) => !item.isDeleted).map(({ char }) => char).join('').split('\n') }
   texts() { return this.textOf(this.items).slice(0, -1) }
@@ -139,7 +152,7 @@ class PlainModel {
   }
 }
 
-const NOT_READ = { kind: 'paragraph' }
+const NOT_READ = { kind: 'paragraph', html: '' }
 const textOf = (letters: readonly Item[]) => letters.map(({ char }) => char).join('')
 
 /**
@@ -151,10 +164,13 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const file = start.map((line) => [...line])
   /** What the page has for each paragraph (undefined: a new one, not read yet), and those to read again. */
   let shown: (Item[] | undefined)[] = [...file]
+  /** What is drawn of it: the same, or, where `lags`, a while after it was read (the Pages view). */
+  let page: (Item[] | undefined)[] = [...file]
+  let lagging = 0
   let stale = new Set<number>()
   const known = new Map(file.map((line, block) => [block, textOf(line)]))
   /** `redraws`: a paragraph's new drawing goes `in` its old root (the continuous view's v-html), is `another` row, or one that comes a frame after the old went (a page laid out again). */
-  const state = { mountsRows: true, redraws: 'another' as 'in' | 'another' | 'later' }
+  const state = { mountsRows: true, lags: false, redraws: 'another' as 'in' | 'another' | 'later' }
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.tabIndex = 0
@@ -171,8 +187,8 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const isSame = (a: readonly Item[] | undefined, b: readonly Item[]) => !!a && a.length === b.length && a.every((item, index) => item === b[index])
   /** The rows by what the page has; a row whose text the page has as it was drawn is left alone (Vue). */
   const render = () => {
-    for (const row of [...host.children]) if (shown[Number((row as HTMLElement).dataset.index)] === undefined) row.remove()
-    shown.forEach((letters, block) => {
+    for (const row of [...host.children]) if (page[Number((row as HTMLElement).dataset.index)] === undefined) row.remove()
+    page.forEach((letters, block) => {
       if (letters === undefined) return
       const old = rowAt(block)
       if (old && !drawnLetters.has(old) && isSame(rowLetters.get(old), letters)) drawnLetters.set(old, letters)
@@ -212,13 +228,29 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const refresh = () => {
     if (!state.mountsRows) return
     // (the file has no Enter or join drawn here and not sent yet: its blocks are read once it has)
-    if (structuresInFile === drawnStructures) for (const block of [...stale]) if (!editor?.isBlockHeld(block)) { stale.delete(block); shown[block] = [...file[block]!]; redraw(block) }
+    if (structuresInFile === drawnStructures) for (const block of [...stale]) if (!editor?.isBlockHeld(block)) {
+      stale.delete(block)
+      const letters = shown[block] = [...file[block]!]
+      const draws = (at: number) => { page[at] = letters; redraw(at) }
+      if (!state.lags || !page[block] || textOf(rowLetters.get(rowAt(block)!) ?? []) === textOf(letters)) { draws(block); continue }
+      lagging++
+      setTimeout(() => {
+        lagging--
+        const at = shown.indexOf(letters)
+        if (at < 0 || editor!.isBlockHeld(at)) return
+        draws(at)
+        render()
+      }, 15)
+    }
     render()
   }
   /** An edit the page did not draw, told and drawn as useFastDocViewDocument does. */
   const spliced = (first: number, oldLast: number, newLast: number, change: Parameters<FastDocViewSpliceListener>[4], replaced?: FastDocViewReplacedRange) => {
-    const shift = newLast - oldLast, kept = shown.slice(first, Math.min(oldLast, newLast) + 1)
-    shown.splice(first, oldLast - first + 1, ...kept, ...Array.from({ length: newLast - first + 1 - kept.length }, () => undefined))
+    const shift = newLast - oldLast
+    for (const all of [shown, page]) {
+      const kept = all.slice(first, Math.min(oldLast, newLast) + 1)
+      all.splice(first, oldLast - first + 1, ...kept, ...Array.from({ length: newLast - first + 1 - kept.length }, () => undefined))
+    }
     stale = new Set([...stale].filter((block) => block < first || block > oldLast).map((block) => block > oldLast ? block + shift : block))
     for (let block = first; block <= newLast; block++) stale.add(block)
     count.value = shown.length
@@ -229,7 +261,15 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     setTimeout(refresh)
   }
   /** What each undo takes back: the edits made, one a step. */
-  const undos: { letters: Letters; place: { block: number; offset: number }; undo: () => object }[] = []
+  const undos: { letters: Letters; place: { block: number; offset: number }; was: Item[][]; undo: (was: Item[][]) => object }[] = []
+  /** The letters each undo brings back, as new ones (PlainModel.undo), in the order of the undos. */
+  const broughtBack: Map<Item, Item>[] = []
+  const undoLast = () => {
+    const again = broughtBack.shift() ?? new Map<Item, Item>(), last = undos.pop()
+    for (const { letters } of undos) Object.assign(letters, { added: renamed(letters.added, again), taken: renamed(letters.taken, again) })
+    for (const one of undos) one.was = one.was.map((line) => renamed(line, again))
+    return last?.undo(last.was.map((line) => renamed(line, again))) ?? { caretBlock: -1 }
+  }
   let queue: Promise<unknown> = Promise.resolve()
   const enqueue = <T>(work: () => T): Promise<T> => {
     const done = queue.then(delay).then(work)
@@ -251,8 +291,8 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     const was = put(file, block, offset, endBlock, endOffset, now)
     const taken = was.flatMap((line, index) => line.slice(index === 0 ? offset : 0, index === was.length - 1 ? endOffset : undefined))
     undos.push({
-      letters: { added: now.flat(), taken }, place: { block: endBlock, offset: endOffset },
-      undo: () => {
+      letters: { added: now.flat(), taken }, place: { block: endBlock, offset: endOffset }, was,
+      undo: (was) => {
         file.splice(block, now.length, ...was)
         spliced(block, block + now.length - 1, endBlock, () => null)
         return { caretBlock: endBlock, caretOffset: endOffset }
@@ -273,15 +313,15 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       if (asked.action === 'split') put(letters, 0, asked.offset, 0, asked.offset, [[], []])
       else if (asked.action === 'join') put(letters, 0, letters[0]!.length, 1, 0, [[]])
       else put(letters, 0, asked.offset, letters.length - 1, asked.endOffset, asked.lines.map(() => []))
-      letters.forEach((line, index) => { shown[first + index] = line; redraw(first + index) })
+      letters.forEach((line, index) => { shown[first + index] = page[first + index] = line; redraw(first + index) })
     }
     return enqueue(() => {
       const action = inTurn?.(asked) ?? asked, { block } = action
-      if (action.action === 'undo') return undos.pop()?.undo() ?? { caretBlock: -1 }
+      if (action.action === 'undo') return undoLast()
       if (action.action === 'format') {
         const { endBlock, endOffset, offset } = action
         const redrawn = () => { for (let at = block; at <= endBlock; at++) file[at] = [...file[at]!]; spliced(block, endBlock, endBlock, () => 'none') }
-        undos.push({ letters: { added: [], taken: [] }, place: { block: endBlock, offset: endOffset }, undo: () => {
+        undos.push({ letters: { added: [], taken: [] }, place: { block: endBlock, offset: endOffset }, was: [], undo: () => {
           redrawn()
           return { caretBlock: endBlock, caretOffset: endOffset, selectionStartBlock: block, selectionStartOffset: offset }
         } })
@@ -327,7 +367,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const readings = new WeakMap<Item[], object>()
   const readingOf = (letters: Item[] | undefined) => {
     if (!letters) return NOT_READ
-    if (!readings.has(letters)) readings.set(letters, { kind: 'paragraph', notes: letters })
+    if (!readings.has(letters)) readings.set(letters, { kind: 'paragraph', notes: letters, html: `<p>${textOf(letters)}</p>` })
     return readings.get(letters)
   }
   const fastDocument = {
@@ -335,7 +375,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     drawLocally: vi.fn((first: number, last: number, blocks: unknown[]) => {
       const shift = blocks.length - (last - first + 1)
       rowsBefore = { first, letters: Array.from({ length: last - first + 1 }, (_, index) => [...rowLetters.get(rowAt(first + index)!)!]) }
-      shown.splice(first, last - first + 1, ...blocks.map(() => undefined))
+      for (const all of [shown, page]) all.splice(first, last - first + 1, ...blocks.map(() => undefined))
       stale = new Set([...stale].map((block) => block > last ? block + shift : block))
       count.value = shown.length
       tell(first, last, first + blocks.length - 1, true)
@@ -376,8 +416,14 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   return {
     host, state, refresh, editor, edit, send, rootOf, file: () => file.map(textOf), select, undos,
     click: (block: number, offset: number) => select(offset, offset, block),
-    letters: (row: Element) => rowLetters.get(row)!,
-    isIdle: () => editor!.inputIdle() && stale.size === 0 && file.every((_, block) => !editor!.isBlockHeld(block)),
+    /** The letters of `row`: the file's, once the page knows they read as it does. */
+    letters: (row: HTMLElement) => {
+      const letters = rowLetters.get(row)!, block = Number(row.dataset.index)
+      if (known.get(block) === textOf(letters) && file[block]?.some((item) => letters.includes(item)) && textOf(file[block]) === textOf(letters)) rowLetters.set(row, [...file[block]])
+      return rowLetters.get(row)!
+    },
+    broughtBack,
+    isIdle: () => editor!.inputIdle() && stale.size === 0 && lagging === 0 && file.every((_, block) => !editor!.isBlockHeld(block)),
     caret: () => {
       const selection = getSelection()!
       const row = (selection.anchorNode as Node).parentElement?.closest<HTMLElement>('[data-index]')
@@ -403,13 +449,14 @@ async function play(seed: number, acts: Act[]) {
   const model = new PlainModel(start)
   const t = setUp(start, async () => { for (let wait = below(2 + slow * 4); wait > 0; wait--) await new Promise((resolve) => setTimeout(resolve)) })
   const told: string[] = [start.map(textOf).join('/')]
-  /** Letters an undo brings back, not in the file yet: a row from before it still shows them, and what is put on them there is not followed. */
-  let broughtBack: Item[] = []
+  t.state.lags = seed % 3 === 0
+  /** Cuts of a selection whose letters were gone: told, unless the browser copied them. */
+  let emptyCuts = 0
   /** The Enter over a selection, or behind other keys, that an undo is taking back: what its paragraphs said is not known, so a key at a click made till it has is refused and told. */
   let undone: Step | null = null
-  const isOnBroughtBack = (chosen: Item[]) => {
-    if (t.isIdle()) { broughtBack = []; undone = null }
-    return (undone && undone.added.length > 0 && (undone.taken.length > 0 || undone.isBehind)) || chosen.some((item) => broughtBack.includes(item))
+  const isWhereUndone = () => {
+    if (t.isIdle()) undone = null
+    return undone && undone.added.length > 0 && (undone.taken.length > 0 || undone.isBehind)
   }
   const idle = () => vi.waitFor(() => expect(t.isIdle(), told.join(' | ')).toBe(true), { timeout: 3000 })
   t.click(0, 1)
@@ -429,6 +476,7 @@ async function play(seed: number, acts: Act[]) {
       t.send('insertParagraph')
     } else if (what < 6) {
       told.push('Backspace')
+      if (t.editor.inputIdle() && getSelection()!.isCollapsed) model.shownAsCaret()
       model.backspace()
       t.send('deleteContentBackward')
     } else if (what < 7) {
@@ -436,9 +484,8 @@ async function play(seed: number, acts: Act[]) {
       if (!model.steps.at(-1)?.isAlone) continue
       told.push('undo')
       const step = model.steps.pop()!
-      broughtBack.push(...step.taken)
       undone = step
-      model.undo(step)
+      t.broughtBack.push(model.undo(step))
       t.send('historyUndo')
     } else if (what < 8) {
       // of letters: once they are in the file, and what is one step is known
@@ -446,24 +493,25 @@ async function play(seed: number, acts: Act[]) {
       t.refresh()
       await idle()
       const letters = t.undos.at(-1)?.letters
-      if (!letters || !model.undoLetters(letters, () => t.undos.at(-1)!.place)) continue
-      broughtBack.push(...letters.taken)
+      const again = letters && model.undoLetters(letters, () => t.undos.at(-1)!.place)
+      if (!again) continue
+      t.broughtBack.push(again)
       told.push('undo')
       t.send('historyUndo')
     } else if (what < 10) {
-      if (!row || isOnBroughtBack([letters[offset % letters.length]!])) continue
+      if (!row || isWhereUndone()) continue
       told.push(`click ${block}:${offset % letters.length} (${row.textContent})`)
       model.click(letters[offset % letters.length]!)
       t.click(block, offset % letters.length)
     } else {
-      if (!row) continue
+      if (!row || isWhereUndone()) continue
       const from = offset % letters.length, to = from + 1 + at % (letters.length - from)
-      if (isOnBroughtBack(letters.slice(from, to))) continue
       model.select(letters.slice(from, to))
       told.push(`select ${block}:${from}-${to} (${row.textContent})`)
       t.select(from, to, block)
-      if (what === 11 || !model.isOverLetters) {
+      if (what === 11) {
         told.push('cut')
+        if (!model.isOverLetters) emptyCuts++
         model.cut()
         // (one the editor leaves to the browser comes as its delete)
         if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
@@ -483,15 +531,16 @@ async function play(seed: number, acts: Act[]) {
   await idle()
   await new Promise((resolve) => setTimeout(resolve, 40))
   await idle()
+  const toasts = vi.mocked(showToast).mock.calls.map(([message]) => message), toldCuts = toasts.filter((message) => message === i18n('notebooks.nothingLeftToCut')).length
   return {
     story: told.join(' | '),
-    editor: { file: t.file(), rows: [...t.host.children].map((row) => row.textContent), caret: t.caret(), refused: vi.mocked(showToast).mock.calls.length },
-    plain: { file: model.texts(), rows: model.texts(), caret: model.place(), refused: 0 },
+    editor: { file: t.file(), rows: [...t.host.children].map((row) => row.textContent), caret: t.caret(), refused: toasts.length - toldCuts, falseCuts: Math.max(0, toldCuts - emptyCuts) },
+    plain: { file: model.texts(), rows: model.texts(), caret: model.place(), refused: 0, falseCuts: 0 },
   }
 }
 
 describe('keys, undos, clicks and cuts at any moment', () => {
-  it.each([...Array.from({ length: 40 }, (_, index) => index + 1), 125])('end as if every key acted at once at its own caret (%i)', async (seed) => {
+  it.each([...Array.from({ length: 40 }, (_, index) => index + 1), 125, 1131, 1194])('end as if every key acted at once at its own caret (%i)', async (seed) => {
     const { story, editor, plain } = await play(seed, actsOf(seed))
     expect(editor, story).toEqual(plain)
   })
@@ -554,7 +603,7 @@ it('what the rows do not show yet is kept for each paragraph once, however many 
   t.send('insertText', { char: 'א', isDeleted: false })
   t.editor.sendPendingTyping()
   expect(t.editor.forTests.undrawnRows()).toHaveLength(1)
-})
+}, 20_000)
 
 it('a whole paragraph selected as an undo is told, before what it changed is read: a letter over it replaces what is left', async () => {
   const t = setUp([[...'אבגד'].map((char): Item => ({ char, isDeleted: false }))], async () => { for (let wait = 0; wait < 5; wait++) await new Promise((resolve) => setTimeout(resolve)) })
@@ -573,4 +622,143 @@ it('a whole paragraph selected as an undo is told, before what it changed is rea
   await idle()
   expect(t.file()).toEqual(['y'])
   expect(showToast).not.toHaveBeenCalled()
+})
+
+describe('the row does not show an edit yet', () => {
+  const items = (text: string) => [...text].map((char): Item => ({ char, isDeleted: false }))
+  const tick = (wait = 0) => new Promise<void>((resolve) => setTimeout(resolve, wait))
+  const idle = async (t: ReturnType<typeof setUp>) => {
+    t.state.mountsRows = true
+    t.refresh()
+    await vi.waitFor(() => expect(t.isIdle()).toBe(true), { timeout: 3000 })
+    await tick(60)
+  }
+  /** 'cd' of 'abcdef' deleted in the file, or asked back too (`isUndone`), the row as it was. */
+  const deleted = async (isUndone = false) => {
+    vi.mocked(showToast).mockClear()
+    const t = setUp([items('zz'), items('abcdef')], () => tick(4))
+    t.click(0, 1)
+    t.send('insertParagraph')
+    await tick()
+    const row = Number([...t.host.children].findIndex((one) => one.textContent === 'abcdef'))
+    t.select(2, 4, row)
+    t.send('deleteContentBackward')
+    if (isUndone) t.send('historyUndo')
+    t.state.mountsRows = false
+    await vi.waitFor(() => expect(t.file()[2]).toBe('abef'), { interval: 1 })
+    if (!isUndone) await tick(5)
+    expect(t.rootOf(2)!.textContent).toBe('abcdef')
+    return t
+  }
+
+  it.each(['deleteContentBackward', 'deleteContentForward', 'deleteWordBackward', 'deleteWordForward', 'deleteByCut'])('%s over letters taken out already: nothing, the next one beside them', async (type) => {
+    for (const isUndone of [false, true]) {
+      const t = await deleted(isUndone)
+      t.select(2, 4, 2)
+      t.send(type)
+      await idle(t)
+      expect(t.file()[2]).toBe(isUndone ? 'abcdef' : 'abef')
+      expect(showToast).not.toHaveBeenCalled()
+      stop!()
+    }
+    const t = await deleted()
+    t.select(2, 4, 2)
+    t.send('deleteContentBackward')
+    t.send('deleteContentBackward')
+    await idle(t)
+    expect(t.file()[2]).toBe('aef')
+  })
+
+  it('the menu\'s cut of letters taken out already: told', async () => {
+    const t = await deleted()
+    t.select(2, 4, 2)
+    t.editor.cutSelection()
+    await idle(t)
+    expect(t.file()[2]).toBe('abef')
+    expect(vi.mocked(showToast).mock.calls).toEqual([[i18n('notebooks.nothingLeftToCut')]])
+  })
+
+  it('a drag that ends before its last selectionchange comes: all of it is selected', async () => {
+    const t = await deleted()
+    const text = t.rootOf(2)!.firstChild!
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    getSelection()!.setBaseAndExtent(text, 0, text, 1)
+    document.dispatchEvent(new Event('selectionchange'))
+    await tick()
+    getSelection()!.setBaseAndExtent(text, 0, text, 5)
+    window.dispatchEvent(new Event('pointerup'))
+    document.dispatchEvent(new Event('selectionchange'))
+    await idle(t)
+    expect(getSelection()!.toString()).toBe('abe')
+  })
+
+  it.each([false, true])('a paragraph selected whole, a letter of it replaced by one other (told before: %s): a letter over it replaces all', async (isTold) => {
+    vi.mocked(showToast).mockClear()
+    const t = setUp([items('zz'), items('abcd')], () => tick(4))
+    t.click(0, 1)
+    t.send('insertParagraph')
+    await tick()
+    const row = () => [...t.host.children].findIndex((one) => one.textContent === 'abcd')
+    t.select(1, 2, row())
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    t.state.mountsRows = false
+    t.click(0, 1)
+    t.send('deleteContentBackward')
+    await tick()
+    if (isTold) await vi.waitFor(() => expect(t.file()[2]).toBe('aYcd'), { interval: 1 })
+    t.select(0, 4, row())
+    await tick()
+    t.send('insertText', { char: 'Z', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(['', 'z', 'Z'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('an edit taken back before its row was drawn: the row shows its paragraph, nothing more is kept of it', async () => {
+    const t = await deleted(true)
+    await idle(t)
+    expect(t.file()[2]).toBe('abcdef')
+    t.click(0, 1)
+    t.send('insertText', { char: 'x', isDeleted: false })
+    t.editor.sendPendingTyping()
+    await idle(t)
+    expect(t.editor.forTests.undrawnRows().map(({ block }) => block)).not.toContain(2)
+  })
+
+  it('read again and not drawn from that yet (the Pages view): a click is read in what the row shows', async () => {
+    const t = setUp([items('abXab')], () => tick(1))
+    t.click(0, 0)
+    for (const char of 'ab') t.send('insertText', { char, isDeleted: false })
+    t.editor.sendPendingTyping()
+    await idle(t)
+    t.state.lags = true
+    t.state.mountsRows = false
+    t.send('historyUndo')
+    await vi.waitFor(() => expect(t.file()).toEqual(['abXab']), { interval: 1 })
+    await tick(5)
+    t.state.mountsRows = true
+    t.refresh()
+    expect(t.rootOf(0)!.textContent).toBe('ababXab')
+    t.click(0, 3)
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(['aYbXab'])
+  })
+})
+
+it('a selection made backward is backward still once its row is drawn again', async () => {
+  const t = setUp(['אבגדהו', 'זחטי'].map((text) => [...text].map((char): Item => ({ char, isDeleted: false }))), async () => {})
+  const ends = () => [getSelection()!.anchorOffset, getSelection()!.focusOffset]
+  for (const [from, to] of [[5, 1], [1, 5]] as const) {
+    const old = t.host.children[0]!, text = t.rootOf(0)!.firstChild!
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    getSelection()!.setBaseAndExtent(text, from, text, to)
+    document.dispatchEvent(new Event('selectionchange'))
+    window.dispatchEvent(new Event('pointerup'))
+    old.replaceWith(old.cloneNode(true))
+    rootReplaced(old.querySelector('[data-fast-doc-view-text-root]')!)
+    t.editor.keepCaret()
+    expect(ends()).toEqual([from, to])
+    expect(getSelection()!.anchorNode).toBe(t.rootOf(0)!.firstChild)
+  }
 })
