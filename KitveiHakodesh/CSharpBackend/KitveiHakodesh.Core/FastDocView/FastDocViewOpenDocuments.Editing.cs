@@ -572,6 +572,16 @@ public sealed class FastDocViewParagraphTextArgs
     public bool KeepsCodes { get; set; }
 }
 
+/// <summary>A paragraph's text, and whether text in it is edited: reading it is no edit, so an answer, never an error.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewParagraphText
+{
+    public string Text { get; set; } = "";
+    /// <summary>Why an edit of its text is refused (<see cref="global::FastDocView.Docx.DocxEditRefusal"/>), as the edit itself would be; null: it is edited.</summary>
+    public string? RefusedReason { get; set; }
+    public string? RefusedMessage { get; set; }
+}
+
 public sealed partial class FastDocViewOpenDocuments
 {
     /// <summary>Crash journals of unsaved edits, beside the app (AppFileLocator), one per edited document.</summary>
@@ -1272,13 +1282,16 @@ public sealed partial class FastDocViewOpenDocuments
             return styles.ToArray();
         });
 
-    /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>
-    public string ParagraphText(string documentId, int block, bool keepsCodes = false) =>
+    /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text and it is not refused (a table the editor does not model, a field that goes on in another paragraph).</summary>
+    public FastDocViewParagraphText ParagraphText(string documentId, int block, bool keepsCodes = false) =>
         Use(documentId, document =>
         {
-            // a table the editor does not model: told by its code, so the page still copies it whole
-            try { return Editable(document).ParagraphText(block, keepsCodes); }
-            catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
+            try { return new FastDocViewParagraphText { Text = Editable(document).ParagraphText(block, keepsCodes) }; }
+            catch (DocxEditRefusedException exception)
+            {
+                var refused = new FastDocViewEditRefusedException(exception);
+                return new FastDocViewParagraphText { RefusedReason = refused.ErrorData["reason"], RefusedMessage = refused.Message };
+            }
         });
 
     /// <summary>

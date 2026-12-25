@@ -87,3 +87,16 @@ export function blockNoteReferences(row: Element, kind?: string): HTMLElement[] 
   const selector = kind === undefined ? NOTE_REFERENCE : `.note-reference[data-note-kind="${kind}"]`
   return [...row.querySelectorAll<HTMLElement>(selector)].filter((element) => !element.closest('.paged-repeated-header'))
 }
+
+/**
+ * A double click on a field that is one character selects it, a word of its own (LibreOffice: SwCursor::SelectWordWT, swcrsr.cxx, the word boundary around the
+ * field's one character). The browser selects nothing there: its own word selection does not go into a part that is not typed in. True when it did.
+ */
+export function selectClickedField(event: MouseEvent, selection: Selection | null): boolean {
+  const field = event.button === 0 && !event.shiftKey ? (event.target as Element | null)?.closest?.(`.${FAST_DOC_VIEW_FIELD_CLASS}`) : null
+  const parent = field?.parentNode
+  if (!parent || !selection) return false
+  const at = [...parent.childNodes].indexOf(field as ChildNode)
+  selection.setBaseAndExtent(parent, at, parent, at + 1)
+  return true
+}

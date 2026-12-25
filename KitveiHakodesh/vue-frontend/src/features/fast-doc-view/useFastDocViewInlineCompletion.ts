@@ -16,6 +16,7 @@
  * an input is handled (the editor's own reads and copies of the drawing never meet them) and put back before the frame paints.
  * VS Code's additional lines (a view zone) have no counterpart: a quote is one line of words, it wraps inside the paragraph.
  */
+import { isEditRefused } from '@/webview-host/notebooksApi'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -56,7 +57,9 @@ export function editorInlineCompletionTarget(editor: ReturnType<typeof useFastDo
       const caret = editor.caretOrLast()
       if (!caret) return null
       const typed = editor.typedText()
-      const text = typed?.block === caret.block ? typed.text : await session.paragraphText(caret.block)
+      // a paragraph whose text is not edited takes no completion
+      const text = typed?.block === caret.block ? typed.text : await session.paragraphText(caret.block).catch((error) => { if (isEditRefused(error)) return null; throw error })
+      if (text === null) return null
       const line = lineAround(text, caret.offset)
       // the source of a quote is often named in the paragraph before ("גמ' חולין ... ." then "וברש"י "...")
       const previous = caret.block > 0 ? await session.paragraphText(caret.block - 1).catch(() => '') : ''

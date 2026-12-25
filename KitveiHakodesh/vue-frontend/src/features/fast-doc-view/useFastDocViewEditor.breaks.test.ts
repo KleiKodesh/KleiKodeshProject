@@ -264,6 +264,15 @@ describe('a field that is one character', () => {
       expect(t.press(back, true)).toBe(true)
       expect([t.at(), getSelection()!.toString()]).toEqual([[0, 2], '1.1.2027'])
     })
+  for (const paged of [false, true])
+    it(`a double click on it selects it, a word of its own${paged ? ', on a page' : ''}`, () => {
+      const t = setUp([`<p>ab${FIELD}cd</p>`], { paged })
+      getSelection()!.collapse(t.text('ab'), 2)
+      t.host.querySelector('.field-date')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+      expect([t.at(), getSelection()!.toString()]).toEqual([[0, 3], '1.1.2027'])
+      t.host.querySelector('p')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+      expect(getSelection()!.toString()).toBe('1.1.2027')
+    })
   it("alone at the line's end: over it, and on into the next paragraph", () => {
     const t = setUp([`<p>ab${FIELD}</p>`, '<p>cd</p>'], { paged: true })
     getSelection()!.collapse(t.text('ab'), 2)

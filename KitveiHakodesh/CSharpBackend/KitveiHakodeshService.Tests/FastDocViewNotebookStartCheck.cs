@@ -83,7 +83,7 @@ public static class FastDocViewNotebookStartCheck
     {
         int block = -1;
         for (int b = blockCount / 2; b < blockCount && block < 0; b++)
-            try { if (documents.ParagraphText(id, b).Length > 3) block = b; } catch (Exception) { }
+            try { if (documents.ParagraphText(id, b).Text.Length > 3) block = b; } catch (Exception) { }
         if (block < 0) { Console.WriteLine("  FAIL: no paragraph to edit"); return 1; }
         double Median(Func<double> one)
         {
@@ -268,7 +268,7 @@ public static class FastDocViewNotebookStartCheck
         using var documents = new FastDocViewOpenDocuments();
         FastDocViewEditResult Edit(string id, string action, int block = 0, string? text = null) =>
             documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = action, Block = block, Text = text });
-        string TextOf(string id, int block) => documents.ParagraphText(id, block);
+        string TextOf(string id, int block) => documents.ParagraphText(id, block).Text;
         bool IsChanged(Action action)
         {
             try { action(); return false; }

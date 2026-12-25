@@ -2,7 +2,7 @@
  * Notebooks: the book's notebook file, and editing an open .docx through FastDocView (Core
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
-import { serviceCall } from './serviceClient'
+import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
 import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
@@ -86,6 +86,7 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
  * file changed on disk during edits), Other.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
+export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
 /** The service's error when an edit's place is past the paragraph's text or runs (the page and the file disagree). */
 export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsideParagraph'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
@@ -475,9 +476,14 @@ export async function fastDocViewNoteText(documentId: string, block: number, ord
   return (await serviceCall<FastDocViewNoteText>('fastDocViewNoteText', { documentId, block, ordinal })) ?? NO_NOTE_TEXT
 }
 
-/** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */
+/**
+ * The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). One whose text is not edited throws what
+ * the edit itself would (FAST_DOC_VIEW_EDIT_REFUSED): the service only answers so, the call did not fail.
+ */
 export async function fastDocViewParagraphText(documentId: string, block: number, keepsCodes = false): Promise<string> {
-  return (await serviceCall<string>('fastDocViewParagraphText', { documentId, block, keepsCodes })) ?? ''
+  const read = await serviceCall<{ text: string; refusedReason?: string | null; refusedMessage?: string | null }>('fastDocViewParagraphText', { documentId, block, keepsCodes })
+  if (read?.refusedReason) throw new ServiceError(read.refusedMessage ?? '', FAST_DOC_VIEW_EDIT_REFUSED, { reason: read.refusedReason })
+  return read?.text ?? ''
 }
 
 /**
