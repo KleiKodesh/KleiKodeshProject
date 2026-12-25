@@ -156,9 +156,9 @@ const fastDocument = useFastDocViewDocument({
   },
 })
 
-const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
+const { pinnedRowIndexes, selectedRowIndexRange, rowsReplaced: selectionRowsReplaced } = useVirtualizedTextSelection(
   scrollerElement,
-  () => `${fastDocument.contentVersion.value}:${fastDocument.blockCount.value}`,
+  () => fastDocument.contentVersion.value,
 )
 // Editing on the scroller: its viewport is the one editing host; the selection's rows stay pinned (above).
 /** Editing mode's host: the view shown (the continuous view's scroller, or the Pages view's). */
@@ -256,6 +256,7 @@ const scrollerPins = computed(() => {
 // An Enter, a join, a paste, an undo: the rows after it keep their elements and only their index moves, as VS Code's lines do
 // (viewLayer.ts RenderedLinesCollection.onLinesInserted / onLinesDeleted); the edited paragraphs that are left are drawn in their own rows.
 onScopeDispose(fastDocument.onSpliced((first, oldLast, newLast) => {
+  selectionRowsReplaced(oldLast, newLast)      // the selection's ends go on with their rows, as the caret's does
   const kept = Math.min(oldLast, newLast) - first + 1
   if (oldLast !== newLast) windowedScroller.value?.replaceRows(first + kept, oldLast - first + 1 - kept, newLast - first + 1 - kept)
 }))

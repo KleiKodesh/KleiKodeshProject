@@ -70,7 +70,8 @@ export function useVirtualizedTextSelection(
    * Must not be the row count alone: a filter change that swaps one group for another
    * of equal length, or a version overlay that preserves the line count, would leave
    * the pins pointing at rows whose text has changed underneath them. Include the
-   * identity of what is being shown, not just how much of it there is.
+   * identity of what is being shown, not just how much of it there is. Rows added or
+   * taken out by an edit are no rebuild: those are told to rowsReplaced.
    */
   rowListIdentity: () => unknown,
 ) {
@@ -182,6 +183,18 @@ export function useVirtualizedTextSelection(
   // The list was rebuilt under the pins — see the rowListIdentity parameter.
   watch(rowListIdentity, clearPinnedRows)
 
+  /**
+   * An edit put other rows in place of some, the last of them `oldLast` before and `newLast` now (the list is not rebuilt): the pins go on with their rows,
+   * a pin on a row taken out to the last of the rows in its place. Call before the change is drawn.
+   */
+  function rowsReplaced(oldLast: number, newLast: number) {
+    for (const boundary of [anchorBoundary, focusBoundary]) {
+      const at = boundary.value
+      if (!at || at.rowIndex <= Math.min(oldLast, newLast)) continue
+      const rowIndex = at.rowIndex > oldLast ? at.rowIndex + newLast - oldLast : Math.max(newLast, 0)
+      if (rowIndex !== at.rowIndex) boundary.value = { ...at, rowIndex }
+    }
+  }
 
   /**
    * The same two boundary rows for a WindowedScroller, which takes the indexes to
@@ -268,5 +281,6 @@ export function useVirtualizedTextSelection(
     selectedRowIndexRange,
     restoreSelectionFromPinnedRows,
     clearPinnedRows,
+    rowsReplaced,
   }
 }
