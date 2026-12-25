@@ -328,6 +328,16 @@ describe('fastDocViewSharedOpens', () => {
       expect(view.blockCount.value).toBe(11)
       await done()
     })
+
+    it('a whole change with a page setup in it (several steps undone) tells the pages to read the sections again; one without does not', async () => {
+      const { view, notebook, done } = await drawingView()
+      const told: (boolean | undefined)[] = []
+      view.onBlocksChanged((_first, _oldLast, _newLast, _typedHere, _refetchOnly, _changedBlocks, _reach, _isDrawnHere, pageSetup) => { told.push(pageSetup) })
+      notebook.noteContentChanged({ kind: 'all', version: 1, blockCount: 10, pageSetup: true })
+      notebook.noteContentChanged({ kind: 'all', version: 2, blockCount: 10 })
+      expect(told).toEqual([true, false])
+      await done()
+    })
   })
 
   it('the cache splice renumbers the blocks after an edit and keeps the changed ones shown', () => {

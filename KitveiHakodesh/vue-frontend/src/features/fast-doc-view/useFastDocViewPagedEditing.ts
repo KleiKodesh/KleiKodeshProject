@@ -32,15 +32,15 @@ export function useFastDocViewPagedEditing(options: {
   editor: () => { keepCaret(): void; caretShown(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
-    blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
+    blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string, pageSetup?: boolean): Promise<unknown>
     blocksRefetched(first: number, last: number): Promise<unknown>
-    blocksChangedInPlace(pairs: readonly number[], reach: PagedEditReach): Promise<unknown>
+    blocksChangedInPlace(pairs: readonly number[], reach: PagedEditReach, pageSetup?: boolean): Promise<unknown>
     /** The browser changed the drawn block `node` is in. */
     typedInto(node: Node): void
   } | null
   /** Block `index`'s HTML as last read, when it is here. */
   blockHtml: (index: number) => string | undefined
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean) => void) => () => unknown
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean, pageSetup: boolean) => void) => () => unknown
   /** Edits this view drew are not all in the file yet: a read waits until they are, and the layout of the next one behind it. */
   isFileBehind: () => boolean
 }) {
@@ -236,6 +236,19 @@ export function useFastDocViewPagedEditing(options: {
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
     adoptTypedCopy(page)
+    // the caret is put back only when this page holds it (or it was in a page taken out), and once per frame while it still stands: each
+    // Selection.addRange forced a layout of every page drawn so far - 1.6 s of one 3 s task when an idle step drew many
+    // pages (live run 50631383200, undo of Landscape). A caret taken out is put back at once: the next key looks for it.
+    const anchor = hostWindow.getSelection()?.anchorNode ?? null
+    const caret = caretBlockIndex()
+    if (!anchor?.isConnected || caret < 0) { putCaretBack(); return }
+    if (!page.querySelector(`${PAGE_BLOCK.replace('[data-block]', '')}[data-block="${caret}"]`)) return
+    if (caretFrame === 0) caretFrame = hostWindow.requestAnimationFrame(putCaretBack)
+  }
+  let caretFrame = 0
+  function putCaretBack(): void {
+    if (caretFrame !== 0) hostWindow.cancelAnimationFrame(caretFrame)
+    caretFrame = 0
     options.editor()?.keepCaret()
     // the page of a caret whose line no page showed
     showCaret()
@@ -309,19 +322,21 @@ export function useFastDocViewPagedEditing(options: {
   })
   useEventListener(options.host, 'compositionend', () => { typedRedrawn = false; typedBlock = caretBlockIndex(); void layOutTyping() })
 
+  /** `pageSetup`: a section's page setup is among what changed: the sections are read again with it. */
+  interface DueRead { pairs: number[]; reach: PagedEditReach; pageSetup?: boolean }
   /**
    * What an edit reaches beside its own blocks (list numbers after it, notes, fields), and blocks only to be read again (`pairs`: [first, last, ...]):
    * read once the editor lets the typed block go. It is most often on their page too, and drawing that page now would take the caret and the keys typed
    * meanwhile with it. In the order told, each moved with the blocks since.
    */
-  let dueAfterTyping: { pairs: number[]; reach: PagedEditReach }[] = []
+  let dueAfterTyping: DueRead[] = []
   /**
    * What this view's own Enters and joins made (drawn here at once) and what they reach, to be read from the file once the input rests. Read as each one got
    * to the file, the layout of the next Enter waited for the file to have all those drawn since (a held Enter stood still 130-200 ms at a time, run 51716542628).
    * VS Code: a typed line is drawn from the model and nothing comes back for it; LibreOffice: what need not be seen now is left to the idle layout, given up
    * at input (layact.cxx SwLayIdle, SwLayAction::IsInterrupt).
    */
-  let dueAtRest: { pairs: number[]; reach: PagedEditReach }[] = []
+  let dueAtRest: DueRead[] = []
   const readAtRest: () => void = useWhenInputRests(() => {
     if (options.isFileBehind()) { readAtRest(); return }
     dueAfterTyping.push(...dueAtRest)
@@ -336,20 +351,20 @@ export function useFastDocViewPagedEditing(options: {
     if (dueAfterTyping.length === 0 || isTypingHeld()) return
     const pages = options.pages(), due = dueAfterTyping
     dueAfterTyping = []
-    for (const { pairs, reach } of due) {
+    for (const { pairs, reach, pageSetup } of due) {
       if (isIn(pairs, typedBlock)) typedIsRedrawn()
-      changeInPlace(pages, pairs, reach)
+      changeInPlace(pages, pairs, reach, pageSetup)
     }
   }
-  function changeInPlace(pages: ReturnType<typeof options.pages>, pairs: readonly number[], reach: PagedEditReach): void {
-    pages?.blocksChangedInPlace(pairs, reach)
+  function changeInPlace(pages: ReturnType<typeof options.pages>, pairs: readonly number[], reach: PagedEditReach, pageSetup = false): void {
+    pages?.blocksChangedInPlace(pairs, reach, pageSetup)
       .then(() => { options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         console.error('[FastDocView] laying out the pages after an edit in place failed', { ranges: pairs.length / 2, first: pairs[0], reach, error })
       })
   }
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
-  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changed, reach, isDrawnHere) => {
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changed, reach, isDrawnHere, pageSetup) => {
     const pages = options.pages()
     if (dueAtRest.length > 0) readAtRest()            // no rest yet: counted from the last edit, not from the last answer (one can take longer than the rest)
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
@@ -369,14 +384,14 @@ export function useFastDocViewPagedEditing(options: {
     }
     if (isDrawnHere) {
       const last = dueAtRest.at(-1), pairs = first <= newLast ? [first, newLast] : []
-      if (last && isNoReach(reach)) last.pairs = mergedPairs(last.pairs, pairs)
-      else dueAtRest.push({ pairs, reach })
+      if (last && isNoReach(reach) && !pageSetup) last.pairs = mergedPairs(last.pairs, pairs)
+      else dueAtRest.push({ pairs, reach, pageSetup })
       readAtRest()
       return
     }
     const splice = { first, oldLast, newLast }
     if (newLast !== oldLast) {
-      const moved = (due: { pairs: number[]; reach: PagedEditReach }) => ({ pairs: movedPairs(due.pairs, splice), reach: movedReach(due.reach, splice) })
+      const moved = (due: DueRead) => ({ ...due, pairs: movedPairs(due.pairs, splice), reach: movedReach(due.reach, splice) })
       dueAfterTyping = dueAfterTyping.map(moved)
       dueAtRest = dueAtRest.map(moved)
     }
@@ -390,7 +405,7 @@ export function useFastDocViewPagedEditing(options: {
     // blocks changed in place (a Replace All, the count kept): only the blocks really changed are laid out again, the shown
     // pages now and the rest when idle (PagedView.blocksChangedInPlace, after LibreOffice's SwLayAction / SwLayIdle)
     if (changedBlocks && newLast === oldLast && !typedHere) {
-      if (changedBlocks.length > 0 || !isNoReach(now)) changeInPlace(pages, changedBlocks, now)
+      if (changedBlocks.length > 0 || !isNoReach(now) || pageSetup) changeInPlace(pages, changedBlocks, now, pageSetup)
       readDueNow()
       return
     }
@@ -400,7 +415,7 @@ export function useFastDocViewPagedEditing(options: {
     const version = ++changedVersion
     if (newLast !== oldLast) renumbering.set(version, first)
     const settled = () => { renumbering.delete(version) }
-    pages.blocksChanged(first, oldLast, newLast, now, keep)
+    pages.blocksChanged(first, oldLast, newLast, now, keep, undefined, pageSetup)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret(); tellLaidOut() }, (error: unknown) => {
         settled()
         tellLaidOut()
@@ -409,6 +424,7 @@ export function useFastDocViewPagedEditing(options: {
     readDueNow()
   })
   onScopeDispose(stop)
+  onScopeDispose(() => { if (caretFrame !== 0) hostWindow.cancelAnimationFrame(caretFrame) })
 
   return { blockElement, copyShowing, pageOffset, sideOf, renumbered, isShownAt, pageFilled }
 }

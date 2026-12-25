@@ -445,11 +445,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** isDrawnHere: an Enter or a join this view drew itself, all of it, is in the file now: nothing moved and its blocks show it; they are read again when the input rests. */
   /** refetchOnly: blocks [first, last] only to be read again, the count unchanged (refetchRange): nothing moved. */
   /** changedBlocks: an edit in place (count kept) tells the blocks it really changed, [first, last] pairs inside [first, oldLast]. */
-  /** reach: what else reads otherwise now, by the view's numbers after the change; every other block is kept. */
-  type BlocksListener = (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean) => void
+  /** pageSetup: a section's page setup is among what changed. reach: what else reads otherwise now, by the view's numbers after the change; every other block is kept. */
+  type BlocksListener = (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean, pageSetup: boolean) => void
   const changeListeners = new Set<BlocksListener>()
-  function blocksChanged(first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, changedBlocks, reach = {}, isDrawnHere = false }: { typedHere?: boolean; refetchOnly?: boolean; changedBlocks?: readonly number[]; reach?: PagedEditReach; isDrawnHere?: boolean } = {}) {
-    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks, reach, isDrawnHere)
+  function blocksChanged(first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, changedBlocks, reach = {}, isDrawnHere = false, pageSetup = false }: { typedHere?: boolean; refetchOnly?: boolean; changedBlocks?: readonly number[]; reach?: PagedEditReach; isDrawnHere?: boolean; pageSetup?: boolean } = {}) {
+    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks, reach, isDrawnHere, pageSetup)
   }
 
   /**
@@ -504,11 +504,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (count < blockCount.value) cache.splice(count, blockCount.value - 1, count - 1, withIndex)
       blockCount.value = count
       refetchVersion.value++
-      blocksChanged(0, countBefore - 1, count - 1)
+      blocksChanged(0, countBefore - 1, count - 1, { pageSetup: change.pageSetup })
     } else if (change.origin === origin) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const { first, newLast } = change, added = newLast - change.oldLast
-      const structural = added !== 0 || first !== newLast
+      const structural = added !== 0 || first !== newLast, { pageSetup } = change
       const everythingFrom = Math.min(first, unmappedFrom), wasMapped = isMapped(), isDrawnHere = draws[0]?.isWhole ?? false
       if (structural && draws.length > 0) drawIsInFile(added)
       const told = change.reach ?? {}, reach = wasMapped ? draws.reduce(movedReach, told) : structural || !isNoReach(told) ? { renumbersFrom: everythingFrom } : told
@@ -522,15 +522,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         }
         // what the letter drawn here changed elsewhere (the numbers after a list item it made): those from the file, the typed one as the browser drew it
         if (reachBlocks(reach, 0) > 0) refetchVersion.value++
-        if (typed >= 0) blocksChanged(typed, typed, typed, { typedHere: true, reach })
-        else if (!isNoReach(reach)) blocksChanged(0, -1, -1, { changedBlocks: [], reach })
+        if (typed >= 0) blocksChanged(typed, typed, typed, { typedHere: true, reach, pageSetup })
+        else if (!isNoReach(reach) || pageSetup) blocksChanged(0, -1, -1, { changedBlocks: [], reach, pageSetup })
       } else {
         // the view's numbers stay (its readers were told when it was drawn): the blocks drawn here as the file has them now, and what they reach
         const [from, to] = wasMapped ? draws.reduce(movedPairs, [first, newLast]) : [first, newLast]
         reachBlocks({ ...reach, beside: [...(from === undefined ? [] : [from, to!]), ...(reach.beside ?? [])] }, added)
         refetchVersion.value++
-        if (from !== undefined) blocksChanged(from, to!, to!, { reach, isDrawnHere })
-        else blocksChanged(0, -1, -1, { changedBlocks: [], reach, isDrawnHere })
+        if (from !== undefined) blocksChanged(from, to!, to!, { reach, isDrawnHere, pageSetup })
+        else blocksChanged(0, -1, -1, { changedBlocks: [], reach, isDrawnHere, pageSetup })
       }
     } else {
       const added = change.newLast - change.oldLast, told = change.reach ?? {}
@@ -553,7 +553,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       blockCount.value = held.summary.blockCount + localDelta
       for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin)
       refetchVersion.value++
-      blocksChanged(first, oldLast, newLast, { changedBlocks, reach })
+      blocksChanged(first, oldLast, newLast, { changedBlocks, reach, pageSetup: change.pageSetup })
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }

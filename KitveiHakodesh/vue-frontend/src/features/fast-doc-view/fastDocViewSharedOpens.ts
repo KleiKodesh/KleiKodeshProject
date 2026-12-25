@@ -50,9 +50,10 @@ export type FastDocViewContentChange =
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
   /** `reach`: what else reads otherwise, by the numbering after the edit (a list's numbers after it, a note's, a field): every other block is kept */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
-  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean }
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean; pageSetup?: boolean }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
-  | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number }
+  /** `pageSetup`: a page setup is among what changed (several steps undone): the sections are read again too */
+  | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number; pageSetup?: boolean }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {

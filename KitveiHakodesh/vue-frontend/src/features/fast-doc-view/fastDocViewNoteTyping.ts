@@ -18,7 +18,8 @@ export const noteParagraphOf = (block: number) => -1 - block
 const toPlace = (at: NotePlace): Place => ({ block: -1 - at.paragraph, offset: at.offset })
 const toNote = (at: Place): NotePlace => ({ paragraph: noteParagraphOf(at.block), offset: at.offset })
 
-export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null) {
+/** `noteBlock`: the paragraph holding the reference of the note typed in. */
+export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null, noteBlock: () => number | null) {
   const refused = () => showToast(t('notebooks.cannotEditHere'))
   const isOfNote = (target: Target) => !!target?.places && target.places[0].block < 0
   /** A command on `target`: the note's way, or the body's. A target taken in a note closed since does nothing. */
@@ -53,6 +54,11 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
       on(to, (field, range) => field.clearFormatting(range, resetParagraphs), () => editor.clearFormatting(to, resetParagraphs)),
     applyParagraphFormat: (to: Target, format: Parameters<Editor['applyParagraphFormat']>[1]) =>
       on(to, (field, range) => field.applyParagraphFormat(range, typeof format === 'function' ? (start) => format(toPlace(start)) : format), () => editor.applyParagraphFormat(to, format)),
+    // Layout > Page Setup in a note: the section of its reference
+    selectedBlocks: (): [number, number] | null => {
+      const block = note() ? noteBlock() : null
+      return block === null ? editor.selectedBlocks() : [block, block]
+    },
     // not in a note: a style, a sort, a table, another note
     applyParagraphStyle: (...edit: Parameters<Editor['applyParagraphStyle']>) => on(edit[0], refused, () => editor.applyParagraphStyle(...edit)),
     createParagraphStyle: (...edit: Parameters<Editor['createParagraphStyle']>) => on(edit[0], refused, () => editor.createParagraphStyle(...edit)),

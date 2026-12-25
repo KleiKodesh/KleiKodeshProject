@@ -26,7 +26,7 @@ function opened() {
   const calls: string[] = []
   const pages = {
     blocksChanged: vi.fn(async (first: number, oldLast: number, newLast: number, reach: object) => { calls.push(`changed ${first} ${oldLast} ${newLast}${told(reach)}`); return null }),
-    blocksChangedInPlace: vi.fn(async (pairs: readonly number[], reach: object) => { calls.push(`in place ${pairs.join(' ')}${told(reach)}`); return null }),
+    blocksChangedInPlace: vi.fn(async (pairs: readonly number[], reach: object, pageSetup = false) => { calls.push(`in place ${pairs.join(' ')}${told(reach)}${pageSetup ? ' page setup' : ''}`); return null }),
     blocksRefetched: vi.fn(async (first: number, last: number) => { calls.push(`refetched ${first} ${last}`); return null }),
     typedInto: vi.fn(),
   }
@@ -43,7 +43,7 @@ function opened() {
     host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
     calls.length = 0
   }
-  return { held, file, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere) }
+  return { held, file, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false, pageSetup = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere, pageSetup) }
 }
 
 describe('the pages behind an edit, in the Pages view', () => {
@@ -123,6 +123,18 @@ describe('this view\'s own Enters in the file, in the Pages view', () => {
       edit(5, 15, 15, { isDrawnHere: true })
       vi.advanceTimersByTime(200)
       expect(calls.at(-1)).toBe('in place 4 15')
+    } finally { vi.useRealTimers() }
+  })
+  it('one that took a section\'s end with it: the page setup is told with the read, and when nothing of its own is left to read', () => {
+    vi.useFakeTimers()
+    try {
+      const { calls, edit } = opened()
+      edit(4, 4, 4, { isDrawnHere: true })
+      edit(5, 5, 5, { isDrawnHere: true, pageSetup: true })
+      vi.advanceTimersByTime(200)
+      expect(calls).toEqual(['in place 4 4', 'in place 5 5 page setup'])
+      edit(0, -1, -1, { blocks: [], pageSetup: true })
+      expect(calls.at(-1)).toBe('in place  page setup')
     } finally { vi.useRealTimers() }
   })
   it('one typed into then: once the editor lets it go', () => {

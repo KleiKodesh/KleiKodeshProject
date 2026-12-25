@@ -33,6 +33,8 @@ export interface FastDocViewEditResult {
   skippedTables: number
   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
   replaced?: number
+  /** A section's page setup changed (the edit, or an undo / redo of it): the sections are read again. */
+  pageSetupChanged?: boolean
   /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
   blocksChanged?: FastDocViewBlocksChange[]
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
@@ -142,6 +144,10 @@ export type FastDocViewEditAction =
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
   | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
+  /** Layout > Margins / Orientation / Size: the sections of blocks block..endBlock get this paper and these margins (twips), one undo step */
+  | { action: 'pageSetup'; block: number; endBlock: number; pageSetup: FastDocViewPageSetup }
+  /** Layout > Columns (and its dialog): the section of block `block` gets these text columns (twips), one undo step */
+  | { action: 'columns'; block: number; endBlock: number; sectionColumns: FastDocViewColumns }
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
   | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
@@ -193,6 +199,50 @@ export interface FastDocViewNoteProperties {
 export const DEFAULT_NOTE_PROPERTIES: FastDocViewNoteProperties = {
   footnote: { position: 'pageBottom', format: 'decimal', start: 1, restart: 'continuous' },
   endnote: { position: 'docEnd', format: 'lowerRoman', start: 1, restart: 'continuous' },
+}
+
+/** A section's paper and margins in twips (Word's Page Setup dialog): the turned size for a landscape page, as Word writes it. */
+export interface FastDocViewPageSetup {
+  pageWidth: number
+  pageHeight: number
+  isLandscape: boolean
+  top: number
+  right: number
+  bottom: number
+  left: number
+  header: number
+  footer: number
+  gutter: number
+  /** Read only (the document's settings): the gutter is at the top of the page, not beside the text. */
+  isGutterAtTop?: boolean
+}
+
+/** Word's new document (a section without w:pgSz / w:pgMar reads as this, FastDocView DocxPageSetup.Default): Letter, 1 in margins. */
+export const DEFAULT_PAGE_SETUP: FastDocViewPageSetup = { pageWidth: 12240, pageHeight: 15840, isLandscape: false, top: 1440, right: 1440, bottom: 1440, left: 1440, header: 720, footer: 720, gutter: 0 }
+
+/** The page setup of the section holding block `block`. */
+export async function fastDocViewPageSetup(documentId: string, block: number): Promise<FastDocViewPageSetup> {
+  return (await serviceCall<FastDocViewPageSetup>('fastDocViewPageSetup', { documentId, block }))!
+}
+
+/**
+ * A section's text columns in twips (Word's Columns dialog; FastDocView DocxColumns): `widths` / `spaces` empty = `count` equal columns
+ * `space` apart; otherwise each column's width and the space after it (the last one's is not written).
+ */
+export interface FastDocViewColumns {
+  count: number
+  space: number
+  hasSeparator: boolean
+  widths: number[]
+  spaces: number[]
+}
+
+/** A section without w:cols (FastDocView DocxColumns.Default): one column, Word's 0.5 in spacing. */
+export const DEFAULT_COLUMNS: FastDocViewColumns = { count: 1, space: 720, hasSeparator: false, widths: [], spaces: [] }
+
+/** The columns of the section holding block `block`. */
+export async function fastDocViewColumns(documentId: string, block: number): Promise<FastDocViewColumns> {
+  return (await serviceCall<FastDocViewColumns>('fastDocViewColumns', { documentId, block }))!
 }
 
 export async function fastDocViewNoteProperties(documentId: string): Promise<FastDocViewNoteProperties> {
@@ -343,7 +393,7 @@ export interface FastDocViewQuickStyle {
 }
 
 export type FastDocViewEditStepKind = 'Other' | 'Typing' | 'Delete' | 'NewParagraph' | 'Paste' | 'Replace' | 'Format' | 'Style' | 'Paragraph'
-  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table'
+  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table' | 'PageSetup' | 'Columns'
 /** One undo step: what it did, and for typing the text typed (its start). */
 export interface FastDocViewEditStep { kind: FastDocViewEditStepKind; text: string }
 /** The undo and redo lists, the next step first. */

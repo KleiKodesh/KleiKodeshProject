@@ -16,6 +16,10 @@ on:
         description: "Only the checks on the user's own files (edit toggle, Save, AutoSave, crash recovery)"
         type: boolean
         default: false
+      only_page_layout:
+        description: 'Only Layout > Page Setup (Margins, Orientation, Size) on 50,000 paragraphs in the Pages view, timed, saved docx checked'
+        type: boolean
+        default: false
       only_replace_speed:
         description: 'Only timings: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text'
         type: boolean
@@ -120,12 +124,12 @@ jobs:
           COMMAND_SPEED_ONLY: ${{ inputs.command_speed_filter }}
         shell: pwsh
         run: |
-          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_view_switch && '--view-switch' || inputs.only_held_enter && format('--held-enter --monaco {0}/monaco-held-enter.json', runner.temp) || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
+          node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_page_layout && '--page-layout' || inputs.only_view_switch && '--view-switch' || inputs.only_held_enter && format('--held-enter --monaco {0}/monaco-held-enter.json', runner.temp) || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
       # selections over a page's edge, in Chromium alone: the edits, drags and copies of exactly the text selected
       - name: Page edge check
-        if: ${{ !cancelled() && !inputs.only_command_speed && !inputs.only_replace_speed && !inputs.only_view_switch && !inputs.only_held_enter }}
+        if: ${{ !cancelled() && !inputs.only_command_speed && !inputs.only_replace_speed && !inputs.only_view_switch && !inputs.only_held_enter && !inputs.only_page_layout }}
         timeout-minutes: 5
         working-directory: KitveiHakodesh/vue-frontend
         shell: pwsh

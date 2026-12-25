@@ -34,6 +34,8 @@
  *   - click a line (a real mouse click) -> its commentaries on screen;
  *   - the full-text search page opened -> its search box on screen;
  *   - a start with the last session's book restored (desktop and Word pane): spawn -> lines, -> commentaries.
+ * Book view scrolling (phase bookscroll, no times): the wheel, a selection scrolled away from and back to, the zoom and a change of every line's
+ *   height leave no blank window and keep the reader's line. SCROLL lines; a check that fails on the last side fails the run unless it fails on the first too.
  * Output: RESULT lines (median, quartiles, samples) and one TABLE at the end.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -49,7 +51,7 @@ const option = (name, fallback) => options(name)[0] ?? fallback
 const sides = options('--side').map((s) => { const [name, dir] = s.split('='); return { name, dir: path.resolve(dir) } })
 if (sides.length === 0) throw new Error('--side name=<app folder> is required')
 const rounds = Number(option('--rounds', '7'))
-/** Which parts to run (default all): startup,wordpane,book,search. */
+/** Which parts to run (default startup,wordpane,book,search; also bookscroll). */
 const phases = new Set(option('--phases', 'startup,wordpane,book,search').split(','))
 const work = path.resolve(option('--work', 'C:\\speed-rig'))
 const docs = option('--docs', null)
@@ -513,7 +515,7 @@ const firstText = (page, selector) => page.evaluate((sel) => {
 async function bookIdOf(page, title) {
   const r = await call(page, 'catalogSearch', { query: title, categoryIds: [], firstRows: 1 })
   const id = r.r.firstRows?.[0]?.bookId
-  if (!id) throw new Error(`no book for ${title}`)
+  if (!id) throw new Error(`no book for ${title}: ${JSON.stringify(r.r.catalog ?? r.r).slice(0, 300)}`)
   return id
 }
 
@@ -626,6 +628,105 @@ async function bookSession(side) {
     await browser.close().catch(() => {})
     await closeGracefully(side)
   }
+}
+
+/** In the page: every step of the lines' scroller until stop(): scrollTop writes and events, rows mounted and let go, content sizes. */
+const watchScroller = () => {
+  const viewport = document.querySelector('.lines-content .windowed-scroller-viewport'), content = viewport.querySelector('.windowed-scroller-content')
+  const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'), began = performance.now(), steps = []
+  const rows = () => [...content.querySelectorAll('.windowed-scroller-row')].filter((row) => !row.closest('.pinned-out-of-window'))
+  const say = (what) => {
+    const at = rows(), top = viewport.getBoundingClientRect().top, first = at.find((row) => row.getBoundingClientRect().bottom > top + 2)
+    steps.push(`${Math.round(performance.now() - began)} ms ${what}: scrollTop ${scrollTop.get.call(viewport).toFixed(1)} of ${viewport.scrollHeight} - ${viewport.clientHeight}, rows ${at[0]?.dataset.index}-${at.at(-1)?.dataset.index}, top row ${first?.dataset.index} at ${first ? (first.getBoundingClientRect().top - top).toFixed(1) : '-'}, ${first?.offsetHeight} high`)
+  }
+  Object.defineProperty(viewport, 'scrollTop', { configurable: true, get() { return scrollTop.get.call(this) }, set(to) { say(`write ${to}, before`); scrollTop.set.call(this, to); say(`write ${to}, after`) } })
+  const onScroll = () => say('scroll event'), changes = new MutationObserver(() => say('rows changed')), sizes = new ResizeObserver(() => say('content resized'))
+  viewport.addEventListener('scroll', onScroll, true); changes.observe(content, { childList: true }); sizes.observe(content)
+  window.__rigScroller = { stop() { delete viewport.scrollTop; viewport.removeEventListener('scroll', onScroll, true); changes.disconnect(); sizes.disconnect(); return steps } }
+}
+
+/** The book's scroller as drawn: is the window filled from edge to edge with mounted lines, its position, the line at the top and where. */
+const bookWindow = (pg) => pg.evaluate(() => {
+  const viewport = document.querySelector('.lines-content .windowed-scroller-viewport')
+  const box = viewport.getBoundingClientRect()
+  const lines = [...viewport.querySelectorAll('.line')].map((e) => ({ text: (e.textContent ?? '').trim().slice(0, 60), box: e.getBoundingClientRect() })).filter((l) => l.box.height > 0)
+  const top = lines.find((l) => l.box.bottom > box.top + 2)
+  const last = lines[lines.length - 1]
+  // (between lines: a paragraph's space; past it a blank)
+  let gap = 0
+  for (let i = 1; i < lines.length; i++) if (lines[i].box.top < box.bottom && lines[i].box.bottom > box.top) gap = Math.max(gap, lines[i].box.top - lines[i - 1].box.bottom)
+  return { at: Math.round(viewport.scrollTop), isFilled: !!top && (viewport.scrollTop < 2 || lines[0].box.top <= box.top + 2) && last.box.bottom >= box.bottom - 2 && gap < 150,
+    top: top?.text ?? null, topPx: top ? top.box.top - box.top : 0, mounted: lines.length, selected: getSelection().toString() }
+})
+
+/** Scrolling a book as a reader does; every step tells what is wrong, or nothing. Returns the names of the checks that failed. */
+async function bookScrollSession(side) {
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  const failures = []
+  const check = async (name, body) => {
+    let problem
+    try { problem = await body() } catch (e) { problem = String(e.message ?? e).slice(0, 300) }
+    if (problem) failures.push(name)
+    log(`  SCROLL ${side.name} ${problem ? 'FAIL' : 'PASS'} ${name}${problem ? `: ${problem}` : ''}`)
+  }
+  try {
+    await openRoute(page, '/', HOME_BOX.inputSelector)
+    // (a first start builds the catalog's index: no book is found before it is there)
+    const id = await waitFor('the catalog index', () => bookIdOf(page, BOOKS[0]), 600_000, 1000)
+    await page.evaluate(([bookId, title]) => window.__khTest.tabStore.openTab({ route: '/book-view', title, bookId }), [id, BOOKS[0]])
+    await waitDrawn(page, BOOK_LINE)
+    await sleep(1500)
+    const { pg, pt } = await textPoint(browser, page, BOOK_LINE, 3)
+    const wheel = async (px, times) => { for (let i = 0; i < times; i++) { await pg.mouse.wheel(0, px); await sleep(30) } await sleep(1000) }
+    const show = (w) => JSON.stringify({ ...w, selected: w.selected.length })
+    await pg.mouse.move(pt.x, pt.y)
+    const start = await bookWindow(pg)
+    await check('the wheel, 60 turns down', async () => {
+      await wheel(240, 60)
+      const now = await bookWindow(pg)
+      return now.isFilled && now.at > 0 && now.top !== start.top ? '' : show(now)
+    })
+    await check('the wheel back up to the first line', async () => {
+      await wheel(-600, 60)
+      const now = await bookWindow(pg)
+      return now.isFilled && now.at < 2 && now.top === start.top ? '' : `${show(now)}, first ${show(start)}`
+    })
+    await check('a selection stays when it is scrolled away from and back to', async () => {
+      const from = (await textPoint(browser, page, BOOK_LINE, 1)).pt, to = (await textPoint(browser, page, BOOK_LINE, 4)).pt
+      await pg.mouse.move(from.x, from.y); await pg.mouse.down(); await pg.mouse.move(to.x, to.y, { steps: 12 }); await pg.mouse.up()
+      const before = await bookWindow(pg)
+      if (before.selected.length < 10) return `selected ${JSON.stringify(before.selected)}`
+      await wheel(400, 30)
+      const away = await bookWindow(pg)
+      await wheel(-600, 40)
+      const back = await bookWindow(pg)
+      return away.isFilled && back.isFilled && back.selected === before.selected ? '' : `before ${show(before)}, away ${show(away)}, back ${show(back)}`
+    })
+    await wheel(240, 30)
+    // the reader's line keeps its place whether the scroller is told of a resize (the zoom) or not (every line's height)
+    const keeps = async (change) => {
+      const before = await bookWindow(pg)
+      await pg.evaluate(watchScroller)
+      await change()
+      await sleep(1000)
+      const now = await bookWindow(pg), steps = await pg.evaluate(() => window.__rigScroller.stop())
+      // every side's, also when it passes: a side that fails is read beside one that does not
+      for (const step of steps) log(`    STEP ${side.name} ${step}`)
+      return now.isFilled && now.top === before.top && (Math.abs(now.topPx - before.topPx) <= 40) ? '' : `before ${show(before)}, now ${show(now)}`
+    }
+    const zoom = async (px) => { await pg.keyboard.down('Control'); for (let i = 0; i < 3; i++) { await pg.mouse.wheel(0, px); await sleep(120) } await pg.keyboard.up('Control') }
+    await check('zoom in by Ctrl+wheel keeps the line', () => keeps(() => zoom(-120)))
+    await check('zoom out by Ctrl+wheel keeps the line', () => keeps(() => zoom(120)))
+    await check('higher lines keep the line', () => keeps(() => pg.evaluate(() => { const style = document.createElement('style'); style.id = 'rig-lines'; style.textContent = '.lines-content .line { line-height: 3 !important }'; document.head.append(style) })))
+    await check('and the lines as they were', () => keeps(() => pg.evaluate(() => document.getElementById('rig-lines').remove())))
+    await check('the wheel after it', async () => { const before = await bookWindow(pg); await wheel(240, 20); const now = await bookWindow(pg); return now.isFilled && now.at > before.at ? '' : show(now) })
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+  return failures
 }
 
 /** Empties Windows' file cache (cold-disk.ps1): each side's first opens read the disk like after a reboot. */
@@ -870,6 +971,12 @@ try {
   }
   // book view: open, commentaries, the full-text page; then starts with that book restored
   if (phases.has('book')) for (const side of sides) { log(`book session ${side.name}`); await attempt(`book session ${side.name}`, () => bookSession(side), 900_000) }
+  if (phases.has('bookscroll')) {
+    const failures = []
+    for (const side of sides) { log(`book scrolling ${side.name}`); failures.push(await bookScrollSession(side)) }
+    const own = failures.at(-1).filter((name) => sides.length < 2 || !failures[0].includes(name))
+    if (own.length) { failed = true; log(`ERROR book scrolling: ${own.join('; ')}`) }
+  }
   for (let r = 0; r < rounds && phases.has('book'); r++) {
     for (let i = 0; i < sides.length; i++) {
       const side = sides[(i + r) % sides.length]
