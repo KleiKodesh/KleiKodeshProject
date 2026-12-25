@@ -572,7 +572,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!copy) return
     try {
       const { version, blockCount: count } = await fastDocViewEdit(copy.documentId, { action: 'flush' })
-      if (version !== copy.summary.version) copy.noteContentChanged({ kind: 'all', version, blockCount: count })
+      if (version === copy.summary.version) return
+      paragraphTexts.clear()
+      copy.noteContentChanged({ kind: 'all', version, blockCount: count })
     } catch (error) {
       console.error('[notebooks] what a failed edit left in the file is not known', error)
       paragraphTexts.clear()
@@ -588,6 +590,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
                            shape: { before: number; last: number }, madeBy?: unknown): Promise<FastDocViewEditResult> {
     const drawn = !!drawnAs
     let { before, last } = shape
+    const versionBefore = copy?.summary.version
     // the paragraphs a view's drawing of the edit added or took away
     const drawnShift = action.action === 'split' ? 1 : action.action === 'join' ? -1
       : action.action === 'replace' ? action.lines.length - 1 - (action.endBlock - action.block) : 0
@@ -647,8 +650,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const testWhole = import.meta.env.VITE_KH_TEST_HOOKS === '1' && drawn && action.action !== 'text'
       && (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole === true
     if (testWhole) (globalThis as { __fdvNextDrawnEditWhole?: boolean }).__fdvNextDrawnEditWhole = false
-    // a version between: an earlier edit failed after it was made and could not be told (tellIfChanged), so where this one's blocks are is not known
-    const isOneMissed = !!copy && result.version > copy.summary.version + 1
+    // a version between: an earlier edit failed after it was made and could not be told (tellIfChanged), so where this one's blocks are is not
+    // known. Beside the version `before` was counted at: a blocks reply may have told that edit while this one was out
+    const isOneMissed = !!copy && result.version > (versionBefore ?? copy.summary.version) + 1
     const whole = reopened || testWhole || isOneMissed
     // an undo / redo: the ranges its steps changed, told as the edits told them (VS Code textModel.ts _applyUndo / _applyRedo ->
     // _doApplyEdits send the same content-change events as an edit) - every other block and page is kept. Drawn whole only when a
@@ -668,6 +672,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow
           renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
+          // the edit's own blocks count otherwise in their lists now (a style, a sort, the first letter of a section's end): told by the file, an undo's as well
+          renumbersFrom: result.renumbersFrom ?? undefined,
           changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
       : { kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)

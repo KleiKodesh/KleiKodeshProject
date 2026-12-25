@@ -93,6 +93,7 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
    wip/small-change-page), autosave, large pastes, large formatting, pictures, unequal columns,
    white space of a w:t without xml:space="preserve" (Word drops it, we draw it), a list item whose paragraph mark is deleted (Word
    gives it no number: 51683317755), an IME over two paragraphs takes out the next row (Chromium; seen in a test page),
+   FastDocView --list-fold: 3 checks red on master c08470fe too (harness 51689448186; the code or the test: not checked),
    and the rest of Word's Layout and Insert tabs (line numbers, hyphenation, blank page, page numbers, date and time).
 
 Read of all this: a run named green or red was read; anything else is NOT checked.

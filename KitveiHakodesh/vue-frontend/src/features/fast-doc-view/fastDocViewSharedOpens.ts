@@ -49,7 +49,7 @@ export type FastDocViewContentChange =
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
   /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
-  /** `renumbersFrom`: the same, from this block on (an undo tells where) */
+  /** `renumbersFrom`: the same, from this block on (the file tells where: an undo, a letter that makes its paragraph a list item) */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
   /** `textChange`: the edit changed no block's text ('none'), or that of the one block `first` alone, there (another view's typing and carets in it move with it). */
   | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none' }

@@ -154,7 +154,10 @@ for (const isKnown of [true, false])
     const { notebook, view } = await openedEditor()
     service.breaks = true
     if (!isKnown) service.failing.add('flush')
+    const textBefore = await notebook.paragraphText(31)
     await expect(notebook.edit({ action: 'split', block: 30, offset: 1 })).rejects.toThrow('split broke')
+    expect(await notebook.paragraphText(31)).toBe(service.texts[31])          // what the next typing there is worked out on
+    expect(service.texts[31]).not.toBe(textBefore)
     await view.ensureBlocks(20, 40)          // the scroller's, as refetchVersion tells it
     await wait()
     expect(view.blockCount.value).toBe(301)

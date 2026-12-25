@@ -465,7 +465,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * The changed blocks still numbered are marked stale (fetched again on screen; their drawing stays meanwhile), the
    * blocks after move by what was added or removed - the cache is never emptied, the window never blanks - and are
    * marked stale too when the count or a list item changed (list numbers). This view's own drawn edits (`origin`) are drawn here
-   * already: typing is only marked to be fetched when next asked (the caret stays); an Enter or a join has its blocks
+   * already: typing is only marked to be fetched when next asked (the caret stays), with the blocks whose numbers it changed; an Enter or a join has its blocks
    * and those after fetched again (notes, list numbers).
    */
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
@@ -501,11 +501,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const structural = !(change.newLast === change.oldLast && change.first === change.oldLast)
       if (structural && draws.length > 0) drawIsInFile(change.newLast - change.oldLast)
-      fileChanged({ ...change, oldFrom: structural ? change.first : Infinity })
+      const renumbersFrom = change.renumbersFrom !== undefined && change.renumbersFrom < blockCount.value ? change.renumbersFrom : undefined
+      fileChanged({ ...change, oldFrom: structural ? change.first : renumbersFrom ?? Infinity })
       if (!structural) {
         noteChanged(change.first, change.first, false)
+        if (renumbersFrom !== undefined) noteChanged(renumbersFrom, Infinity, true)
         cache.markStale([change.first])
+        // the letter drawn here changed the numbers after it: those blocks from the file (what the cache holds and the screen shows), the
+        // typed one as the browser drew it
+        if (renumbersFrom !== undefined) { markStaleFrom(renumbersFrom); refetchVersion.value++ }
         blocksChanged(change.first, change.first, change.first, true)
+        if (renumbersFrom !== undefined) blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       } else {
         markStaleFrom(change.first)
         // the view's numbers stay (its readers were told when it was drawn); the blocks after may look otherwise: read again
@@ -513,6 +519,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         refetchVersion.value++
         // drawn here already (drawLocally told its splice): the blocks as the file has them now
         blocksChanged(change.first, change.newLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
+        // as many paragraphs as before, in other places of their list: the pages after read again (a changed count had them drawn again already)
+        if (change.newLast === change.oldLast && renumbersFrom !== undefined)
+          blocksChanged(renumbersFrom, blockCount.value - 1, blockCount.value - 1, false, true)
       }
     } else {
       cache.splice(change.first, change.oldLast, change.newLast, withIndex)
