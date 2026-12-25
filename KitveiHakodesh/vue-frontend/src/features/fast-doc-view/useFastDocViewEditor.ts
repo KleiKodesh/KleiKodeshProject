@@ -1229,6 +1229,7 @@ export function useFastDocViewEditor(options: {
   function placeCaretWhenDrawn(place: Place, text?: string, sent = viewSent()): Promise<boolean> {
     awaitingCaret++
     lastCaret = place      // keys flushed while it lands are typed here
+    const landing = landingCaret = { place, moves: caretMoves }
     return (async () => {
       try {
         await nextTick()        // the edit drawn first (a row's new HTML would take a caret placed before it)
@@ -1247,6 +1248,8 @@ export function useFastDocViewEditor(options: {
           const isShown = !!element && !isKeptOutOfWindow(element)
           if (isShown && offset !== null) {
             placeCaret(element, offset)
+            // told at once, not by the selectionchange (a task of its own): a page drawn again before that puts it back here (keepCaret)
+            caretPlace.value = lastCaret = { block: place.block, offset }
             isAwayAtFocus = false
             if (viewSent() === sent) revealCaretLine()
             return true
@@ -1264,9 +1267,18 @@ export function useFastDocViewEditor(options: {
         return false
       } finally {
         awaitingCaret--
+        if (landingCaret === landing) landingCaret = null
       }
     })()
   }
+
+  /**
+   * Where the caret of the last edit is going (placeCaretWhenDrawn), and the user's moves counted then. Until it is there the drawn caret is the one from before
+   * the edit, and no place is read from it (VS Code: the cursor is the model's, set in the edit's own call, cursor.ts CursorsController._executeEdit; the view
+   * only draws it): a page drawn again meanwhile gave the old place back, and the next Enter split the paragraph before the caret's.
+   */
+  let landingCaret: { place: Place; moves: number } | null = null
+  const landingPlace = () => landingCaret && landingCaret.moves === caretMoves ? landingCaret.place : null
 
   /** The caret's box: at a page's last line, a wrapped line's end is there and not at the next line's start, hidden. */
   const shownCaretBox = (node: Node, offset: number) => options.isShownAt?.(node, offset) === false ? caretBox(node, offset) : drawnCaretBox(node, offset)
@@ -1560,8 +1572,10 @@ export function useFastDocViewEditor(options: {
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
     if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
     if (virtual && !virtualShown()) virtual = null
-    caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
-    if (caretPlace.value) lastCaret = caretPlace.value
+    if (!landingPlace()) {
+      caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
+      if (caretPlace.value) lastCaret = caretPlace.value
+    }
     // (the selection gone to a field of the ribbon leaves it as it was)
     if (places) {
       const range = commandRange(places)
@@ -1576,7 +1590,7 @@ export function useFastDocViewEditor(options: {
       // now, which the service refuses. Best effort (the first key reads it anyway): a failure is a warning
       void session.paragraphText(places[0].block).catch((error) => console.warn('[FastDocView] reading the caret\'s paragraph ahead failed', error))
   })
-  const keptPlace = () => caretPlace.value ?? cellSelection.value?.[1] ?? null
+  const keptPlace = () => landingPlace() ?? caretPlace.value ?? cellSelection.value?.[1] ?? null
   watch(() => { const at = keptPlace(); return at && fastDocument.blockAt(at.block) }, () => keepCaret(keptPlace()), { flush: 'post' })
   /** The caret put back at `place` when its drawing went away (its row or page drawn again) while the host has the focus. */
   function keepCaret(place: Place | null): void {
@@ -1640,6 +1654,7 @@ export function useFastDocViewEditor(options: {
     sentFormats.spliced(_first, oldLast, newLast)
     if (caretPlace.value) caretPlace.value = movedPlace(caretPlace.value)
     if (lastCaret) lastCaret = movedPlace(lastCaret)
+    if (landingCaret) landingCaret.place = movedPlace(landingCaret.place)
     // our own splice (an edit this view made, drawn or not): the model caret moves with the blocks; another view's over
     // the caret's own block: its offset there is not known now, so it is dropped; another's elsewhere: it moves
     if (modelCaret) modelCaret = !own && modelCaret.block >= _first && modelCaret.block <= oldLast ? null : movedPlace(modelCaret)
@@ -4317,7 +4332,7 @@ export function useFastDocViewEditor(options: {
       inTurn(() => typeReplayed({ type: 'insertFromPaste', data: text, opens }), true)
     },
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */
-    keepCaret: () => keepCaret(caretPlace.value ?? lastCaret),
+    keepCaret: () => keepCaret(landingPlace() ?? caretPlace.value ?? lastCaret),
     /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */
     placeAt: (node: Node, offset: number) => placeOf(node, offset),
     /**
