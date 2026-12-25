@@ -330,12 +330,14 @@ export function useFastDocViewEditor(options: {
    * `place`'s offset in the file's `text`; null: not known. Its paragraph shows that text, or did when the place was read; or it is the
    * model's caret and the row is held (a word composed, typing): it shows more than the file and is not drawn again before this edit. Read
    * from a row not drawn again yet: moved by what the text was changed by since. Asked again at each look: a word may begin while a row is
-   * waited for.
+   * waited for. `isRangeEnd`: the end of text to be replaced, which text put in right there is no part of (followedRange's rule).
    */
-  function offsetInText(place: Place, element: HTMLElement, text: string): number | null {
+  function offsetInText(place: Place, element: HTMLElement, text: string, isRangeEnd = false): number | null {
     if ((place.inModel && isBlockHeld(place.block)) || (!place.inModel && place.shown === text)) return place.offset
     if (domText(element) !== text) return null
-    return place.inModel || place.shown === undefined ? place.offset : caretAfterTextChange(place.offset, textChangeBetween(place.shown, text))
+    if (place.inModel || place.shown === undefined) return place.offset
+    const change = textChangeBetween(place.shown, text)
+    return isRangeEnd && change.offset >= place.offset ? place.offset : caretAfterTextChange(place.offset, change)
   }
   /** What is selected from `start` to `end`, as the text at its ends shows it (undefined: not read from the drawing). */
   const shownBetween = (start: Place, end: Place) => start.block === end.block ? start.shown?.slice(start.offset, end.offset)
@@ -347,18 +349,18 @@ export function useFastDocViewEditor(options: {
    * A drawing found to differ is fetched from the file again first (a stale drawing never makes a paragraph uneditable); still differing (a list
    * number, a field), the edit is refused.
    */
-  async function checkEditable(place: Place): Promise<number> {
-    const length = await editableLength(place)
+  async function checkEditable(place: Place, isRangeEnd = false): Promise<number> {
+    const length = await editableLength(place, isRangeEnd)
     if (place.isLost) throw new RefusedEdit()
     return length
   }
-  async function editableLength(place: Place): Promise<number> {
+  async function editableLength(place: Place, isRangeEnd: boolean): Promise<number> {
     const kind = kindAt(place.block)
     if (kind !== undefined && !isTextKind(kind)) throw new RefusedEdit()
     const text = await textAt(place)
     const element = blockElement(place.block)
     const isIn = (element: HTMLElement, text: string) => {
-      const offset = offsetInText(place, element, text)
+      const offset = offsetInText(place, element, text, isRangeEnd)
       if (offset === null) return null
       place.offset = offset
       if (!place.inModel && place.shown !== undefined) place.shown = text
@@ -474,7 +476,7 @@ export function useFastDocViewEditor(options: {
         waited.places = [start, end]
       }
       const selected = shownBetween(start, end)
-      if (end !== start) await checkEditable(end)
+      if (end !== start) await checkEditable(end, !samePlace(start, end))
       await checkEditable(start)
       if (shownBetween(start, end) !== selected) throw new RefusedEdit()      // another view changed what was selected, not drawn here yet
       if (end.isLost) throw new RefusedEdit()
@@ -1709,6 +1711,7 @@ export function useFastDocViewEditor(options: {
       const model = modelRangeFor(moves)      // an input before it left it there
       if (model) return { ...model[1], ...(!samePlace(...model) && { from: model[0] }), isKept: true }
       if (kept.isGone) {
+        if (caretMoves !== moves) return null      // the user has put one since
         isCaretGone = true
         if (selectionPlaces()) hostWindow.getSelection()?.removeAllRanges()
         return null
@@ -1717,7 +1720,8 @@ export function useFastDocViewEditor(options: {
       const inFile = async (place: Place): Promise<Place> => {
         const text = await whereItIs(place, textOfCaretBlock)
         const offset = place.isLost && text !== undefined && place.shown !== undefined ? caretAfterTextChange(place.offset, textChangeBetween(place.shown, text)) : place.offset
-        return { ...placeOnly(place), sides: place.sides, offset: Math.min(offset, text?.length ?? offset) }
+        // found from the texts: the letters it stood between are not known, those beside it now are its own
+        return { ...placeOnly(place), sides: place.isLost ? undefined : place.sides, offset: Math.min(offset, text?.length ?? offset) }
       }
       const isCaret = samePlace(kept.places[0], kept.places[1])
       const end = await inFile(kept.places[1])
@@ -3018,9 +3022,19 @@ export function useFastDocViewEditor(options: {
     }).catch((error: unknown) => console.error('[FastDocView] a queued move failed', { from, error }))
   }
 
+  /** The key puts text in or takes some out where the caret is (an IME's key: 'Process'). */
+  function wouldEdit(event: KeyboardEvent): boolean {
+    const control = event.ctrlKey || event.metaKey
+    if (['Enter', 'Backspace', 'Delete', 'Process', 'Dead'].includes(event.key)) return true
+    if (event.key === 'Insert') return event.shiftKey && !control      // (a paste)
+    if (event.key === 'Tab') return !control && !event.altKey
+    if (event.getModifierState('AltGraph')) return event.key.length === 1
+    return control ? !event.altKey && event.code === 'KeyV' : !event.altKey && event.key.length === 1
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     // (the browser sends no input without a selection: the key would go unsaid)
-    if (isCaretGone && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && hostWindow.document.activeElement === host.value) showToast(t('notebooks.cannotEditHere'))
+    if (isCaretGone && wouldEdit(event) && hostWindow.document.activeElement === host.value) showToast(t('notebooks.cannotEditHere'))
     if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
