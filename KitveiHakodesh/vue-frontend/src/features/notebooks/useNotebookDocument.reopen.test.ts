@@ -48,7 +48,8 @@ import { useNotebookDocument } from './useNotebookDocument'
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 let stop: (() => Promise<void>) | null = null
-afterEach(async () => { await stop?.(); stop = null; showToast.mockClear(); Object.assign(service, { changed: false, edits: [], calls: [], opening: null, fresh: true, texts: ['one', 'two', 'three'], newTexts: null, restarted: false }) })
+// (what one test's editor tells late, tellKeysLost's 100 ms, is not the next one's)
+afterEach(async () => { await stop?.(); stop = null; await new Promise((resolve) => setTimeout(resolve, 150)); showToast.mockClear(); Object.assign(service, { changed: false, edits: [], calls: [], opening: null, fresh: true, texts: ['one', 'two', 'three'], newTexts: null, restarted: false }) })
 
 async function open(name: string) {
   const notebook = useNotebookDocument()
@@ -97,7 +98,11 @@ async function open(name: string) {
 
 /** The file saved by another program from here on. */
 const savedOutside = () => { service.changed = true }
-const told = () => vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 3000)
+const told = async () => {
+  await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 5000)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  expect(showToast).toHaveBeenCalledTimes(1)
+}
 
 describe('the file saved by another program, and an edit over text chosen before', () => {
   it('a cut whose own read opens it again: nothing copied or deleted, told', async () => {
@@ -368,8 +373,10 @@ describe('the file saved by another program, and an edit over text chosen before
     t.press('deleteContentForward')
     t.press('insertText', 'x')
     t.editor.pasteText('y')
-    await told()
+    // why the first was not made, and one count of the two behind it (keydown and beforeinput are one key)
+    await vi.waitFor(() => expect(showToast.mock.calls.length).toBeGreaterThan(1), 5000)
     await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(showToast.mock.calls.map(([message]) => message)).toEqual([expect.stringMatching(/^[^0-9]+$/), expect.stringMatching(/2/)])
     expect(service.edits).toEqual([])
   })
   it('matches found before: not replaced', async () => {
