@@ -39,6 +39,56 @@ async function typeNote(page, text) {
 }
 
 /** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
+/**
+ * A real Enter key and, in its own turn right after the editor took it, a jump (`block`), the Pages view (`pages`), or a scroll of
+ * `down` px that no wheel made (as the scrollbar and touch scroll: the page is told of it by its scroll event alone).
+ * (document.execCommand will not do: Chromium tells the page no beforeinput for it, so the editor makes no Enter and the browser
+ * splits the row's element by itself.)
+ */
+const enterAndInItsTurn = async (page, then) => {
+  await page.evaluate(({ block, pages, down }) => {
+    window.__enterTurn = 0
+    window.addEventListener('beforeinput', (event) => {
+      if (event.inputType !== 'insertParagraph') return
+      window.__enterTurn++
+      if (pages) window.__fastDocViewTest.setPagesView(true)
+      else if (down) event.target.closest('.windowed-scroller-viewport').scrollTop += down
+      else void window.__fastDocViewTest.scrollToBlock(block)
+    }, { once: true })
+  }, then)
+  await page.keyboard.press('Enter')
+  if (await page.evaluate(() => window.__enterTurn) !== 1) throw new Error('the Enter key did not reach the page')
+}
+/** The paragraphs on the screen (view, text, top from the view's top) and how far the view is scrolled. */
+const screenNow = (page) => page.evaluate(() => {
+  const view = [...document.querySelectorAll('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])')].find((one) => one.offsetParent !== null)
+  if (!view) return 'no view'
+  const box = view.getBoundingClientRect(), shown = []
+  for (const root of view.querySelectorAll('[data-fast-doc-view-text-root]')) {
+    const rect = root.getBoundingClientRect()
+    if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom) shown.push([root.closest('.paged-block') ? 'page' : 'row', root.textContent.slice(0, 30), Math.round(rect.top - box.top)])
+  }
+  return JSON.stringify({ scrolled: Math.round(view.scrollTop), of: view.scrollHeight, height: view.clientHeight, first: shown[0], last: shown.at(-1) })
+})
+/**
+ * A paragraph (by `block`, or the first whose text has `text`) that is on the screen: its text and its middle, else null. In the Pages
+ * view the copy its page shows, not the ones a page draws past its end (clipped). `byPage`: its page at the top of the view is enough -
+ * a jump, and the switch to the Pages view, show the block's page from its top (PagedView.jumpToBlock, openingPosition), and a page is taller than the window.
+ */
+const onTheScreen = (page, wanted) => page.evaluate(({ block, text, byPage }) => {
+  for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
+    const row = root.closest('.windowed-scroller-row[data-index], .paged-block[data-block]')
+    if (!row || root.offsetParent === null) continue
+    if (block !== undefined ? Number(row.dataset.index ?? row.dataset.block) !== block : !root.textContent.includes(text)) continue
+    const box = root.closest('.windowed-scroller-viewport').getBoundingClientRect(), rect = root.getBoundingClientRect()
+    const body = root.closest('.paged-page-body')?.getBoundingClientRect(), sheet = root.closest('.paged-page')?.getBoundingClientRect()
+    if (rect.height === 0 || (body && (rect.left >= body.right || rect.right <= body.left || rect.top >= body.bottom || rect.bottom <= body.top))) continue
+    const isSeen = rect.bottom > box.top && rect.top < box.bottom
+    const isPageAtTop = !!byPage && !!sheet && sheet.top < box.top + box.height / 4 && sheet.bottom > box.top + box.height / 4
+    if (isSeen || isPageAtTop) return { text: root.textContent, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }
+  return null
+}, wanted)
 export const pageParagraphs = (page) => page.evaluate(() => {
   const byBlock = new Map()
   for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
@@ -337,6 +387,42 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return 'undo and redo give back the exact paragraph lists'
   })
 
+  await check('notebook: an Enter, a join, their undo and redo draw no row after them again', async () => {
+    const started = await pageParagraphs(page)
+    if (started.length < 5) throw new Error(`too few paragraphs: ${started.length}`)
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await settle()
+    // every row's text element marked, and what is drawn into it from now on
+    await page.evaluate(() => {
+      const roots = () => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+      window.__nbRows = {
+        mark() {
+          this.drawn = new Set()
+          this.observer?.disconnect()
+          this.observer = new MutationObserver((records) => { for (const { target } of records) { const root = (target.closest ? target : target.parentElement)?.closest('[data-fast-doc-view-text-root]'); if (root) this.drawn.add(root) } })
+          for (const root of roots()) { root.__nbMarked = true; this.observer.observe(root, { childList: true, subtree: true, characterData: true }) }
+        },
+        // by place: the rows made anew, and the rows drawn again
+        told() { return { made: roots().flatMap((root, i) => root.__nbMarked ? [] : [i]), drawn: roots().flatMap((root, i) => this.drawn.has(root) ? [i] : []) } },
+      }
+    })
+    const told = []
+    for (const [name, key, count] of [['Enter', 'Enter', 1], ['join', 'Backspace', 0], ['undo of the join', 'Control+z', 1], ['redo of the join', 'Control+y', 0], ['undo of the join again', 'Control+z', 1], ['undo of the Enter', 'Control+z', 0]]) {
+      await page.evaluate(() => window.__nbRows.mark())
+      await page.keyboard.press(key)
+      await waitFor(`${name} drawn`, async () => (await pageParagraphs(page)).length === started.length + count, 10_000)
+      await settle()
+      const rows = await page.evaluate(() => window.__nbRows.told())
+      told.push(`${name}: made ${JSON.stringify(rows.made)}, drawn again ${JSON.stringify(rows.drawn)}`)
+      if (rows.made.length > 1 || [...rows.made, ...rows.drawn].some((at) => at > 1)) throw new Error(told.join('; '))
+    }
+    await page.evaluate(() => { window.__nbRows.observer.disconnect(); delete window.__nbRows })
+    const now = await pageParagraphs(page)
+    if (JSON.stringify(now) !== JSON.stringify(started)) throw new Error(`the text after them: ${JSON.stringify(now)} want ${JSON.stringify(started)}`)
+    return `of ${started.length} rows, ${told.join('; ')}`
+  })
+
   // ── Home > Clipboard (useFastDocViewClipboard) ──
   /** A paste event with this clipboard (text/html + text/plain) on the editing host, as Ctrl+V gives it. */
   const dispatchPaste = (html, text) => page.evaluate(([h, t]) => {
@@ -351,6 +437,195 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await waitFor(`${what}: the paste done`, async () => { const s = await fdv(); const c = await clipboardState(); return s.editorIdle === true && c.pasting === 0 }, 60_000)
     await settle()
   }
+  await check('notebook: a long document keeps its rows - a paste of 400 paragraphs, then an Enter in the middle, continuous and Pages view', async () => {
+    const started = await pageParagraphs(page), blocksBefore = (await fdv()).blockCount, told = []
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await settle()
+    const CONTINUOUS = '.windowed-scroller-row'
+    // the page of the change and the one after it, for the edit as drawn and as it comes back from the file
+    const MOST_PAGES_DRAWN = 4
+    const rowsMounted = () => page.evaluate((s) => document.querySelectorAll(s).length, CONTINUOUS)
+    const before = await rowsMounted()
+    await dispatchPaste('', Array.from({ length: 400 }, (_, i) => `שורה ${i}`).join('\n'))
+    await pasteDone('400 lines')
+    const count = (await fdv()).blockCount
+    if (count < blocksBefore + 390) throw new Error(`blocks ${blocksBefore} -> ${count}`)
+    const pasted = await rowsMounted()
+    told.push(`paste of 400: ${before} -> ${pasted} rows mounted`)
+    if (pasted > 300) throw new Error(told.join('; '))
+    // the caret on a drawn paragraph near the middle of the screen, by a real click
+    const clickIn = async () => {
+      const at = await page.evaluate(() => {
+        const roots = [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+        const box = roots[0].closest('.windowed-scroller-viewport').getBoundingClientRect()
+        const inView = roots.map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0 && r.top > box.top + 40 && r.bottom < box.bottom - 40)
+        const row = inView[Math.floor(inView.length / 2)]
+        return row ? { x: row.left + row.width / 2, y: row.top + row.height / 2 } : null
+      })
+      if (!at) throw new Error('no paragraph in view to click')
+      await page.mouse.click(at.x, at.y)
+      await page.keyboard.press('End')
+      await settle()
+    }
+    // the first text that starts in view and where: it must not move (the caret is further down); and the pages drawn from now on
+    const readerText = () => page.evaluate(() => {
+      const roots = [...document.querySelectorAll('[data-fast-doc-view-text-root]')], box = roots[0].closest('.windowed-scroller-viewport').getBoundingClientRect()
+      const seen = roots.map((root) => ({ text: root.textContent, top: root.getBoundingClientRect().top - box.top, height: root.getBoundingClientRect().height })).filter((one) => one.height > 0 && one.top >= 0)
+      return seen.sort((a, b) => a.top - b.top)[0]
+    })
+    const watchPages = () => page.evaluate(() => {
+      window.__nbPages = { drawn: 0, observer: new MutationObserver((records) => { for (const { addedNodes } of records) for (const node of addedNodes) if (node.nodeType === 1 && node.matches('.paged-page')) window.__nbPages.drawn++ }) }
+      window.__nbPages.observer.observe(document.body, { childList: true, subtree: true })
+    })
+    const pagesDrawn = () => page.evaluate(() => { window.__nbPages.observer.disconnect(); return window.__nbPages.drawn })
+    /** Enter, join, undo and redo: every row shown before stays the same element, one new row at most, the reader's text in its place. */
+    const keepsRows = async (where, selector) => {
+      for (const [name, key] of [['Enter', 'Enter'], ['join', 'Backspace'], ['undo of the join', 'Control+z'], ['redo of the join', 'Control+y'], ['undo of the join again', 'Control+z'], ['undo of the Enter', 'Control+z']]) {
+        const blocks = (await fdv()).blockCount
+        const rows = await page.evaluate((s) => { const all = [...document.querySelectorAll(s)]; for (const row of document.querySelectorAll(s)) row.__nbKept = true; return all.length }, selector)
+        const reader = await readerText()
+        await watchPages()
+        await page.keyboard.press(key)
+        await waitFor(`${where}: ${name} drawn`, async () => (await fdv()).blockCount !== blocks, 20_000)
+        await settle()
+        const now = await page.evaluate((s) => { const all = [...document.querySelectorAll(s)]; return { all: all.length, made: all.filter((row) => !row.__nbKept).length } }, selector)
+        const pages = await pagesDrawn(), after = await readerText()
+        told.push(`${where}, ${name}: ${rows} -> ${now.all} rows, ${now.made} made${pages ? `, ${pages} pages drawn` : ''}`)
+        if (after?.text !== reader.text || Math.abs(after.top - reader.top) > 1) throw new Error(`the reader's text moved: ${JSON.stringify(reader)} became ${JSON.stringify(after)}; ${told.join('; ')}`)
+        if (pages > MOST_PAGES_DRAWN) throw new Error(`pages drawn again: ${told.join('; ')}`)
+        if (now.all > rows + 1 || now.made > 1) throw new Error(told.join('; '))
+      }
+    }
+    try {
+      const middle = await page.evaluate(() => { const r = document.querySelector('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+      // in the middle of the document and at its end (scrolled to the last line: what is above it must not slide either)
+      const edited = async (where, selector) => {
+        for (const place of ['middle', 'end']) {
+          await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 200)
+          await settle()
+          await page.mouse.move(middle.x, middle.y)
+          if (place === 'end') for (let i = 0; i < 40; i++) { await page.mouse.wheel(0, 1500); await sleep(40) }
+          await settle()
+          if (place === 'end' && !await page.evaluate(() => { const v = document.querySelector('[data-fast-doc-view-text-root]').closest('.windowed-scroller-viewport'); return v.scrollTop >= v.scrollHeight - v.clientHeight - 1 })) throw new Error(`${where}: the end was not reached`)
+          await clickIn()
+          await keepsRows(`${where}, ${place}`, selector)
+        }
+      }
+      /** The drawn text of block `block`, or null; `inView`: only when it is on the screen. */
+      const textAt = (block) => page.evaluate((index) => {
+        for (const one of document.querySelectorAll(`.windowed-scroller-row[data-index="${index}"], .paged-block[data-block="${index}"]`)) {
+          const root = one.matches('[data-fast-doc-view-text-root]') ? one : one.querySelector('[data-fast-doc-view-text-root]')
+          if (root) return root.textContent
+        }
+        return null
+      }, block)
+      const jumpTarget = blocksBefore + 300
+      /** `byPage` (a jump): in the Pages view its page at the top is enough; typing shows its own line. */
+      const comesUp = async (what, block, text, byPage = true) => {
+        await waitFor(`${what}: block ${block} ("${text}") on the screen`, async () => (await onTheScreen(page, { block, byPage }))?.text === text, 10_000)
+          .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
+        told.push(what)
+      }
+      /** Goes back above the jump's target and clicks at a paragraph's end: that paragraph. */
+      const enterFrom = async (where) => {
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 20)
+        await settle()
+        await clickIn()
+        const at = await page.evaluate(() => {
+          const row = getSelection().focusNode?.parentElement?.closest('.windowed-scroller-row[data-index], .paged-block[data-block]')
+          return row ? Number(row.dataset.index ?? row.dataset.block) : null
+        })
+        if (at === null) throw new Error(`${where}: the caret is in no paragraph`)
+        return { block: at, text: await textAt(at) }
+      }
+      const undoneTo = async (what, blocks) => {
+        for (let step = 0; step < 4 && (await fdv()).blockCount !== blocks; step++) {
+          await page.keyboard.press('Control+z')
+          await settle()
+        }
+        await waitFor(what, async () => (await fdv()).blockCount === blocks, 20_000)
+        await settle()
+      }
+      /** An Enter and, in the same turn, a jump far below it: the jump ends on its block. */
+      const jumpAfterEnter = async (where) => {
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), jumpTarget)
+        await waitFor(`${where}: the jump's target drawn`, async () => !!(await textAt(jumpTarget)), 20_000)
+        const text = await textAt(jumpTarget), blocks = (await fdv()).blockCount
+        await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), blocksBefore + 20)
+        await settle()
+        await clickIn()
+        await enterAndInItsTurn(page, { block: jumpTarget + 1 })
+        await comesUp(`${where}: a jump in the turn of an Enter`, jumpTarget + 1, text)
+        if ((await fdv()).blockCount !== blocks + 1) throw new Error(`${where}: no Enter was made; ${told.join('; ')}`)
+        await settle()
+        await page.keyboard.press('Control+z')
+        await waitFor(`${where}: the Enter undone`, async () => (await fdv()).blockCount === blocks, 20_000)
+        await settle()
+        // keys typed after the jump go in the new paragraph, in order, and bring it back (typing shows its caret): typed at once, and
+        // typed when the wait for the caret's paragraph is over (it is not drawn, the caret stands in no paragraph)
+        const typed = 'אבגדה'
+        for (const [when, wait] of [['at once', 0], ['a moment', 1500]]) {
+          const before = await enterFrom(where)
+          await enterAndInItsTurn(page, { block: jumpTarget + 1 })
+          if (wait > 0) {
+            await comesUp(`${where}: a jump, before typing`, jumpTarget + 1, text)
+            await sleep(wait)
+          }
+          await page.keyboard.type(typed)
+          await comesUp(`${where}: typed ${when} after an Enter and a jump`, before.block + 1, typed, false)
+          await settle()
+          if (await textAt(before.block) !== before.text) throw new Error(`${where}: the paragraph above was typed in: ${JSON.stringify([before.text, await textAt(before.block)])}`)
+          await undoneTo(`${where}: the typing and the Enter undone`, blocks)
+        }
+        // a scroll no wheel made stands too: the Enter's caret does not take the view back
+        await enterFrom(where)
+        const top = () => page.evaluate(() => document.querySelector('[data-fast-doc-view-text-root]').closest('.windowed-scroller-viewport').scrollTop)
+        const from = await top()
+        await enterAndInItsTurn(page, { down: 5000 })
+        await waitFor(`${where}: the Enter before a scroll`, async () => (await fdv()).blockCount === blocks + 1, 20_000)
+        await settle()
+        await sleep(500)
+        if (Math.abs(await top() - from - 5000) > 200) throw new Error(`${where}: scrolled 5000 px in the turn of an Enter, the view is ${Math.round(await top() - from)} px on; ${await screenNow(page)}`)
+        told.push(`${where}: a scroll in the turn of an Enter stands`)
+        await undoneTo(`${where}: the Enter before the scroll undone`, blocks)
+        return text
+      }
+      await edited('continuous', CONTINUOUS)
+      const targetText = await jumpAfterEnter('continuous')
+      await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), 0)
+      await settle()
+      // the Pages view is there a frame later and still opens: a jump then is not lost
+      await page.evaluate((block) => new Promise((resolve) => {
+        window.__fastDocViewTest.setPagesView(true)
+        requestAnimationFrame(() => setTimeout(() => { void window.__fastDocViewTest.scrollToBlock(block); resolve() }))
+      }), jumpTarget)
+      await comesUp('a jump while the Pages view opens', jumpTarget, targetText)
+      // and in the very turn of the switch, when there is no Pages view at all
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await settle()
+      await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), 0)
+      await settle()
+      await page.evaluate((block) => { window.__fastDocViewTest.setPagesView(true); void window.__fastDocViewTest.scrollToBlock(block) }, jumpTarget)
+      await comesUp('a jump in the turn of the switch to the Pages view', jumpTarget, targetText)
+      await waitFor('pages drawn', async () => page.evaluate(() => document.querySelector('.paged-block[data-block]') !== null && !document.querySelector('.paged-page-loading')), 60_000)
+      await sleep(1500)
+      await edited('Pages view', '.paged-row')
+      await jumpAfterEnter('Pages view')
+    } finally {
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      await settle()
+      // back to the text the next checks expect (the caret back in the text first: the view was switched under it)
+      await clickIn()
+      for (let i = 0; i < 4 && (await fdv()).blockCount !== blocksBefore; i++) { await page.keyboard.press('Control+z'); await settle() }
+      await page.keyboard.press('Control+Home')
+      await settle()
+    }
+    const now = await pageParagraphs(page)
+    if (JSON.stringify(now) !== JSON.stringify(started)) throw new Error(`the text after them: ${JSON.stringify(now).slice(0, 300)} want ${JSON.stringify(started).slice(0, 300)}; ${told.join('; ')}`)
+    return told.join('; ')
+  })
+
   /** The first drawn occurrence of `word`: its box (window coordinates), or null. */
   const wordBox = (word, whole) => page.evaluate(([w, all]) => {
       for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
@@ -3204,6 +3479,58 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     const paragraphs = saved.split('</w:p>')
     if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
     return 'no number on the empty item, "2." with a letter in it; Enter took it out of the list in place; its section break stayed in page, undo, redo and docx'
+  })
+
+  await check('notebook: the reader far from the caret keeps their place: an Enter as the Pages view is switched to, back, another tab and back', async () => {
+    const title = 'מחברת מקום', count = 400, far = 300, edited = 20
+    const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    const text = (n) => `פסקה מספר ${n} כאן`
+    await openWrittenNotebook(BOOK_ID + 3, title, {
+      '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+      '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${Array.from({ length: count }, (_, n) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${text(n)}</w:t></w:r></w:p>`).join('')}<w:sectPr/></w:body></w:document>`,
+    })
+    await waitFor('the notebook drawn', async () => (await pageParagraphs(page)).includes(text(0)), 30_000)
+    const id = await page.evaluate(() => window.__khTest.tabStore.activeTabId)
+    /** The middle of the paragraph with this text when it (or its page's top) is on the screen, else null. */
+    const onScreen = (wanted) => onTheScreen(page, { text: wanted, byPage: true })
+    const shown = async (what, n) => waitFor(`${what}: paragraph ${n} on the screen`, () => onScreen(text(n)), 20_000)
+      .catch(async (e) => { throw new Error(`${e.message}; on the screen: ${await screenNow(page)}`) })
+    let place = far
+    const stays = async (what) => {
+      await shown(what, place)
+      await settle()
+      await sleep(500)
+      if (!await onScreen(text(place))) throw new Error(`${what}: the reader's place was left for ${await screenNow(page)}`)
+    }
+    const goTo = async (n) => { await page.evaluate((block) => { void window.__fastDocViewTest.scrollToBlock(block) }, n); return shown('scrolled', n) }
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settle()
+    const at = await goTo(edited)
+    await settle()
+    await page.mouse.click(at.x, at.y)
+    await settle()
+    await goTo(far)
+    await settle()
+    // the caret of the Enter is put a moment later, when there is no Pages view yet: it does not say where that opens
+    await enterAndInItsTurn(page, { pages: true })
+    await stays('the Pages view opened in the turn of an Enter far above')
+    const blocks = (await fdv()).blockCount
+    if (blocks !== count + 1) throw new Error(`no Enter was made: ${blocks} blocks`)
+    // the Pages view opens at the top of the reader's page (openingPosition): the paragraph there is the place from now on
+    const topText = (JSON.parse(await screenNow(page)).first ?? [])[1] ?? ''
+    place = Number(/\d+/.exec(topText)?.[0] ?? NaN)
+    if (!(place <= far && place > far - 80)) throw new Error(`the page of paragraph ${far} is not at the top: ${await screenNow(page)}`)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await stays('back in the continuous view')
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await stays('the Pages view again')
+    // another tab and back: the page comes up anew at the saved place
+    await page.evaluate(() => window.__khTest.tabStore.openTab({ route: '/user-space', title: 'x' }))
+    await waitFor('the notebook left', () => page.evaluate(() => !document.querySelector('.paged-page')), 30_000)
+    await page.evaluate((one) => { window.__khTest.tabStore.activeTabId = one }, id)
+    await stays('the notebook opened again')
+    return `paragraph ${far}'s page stayed on the screen (paragraph ${place} at its top), the caret in paragraph ${edited}`
   })
 
   await check('notebook: no console errors', async () => {

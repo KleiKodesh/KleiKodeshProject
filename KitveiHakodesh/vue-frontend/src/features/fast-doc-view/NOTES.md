@@ -69,7 +69,20 @@ changed), so each Enter reads the pages laid out again - up to the last one show
 first, 16 once more pages are shown; one window of the continuous view: 4. It was so before this work. It ends with the list numbers:
 both caches keep and shift what no list renumbers, and the pass ahead is asked for only while the edit has pages left to replace.
 
-Key to paint is another matter: an Enter draws every row below it again, as rows are keyed by their index (WindowedScroller.vue
-`renderedGroups`, key `r${index}`; nobody calls `replaceRows` for an Enter), so each is given its neighbour's HTML. VS Code keeps
-those lines and their DOM nodes and moves only their number (viewLayer.ts `RenderedLinesCollection.onLinesInserted`, told by
-viewModelImpl.ts `onDidChangeContentOrInjectedText`).
+## The rows after an edit are kept (2026-12-25)
+
+An Enter, a join, a paste, an undo, here or in another view: the rows after it keep their elements and only their index moves
+(FastDocViewPage.vue `onSpliced` -> the scroller's `replaceRows`; its rows are keyed by an id that goes with them).
+
+| | VS Code | Here |
+|---|---|---|
+| Lines after an added one | viewLayer.ts `RenderedLinesCollection.onLinesInserted`: line objects and DOM nodes stay; as many go off the end as came in | WindowedScroller.vue `rowId` / `replaceRows`; rows far outside the view go after the patch (`settleAfterPatch`) |
+| An edit wholly above the view | the same function: `_rendLineNumberStart += insertCnt`, nothing else | the window moves with its rows; no row trimmed or asked for. The index attributes of the mounted rows are written again (VS Code's lines carry none) |
+| Wholly below | nothing | nothing |
+| A letter typed with the caret off the screen | cursor.ts `_executeEdit`: `revealAll` after the edit | the caret's row is brought in first, then the key is typed (useFastDocViewEditor.ts `caretOutOfWindow`): its element is only kept for the selection, in a box of no size at the content's top, and a letter the browser typed there scrolled the view to that box |
+| A jump or a scroll after an Enter | the reveal is made in the edit's own turn, so what comes after it stands | the caret is placed later, once its row is drawn: `viewSent` counts jumps and scrolls since the key, and the caret is then not brought into view |
+
+LibreOffice, for the caret in view: crsrsh.cxx `SwCursorShell::UpdateCursor` -> `MakeSelVisible` makes the cursor's own rectangle visible (`MakeVisible(m_aCharRect)`): `revealCaret`.
+The Pages view: its rows are pages; what they keep is in FastDocView's NOTES.md ("An edit keeps the page rows after it").
+Work of an Enter: the mounted rows. Two things still grow with the document: the Pages view walks its page list (`PagedRows.publish`, `renumber`), and
+the blocks after an Enter are still marked stale, so the rows shown are read again (above).

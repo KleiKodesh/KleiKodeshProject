@@ -57,12 +57,15 @@ const props = defineProps<{
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
   /** Editing (a notebook): the pages are edited in place (PagedViewHost editable). */
   editable?: boolean
+  /** Another view of the document is open (PagedViewHost isEditedElsewhere). */
+  isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): editing marks its text and puts the caret back. */
   pageFilled?: (page: HTMLElement) => void
 }>()
 
 const emit = defineEmits<{
   topBlock: [block: number]
+  readerMove: []
   position: [anchor: ReadingAnchor]
   zoomChange: [percent: number]
   pageInfo: [info: { page: number; total: number; laidOut: number }]
@@ -373,9 +376,11 @@ defineExpose({
     :current-match="currentMatch"
     :read-aloud-word="readAloudWord"
     :editable="editable"
+    :is-edited-elsewhere="isEditedElsewhere"
     :page-filled="pageFilled"
     :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId())"
     @top-block="emit('topBlock', $event)"
+    @reader-move="emit('readerMove')"
     @position="emit('position', $event)"
     @zoom-change="emit('zoomChange', $event)"
     @page-info="emit('pageInfo', $event)"

@@ -5,7 +5,7 @@
 // saved page index, search marks, read-aloud, Ctrl+A and the thumbnails' source. What a document type adds (its service
 // calls, pictures, notes, own layout of tabs and the like, its stylesheet scope) comes in through the props.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { useDebounceFn, useEventListener } from '@vueuse/core'
+import { until, useDebounceFn, useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
@@ -70,6 +70,8 @@ const props = defineProps<{
    * the selection stay mounted, and Ctrl+A is the editor's.
    */
   editable?: boolean
+  /** Another view of the document is open: its edits leave the reader's text here where it is, unless the focus is here. */
+  isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): the document type's own work on it (editing locks, the caret put back). */
   pageFilled?: (page: HTMLElement) => void
 }>()
@@ -80,6 +82,8 @@ const emit = defineEmits<{
   /** The block at the top changed: the tab's reading position. */
   /** byJump: the top moved because the view jumped (search step, TOC, link), not because the reader scrolled. */
   topBlock: [block: number, byJump: boolean]
+  /** The reader scrolled (wheel, touch, keys, the bar), one per scroll event; a landing or the view keeping its place is not that. */
+  readerMove: []
   /** The exact reading position (page start + px below it), saved with the tab. */
   position: [anchor: ReadingAnchor]
   /** The view changed the zoom itself (a fit): the zoom percent. */
@@ -185,17 +189,29 @@ const viewport: PagedViewport = {
     const element = host.value ?? scope.value
     return element ? { width: element.clientWidth, height: element.clientHeight } : { width: 0, height: 0 }
   },
-  showRow: (row, offset) => scroller.value ? scroller.value.scrollToIndex(row, { offsetPx: offset }) : Promise.resolve(false),
+  async showRow(row, offset) {
+    // a jump while the view opens: its rows are not there yet (PagedView asks again if the place is another row by then)
+    if (!scroller.value) await until(scroller).toBeTruthy()
+    return disposed ? false : scroller.value!.scrollToIndex(row, { offsetPx: offset })
+  },
   scrollAcross(left) {
     pendingAcross = left
     // after the rows took their new size (the next render)
     void nextTick(applyAcross)
   },
+  // VS Code: viewModelImpl.ts onDidChangeContentOrInjectedText (!_hasFocus && getAttachedEditorCount() >= 2)
+  holdsText: () => !!props.isEditedElsewhere?.() && !(hostWindow.document.hasFocus() && host.value?.contains(hostWindow.document.activeElement)),
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
     if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
-    if (change.removed > 0 || change.inserted > 0) scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+    if (change.removed > 0 || change.inserted > 0) {
+      scroller.value?.replaceRows(change.at, change.removed, change.inserted)
+      // the selection's rows go with their pages (found again from the selection once drawn)
+      const { at, removed, inserted } = change
+      if (pinnedRows.value.some((row) => row >= at)) pinnedRows.value = pinnedRows.value.flatMap((row) => row < at ? [row] : row < at + removed ? [] : [row + inserted - removed])
+    }
     readRows()
+    return nextTick()
   },
   rowsReplaced(start) {
     editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
@@ -251,6 +267,7 @@ function onMove(source: WindowedScrollerMoveSource) {
   if (!shown) return
   reportPage()
   if (!positionReady) return
+  if (source === 'reader') emit('readerMove')
   const top = shown.topBlock()
   if (top !== lastTop) { lastTop = top; emit('topBlock', top, source === 'landing') }
   const anchor = shown.position()
@@ -510,7 +527,10 @@ const dirtyMeasured = (changed: Promise<{ fromPage: number; toPage: number } | n
 
 defineExpose({
   /** Shows block `block` at the top (the TOC, search, links, line and section steps). */
-  jumpToBlock: (block: number) => view.value?.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock')),
+  jumpToBlock: async (block: number) => {
+    if (!view.value) await until(view).toBeTruthy()              // its document still opens
+    await view.value!.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock'))
+  },
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),

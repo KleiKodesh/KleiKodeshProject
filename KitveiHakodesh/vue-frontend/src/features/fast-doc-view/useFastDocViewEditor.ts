@@ -73,6 +73,8 @@ export interface FastDocViewReplayedInput {
   action?: () => void
   /** A cut queued with its range taken at the key press (run at close too, as one copy + replace). */
   cut?: CapturedSelection
+  /** `viewSent` when the key was pressed: its caret comes into view unless the view was sent elsewhere after that. */
+  sent?: number
 }
 
 /** The refusal reasons the page names (DocxEditRefusal); any other is 'Other'. ChangedOutside: a big file changed on disk during edits. */
@@ -95,6 +97,8 @@ export function useFastDocViewEditor(options: {
   revealIndex: (index: number) => void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
   scrollToIndex: (index: number, align: 'start' | 'end') => void
+  /** How often the view was sent elsewhere (a jump asked for, the wheel): an edit made before that does not bring its caret into view. */
+  viewSent?: () => number
   /** A note being typed in: its text not sent yet goes as an edit now (a close or save comes next); resolves once all of it is sent. */
   beforeFlush?: () => Promise<void> | undefined
 }) {
@@ -154,10 +158,44 @@ export function useFastDocViewEditor(options: {
     return { block, offset: domOffset(text, node, offset), fields: fieldPartsBefore(text, node, offset) }
   }
 
+  /** The caret stands in no paragraph, at the text's own start: its paragraph is not drawn (caretAway). The next key goes to lastCaret. */
+  let isCaretAway = false
+  /** Takes the drawn caret out of the text; no place is read from where it stands (selectionPlaces), so lastCaret stays. */
+  function caretAway(): void {
+    if (!host.value || hostWindow.document.activeElement !== host.value) return
+    isCaretAway = true
+    hostWindow.getSelection()?.collapse(host.value, 0)
+  }
+
+  /** The caret is at `place`, whose row is not among those shown: none is drawn until a key asks for it (caretSoon). */
+  function leaveCaretUndrawn(place: Place): void {
+    // the drawn one is still where the edit was made: a key typed there would go into that paragraph
+    lastCaret = place
+    caretPlace.value = null
+    caretAway()
+  }
+
+  /**
+   * The element is in a row kept mounted out of the window for the selection's sake: a box of no size at the content's top (the scroller's
+   * pinned-out-of-window). A caret there is not on the screen, and a letter the browser types there scrolls the view to that box.
+   */
+  function isKeptOutOfWindow(element: Element): boolean { return element.closest('.pinned-out-of-window') !== null }
+
+  /** The place of a drawn caret whose row the view was scrolled away from. */
+  function caretOutOfWindow(): Place | null {
+    const selection = hostWindow.getSelection()
+    const node = selection?.isCollapsed ? selection.anchorNode : null
+    const element = node && (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)
+    return element && host.value?.contains(element) && isKeptOutOfWindow(element) ? selectionPlaces()?.[0] ?? null : null
+  }
+
   function selectionPlaces(): [Place, Place] | null {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0) return null
     const range = selection.getRangeAt(0)
+    // (placeOf reads a place between rows as the row there: the first one drawn)
+    if (isCaretAway && range.collapsed && range.startContainer === host.value) return null
+    isCaretAway = false
     const start = placeOf(range.startContainer, range.startOffset)
     if (range.collapsed) return start ? [start, { ...start }] : null      // one place, read once
     const end = placeOf(range.endContainer, range.endOffset) ?? (start ? bodyEndBefore(range.endContainer) : null)
@@ -470,7 +508,7 @@ export function useFastDocViewEditor(options: {
    * nothing, so the drawing must change too - up to a second, as it may not (an item at its last level).
    * A row not drawn is brought into view first; a virtual selection (select all) waits for its drawn ends only.
    */
-  async function levelsDrawn(target: CapturedSelection, blocks: number[], before: (string | null)[], acts: number): Promise<void> {
+  async function levelsDrawn(target: CapturedSelection, blocks: number[], before: (string | null)[], acts: number, sent: number): Promise<void> {
     // (the Pages view's clean text may draw a label without its period)
     const label = (element: Element | null) => (element?.querySelector('.list-marker')?.textContent ?? '').replace(/\./g, '')
     const isDrawn = (block: number) => {
@@ -485,7 +523,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; tries < 300 && userActs === acts; tries++) {
       await nextFrame()
       if (blocks.every(isDrawn) && (tries >= 60 || drawingsOf(blocks).some((html, index) => html !== null && html !== before[index]))) return
-      if (tries === 0 && !target.selected && !blockElement(blocks[0]!)) options.revealIndex(blocks[0]!)
+      if (tries === 0 && !target.selected && viewSent() === sent && !blockElement(blocks[0]!)) options.revealIndex(blocks[0]!)
     }
   }
   /**
@@ -494,7 +532,7 @@ export function useFastDocViewEditor(options: {
    * SwDoc::NumUpDown changes the nodes with a list rule alone; what Word does with them: no source found). An item at its
    * first / last level stays there (LibreOffice then changes none). False: no list item in it, nothing was changed.
    */
-  async function changeListLevels(target: CapturedSelection, range: [Place, Place], steps: number, acts: number): Promise<boolean> {
+  async function changeListLevels(target: CapturedSelection, range: [Place, Place], steps: number, acts: number, sent: number): Promise<boolean> {
     const [start, end] = range
     // a selection that ends before the last paragraph's first character takes nothing of it (its end mark is not selected),
     // but one to the document's end takes its last paragraph, empty too
@@ -511,7 +549,7 @@ export function useFastDocViewEditor(options: {
       if (!refusal) throw error
       showToast(refusal, { variant: 'error', duration: 6000 })
     }
-    void levelsDrawn(target, [start.block, end.block], before, acts).then(() => restoreSelection(target, range, null, acts))
+    void levelsDrawn(target, [start.block, end.block], before, acts, sent).then(() => restoreSelection(target, range, null, acts, sent))
       .catch((error) => console.error('[FastDocView] putting the selection back after a list level change failed', { range, error }))
       .finally(() => { if (levelTabs?.acts === acts) levelTabs = null })      // a later Tab keeps it
     return true
@@ -875,9 +913,22 @@ export function useFastDocViewEditor(options: {
   // ---- The caret after an edit: keys typed before it lands wait, then are replayed one by one ----
 
   let awaitingCaret = 0
+  let scrolledAway = 0
+  const viewSent = () => (options.viewSent?.() ?? 0) + scrolledAway
   /** A notebook just made: its start caret not placed yet (keys wait in the replay, as for a caret landing). */
   let startPending = !!session.startCaret
   let pendingInputs = 0
+
+  /**
+   * The reader scrolled (the bar, touch, the middle button, keys). While an edit's caret is on its way, a scroll that leaves the
+   * caret off the screen stands, as a jump does. One that leaves it on the screen can be the browser's own, showing the letter typed.
+   */
+  function readerMoved(): void {
+    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) return
+    if (caretOutOfWindow()) { scrolledAway++; return }
+    const rect = caretRect(), view = host.value?.getBoundingClientRect()
+    if (!rect || !view || rect.bottom <= view.top || rect.top >= view.bottom) scrolledAway++
+  }
 
   /** Types one replayed input at the caret (it goes through beforeinput again; a paste as lines). */
   function typeReplayed(input: FastDocViewReplayedInput): void {
@@ -922,7 +973,7 @@ export function useFastDocViewEditor(options: {
       run(async () => {
         const at = selectionPlaces() ?? places
         return insertLines(at[0], at[1], text)
-      })
+      }, false, input.sent)
       return
     }
     // a cut replayed is not typed: the clipboard is the user's at that moment only
@@ -973,15 +1024,17 @@ export function useFastDocViewEditor(options: {
           console.warn('[FastDocView] a queued input of an unknown kind was dropped', type)
           return null
       }
-    }, type === 'insertText' || type === 'insertReplacementText')
+    }, type === 'insertText' || type === 'insertReplacementText', input.sent)
   }
   const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
 
   /**
    * Puts the caret at `place` once its row is drawn (a new row mounts a frame later; with `text`, once it shows the
-   * file's text), bringing it into view. Counted from the call on: keys typed meanwhile wait for it.
+   * file's text), bringing it into view - unless the view was sent elsewhere since the key (`sent`: viewSent then). VS Code reveals
+   * the cursor in the edit's own turn (cursor.ts CursorsController._executeEdit, revealAll), so a jump or a wheel after it stands.
+   * Counted from the call on: keys typed meanwhile wait for it.
    */
-  function placeCaretWhenDrawn(place: Place, text?: string): Promise<boolean> {
+  function placeCaretWhenDrawn(place: Place, text?: string, sent = viewSent()): Promise<boolean> {
     awaitingCaret++
     lastCaret = place      // keys flushed while it lands are typed here
     return (async () => {
@@ -994,15 +1047,20 @@ export function useFastDocViewEditor(options: {
           const isOther = drawn !== undefined && text !== undefined && drawn !== text && kindAt(place.block) === 'table'
             && (tries === 59 || (tries % 5 === 4 && isDrawnAsFetched(place.block, drawn)))
           const offset = drawn === text ? place.offset : isOther ? sameCellParagraph(text!, drawn!, place.offset) : null
-          if (element && offset !== null) {
+          const isShown = !!element && !isKeptOutOfWindow(element)
+          if (isShown && offset !== null) {
             placeCaret(element, offset)
-            if (kindAt(place.block) === 'table') revealCaretInTable()
+            if (viewSent() === sent) revealCaret()
             return true
           }
-          if (tries === 0) options.revealIndex(place.block)
+          const isSentElsewhere = viewSent() !== sent
+          // a key typed after the view went elsewhere: it waits for no row that is not there, it brings its own caret back (typeReplayed)
+          if (isSentElsewhere && !isShown && replay.pending) { leaveCaretUndrawn(place); return false }
+          if (tries === 0 && !isSentElsewhere) options.revealIndex(place.block)
           await nextFrame()
         }
         const element = blockElement(place.block)
+        if (viewSent() !== sent && (!element || isKeptOutOfWindow(element))) { leaveCaretUndrawn(place); return false }
         console.warn('[FastDocView] the caret was not placed: its row was not drawn within 60 frames', {
           place, expectedText: text, mounted: !!element, shownText: element ? domText(element) : undefined })
         return false
@@ -1012,16 +1070,24 @@ export function useFastDocViewEditor(options: {
     })()
   }
 
-  /** A table may be taller than the window: the caret's own line brought into view (the row alone may be shown without it). */
-  function revealCaretInTable(): void {
-    const root = host.value
+  /** The box of the drawn caret in the text; null: none drawn (or on a row another page shows). */
+  function caretRect(): DOMRect | null {
     const selection = hostWindow.getSelection()
     const node = selection?.focusNode
-    if (!root || !selection?.rangeCount || !node) return
-    // an empty cell's caret has no box of its own: its paragraph's
+    if (!selection?.rangeCount || !node || !host.value?.contains(node)) return null
+    // an empty paragraph's (cell's) caret has no box of its own: its paragraph's
     const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
     const rect = selection.getRangeAt(0).getClientRects()[0] ?? element?.closest('p, h1, h2, h3, h4, h5, h6')?.getBoundingClientRect()
-    if (!rect || (rect.width === 0 && rect.height === 0)) return      // not drawn (a row another page shows)
+    return !rect || (rect.width === 0 && rect.height === 0) ? null : rect
+  }
+
+  /**
+   * The caret's own line brought into view when it is not: its row or page may be shown without it (a page or a table taller than the
+   * window). LibreOffice: crsrsh.cxx SwCursorShell::UpdateCursor -> MakeSelVisible makes the cursor's own rectangle visible (MakeVisible(m_aCharRect)).
+   */
+  function revealCaret(): void {
+    const root = host.value, rect = caretRect()
+    if (!root || !rect) return
     const view = root.getBoundingClientRect()
     if (rect.bottom > view.bottom) root.scrollTop += rect.bottom - view.bottom + 8
     else if (rect.top < view.top) root.scrollTop -= view.top - rect.top + 8
@@ -1164,7 +1230,17 @@ export function useFastDocViewEditor(options: {
   /** The cell contents Tab selected, until a key, an edit or the user's own move: selected again when their drawing is replaced. */
   const cellSelection = shallowRef<[Place, Place] | null>(null)
   /** The selection is inside one table (the ribbon's table commands). */
-  const isInTable = ref(false)
+  // asked of the block each time: just jumped to or read again, it may come after the caret did (readSelectionEnds)
+  const textRange = shallowRef<[Place, Place] | null>(null)
+  const isInTable = computed(() => textRange.value !== null && textRange.value[0].block === textRange.value[1].block && kindAt(textRange.value[0].block) === 'table')
+  /**
+   * The blocks the selection ends in, read when the cache does not hold them: the pages draw from their own, so a block on the screen
+   * may have left it (the background layout read on through the document) - then nothing here knew what the caret stands in.
+   */
+  function readSelectionEnds([start, end]: [Place, Place]): void {
+    for (const block of new Set([start.block, end.block])) if (block < count() && kindAt(block) === undefined)
+      void fastDocument.readBlocks(block, 1).catch((error) => console.warn('[FastDocView] reading the block of the caret failed', error))
+  }
   /** The selection reaches over more than one of its cells (Merge Cells). */
   const isOverCells = ref(false)
   /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
@@ -1286,7 +1362,8 @@ export function useFastDocViewEditor(options: {
     // (the selection gone to a field of the ribbon leaves it as it was)
     if (places) {
       const range = tableRange(places)
-      isInTable.value = range[0].block === range[1].block && kindAt(range[0].block) === 'table'
+      textRange.value = range
+      readSelectionEnds(range)
       isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
     }
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
@@ -1481,9 +1558,9 @@ export function useFastDocViewEditor(options: {
   })
 
   /**
-   * `keepsTyping`: the work is typing that may continue the model's typing step (modelTypedTo); any other work ends it.
+   * `sent`: viewSent at the key (a key that waited: at its press). `keepsTyping`: the work is typing that may continue the model's typing step (modelTypedTo); any other work ends it.
    */
-  function run(work: () => Promise<Place | null>, keepsTyping = false): void {
+  function run(work: () => Promise<Place | null>, keepsTyping = false, sent = viewSent()): void {
     sendTyping()
     lastTyping = null
     pendingInputs++
@@ -1494,7 +1571,7 @@ export function useFastDocViewEditor(options: {
     inputs = inputs.then(() => {
       const held = cellSelection.value
       // an edit changes its offsets; what this work itself selected stays
-      return runNow(inTurn, workEnded, moves).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
+      return runNow(inTurn, workEnded, moves, sent).finally(() => { if (cellSelection.value === held) cellSelection.value = null })
     }).finally(() => { pendingInputs--; workEnded() })
   }
   /**
@@ -1513,7 +1590,7 @@ export function useFastDocViewEditor(options: {
     if (!typing) lastTyping = { block: end.block, kind: 'insert', caret: end.offset, endsWithSpace: /\s$/.test(text) }
   }
 
-  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number): Promise<void> {
+  async function runNow(work: () => Promise<Place | null>, workEnded: () => void, moves: number, sent: number): Promise<void> {
     try {
       let caret: Place | null
       try {
@@ -1534,7 +1611,7 @@ export function useFastDocViewEditor(options: {
       await nextTick()
       // the edit's blocks are fetched from the file: the caret goes in once its paragraph shows the file's text
       const text = await textOfCaretBlock(caret.block)
-      await placeCaretWhenDrawn(caret, text)
+      await placeCaretWhenDrawn(caret, text, sent)
     } catch (error) {
       modelCaret = null
       // the drawing and the file disagree (the service refused a place past the paragraph, by its code): that block is
@@ -1601,11 +1678,14 @@ export function useFastDocViewEditor(options: {
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
       editTrail('key queued', () => ({ type, text, startPending, awaitingCaret, replay: replay.pending, pendingInputs }))
-      replay.push({ type, data: text })
+      replay.push({ type, data: text, sent: viewSent() })
       return
     }
     // the selection is not in the text (its row was windowed away): the caret's row is brought back, the key typed there
-    if (!replay.typingNow && !virtual && !selectionPlaces() && lastCaret) {
+    // (or its row is kept mounted out of the window. VS Code: a typed key reveals the cursor, cursor.ts CursorsController._executeEdit -> revealAll)
+    const away = !replay.typingNow && !virtual && pendingInputs === 0 ? caretOutOfWindow() : null
+    if (away) lastCaret = away
+    if (!replay.typingNow && !virtual && (away || !selectionPlaces()) && lastCaret) {
       event.preventDefault()
       editTrail('caret lost', () => {
         const anchor = hostWindow.getSelection()?.anchorNode
@@ -1613,7 +1693,7 @@ export function useFastDocViewEditor(options: {
         return { type, lastCaret, anchor: element ? `${element.tagName}.${element.className}` : null, connected: anchor?.isConnected ?? null, inHost: !!anchor && !!host.value?.contains(anchor), rowDrawn: !!lastCaret && !!blockElement(lastCaret.block), copies: lastCaret ? host.value?.querySelectorAll(`.paged-block[data-block="${lastCaret.block}"]`).length : null }
       })
       caretSoon(lastCaret)
-      replay.push({ type, data: text })
+      replay.push({ type, data: text, sent: viewSent() })
       return
     }
     if (type === 'historyUndo' || type === 'historyRedo') {
@@ -1841,7 +1921,7 @@ export function useFastDocViewEditor(options: {
     typedCaret = null
     caretPlace.value = null
     cellSelection.value = [first, last]
-    revealCaretInTable()
+    revealCaret()
     return null
   }
 
@@ -1901,7 +1981,7 @@ export function useFastDocViewEditor(options: {
       placeCaret(drawn, place.offset)
       if (extend && anchorNode?.isConnected) selection.setBaseAndExtent(anchorNode, anchorOffset, selection.focusNode!, selection.focusOffset)
       lineGoal = { x: edgeOf(drawn) + across, node: selection.focusNode, offset: selection.focusOffset }
-      revealCaretInTable()
+      revealCaret()
       return place
     }
     const isDrawn = () => target.start === null || kindAt(target.block) !== 'table'
@@ -2528,7 +2608,7 @@ export function useFastDocViewEditor(options: {
     } else if (event.key === 'Tab' && !control && !event.altKey) {
       event.preventDefault()
       const back = event.shiftKey
-      const acts = userActs      // this key's own count, also when its turn comes later
+      const acts = userActs, sent = viewSent()      // this key's own counts, also when its turn comes later
       inTurn(() => {
         const again = levelTabs?.acts === acts - 1 ? levelTabs.tabs : null
         const target = again?.target ?? captureSelection()
@@ -2543,7 +2623,7 @@ export function useFastDocViewEditor(options: {
           const reachesItems = places[0].block !== places[1].block || (places[0].offset === 0 && places[1].offset > 0 && kindAt(places[0].block) !== 'table')
           if (tabs && !tabs.isOver && reachesItems) {
             tabs.range = [places[0], places[1]]
-            if (await changeListLevels(tabs.target, tabs.range, back ? -1 : 1, acts)) return null
+            if (await changeListLevels(tabs.target, tabs.range, back ? -1 : 1, acts, sent)) return null
           }
           // the selection is replaced (while its items change level a virtual one stays: a key typed meanwhile replaces all of it)
           if (tabs) {
@@ -2848,7 +2928,7 @@ export function useFastDocViewEditor(options: {
    * edit's rows are drawn anew (`before`: their drawing before it; null when nothing was changed, as a refusal).
    * A virtual selection (select all) is drawn again from its ends.
    */
-  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number): Promise<void> {
+  async function restoreSelection(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number): Promise<void> {
     // Keys are not held while the redraw is awaited (a format that changes nothing would hold them for nothing): a key
     // or a click since the format was asked for (`actsBefore`: userActs then) is the user's own move, and the selection is
     // then left as they made it - never put back over a key typed while the edit ran.
@@ -2859,7 +2939,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; before && ends.length && tries < 60 && userActs === actsBefore && host.value?.isConnected; tries++) {
       const now = drawingsOf(ends)
       if (now.every((html) => html !== null) && now.some((html, index) => html !== before[blocks.indexOf(ends[index]!)])) break
-      if (tries === 0 && !target.selected) options.revealIndex(range[0].block)
+      if (tries === 0 && !target.selected && viewSent() === sent) options.revealIndex(range[0].block)
       await nextFrame()
     }
     // the document closed meanwhile: the selection is someone else's
@@ -2955,8 +3035,8 @@ export function useFastDocViewEditor(options: {
   }
 
   /** restoreSelection, not awaited: a failure logged. */
-  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number): void {
-    restoreSelection(target, range, before, actsBefore)
+  function reselect(target: CapturedSelection, range: [Place, Place], before: (string | null)[] | null, actsBefore: number, sent: number): void {
+    restoreSelection(target, range, before, actsBefore, sent)
       .catch((error) => console.error('[FastDocView] putting the selection back after formatting failed', { range, error }))
   }
 
@@ -3015,7 +3095,7 @@ export function useFastDocViewEditor(options: {
       return
     }
     focusBackSoon(target)
-    const acts = userActs
+    const acts = userActs, viewAtKey = viewSent()
     const places = target.places && tableRange(target.places)
     inTurn(() => {
       // a virtual selection stays one while the edit runs: a key typed meanwhile replaces all of it, not its drawn rows
@@ -3050,7 +3130,7 @@ export function useFastDocViewEditor(options: {
         } finally {
           // every exit (refused, failed, nothing to do): the selection goes back. Not awaited: the edit's work ends
           // here (a flush never waits for frames)
-          if (range) reselect(target, range, before, acts)
+          if (range) reselect(target, range, before, acts, viewAtKey)
           if (answered) answered(isChanged)
           else sent?.done()
         }
@@ -3172,7 +3252,7 @@ export function useFastDocViewEditor(options: {
    */
   function changeOwnStyle(target: CapturedSelection | null, styleId: string, styleName: string | null): void {
     if (target) focusBackSoon(target)
-    const acts = userActs
+    const acts = userActs, sent = viewSent()
     inTurn(() => {
       run(async () => {
         let range: [Place, Place] | null = target?.places ?? null
@@ -3192,7 +3272,7 @@ export function useFastDocViewEditor(options: {
           }
           return null
         } finally {
-          if (target && range) reselect(target, range, before, acts)
+          if (target && range) reselect(target, range, before, acts, sent)
         }
       })
     })
@@ -3407,6 +3487,8 @@ export function useFastDocViewEditor(options: {
     insertColumnAt,
     splitCell,
     isInTable,
+    /** The blocks the selection ends in: kept in the document's cache. */
+    selectionEnds: () => textRange.value?.map((place) => place.block) ?? [],
     isOverCells,
     editNote,
     undoInNote,
@@ -3431,6 +3513,7 @@ export function useFastDocViewEditor(options: {
     selectAll,
     /** The selection's text to the clipboard when the rows are not all drawn (select all, paragraphs): awaited before "into Word". */
     copySelection: () => copySelection(false),
+    readerMoved,
     /** The caret's row: pinned while editing (windowing never unmounts it). */
     caretBlock: computed(() => caretPlace.value?.block ?? null),
     captureFormatTarget,
