@@ -225,6 +225,8 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           await session.send('Profiler.enable')
           await session.send('Profiler.setSamplingInterval', { interval: 200 })
           await session.send('Profiler.start')
+          // the profiler's own start holds the page: not in the first press's frame
+          await page.waitForTimeout(1000)
           const { times, ...traced } = await holdEnter(page, undefined, true)
           const { profile } = await session.send('Profiler.stop')
           const trace = await page.evaluate(() => window.__heldTrace.stop())
