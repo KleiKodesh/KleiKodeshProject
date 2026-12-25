@@ -2613,6 +2613,51 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     expect(t.edits.at(-1)).toMatchObject({ action: 'text', offset: 1, length: 3, text: 'x', ofSelection: true })
   })
 
+  // a click, a drag and an arrow say so before the selection moves; a touch screen's handles and a screen reader move it and tell nothing else
+  for (const [how, act] of [
+    ['nothing told (a touch handle, a screen reader)', () => {}],
+    ['a press', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(new Event('pointerdown', { bubbles: true })) }],
+    ['Shift and an arrow', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true })) }],
+  ] as const) for (const [what, from, to] of [['a caret', [0, 1], [0, 1]], ['a selection', [0, 1], [1, 2]], ['a selection beside it', [1, 2], [1, 5]]] as const)
+    it(`${how}: ${what} put after the undo stays when the rows are drawn again, and is what the next key acts on`, async () => {
+      const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+      t.caretAt(1, 1)
+      t.editor.undo()
+      await t.answer()
+      await t.idle()
+      await landed()
+      expect(getSelection()!.toString()).toBe('234')
+      act(t)
+      select(t, [...from], [...to])
+      window.dispatchEvent(new Event('pointerup'))
+      await landed()
+      const places = () => { const range = getSelection()!.getRangeAt(0); return [range.startContainer, range.endContainer].map((node, end) => [Number(node.parentElement!.closest<HTMLElement>('[data-index]')!.dataset.index), end ? range.endOffset : range.startOffset]) }
+      expect(places()).toEqual([from, to])
+      t.drawRow(from[0])
+      t.editor.keepCaret()
+      await landed()
+      expect(places()).toEqual([from, to])
+      t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+      t.send('insertText', 'x')
+      t.editor.sendPendingTyping()
+      await t.idle()
+      expect(t.edits.at(-1)).toMatchObject({ block: from[0], offset: from[1], lines: ['x'] })
+    })
+
+  it('its rows drawn again, no one having moved it: selected again', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    t.drawRow(1)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+  })
+
   it('a key pressed before the undo is answered replaces the selection it puts back', async () => {
     const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
     t.caretAt(1, 1)

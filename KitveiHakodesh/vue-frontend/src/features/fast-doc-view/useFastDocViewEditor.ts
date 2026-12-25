@@ -393,6 +393,7 @@ export function useFastDocViewEditor(options: {
     draw(selection, root)
     if (selection.rangeCount === 0) return
     const range = selection.getRangeAt(0)
+    drawnSelection = new StaticRange(range)
     virtual.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset] }
   }
 
@@ -1911,6 +1912,10 @@ export function useFastDocViewEditor(options: {
   // _emitStateChangedIfNecessary: one state, one event; LibreOffice crsrsh.cxx UpdateCursor: one call of m_aChgLnk).
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
+    if (isMovedUntold()) {
+      isUsersSelection = true
+      selectionMade.value = null
+    }
     const followed = usersSelection(), places = followed ?? selectionPlaces(false)
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
     if (places && hostWindow.getSelection()?.isCollapsed && caretOutOfBodyMarkup(places[0])) return
@@ -1940,6 +1945,23 @@ export function useFastDocViewEditor(options: {
       // now, which the service refuses. Best effort (the first key reads it anyway): a failure is a warning
       void session.paragraphText(places[0].block).catch((error) => isEditRefused(error) || console.warn('[FastDocView] reading the caret\'s paragraph ahead failed', error))
   })
+  /** The DOM selection as the editor's own was drawn (selectPlaces, selectVirtual). */
+  let drawnSelection: StaticRange | null = null
+  /**
+   * The editor's own selection is still drawn, and something else is selected: the user moved it with nothing said before (the handles of a touch screen, a screen reader; a press and a key
+   * say so, userMovedCaret). An end whose drawing is gone (its row drawn again) is no move: it is selected again (keepCaret). VS Code takes a selection its text area reports, when no
+   * mouse or key made it, as the cursor's own too (textAreaEditContext.ts onSelectionChangeRequest: viewController.setSelection).
+   */
+  function isMovedUntold(): boolean {
+    const root = host.value, was = drawnSelection
+    if (!selectionMade.value || isUsersSelection || !root || !was || compositionStart || pendingInputs > 0 || awaitingCaret > 0 || replay.pending) return false
+    const now = rangeNow()
+    const isInRow = (node: Node) => root.contains(node) && !!elementOfNode(node)?.closest(BLOCK_ROW)
+    if (!now || !isInRow(now.startContainer) || !isInRow(now.endContainer)) return false
+    // (an end in no row, its own is not drawn: the rows beside it come and go)
+    const isMoved = (node: Node, offset: number, nowNode: Node, nowOffset: number) => isInRow(node) ? node !== nowNode || offset !== nowOffset : node === root
+    return isMoved(was.startContainer, was.startOffset, now.startContainer, now.startOffset) || isMoved(was.endContainer, was.endOffset, now.endContainer, now.endOffset)
+  }
   const keptPlace = () => landingPlace() ?? caretPlace.value ?? selectionMade.value?.[1] ?? null
   const blockOf = (place: Place | null | undefined) => place && fastDocument.blockAt(place.block)
   watch([() => blockOf(keptPlace()), () => blockOf(selectionMade.value?.[0])], () => keepCaret(keptPlace()), { flush: 'post' })
@@ -5021,6 +5043,7 @@ export function useFastDocViewEditor(options: {
     const [endNode, endOffset] = [endRange.startContainer, endRange.startOffset]
     placeCaret(startElement, start.offset)
     selection.extend(endNode, endOffset)
+    drawnSelection = new StaticRange(selection.getRangeAt(0))
     return true
   }
 

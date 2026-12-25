@@ -625,10 +625,10 @@ public sealed partial class FastDocViewOpenDocuments
         string.Equals(Notebooks.NotebookTemplate.StyleName(args.StyleName), args.StyleName, StringComparison.Ordinal) ? args.StyleName!
             : throw new DocxEditRefusedException($"\"{args.StyleName}\" names a style of the notebook.", DocxEditRefusal.StyleName);
 
-    /// <summary>A format or style edit; a refusal goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable).</summary>
-    private static DocxEditOutcome Refusable(Func<DocxEditOutcome> edit)
+    /// <summary>What FastDocView refuses goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable): an answer to what was asked, not a failure.</summary>
+    private static T Refusable<T>(Func<T> asked)
     {
-        try { return edit(); }
+        try { return asked(); }
         catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
     }
 
@@ -752,7 +752,7 @@ public sealed partial class FastDocViewOpenDocuments
 
     private FastDocViewEditResult ApplyEditAction(FastDocViewEditArgs args)
     {
-        try { return ApplyEditActionCore(args); }
+        try { return Refusable(() => ApplyEditActionCore(args)); }
         // a place past a paragraph (the page's place and the file disagree): told to the page as a typed error with its block
         catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) { throw new FastDocViewPlaceOutsideParagraphException(exception); }
     }
@@ -798,7 +798,7 @@ public sealed partial class FastDocViewOpenDocuments
                 edited.Version = isChanged ? version + 1 : version;
                 return edited;
             }
-            catch (Exception exception) when (exception is DocxEditRefusedException or FastDocViewEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
+            catch (Exception exception) when (exception is DocxEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
             {
                 isChanged = false;
                 throw;
@@ -882,47 +882,47 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "format":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, FormatEditOf(args)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, FormatEditOf(args));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "style":
                     // found by its Word name (a localized Word gives built-in styles other ids); one of Word's own that the document
                     // has not is made as Word makes it, with the edit (FastDocView, DocxWindowedDocument.BuiltInStyles.cs)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection }));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
-                        PendingLookOf(args)) { OfSelection = args.OfSelection }));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
+                        PendingLookOf(args)) { OfSelection = args.OfSelection });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
-                        null, PendingLookOf(args)) { OfSelection = args.OfSelection }));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
+                        null, PendingLookOf(args)) { OfSelection = args.OfSelection });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxRenameStyle(args.StyleId ?? "", NewStyleNameOf(args))));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxRenameStyle(args.StyleId ?? "", NewStyleNameOf(args)));
                     caret = -1;
                     break;
                 case "deleteStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxDeleteStyle(args.StyleId ?? "")));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxDeleteStyle(args.StyleId ?? ""));
                     caret = -1;
                     break;
                 case "paragraph":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, ParagraphEditOf(args)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, ParagraphEditOf(args));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "sortParagraphs":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSort(args.EndBlock, args.Descending)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSort(args.EndBlock, args.Descending));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "replaceMatches":
                 {
                     DocxParagraphSearch find = ParagraphSearch(args.DocumentId, args.Query, args.MaxWordDistance, args.RequireOrdered, out _);
                     int endBlock = args.Occurrence >= 0 ? args.Block : args.EndBlock;
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceFound(endBlock, find, args.Text ?? "", args.Occurrence)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceFound(endBlock, find, args.Text ?? "", args.Occurrence));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
@@ -935,7 +935,7 @@ public sealed partial class FastDocViewOpenDocuments
                     var changes = new DocxTextChange[places.Length / 4];
                     for (int i = 0; i < changes.Length; i++)
                         changes[i] = new DocxTextChange(places[4 * i], places[4 * i + 1], places[4 * i + 2], places[4 * i + 3], texts.Length == 1 ? texts[0] : texts[i]);
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceEach(args.EndBlock, changes)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceEach(args.EndBlock, changes));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
@@ -943,12 +943,12 @@ public sealed partial class FastDocViewOpenDocuments
                 {
                     string query = args.Query ?? "";
                     var plain = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset, new DocxPlainFind(query, args.MatchCase, args.WholeWord), query.Length, args.Text ?? "");
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, plain));
+                    outcome = docx.ApplyParagraphEdit(args.Block, plain);
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
                 case "insertNote":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind))));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind)));
                     caret = args.Block;
                     break;
                 case "noteProperties":
@@ -962,35 +962,35 @@ public sealed partial class FastDocViewOpenDocuments
                     WordDocumentNoteKind kind = NoteKindOf(args.NoteKind);
                     var properties = new DocxSetNoteProperties(kind, args.NotePosition ?? DocxSetNoteProperties.DefaultPosition(kind),
                                                                args.NoteFormat ?? "decimal", args.NoteStart, restart);
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(0, properties));
+                    outcome = docx.ApplyParagraphEdit(0, properties);
                     caret = -1;
                     break;
                 }
                 case "noteText":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], ExpectedNoteOf(args))));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], ExpectedNoteOf(args)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "note":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphEditNote(args.Ordinal,
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphEditNote(args.Ordinal,
                         Array.ConvertAll(args.NoteEdits ?? [], step => new DocxNoteStep(step.Block, step.Action switch
                         {
                             "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]),
                             "format" => FormatEditOf(step),
                             "paragraph" => ParagraphEditOf(step),
                             _ => throw new ArgumentException($"A note does not take the edit '{step.Action}'.", nameof(args)),
-                        })), ExpectedNoteOf(args))));
+                        })), ExpectedNoteOf(args)));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal));
                     caret = args.Block;
                     break;
                 case "insertTable":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns));
                     caret = outcome.CaretBlock;
                     break;
                 case "splitCell":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxSplitCell(args.Offset, args.EndOffset, args.Rows, args.Columns)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxSplitCell(args.Offset, args.EndOffset, args.Rows, args.Columns));
                     caret = outcome.Changed ? outcome.CaretBlock : -1;
                     break;
                 case "table":
@@ -1008,7 +1008,7 @@ public sealed partial class FastDocViewOpenDocuments
                         "mergeCells" => DocxTableCommand.MergeCells,
                         _ => throw new ArgumentException($"Unknown table command '{args.Command}'.", nameof(args)),
                     };
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, command)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, command));
                     caret = outcome.Changed ? outcome.CaretBlock : -1;
                     break;
                 }
@@ -1445,19 +1445,19 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document =>
+        Refusable(() => Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
             if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to);
             return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested);
-        });
+        }));
 
     /// <summary>
     /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
     /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
     /// </summary>
     public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested));
+        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested)));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");
