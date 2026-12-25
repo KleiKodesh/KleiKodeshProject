@@ -173,3 +173,5 @@ Page numbers carry on across a new section break, unlike Word. The usage limit s
   not, and measure provisional blocks again. Document 2 also gives 4375 / 4376 pages: cause not looked for.
 - The Pages view may stop for good when a pass waits for the index ("try later", pagedLayout.ts:757 -> pagedView.ts:1064 isStalled, cleared only
   by a jump or a reset): read in code, seen once in a verify warmup at page 721. Must go on by itself.
+- Letters the golden's letters check finds on no page or on two, in 76 of 931 documents (FDV test-data/paged-golden/letters.txt), older than this work:
+  look at the real books first (paged-real/hon-yosef.doc 414 lost, hon-yosef-libreoffice.docx 271), then the largest. Fault or a miscount of the check: not known.
