@@ -13,8 +13,8 @@ use serde::Deserialize;
 struct Week {
     holidays: Vec<String>,
     parasha: Option<String>,
-    candles: bool,
-    havdalah: bool,
+    candles: Option<String>,
+    ends: bool,
     omer: Option<String>,
     chanukah_candles: Option<String>,
     shabbat_mevarchim: Option<String>,
@@ -116,8 +116,11 @@ fn calendar_matches_hebcal() {
             let want = day::WeekDay {
                 holidays: d.week.holidays.clone(),
                 parasha: d.week.parasha.clone(),
-                candles: d.week.candles,
-                havdalah: d.week.havdalah,
+                candles: d.week.candles.as_deref().map(|c| match c {
+                    "beforeSunset" => day::Candles::BeforeSunset,
+                    _ => day::Candles::AfterNightfall,
+                }),
+                ends: d.week.ends,
                 omer: d.week.omer.clone(),
                 chanukah_candles: d.week.chanukah_candles.clone(),
                 shabbat_mevarchim: d.week.shabbat_mevarchim.clone(),
