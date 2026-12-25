@@ -47,11 +47,11 @@ function opened() {
   }
   const scope = effectScope()
   stop = () => { scope.stop(); host.remove() }
-  scope.run(() => useFastDocViewEditor({
+  const editor = scope.run(() => useFastDocViewEditor({
     session: session as never, fastDocument: fastDocument as never, host: ref(host), revealIndex: () => {}, scrollToIndex: () => {},
     blockElement: (index) => layout ? null : host.querySelector<HTMLElement>(`[data-index="${index}"] [data-fast-doc-view-text-root]`),
     renumbered: () => layout?.drawn ?? null,
-  }))
+  }))!
   host.focus()
   getSelection()!.collapse(host.querySelector('p')!.firstChild!, 1)
   return {
@@ -63,6 +63,8 @@ function opened() {
     },
     layOut: () => { const ended = layout!; layout = null; draw(); ended.end() },
     frame: () => { for (const callback of frames.splice(0)) callback(0) },
+    /** The page drawn again: its caret goes with it, and the view asks for it back (useFastDocViewPagedEditing pageFilled). */
+    drawAgain: () => { draw(); editor.keepCaret() },
     caretRow: () => (getSelection()!.anchorNode as Node).parentElement?.closest<HTMLElement>('[data-index]')?.dataset.index,
   }
 }
@@ -91,4 +93,17 @@ it('an Enter pressed before that is drawn by the page too, after the one before 
   layOut()
   await ticks()
   expect(caretRow()).toBe('2')
+})
+
+it('the page drawn again just after the caret went in, before the browser told of it: the caret stays in the new paragraph', async () => {
+  const { enter, layOut, drawAgain, caretRow } = opened()
+  document.dispatchEvent(new Event('selectionchange'))
+  enter()
+  document.dispatchEvent(new Event('selectionchange'))      // told late, of the caret before the Enter
+  await ticks()
+  layOut()
+  await ticks()
+  expect(caretRow()).toBe('1')
+  drawAgain()
+  expect(caretRow()).toBe('1')
 })
