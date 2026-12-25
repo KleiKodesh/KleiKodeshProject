@@ -8,13 +8,10 @@ import {
   toCivilDate, ZMAN_NAMES, zmanInstants, type Lang, type Place, type PlaceOption, type PlaceTree, type ZmanName,
 } from 'kleikodesh-zmanim'
 import { uiLanguage } from '@/i18n'
-import { ELEVATED_ZMANIM } from './calendarTypes'
 import { roundSign, type RoundSign } from './zmanRounding'
 import { logged } from '@/utils/errorLog'
 
 export { roundSign, type RoundSign }
-
-export { ELEVATED_ZMANIM }
 
 export type { Place, PlaceOption, PlaceTree }
 
@@ -91,7 +88,7 @@ export function dayTimedZmanim(place: Place, date: Date, which: readonly ZmanNam
   }
   for (const name of ZMAN_NAMES) {
     const ns = instants[name]
-    if (ns == null || (place.elevation <= 0 && ELEVATED_ZMANIM.has(name))) { day[name] = null; continue }
+    if (ns == null) { day[name] = null; continue }
     const ms = epochMs(ns)
     day[name] = { time: new Date(ms), printed: formatTime(ms, ROUNDING[name], place.tzid), sign: roundSign(ms, ROUNDING[name]) }
   }

@@ -31,7 +31,9 @@ one paragraph. Nothing follows the document's size.
 
 Keys that wait at a save or a close are one input in the queue of inputs (`flushWaitingKeys`): after those given before it, before those given after it. A Backspace at a
 paragraph's start among them is not made, and told. An Enter or a join the page drew and the service refused: the keys behind it are not made and told, the caret goes
-back to where it was made (`sendDrawn`).
+back to where it was made (`sendDrawn`). The turn ends when their edits are made, as any input's: told their caret before that, `onSpliced` moved it through them once more, and
+the next key went a paragraph too low. A save or a close waits for no more by it: what it does next is queued behind those edits (useNotebookDocument.ts `edit`, `saveHeld`).
+**Difference:** a letter another view types inside a selection a key that waits is to replace goes with it, untold (VS Code: the selection grows with it too, but its key acts at once).
 
 Not as VS Code: an undo of another view that changes the number of paragraphs, or takes back a Replace All, still draws again the page an IME
 composes in (Pages view): the composition is dropped and begins anew at the undo's caret.
