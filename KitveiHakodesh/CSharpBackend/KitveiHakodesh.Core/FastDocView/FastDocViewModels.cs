@@ -75,6 +75,8 @@ public sealed class FastDocViewSummary
     public int SectionsVersion { get; set; }
     /// <summary>The copy's <see cref="FastDocViewBlocks.Version"/> now: 0 at an open, carried on by a save (the saved file's copy holds the same blocks).</summary>
     public int Version { get; set; }
+    /// <summary>The file a .docx copy reads (<see cref="global::FastDocView.Docx.DocxWindowedDocument.FileStamp"/>): the same in another opening, the same file. Null: another format, or its index is not made yet.</summary>
+    public string? FileStamp { get; set; }
     /// <summary>The page cancelled this open (<c>fastDocViewCancelOpen</c>) before it finished: nothing opened, and
     /// nothing else here is set. An answer the page asked for, not a failure.</summary>
     public bool Cancelled { get; set; }

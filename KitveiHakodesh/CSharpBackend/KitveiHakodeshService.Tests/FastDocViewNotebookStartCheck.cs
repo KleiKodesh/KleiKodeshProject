@@ -352,11 +352,21 @@ public static class FastDocViewNotebookStartCheck
 
         // a big document (its text is read from the file, over WordIndexPolicy.DefaultSidecarThresholdBytes), changed by another program with an edit unsaved: the edited paragraphs are saved beside it
         string big = Path.Combine(folder, "big.docx"), fill = new string('x', 10_000);
-        string BigBody(string word) => string.Concat(Enumerable.Range(0, 1000).Select(i => $"<w:p><w:r><w:t>{word} {i} {fill}</w:t></w:r></w:p>"));
+        string BigBody(string word) => string.Concat(Enumerable.Range(0, 1000).Select(i => $"<w:p><w:r><w:t>{word} {i} {fill}</w:t></w:r></w:p>"))
+            + "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"3000\"/></w:tblGrid>" + string.Concat(Enumerable.Range(1, 3).Select(row => $"<w:tr><w:tc><w:p><w:r><w:t>cell {row}</w:t></w:r></w:p></w:tc></w:tr>")) + "</w:tbl><w:p/>";
         WriteDocx(big, BigBody("line"));
         string bigId = documents.Open(big).DocumentId;
-        Edit(bigId, "start");
+        string? stamp = Edit(bigId, "start").FileStamp;
+        documents.Close(bigId);
+        bigId = documents.Open(big).DocumentId;
+        Expect(stamp is not null && Edit(bigId, "start").FileStamp == stamp, "a file opened again as it was: the same file");
         Edit(bigId, "text", 7, "typed ");
+        // only deleted: writes nothing into the body, and is as much an edit (a cell's too); one undone is none
+        void Delete(int block, int offset, int length) => documents.Edit(new FastDocViewEditArgs { DocumentId = bigId, Action = "text", Block = block, Offset = offset, Length = length, Text = "" });
+        Delete(9, 0, 5);
+        Delete(11, 0, 5);
+        Edit(bigId, "undo");
+        Delete(1000, TextOf(bigId, 1000).IndexOf("cell 2", StringComparison.Ordinal), 5);
         WriteDocx(big + ".new", BigBody("other"));
         File.Move(big + ".new", big, overwrite: true);
         FastDocViewSaveCopyResult beside;
@@ -367,8 +377,8 @@ public static class FastDocViewNotebookStartCheck
         {
             string besideId = documents.Open(beside.Path).DocumentId;
             FastDocViewEditResult edited = Edit(besideId, "start");
-            string text = TextOf(besideId, 0);
-            Expect(edited.BlockCount == 1 && text.StartsWith("typed line 7 ", StringComparison.Ordinal), $"it holds the paragraph typed in, alone ({edited.BlockCount}: {text[..Math.Min(20, text.Length)]})");
+            string texts = string.Join(" | ", Enumerable.Range(0, edited.BlockCount).Select(block => TextOf(besideId, block)).Select(text => text[..Math.Min(13, text.Length)]));
+            Expect(texts == $"typed line 7  | 9 {fill[..11]} | 2", $"it holds the paragraph typed in, the one and the cell something was deleted in, no other ({texts})");
             Edit(besideId, "revert");
         }
         Edit(bigId, "revert");

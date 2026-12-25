@@ -27,6 +27,8 @@ export interface FastDocViewEditResult {
   droppedEdits: boolean
   /** `start`: unsaved edits of an earlier session were saved as this separate file (the file was changed outside since). */
   rescuedPath?: string | null
+  /** `start`: the file the copy reads (FastDocViewSummary.fileStamp) */
+  fileStamp?: string | null
   /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */

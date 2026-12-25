@@ -329,6 +329,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (!summary.value || !path) return
       await fastDocViewEdit(summary.value.documentId, { action: 'revert' })
       hasUnsavedEdits.value = false
+      fileStamp = null      // the same file, not the text it was
       await openFile(path)
     })
   }
@@ -367,13 +368,23 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * draw the new file (or the open failed): all that is chosen until then is chosen in the drawing of the old one.
    */
   let opens = 0
+  /** Of those, the ones that may have opened another text: not the same file with as many blocks (the service was started again, the journal brought the edits back). */
+  let otherTexts = 0
+  /** The file the copy reads (FastDocViewSummary.fileStamp). */
+  let fileStamp: string | null = null
 
   /** The copy has something to undo or redo. */
   let hasSteps = false
 
   async function openFile(filePath: string): Promise<{ recovered: boolean }> {
-    const isAgain = !!copy
-    try { return await openCopyOf(filePath) } finally { if (isAgain) opens++ }
+    const was = copy && { stamp: fileStamp, count: copy.summary.blockCount, hasEdits: hasUnsavedEdits.value }
+    fileStamp = null      // (an open that fails leaves none)
+    try { return await openCopyOf(filePath) } finally {
+      if (was) {
+        opens++
+        if (!was.stamp || was.stamp !== fileStamp || was.count !== copy?.summary.blockCount || was.hasEdits !== hasUnsavedEdits.value) otherTexts++
+      }
+    }
   }
   async function openCopyOf(filePath: string, isRetry = false): Promise<{ recovered: boolean }> {
     const previous = copy
@@ -399,6 +410,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     hasUnsavedEdits.value = started.hasEdits
     if (started.hasEdits) scheduleSave()
     await reloadBlocks(started.blockCount)
+    fileStamp = started.fileStamp ?? null
     return { recovered: started.recovered && started.hasEdits }
   }
 
@@ -557,8 +569,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
   }
 
-  /** Where an edit puts something in (nothing taken out): its paragraph, the text it had when the edit was made (undefined: not known), and the opening of the file it was made on. */
-  interface PlaceOfEdit { block: number; text: string | undefined; opens: number }
+  /**
+   * Where an edit puts something in (nothing taken out): its paragraph, the text it had when the edit was made (undefined: not known) and, of an empty one,
+   * the known texts beside it, [block, text]; and the opening of the file it was made on.
+   */
+  interface PlaceOfEdit { block: number; text: string | undefined; beside: [number, string][]; opens: number; otherTexts: number }
 
   /** The place of `action`, an edit that puts something in at a place; null: another edit (one that takes text is refused by the editor, atTurn). A drawn one's text is in the cache already. */
   function placeOf(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit): PlaceOfEdit | null {
@@ -570,18 +585,28 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       const first = paragraphTexts.get(block), second = paragraphTexts.get(block + 1)
       text = first === undefined || second === undefined ? undefined : first + second
     }
-    return { block, text, opens }
+    const last = drawn && action.action === 'split' ? block + 1 : block      // (drawn: the paragraph is two already)
+    const beside = text !== '' ? [] : ([[block - 1, block - 1], [block + 1, last + 1]] as const).flatMap(([at, here]): [number, string][] => {
+      const known = drawn ? paragraphTexts.get(here) : knownText(view, here)
+      return here < 0 || known === undefined ? [] : [[at, known]]
+    })
+    return { block, text, beside, opens, otherTexts }
   }
 
   /**
    * The file was opened again since the edit was made (another program saved it): the edit goes in only where its paragraph reads as it did then, else its
    * place would be in another text. VS Code opens a file changed on the disk again before a key can be typed on the old text, and moves the cursor by the
    * difference (textFileEditorModelManager.ts onDidFilesChange, modelService.ts updateModel); here it is found out by the edit.
-   * Two paragraphs that read the same (empty ones) are not told apart.
+   * Of an empty paragraph those beside it are compared too, as far as they are known. A text not known is no refusal where the same file was opened again.
    */
   async function checkPlace(id: string, place: PlaceOfEdit): Promise<void> {
-    if (place.text === undefined || place.block >= (copy?.summary.blockCount ?? 0) || await fastDocViewParagraphText(id, place.block) !== place.text)
-      throw new FastDocViewTextChanged('The paragraph the edit was made in is another one in the file opened again.')
+    const refused = () => new FastDocViewTextChanged('The paragraph the edit was made in is another one in the file opened again.')
+    if (place.text === undefined) {
+      if (place.otherTexts !== otherTexts) throw refused()
+      return
+    }
+    for (const [block, text] of [[place.block, place.text] as const, ...place.beside])
+      if (block >= (copy?.summary.blockCount ?? 0) || await fastDocViewParagraphText(id, block) !== text) throw refused()
   }
 
   function editAtTurn(atTurn: () => FastDocViewEditAction | null): FastDocViewEditAction {
@@ -860,6 +885,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // the copy's holders follow it to the new id (no reopen, no redraw)
     copy?.replace(saved.summary!)
     summary.value = saved.summary!
+    fileStamp = saved.summary!.fileStamp ?? null
     if (!saved.historyKept) firstView()?.notify('undoDropped')      // the old text undo needs could not be kept (a full disk)
     hasUnsavedEdits.value = false      // the saved file holds the same paragraphs: their texts stay known
   }

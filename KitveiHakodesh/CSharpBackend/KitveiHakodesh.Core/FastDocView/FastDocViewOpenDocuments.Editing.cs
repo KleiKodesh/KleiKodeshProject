@@ -431,6 +431,8 @@ public sealed class FastDocViewEditResult
     public bool DroppedEdits { get; set; }
     /// <summary>"start": unsaved edits of an earlier session whose file was changed outside since were saved as this separate file.</summary>
     public string? RescuedPath { get; set; }
+    /// <summary>"start": the file the copy reads (<see cref="FastDocViewSummary.FileStamp"/>), its index complete now.</summary>
+    public string? FileStamp { get; set; }
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
@@ -975,6 +977,7 @@ public sealed partial class FastDocViewOpenDocuments
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
                 HasListItem = outcome.HasListItem,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
+                FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
         });
         if (flushed is not null)

@@ -88,6 +88,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 Title = (document as global::FastDocView.IWordDocumentWithTitle)?.DocumentTitle,
                 Sections = sections,
                 SectionsVersion = 1,
+                FileStamp = (document as global::FastDocView.Docx.DocxWindowedDocument)?.FileStamp,
             };
         });
     }

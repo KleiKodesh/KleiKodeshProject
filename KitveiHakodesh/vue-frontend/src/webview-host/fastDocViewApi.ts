@@ -31,6 +31,8 @@ export interface FastDocViewSummary {
   sectionsVersion?: number
   /** The copy's version (FastDocViewBlocks) now: 0 at an open; a save's copy goes on with the count (the same blocks). */
   version: number
+  /** The file a .docx copy reads: the same in another opening, the same file. None: another format, or its index is not made yet. */
+  fileStamp?: string | null
   /** The page cancelled the open before it finished: nothing opened (the service's quiet answer to a cancel). */
   cancelled?: boolean
 }
