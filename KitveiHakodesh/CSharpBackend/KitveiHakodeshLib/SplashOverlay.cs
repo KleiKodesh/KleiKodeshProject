@@ -96,6 +96,10 @@ namespace KitveiHakodeshLib
             _snapshot?.Dispose();
             _snapshot = faded;
             _snapshotPending = false;
+            // Where the picture and the window differ, the log says by how much (a size change between quit and start).
+            PdfOpenLog.Log("startup", faded == null ? "startup picture: no snapshot fits (DPI or theme changed, or unreadable)"
+                : "startup picture: snapshot " + faded.Width + "x" + faded.Height + ", window area " + Width + "x" + Height
+                  + (IsHandleCreated ? "" : " (window not created yet)"));
             SyncStage();
             Invalidate();
         }
@@ -227,6 +231,7 @@ namespace KitveiHakodeshLib
         {
             base.OnSizeChanged(e);
             _stage?.SetBounds(StageBounds());
+            if (_isHost && _snapshot != null) PdfOpenLog.Log("startup", "startup picture: window area now " + Width + "x" + Height);
             SyncStage();
             if (_isInner) { _stillShown = false; Invalidate(); }
         }
