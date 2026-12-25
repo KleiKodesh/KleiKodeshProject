@@ -8,7 +8,7 @@ import {
   toCivilDate, ZMAN_NAMES, zmanInstants, type Lang, type Place, type PlaceOption, type PlaceTree, type ZmanName,
 } from 'kleikodesh-zmanim'
 import { uiLanguage } from '@/i18n'
-import { ELEVATED_ZMANIM, type CalendarZmanim } from './calendarTypes'
+import { ELEVATED_ZMANIM } from './calendarTypes'
 import { roundSign, type RoundSign } from './zmanRounding'
 import { logged } from '@/utils/errorLog'
 
@@ -96,14 +96,4 @@ export function dayTimedZmanim(place: Place, date: Date, which: readonly ZmanNam
     day[name] = { time: new Date(ms), printed: formatTime(ms, ROUNDING[name], place.tzid), sign: roundSign(ms, ROUNDING[name]) }
   }
   return day
-}
-
-/** The rounding direction of each timed zman's printed minute. */
-export function zmanimSigns(day: DayTimedZmanim): Record<ZmanName, RoundSign> {
-  return Object.fromEntries(ZMAN_NAMES.map((name) => [name, day[name]?.sign ?? null])) as Record<ZmanName, RoundSign>
-}
-
-/** The printed HH:MM of each timed zman. */
-export function printedZmanim(day: DayTimedZmanim): CalendarZmanim {
-  return Object.fromEntries(ZMAN_NAMES.map((name) => [name, day[name]?.printed ?? null])) as CalendarZmanim
 }

@@ -173,6 +173,8 @@ public sealed class WritePdfTailArgs
     public byte[]? Anchor { get; set; }
     /// <summary>The file length the viewer loaded; the write is refused when the file is not that long now.</summary>
     public long? Length { get; set; }
+    /// <summary>The reader agreed to take the file's read-only mark off (PdfReadOnlyMark).</summary>
+    public bool ClearReadOnly { get; set; }
 }
 
 /// <summary>Args for <c>writePdfFile</c> - the PDF viewer's Save: the whole new file for
@@ -182,6 +184,8 @@ public sealed class WritePdfFileArgs
 {
     public string? Path { get; set; }
     public byte[]? Bytes { get; set; }
+    /// <summary>The reader agreed to take the file's read-only mark off (PdfReadOnlyMark).</summary>
+    public bool ClearReadOnly { get; set; }
 }
 
 /// <summary>Args for <c>exportToWord</c> — the assembled document HTML and the book title used

@@ -68,6 +68,7 @@ function onBlocked() {
       @close="emit('close')"
       @saved="emit('saved')"
       @dirty="emit('dirty', $event)"
+      @attention="detachedWindow?.focus()"
     />
   </DetachedWindow>
 </template>

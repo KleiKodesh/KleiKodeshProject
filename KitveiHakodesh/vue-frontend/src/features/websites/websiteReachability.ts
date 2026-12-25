@@ -25,7 +25,9 @@ async function check(origin: string): Promise<void> {
   inFlight.add(origin)
   let ok: boolean
   try {
-    const reply = await serviceCall<{ reachable: boolean }>('websiteReachable', { url: origin }, AbortSignal.timeout(TIMEOUT_MS + 4000))
+    // background: only a badge waits for it - a slow or blocked site must not hold the startup picture up for its whole timeout.
+    const reply = await serviceCall<{ reachable: boolean }>(
+      'websiteReachable', { url: origin }, AbortSignal.timeout(TIMEOUT_MS + 4000), { background: true })
     ok = reply.reachable
   } catch {
     // The service itself did not answer: say nothing about the site (its own banner covers that).

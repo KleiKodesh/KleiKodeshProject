@@ -1,7 +1,7 @@
 import type { ZmanName } from 'kleikodesh-zmanim'
 import type { DailyLearning } from './hebrewCalendarLearning'
-import type { SpecialZmanRow } from './specialDayZmanim'
-import type { RoundSign } from './zmanimPlaces'
+import type { DayEventTime } from './timeSlots'
+import type { DayTimedZmanim } from './zmanimPlaces'
 
 /** Every library zman, printed HH:MM; null where the sun never reaches it that day. */
 export type CalendarZmanim = Record<ZmanName, string | null>
@@ -27,30 +27,19 @@ export interface CalendarDay {
   // events
   holidays: string[]
   parasha: string | null
-  candleLighting: string | null
-  havdalah: string | null
   omer: string | null
   chanukahCandles: string | null
   shabbatMevarchim: string | null
   molad: string | null
   yomKippurKatan: string | null
-  fastStart: string | null
-  fastEnd: string | null
-  /** The second opinion's fast start / end (alot 16.05 deg, tzeit 7.083 deg) - null where it is the preset's own line. */
-  fastStartAlt: { name: ZmanName, time: string, sign: RoundSign } | null
-  fastEndAlt: { name: ZmanName, time: string, sign: RoundSign } | null
-  /** Which way each printed minute was rounded (the small mark beside the time). */
-  candleSign: RoundSign
-  havdalahSign: RoundSign
-  fastStartSign: RoundSign
-  fastEndSign: RoundSign
-  zmanimSigns: Record<ZmanName, RoundSign>
   // learning
   learning: DailyLearning
   // zmanim
-  zmanim: CalendarZmanim
-  /** Lines of erev Pesach, a minor fast or the kiddush levana window; empty on other days. */
-  specialZmanim: SpecialZmanRow[]
+  zmanim: DayTimedZmanim
+  /** Candles are lit before sunset this day (Friday, the eve of Yom Tov). */
+  hasCandles: boolean
+  /** Candle lighting, end of Shabbat, fast start / end, erev Pesach, kiddush levana; shown at their own time. */
+  events: DayEventTime[]
 }
 
 export interface CalendarWeek {
