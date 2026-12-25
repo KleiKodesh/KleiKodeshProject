@@ -163,9 +163,8 @@ const isRtlStrip = ref(false)
 const overflowing = ref(false)
 const overflowStart = ref(false)
 const overflowEnd = ref(false)
-/** Narrow window: the arrows go and the grab strip shrinks, so the tabs keep the room (the wheel and
- *  the tab list still reach every tab). By the strip's own width beside the caption buttons, which
- *  the arrows do not change: no flicker. */
+/** Narrow window: the tabs take the empty grab strip's room too (the window still moves by the strip's
+ *  edges around the tabs). By the strip's own width beside the caption buttons. */
 const COMPACT_BELOW = 280
 const compact = ref(false)
 useResizeObserver(stripEl, ([entry]) => {
@@ -273,7 +272,7 @@ const stripStyle = computed(() => ({
       </button>
       <AppTabList :window-key="windowKey" :tabs="tabs" :active-id="activeId" />
     </div>
-    <button v-if="overflowing && !compact" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowStart" :title="t('layout.tabStrip.scrollToStart')" :aria-label="t('layout.tabStrip.scrollToStart')" @click="scrollTabs(-1)"><IconChevronRight16Regular v-if="isRtlStrip" /><IconChevronLeft16Regular v-else /></button>
+    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowStart" :title="t('layout.tabStrip.scrollToStart')" :aria-label="t('layout.tabStrip.scrollToStart')" @click="scrollTabs(-1)"><IconChevronRight16Regular v-if="isRtlStrip" /><IconChevronLeft16Regular v-else /></button>
     <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel">
       <!-- Tabs slide aside on reorder, grow in when opened and shrink away when closed. -->
       <TransitionGroup name="app-tab" @after-enter="drag.sendLayout" @after-leave="drag.sendLayout">
@@ -310,7 +309,7 @@ const stripStyle = computed(() => ({
       </div>
       </TransitionGroup>
     </div>
-    <button v-if="overflowing && !compact" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowEnd" :title="t('layout.tabStrip.scrollToEnd')" :aria-label="t('layout.tabStrip.scrollToEnd')" @click="scrollTabs(1)"><IconChevronLeft16Regular v-if="isRtlStrip" /><IconChevronRight16Regular v-else /></button>
+    <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowEnd" :title="t('layout.tabStrip.scrollToEnd')" :aria-label="t('layout.tabStrip.scrollToEnd')" @click="scrollTabs(1)"><IconChevronLeft16Regular v-if="isRtlStrip" /><IconChevronRight16Regular v-else /></button>
     <button type="button" class="app-tab-strip-btn" :title="withKey(t('layout.tabStrip.newTab'), 'tabs.new')" @click="onNewTab">
       <IconAdd16Regular />
     </button>
@@ -496,7 +495,7 @@ const stripStyle = computed(() => ({
   min-width: 46px;
 }
 .app-tab-strip.compact .app-tab-strip-fill {
-  flex-basis: 16px;
-  min-width: 16px;
+  flex-basis: 0;
+  min-width: 0;
 }
 </style>
