@@ -80,8 +80,9 @@ const isFileBusy = (error: unknown) => messageOf(error).includes(FAST_DOC_VIEW_F
 /** What a view tells its user about the shared notebook. */
 /** 'recovered': a file of the user's own opened with edits an earlier session did not save. */
 /** 'fileBusyNotSaved': a save the user asked for was refused, and none is tried again by itself (AutoSave off). */
+/** 'undoDroppedReopened': the file was opened again (another program saved it), the undo and redo steps there were are of the text it had. */
 /** 'rescuedEdits': unsaved edits of an earlier session, saved as a separate file (its path told): this file was changed outside since. */
-export type NotebookNotice = 'droppedEdits' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered' | 'undoDropped'
+export type NotebookNotice = 'droppedEdits' | 'rescuedEdits' | 'fileBusy' | 'fileBusyNotSaved' | 'recovered' | 'undoDropped' | 'undoDroppedReopened'
 const JOURNAL_TO_DISK_AFTER_MS = 1000
 /** Typing that never pauses is forced to the disk all the same. */
 const JOURNAL_TO_DISK_AT_MOST_MS = 5000
@@ -367,6 +368,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   let opens = 0
 
+  /** The copy has something to undo or redo. */
+  let hasSteps = false
+
   async function openFile(filePath: string): Promise<{ recovered: boolean }> {
     const isAgain = !!copy
     try { return await openCopyOf(filePath) } finally { if (isAgain) opens++ }
@@ -401,6 +405,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** The service's copy takes edits from here, its journal attached; edits the journal brought back are told to the views of the copy. */
   async function startEditing(): Promise<FastDocViewEditResult> {
     const started = await fastDocViewEdit(summary.value!.documentId, { action: 'start' })
+    hasSteps = started.canUndo || started.canRedo
     if (copy && started.version !== copy.summary.version) copy.noteContentChanged({ kind: 'all', version: started.version, blockCount: started.blockCount })
     return started
   }
@@ -415,8 +420,12 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       return { value: await call(summary.value!.documentId), reopened: false }
     } catch (error) {
       if (isChangedOutside(error)) await resolveChangedOutside()
-      else if (isFastDocViewSourceChangedError(error) && path) await openFile(path)
-      else throw error
+      else if (isFastDocViewSourceChangedError(error) && path) {
+        // VS Code keeps the undo: the new text goes in as an edit (modelService.ts updateModel). Here the steps are of the old file's bytes
+        const hadSteps = hasSteps
+        await openFile(path)
+        if (hadSteps && !hasSteps) firstView()?.notify('undoDroppedReopened')
+      } else throw error
       return { value: await call(summary.value!.documentId), reopened: true }
     }
   }
@@ -711,6 +720,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTiming(`service call ${action.action}`, sent)
     const told = performance.now()
     hasUnsavedEdits.value = result.hasEdits
+    hasSteps = result.canUndo || result.canRedo
     const notesChanged = result.noteVersion !== undefined && result.noteVersion !== noteVersion && (action.action === 'note' ? 'text' : true)
     if (result.noteVersion !== undefined) noteVersion = result.noteVersion
     // told to every other holder of the copy; the view that drew it (`origin`) knows it already

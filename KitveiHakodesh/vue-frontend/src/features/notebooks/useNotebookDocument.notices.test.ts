@@ -112,6 +112,27 @@ describe('the file changed by another program with nothing unsaved', () => {
     expect(edit.mock.calls.map(([, action]) => action.action).slice(0, 4)).toEqual(['start', 'undo', 'start', 'undo'])
     await one.notebook.close()
   })
+  it('tells that the undo there was is gone, only when there was one and it is', async () => {
+    const steps = { undo: true, after: false }
+    let refuses = false
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'flush' && refuses) { refuses = false; throw new Error('FastDocViewSourceChanged') }
+      return { ...STARTED, canUndo: action.action === 'start' ? steps.after : steps.undo, canRedo: false }
+    })
+    const one = view()
+    await one.show('steps.docx')
+    const reopened = async () => { refuses = true; await one.notebook.edit({ action: 'flush' }) }
+    await reopened()
+    expect(one.notices).toEqual([])                                   // nothing done yet: no undo lost
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    steps.after = true
+    await reopened()
+    expect(one.notices).toEqual([])                                   // brought back (the journal's edits)
+    steps.after = false
+    await reopened()
+    expect(one.notices).toEqual(['undoDroppedReopened'])
+    await one.notebook.close()
+  })
   it('a copy found old when its editing starts is opened again, once', async () => {
     let refusals = 1
     edit.mockImplementation(async (_id: string, action: { action: string }) => {
