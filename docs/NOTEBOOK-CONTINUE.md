@@ -40,17 +40,16 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
 1. FONTS: DONE, landed 2026-12-25 (FDV c08470fe, app 8a8fc1911; the check of the next master commit, 51686357591, is green).
 2. UNDONE LETTER: app wip/undo-redraw-3 (on top of 3 + 4); QA of 2026-12-25 found places wrong with two views in one paragraph, being
    fixed. On top of it, local only until pushed: undo-caret (the undo step keeps the caret; an undone deleted selection is selected again).
-3. ONE FETCH and 4. SECTION MARK NUMBER, landing together: app wip/land-section-one-fetch, FDV wip/section-mark-number-2 608eeabd.
-   Harness, real Word, branch check 51691370183 green; full live 51691372717 one red (an old check clicks the label Word does not show;
-   being rewritten). Held Enter, one window: 4 asks, in the file after 619 ms (51691375439).
-   Left to later steps, both on master too: Pages view, held Enter asks 920 times (step 8) and shows a press after 2.2 s (step 12).
+3. ONE FETCH and 4. SECTION MARK NUMBER: LANDED 2026-12-25 (app 3cb07b9e7, FDV 608eeabd); full live 51694199001 154 of 154.
+   Left open: with a second window, held Enter makes that window ask 519 times and the presses reach the file only after 6.4 s
+   (51693720889; one window: 4 asks, 0.6 s), being looked into; Pages view: steps 8 and 12.
 5. JOINED LANDING: FDV wip/land-fidelity-3 26938b3a, app wip/land-fidelity-app-3 dee6df46d (on top of 3 + 4; layout version 42, journal
    version 5). Harness 51692288260 green, QA of the merges: nothing that blocks. Running: package save 51692290976, golden 51692350357 (base
    = master c08470fe: compare head / verify / tiny and lost letters with base), branch check 51693095814, live 51693098415. Then record
    golden, land. Then "top of a page" (snapshot fdv-top) and the line of a section-ending paragraph (snapshot fdv-line).
-6. CUT SPEED: FDV wip/cut-speed 17667be0, ready, right after the joined landing.
+6. CUT SPEED: FDV wip/cut-speed-2 6a1ed1e0 (merged onto the joined landing, local tests green; EditSpeed bench on GitHub still to run).
 7. THE GAP FIX: rows after a hole in the page layout vanish (27 s) after an Enter near the top. One fix for list numbers,
-   Enter and Layout: snapshot t1-hole (FDV) with rowsAfterEditCheck.mjs. Check red before.
+   Enter and Layout: FDV wip/gap-fix-2 4712aef0 (rowsAfterEditCheck.mjs red before, green after; in QA).
 8. LIST NUMBERS: FDV wip/list-numbers 19860748, app 040aa564 (live 51553942999 red). QA's 2 musts + 5 shoulds partly
    written in snapshots fold (FDV) and foldapp (app), unbuilt. Tell only items of a list whose counter changed.
    Also here: after a changed block count both caches keep and shift the blocks no list renumbers (pagedBlockCache.ts splice, the app's
