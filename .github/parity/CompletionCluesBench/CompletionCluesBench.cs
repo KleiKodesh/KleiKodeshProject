@@ -130,6 +130,8 @@ static class CompletionCluesBench
         var lines = new string[docs.Count];
         long[] byR = new long[7], byW = new long[7], fR = new long[7], fW = new long[7];   // by quote words already typed (6 = 6+): every shown keystroke, and the first one
         long keys = 0, shown = 0, right = 0, wrong = 0, firstRight = 0, firstWrong = 0, firstWord = 0, none = 0, withBook = 0;
+        bool anchorQuote = Environment.GetEnvironmentVariable("BENCH_ANCHOR_QUOTE") == "1";
+        Console.WriteLine($"MODE anchor at quote start: {anchorQuote}");
         var sw = Stopwatch.StartNew();
         Parallel.For(0, docs.Count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, d =>
         {
@@ -159,7 +161,11 @@ static class CompletionCluesBench
                         var (earlier, window) = Clues.ContextOf(full);
                         var clue = Clues.Read(window, earlier, catalog, CommentariesOf, baseSet.Contains, default);
                         if (clue.Books.Count == 0 && Clues.CommentatorNamed(full, nbComm, catalog, default) is long named) clue = clue with { Books = new[] { named } };
-                        if (session == null || key != clue.Key) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases) }); key = clue.Key; }
+                        // BENCH_ANCHOR_QUOTE=1: the phrase must start at the quote's start (min words = the quote's finished words)
+                        int typedWords = body[..pos].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length - (char.IsWhiteSpace(body[pos - 1]) ? 0 : 1);
+                        int minWords = anchorQuote ? Math.Max(2, typedWords) : 2;
+                        string want = clue.Key + "#" + minWords;
+                        if (session == null || key != want) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases), MinWords = minWords }); key = want; }
                         if (session == null) break;   // no index
                         var r = session.Complete(text);
                         if (r == null || r.Words.Count == 0) continue;
