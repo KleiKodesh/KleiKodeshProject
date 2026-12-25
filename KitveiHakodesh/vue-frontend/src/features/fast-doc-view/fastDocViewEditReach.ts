@@ -10,8 +10,8 @@ export type Splice = { first: number; oldLast: number; newLast: number }
 
 /** Where the first block of a range is after `splice` (DocxBlocksChange.Moved). */
 const movedStart = (block: number, { first, oldLast, newLast }: Splice) => block > oldLast ? block + newLast - oldLast : Math.min(block, first)
-/** The same for the block after its last: a range that ends inside the edit's takes all of what those blocks became (DocxBlocksChange.MovedEnd). */
-const movedEnd = (end: number, { first, oldLast, newLast }: Splice) => end > oldLast ? end + newLast - oldLast : end > first ? Math.max(end, newLast + 1) : end
+/** The same for the block after its last: a range that ends inside the edit's takes all of what those blocks became, no more (DocxBlocksChange.MovedEnd may take more: it only reads again). */
+const movedEnd = (end: number, { first, oldLast, newLast }: Splice) => end > oldLast ? end + newLast - oldLast : end > first ? newLast + 1 : end
 
 /** `splice` as it is once `other`, made on the same blocks, is in: the same count of blocks more or fewer; over the same paragraph, all of what that became. */
 export function splicedAfter(splice: Splice, other: Splice): Splice {

@@ -757,6 +757,35 @@ describe('one fetch of a place at a time', () => {
       await done()
     })
 
+  it('Enters and a join drawn here and refused: the open note below goes back to its paragraph with the rows', async () => {
+    const { view, done } = await answeredByHand()
+    const above = { block: 1 }, below = { block: 9 }, heard: number[][] = [], counts: number[] = []
+    view.onSpliced((first, oldLast, newLast, own) => { heard.push([first, oldLast, newLast, Number(own)]); counts.push(view.blockCount.value); moveNotes([above, below], oldLast, newLast) })
+    view.drawLocally(4, 4, SPLIT)
+    view.drawLocally(2, 3, [{ kind: 'paragraph', html: 'c' }])
+    view.drawLocally(5, 5, SPLIT)
+    expect([above.block, below.block]).toEqual([1, 10])
+    view.redrawFromFile()
+    expect([above.block, below.block]).toEqual([1, 9])
+    expect(heard.slice(3)).toEqual([[5, 6, 5, 1], [2, 2, 3, 1], [4, 5, 4, 1]])
+    expect(counts).toEqual([1001, 1000, 1001, 1000, 1001, 1000])
+    expect(view.summary.value?.blockCount).toBe(1000)
+    view.redrawFromFile()      // nothing drawn here: nobody is told
+    expect(heard).toHaveLength(6)
+    await done()
+  })
+
+  it('an Enter of another view inside paragraphs deleted here, not in the file yet: what is after them is not taken as changed', async () => {
+    const { view, tell, turn, done } = await answeredByHand()
+    const heard: number[][] = []
+    view.drawLocally(3, 8, [{ kind: 'paragraph', html: 'a' }])
+    view.onSpliced((first, oldLast, newLast) => { heard.push([first, oldLast, newLast]) })
+    tell({ kind: 'blocks', first: 5, oldLast: 5, newLast: 6 })
+    await turn()
+    expect(heard).toEqual([[3, 3, 4]])
+    await done()
+  })
+
   it('another reader after an Enter not in the file: nothing asked that would be thrown away; answered once it is, told at once when a further one comes', async () => {
     const { view, tell, asked, answer, turn, done } = await answeredByHand()
     const first = view.ensureBlocks(0, 80)

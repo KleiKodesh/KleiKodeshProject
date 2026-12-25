@@ -1327,4 +1327,129 @@ describe('a word composed in its own box: the row of its paragraph is scrolled a
     expect(t.file()).toEqual(['אב', '12xנ34'])
     expect(showToast).not.toHaveBeenCalled()
   })
+
+  describe('the page saves or closes right after it, before its caret lands', () => {
+    for (const isSaved of [false, true]) for (const [end, file] of [['נס', '12נס34'], ['נ', '12נ34'], ['', '1234'], ['ק', '12ק34']] as const)
+      it(`${isSaved ? 'a part of it saved before' : 'nothing of it saved before'}, it ends as "${end}"`, async () => {
+        const t = opened()
+        compose(t, 'נ')
+        if (isSaved) await save(t)
+        scrolledAway(t, false)
+        t.ime.end(end)
+        await save(t)
+        expect(t.file()).toEqual(['אב', file])
+        await t.idle()
+        expect(t.file()).toEqual(['אב', file])
+        expect(showToast).not.toHaveBeenCalled()
+      })
+
+    it('keys pressed after the word: behind it, in order, and those pressed after the save too', async () => {
+      const t = opened()
+      compose(t, 'נ')
+      await save(t)
+      scrolledAway(t, false)
+      t.ime.end('נס')
+      t.send('insertText', 'x')
+      t.send('insertText', 'y')
+      t.send('deleteContentBackward')
+      await save(t)
+      expect(t.file()).toEqual(['אב', '12נסx34'])
+      await t.idle()
+      const isDrawn = t.send('insertText', 'z')
+      if (isDrawn) t.ime.draws('z')
+      await save(t)
+      await t.idle()
+      expect(t.file()).toEqual(['אב', '12נסxz34'])
+    })
+
+    it('keys that wait before the word, a save while it is composed and another as it ends', async () => {
+      const t = opened()
+      t.send('insertText', 'x')
+      compose(t, 'נ')
+      await save(t)
+      expect(t.file()).toEqual(['אב', '12xנ34'])
+      scrolledAway(t, false)
+      t.ime.end('נס')
+      await save(t)
+      await t.idle()
+      expect(t.file()).toEqual(['אב', '12xנס34'])
+      expect(showToast).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('a word dropped by Chromium (its row drawn again) with a part of it saved', () => {
+  type Opened = ReturnType<typeof setUp>
+  /** `isRunning`: dropped while that save is still made. */
+  const dropped = async (isRunning: boolean, part = 'נ') => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.ime.start()
+    t.ime.draws(part)
+    let open = () => {}
+    if (isRunning) t.state.editGate = new Promise((resolve) => { open = resolve })
+    const saving = t.editor.flush()
+    if (!isRunning) { await saving; await new Promise((resolve) => setTimeout(resolve, 60)) }
+    t.drawRow(1)
+    expect(t.editor.composedBlock()).toBeNull()
+    if (!isRunning) await t.idle()
+    return { t, answered: async () => { open(); t.state.editGate = null; await saving; await t.idle() } }
+  }
+  /** A key's text: drawn by the browser unless the editor takes it. */
+  const typed = (t: Opened, text: string) => {
+    if (!t.send('insertText', text)) return
+    const selection = getSelection()!, node = selection.anchorNode as Text, at = selection.anchorOffset
+    node.insertData(at, text)
+    selection.collapse(node, at + text.length)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }))
+  }
+  const word = (t: Opened, text: string) => { t.ime.start(); t.ime.draws(text); t.ime.end(text) }
+  for (const isRunning of [false, true]) {
+    const when = isRunning ? 'the save still running' : 'the save done'
+    for (const [what, act, file] of [
+      ['it does not come again: what was saved stays', () => {}, '12נ34'],
+      ['it is begun anew and goes on: once', (t: Opened) => word(t, 'נס'), '12נס34'],
+      ['it comes as plain text: once', (t: Opened) => typed(t, 'נס'), '12נס34'],
+      ['another word is composed: after what was saved', (t: Opened) => word(t, 'קר'), '12נקר34'],
+      ['another word comes as plain text: after what was saved', (t: Opened) => typed(t, 'קר'), '12נקר34'],
+      ['begun anew and cancelled: what was saved stays', (t: Opened) => word(t, ''), '12נ34'],
+    ] as const)
+      it(`${when}, ${what}`, async () => {
+        const { t, answered } = await dropped(isRunning)
+        act(t)
+        await answered()
+        await t.editor.flush()
+        await t.idle()
+        expect(t.file()).toEqual(['אב', file])
+        if (file === '12נ34') expect(t.caret()).toEqual({ block: 1, offset: 3 })
+        t.editor.keepCaret()      // (as the page does when it has drawn the row again)
+        typed(t, 'x')
+        await t.editor.flush()
+        await t.idle()
+        expect(t.file()).toEqual(['אב', `${file.slice(0, -2)}x34`])
+        expect(showToast).not.toHaveBeenCalled()
+      })
+  }
+
+  it('begun anew and saved again before it is as long as it was: once, whole', async () => {
+    const { t } = await dropped(false, 'נס')
+    t.ime.start()
+    t.ime.draws('נ')
+    await t.editor.flush()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(t.file()).toEqual(['אב', '12נס34'])
+    t.ime.end('נסק')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נסק34'])
+  })
+
+  it('an undo after it, then a word: put in anew where the undo left the caret', async () => {
+    const { t } = await dropped(false)
+    t.editor.undo()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1234'])
+    word(t, 'נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נס34'])
+  })
 })

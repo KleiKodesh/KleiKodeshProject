@@ -596,13 +596,20 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (readErrorRetry) clearReadError()      // what failed was this drawing
     noteChanged(0, Infinity, true)
     outlineEpoch++
-    allDrawsSettled()
     const countBefore = blockCount.value
+    // drawn here and never in the file: taken back, the last one first, told as when they were drawn - what stands below them goes back to its number
+    const undrawn = draws.reverse()
+    allDrawsSettled()
+    for (const { first, oldLast, newLast } of undrawn) {
+      cache.splice(first, newLast, oldLast, withIndex)
+      blockCount.value += oldLast - newLast
+      for (const listener of [...spliceListeners]) listener(first, newLast, oldLast, true)
+    }
     if (copy && copy.summary.blockCount !== blockCount.value) {
       if (copy.summary.blockCount < blockCount.value) cache.splice(copy.summary.blockCount, blockCount.value - 1, copy.summary.blockCount - 1, withIndex)
       blockCount.value = copy.summary.blockCount
-      summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     }
+    if (countBefore !== blockCount.value) summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     cache.markStaleWhere(() => true)      // walks the cache (bounded), not the document
     refetchVersion.value++
     // the count unchanged: only read again (the Pages view lays out a page when it is shown); else renumbered from 0

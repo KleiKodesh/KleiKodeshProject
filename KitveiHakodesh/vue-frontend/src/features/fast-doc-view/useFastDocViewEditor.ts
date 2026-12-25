@@ -75,9 +75,9 @@ type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Pl
   opens?: number }
 /**
  * What waits for its turn: its places are moved, in place, with every edit made before it (onSpliced). `isLoose`: its ends are two
- * carets (a selection kept, a format), not text to be replaced.
+ * carets (a selection kept, a format), not text to be replaced. `keepsDropped`: a word dropped before it may still come again (droppedWord).
  */
-interface WaitingRange { places: readonly [Place, Place] | null; selected?: VirtualSelection | null; isLoose?: boolean }
+interface WaitingRange { places: readonly [Place, Place] | null; selected?: VirtualSelection | null; isLoose?: boolean; keepsDropped?: true }
 /**
  * A selection being cut, waiting from the key press until its delete is made; `isChanged`: another view changed text in it that its two ends do
  * not tell of (isInCut); `acts`, `presses`: userActs and windowPresses at the key.
@@ -98,6 +98,17 @@ const PASTED_CONTROL = new RegExp('[' + String.fromCharCode(0) + '-' + String.fr
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 
 /** An input the editor replays once the caret is where it belongs (keys typed while a new row was still mounting). */
+/** A format set at a caret, for the text typed there next; `moves`: caretMoves then. */
+interface CaretFormat { at: Place; format: FastDocViewRunFormat; clear: boolean; moves: number }
+/**
+ * An IME's word. `behind`: the caret moves (caretMoves) when it began: an edit's caret since then is where the word goes; `drawnIn`: the block the
+ * browser composes in, not drawn again until the composition ends; `composed`: the word as the browser has drawn it so far; `saved`: as
+ * much of it as a save put in the file, `places` then being where; `isPut`: a save puts it in, or has. `again`: the word dropped right before it,
+ * a part of which a save put in: this may be the same one, begun anew.
+ */
+interface ModelComposition extends WaitingRange { places: [Place, Place] | null; selected: VirtualSelection | null
+  format?: CaretFormat; behind: number; drawnIn?: number; composed?: string; saved?: string; isPut?: true; again?: ModelComposition }
+
 export interface FastDocViewReplayedInput {
   type: string
   data: string | null
@@ -105,6 +116,8 @@ export interface FastDocViewReplayedInput {
   action?: () => void
   /** A cut queued with its range taken at the key press (run at close too, as one copy + replace). */
   cut?: CapturedCut
+  /** A word composed (`data`) that waits for the keys before it: put in as a whole, over what a save has put in of it (at close too). */
+  word?: ModelComposition
   /** Called when the input is taken out of the queue unmade (its keys dropped, or typed another way at close). */
   onTaken?: () => void
   /** The refusals told when the key was pressed; `isRepeat`: a held key's. */
@@ -1959,7 +1972,7 @@ export function useFastDocViewEditor(options: {
     const isBackward = isSelectedBackward()
     const [start, end] = drawn.map((place) => ({ ...placeOnly(place), block: movedBlock(splice, place.block) })) as [Place, Place]
     run(async () => samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true },
-      true, { places: [start, end], isLoose: true })
+      true, { places: [start, end], isLoose: true, keepsDropped: true })
     start.shown = end.shown = undefined      // (read from the rows as they are drawn now: other paragraphs)
   }
 
@@ -2024,7 +2037,7 @@ export function useFastDocViewEditor(options: {
       if (isCaret) return { ...end, isKept: true }
       const start = await inFile(kept.places[0])
       return kept.isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
-    }, true, { places: drawn, isLoose: true })
+    }, true, { places: drawn, isLoose: true, keepsDropped: true })
     // its places moved through the edits before this one: the text with them as it was then, not the row as it is drawn now
     if (shownBefore) drawn.forEach((place, end) => { place.shown = shownBefore[end] })
   }
@@ -2155,6 +2168,7 @@ export function useFastDocViewEditor(options: {
    * `opens`: session.opens when what it acts on was chosen (editHere). `sent`: viewSent at the key (a key that waited: at its press).
    */
   function run(work: () => Promise<Place | null>, keepsTyping = false, at: WaitingRange = { places: null }, opens = opensOf(null), sent = viewSent()): void {
+    if (!at.keepsDropped) forgetDropped()
     if (!('behind' in at)) readFromDrawing(at)      // (a composition's were read when it began)
     waiting.add(at)
     sendTyping()
@@ -2334,6 +2348,16 @@ export function useFastDocViewEditor(options: {
       const at = selection?.anchorNode
       return { type, nodes: at?.parentNode && [...at.parentNode.childNodes].map((node) => node.nodeName), ...(range ? rangeDrawnIn(range) : {}), caret: selection?.rangeCount ? rangeDrawnIn(selection.getRangeAt(0)).from : null, lastCaret, startPending, awaitingCaret, replay: replay.pending, pendingInputs }
     })
+    const dropped = replay.typingNow ? null : droppedWord
+    // the word Chromium dropped comes as plain text (one still being saved: which it is is known in its turn)
+    if (dropped && type === 'insertText' && dropped.moves === caretMoves && (dropped.word.saved === undefined || text.startsWith(dropped.word.saved))) {
+      event.preventDefault()
+      droppedWord = null
+      const at = lastCaret
+      wordEnded({ places: at && [{ ...at }, { ...at }], selected: null, behind: caretMoves, again: dropped.word }, text)
+      return
+    }
+    if (dropped) forgetDropped()
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
@@ -3061,12 +3085,17 @@ export function useFastDocViewEditor(options: {
   // began on (checked against the text shown before it): whatever else is done meanwhile - an undo, a save, another view's edit - comes in
   // order between them. The DOM it changed is drawn from the file again.
   // Where it is drawn: in the caret's row, or, while the drawn caret is not the text's, in a box of its own (composeBox).
-  // `behind`: the caret moves (caretMoves) when it began: an edit's caret since then is where the word goes; `drawnIn`: the block the
-  // browser composes in, not drawn again until the composition ends; `composed`: the word as the browser has drawn it so far; `saved`: as
-  // much of it as a save put in the file, `places` then being where.
-  interface ModelComposition extends WaitingRange { places: [Place, Place] | null; selected: VirtualSelection | null
-    format?: NonNullable<typeof caretFormat>; behind: number; drawnIn?: number; composed?: string; saved?: string }
   let compositionStart: ModelComposition | null = null
+  /**
+   * The word last dropped (compositionDropped) with a part of it saved, till anything else is done. That part stays: VS Code takes nothing out when a
+   * composition ends (cursor.ts CursorsController.endComposition; what the IME told last is in the model). When the word comes again it takes the part's place.
+   */
+  let droppedWord: { word: ModelComposition; moves: number } | null = null
+  function forgetDropped(): void {
+    for (const word of [droppedWord?.word, compositionStart?.again]) if (word) waiting.delete(word)
+    droppedWord = null
+    if (compositionStart) compositionStart.again = undefined
+  }
   /** The IME composes where the browser has the selection: over a selection it may have taken out the root it began in. */
   function composedRootNow(): void {
     const node = compositionStart ? rangeNow()?.startContainer : null
@@ -3103,7 +3132,12 @@ export function useFastDocViewEditor(options: {
 
   function onCompositionStart() {
     const isAway = composesAway()
+    const dropped = droppedWord
+    const isAgain = dropped?.moves === caretMoves
+    if (!isAgain) forgetDropped()
     compositionStart = startComposition()
+    droppedWord = null
+    if (isAgain) compositionStart.again = dropped!.word
     if (isAway) { composeInBox(); return }
     // over two rows the IME would take the page's own parts between them out of the document: it composes at the selection's
     // start, and the model's one edit at the end takes what was selected (VS Code: the IME writes into a text area beside the
@@ -3175,6 +3209,17 @@ export function useFastDocViewEditor(options: {
     composedRoot = null
     if (!started) return
     if (started.drawnIn !== undefined && !isBlockHeld(started.drawnIn)) fastDocument.refetchBlocks([started.drawnIn])
+    // a save has put a part of it in, or is about to: that stays, the caret after it (droppedWord)
+    const word = started.isPut ? started : started.again
+    if (word && caretMoves === started.behind) {
+      waiting.add(word)
+      run(async () => {
+        await settleLost(word)
+        return word.saved !== undefined && word.places && !isLostRange(word) ? { ...word.places[1] } : null
+      }, true, { places: null, keepsDropped: true })
+      droppedWord = { word, moves: caretMoves }
+      return
+    }
     // the user put the caret elsewhere, or an edit still running leaves its caret (runNow)
     if (caretMoves !== started.behind || pendingInputs > 0 || isLostRange(started)) return
     const { places, selected } = started
@@ -3198,30 +3243,33 @@ export function useFastDocViewEditor(options: {
     const wasAway = leaveComposeBox()
     const text = event.data ?? ''
     if (!started) { endedUnknown(text); return }
+    wordEnded(started, text, wasAway)
+  }
+  function wordEnded(started: ModelComposition, text: string, wasAway = false): void {
+    const { again } = started
     waiting.add(started)
     // the row composed in shows the text before the file has it: held until then, as typing sent
     const held = started.drawnIn === undefined ? null : { block: started.drawnIn }
     if (held) { holdSent(held.block, 1); sentHolds.add(held) }
-    const letGo = () => { waiting.delete(started); if (held) releaseSent(held) }
+    const letGo = () => { waiting.delete(started); if (again) waiting.delete(again); if (held) releaseSent(held) }
     const putIn = () => putComposed(started, text, letGo)
     // composed in no row: the one it goes in is brought into view first, as for a key typed there (onBeforeInput). The drawn caret alone: no edit left it
     // there (modelCaret), or putComposed would put the word in anew beside what a save has put in of it
     const place = started.places?.[0]
     if (wasAway && place && !isLostRange(started) && caretMoves === started.behind && pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) caretSoon(placeOnly(place))
     // keys queued before it go first (their caret is its place)
-    if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'insertText', data: text, action: putIn, onTaken: letGo, refusals, sent: viewSent() })
+    if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'insertText', data: text, action: putIn, word: started, onTaken: letGo, refusals, sent: viewSent() })
     else putIn()
   }
 
   /** The word composed put in the file, in its turn: whole (`ended`), or as much of it as there is now (a save): the rest then takes its place. */
   function putComposed(started: ModelComposition, text: string, ended?: () => void): void {
+    if (!ended) started.isPut = true
     run(async () => {
       const changed: number[] = []
       try {
-        await settleLost(started)
-        const model = modelCaretFor(started.behind)      // an edit since it began left its caret there
-        if (!model && started.saved === text) return ended && started.places && !isLostRange(started) ? started.places[1] : null
-        const range = model ? [model, model] as const : isLostRange(started) ? null : started.selected ? await rangeOf(started.selected) : started.places
+        const { range, isIn, isNew } = await rangeOfWord(started, text, !!ended, null)
+        if (isIn) return ended && range ? range[1] : null
         if (!range) {
           if (text) throw new RefusedEdit()      // told: the word is in no place
           return null
@@ -3231,19 +3279,51 @@ export function useFastDocViewEditor(options: {
         const format = started.format ?? caretFormatAt(start)      // (Bold pressed at that caret meanwhile: as a key typed there)
         if (format) caretFormat = null
         const after = await replace(start, end, text,
-          { ...continuingTyping(started.saved === undefined || model ? start : end, text), ...(format ? caretFormatFields(format) : {}) })
+          { ...continuingTyping(isNew ? start : end, text), ...(format ? caretFormatFields(format) : {}) })
         typedInModel(after, text)
         if (ended) return after
-        started.saved = text
-        started.places = [{ block: after.block, offset: after.offset - text.length, inModel: true }, { ...after, inModel: true }]
-        started.selected = null
+        wordSaved(started, text, after)
         return null
       } finally {
         ended?.()
         const others = changed.filter((index) => index !== started.drawnIn)
         if (others.length) fastDocument.refetchBlocks(others)
       }
-    }, true, { places: null })
+    }, true, { places: null, keepsDropped: true })
+  }
+  /**
+   * What the composed word takes the place of in the file now (`isIn`: it is there as it is). `typedAt`: the caret keys made right before it left, else where
+   * an edit since the word began left it (`isNew`: the word goes in anew there), else the range it began on, or what a save put in of it.
+   */
+  async function rangeOfWord(word: ModelComposition, text: string, isEnded: boolean, typedAt: Place | null): Promise<{ range: readonly [Place, Place] | null; isIn: boolean; isNew: boolean }> {
+    await settleLost(word)
+    const { again } = word
+    if (again) {
+      await settleLost(again)
+      if (again.saved !== undefined && again.places && !isLostRange(again)) {
+        const [start, end] = again.places
+        // begun anew, not as far as it was: a save has nothing to add yet
+        if (!isEnded && text.length < again.saved.length && again.saved.startsWith(text)) return { range: null, isIn: true, isNew: false }
+        // the word again: in the place of what was saved of it; another word: after it
+        const isSame = text.startsWith(again.saved)
+        word.places = [{ ...(isSame ? start : end) }, { ...end }]
+        word.selected = null
+        word.saved = isSame ? again.saved : undefined
+        word.again = undefined
+        waiting.delete(again)
+        return { range: word.places, isIn: word.saved === text, isNew: !isSame }
+      }
+    }
+    const model = typedAt ?? modelCaretFor(word.behind)
+    if (model) return { range: [model, model], isIn: false, isNew: true }
+    const range = isLostRange(word) ? null : word.selected ? await rangeOf(word.selected) : word.places
+    return { range, isIn: word.saved === text, isNew: word.saved === undefined }
+  }
+  /** A save has put `text`, what there is of the word, in the file: up to `after`. */
+  function wordSaved(word: ModelComposition, text: string, after: Place): void {
+    word.saved = text
+    word.places = [{ block: after.block, offset: after.offset - text.length, inModel: true }, { ...after, inModel: true }]
+    word.selected = null
   }
 
   /**
@@ -3404,9 +3484,7 @@ export function useFastDocViewEditor(options: {
       await write()
       written()
       const [start, end] = cut.places!
-      const action: FastDocViewEditAction = start.block === end.block && !start.isDocumentEdge && !end.isDocumentEdge
-        ? { action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: '' }
-        : { action: 'replace', block: start.block, offset: replacedOffset(start), endBlock: end.block, endOffset: replacedOffset(end), lines: [''] }
+      const action = replacingAction(start, end, '')
       if (isChanged()) throw new FastDocViewTextChanged()
       caret = { places: [{ ...start }, { ...start }], isLoose: true }
       waiting.add(caret)
@@ -3978,32 +4056,47 @@ export function useFastDocViewEditor(options: {
   function flush(): Promise<void> {
     // a hidden window draws no frames: the caret waits give up (a visible one lands them as usual)
     if (hostWindow.document.visibilityState === 'hidden') stopFrameWaits(false)
-    if (compositionStart?.composed !== undefined) putComposed(compositionStart, compositionStart.composed)
+    const word = compositionStart?.composed === undefined ? null : compositionStart
+    const isBehindKeys = replay.pending      // (the keys pressed before it go first)
+    if (word && !isBehindKeys) putComposed(word, word.composed!)
     sendTyping()
     const noteSent = options.beforeFlush?.()
     // the edits still running, not their carets (a caret waits for frames, which stop in a hidden or closing window)
-    return Promise.all([editsDone, flushWaitingKeys(), noteSent?.then(() => editsDone)]).then(() => undefined)
+    return Promise.all([editsDone, flushWaitingKeys(isBehindKeys ? word : null), noteSent?.then(() => editsDone)]).then(() => undefined)
   }
 
   /**
    * Keys still waiting for their caret when the page closes: typed at the caret's last place as edits (text, Enter,
    * Backspace within the text typed here); anything else is dropped with a warning.
    */
-  function flushWaitingKeys(): Promise<void> {
+  function flushWaitingKeys(composing: ModelComposition | null): Promise<void> {
     const keys = replay.takeAll()
+    if (composing) {
+      composing.isPut = true
+      keys.push({ type: 'insertText', data: composing.composed!, word: composing })
+    }
     if (keys.length === 0) return Promise.resolve()
-    for (const input of keys) input.onTaken?.()
+    for (const input of keys) if (!input.word) input.onTaken?.()
+    const moves = caretMoves
     // after the edit running now has reached the session (the keys were typed after it), from where it left the caret
-    return editsDone.then(() => {
+    return editsDone.then(async () => {
       const isLost = (input: FastDocViewReplayedInput) => input.refusals !== undefined && input.refusals !== refusals
-      for (const input of keys) if (input.cut && isLost(input)) waiting.delete(input.cut)
-      return typeClosingKeys(keys.filter((input) => !isLost(input)), closingCaret(), keys.filter((input) => isLost(input) && !input.isRepeat).length)
+      for (const input of keys) if (isLost(input)) {
+        if (input.cut) waiting.delete(input.cut)
+        if (input.word) input.onTaken?.()
+      }
+      const at = await typeClosingKeys(keys.filter((input) => !isLost(input)), closingCaret(), keys.filter((input) => isLost(input) && !input.isRepeat).length)
+      // a save alone: the caret is after them, for the next key (runNow does it for an input made in its turn)
+      if (!at || caretMoves !== moves) return
+      const caret: Place = { ...placeOnly(at), inModel: true }
+      if (!compositionStart) { caretAfterDrawnEdit(caret); return }
+      modelCaret = null      // the word's own place is known (wordSaved)
+      lastCaret = caret
     })
   }
 
   /** Where the keys left at close go: the caret's last place in the file's text. Null: its paragraph shows a field the drawing counts otherwise, where typing is refused (checkEditable). */
-  function closingCaret(): Place | null {
-    const at = lastCaret
+  function closingCaret(at = lastCaret): Place | null {
     const element = at && !at.inModel ? blockElement(at.block) : null
     if (!at || !element) return at
     const drawn = readDrawing(element)
@@ -4019,18 +4112,24 @@ export function useFastDocViewEditor(options: {
 
   /**
    * Types keys left at close, in order, from `at` (null: not known, they are dropped). A cut reads its range (documentEnd: a couple
-   * of blocks) and writes the clipboard first: the keys after it are typed once that is done, so none overtakes it.
+   * of blocks) and writes the clipboard first: the keys after it are typed once that is done, so none overtakes it. A composed word the same.
+   * `hasTyped`: `at` is where keys made here left the caret. Resolves with where they all left it (null: none was made).
    */
-  function typeClosingKeys(keys: FastDocViewReplayedInput[], at: Place | null, dropped: number, sent: Promise<boolean>[] = []): Promise<void> {
+  function typeClosingKeys(keys: FastDocViewReplayedInput[], at: Place | null, dropped: number, sent: Promise<boolean>[] = [], hasTyped = false): Promise<Place | null> {
     for (let index = 0; index < keys.length; index++) {
       const input = keys[index]!
       if (input.cut) {
         const rest = keys.slice(index + 1)
         // not made (refused, its text changed, the clipboard or the service failed): the text is still there, and no key is typed before it
-        return closingCut(input.cut).then((after) => typeClosingKeys(rest, after, after ? dropped : dropped + 1, sent))
+        return closingCut(input.cut).then((after) => typeClosingKeys(rest, after, after ? dropped : dropped + 1, sent, true))
+      }
+      if (input.word) {
+        const rest = keys.slice(index + 1), caret = at
+        return closingWord(input, hasTyped ? at : null, sent).then((made) => typeClosingKeys(rest, made.caret ?? caret, dropped + (made.isLost ? 1 : 0), sent, hasTyped || !!made.caret))
       }
       if (!at) { dropped++; continue }
       const place = at
+      hasTyped = true
       if ((input.type === 'insertText' || input.type === 'insertReplacementText') && input.data) {
         sent.push(sendClosing({ action: 'text', block: place.block, offset: place.offset, length: 0, text: input.data }, input.type))
         at = { block: place.block, offset: place.offset + input.data.length }
@@ -4059,7 +4158,45 @@ export function useFastDocViewEditor(options: {
       const lost = dropped + made.filter((one) => !one).length
       if (lost) tellKeysDropped(lost)
     })
-    return Promise.resolve()
+    return Promise.resolve(hasTyped ? at : null)
+  }
+
+  /**
+   * A composed word left at close (putComposed; no frames are awaited, as for the cut below), in its order among the keys: over what a save put in of it.
+   * A cancelled one takes that out. `typedAt`: where the keys before it left the caret. The caret after it (null: as it was).
+   */
+  async function closingWord(input: FastDocViewReplayedInput, typedAt: Place | null, sent: Promise<boolean>[]): Promise<{ caret: Place | null; isLost: boolean }> {
+    const word = input.word!, text = input.data ?? '', isEnded = !!input.action
+    try {
+      const { range, isIn, isNew } = await rangeOfWord(word, text, isEnded, typedAt)
+      if (isIn) return { caret: range && { ...range[1] }, isLost: false }
+      const [start, end] = range?.map((place) => closingCaret(place)) ?? [null, null]
+      if (!start || !end) return { caret: null, isLost: text !== '' }
+      const after = { block: start.block, offset: start.offset + text.length }
+      if (text || !samePlace(start, end)) {
+        const format = word.format ?? caretFormatAt(start)
+        const typed = { ...continuingTyping(isNew ? start : end, text), ...(format ? caretFormatFields(format) : {}) }
+        sent.push(sendClosing(replacingAction(start, end, text, typed), input.type).then((isMade) => {
+          if (!isMade && !isEnded) word.saved = undefined
+          return isMade
+        }))
+        typedInModel(after, text)
+      }
+      if (!isEnded) wordSaved(word, text, after)
+      return { caret: after, isLost: false }
+    } catch (error) {
+      console.warn('[FastDocView] a word composed while closing was not put in', { length: text.length, error })
+      return { caret: null, isLost: text !== '' }
+    } finally {
+      input.onTaken?.()
+    }
+  }
+
+  /** The edit that puts one line in the place of [start, end). */
+  function replacingAction(start: Place, end: Place, text: string, typed: TypedTextFields = {}): FastDocViewEditAction {
+    return start.block === end.block && !start.isDocumentEdge && !end.isDocumentEdge
+      ? { action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text, ...typed }
+      : { action: 'replace', block: start.block, offset: replacedOffset(start), endBlock: end.block, endOffset: replacedOffset(end), lines: [text] }
   }
 
   /**
@@ -4475,7 +4612,7 @@ export function useFastDocViewEditor(options: {
    * edit; shown pressed on the ribbon (selectionLooks). Dropped once the caret moves elsewhere or the text is typed (the
    * text after it joins that run and takes its formatting).
    */
-  let caretFormat: { at: Place; format: FastDocViewRunFormat; clear: boolean; moves: number } | null = null
+  let caretFormat: CaretFormat | null = null
   /** The two sides of a page number (no text in the drawing) are two places, when both are known. */
   const samePlace = (a: Place, b: Place) => a.block === b.block && a.offset === b.offset && (a.fields === undefined || b.fields === undefined || a.fields === b.fields)
   /** The caret format for a caret at `at` (null: none, or it was set at another place). */
@@ -4530,7 +4667,7 @@ export function useFastDocViewEditor(options: {
     return places && samePlace(places[0], places[1]) ? caretFormatAt(places[0]) : null
   }
   /** The edit fields of a caret format (a text edit typed at its place). */
-  const caretFormatFields = (pending: NonNullable<typeof caretFormat>) => ({ ...pending.format, ...(pending.clear ? { clearFormat: true } : {}) })
+  const caretFormatFields = (pending: CaretFormat) => ({ ...pending.format, ...(pending.clear ? { clearFormat: true } : {}) })
 
   /**
    * Word's "Clear character formatting" (Ctrl+Space; `resetParagraphs`: Home > Font "Clear All Formatting", which resets the
