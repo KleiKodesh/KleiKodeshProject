@@ -98,7 +98,7 @@ interface NotebookView {
   /** Word saved the file while edits are held: true keeps this version (saved over the file), false takes the file's. */
   keepMineOverChangedFile: () => boolean
   /** The user's version could not go over the file: saved beside it as `path` (or that failed too), then dropped here. */
-  keptAsCopy: (kept: { path: string; textOnly: boolean } | { error: unknown }) => void
+  keptAsCopy: (kept: { path: string; textOnly: boolean; editedTextOnly: boolean } | { error: unknown }) => void
   notify: (notice: NotebookNotice, path?: string) => void
   /** The notebook was deleted (from any window): the view leaves it. */
   deleted: () => void

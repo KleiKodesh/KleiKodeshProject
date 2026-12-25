@@ -525,6 +525,8 @@ public sealed class FastDocViewSaveCopyResult
     public string Path { get; set; } = "";
     /// <summary>The file changed outside so this body no longer fits its other parts: the copy holds the text, without formatting, pictures or notes.</summary>
     public bool TextOnly { get; set; }
+    /// <summary>A big document, its file changed outside: the rest of its text was in the file, so the copy holds the text of the edited paragraphs alone.</summary>
+    public bool EditedTextOnly { get; set; }
     /// <summary>Save As: the new file starts with no undo, because the old text it needs could not be kept (a full disk) or only the text was.</summary>
     public bool UndoDropped { get; set; }
 }
@@ -1287,7 +1289,8 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>
     /// The rescue when this version cannot be saved over the file (CannotOverwrite): the held edited version is written to
     /// a new file beside the notebook, "&lt;name&gt; (my version).docx" (a number added when that name is taken); the
-    /// original file is not touched and the edits stay held. User content, so it goes in the notebook's own folder.
+    /// original file is not touched and the edits stay held. Of a big document whose file changed, the edited paragraphs' text alone
+    /// (<see cref="FastDocViewSaveCopyResult.EditedTextOnly"/>). User content, so it goes in the notebook's own folder.
     /// </summary>
     public FastDocViewSaveCopyResult SaveEditsAsCopy(FastDocViewSaveCopyArgs args) =>
         Use(args.DocumentId, document =>
@@ -1311,6 +1314,11 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 bool textOnly = docx.SaveEditsAsCopy(copy);
                 return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
+            }
+            catch (DocxEditRefusedException refused) when (refused.Reason == global::FastDocView.Docx.DocxEditRefusal.ChangedOutside)
+            {
+                docx.SaveEditedTextAsCopy(copy);
+                return new FastDocViewSaveCopyResult { Path = copy, EditedTextOnly = true };
             }
             catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
             {

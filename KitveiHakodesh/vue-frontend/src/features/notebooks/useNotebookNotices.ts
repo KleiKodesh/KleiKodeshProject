@@ -20,7 +20,7 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   notebook.onChangedOutside(
     () => hostWindow.confirm(t('notebooks.changedOutsideKeepMine')),
     (kept) => {
-      if ('path' in kept) hostWindow.alert(t(kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
+      if ('path' in kept) hostWindow.alert(t(kept.editedTextOnly ? 'notebooks.cannotOverwriteEditedTextOnly' : kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
       else hostWindow.alert(t('notebooks.keepAsCopyFailed', { message: messageOf(kept.error) }))
     },
   )

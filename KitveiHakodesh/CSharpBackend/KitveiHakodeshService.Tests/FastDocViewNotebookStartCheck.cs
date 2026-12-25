@@ -349,6 +349,29 @@ public static class FastDocViewNotebookStartCheck
             documents.Close(again);
         }
         Edit(first, "revert");
+
+        // a big document (its text is read from the file, over WordIndexPolicy.DefaultSidecarThresholdBytes), changed by another program with an edit unsaved: the edited paragraphs are saved beside it
+        string big = Path.Combine(folder, "big.docx"), fill = new string('x', 10_000);
+        string BigBody(string word) => string.Concat(Enumerable.Range(0, 1000).Select(i => $"<w:p><w:r><w:t>{word} {i} {fill}</w:t></w:r></w:p>"));
+        WriteDocx(big, BigBody("line"));
+        string bigId = documents.Open(big).DocumentId;
+        Edit(bigId, "start");
+        Edit(bigId, "text", 7, "typed ");
+        WriteDocx(big + ".new", BigBody("other"));
+        File.Move(big + ".new", big, overwrite: true);
+        FastDocViewSaveCopyResult beside;
+        try { beside = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = bigId }); }
+        catch (Exception exception) { beside = new FastDocViewSaveCopyResult { Path = exception.GetType().Name }; }
+        Expect(beside is { EditedTextOnly: true, TextOnly: false } && File.Exists(beside.Path), $"a big file changed outside: the edits are saved beside it ({Path.GetFileName(beside.Path)})");
+        if (File.Exists(beside.Path))
+        {
+            string besideId = documents.Open(beside.Path).DocumentId;
+            FastDocViewEditResult edited = Edit(besideId, "start");
+            string text = TextOf(besideId, 0);
+            Expect(edited.BlockCount == 1 && text.StartsWith("typed line 7 ", StringComparison.Ordinal), $"it holds the paragraph typed in, alone ({edited.BlockCount}: {text[..Math.Min(20, text.Length)]})");
+            Edit(besideId, "revert");
+        }
+        Edit(bigId, "revert");
         Console.WriteLine(failures == 0 ? "Save As undo selftest: all ok" : $"Save As undo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
