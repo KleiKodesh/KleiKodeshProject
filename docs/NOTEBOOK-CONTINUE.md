@@ -93,6 +93,7 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
    wip/small-change-page), autosave, large pastes, large formatting, pictures, unequal columns,
    white space of a w:t without xml:space="preserve" (Word drops it, we draw it), a list item whose paragraph mark is deleted (Word
    gives it no number: 51683317755), an IME over two paragraphs takes out the next row (Chromium; seen in a test page),
+   FastDocView --list-fold: 3 checks red on master c08470fe too (harness 51689448186; the code or the test: not checked),
    and the rest of Word's Layout and Insert tabs (line numbers, hyphenation, blank page, page numbers, date and time).
 
 Read of all this: a run named green or red was read; anything else is NOT checked.
@@ -121,12 +122,15 @@ Read the diff against its parent before use; never merge one into master.
   (page-checks and random-pages only on the Layout and random-check branches: dispatch with that ref). App: branch-check.yml, notebook-live.yml, speed-audit.yml.
 - Speed is compared only inside one run. LibreOffice's install fails now and then: re-run the failed job.
 
-## Open questions to the user (nothing waits on them)
-2. A Word file whose table of contents was never filled in: keep showing our own list of headings? (suggested: yes)
-3. May people type inside a table of contents? LibreOffice locks it, Word allows it. (suggested: as Word)
-4. A numbered paragraph at a section's end holding only a line or page break: Word counts it, LibreOffice does not.
-   (suggested: as Word)
-5. Later: place of watermark / page colour / borders, a Bookmark button, Go to page, deleting the old temp branches (only the user can): app
+## Decisions (user, 2026-12-25: questions go to a consultant agent on the Fable model, and its answer is acted on)
+Only the user can still approve: deleting branches or others' work, permissions, a release, showing the notebook editor to users.
+1. A table of contents that was never filled in: keep showing our own list of headings; a save leaves the field as Word wrote it
+   (to check: what LibreOffice's handleToc shows, and a harness check of the field's bytes).
+2. Typing inside a table of contents: locked, as LibreOffice (tox.cxx SwTOXBase: m_bProtected); text typed there in Word is kept.
+3. A numbered paragraph at a section's end holding only a break: counted, as Word (built in step 4).
+4. Watermark / page colour / borders, a Bookmark button, Go to page: decided when their step comes, from LibreOffice's source.
+5. Landing order: ONE FETCH, then UNDONE LETTER merged on top of it before its live run, then undo-caret.
+For the user alone: deleting the old temp branches: app
    pages-layout-bisect-scroller-old, -aim-old, -no-floor, -no-guard, -head-old-scroller; scroller bisect-no-floor,
    bisect-no-guard; FDV bisect/bug59058; the paused-1224 ones once used.
 
