@@ -16,7 +16,7 @@ export interface FastDocViewEditResult {
   /** The copy's version with this edit in it (FastDocViewBlocks.version) */
   version: number
   caretBlock: number
-  /** 'insertTable' / 'table' / 'splitCell' / 'undo' / 'redo': the caret's place in `caretBlock` */
+  /** 'insertTable' / 'table' / 'splitCell' / 'undo' / 'redo': the caret's place in `caretBlock`; 'join': where the two paragraphs met */
   caretOffset?: number
   hasEdits: boolean
   canUndo: boolean

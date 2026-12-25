@@ -245,24 +245,11 @@ watch(
   () => scheduleRerun(),
 )
 
-// The index builds in the background; a search issued before the first segments
-// flush returns 'indexNotReady' and the results area shows that error until the
-// user searches again. Re-run the pending search automatically the moment the
-// index becomes searchable, so results appear without a manual retry.
-watch(
-  () => indexingState.value.isReady,
-  (ready, wasReady) => {
-    if (ready && !wasReady && searchError.value === 'indexNotReady' && executedQuery.value) {
-      handleSearch(executedQuery.value)
-    }
-  },
-)
-
 // A NEW search starts at the top of its OWN result list. The saved scroll position is
 // per-tab (not per-query), so without clearing it here the previous search's index would be
 // restored into the new results -- the list would open mid-way instead of at the first hit.
-// Only user-initiated NEW searches call this: the filter/sort and index-ready watchers above
-// re-run the SAME query and must keep the user where they were.
+// Only user-initiated NEW searches call this: the filter/sort watchers above and
+// the re-run once the index is ready run the SAME query and must keep the user where they were.
 function resetScrollForNewSearch() {
   // Back/Forward (and picking a search row from the address-bar dropdown) patches
   // `searchRestore` and `searchQuery` in the SAME patch, so this runs for that navigation

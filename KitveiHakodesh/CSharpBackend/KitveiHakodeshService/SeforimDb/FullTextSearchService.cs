@@ -87,16 +87,21 @@ public sealed class FullTextSearchService
 
     public Task StreamSearch(
         string query, int maxWordDistance, bool requireOrdered, int contextWords,
-        Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterLineId = 0,
+        Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterPosition = 0,
         IReadOnlyList<global::KitveiHakodesh.Core.SeforimDb.BookSelectionRule>? selection = null,
         IReadOnlyCollection<int>? atBookIds = null,
-        IReadOnlyList<FtsSearchedScope>? searchedScopes = null, byte[]? skipPositions = null) =>
-        _coordinator.StreamSearch(query, maxWordDistance, requireOrdered, contextWords, emit, clientCt, resumeAfterLineId,
-            selection: selection, atBookIds: atBookIds, searchedScopes: searchedScopes, skipPositions: skipPositions);
+        IReadOnlyList<FtsSearchedScope>? searchedScopes = null, byte[]? skipPositions = null, string? indexStamp = null,
+        bool afterOthers = false) =>
+        _coordinator.StreamSearch(query, maxWordDistance, requireOrdered, contextWords, emit, clientCt, resumeAfterPosition,
+            selection: selection, atBookIds: atBookIds, searchedScopes: searchedScopes, skipPositions: skipPositions, indexStamp: indexStamp,
+            afterOthers: afterOthers);
 
-    public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds, int maxWordDistance, bool requireOrdered, int contextWords,
-                                           IReadOnlyList<long>? positions = null, bool relevanceOnly = false) =>
-        _coordinator.EvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords, positions, relevanceOnly);
+    public FtsHitPlace HitPlace(long lineId, IReadOnlyList<int> marks) => _coordinator.HitPlace(lineId, marks);
+
+    public string? IndexStamp() => _coordinator.IndexStamp();
+
+    public FtsMarkedLines MarkLines(byte[] matcher, IReadOnlyList<long> lineIds, int contextWords) =>
+        _coordinator.MarkLines(matcher, lineIds, contextWords);
 
     public Task StreamIndexingProgress(Func<FtsIndexStatus, Task> emit, CancellationToken ct) =>
         _coordinator.StreamIndexingProgress(emit, ct);

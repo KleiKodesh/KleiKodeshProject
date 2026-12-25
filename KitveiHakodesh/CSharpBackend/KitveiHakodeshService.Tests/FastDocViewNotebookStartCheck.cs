@@ -167,6 +167,11 @@ public static class FastDocViewNotebookStartCheck
         Expect(undoFirst.ChangedBlocks is { } b && b.SequenceEqual(expected), $"then the first Replace All's undo tells its blocks ({undoFirst.ChangedBlocks?.Length ?? -1} numbers)");
         Expect(TextOf(1) == "line 1" && TextOf(3) == "part 3 ab" && TextOf(9) == "line 9 ab" && TextOf(4) == "line 4",
                $"after the last undo the texts are the file's ({TextOf(1)} | {TextOf(3)} | {TextOf(9)} | {TextOf(4)})");
+        // a join says where the two paragraphs met: the other views' carets in the second one go there with their letters
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = 30, Offset = 2 });
+        FastDocViewEditResult met = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "join", Block = 30 });
+        Expect(met is { CaretBlock: 30, CaretOffset: 2 }, $"a join tells where the paragraphs met ({met.CaretBlock}, {met.CaretOffset})");
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
         // two Enters far from each other undone at once: each its own range, in the order undone
         foreach (int block in new[] { 20, 200 }) documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "split", Block = block, Offset = 2 });
         FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });

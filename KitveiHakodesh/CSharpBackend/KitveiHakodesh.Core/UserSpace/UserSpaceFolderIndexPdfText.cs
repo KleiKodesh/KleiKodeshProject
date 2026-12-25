@@ -433,8 +433,9 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             {
                 if (entry.IsRemoved) return;
                 // normal priority: a low-priority merge starves on Windows (the engine's build notes); short and bounded
-                entry.Engine.OpenWriter(0, threads: 1, lowPriority: false).MergeAndClose();
-                UserSpaceFolderIndexPass.BuildFmSidecar(entry);
+                // a cancel stops either; what was committed stays, and a later open of the index merges it in the background
+                using (UserSpaceWriter writer = entry.Engine.OpenWriter(0, threads: 1, lowPriority: false)) writer.MergeAndClose(token.Token);
+                UserSpaceFolderIndexPass.BuildFmSidecar(entry, token.Token);
                 int documents = entry.Engine.Documents().Count;
                 lock (entry.State) entry.State.Documents = documents;
             }

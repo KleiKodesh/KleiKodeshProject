@@ -128,7 +128,10 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       await caretInWord(composed)
       const session = await page.context().newCDPSession(page)
       const wrong = []
-      let text = before, at = 4
+      // the word goes in after the undo; the next time round the undo takes the x and that word back in one step, as VS Code: a composition and
+      // a key are both TypingOther, no undo stop between them (cursorTypeEditOperations.ts CompositionOperation / SimpleCharacterTypeOperation.getEdits,
+      // shouldPushStackElementBetween; cursor.ts endComposition sets none)
+      const text = `${before.slice(0, 4)}נס${before.slice(4)}`
       for (const pause of [0, 10, 20]) {
         await page.keyboard.press('x')
         await page.keyboard.press('Control+z')
@@ -139,8 +142,6 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
         await page.waitForTimeout(150)
         await session.send('Input.insertText', { text: 'נס' })
         await settled()
-        text = `${text.slice(0, at)}נס${text.slice(at)}`
-        at += 2
         const shown = await textOf(composed)
         if (shown !== text) wrong.push(`${pause} ms: "${shown}", not "${text}"`)
       }

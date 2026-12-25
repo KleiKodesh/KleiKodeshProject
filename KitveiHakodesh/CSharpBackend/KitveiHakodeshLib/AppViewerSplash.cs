@@ -196,7 +196,8 @@ namespace KitveiHakodeshLib
             {
                 if (!loaded || !IsContentReady || splash.IsDisposed) return;
                 splash.Parent?.Controls.Remove(splash);
-                splash.Dispose();
+                splash.Dispose();   // its animation thread ends with it (SplashOverlay.Dispose closes the stage)
+                PdfOpenLog.Log("startup", "startup picture removed: the page drew its window");
             };
             EventHandler onReady = null;
             onReady = (s, e) => { ContentReady -= onReady; if (!splash.IsDisposed) splash.BeginInvoke(tryRemove); };

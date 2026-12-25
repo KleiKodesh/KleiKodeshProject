@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
 const noted = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: vi.fn() }))
+const paragraphRead = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewParagraphText: paragraphRead, fastDocViewSaveEdits: vi.fn() }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 100 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: noted })),
@@ -11,7 +12,7 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
 
 import { useNotebookDocument } from './useNotebookDocument'
 
-afterEach(() => { edit.mockReset(); noted.mockReset() })
+afterEach(() => { edit.mockReset(); noted.mockReset(); paragraphRead.mockReset() })
 
 /** What the open copy's views are told when the service answers an undo with `answer`. */
 async function toldOnUndo(answer: object) {
@@ -59,6 +60,64 @@ describe("another view's edit made before an edit that waits its turn", () => {
     expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, textChange: { offset: 0, length: 0, text: 'abc' } })
     expect(edit.mock.calls.filter(([, action]) => action.action === 'text').map(([, action]) => [action.action, action.offset])).toEqual([['text', 0], ['text', 7]])
     expect(notebook.knownText(3)).toBeUndefined()      // the text it was sent with lacks the other view's
+    await notebook.close()
+  })
+  it("both drawn in one paragraph, neither moved: neither view's text is taken for the file's", async () => {
+    edit.mockImplementation(answered)
+    const mine = useNotebookDocument(), other = useNotebookDocument()
+    for (const one of [mine, other]) await one.load({ folder: '', categoryPath: [], title: 'x', filePath: 'both.docx' })
+    await Promise.all([other.edit({ action: 'text', block: 3, offset: 4, length: 0, text: 'XY' }, { text: 'abcdXY', origin: {} }, {}),
+      mine.edit({ action: 'text', block: 3, offset: 2, length: 0, text: 'Q' }, { text: 'abQcd', origin: {} }, {})])      // the file: abQcdXY
+    expect(mine.knownText(3)).toBeUndefined()
+    expect(other.knownText(3)).toBeUndefined()
+    await mine.close()
+    await other.close()
+  })
+  // the random probe's seeds 1, 5 and 75, two views: the older text stayed, and every key there was refused
+  it('drawn while the other view reads the paragraph: the text read before it is not kept', async () => {
+    edit.mockImplementation(answered)
+    let answer!: (text: string) => void
+    paragraphRead.mockImplementationOnce(() => new Promise<string>((resolve) => { answer = resolve }))
+    const mine = useNotebookDocument(), other = useNotebookDocument()
+    for (const one of [mine, other]) await one.load({ folder: '', categoryPath: [], title: 'x', filePath: 'read.docx' })
+    const read = mine.paragraphText(3)
+    await vi.waitFor(() => expect(paragraphRead).toHaveBeenCalled())
+    const drawn = other.edit({ action: 'text', block: 3, offset: 0, length: 0, text: 'XY' }, { text: 'XYabcd', origin: {} }, {})
+    answer('abcd')
+    expect(await read).toBe('abcd')
+    await drawn
+    expect(mine.knownText(3)).toBe('XYabcd')
+    await mine.close()
+    await other.close()
+  })
+  it('asked for before letters were drawn and read after: not kept; a text an edit not drawn waits to change is asked again', async () => {
+    edit.mockImplementation(answered)
+    paragraphRead.mockImplementation(async () => 'abcd')
+    const mine = useNotebookDocument(), other = useNotebookDocument()
+    for (const one of [mine, other]) await one.load({ folder: '', categoryPath: [], title: 'x', filePath: 'asked.docx' })
+    const first = other.edit({ action: 'text', block: 5, offset: 0, length: 0, text: 'z' }, undefined, {})
+    const read = mine.paragraphText(3)      // behind that edit
+    const typed = mine.edit({ action: 'text', block: 3, offset: 4, length: 0, text: 'x' }, { text: 'abcdx', origin: {} }, {})
+    await Promise.all([first, read, typed])
+    expect(mine.knownText(3)).not.toBe('abcd')
+    await mine.paragraphText(4)
+    expect(mine.knownText(4)).toBe('abcd')
+    const waits = mine.edit({ action: 'text', block: 4, offset: 0, length: 1, text: '' }, undefined, {})
+    expect(mine.knownText(4)).toBeUndefined()
+    await waits
+    await mine.close()
+    await other.close()
+  })
+  it('an Enter, a join and a replace over paragraphs say where they were made', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: action.action === 'split' ? 101 : 100, caretOffset: 7, hasEdits: true, recovered: false, droppedEdits: false }))
+    const notebook = useNotebookDocument()
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'where.docx' })
+    noted.mockClear()
+    await notebook.edit({ action: 'split', block: 3, offset: 2 }, { origin: {} })
+    await notebook.edit({ action: 'join', block: 3 }, { origin: {} })
+    await notebook.edit({ action: 'replace', block: 3, offset: 1, endBlock: 4, endOffset: 2, lines: ['a', 'b'] }, { origin: {} })
+    expect(noted.mock.calls.map(([change]) => change.replaced)).toEqual([
+      { offset: 2, endBlock: 3, endOffset: 2, lines: ['', ''] }, { offset: 7, endBlock: 4, endOffset: 0, lines: [''] }, { offset: 1, endBlock: 4, endOffset: 2, lines: ['a', 'b'] }])
     await notebook.close()
   })
   it('its place lost: refused, the edit is not sent to the service', async () => {

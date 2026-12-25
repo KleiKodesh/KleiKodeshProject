@@ -973,12 +973,25 @@ export type FolderIndexSearchFrame = {
   unreadableHits: number
   /** First frame: the search's id, for its hits' snippets (`folderIndexSnippets`). */
   searchId?: number
+  /** First frame: what the searched folders' indexes held (`folderIndexStamp` gives the same text while nothing in them changed). */
+  indexStamp?: string
+}
+
+/** What the folder indexes hold now under `folders`, as one text ("" = no connected index holds them): kept results are current while
+ *  it equals their search's `indexStamp`. */
+export async function folderIndexStamp(folders: string[]): Promise<string> {
+  return (await serviceCall<{ stamp: string }>('userSpaceFolderIndexStamp', { folders })).stamp
+}
+
+/** The index holding `path` takes in its changed files; resolves when that is over, whether or not the file could be read. */
+export async function folderIndexUpdateFile(path: string, signal: AbortSignal): Promise<void> {
+  await serviceCall('userSpaceFolderIndexUpdateFile', { path }, signal, { background: true })
 }
 
 /**
  * The snippets of an indexed search's hits the page shows (sent pending: path and relevance only), by their place in the search's
  * order and their line ids. A stale `searchId` (a restored tab) makes the service search `options` over `folders` again; the answer
- * names the id to ask with next. The chunk holds the hits in the order asked (an unreadable one: empty text). A PDF hit's page is
+ * names the id to ask with next. The chunk holds the hits in the order asked (an unreadable one: empty text; one whose file changed since the search: flag bit 4). A PDF hit's page is
  * read again by the service (PDFium) for its snippet.
  */
 export async function folderIndexSnippets(request: {
