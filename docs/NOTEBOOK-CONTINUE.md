@@ -50,10 +50,10 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
 6. CUT SPEED: FDV wip/cut-speed-2 6a1ed1e0 (merged onto the joined landing, local tests green; EditSpeed bench on GitHub still to run).
 7. THE GAP FIX: rows after a hole in the page layout vanish (27 s) after an Enter near the top. One fix for list numbers,
    Enter and Layout: FDV wip/gap-fix-2 4712aef0 (rowsAfterEditCheck.mjs red before, green after; in QA).
-8. LIST NUMBERS: FDV wip/list-numbers 19860748, app 040aa564 (live 51553942999 red). QA's 2 musts + 5 shoulds partly
-   written in snapshots fold (FDV) and foldapp (app), unbuilt. Tell only items of a list whose counter changed.
-   Also here: after a changed block count both caches keep and shift the blocks no list renumbers (pagedBlockCache.ts splice, the app's
-   markStaleFrom), and pagedLayout.ts:720 asks ahead only while the edit has pages to replace (held Enter in Pages: 920 asks).
+8. LIST NUMBERS: FDV wip/list-numbers-2 (rewritten 2026-12-25 on cut speed + gap fix; the older list-numbers, fold and foldapp are
+   superseded). An anchor keeps what its span does to the counters, so an Enter reads two spans at most and names exactly the lists and
+   levels that moved; index version 35. Commit 1 green; commit 2 (what is told, the paged cache) has reds being fixed; commit 3 (the app)
+   next: held Enter in the Pages view must then ask few times.
 9. UNDO NEXT: FDV wip/undo-follow-up f5a1675b (undo-next merged in); harness 51553950491 (8d1fca77) and branch
    check 51554908870 (app ecba8b78) were green; full live not run.
 10. LAYOUT TAB: FDV pages-layout-rebased-4 (newest tip), app c1ede08d, scroller pages-layout-rebased 71a5452. Harness and
@@ -65,7 +65,10 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
 11. REPLACE ALL in Pages view: FDV wip/replace-pages-2 b12ea2f5, app f883497dc, on top of the Layout tab.
    Done = Replace All, undo, redo and the longest frame at or under Monaco in every round of one notebook-live run
    (only_replace_speed=true).
-12. ENTER: app wip/keep-rows a10fb4cf (FDV wip/keep-rows-pages ebaea56c, scroller wip/keep-rows 42bc93b2): branch check
+12. ENTER, state 2026-12-25: wip/keep-rows-3 in all three repos replaces the older keep-rows branches named below (merged with the gap
+   fix, step 7). Second window, held Enter: key to paint 28 ms (Monaco 20), 61 asks, in the file after 1.3 s (goal 1 s). Red in the full
+   live run 51701709303 (keep-rows-2): the reader's place on a scroll in the turn of an Enter, and on the Pages view switched to there.
+   Older notes: app wip/keep-rows a10fb4cf (FDV wip/keep-rows-pages ebaea56c, scroller wip/keep-rows 42bc93b2): branch check
    green, live 51558446655 red in its two new checks. wip/instant-enter must NOT land (Enter 186 to 75 ms, but joins and
    letters over a selection far slower). Order of the work: only rows in reach mounted (snapshot t1-scr-rows), rows 11
    and 6 of the audit, join and replaced selection drawn in the key's turn, undo / redo, then 10, 9, 12, 7.
@@ -94,6 +97,8 @@ Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished wo
    gives it no number: 51683317755), an IME over two paragraphs takes out the next row (Chromium; seen in a test page),
    FastDocView --list-fold: 3 checks red on master c08470fe too (harness 51689448186; the code or the test: not checked),
    and the rest of Word's Layout and Insert tabs (line numbers, hyphenation, blank page, page numbers, date and time).
+20. AFTER ALL OF THE ABOVE (user, 2026-12-25): go on with more features modelled on MS Word: the ribbon roadmap in
+   KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md, item 4, tab by tab, Home first, same rules and proofs.
 
 Read of all this: a run named green or red was read; anything else is NOT checked.
 
