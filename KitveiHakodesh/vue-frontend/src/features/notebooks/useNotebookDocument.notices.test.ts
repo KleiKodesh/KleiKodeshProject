@@ -16,7 +16,7 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
 
 import { createPinia, setActivePinia } from 'pinia'
 import { useBookViewStore } from '@/stores/bookViewStore'
-import { useNotebookDocument } from './useNotebookDocument'
+import { heldFile, useNotebookDocument } from './useNotebookDocument'
 
 const STARTED = { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
 afterEach(() => { edit.mockReset(); keptVersions.mockReset(); keptVersions.mockResolvedValue([]); openShared.mockReset(); saveEdits.mockReset() })
@@ -118,6 +118,33 @@ describe('a version another program saved meanwhile', () => {
     await one.notebook.close()
     expect([asked.mock.calls.length, saveCopy.mock.calls, reverts()]).toEqual([0, [['one', { asKept: true }]], 1])
     expect(saveEdits.mock.calls.every(([, overwrites]) => !overwrites)).toBe(true)
+  })
+  it('nothing of this one can stand beside it (whole paragraphs were deleted): the next view is told', async () => {
+    const one = await edited('nothing-kept.docx')
+    saveCopy.mockResolvedValue({ path: '', nothingToKeep: true })
+    await one.notebook.close()
+    const next = view()
+    await next.show('nothing-kept.docx')
+    expect(next.notices).toEqual(['droppedEdits'])
+    await next.notebook.close()
+  })
+  it('a save asked for a file no view shows any more: told where this version went, and only then as saved', async () => {
+    const one = await edited('asked.docx')
+    saveCopy.mockRejectedValueOnce(new Error('the disk is full')).mockResolvedValue({ path: 'asked (kept 1).docx' })
+    await one.notebook.close()
+    const file = heldFile({ folder: '', categoryPath: [], title: 'x', filePath: 'asked.docx' })
+    expect(file.hasUnsavedChanges()).toBe(true)
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ ...STARTED, keptVersionPaths: action.action === 'start' ? ['asked (kept 1).docx'] : [] }))
+    expect(await file.save()).toBe(true)
+    expect(one.notices).toEqual(['keptVersion'])
+    expect(keptVersions).toHaveBeenCalledWith('asked.docx', ['asked (kept 1).docx'])
+  })
+  it('the file\'s taken: nothing is left to save, and it is not told as saved', async () => {
+    const one = await edited('taken.docx')
+    one.notebook.onChangedOutside(() => false, () => {})
+    expect(await one.notebook.saveHeld()).toBe(false)
+    expect(one.notebook.hasUnsavedEdits.value).toBe(false)
+    await one.notebook.close()
   })
   it('with a view: the edits stay when keeping them as a copy fails', async () => {
     const one = await edited('copy-fails.docx')

@@ -6,6 +6,9 @@ import type { useNotebookDocument } from './useNotebookDocument'
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+/** The service says so in the kept version's name (DocxSetAside.NewKeptPathFor). */
+const isTextOnly = (keptPath: string) => /\(text only\) \(kept [^/\\]*$/.test(keptPath)
+
 /**
  * What a notebook view tells its user, in the window it is drawn in: a failed save, edits the journal could not bring
  * back, Word holding or changing the file (keep this version or take the file's; a version that cannot go over the file
@@ -27,7 +30,7 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   // `stays`: what the user cannot learn again, or that a "saved" or a failed opening right after it would cover
   notebook.onNotice((notice, path, count, onEnd) => {
     if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000, stays: true, onEnd })
-    else if (notice === 'keptVersion') showToast(t('notebooks.keptVersion', { count: count! }), { duration: 10000, stays: true, onEnd, onClick: () => { void revealFileInFolder(path!) } })
+    else if (notice === 'keptVersion') showToast(t('notebooks.keptVersion', { count: count! }) + (isTextOnly(path!) ? ' ' + t('notebooks.keptVersionTextOnly') : ''), { duration: 10000, stays: true, onEnd, onClick: () => { void revealFileInFolder(path!) } })
     else if (notice === 'undoDropped') showToast(t('notebooks.undoDropped'), { variant: 'error', duration: 8000, stays: true })
     else if (notice === 'undoDroppedReopened') showToast(t('notebooks.undoDroppedReopened'), { duration: 8000, stays: true })
     else if (notice === 'recovered') onRecovered()

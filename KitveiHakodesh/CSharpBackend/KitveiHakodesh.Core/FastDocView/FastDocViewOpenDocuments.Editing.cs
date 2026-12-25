@@ -1349,12 +1349,13 @@ public sealed partial class FastDocViewOpenDocuments
             try
             {
                 bool textOnly = docx.SaveEditsAsCopy(copy);
+                if (textOnly && asKept) copy = NamedTextOnly(copy, path);
                 return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
             }
             catch (DocxEditRefusedException refused) when (refused.Reason == global::FastDocView.Docx.DocxEditRefusal.ChangedOutside)
             {
                 if (!docx.SaveEditedTextAsCopy(copy)) return new FastDocViewSaveCopyResult { EditedTextOnly = true, NothingToKeep = true };
-                return new FastDocViewSaveCopyResult { Path = copy, EditedTextOnly = true };
+                return new FastDocViewSaveCopyResult { Path = asKept ? NamedTextOnly(copy, path) : copy, EditedTextOnly = true };
             }
             catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
             {
@@ -1362,6 +1363,15 @@ public sealed partial class FastDocViewOpenDocuments
             }
             catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
         }
+    }
+
+    /// <summary>A kept version is told of by its path alone, maybe after a restart: that it holds text only stands in its name.</summary>
+    private static string NamedTextOnly(string copy, string path)
+    {
+        string named = DocxSetAside.NewKeptPathFor(path, isTextOnly: true);
+        try { File.Move(copy, named); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return copy; }      // it stands, under the plain name
+        return named;
     }
 
     /// <summary>For tests: runs when a Save As has just put its file in place.</summary>

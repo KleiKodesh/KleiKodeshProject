@@ -29,6 +29,7 @@
   "undoDroppedReopened": "The file was opened again (it may have changed in another program), so earlier changes can no longer be undone.",
   "droppedEdits": "Unsaved changes from last time could not be restored: since then the file was changed in another program, or the app was updated.",
   "keptVersion": "Another version of this file was kept beside it (a save did not finish, or another program saved the file meanwhile). Click to show it in its folder. | {count} other versions of this file were kept beside it (a save did not finish, or another program saved the file meanwhile). Click to show the newest in its folder.",
+  "keptVersionTextOnly": "It holds the text alone, without formatting, pictures or notes.",
   "rescued": {
     "title": "Your unsaved changes were kept in a separate file",
     "text": "The file \"{name}\" was changed in another program before your changes were saved.\nThe file is shown as it is now. Your version was saved here:\n{path}",
