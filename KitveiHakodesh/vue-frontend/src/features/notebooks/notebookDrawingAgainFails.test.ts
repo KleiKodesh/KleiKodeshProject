@@ -33,6 +33,10 @@ vi.mock('@/webview-host/notebooksApi', async (original) => ({
     }
     return { blockCount: service.texts.length, version: service.version, caretBlock: -1, hasEdits: action.action === 'split', canUndo: false, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
   },
+  fastDocViewEditHistory: async () => {
+    if (service.failing.has('history')) throw new Error('history failed')
+    return { undo: [], redo: [] }
+  },
   fastDocViewSaveEdits: async () => {
     service.saves++
     return { summary: { ...service.counted(), documentId: `saved-${service.saves}` }, changedOutside: false, cannotOverwrite: false, historyKept: true }
@@ -102,7 +106,7 @@ async function openedEditor(filePath = 'C:/again.docx') {
 
 it('an Enter the service fails and the drawing again after it fails too: the reader sees the error, no ask waits for ever, "try again" draws the file', async () => {
   const { notebook, view, pressEnter } = await openedEditor()
-  service.failing.add('split').add('flush')
+  service.failing.add('split').add('flush').add('history')
   service.asked.length = 0
   let there = 'not drawn'
   pressEnter(() => {
@@ -113,7 +117,7 @@ it('an Enter the service fails and the drawing again after it fails too: the rea
   expect(there).toBe('had')
   expect(view.unacknowledgedDraws()).toBe(0)
   expect(view.asksUnderWay()).toBe(0)
-  expect(String(view.readError.value)).toContain('flush failed')
+  expect(String(view.readError.value)).toContain('history failed')
   expect(view.blockCount.value).toBe(300)          // the file has no such paragraph
   expect(view.isBlockFresh(200)).toBe(false)          // drawn one row down: the scroller asks for its window again (refetchVersion)
   await view.ensureBlocks(200, 220)
@@ -122,7 +126,7 @@ it('an Enter the service fails and the drawing again after it fails too: the rea
 
   await view.retryRead()          // still failing: still told
   await wait()
-  expect(String(view.readError.value)).toContain('flush failed')
+  expect(String(view.readError.value)).toContain('history failed')
 
   service.failing.clear()
   await view.retryRead()

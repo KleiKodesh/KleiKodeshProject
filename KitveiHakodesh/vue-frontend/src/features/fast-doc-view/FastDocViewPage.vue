@@ -1700,8 +1700,8 @@ async function openNoteEditor(block: number, ordinal: number, kind: FastDocViewN
 /** The note read again after an edit; null when its reference is gone (an undo) or names another note. */
 async function readEditedNote(note: EditedNote): Promise<NoteContent | null> {
   try {
-    const { noteId, html, paragraphs } = await props.editing!.noteText(note.block, note.ordinal)
-    return noteId === note.noteId ? { html, paragraphs } : null
+    const { noteId, noteKind, html, paragraphs } = await props.editing!.noteText(note.block, note.ordinal)
+    return noteId === note.noteId && noteKind === note.kind ? { html, paragraphs } : null
   } catch (error) {
     console.warn('[FastDocView] the note typed in is not there any more', { block: note.block, ordinal: note.ordinal, error })
     return null
@@ -1735,7 +1735,7 @@ const noteFieldOf = (note: EditedNote) => ({
   content: note.content,
   clickedAt: note.clickedAt,
   drawn: () => drawnNote(note),
-  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId }), edits)),
+  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
   undo: (redo: boolean, steps: number) => editor!.undoInNote(redo, steps),
   read: () => readEditedNote(note),
   isRevealing: () => revealsUnderWay > 0,

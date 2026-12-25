@@ -216,6 +216,10 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\NotebookFileDeletion.cs">
       <Link>Core\LocalFiles\NotebookFileDeletion.cs</Link>
     </Compile>
+    <!-- The names of the files a save leaves beside a notebook: one source with FastDocView. -->
+    <Compile Include="..\..\FastDocView\FastDocView\Docx\DocxSetAside.cs">
+      <Link>Core\LocalFiles\DocxSetAside.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfReadOnlyMark.cs">
       <Link>Core\LocalFiles\PdfReadOnlyMark.cs</Link>
     </Compile>

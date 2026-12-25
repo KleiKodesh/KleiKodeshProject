@@ -9,19 +9,17 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 // with `import { showToast } from '@/composables/useToast'`.
 // Also mounted in each detached window (DetachedWindow.vue): each copy shows the
 // banner only when it was raised in its own window.
-const { message, variant, progress, onClick, targetWindow, dismissToast } = useToast()
+const { message, variant, progress, onClick, targetWindow, closeToast, dropToastsOf } = useToast()
 const hostWindow = useHostWindow()
 const isHere = computed(() => targetWindow.value === hostWindow)
 
 function onBannerClick() {
   const run = onClick.value
-  dismissToast()
+  closeToast()
   run?.()
 }
 
-onBeforeUnmount(() => {
-  if (isHere.value) dismissToast()
-})
+onBeforeUnmount(() => dropToastsOf(hostWindow))
 </script>
 
 <template>
@@ -63,7 +61,7 @@ onBeforeUnmount(() => {
             <span class="toast-progress-percent">{{ progress }}%</span>
           </span>
         </span>
-        <button v-if="onClick" class="toast-close" :title="$t('components.close')" @click.stop="dismissToast()">
+        <button v-if="onClick" class="toast-close" :title="$t('components.close')" @click.stop="closeToast()">
           <IconDismiss16Regular />
         </button>
       </div>

@@ -87,7 +87,23 @@ export function cellParagraphIn(from: string, to: string, offset: number): { sta
 }
 /** The place of {@link cellParagraphIn} alone. */
 export function sameCellParagraph(from: string, to: string, offset: number): number | null {
-  return cellParagraphIn(from, to, offset)?.offset ?? null
+  const at = cellParagraphIn(from, to, offset)
+  if (!at) return null
+  const own = lineAround(from, offset)
+  return at.start + placeInOther(from.slice(own.start, own.end), to.slice(at.start, at.end), offset - own.start)
+}
+
+/**
+ * The place of `offset` of a paragraph's text `from` in `to`, the same text with one part more or less (a tracked insertion the file does not count): the
+ * same distance from the start before that part, from the end after it; in it, where it starts. Always inside `to`.
+ */
+export function placeInOther(from: string, to: string, offset: number): number {
+  const shorter = Math.min(from.length, to.length)
+  let before = 0
+  while (before < shorter && from[before] === to[before]) before++
+  let after = 0
+  while (after < shorter - before && from[from.length - 1 - after] === to[to.length - 1 - after]) after++
+  return offset <= before ? offset : offset >= from.length - after ? to.length - (from.length - offset) : before
 }
 
 /** A field's drawing (a page number, a date): no text in the drawing, its saved result in the file's. */

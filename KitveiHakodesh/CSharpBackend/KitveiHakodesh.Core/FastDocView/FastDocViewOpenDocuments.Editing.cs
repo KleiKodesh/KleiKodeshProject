@@ -12,7 +12,8 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// <see cref="Offset"/>), "join" (the paragraph and the next become one), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
-/// took the file's version after it changed outside; the page opens it again), "undo", "redo", "flush" (the crash journal
+/// took the file's version after it changed outside; the page opens it again), "deleted" (the same once
+/// the user deleted the file: edits of other app versions go too), "undo", "redo", "flush" (the crash journal
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
 /// each of <see cref="Bold"/> ... <see cref="FontSizeHalfPoints"/> that is set; one undo step), "style" (paragraph style
@@ -132,7 +133,8 @@ public sealed class FastDocViewEditArgs
     public bool WholeWord { get; set; }
     /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
-    /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
+    /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>), its <see cref="NoteKind"/> with it (each kind counts its own ids); refused when the
+    /// reference now points elsewhere. -1: not checked.</summary>
     public int NoteId { get; set; } = -1;
     /// <summary>
     /// "note": the edits made in order inside the note <see cref="Ordinal"/> of paragraph <see cref="Block"/>: "replace" (<see cref="Lines"/>),
@@ -208,6 +210,8 @@ public sealed class FastDocViewPastedRun
 public sealed class FastDocViewNoteText
 {
     public int NoteId { get; set; }
+    /// <summary>"footnote" or "endnote": each kind counts its own ids.</summary>
+    public string NoteKind { get; set; } = "";
     /// <summary>The note as it is drawn, to edit in place.</summary>
     public string Html { get; set; } = "";
     /// <summary>The note's own paragraphs' texts as the "note" edit's offsets count them; null for one that is not edited (it holds a field's code or a tracked deletion).</summary>
@@ -438,6 +442,9 @@ public sealed class FastDocViewEditResult
     public string? RescuedPath { get; set; }
     /// <summary>"start": the file the copy reads (<see cref="FastDocViewSummary.FileStamp"/>), its index complete now.</summary>
     public string? FileStamp { get; set; }
+    /// <summary>"start": the other versions of the document kept beside it (DocxSetAside.KeptFilesOf: a save cut short, or another program saving just then),
+    /// newest first, until the page says the user was told (<see cref="FastDocViewKeptVersions"/>).</summary>
+    public string[] KeptVersionPaths { get; set; } = [];
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
@@ -523,6 +530,8 @@ public sealed class FastDocViewSaveCopyArgs
     public string DocumentId { get; set; } = "";
     /// <summary>Save As: the .docx to write (one already there is replaced); null = a free name beside the file.</summary>
     public string? TargetPath { get; set; }
+    /// <summary>Beside the file as a kept version (<see cref="DocxSetAside.KeptFilesOf"/>): the page has nobody to tell now, the next "start" does.</summary>
+    public bool AsKept { get; set; }
 }
 
 /// <summary>The rescue copy written beside the file: its path; <see cref="TextOnly"/> when only the text could be kept.</summary>
@@ -627,7 +636,7 @@ public sealed partial class FastDocViewOpenDocuments
             // A page that reloaded (or a window that went away) left its copy open with the journal attached: the newest
             // copy takes the document over, and the journal brings back what the old one had not saved. Only copies being
             // edited are closed: read-only copies of the file belong to other views (shared tabs) and stay open.
-            _documents.CloseOtherEditingCopiesOf(args.DocumentId);
+            _documents.CloseOtherEditingCopiesOf(args.DocumentId, other => KeepWhatIsOnlyHere(other, path));
             bool unreadable = false;
             bool isEditing = Use(args.DocumentId, document => Editable(document).IsEditing);
             string? rescued = isEditing ? null : RescueEdits(path, out unreadable);
@@ -635,7 +644,23 @@ public sealed partial class FastDocViewOpenDocuments
             FastDocViewEditResult started = ApplyEditAction(args);
             started.RescuedPath = rescued;
             started.DroppedEdits |= unreadable;
+            started.KeptVersionPaths = FastDocViewKeptVersions.Untold(path);
             return started;
+        }
+    }
+
+    /// <summary>
+    /// Before an editing copy is closed for another one: its unsaved edits are on the journal's disk, or stand beside the file as a kept version, which the start told by it
+    /// tells the user of. Neither: the start fails, and the copy stays.
+    /// </summary>
+    private static void KeepWhatIsOnlyHere(DocxWindowedDocument copy, string path)
+    {
+        if (!copy.HasEdits) return;
+        try { copy.FlushJournalToDisk(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            HandledErrorLog.Report("The edits of a copy about to be closed are not in its journal: kept beside the file", exception);
+            SaveEditsBeside(copy, Path.GetDirectoryName(path)!, path, asKept: true);
         }
     }
 
@@ -784,11 +809,16 @@ public sealed partial class FastDocViewOpenDocuments
                     // Edits of another version of the file (it was changed outside, in Word, after a crash): the file wins.
                     // Told to the page: the user learns their old unsaved edits are gone (they cannot apply to another file).
                     if (state == DocxEditJournalState.ChangedOutside) docx.DiscardJournal();
-                    recovered = state == DocxEditJournalState.Recoverable;
-                    dropped = state == DocxEditJournalState.ChangedOutside;
+                    // the journal may hold only notes kept for an undo, no edit: nothing to tell
+                    recovered = state == DocxEditJournalState.Recoverable && docx.HasEdits;
+                    // those of another app version are not shown either, but stay beside for the version that reads them
+                    dropped = state is DocxEditJournalState.ChangedOutside || docx.KeptOtherVersionsEdits;
                     break;
                 case "revert":
                     docx.DiscardJournal();
+                    break;
+                case "deleted":
+                    docx.DiscardJournal(withOtherVersions: true);
                     break;
                 case "text":
                     // a caret format (Word: Bold pressed at a caret): the typed text gets it in the same edit
@@ -809,8 +839,8 @@ public sealed partial class FastDocViewOpenDocuments
                         foreach (FastDocViewPastedParagraph paragraph in pastedParagraphs)
                             if (paragraph is { StyleId: { } id, Style: { } look }) brought[id] = look;
                         var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null : Notebooks.NotebookTemplate.StyleDefinition(id, docx.DefaultParagraphStyleId)
-                            ?? (brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(id, look, docx.DefaultParagraphStyleId) : null);
+                        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
+                            : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
                         var pasted = Array.ConvertAll(pastedParagraphs, paragraph => new DocxPastedParagraph(
                             Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
                                 run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
@@ -820,6 +850,9 @@ public sealed partial class FastDocViewOpenDocuments
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
                         outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted) { OfSelection = args.OfSelection });
                     }
+                    // Enter with a look chosen at the caret (Bold, then Enter)
+                    else if (lines is ["", ""] && args.EndBlock == args.Block && args.EndOffset == args.Offset && PendingLookOf(args) is { } chosen)
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphEnter(args.Offset, chosen));
                     else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines) { OfSelection = args.OfSelection });
                     caret = args.Block + lines.Length - 1;
                     break;
@@ -828,11 +861,10 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "style":
-                    // found by its Word name (a localized Word gives built-in styles other ids); a notebook made before its
-                    // template had the heading styles gets them with the edit (the save writes them)
+                    // found by its Word name (a localized Word gives built-in styles other ids); one of Word's own that the document
+                    // has not is made as Word makes it, with the edit (FastDocView, DocxWindowedDocument.BuiltInStyles.cs)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection }));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
@@ -842,7 +874,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "updateStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args)) { OfSelection = args.OfSelection }));
+                        null, PendingLookOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":
@@ -910,7 +942,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 }
                 case "noteText":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], ExpectedNoteOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "note":
@@ -921,7 +953,7 @@ public sealed partial class FastDocViewOpenDocuments
                             "format" => FormatEditOf(step),
                             "paragraph" => ParagraphEditOf(step),
                             _ => throw new ArgumentException($"A note does not take the edit '{step.Action}'.", nameof(args)),
-                        })), args.NoteId)));
+                        })), ExpectedNoteOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
@@ -1001,7 +1033,7 @@ public sealed partial class FastDocViewOpenDocuments
             if (LogsEditTimings) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service flush: journalToDisk={journalMs:0.0}ms"));
             KeepOriginalMeanwhile(flushed);
         }
-        if (args.Action == "revert") Close(args.DocumentId);
+        if (args.Action is "revert" or "deleted") Close(args.DocumentId);
         if (LogsEditTimings && args.Action is "replacePlain" or "replaceEach" or "undo" or "redo")
             Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {args.Action}: total={total.Elapsed.TotalMilliseconds:0.0}ms lockWait={waited:0.0}ms {LastStagesOf(args.DocumentId)}"));
         return edited;
@@ -1152,6 +1184,9 @@ public sealed partial class FastDocViewOpenDocuments
         return new DocxParagraphSearch(query ?? "", words);
     }
 
+    private static (WordDocumentNoteKind Kind, int NoteId)? ExpectedNoteOf(FastDocViewEditArgs args) =>
+        args.NoteId < 0 ? null : (NoteKindOf(args.NoteKind ?? throw new ArgumentException("The note's kind is missing beside its id.", nameof(args))), args.NoteId);
+
     private static WordDocumentNoteKind NoteKindOf(string? kind) => kind switch
     {
         null or "footnote" => WordDocumentNoteKind.Footnote,
@@ -1177,8 +1212,8 @@ public sealed partial class FastDocViewOpenDocuments
         Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
-            (string html, string?[] paragraphs, int noteId) = docx.NoteForEditing(args.Block, args.Ordinal);
-            return new FastDocViewNoteText { NoteId = noteId, Html = html, Paragraphs = paragraphs };
+            (string html, string?[] paragraphs, int noteId, WordDocumentNoteKind kind) = docx.NoteForEditing(args.Block, args.Ordinal);
+            return new FastDocViewNoteText { NoteId = noteId, NoteKind = kind == WordDocumentNoteKind.Endnote ? "endnote" : "footnote", Html = html, Paragraphs = paragraphs };
         });
 
     /// <summary>
@@ -1200,8 +1235,11 @@ public sealed partial class FastDocViewOpenDocuments
             };
         });
 
+    /// <summary>Word's built-in styles the gallery always offers.</summary>
+    private static readonly string[] GalleryStyles = ["heading 1", "heading 2", "heading 3", "Title", "Subtitle"];
+
     /// <summary>
-    /// Home > Styles' gallery: the document's Quick Styles (styles.xml only), then the notebook's Heading 1-3 the document lacks (Word's
+    /// Home > Styles' gallery: the document's Quick Styles (styles.xml only), then those of <see cref="GalleryStyles"/> the document lacks (Word's
     /// gallery offers them from its built-in styles; applying one adds its definition, as the formatting bar's heading keys do).
     /// </summary>
     public FastDocViewQuickStyle[] QuickStyles(FastDocViewQuickStylesArgs args) =>
@@ -1215,27 +1253,19 @@ public sealed partial class FastDocViewOpenDocuments
                     Bold = style.Bold, Italic = style.Italic, Underline = style.Underline, AllCaps = style.AllCaps, Color = style.Color, FontName = style.FontName,
                     IsCustom = style.IsCustom,
                 });
-            // each after the heading above it (else after Normal), as Word's gallery has them: Normal, Heading 1, Heading 2...
+            // each after the one above it (else after Normal), as Word's gallery has them: Normal, Heading 1, Heading 2...
+            IReadOnlyList<DocxQuickStyle> missing = Editable(document).MissingBuiltInStyles(GalleryStyles);
             int at = styles.FindIndex(style => style.IsDefault) + 1;
-            for (int level = 1; level <= 3; level++)
-            {
-                string name = Notebooks.NotebookTemplate.StyleName($"Heading{level}")!;
-                int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
-                if (found >= 0) { at = found + 1; continue; }
-                // the look NotebookTemplate.HeadingStyle gives it
-                styles.Insert(at++, new FastDocViewQuickStyle { Name = name, Apply = $"Heading{level}", Bold = true, FontName = Notebooks.NotebookTemplate.HeadingFont, SizeHalfPoints = Notebooks.NotebookTemplate.HeadingHalfPoints(level) });
-            }
-            // then Title and Subtitle, in the look NotebookTemplate.TitleStyle gives them
-            foreach (string name in new[] { "Title", "Subtitle" })
+            foreach (string name in GalleryStyles)
             {
                 int found = styles.FindIndex(style => string.Equals(style.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (found >= 0) { at = found + 1; continue; }
-                bool subtitle = name == "Subtitle";
-                styles.Insert(at++, new FastDocViewQuickStyle
-                {
-                    Name = name, Apply = name, Color = subtitle ? Notebooks.NotebookTemplate.SubtitleColor : null,
-                    SizeHalfPoints = subtitle ? Notebooks.NotebookTemplate.SubtitleHalfPoints : Notebooks.NotebookTemplate.TitleHalfPoints,
-                });
+                if (missing.FirstOrDefault(style => style.Name == name) is { } look)
+                    styles.Insert(at++, new FastDocViewQuickStyle
+                    {
+                        Name = name, Apply = look.Id, SizeHalfPoints = look.SizeHalfPoints, Bold = look.Bold, Italic = look.Italic, Underline = look.Underline, AllCaps = look.AllCaps,
+                        Color = look.Color, FontName = look.FontName,
+                    });
             }
             return styles.ToArray();
         });
@@ -1307,27 +1337,29 @@ public sealed partial class FastDocViewOpenDocuments
             DocxWindowedDocument docx = Editable(document);
             string path = Path.GetFullPath(docx.FilePath);
             if (args.TargetPath is { Length: > 0 } target) return SaveAs(docx, path, Path.GetFullPath(target));
-            return SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path);
+            return SaveEditsBeside(docx, Path.GetDirectoryName(path)!, path, args.AsKept);
         });
 
     /// <summary>The held edited version as a new file in <paramref name="folder"/>, named after <paramref name="path"/>.</summary>
-    private static FastDocViewSaveCopyResult SaveEditsBeside(DocxWindowedDocument docx, string folder, string path)
+    /// <param name="asKept">Named as a version kept there, for the next opening to tell of.</param>
+    private static FastDocViewSaveCopyResult SaveEditsBeside(DocxWindowedDocument docx, string folder, string path, bool asKept = false)
     {
         string name = Path.GetFileNameWithoutExtension(path);
         string extension = Path.GetExtension(path);
         for (int number = 1; ; number++)
         {
-            string copy = Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
+            string copy = asKept ? DocxSetAside.NewKeptPathFor(path) : Path.Combine(folder, name + (number == 1 ? " (my version)" : $" (my version {number})") + extension);
             if (File.Exists(copy)) continue;
             try
             {
                 bool textOnly = docx.SaveEditsAsCopy(copy);
+                if (textOnly && asKept) copy = NamedTextOnly(copy, path);
                 return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
             }
             catch (DocxEditRefusedException refused) when (refused.Reason == global::FastDocView.Docx.DocxEditRefusal.ChangedOutside)
             {
                 if (!docx.SaveEditedTextAsCopy(copy)) return new FastDocViewSaveCopyResult { EditedTextOnly = true, NothingToKeep = true };
-                return new FastDocViewSaveCopyResult { Path = copy, EditedTextOnly = true };
+                return new FastDocViewSaveCopyResult { Path = asKept ? NamedTextOnly(copy, path) : copy, EditedTextOnly = true };
             }
             catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
             {
@@ -1335,6 +1367,15 @@ public sealed partial class FastDocViewOpenDocuments
             }
             catch (IOException) when (File.Exists(copy) && number < 1000) { }      // taken in between: the next name
         }
+    }
+
+    /// <summary>A kept version is told of by its path alone, maybe after a restart: that it holds text only stands in its name.</summary>
+    private static string NamedTextOnly(string copy, string path)
+    {
+        string named = DocxSetAside.NewKeptPathFor(path, isTextOnly: true);
+        try { File.Move(copy, named); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return copy; }      // it stands, under the plain name
+        return named;
     }
 
     /// <summary>For tests: runs when a Save As has just put its file in place.</summary>

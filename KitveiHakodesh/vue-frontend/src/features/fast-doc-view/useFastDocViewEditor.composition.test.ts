@@ -1136,6 +1136,33 @@ describe('a selection to the document\'s end, its first row drawn again (live ru
     await t.idle()
     expect(t.file()).toEqual(['אב', '12'])
   })
+  it('is still all selected when that row is taken out: Delete takes all of it; shown from its place when the row is back', async () => {
+    const t = selectedToEnd()
+    t.host.querySelector('[data-index="1"]')!.remove()
+    document.dispatchEvent(new Event('selectionchange'))
+    document.dispatchEvent(new Event('selectionchange'))
+    const row = document.createElement('div')
+    row.dataset.index = '1'
+    row.innerHTML = '<div data-fast-doc-view-text-root><p>1234</p></div>'
+    const isBack = getSelection()!.toString()
+    t.host.insertBefore(row, t.host.querySelector('[data-index="2"]'))
+    t.editor.keepCaret()
+    expect(isBack).toContain('5678')
+    expect(getSelection()!.toString()).toContain('345678')
+    expect(getSelection()!.toString()).not.toContain('12')
+    row.remove()
+    document.dispatchEvent(new Event('selectionchange'))
+    t.send('deleteContentForward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12'])
+  })
+  it('the user\'s own one, the row drawn before its selectionchange comes, is left', () => {
+    const t = selectedToEnd()
+    getSelection()!.collapse(t.rootOf(0)!.firstChild, 1)
+    t.drawRow(1)
+    t.editor.keepCaret()
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
   it('the user\'s own selection made since is left', async () => {
     const t = selectedToEnd()
     t.caretAt(0, 1)

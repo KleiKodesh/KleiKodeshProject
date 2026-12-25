@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using FastDocView.Docx;
 
 namespace KitveiHakodesh.Core.LocalFiles;
 
@@ -32,6 +33,8 @@ public static class NotebookFileDeletion
             if (!path.StartsWith(folder + "\\", StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(Path.GetExtension(path), ".docx", StringComparison.OrdinalIgnoreCase))
                 return "Not a notebook: " + path;
+            // missing because a save was cut short: it would come back at its next opening, so it is put back and deleted as any other
+            DocxSetAside.PutBack(path);
             if (!File.Exists(path)) return null;
             bool onNetworkShare = path.StartsWith(@"\\", StringComparison.Ordinal);
             if (!permanent && (onNetworkShare || new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed)) return NoRecycleBin;
@@ -42,6 +45,18 @@ public static class NotebookFileDeletion
             {
                 int error = MoveToRecycleBin(path, out bool aborted);
                 if (File.Exists(path)) return (aborted || error is 1223 or 0x75) ? Cancelled : "The file was not moved to the Recycle Bin (" + error + ").";
+            }
+            // what its saves left beside it: nothing of a deleted notebook comes back, and its folder can go. An original a save could not delete goes
+            // where the notebook went, for who knows whether it was a good save. A version kept for the user is a document of his own, which he did not delete
+            foreach (string left in DocxSetAside.FilesOf(path))
+            {
+                if (DocxSetAside.IsKept(left)) continue;
+                try
+                {
+                    if (permanent || left.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) File.Delete(left);
+                    else if (MoveToRecycleBin(left, out _) is var error && File.Exists(left)) throw new IOException("not moved to the Recycle Bin (" + error + ")");
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { Console.Error.WriteLine("[Notebooks] left beside a deleted notebook: " + left + ": " + ex.Message); }
             }
             RemoveEmptyFolders(Path.GetDirectoryName(path), folder);
             return null;
