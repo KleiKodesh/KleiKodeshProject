@@ -103,10 +103,22 @@ export function useFastDocViewPagedEditing(options: {
     return copiesOf(index).find((copy) => isShown(boxAt(copy, offset) ?? undefined, copy)) ?? null
   }
 
+  /**
+   * Which page shows the text at `offset` of block `index`: the drawn `page` (0), one before it (-1) or after it (1); null: not drawn there. Every page
+   * lays its blocks out whole: what the pages before show stands above its text area, what those after show below it or in a column beside.
+   */
+  function sideOf(page: HTMLElement, index: number, offset: number): number | null {
+    const copy = isBehind(index) ? null : page.querySelector<HTMLElement>(`.paged-block[data-block="${index}"]`), box = copy && boxAt(copy, offset)
+    if (!box) return null
+    if (isShown(box, copy)) return 0
+    const body = copy.closest('.paged-page-body')!.getBoundingClientRect()
+    return box.left <= body.right + body.width && box.top < body.top ? -1 : 1
+  }
+
   /** The editor's `offset` in block `index` (notebookDomText: a table's marks between its cells and a break count) as the pages count it (pagedMeasurer.ts textNodes: letters alone, drawn-only ones too), for the page that shows it. */
   function pageOffset(index: number, offset: number): number {
     if (offset === 0) return 0
-    let copy: HTMLElement | null = copiesOf(index)[0] ?? null
+    let copy: HTMLElement | null = isBehind(index) ? null : copiesOf(index)[0] ?? null      // (behind: the copies carry other blocks' numbers)
     if (!copy) {
       const html = options.blockHtml(index)
       if (html === undefined) return 0
@@ -398,5 +410,5 @@ export function useFastDocViewPagedEditing(options: {
   })
   onScopeDispose(stop)
 
-  return { blockElement, copyShowing, pageOffset, renumbered, isShownAt, pageFilled }
+  return { blockElement, copyShowing, pageOffset, sideOf, renumbered, isShownAt, pageFilled }
 }

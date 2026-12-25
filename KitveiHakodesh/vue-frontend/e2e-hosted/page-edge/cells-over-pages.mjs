@@ -9,18 +9,19 @@ let wrong = 0
 const check = (name, isRight, detail = '') => { if (!isRight) wrong++; console.log(isRight ? 'PASS' : 'FAIL', name, isRight ? '' : detail) }
 const ROWS = 40
 
-async function open(before, style) {
+/** The Pages view on `before` paragraphs and the table `tableHtml`. */
+async function open(before, tableHtml) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 516 } })
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message))
   if (process.env.SHOW_CONSOLE) page.on('console', (m) => console.log(m.text()))
   await page.goto(`${url}/page.html`)
-  await page.evaluate(async ([before, rows, app, style]) => {
+  await page.evaluate(async ([before, tableHtml, app]) => {
     const at = (file) => import(/* @vite-ignore */ `/@fs/${app.replace(/^\//, '')}/${file}`), F = 'vue-frontend/src/features/'
     const { ref, computed, h, createApp, defineComponent } = await import(/* @vite-ignore */ '/vue.js')      // the one Vue the components import
     const dom = await at(F + 'notebooks/notebookDomText.ts'), { DEFAULT_SECTION } = await at('FastDocView/paged-view/src/index.ts')
     const PagedViewHost = (await at('vue-frontend/src/components/pagedView/PagedViewHost.vue')).default
     const { useFastDocViewPagedEditing } = await at(F + 'fast-doc-view/useFastDocViewPagedEditing.ts'), { useFastDocViewEditor } = await at(F + 'fast-doc-view/useFastDocViewEditor.ts')
-    const html = [...Array.from({ length: before }, (_, i) => `<p>${i}</p>`), `<table>${`<tr><td><p style="${style}">a</p></td></tr>`.repeat(rows)}</table>`, '<p>after</p>'], table = before
+    const html = [...Array.from({ length: before }, (_, i) => `<p>${i}</p>`), tableHtml, '<p>after</p>'], table = before
     const texts = html.map((one) => { const div = document.createElement('div'); div.innerHTML = one; return dom.domText(div) })
     const kindOf = (block) => block === table ? 'table' : 'paragraph', nothing = () => {}
     const source = { knownBlockCount: () => html.length, isIndexComplete: () => true, scan: async () => html.length, stylesheet: '', isRightToLeft: false, sections: [{ ...DEFAULT_SECTION }],
@@ -35,7 +36,7 @@ async function open(before, style) {
       let editor = null
       const paged = useFastDocViewPagedEditing({ host, editor: () => editor, pages: () => pages.value, onBlocksChanged: () => nothing, isFileBehind: () => false, blockHtml: (block) => html[block] })
       editor = useFastDocViewEditor({ session, fastDocument, host, blockElement: paged.blockElement, copyShowing: paged.copyShowing, renumbered: paged.renumbered, isShownAt: paged.isShownAt,
-        revealIndex: (block, offset) => { void pages.value?.revealBlock(block, offset && paged.pageOffset(block, offset)) }, scrollToIndex: (block) => { void pages.value?.jumpToBlock(block) } })
+        revealIndex: (block, offset) => { void pages.value?.revealBlock(block, offset && paged.pageOffset(block, offset), offset === undefined ? undefined : (page) => paged.sideOf(page, block, offset)) }, scrollToIndex: (block) => { void pages.value?.jumpToBlock(block) } })
       window.pages = () => pages.value
       window.pageOffset = paged.pageOffset
       return () => h('div', { style: 'position:fixed;inset:0;display:flex;flex-direction:column' }, [h(PagedViewHost, { ref: pages, openSource: async () => source, zoom: 100, initialBlock: 0, editable: true, pageFilled: paged.pageFilled })])
@@ -55,21 +56,21 @@ async function open(before, style) {
     window.where = () => {
       const node = getSelection().focusNode, cell = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('td')
       const body = cell?.closest('.paged-page-body')?.getBoundingClientRect(), r = cell?.querySelector('p')?.getBoundingClientRect(), view = document.querySelector('.windowed-scroller-viewport').getBoundingClientRect()
-      return cell ? { row: cell.parentElement.rowIndex, selected: getSelection().toString().trim(), onPage: r.top >= body.top - 2 && r.bottom <= body.bottom + 2 && r.left >= body.left - 2 && r.right <= body.right + 2,
+      return cell ? { row: cell.parentElement.rowIndex, cell: cell.cellIndex, selected: getSelection().toString().trim(), onPage: r.top >= body.top - 2 && r.bottom <= body.bottom + 2 && r.left >= body.left - 2 && r.left <= body.right + 400,
         inView: r.bottom > view.top && r.top < view.bottom, page: cell.closest('.paged-page').dataset.offset, scroll: document.querySelector('.windowed-scroller-viewport').scrollTop,
         pages: [...document.querySelectorAll('.paged-page')].map((one) => `${one.dataset.block}:${one.dataset.offset}`).join(' ') } : null
     }
     const vueApp = createApp(App)
     vueApp.config.globalProperties.$t = (key) => key
     vueApp.mount(document.getElementById('v'))
-  }, [before, ROWS, app, style])
+  }, [before, tableHtml, app])
   await page.waitForFunction(() => window.pages()?.state()?.isComplete, null, { timeout: 20_000 })
   return page
 }
 
 // (letters that stand higher than their line: the first line of a page begins above its text area)
 for (const [before, style, name] of [[53, '', 'lines as high as their letters'], [110, 'line-height:.8', 'lines lower than their letters']]) {
-  const page = await open(before, style)
+  const page = await open(before, `<table>${`<tr><td><p style="${style}">a</p></td></tr>`.repeat(ROWS)}</table>`)
   await page.evaluate((block) => window.pages().revealBlock(block, 0), before)
   await page.waitForFunction((block) => window.select(block, 0), before, { timeout: 10_000 })
   let row = 0, failed = null
@@ -87,6 +88,36 @@ for (const [before, style, name] of [[53, '', 'lines as high as their letters'],
   // where the pages look for a cell: the letters before it, a caret after its last one with that one
   const places = await page.evaluate((block) => [[0, 0], [60, 30], [61, 30], [78, 39], [79, 39]].filter(([place, letters]) => window.pageOffset(block, place) !== letters).map(([place]) => [place, window.pageOffset(block, place)]), before)
   check(`the pages' place of a cell, ${name}`, places.length === 0, JSON.stringify(places))
+  await page.close()
+}
+
+/** Presses `key` until `want` cells ([row, cell]) were each selected on a page that shows them, inside the window; the first that was not. */
+async function steps(page, key, want) {
+  for (const [row, cell] of want) {
+    await page.keyboard.press(key)
+    const isThere = await page.waitForFunction(([row, cell]) => { const at = window.where(); return at && at.row === row && at.cell === cell && at.onPage && at.inView }, [row, cell], { timeout: 3000 }).catch(() => null)
+    if (!isThere) return `${key} to row ${row}, cell ${cell}: ${JSON.stringify(await page.evaluate(() => window.where()))}`
+  }
+  return null
+}
+// a row cut over four pages, its second cell on the first of them alone (the pages are named by where the first cell goes on)
+{
+  const lines = (name, count) => Array.from({ length: count }, (_, i) => `<p>${name}${i}</p>`).join('')
+  const page = await open(30, `<table><tr><td>${lines('a', 150)}</td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></table>`)
+  const text = [...Array.from({ length: 150 }, (_, i) => `a${i}`), 'b', 'c', 'd'].join('.'), place = text.indexOf('c')
+  await page.evaluate(([block, offset]) => window.pages().revealBlock(block, offset), [30, 1_000_000])
+  await page.waitForFunction(([block, offset]) => window.select(block, offset), [30, place], { timeout: 10_000 })
+  const failed = await steps(page, 'Shift+Tab', [[0, 1]]) ?? await steps(page, 'Tab', [[1, 0], [1, 1]])
+  check('Shift+Tab into a short cell beside one that goes on over four pages, and back', !failed, failed)
+  await page.close()
+}
+// a table wider than the text area: its outer cells are on the page too
+{
+  const page = await open(20, `<table style="width:1000px"><colgroup><col style="width:700px"><col style="width:300px"></colgroup>${'<tr><td style="width:700px"><p>a</p></td><td style="width:300px"><p>b</p></td></tr>'.repeat(30)}</table>`)
+  await page.evaluate((block) => window.pages().revealBlock(block, 0), 20)
+  await page.waitForFunction((block) => window.select(block, 0), 20, { timeout: 10_000 })
+  const began = Date.now(), failed = await steps(page, 'Tab', Array.from({ length: 40 }, (_, i) => [(i + 1) >> 1, (i + 1) % 2])), took = Date.now() - began
+  check('Tab through a table wider than the text area: each cell in the window, none waited for', !failed && took < 6000, failed ?? `${took} ms for 40 cells`)
   await page.close()
 }
 await browser.close(); await server.close()

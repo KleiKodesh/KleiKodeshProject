@@ -538,7 +538,7 @@ defineExpose({
     await view.value!.jumpToBlock(block).catch(logged('PagedViewHost: jumpToBlock'))
   },
   /** The page of a caret's place brought in; nothing moves when the scroller has it (the editor shows the caret's own line once drawn). */
-  revealBlock: (block: number, offset?: number) => view.value?.revealBlock(block, offset).catch(logged('PagedViewHost: revealBlock')),
+  revealBlock: (block: number, offset?: number, sideOf?: (page: HTMLElement) => number | null) => view.value?.revealBlock(block, offset, sideOf).catch(logged('PagedViewHost: revealBlock')),
   /** A search step: the current match shown, its mark centred. */
   revealCurrentMatch,
   goToPage: (page: number) => view.value?.goToPage(page).catch(logged('PagedViewHost: goToPage')),

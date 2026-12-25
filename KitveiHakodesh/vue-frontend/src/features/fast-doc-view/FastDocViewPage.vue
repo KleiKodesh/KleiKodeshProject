@@ -186,7 +186,7 @@ if (props.editing) {
     isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
-      if (pagesView.value) void pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset))
+      if (pagesView.value) void pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
       else windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
