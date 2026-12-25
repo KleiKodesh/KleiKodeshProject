@@ -534,7 +534,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The one change over paragraphs `action` made, for the other views' places; undefined: told as `textChange`, or not known (markup kept between, a table's cell). */
   function replacedOf(action: FastDocViewEditAction, last: number, added: number, result: FastDocViewEditResult): FastDocViewReplacedRange | undefined {
-    if (textChangeOf(action) !== undefined || !('block' in action)) return undefined
+    if (textChangeOf(action, last === ('block' in action && action.block) && added === 0) !== undefined || !('block' in action)) return undefined
     if (action.action === 'join') return added === -1 && result.caretOffset !== undefined ? replacedBy(action, { block: last, offset: result.caretOffset }) : undefined
     const replaced = replacedBy(action)
     return replaced?.endBlock === last && action.block + replaced.lines.length - 1 === last + added ? replaced : undefined
@@ -687,7 +687,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, first: one.first, oldLast: one.oldLast, newLast: one.newLast,
       madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
     if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
-      ? { kind: 'blocks', version: result.version, first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), textChange: textChangeOf(action),
+      ? { kind: 'blocks', version: result.version, first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), textChange: textChangeOf(action, last === action.block && !drawn && result.blockCount === before),
           replaced: replacedOf(action, last, drawn ? drawnShift : result.blockCount - before, result), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
           outlineKept,
           // a list item's place, a note more or less: the numbers in the blocks after follow

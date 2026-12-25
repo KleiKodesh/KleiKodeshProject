@@ -133,7 +133,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
   const fastDocument = {
-    blockAt: (block: number) => ({ kind: 'paragraph', html: drawnAs.has(block) ? `<p>${drawnAs.get(block)}</p>` : undefined }), isBlockFresh: () => true, blockCount: count,
+    blockAt: (block: number) => ({ kind: 'paragraph', html: drawnAs.has(block) ? `<p>${drawnAs.get(block)}</p>` : undefined, notes: host.querySelector(`[data-index="${block}"]`) }), isBlockFresh: () => true, blockCount: count,
     drawLocally: vi.fn((first: number, last: number, blocks: unknown[]) => {
       count.value += blocks.length - (last - first + 1)
       splice(first, last, first + blocks.length - 1, true)
@@ -1726,6 +1726,77 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     t.drawRow(1)
     t.editor.keepCaret()
     expect(getSelection()!.isCollapsed).toBe(true)
+  })
+
+  const clickAt = (t: ReturnType<typeof setUp>, block: number, offset: number) => {
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(block, offset)
+    window.dispatchEvent(new Event('pointerup'))
+  }
+  /** Enter and a letter, then 'וז' of 'הוזח' selected in the row that does not show the letter yet, `act` on it, and a click elsewhere. */
+  const behindALetter = async (act: (t: ReturnType<typeof setUp>) => void) => {
+    const t = setUp(['אב', 'גדהוזח'])
+    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.caretAt(1, 2)
+    t.send('insertParagraph')
+    t.send('insertText', 'x')
+    await Promise.resolve()
+    t.state.mountsRows = false
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    select(t, [2, 1], [2, 3])
+    window.dispatchEvent(new Event('pointerup'))
+    act(t)
+    clickAt(t, 0, 1)
+    await vi.waitFor(() => expect(t.edits.length).toBeGreaterThan(2))
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    return t
+  }
+
+  it('a cut that waits behind a letter in its paragraph, the row not drawn yet: the letters that were selected', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } })
+    const t = await behindALetter((t) => {
+      // (one the editor leaves to the browser comes as its delete)
+      if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
+    })
+    expect(t.file()).toEqual(['אב', 'גד', 'xהח'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a format that waits the same way: the letters that were selected', async () => {
+    const t = await behindALetter((t) => { t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true }) })
+    expect(t.edits.at(-1)).toMatchObject({ action: 'format', block: 2, offset: 2, endBlock: 2, endOffset: 4, bold: true })
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('a key behind a format, then a click: the key replaces what was selected', async () => {
+    const t = await behindALetter((t) => {
+      t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+      t.send('insertText', 'y')
+    })
+    expect(t.file()).toEqual(['אב', 'גד', 'xהyח'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('bold set at a caret behind other keys, a letter, then a click: the letter is bold, one typed at the click is not', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.send('insertText', 'x')
+    clickAt(t, 0, 1)
+    t.send('insertText', 'z')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אzב', 'גד', 'xהו'])
+    const typed = t.edits.filter(({ action }) => action === 'text')
+    expect(typed).toHaveLength(2)
+    expect(typed[0]).toMatchObject({ text: 'x', bold: true })
+    expect(typed[1]).not.toHaveProperty('bold')
   })
 
   it('a style given at a caret is no selection\'s, one given on a selection is', async () => {

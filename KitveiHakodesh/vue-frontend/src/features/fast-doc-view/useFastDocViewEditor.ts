@@ -25,10 +25,10 @@ import {
   type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, blockNoteReferences, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
-import { caretAfterTextChange, followedPlace, followedRange, movedAction, movedBlock, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
+import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
@@ -733,7 +733,7 @@ export function useFastDocViewEditor(options: {
    * is sent is this text, never read back from the DOM: a Pages relayout may redraw or swap the block's copy mid-typing.
    * `over`: the selection its first key replaced; every key after it is typed on behind that place.
    */
-  let typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; checkDrawn?: boolean; over?: { offset: number; length: number } } | null = null
+  let typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number } } | null = null
   let lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null = null
   /** The caret the last key typed into the page left, in its paragraph's typed text (typing buffered or in flight). */
   let typedCaret: Place | null = null
@@ -759,9 +759,9 @@ export function useFastDocViewEditor(options: {
   const sentInFlight = new FastDocViewTypingInFlight()
 
   /** What the typing not sent changed. Over a selection: all of it, though a letter typed is the same as one it took out (its undo selects it). */
-  function typedChange({ block, sentText, text, over }: NonNullable<typeof typing>): FastDocViewTextChange & { ofSelection?: true } {
+  function typedChange({ sentText, text, caret, over }: NonNullable<typeof typing>): FastDocViewTextChange & { ofSelection?: true } {
     if (over) return { ...over, text: text.slice(over.offset, text.length - (sentText.length - over.offset - over.length)), ofSelection: true }
-    return textChangeBetween(sentText, text, typedCaret?.block === block ? typedCaret.offset : undefined)
+    return textChangeBetween(sentText, text, caret)
   }
 
   /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
@@ -1012,6 +1012,7 @@ export function useFastDocViewEditor(options: {
     lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
     // where this key leaves the caret in the typed text (the model's caret while the typing is the paragraph's truth)
     typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset) }
+    typing.caret = typedCaret.offset
     // the drawing shows this typing once the browser draws the key: the fast path's truth moves with it
     const typedInto = blockElement(block)
     lastTypedInto = typedInto
@@ -1044,20 +1045,11 @@ export function useFastDocViewEditor(options: {
     if (input.action) { input.action(); return }
     if (input.type === 'historyUndo' || input.type === 'historyRedo') { undoOrRedo(input.type === 'historyRedo'); return }
     const left = leftPlaces()
-    if (left && input.type.startsWith('format')) {      // (session.format takes the selection there is now)
-      showToast(t('notebooks.cannotEditHere'))
-      return
-    }
     if (left && input.type === 'deleteByCut') {
       copyCaptured({ selected: null, places: left }, true).catch((error) => console.error('[FastDocView] a queued cut failed', error))
       return
     }
     if (left) { typeReplayedIntoModel(input, left); return }
-    if (input.type.startsWith('format')) {
-      if (session.format) session.format(input.type)
-      else console.warn('[FastDocView] a queued format key was dropped: formatting is not supported here yet', input.type)
-      return
-    }
     // select all (or Ctrl+Shift+Home / End) made while keys waited: the key replaces all of it, as onBeforeInput does, not
     // its drawn rows
     if (virtual && input.type !== 'deleteByCut') {
@@ -1150,9 +1142,11 @@ export function useFastDocViewEditor(options: {
   function queue(input: FastDocViewReplayedInput, at?: WaitingRange | null): void {
     if (!at) { replay.push({ moves: caretMoves, ...input }); return }
     const { action, onTaken } = input, taken: WaitingRange = { ...at, moves: caretMoves }
+    readFromDrawing(taken)
     waiting.add(taken)
     replay.push({ moves: caretMoves, ...input,
-      action: action && (() => { waiting.delete(taken); action() }), onTaken: () => { waiting.delete(taken); onTaken?.() } })
+      // (let go after it: what it runs at these places goes on with them as they were moved, readFromDrawing)
+      action: action && (() => { try { action() } finally { waiting.delete(taken) } }), onTaken: () => { waiting.delete(taken); onTaken?.() } })
   }
   /** The count the replayed input made now was pressed at; null: none is. */
   let pressedAt: number | null = null
@@ -1540,7 +1534,7 @@ export function useFastDocViewEditor(options: {
   // _emitStateChangedIfNecessary: one state, one event; LibreOffice crsrsh.cxx UpdateCursor: one call of m_aChgLnk).
   useEventListener(hostWindow.document, 'selectionchange', () => {
     if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
-    const places = usersSelection() ?? selectionPlaces()
+    const followed = usersSelection(), places = followed ?? selectionPlaces()
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
     if (places && hostWindow.getSelection()?.isCollapsed && caretOutOfBodyMarkup(places[0])) return
     dropCaretFormatAwayFrom(places)
@@ -1550,6 +1544,8 @@ export function useFastDocViewEditor(options: {
     if (virtual && virtual !== keptVirtual && !virtualShown()) virtual = null
     if (places) isCaretGone = false
     caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
+    // the user's own, in rows that show the file: kept as the editor's is when they are drawn again, till it is put elsewhere
+    if (isUsersSelection && places) selectionMade.value = followed || caretPlace.value || virtual ? null : places
     if (caretPlace.value) lastCaret = caretPlace.value
     // (the selection gone to a field of the ribbon leaves it as it was)
     if (places) {
@@ -1588,7 +1584,9 @@ export function useFastDocViewEditor(options: {
     const shown = virtual ? null : selectionPlaces()
     // (one put back backward stands from its end)
     const isShown = virtual ? virtualShown() : !!shown && [[start, end], [end, start]].some(([from, to]) => samePlace(shown[0], from!) && samePlace(shown[1], to!))
-    if (isShown || !elementShowing(end) || selectPlaces(start, end)) return
+    if (isShown || isSelecting || !elementShowing(end)) return
+    const isUsers = isUsersSelection
+    if (selectPlaces(start, end)) { isUsersSelection = isUsers; return }
     // keys on their way take the model's selection, which a selection made now would drop (selectVirtual)
     if (pendingInputs === 0 && awaitingCaret === 0 && start.block < end.block) selectFromUndrawn(start, end)
   }
@@ -1634,6 +1632,7 @@ export function useFastDocViewEditor(options: {
     const made = own ? running : null
     const isLater = (moves: number | undefined) => !!made && moves !== undefined && moves > made.moves && !(made.drawnIn === _first && oldLast === newLast)
     const change = made && made.isUndo && !replaced && textChangeIn ? untoldChange(made, full) : null
+    if (isUsersSelection && selectionMade.value?.some(({ block }) => textChangeAt(full, block) !== 'none' || movedBlock(full, block) !== block)) selectionMade.value = null      // (put back by keepUsersSelection)
     splicing = full
     if (!made || made.drawnIn !== _first) rowsNotDrawnYet(full, own && !textChangeIn)
     splicing = null
@@ -1694,10 +1693,10 @@ export function useFastDocViewEditor(options: {
       const through = waited === handed?.waited ? handed.splice : isLaterOne ? full : splice
       if (places) {
         if (samePlace(places[0], places[1])) for (const caret of places) moveSides(caret, through, isLaterOne)
-        const range = isLoose ? null : followedRange(through, ...places)
+        const range = isLaterOne ? followedSelection(through, ...places) : isLoose ? null : followedRange(through, ...places)
         // (once not known, an edit after it does not tell either)
         for (const place of places) { throughOf.set(place, through); if (isLaterOne && change && place.isLost !== true) untold.add(place) }
-        places.forEach((place, end) => moves.push([place, place.isLost === true ? null : isLoose ? followedPlace(through, place) : range && range[end]!]))
+        places.forEach((place, end) => moves.push([place, place.isLost === true ? null : isLoose && !isLaterOne ? followedPlace(through, place) : range && range[end]!]))
       }
       if (selected) for (const edge of [selected.start, selected.end]) if (typeof edge !== 'string') moves.push([edge, followedPlace(through, edge)])
     }
@@ -1724,7 +1723,7 @@ export function useFastDocViewEditor(options: {
     if (!own && newLast !== oldLast) keepRenumberedCaret(splice)
   })
   /** The input whose edits are made now: the count it was pressed at; `drawnIn`: the row that shows its text already (a word composed there); `changes`: what its undo changed. */
-  let running: { moves: number; drawnIn?: number; isUndo?: boolean; changes: UntoldChange[]; texts: Map<number, string> } | null = null
+  let running: { moves: number; drawnIn?: number; isUndo?: boolean; caret?: { block: number; offset: number }; changes: UntoldChange[]; texts: Map<number, string> } | null = null
 
   // ---- What an undo changed: told as paragraphs alone (FastDocViewBlocksChange), so read from their texts before and after ----
   function untoldChange(made: NonNullable<typeof running>, splice: FastDocViewSplice): UntoldChange {
@@ -1751,7 +1750,7 @@ export function useFastDocViewEditor(options: {
     }
   }
   /** The places inside what the undo changed put where that left them, and a click to come in a row not drawn since (undrawnRows) (once; not known: lost, the keys that go there are refused and told). */
-  async function settleChanges({ changes }: NonNullable<typeof running>): Promise<void> {
+  async function settleChanges({ changes, caret }: NonNullable<typeof running>): Promise<void> {
     if (changes.length !== 1) return
     const change = changes[0]!, { splice, was, others } = change
     const isMeant = (place: Place) => place.told?.change === change
@@ -1761,18 +1760,18 @@ export function useFastDocViewEditor(options: {
         const text = await textOfCaretBlock(block)
         if (text === undefined) throw new RefusedEdit()
         return text
-      })
+      }, caret)
       if (others !== othersEdits) return
       Object.assign(splice, read)
     } catch (error) {      // the undo is made: what it changed there stays not known
       console.warn('[FastDocView] what an undo changed was not read', { first: splice.first, error })
       return
     }
-    for (const { places } of waiting) for (const place of places ?? []) {
-      if (!isMeant(place)) continue
-      const { block, offset } = place.told!, at = followedPlace(splice, { block, offset })
-      const shown = place.shown === undefined ? undefined : shownAfter(splice, { block, offset }, place.shown)
-      if (at) Object.assign(place, at, { isLost: undefined, told: undefined, sides: undefined, shown })
+    for (const { places } of waiting) {
+      if (!places?.every(isMeant)) continue
+      const range = followedSelection(splice, places[0].told!, places[1].told!)
+      const shown = places.map(({ told, shown }) => shown === undefined ? undefined : shownAfter(splice, told!, shown))
+      if (range) places.forEach((place, end) => Object.assign(place, { block: range[end]!.block, offset: range[end]!.offset, isLost: undefined, told: undefined, sides: undefined, shown: shown[end] }))
     }
   }
 
@@ -1829,11 +1828,10 @@ export function useFastDocViewEditor(options: {
    * Paragraphs an own edit changed, till their rows are drawn from the file: a click in one is read in the text its row still shows (`shown`,
    * of paragraph `was` before `splices`; `block`: its number now). `root`: that row; one drawn again under another number still shows it.
    */
-  interface UndrawnRow { root: Element; shown: string; was: number; block: number; splices: FastDocViewSplice[] }
+  interface UndrawnRow { root: Element; shown: string; was: number; block: number; splices: FastDocViewSplice[]; typed?: FastDocViewTextChange; reading: unknown }
   let undrawnRows: UndrawnRow[] = []
   /** The edit being told: the rows and what waits have the numbers from before it, what is known of the blocks the new ones. */
   let splicing: FastDocViewSplice | null = null
-  const isFresh = (block: number) => fastDocument.isBlockFresh(splicing ? movedBlock(splicing, block) : block)
   /** The splices whose numbers the rows do not have yet (Vue draws them in the next tick). */
   let notRenumbered: FastDocViewSplice[] = []
   /** (told by its namespace: the rows of a window of their own are of another HTMLElement) */
@@ -1842,16 +1840,23 @@ export function useFastDocViewEditor(options: {
     const row = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW)
     return row && isHtmlElement(row) ? row : null
   }
-  const undrawnNow = (one: UndrawnRow) => {
-    const row = one.root.isConnected ? rowOf(one.root) : null
-    return !!row && blockShownIn(row) === one.block && undrawnIn(one.root) === one || isBlockHeld(one.block) || !isFresh(one.block)
-  }
+  /** One object for a reading of `block` from the file, whatever number it has since (its notes' list, which `withIndex` keeps); a new one when it is read again. */
+  const readingOf = (block: number) => fastDocument.blockAt(splicing ? movedBlock(splicing, block) : block)?.notes
+  /** Not read again since (its row then shows it), nor let go: it is read anew when it is shown again. */
+  const undrawnNow = (one: UndrawnRow) => fastDocument.blockAt(splicing ? movedBlock(splicing, one.block) : one.block) !== undefined && readingOf(one.block) === one.reading
   /** The browser typed in a row: drawn again with what was read before (another number: an Enter above), it is without that till it is read again. */
   function typedInRow(block: number, shown: string, change: FastDocViewTextChange): void {
-    const root = blockElement(block)
     undrawnRows = undrawnRows.filter(undrawnNow)
-    if (root && !undrawnRows.some((one) => one.block === block)) undrawnRows.push({ root, shown, was: block, block, splices: [] })
-    for (const one of undrawnRows) one.splices.push({ first: block, oldLast: block, newLast: block, textIn: () => change })
+    const root = blockElement(block)
+    if (root && !undrawnRows.some((one) => one.block === block)) undrawnRows.push({ root, shown, was: block, block, splices: [], reading: readingOf(block) })
+    for (const one of undrawnRows) {
+      if (one.block !== block) continue
+      // typed on where it was typed: one change (`shown`: the text between the two)
+      const typed = one.typed && joinedTextChange(one.typed, change, shown)
+      if (typed) one.splices.pop()
+      const told = one.typed = typed ?? change
+      one.splices.push({ first: block, oldLast: block, newLast: block, textIn: () => told })
+    }
   }
   const blockShownIn = (row: HTMLElement) => notRenumbered.reduce((at, before) => movedBlock(before, at), rowBlock(row))
   /** What the row `node` is in does not show yet; undefined: it shows its paragraph. */
@@ -1859,10 +1864,10 @@ export function useFastDocViewEditor(options: {
     const row = rowOf(node), root = row && rowTextRoot(row)
     if (!root || undrawnRows.length === 0) return undefined
     const block = blockShownIn(row), text = domText(root)
-    const known = undrawnRows.filter((one) => one.block === block && one.shown === text)
+    const known = undrawnRows.filter((one) => one.block === block && one.shown === text && undrawnNow(one))
     const undrawn = known.find((one) => one.root === root) ?? known[0]
-    // (the file says that again, after an undo)
-    if (!undrawn || (isBlockHeld(block) || isFresh(block)) && textKnownHere(block) === text) return undefined
+    // (the paragraph says that again: a letter typed and taken out, or typed after it was)
+    if (!undrawn || (typing?.block === block ? typing.text : textKnownHere(block)) === text) return undefined
     undrawn.root = root
     return undrawn
   }
@@ -1872,10 +1877,11 @@ export function useFastDocViewEditor(options: {
     const changed = (block: number) => block >= splice.first && block <= splice.oldLast && textChangeAt(splice, block) !== 'none'
     if (!isDrawn) for (const row of host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
       const block = blockShownIn(row), root = rowTextRoot(row)
-      if (root && changed(block) && !undrawnIn(root)) undrawnRows.push({ root, shown: domText(root), was: block, block, splices: [] })
+      if (root && changed(block) && !undrawnIn(root)) undrawnRows.push({ root, shown: domText(root), was: block, block, splices: [], reading: readingOf(block) })
     }
     for (const row of undrawnRows) {
       row.splices.push(splice)
+      row.typed = undefined
       row.block = movedBlock(splice, row.block)
     }
     if (splice.newLast === splice.oldLast) return
@@ -1889,22 +1895,24 @@ export function useFastDocViewEditor(options: {
     if (!drawn) return null
     if (keptSelection?.moves === caretMoves) {
       if (sameRange(drawn, keptSelection.drawn)) return keptSelection.places
-      if (!isSelecting) return null
+      if (!isSelecting) return keptSelection.places      // (its row drawn again took it, till it is put back)
       if (!sameRange(drawn, keptSelection.places)) letSelectionBe()      // (dragged on)
     }
     const range = rangeNow()!
-    const places = [range.startContainer, range.endContainer].map((node, end): [Place, boolean] => {
-      const row = undrawnIn(node)
-      if (!row) return [{ ...drawn[end]! }, false]
-      let at: Place = { block: row.was, offset: drawn[end]!.offset }
+    const rows = [undrawnIn(range.startContainer), undrawnIn(range.endContainer)] as const
+    if (!rows[0] && !rows[1]) return null
+    /** `ends`, both in `row`, through the edits it does not show. */
+    const through = (row: UndrawnRow | undefined, ends: [Place, Place]): [Place, Place] => {
+      if (!row) return [{ ...ends[0] }, { ...ends[1] }]
+      let at = ends.map(({ offset }): Place => ({ block: row.was, offset })) as [Place, Place]
       for (const splice of row.splices) {
-        const next = at.isLost ? null : followedPlace(splice, at), change = running?.changes.find((one) => one.splice === splice)
-        at = next ? { ...at, ...next } : { ...at, block: movedBlock(splice, at.block), isLost: true, shown: row.shown, ...(change && !at.isLost && { told: { change, block: at.block, offset: at.offset } }) }
+        const next = at[0].isLost ? null : followedSelection(splice, ...at), change = running?.changes.find((one) => one.splice === splice)
+        at = at.map((place, end) => next ? { ...place, block: next[end]!.block, offset: next[end]!.offset }
+          : { ...place, block: movedBlock(splice, place.block), isLost: true, shown: row.shown, ...(change && !place.isLost && { told: { change, block: place.block, offset: place.offset } }) }) as [Place, Place]
       }
-      return [at, true]
-    })
-    if (!places.some(([, isFollowed]) => isFollowed)) return null
-    const moved: [Place, Place] = [places[0]![0], places[1]![0]]
+      return at
+    }
+    const moved: [Place, Place] = rows[0] === rows[1] ? through(rows[0], drawn) : [through(rows[0], [drawn[0], drawn[0]])[0], through(rows[1], [drawn[1], drawn[1]])[1]]
     putBackSoon(moved, drawn)
     return moved
   }
@@ -1912,7 +1920,7 @@ export function useFastDocViewEditor(options: {
   /** What an input made now acts on: the user's selection, in the file's places where the rows do not show the edits before it yet. */
   function placesNow(): [Place, Place] | null {
     const followed = usersSelection(), drawn = selectionPlaces()
-    if (!followed || !drawn || sameRange(followed, drawn)) return drawn
+    if (!followed || !drawn || (sameRange(followed, drawn) && !followed.some((place) => place.isLost))) return drawn
     return followed.map((place) => ({ ...place, inModel: true })) as [Place, Place]
   }
 
@@ -2058,6 +2066,7 @@ export function useFastDocViewEditor(options: {
     if (replay.pending) leaveAt(caretMoves, modelRangeFor(caretMoves) ?? (keptSelection?.moves === caretMoves ? keptSelection.places : null)
       ?? selectedNow() ?? (lastCaret && [lastCaret, lastCaret]))
     else for (const moves of [...leftAt.keys()]) forgetLeft(moves)
+    if (!replay.pending && pendingInputs === 0 && caretFormat?.moves !== caretMoves) caretFormat = null
     caretMoves++
     isUsersSelection = true
     // keys still queued from before the move keep their model caret (modelCaretFor: by the count they were queued with)
@@ -2196,9 +2205,14 @@ export function useFastDocViewEditor(options: {
       if (typeof place !== 'string' && place.isLost === 'unlessSame' && place.shown !== undefined && place.block < count()
           && await session.paragraphText(place.block) === place.shown) place.isLost = undefined
   }
-  /** The ends of `range`, read from the drawing now, take the text it shows with them: an IME may draw in it before their turn. */
+  /**
+   * The ends of `range`, read from the drawing now, take the text it shows with them: an IME may draw in it before their turn. Once: ends that
+   * wait already were moved with their text (onSpliced), and the drawing may not show that yet.
+   */
   function readFromDrawing({ places, selected }: WaitingRange): void {
+    const followed = new Set<Edge>([...waiting].flatMap((range) => [...range.places ?? [], ...(range.selected ? [range.selected.start, range.selected.end] : [])]))
     for (const place of [...places ?? [], ...(selected ? [selected.start, selected.end] : [])]) {
+      if (followed.has(place)) continue
       const element = typeof place === 'string' ? null : blockElement(place.block)
       if (typeof place !== 'string') place.shown = element ? domText(element) : undefined
     }
@@ -2330,6 +2344,7 @@ export function useFastDocViewEditor(options: {
       // beforeCursorState; LibreOffice undobj.cxx SwUndRng::SetPaM)
       const { caretBlock, caretOffset, selectionStartBlock, selectionStartOffset } = result
       if (caretBlock < 0) return null
+      if (running) running.caret = { block: caretBlock, offset: caretOffset ?? 0 }
       const from: Place | undefined = selectionStartBlock == null ? undefined : { block: selectionStartBlock, offset: selectionStartOffset ?? 0, inModel: true }
       return { block: caretBlock, offset: caretOffset ?? 0, inModel: true, from }
     }, false, { places: null }, movesPressed(), { isUndo: true })
@@ -2338,8 +2353,9 @@ export function useFastDocViewEditor(options: {
   function onBeforeInput(event: InputEvent) {
     userActs++
     if (event.isComposing || event.inputType === 'insertCompositionText') return
-    usersSelection()
     const type = event.inputType
+    if (type.startsWith('format')) { event.preventDefault(); return }      // the browser's own: ours are the shortcuts' and the ribbon's (applyFormatEdit)
+    usersSelection()
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
     if (type.startsWith('delete')) editTrail('delete key', () => {
       const range = event.getTargetRanges()[0], selection = hostWindow.getSelection()
@@ -2368,12 +2384,6 @@ export function useFastDocViewEditor(options: {
     if (type === 'historyUndo' || type === 'historyRedo') {
       event.preventDefault()
       undoOrRedo(type === 'historyRedo')
-      return
-    }
-    if (type.startsWith('format')) {
-      event.preventDefault()
-      if (session.format) session.format(type)
-      else console.warn('[FastDocView] formatting is not supported here yet', type)
       return
     }
     // a list item's own keys: never the browser's target range (the label alone, or the paragraph before)
@@ -2483,7 +2493,7 @@ export function useFastDocViewEditor(options: {
     const asked = !selected && !typedPlaces ? placesNow() : null
     const isBehindOlder = [...waiting].some(({ moves }) => moves !== undefined && moves < queuedMoves)
     /** Where it goes when no input before it tells: with the caret moved on since, only where it was read, by an edit that moved it (onSpliced). */
-    const unled = () => isBehindOlder && refusedAt !== queuedMoves ? asked : caretMoves !== queuedMoves ? null
+    const unled = () => refusedAt !== queuedMoves && (isBehindOlder || caretMoves !== queuedMoves) ? asked : caretMoves !== queuedMoves ? null
       : asked && isBlockHeld(asked[0].block) ? asked : placesNow()
     run(async () => {
       const model = modelRangeFor(queuedMoves)
@@ -3592,7 +3602,7 @@ export function useFastDocViewEditor(options: {
       const replaced = replacedBy(action)
       if (!replaced || !('block' in action)) return
       // (a cell's new line is in its block)
-      const lines = kindAt(action.block) === 'table' && replaced.endBlock === action.block ? [replaced.lines.join(CELL_MARK)] : replaced.lines
+      const lines = kindAt(action.block) === 'table' && replaced.endBlock === action.block ? [replaced.lines.join(PARAGRAPH_MARK)] : replaced.lines
       const splice: FastDocViewSplice = { first: action.block, oldLast: replaced.endBlock, newLast: action.block + lines.length - 1, textIn: () => null, replaced: { ...replaced, lines } }
       const moved = (places: readonly [Place, Place]) => places.map((place) => followedPlace(splice, place) ?? { block: action.block, offset: replaced.offset }) as [Place, Place]
       for (const one of later) if (one.places) one.places = moved(one.places)
@@ -3800,6 +3810,7 @@ export function useFastDocViewEditor(options: {
     const startElement = start.block === end.block ? endElement : elementShowing(start)
     const selection = hostWindow.getSelection()
     if (!startElement || !endElement || !selection) return false
+    isUsersSelection = false
     placeCaret(endElement, end.offset)
     if (selection.rangeCount === 0) return false
     const endRange = selection.getRangeAt(0)
@@ -4066,7 +4077,8 @@ export function useFastDocViewEditor(options: {
   function dropCaretFormatAwayFrom(places: [Place, Place] | null): void {
     if (!caretFormat) return
     // keys still queued before it (no user move since): their redraws move the drawn caret on to the format's place
-    if (pendingInputs > 0 && caretFormat.moves === caretMoves) return
+    // (or keys pressed after it and before the user's move)
+    if (pendingInputs > 0 || replay.pending && caretFormat.moves !== caretMoves) return
     if (places && (!samePlace(places[0], caretFormat.at) || !samePlace(places[1], caretFormat.at))) caretFormat = null
   }
   /** Bumped when a caret format is set after the keys queued before it: the ribbon reads its looks again. */
@@ -4078,33 +4090,35 @@ export function useFastDocViewEditor(options: {
     // keys still queued (Ctrl+B right after typing): set where they leave the caret, in turn after them (VS Code runs a
     // command on the model's cursor once the edits before it are in)
     if (pendingInputs > 0 || awaitingCaret > 0 || replay.pending) {
-      const moves = caretMoves
+      const moves = caretMoves, at: WaitingRange = { places: [{ ...caret[0] }, { ...caret[1] }], isLoose: true }
       inTurn(() => {
+        at.moves = moves
+        waiting.add(at)
         // counted as a queued input once chained (not before: the replay waits while inputs are pending): the keys typed
         // meanwhile queue behind it and take it (the model-path run below)
         pendingInputs++
         inputs = inputs.then(() => {
           try {
-            if (caretMoves !== moves) return      // the user moved the caret since: dropped, as Word drops it
-            const now = captureFormatTarget()?.places
-            if (!now || !samePlace(now[0], now[1])) return
-            placeCaretFormat(now[0], format, clear)
+            // (the user moved the caret since: for the keys pressed after it and before that)
+            const now = caretMoves === moves ? captureFormatTarget()?.places : modelRangeFor(moves) ?? leftAt.get(moves)?.places ?? at.places
+            if (!now || !samePlace(now[0], now[1]) || now[1].isLost) return
+            placeCaretFormat({ ...now[1] }, format, clear, moves)
             caretFormatVersion.value++
           } catch (error) {
             console.error('[FastDocView] setting the caret format after the queued keys failed', error)
           }
-        }).finally(() => { pendingInputs--; isSet() })
-      })
+        }).finally(() => { pendingInputs--; waiting.delete(at); isSet() })
+      }, at)
       return true
     }
     placeCaretFormat(caret[0], format, clear)
     isSet()
     return true
   }
-  function placeCaretFormat(at: Place, format: FastDocViewRunFormat, clear: boolean): void {
+  function placeCaretFormat(at: Place, format: FastDocViewRunFormat, clear: boolean, moves = caretMoves): void {
     const caret = [at, at] as const
     const before = clear ? null : caretFormatAt(caret[0])
-    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear, moves: caretMoves }
+    caretFormat = { at: caret[0], format: { ...before?.format, ...format }, clear: before?.clear ?? clear, moves }
   }
   /** The caret format at the caret now (a collapsed selection at its place), for the ribbon to show. */
   function caretFormatHere(): { format: FastDocViewRunFormat; clear: boolean } | null {
@@ -4386,7 +4400,7 @@ export function useFastDocViewEditor(options: {
     keysViaModelReasons: () => ({ ...viaModelReasons }),
     redrawWatchCost: () => ({ ...redrawWatchCost }),
     /** Unit tests: the typing in flight, the drawing check keys use, a failed drawn edit. */
-    forTests: { sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart, onCompositionEnd, typeInPage, sendTyping, markRedrawn, markedRoots: () => markedRoots, typedRootDirty },
+    forTests: { undrawnRows: () => undrawnRows, sentInFlight, drawnTextKnown, drawnEditFailed, lostTypingCaret, setTypedCaret: (place: Place | null) => { typedCaret = place }, typedCaret: () => typedCaret, onCompositionStart, compositionStart: () => compositionStart, onCompositionEnd, typeInPage, sendTyping, markRedrawn, markedRoots: () => markedRoots, typedRootDirty },
     flush,
     insertNote,
     insertTable,
@@ -4438,7 +4452,7 @@ export function useFastDocViewEditor(options: {
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
     cutSelection: () => {
       const captured = captureSelection()
-      if (captured) inTurn(() => { copyCaptured(captured, true).catch((error) => console.error('[FastDocView] cutting from the menu failed', error)) })
+      if (captured) inTurn(() => { copyCaptured(captured, true).catch((error) => console.error('[FastDocView] cutting from the menu failed', error)) }, captured)
     },
     pasteContent,
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */

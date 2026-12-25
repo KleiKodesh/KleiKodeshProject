@@ -72,8 +72,6 @@ export interface FastDocViewEditingSession {
   handedOver?(caretPlaced: boolean): void
   /** The page could not show the file: its message is to be seen, not the draft over it. */
   openFailed?(): void
-  /** Step 5: formatting (bold, styles...) - an input the editor does not make itself goes here when present. */
-  format?(inputType: string): void
 }
 
 export interface FastDocViewEditorHooks {
