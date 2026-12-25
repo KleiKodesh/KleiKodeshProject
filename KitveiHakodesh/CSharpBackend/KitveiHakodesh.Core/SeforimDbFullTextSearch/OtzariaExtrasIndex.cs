@@ -59,19 +59,18 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             catch (IOException) { return false; }
         }
 
-        /// <summary>The base the folder's finished build numbered its positions from; null when none is built.</summary>
-        public static long? BuiltBase(string folder)
+        /// <summary>The folder holds a finished build (its payload is written with the last line).</summary>
+        public static bool IsBuilt(string folder)
         {
             try
             {
-                if (!File.Exists(Path.Combine(folder, "meta.json"))) return null;
+                if (!File.Exists(Path.Combine(folder, "meta.json"))) return false;
                 using var index = SeforimIndex.OpenReadOnly(folder);
                 string? payload = index.GetInfo().Payload;
-                long b = payload == null ? -1 : BaseOf(payload);
-                return b >= 0 ? b : null;
+                return payload != null && BaseOf(payload) >= 0;
             }
-            catch (SeforimEngineException) { return null; }
-            catch (IOException) { return null; }
+            catch (SeforimEngineException) { return false; }
+            catch (IOException) { return false; }
         }
 
         /// <summary>The extra libraries are gone: their index folder is deleted, under its update lock (no other step
@@ -100,14 +99,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         }
 
         /// <summary>Builds the folder afresh (the engine's create empties it) from the extra libraries, positions from
-        /// the base Otzaria's index asks for now. The searching handle must have let go of it first.</summary>
-        public static void Build(string folder, string otzariaFolder, IReadOnlyList<SeforimDbAdditionalLibrary> libraries,
+        /// the base Otzaria's index asks for now. The searching handle must have let go of it first. Returns the lines
+        /// that could not be read (indexed empty, or a note left out), as the main library's build does.</summary>
+        public static IReadOnlyList<OtzariaSkippedLine> Build(string folder, string otzariaFolder, IReadOnlyList<SeforimDbAdditionalLibrary> libraries,
             IProgress<OtzariaBuildProgress>? progress, CancellationToken ct)
         {
             long otzariaLines;
             using (var otzaria = SeforimIndex.OpenReadOnly(otzariaFolder)) otzariaLines = otzaria.GetInfo().NumLines;
             long basePosition = BaseFor(otzariaLines);
             Directory.CreateDirectory(folder);
+            var skipped = new List<OtzariaSkippedLine>();
             var index = SeforimIndex.Create(folder, OtzariaIndexFormat.Options());
             try
             {
@@ -125,7 +126,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         {
                             if (SeforimDbNoteIds.IsVirtual(book) || book < 0 || book >= SeforimDbLibraryId.SmallIdBand) continue;
                             ct.ThrowIfCancellationRequested();
-                            foreach (var doc in OtzariaIndexBuilder.BookLineDocuments(db, book, 0))
+                            foreach (var doc in OtzariaIndexBuilder.BookLineDocuments(db, book, 0, skipped))
                             {
                                 if (doc.LineId < 0 || doc.LineId > SeforimDbLibraryId.MaxLargeLocalId) continue;
                                 var d = doc;
@@ -157,6 +158,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 throw;
             }
             index.Dispose();
+            return skipped;
         }
     }
 }

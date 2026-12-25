@@ -196,10 +196,6 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     private SeforimDbFtsSearcher Searcher => _searcher ??= new SeforimDbFtsSearcher();
     private SeforimDbFtsSearcher? _searcher;
 
-    /// <summary>One-shot searches (<see cref="Search"/>) in flight. Streaming searches are
-    /// tracked by <c>_sessions</c>; these are not, so they get their own counter. Changed
-    /// under <c>_lock</c> so <see cref="ReleaseIdleResources"/> can test-and-release atomically.</summary>
-    private int _activeOneShotSearches;
     // True when FTS_INDEX_PATH was supplied — use that index as-is, never build into it.
     private readonly bool _external;
 
@@ -286,6 +282,18 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     private Timer? _unreadableRetry;
     private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromSeconds(30);
 
+    /// <summary>Tries in a row (a build, or Prepare's read of the index before one) that ended on an
+    /// engine failure that may pass (a file held open by an antivirus, a momentary I/O error) without
+    /// <see cref="_committedLines"/> getting past <see cref="_passingFailedAt"/>, its value at the first
+    /// of them. The engine reports a full disk as that kind too, so the
+    /// third (<see cref="MaxPassingFailures"/>) failure gives up as for any other error: two retries.</summary>
+    private int _passingFailures;
+    private long _passingFailedAt = -1;
+    /// <summary>Lines in the index's last commit, as this session's builds reported it: what a resumed
+    /// build keeps. (Not <see cref="_processed"/>, which counts lines a failed commit loses.)</summary>
+    private long _committedLines;
+    private const int MaxPassingFailures = 3;
+
     /// <summary>How long DoReset waits between tries while another program updates the folder.</summary>
     private static readonly TimeSpan ResetBusyRetryDelay = TimeSpan.FromSeconds(2);
 
@@ -349,7 +357,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
 
     /// <summary>True while background work is running (index build or live search
     /// sessions) — the idle memory trimmer must not run then.</summary>
-    public bool IsBusy => _isIndexing || _otzaria?.IsWorking == true || !_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0;
+    public bool IsBusy => _isIndexing || _otzaria?.IsWorking == true || !_sessions.IsEmpty;
 
     /// <summary>What the FTS side keeps resident right now (diagnostics).</summary>
     public string DescribeResidentState()
@@ -364,10 +372,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     ///
     /// Skipped while a build runs (the build publishes through the SAME engine instance —
     /// see SeforimDbFtsEngine), or while any streaming or one-shot search is in flight. The
-    /// check and the release happen under <c>_lock</c>, and a one-shot search registers under
-    /// the same lock before it touches the engine; a streaming search registers in
-    /// <c>_sessions</c> before it touches the engine, so a release either sees it and skips,
-    /// or completes first and the search then opens a fresh engine.
+    /// check and the release happen under <c>_lock</c>, and every search registers under
+    /// the same lock before it touches the engine (<see cref="BeginSearch"/>), so a release either
+    /// sees it and skips, or completes first and the search then opens a fresh engine.
     ///
     /// Note: under the FTS5 engine every search opens and disposes its own SQLite
     /// connections (Pooling=false), so the engine object itself retains little; this mainly
@@ -377,7 +384,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     {
         lock (_lock)
         {
-            if (_isIndexing || !_sessions.IsEmpty || _activeOneShotSearches > 0) return false;
+            if (_isIndexing || !_sessions.IsEmpty) return false;
             if (_otzaria?.IsWorking == true) return false;
             bool released = _engine?.IsOpen == true;
             _engine?.Invalidate();
@@ -398,7 +405,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         catch { return false; }
     }
 
-    private SeforimDbFtsEngine GetEngine()
+    internal SeforimDbFtsEngine GetEngine()
     {
         lock (_lock)
         {
@@ -486,19 +493,24 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     }
 
     /// <summary>
-    /// Reads each book's index positions into memory now, off the request path - and for an
-    /// index built before the build stored them, works them out (seconds) and stores them
-    /// once. The in-book and commentary searches need them before their first answer.
+    /// Reads what the first searches need into memory now, off the request path
+    /// (<see cref="SeforimDbFtsEngine.Warm"/>): this app's index, each book's index positions (the in-book and
+    /// commentary searches) - worked out (seconds) and stored once for an index built before the build
+    /// stored them; Otzaria's, the books' scope keys (a filtered search).
     /// Low priority; a failure only means the first such search does the work instead.
     /// </summary>
-    private void WarmBookPositionsInBackground()
+    private void WarmInBackground()
     {
         var thread = new Thread(() =>
         {
-            try { GetEngine().WarmBookPositions(); }
-            catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS: book positions not warmed", ex); }
+            try
+            {
+                using var search = BeginSearch();   // it reads the index: a release waits for it
+                if (search != null) GetEngine().Warm();
+            }
+            catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS: index not warmed", ex); }
         })
-        { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "FTS book positions" };
+        { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "FTS warm-up" };
         thread.Start();
     }
 
@@ -629,6 +641,27 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 return;
             }
 
+            if (plan.PassingReadFailure is { } readFailure)
+            {
+                // The index was not checked and nothing changed: searches go on over what is served.
+                // Tried again as a build that failed this way is, and given up at the same limit.
+                if (MayRetryAfterPassingFailure(_buildGeneration))
+                {
+                    _log(FtsIndexLogLevel.Warning,
+                        $"FTS: the index could not be read right now ({PassingFailureCount}) - left as it is, trying again shortly", readFailure);
+                    _buildPending = true;
+                    RetryWhenNotBusy();
+                    return;
+                }
+                _log(FtsIndexLogLevel.Error,
+                    $"FTS: the index still cannot be read ({PassingFailureCount}) - left as it is, not trying again this session", readFailure);
+                _buildPending = false;
+                _buildStarted = true;   // latched, as after a failed build
+                if (!_isReady) _buildFailed = true;
+                NotifyProgress();
+                return;
+            }
+
             if (plan.DbUnreadable)
             {
                 // Cannot compare with the database now: a completed index is served unverified
@@ -636,7 +669,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // read; checked again shortly (a quiet app too).
                 _log(FtsIndexLogLevel.Warning,
                     "FTS: seforim DB could not be read right now — keeping the existing index unverified", null);
-                if (plan.IsReady && !_isReady) { _isReady = true; WarmBookPositionsInBackground(); }
+                if (plan.IsReady && !_isReady) { _isReady = true; WarmInBackground(); }
                 _buildPending = true;
                 _unreadableRetry ??= new Timer(_ => { lock (_lock) _unreadableRetry = null; EnsureIndexing(); },
                                                null, NotReadyRetryDelay, Timeout.InfiniteTimeSpan);
@@ -648,7 +681,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     "FTS provenance stamp is an older format — keeping the completed index", null);
 
             if (plan.WipedStaleState)
+            {
                 _engine?.Invalidate(); // never let an already-open engine answer over the wiped directory
+                NoteIndexEmptied();
+            }
             _foreignCheck = null;
             if (plan.WipedSource != null && plan.CurrentStamp != null)
             {
@@ -668,7 +704,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _isReady = true;
                 _buildStarted = true;
                 _buildPending = false;
-                WarmBookPositionsInBackground();
+                ForgetPassingFailures();
+                WarmInBackground();
                 return;
             }
 
@@ -750,9 +787,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                             $"FTS build {_pct:F0}% — {indexed:N0}/{totalLines:N0} lines, {buildClock.Elapsed:hh\\:mm\\:ss} elapsed", null);
                     }
                 },
-                onSegmentFlushed: () =>
+                onLinesCommitted: lines =>
                 {
-                    if (!IsCurrentBuild(generation)) return; // see onProgress
+                    lock (_lock)
+                    {
+                        if (!IsCurrentBuild(generation)) return; // see onProgress
+                        if (lines == 0) NoteIndexEmptied();
+                        else _committedLines = lines;
+                    }
                     if (!_isReady && engine.HasSearchableLines()) _isReady = true;
                     NotifyProgress();
                 },
@@ -782,6 +824,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 _pct = 100.0;
                 _isMerging = false;   // the merge is part of the build; it is over too
                 _isReady = true;
+                ForgetPassingFailures();
                 _log(FtsIndexLogLevel.Information, $"FTS build complete — {_indexPath}", null);
             }
             else if (!ok && IsCurrentBuild(generation) && !_isReady)
@@ -812,15 +855,18 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             // Pending: EnsureIndexing must not stop at "ready" (the index may be searchable, unfinished).
             // Searches go on over the index as it is; a quiet app retries on its own too (the timer
             // armed in the same lock, so no EnsureIndexing in between starts a second build).
-            lock (_lock)
-            {
-                if (IsCurrentBuild(generation))
-                {
-                    _buildStarted = false;
-                    _buildPending = true;
-                    RetryWhenNotBusy();
-                }
-            }
+            RetryBuildLater(generation);
+        }
+        catch (KitveiHakodesh.Search.SeforimEngineException ex)
+            when (ex.Kind == KitveiHakodesh.Search.EngineErrorKind.Passing && MayRetryAfterPassingFailure(generation))
+        {
+            // A read, a commit or the final merge hit a failure that may pass. The failed writer is not
+            // used again (see FtsSeforimIndex.LinesPerCommit): a new build goes on from the last commit.
+            // Not covered: an indexing thread's I/O error between commits, which the engine reports as
+            // Other (no cause): the generic catch below, no retry.
+            _log(FtsIndexLogLevel.Warning,
+                $"FTS index build stopped by a failure that may pass ({PassingFailureCount}) — will go on from the last commit shortly", ex);
+            RetryBuildLater(generation);
         }
         catch (Exception ex)
         {
@@ -845,6 +891,49 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 NotifyProgress();   // terminal (or failed) state — wake subscribers so streams close
             }
         }
+    }
+
+    /// <summary>Re-arms the build latch of a build that ended early and starts the retry timer.</summary>
+    private void RetryBuildLater(int generation)
+    {
+        lock (_lock)
+        {
+            if (!IsCurrentBuild(generation)) return;
+            _buildStarted = false;
+            _buildPending = true;
+            RetryWhenNotBusy();
+        }
+    }
+
+    /// <summary>Counts a failure that may pass; false when it is the one that gives up
+    /// (<see cref="_passingFailures"/>).</summary>
+    private bool MayRetryAfterPassingFailure(int generation)
+    {
+        lock (_lock)
+        {
+            if (!IsCurrentBuild(generation)) return false;
+            if (_committedLines > _passingFailedAt) { _passingFailedAt = _committedLines; _passingFailures = 0; }
+            return ++_passingFailures < MaxPassingFailures;
+        }
+    }
+
+    /// <summary>For the log: which failure this is, and at which one it gives up.</summary>
+    private string PassingFailureCount =>
+        $"failure {_passingFailures} without progress, gives up at {MaxPassingFailures}";
+
+    /// <summary>Under _lock: the index was emptied for a build from the start. Progress is counted from
+    /// 0 again, so lines the new build commits count as progress; the emptying alone does not (a build
+    /// that never reaches its first commit still gives up).</summary>
+    private void NoteIndexEmptied()
+    {
+        _pct = 0; _processed = 0; _committedLines = 0;
+        if (_passingFailedAt > 0) _passingFailedAt = 0;
+    }
+
+    /// <summary>The index is finished, or reset: later failures are counted afresh.</summary>
+    private void ForgetPassingFailures()
+    {
+        lock (_lock) { _passingFailures = 0; _passingFailedAt = -1; }
     }
 
     /// <summary>
@@ -959,6 +1048,27 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         });
     }
 
+    /// <summary>
+    /// Stops the searches running now and returns once every one has let go of the engine, so it can be closed.
+    /// Cancelling is not releasing: a search that is mid-fetch still reads the index files. None waits on the page
+    /// (<see cref="FrameWriter"/>), so each ends within the engine step or database read it is in; one that takes
+    /// long is logged and still waited for - closing under it, or emptying the folder while it has the files open,
+    /// fails. The caller first made sure no new search starts on this engine, and does not hold <c>_lock</c> (a
+    /// search takes it to unwind).
+    /// </summary>
+    private void StopSearches()
+    {
+        List<SearchSession> running;
+        lock (_lock) running = _sessions.Values.ToList();
+        foreach (var search in running) search.Stop();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Task ended = Task.WhenAll(running.ConvertAll(search => search.Ended));
+        for (var wait = TimeSpan.FromSeconds(5); !ended.Wait(wait); wait = TimeSpan.FromMinutes(1))
+            _log(FtsIndexLogLevel.Warning, "FTS: " + running.Count(search => !search.Ended.IsCompleted) + " search(es) still read the index "
+                + (int)clock.Elapsed.TotalSeconds + " s after they were stopped; it is closed once they end", null);
+        CloseCompletionSessions();
+    }
+
     private void DoReset()
     {
         bool resetSkipped = false, explicitAfterSkip = false;
@@ -1000,24 +1110,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 catch (Exception ex) { _log(FtsIndexLogLevel.Information, "FTS reset: prior build ended with an exception", ex); }
             }
 
-            // 2) Cancel in-flight search sessions so nothing keeps reading the old segments, then WAIT
-            //    for them to unwind. Cancelling is not releasing: a search that is mid-fetch still
-            //    holds its lease on the segment files, and deleting the directory under it is exactly
-            //    what produces the "could not empty" path below. Every session removes itself in its
-            //    own finally, so an empty dictionary means every reader has let go.
-            // ObjectDisposedException: that session finished and disposed its CTS while we were
-            // iterating — it is already gone, which is the state we are asking for.
-            foreach (var kv in _sessions)
-            {
-                try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
-            }
-            // One-shot searches too: the engine is closed below.
-            for (int i = 0; i < 50 && (!_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0); i++) Thread.Sleep(100); // bounded: up to 5s
-            bool searchesLeft = !_sessions.IsEmpty || Volatile.Read(ref _activeOneShotSearches) > 0;
-            if (searchesLeft)
-                _log(FtsIndexLogLevel.Warning,
-                    $"FTS reset: {_sessions.Count} search session(s) still unwinding after 5s — emptying the index anyway (in place under them)", null);
-            _sessions.Clear();
+            // 2) Stop the searches: deleting the directory under one is exactly what produces the
+            //    "could not empty" path below.
+            StopSearches();
 
             // 3) Detach the in-memory state, then empty the index OUTSIDE the lock. A wipe of a
             //    multi-gigabyte index takes seconds, and holding _lock through it (as this used
@@ -1027,9 +1122,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             //    EnsureIndexing is latched out by the _buildStarted ResetIndex set.
             lock (_lock)
             {
-                // Closed now when no search is left (its open lock gone, so the reset wipes the
-                // folder instead of replacing the index in place); else when it is collected.
-                _engine?.Invalidate(close: !searchesLeft);
+                // Closed now (its open lock gone), so the reset wipes the folder instead of
+                // replacing the index in place.
+                _engine?.Invalidate(close: true);
                 // A fresh engine on next use: it carries the book order, which a SetBookOrder
                 // may just have changed.
                 if (_engine != null && (_engine.BookOrder != _bookOrder ||
@@ -1098,6 +1193,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 // memory trimmer could fire between the wipe and the rebuild.
                 _buildStarted = false;
                 _pct = 0; _processed = 0; _total = 0;
+                _committedLines = 0; ForgetPassingFailures();
                 _isMerging = false; _mergePassesDone = 0; _mergePassesExpected = 0;
                 _buildTask = null;
                 _buildCts = null;
@@ -1161,11 +1257,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             _buildCts?.Cancel();
             build = _buildTask;
         }
-        // stop live searches too; already-disposed means already finished (see ResetIndex)
-        foreach (var kv in _sessions)
-        {
-            try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
-        }
+        foreach (var kv in _sessions) kv.Value.Cancel();   // stop live searches too
         try { build?.Wait(TimeSpan.FromSeconds(25)); }
         catch { /* OperationCanceledException / AggregateException on cancel */ }
         _otzaria?.Dispose();   // waits for its background step (service shutdown, never the UI thread)
@@ -1183,8 +1275,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// unlimited; a positive cap is only honoured if a caller ever explicitly asks for one.
     /// Words marked '+' (inflections) or '=' (synonyms) are expanded first; '^' (spelling variants) is the engine's.</summary>
     public FtsSearchResult Search(
-        string query, int cap, int maxWordDistance, bool requireOrdered, int contextWords,
-        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow)
+        string query, int cap, int maxWordDistance, bool requireOrdered, int contextWords)
     {
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
@@ -1197,7 +1288,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         result.Ready = true;
         if (string.IsNullOrWhiteSpace(query)) return result;
 
-        lock (_lock) _activeOneShotSearches++;
+        using var search = BeginSearch();
+        if (search == null) return new FtsSearchResult { Ready = false };
         try
         {
             // Core's searcher yields finished batches; the one-shot path just collects them, so
@@ -1206,8 +1298,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             var terms = new FtsTermTable();
             var unreadable = new SeforimDbFtsUnreadableRows();
             foreach (var batch in Searcher.SearchInBatches(
-                         GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, unreadable: unreadable,
-                         matchMode: matchMode, hiddenBookIds: HiddenBookIds()))
+                         GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, search.Token, unreadable: unreadable,
+                         hiddenBookIds: HiddenBookIds()))
             {
                 result.Results.AddRange(batch.Hits);
                 result.SnippetTexts.AddRange(batch.SnippetTexts);
@@ -1222,14 +1314,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             if (unreadable.Count > 0)
                 _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
         }
+        catch (OperationCanceledException) when (search.Token.IsCancellationRequested)
+        {
+            return new FtsSearchResult { Ready = false };   // the index is being replaced: as before it was built
+        }
         catch (Exception ex)
         {
             _log(FtsIndexLogLevel.Error, "FTS search failed", ex);
             result.Error = ex.Message;
-        }
-        finally
-        {
-            lock (_lock) _activeOneShotSearches--;
         }
         return result;
     }
@@ -1248,12 +1340,13 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         EnsureIndexing();
         var result = new FtsLinesSearchResult();
         if (!HasDb || !Ready || string.IsNullOrWhiteSpace(query)) return result;
-        lock (_lock) _activeOneShotSearches++;
+        using var search = BeginSearch(ct);
+        if (search == null) return result;
         try
         {
             var lineRanges = new List<(int, int, int)>(ranges.Count);
             foreach (var range in ranges) lineRanges.Add((range.BookId, range.FirstLineIndex, range.LastLineIndex));
-            var candidates = GetEngine().SubstringCandidates(query, lineRanges, ct, maxCandidates);
+            var candidates = GetEngine().SubstringCandidates(query, lineRanges, search.Token, maxCandidates);
             if (candidates == null) return result;
             result.Answered = true;
             result.BookIds = new int[candidates.Count];
@@ -1263,13 +1356,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 (result.BookIds[i], result.LineIndexes[i], result.LineIds[i]) = candidates[i];
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (search.Token.IsCancellationRequested) { /* the index is being replaced: not answered */ }
         catch (Exception ex)
         {
             _log(FtsIndexLogLevel.Error, "FTS scoped search failed", ex);
-        }
-        finally
-        {
-            lock (_lock) _activeOneShotSearches--;
         }
         return result;
     }
@@ -1295,6 +1385,28 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
     }
 
+    /// <summary>Where a hit's marked words - its (start, length, termId) triples - stand in the stored line, for
+    /// opening it: in the line itself, or in one of its footnotes. This app's index holds the stored line, with
+    /// each footnote a hit of its own: the marks as they are. Otzaria's holds the line laid out with its
+    /// footnotes (<see cref="OtzariaHitPlace"/>).</summary>
+    public FtsHitPlace HitPlace(long lineId, IReadOnlyList<int> marks)
+    {
+        if (_otzaria == null || !HasDb || marks.Count == 0 || SeforimDbNoteIds.IsVirtual(lineId))
+            return new FtsHitPlace { Marks = marks.ToArray() };
+        using var corpus = GetEngine().OpenCorpus();
+        return corpus.HitPlace(lineId, marks);
+    }
+
+    /// <summary>The identity of the index a search now would read (<see cref="FtsStreamChunk.IndexStamp"/>): held
+    /// results with another one are out of date. Null while nothing is searchable.</summary>
+    public string? IndexStamp()
+    {
+        EnsureIndexing();
+        if (!HasDb) return null;
+        using var search = BeginSearch();
+        return search == null ? null : GetEngine().CurrentStamp();
+    }
+
     /// <summary>The search's scope: its selection and '@' books, minus the scopes already
     /// searched. Null = the whole library.</summary>
     private FtsLib.FtsScope? ScopeOf(IReadOnlyList<BookSelectionRule>? selection, IReadOnlyCollection<int>? atBookIds,
@@ -1315,29 +1427,35 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// Held results' hits rebuilt under other settings (context size, word distance) without a
     /// search: the lines are checked and their snippets located as a search would. A line that
     /// no longer passes is absent. Errors are logged and rethrown to the caller.
+    /// <paramref name="indexStamp"/>: the <see cref="FtsStreamChunk.IndexStamp"/> <paramref name="positions"/> came
+    /// with. On an index with positions that is another one now, the lines are located on their text, by their ids, and
+    /// the answer says so (<see cref="FtsEvaluateResult.IndexChanged"/>). No index to read now:
+    /// <see cref="FtsEvaluateResult.NotReady"/>.
     /// </summary>
     public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds,
                                            int maxWordDistance, bool requireOrdered, int contextWords,
-                                           IReadOnlyList<long>? positions = null, bool relevanceOnly = false)
+                                           IReadOnlyList<long>? positions = null, string? indexStamp = null)
     {
-        if (!HasDb || !Ready || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
+        if (!HasDb || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
-        lock (_lock) _activeOneShotSearches++;   // a reset waits for it before closing the engine
+        using var search = BeginSearch();
+        if (search == null) return new FtsEvaluateResult { NotReady = true };
         try
         {
             var terms = new FtsTermTable();
-            var hits = Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms,
-                                              positions: positions, relevanceOnly: relevanceOnly);
-            return new FtsEvaluateResult { Hits = hits, Terms = terms.TakeNewTerms() };
+            List<FtsHit>? Located(IReadOnlyList<long>? at, string? stamp) =>
+                Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms,
+                                       search.Token, positions: at, heldStamp: stamp);
+            var hits = Located(positions, indexStamp);
+            bool changed = hits == null;
+            hits ??= Located(null, null);
+            return new FtsEvaluateResult { Hits = hits ?? new List<FtsHit>(), Terms = terms.TakeNewTerms(), IndexChanged = changed };
         }
+        catch (OperationCanceledException) when (search.Token.IsCancellationRequested) { return new FtsEvaluateResult { NotReady = true }; }
         catch (Exception ex)
         {
             _log(FtsIndexLogLevel.Error, "FTS evaluate lines failed", ex);
             throw;
-        }
-        finally
-        {
-            lock (_lock) _activeOneShotSearches--;
         }
     }
 
@@ -1351,26 +1469,82 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     // is built. Client disconnect (broken pipe) cancels the search. Results are NEVER
     // capped — streaming is exactly what makes an uncapped search feel instant.
 
-    /// <summary>An in-flight streaming search — tracked only for cancellation
-    /// (supersession, reset, shutdown). Results are pushed, never buffered.</summary>
-    private sealed class SearchSession
+    /// <summary>A search, streamed or one-shot, from before it takes the engine until it has let go of all it
+    /// opened there (disposed). Tracked for cancellation (supersession, reset, shutdown) and so the engine is
+    /// closed under none. Results are pushed, never buffered.</summary>
+    private sealed class SearchSession : IDisposable
     {
-        public readonly CancellationTokenSource Cts = new();
+        private readonly ConcurrentDictionary<string, SearchSession> _all;
+        private readonly CancellationTokenSource _cts;
+        private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private volatile bool _stopped, _superseded;
+
+        public SearchSession(ConcurrentDictionary<string, SearchSession> all, string id, CancellationToken caller)
+        {
+            _all = all;
+            Id = id;
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(caller);
+            Token = _cts.Token;
+        }
+
+        public string Id { get; }
+        /// <summary>Cancelled when the caller leaves, a newer search supersedes this one, or it is stopped.</summary>
+        public CancellationToken Token { get; }
+        /// <summary>Completed once it has let go of the engine.</summary>
+        public Task Ended => _ended.Task;
+        /// <summary>Stopped because the index is being replaced: nobody asked for its end.</summary>
+        public bool Stopped => _stopped;
+
+        public void Stop() { _stopped = true; Cancel(); }
+
+        /// <summary>Ended by a newer search, which may be another page's.</summary>
+        public bool Superseded => _superseded;
+
+        public void Supersede() { _superseded = true; Cancel(); }
+
+        /// <summary>Never runs the search's own unwinding on the caller's thread.</summary>
+        public void Cancel()
+        {
+            try { _ = _cts.CancelAsync(); }
+            catch (ObjectDisposedException) { /* it ended meanwhile */ }
+        }
+
+        public void Dispose()
+        {
+            _all.TryRemove(Id, out _);
+            _cts.Dispose();
+            _ended.TrySetResult();
+        }
     }
 
     private readonly ConcurrentDictionary<string, SearchSession> _sessions = new();
+
+    /// <summary>Registers a search before it touches the engine; null while the index is not ready. Under
+    /// <c>_lock</c>, with the readiness: whoever is about to close the engine first makes the index not ready, so
+    /// <see cref="StopSearches"/> either finds this search or it does not start.</summary>
+    private SearchSession? BeginSearch(CancellationToken caller = default)
+    {
+        lock (_lock)
+        {
+            if (!Ready) return null;
+            var search = new SearchSession(_sessions, "s" + Interlocked.Increment(ref _searchCounter), caller);
+            _sessions[search.Id] = search;
+            return search;
+        }
+    }
     private int _searchCounter;
-    private string? _currentSearchId;   // most-recent search; the next one supersedes it
+    private string? _currentSearchId;   // the search running; the next one supersedes it, or waits for it (afterOthers)
 
     /// <summary>Run a search and push each built batch through <paramref name="emit"/>,
     /// ending with a <c>Done</c> frame. The connection is the stream: the caller passes
     /// an emit that writes one frame per chunk on the client's connection.</summary>
-    /// <param name="resumeAfterLineId">Resume: stream only the hits after this line — the
+    /// <param name="resumeAfterPosition">Resume: stream only the hits after this index position — the
     /// last one the caller already holds from an earlier, unfinished run of the same search.
-    /// 0 = from the start. A line that cannot be placed any more restarts the search
-    /// (<see cref="FtsStreamChunk.Restarted"/> on the first frame).</param>
-    /// <param name="matchMode">Each hit's snippet: the best window (default) or the whole line
-    /// with every full occurrence marked (SeforimLibrarySearchEngine #14).</param>
+    /// 0 = from the start.</param>
+    /// <param name="indexStamp">The <see cref="FtsStreamChunk.IndexStamp"/> of the results the caller holds
+    /// (<paramref name="resumeAfterPosition"/>, <paramref name="skipPositions"/>,
+    /// <paramref name="searchedScopes"/>). The index changed since: the search runs from the start and says so
+    /// (<see cref="FtsStreamChunk.Restarted"/>), <paramref name="searchedScopes"/> too. Null = nothing held.</param>
     /// <param name="selection">The search filter's book selection rules: the search looks only in
     /// the books they select, inside the index (SeforimDbFtsSelectionScope). Null or empty = all.</param>
     /// <param name="atBookIds">The search bar's '@' filter: only these books (on top of the rules).
@@ -1380,16 +1554,19 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// <param name="skipPositions">Index positions the caller already holds (a bitmap,
     /// <see cref="FtsLib.FtsPositionSet"/>): skipped before any fetch or check - a search whose
     /// settings were loosened only checks the lines that did not pass before.</param>
+    /// <param name="afterOthers">Nobody asked for this search now (one that goes on, or runs again, by itself): it waits
+    /// for the running one to end. False = it ends the running one (<see cref="FtsStreamChunk.Superseded"/>).</param>
     public async Task StreamSearch(
         string query, int maxWordDistance, bool requireOrdered, int contextWords,
-        Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterLineId = 0,
-        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
+        Func<FtsStreamChunk, Task> emit, CancellationToken clientCt, long resumeAfterPosition = 0,
         IReadOnlyList<BookSelectionRule>? selection = null, IReadOnlyCollection<int>? atBookIds = null,
-        IReadOnlyList<FtsSearchedScope>? searchedScopes = null, byte[]? skipPositions = null)
+        IReadOnlyList<FtsSearchedScope>? searchedScopes = null, byte[]? skipPositions = null,
+        string? indexStamp = null, bool afterOthers = false)
     {
         // One frame at a time: the seeded hits' references frame is written from a pool thread
         // (SendSeedReferencesAsync), every other frame from the search's own flow.
-        emit = SerializedEmit(emit);
+        var frames = new FrameWriter(emit);
+        emit = chunk => frames.Write(chunk, clientCt);
         EnsureIndexing();
         if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query))
         {
@@ -1399,44 +1576,37 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         if (!HasDb || !Ready) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
         if (string.IsNullOrWhiteSpace(query)) { await emit(new FtsStreamChunk { Done = true }); return; }
 
-        var session = new SearchSession();
-        string id = "s" + Interlocked.Increment(ref _searchCounter);
+        var session = BeginSearch(clientCt);
+        if (session == null) { await emit(new FtsStreamChunk { Ready = false, Done = true }); return; }
+        // from here a cancelled search does not wait for the page to take a frame
+        emit = chunk => frames.Write(chunk, session.Token);
+        bool done = false;
 
         // Everything from the registration on is inside the try, so no path can leave a
-        // session sitting in _sessions with an undisposed CTS. Cancel() can surface callback
-        // exceptions from the superseded search, so "nothing throws between here and the
-        // try" is not a safe assumption to build on.
+        // session sitting in _sessions.
         try
         {
-            _sessions[id] = session;
-
-            // A new search SUPERSEDES the previous in-flight one — cancel it so the service
-            // never keeps burning cores generating snippets for results the caller has already
-            // moved on from. "Latest search wins" is a SERVICE guarantee (mirroring the hosted
-            // FtsSearchExecutor): a client only ever starts a new stream, nothing else. The
-            // atomic swap makes rapid back-to-back searches race-safe.
-            var prevId = Interlocked.Exchange(ref _currentSearchId, id);
-            if (prevId != null && _sessions.TryRemove(prevId, out var prev))
-            {
-                // Cancel, but do NOT dispose: the superseded search is still inside its own
-                // StreamSearch call with a linked source built off this token. It disposes its
-                // CTS in its own finally once it unwinds — which it may already have done
-                // between our TryRemove and this call, hence the guard.
-                try { prev.Cts.Cancel(); } catch (ObjectDisposedException) { }
-            }
-
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(clientCt, session.Cts.Token);
             try
             {
-                long afterPosition = 0;
-                bool restarted = false;
-                if (resumeAfterLineId > 0)
+                if (afterOthers)
                 {
-                    long? position = GetEngine().PositionOfLine(resumeAfterLineId);
-                    if (position is long found) afterPosition = found;
-                    else restarted = true;
+                    // Runs by itself: it takes its turn, so two tabs' such searches never end each other over and over.
+                    while (Interlocked.CompareExchange(ref _currentSearchId, session.Id, null) is { } running)
+                        if (_sessions.TryGetValue(running, out var before)) await before.Ended.WaitAsync(session.Token);
                 }
-                await emit(new FtsStreamChunk { Stage = "validate", Restarted = restarted });
+                else
+                {
+                    // A new search SUPERSEDES the previous in-flight one — cancel it so the service
+                    // never keeps burning cores generating snippets for results the caller has already
+                    // moved on from. "Latest search wins" is a SERVICE guarantee (mirroring the hosted
+                    // FtsSearchExecutor): a client only ever starts a new stream, nothing else. The
+                    // atomic swap makes rapid back-to-back searches race-safe.
+                    var prevId = Interlocked.Exchange(ref _currentSearchId, session.Id);
+                    // Cancelled only: it still reads the index, and leaves _sessions itself once it has unwound.
+                    if (prevId != null && _sessions.TryGetValue(prevId, out var prev)) prev.Supersede();
+                }
+
+                await emit(new FtsStreamChunk { Stage = "validate" });
                 // Stage changes ride alone only until the first results frame: before it they
                 // are all the client has to show. After it every batch would otherwise cost
                 // three stage-only frames (fetch, snippets, enrich) on top of its results
@@ -1452,8 +1622,8 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                 Task pendingStages = Task.CompletedTask;
                 var unreadable = new SeforimDbFtsUnreadableRows();
                 var scope = ScopeOf(selection, atBookIds, searchedScopes);
-                await RunSearchCoreAsync(query, maxWordDistance, requireOrdered, contextWords, afterPosition,
-                    linked.Token,
+                await RunSearchCoreAsync(query, maxWordDistance, requireOrdered, contextWords, resumeAfterPosition,
+                    session.Token,
                     async (built, newTerms, snippetTexts, unreadableIds) =>
                     {
                         resultsSent = true;
@@ -1470,16 +1640,22 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                             Task previous = pendingStages;
                             pendingStages = EmitAfterAsync(previous, emit, new FtsStreamChunk { Stage = stage });
                         }
-                    }, unreadable, matchMode, scope,
+                    }, unreadable, scope,
                     skipPositions is { Length: > 0 } ? new FtsLib.FtsPositionSet(skipPositions) : null,
                     (bookFlags, bookChains) => emit(new FtsStreamChunk { BookFlags = bookFlags, BookChains = bookChains }),
-                    onSeedReferences: references => emit(new FtsStreamChunk { SeedReferences = references }));
+                    onSeedReferences: references => emit(new FtsStreamChunk { SeedReferences = references }),
+                    heldStamp: indexStamp,
+                    // queued with the stage frames, so out before the first results frame
+                    onSnapshot: snapshot => pendingStages = EmitAfterAsync(pendingStages, emit,
+                        new FtsStreamChunk { IndexStamp = snapshot.Stamp, Restarted = snapshot.Restarted }));
                 await pendingStages;
                 if (unreadable.Count > 0)
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);
                 await emit(new FtsStreamChunk { Done = true, UnreadableRowCount = unreadable.Count, UnreadableError = unreadable.FirstError });
+                done = true;
             }
-            catch (OperationCanceledException) { /* superseded, reset, or client left */ }
+            catch (Exception) when (session.Stopped || session.Superseded) { /* the page is told below */ }
+            catch (OperationCanceledException) { /* client left */ }
             catch (IOException) { /* client disconnected mid-stream — that IS the cancel signal */ }
             catch (Exception ex)
             {
@@ -1489,19 +1665,21 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         finally
         {
-            // Unregister here rather than in an inner finally so it covers every path in,
-            // including a throw out of the supersede block above — a session left in
-            // _sessions would make ResetIndex wait out its full 5s unwind timeout for a
-            // search that is already gone.
-            _sessions.TryRemove(id, out _);
-            Interlocked.CompareExchange(ref _currentSearchId, null, id);
-
-            // Last, so it runs AFTER the inner `using linked` has been disposed: a linked
-            // source registers a callback on session.Cts, and disposing the parent while that
-            // registration is live is exactly the kind of teardown order that bites. By now
-            // the session is out of _sessions, so no superseding search can reach it.
-            session.Cts.Dispose();
+            // Here rather than in an inner finally so it covers every path in, including a throw
+            // out of the supersede block above — a session left in _sessions would make
+            // StopSearches wait for a search that is already gone.
+            Interlocked.CompareExchange(ref _currentSearchId, null, session.Id);
+            session.Dispose();
         }
+        // The engine is free; what is left waits only for the page: a stopped or superseded search says that it was, and
+        // the connection is handed back with no frame half written.
+        try
+        {
+            if (session.Stopped && !done) await frames.Write(new FtsStreamChunk { Stopped = true }, clientCt);
+            else if (session.Superseded && !done) await frames.Write(new FtsStreamChunk { Superseded = true }, clientCt);
+            else await frames.Idle(clientCt);
+        }
+        catch (Exception) { /* client gone */ }
     }
 
     /// <summary>The search pipeline shared by streaming and one-shot paths: content fetch
@@ -1512,10 +1690,10 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         string query, int maxWordDistance, bool requireOrdered, int contextWords, long afterPosition,
         CancellationToken ct, Func<List<FtsHit>, List<string>, List<FtsSnippetText>, List<long>, Task> onBatch,
         Action<string>? onStage = null, SeforimDbFtsUnreadableRows? unreadable = null,
-        FtsLib.Snippets.SnippetMatchMode matchMode = FtsLib.Snippets.SnippetMatchMode.BestWindow,
         FtsLib.FtsScope? scope = null, FtsLib.FtsPositionSet? skipPositions = null,
         Func<List<int>, List<BookCategoryChain>?, Task>? onBookFlags = null,
-        Func<List<FtsSnippetText>, Task>? onSeedReferences = null)
+        Func<List<FtsSnippetText>, Task>? onSeedReferences = null,
+        string? heldStamp = null, Action<FtsLib.FtsSnapshot>? onSnapshot = null)
     {
         // Backpressure is why this awaits per batch rather than collecting: each batch is
         // written to the caller's pipe before the next one is built. Each batch goes out with
@@ -1548,7 +1726,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         {
             var source = Searcher.SearchInBatches(
                          GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, ct, timedStage, afterPosition, unreadable,
-                         matchMode, HiddenBookIds(), scope, skipPositions);
+                         HiddenBookIds(), scope, skipPositions, heldStamp, onSnapshot);
             foreach (var batch in source)
             {
                 Mark("send");
@@ -1623,16 +1801,38 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         });
     }
 
-    /// <summary>The caller's emit, one frame at a time (frames may come from more than one thread).</summary>
-    private static Func<FtsStreamChunk, Task> SerializedEmit(Func<FtsStreamChunk, Task> emit)
+    /// <summary>The caller's emit, one frame at a time (frames may come from more than one thread). A write whose
+    /// token is cancelled is left to end by itself, so a page that takes no frames does not hold the search; the
+    /// next frame still waits for it, so no two are ever written at once.</summary>
+    private sealed class FrameWriter
     {
-        var gate = new SemaphoreSlim(1, 1);
-        return async chunk =>
+        private readonly Func<FtsStreamChunk, Task> _emit;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+
+        public FrameWriter(Func<FtsStreamChunk, Task> emit) => _emit = emit;
+
+        public async Task Write(FtsStreamChunk chunk, CancellationToken ct)
         {
-            await gate.WaitAsync().ConfigureAwait(false);
-            try { await emit(chunk).ConfigureAwait(false); }
-            finally { gate.Release(); }
-        };
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            Task write = WriteAndRelease(chunk);
+            // left behind and failing (the client left): observed here
+            _ = write.ContinueWith(failed => failed.Exception, CancellationToken.None,
+                                   TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            await write.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Once no frame is being written.</summary>
+        public async Task Idle(CancellationToken ct)
+        {
+            await _gate.WaitAsync(ct).ConfigureAwait(false);
+            _gate.Release();
+        }
+
+        private async Task WriteAndRelease(FtsStreamChunk chunk)
+        {
+            try { await _emit(chunk).ConfigureAwait(false); }
+            finally { _gate.Release(); }
+        }
     }
 
     /// <summary>logs\fts-search.log beside the app: the service's own log goes to the console only.</summary>
@@ -1643,7 +1843,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     // each subscriber's stream emits a fresh snapshot per signal — no polling on the
     // wire and none inside the service. The stream ends (connection closes) when the
     // build reaches a terminal state (ready, or no DB to index), so an idle service
-    // carries no open progress streams.
+    // carries no open progress streams. One exception: another program's update of a shared
+    // index gives no signal, so while one runs the snapshot is taken again every so often.
+    private static readonly TimeSpan UpdatingLookAgain = TimeSpan.FromSeconds(2);
 
     private readonly List<System.Threading.Channels.Channel<bool>> _progressSubs = new();
 
@@ -1714,12 +1916,18 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         {
             var last = Snapshot();
             await emit(last);
-            // Terminal: nothing left to report — ready and not building, or no DB at all.
+            // Terminal: nothing left to report — ready, not building and not updated, or no DB at all.
             // Failed is terminal too — see FtsIndexStatus.Failed. Leaving it out is what let
             // a thrown build hold every subscriber open on a state nothing would ever change.
-            while (!((last.IsReady && !last.IsIndexing) || last.DbMissing || last.Failed))
+            while (!((last.IsReady && !last.IsIndexing && !last.IsUpdating) || last.DbMissing || last.Failed))
             {
-                await ch.Reader.ReadAsync(ct);
+                using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    // another program's update of a shared index ends without a signal: looked at again
+                    if (last.IsUpdating) wait.CancelAfter(UpdatingLookAgain);
+                    try { await ch.Reader.ReadAsync(wait.Token); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                }
                 last = Snapshot();
                 await emit(last);
             }

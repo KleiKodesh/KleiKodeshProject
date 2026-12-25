@@ -44,6 +44,8 @@ export interface SearchCacheEntry {
   /** True when the FTS index was fully built when this search ran. False: the hits may be
    *  incomplete or stale — show them, then re-run once the index is ready. */
   indexingComplete: boolean
+  /** The index the hits came from (the stream's indexStamp): another one now = they are out of date. */
+  indexStamp: string
 }
 
 /** Small per-query record, always read first. */
@@ -61,10 +63,13 @@ interface SearchCacheMeta {
   /** The entry's chunks carry each hit's bookFlags (CACHE_FORMAT). A meta without it is from an
    *  older format: read as a miss (the caller searches again and overwrites it). */
   format?: number
+  /** See SearchCacheEntry. A meta without it names no index: read as a miss. */
+  indexStamp?: string
 }
 
-/** Bumped when a stored hit gains data a reader needs: 2 = chunks carry bookFlags. */
-const CACHE_FORMAT = 2
+/** Bumped when a stored hit gains data a reader needs: 2 = chunks carry bookFlags; 3 = every hit carries its real
+ *  word distance (on an index with positions too) and its sort bits. */
+const CACHE_FORMAT = 3
 
 /**
  * One chunk of hits as COLUMNS of int32: IndexedDB's structured clone copies a typed array
@@ -77,12 +82,12 @@ interface PackedChunk {
   lineId: Float64Array
   bookId: Float64Array
   score: Int32Array
-  wordDistance: Int32Array
+  /** wordDistance * 4 + sortBits (two bits). */
+  distanceAndSortBits: Int32Array
   snippetStart: Int32Array
   snippetEnd: Int32Array
   snippetFlags: Int32Array
-  /** Only in CACHE_FORMAT 2 entries (older ones are never read). */
-  bookFlags?: Int32Array
+  bookFlags: Int32Array
   /** Float64: an index position (up to the library's line count, kept exact). */
   indexPosition: Float64Array
   snippetDistance: Int32Array
@@ -91,11 +96,11 @@ interface PackedChunk {
   marks: Int32Array
 }
 
-function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
+export function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
   const n = hits.length
   const columns = {
     lineId: new Float64Array(n), bookId: new Float64Array(n), score: new Int32Array(n),
-    wordDistance: new Int32Array(n), snippetStart: new Int32Array(n), snippetEnd: new Int32Array(n),
+    distanceAndSortBits: new Int32Array(n), snippetStart: new Int32Array(n), snippetEnd: new Int32Array(n),
     snippetFlags: new Int32Array(n), bookFlags: new Int32Array(n), markEnds: new Int32Array(n),
     indexPosition: new Float64Array(n), snippetDistance: new Int32Array(n), snippetContext: new Int32Array(n),
   }
@@ -108,7 +113,7 @@ function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
     columns.lineId[i] = hit.lineId
     columns.bookId[i] = hit.bookId
     columns.score[i] = hit.score
-    columns.wordDistance[i] = hit.wordDistance ?? 0
+    columns.distanceAndSortBits[i] = (hit.wordDistance ?? 0) * 4 + (hit.sortBits ?? 0)
     columns.snippetStart[i] = hit.snippetStart
     columns.snippetEnd[i] = hit.snippetEnd
     columns.snippetFlags[i] = hit.snippetFlags ?? 0
@@ -129,7 +134,7 @@ function packedBytes(chunk: PackedChunk): number {
   return chunk.lineId.byteLength * 3 + chunk.score.byteLength * 9 + chunk.marks.byteLength
 }
 
-function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
+export function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
   let from = 0
   for (let i = 0; i < chunk.n; i++) {
     const to = chunk.markEnds[i]!
@@ -137,11 +142,12 @@ function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
       lineId: chunk.lineId[i]!,
       bookId: chunk.bookId[i]!,
       score: chunk.score[i]!,
-      wordDistance: chunk.wordDistance[i]!,
+      wordDistance: chunk.distanceAndSortBits[i]! >> 2,
+      sortBits: chunk.distanceAndSortBits[i]! & 3,
       snippetStart: chunk.snippetStart[i]!,
       snippetEnd: chunk.snippetEnd[i]!,
       snippetFlags: chunk.snippetFlags[i]!,
-      bookFlags: chunk.bookFlags![i]!,
+      bookFlags: chunk.bookFlags[i]!,
       indexPosition: chunk.indexPosition[i]!,
       snippetDistance: chunk.snippetDistance[i]!,
       snippetContext: chunk.snippetContext[i]!,
@@ -381,7 +387,7 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     await writeChain
     const meta = await idbGet<SearchCacheMeta>(metaKey(key))
     // No meta, one from before packed chunks (no id), or an older format: a miss — the caller searches.
-    if (!meta || meta.id == null || meta.format !== CACHE_FORMAT) return null
+    if (!meta || meta.id == null || meta.format !== CACHE_FORMAT || !meta.indexStamp) return null
     // Read every chunk in one go, concatenated in write order (the exact streamed order).
     const chunks = await Promise.all(
       Array.from({ length: meta.chunks }, (_, i) => idbGet<PackedChunk>(chunkKey(meta.id, i))),
@@ -395,7 +401,7 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
       unpackInto(chunk, results)
     }
     void touchLru(key, displayQuery)
-    return { results, terms: meta.terms ?? [], complete: meta.complete, indexingComplete: meta.indexingComplete }
+    return { results, terms: meta.terms ?? [], complete: meta.complete, indexingComplete: meta.indexingComplete, indexStamp: meta.indexStamp }
   }
 
   /** Start a fresh entry for a new search (any earlier one under this key is dropped). */
@@ -422,6 +428,12 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     activeWriteFailed = false
     activeWrite = { key, meta: { ...meta }, terms, bufferedHits: [], bufferedFrames: 0 }
     return true
+  }
+
+  /** The index the active search reads, told before its first hits: stored with the next chunk (or
+   *  the complete mark). */
+  function setIndexStamp(key: string, indexStamp: string): void {
+    if (activeWrite?.key === key) activeWrite.meta.indexStamp = indexStamp
   }
 
   /**
@@ -523,5 +535,5 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     return unique
   }
 
-  return { get, init, resume, appendBatch, flush, markComplete, clear, remove, getRecentQueries, pin, unpin, unpinAllWithPrefix, pinnedKey }
+  return { get, init, resume, setIndexStamp, appendBatch, flush, markComplete, clear, remove, getRecentQueries, pin, unpin, unpinAllWithPrefix, pinnedKey }
 })
