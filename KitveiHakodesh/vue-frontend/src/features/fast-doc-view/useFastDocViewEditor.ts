@@ -1696,7 +1696,11 @@ export function useFastDocViewEditor(options: {
     sent.catch((error) => {
       drawnEditFailed(error)
       const at = undrawn.places?.[1]
-      if (at && !at.isLost && caretMoves === moves && caretBackAt !== refusals) caretAfterDrawnEdit(at)
+      if (at && !at.isLost && caretMoves === moves && caretBackAt !== refusals) {
+        caretAfterDrawnEdit(at)
+        // a word begun behind it goes there too, as behind any edit (runNow)
+        if (compositionStart?.behind === moves && !isSavedWord(compositionStart)) Object.assign(compositionStart, { places: [{ ...at }, { ...at }], selected: null })
+      }
       caretBackAt = refusals
     }).finally(() => waiting.delete(undrawn))
   }
@@ -2589,7 +2593,11 @@ export function useFastDocViewEditor(options: {
       try { return await workNow(now) } finally { running = null }
     }
     const workNow = async (now: NonNullable<typeof running>) => {
-      await settleLost(at)
+      // (loose, and its paragraph cannot be read: the place stays lost, and the work, which has more to end than its edit, tells what it could not do)
+      await settleLost(at).catch((error) => {
+        if (!at.isLoose) throw error
+        console.error('[FastDocView] the paragraph of a place could not be read', error)
+      })
       if (!at.isLoose && !at.selected?.fate?.isReplaced && isLostRange(at)) throw new RefusedEdit()
       if (now.isUndo && ([...waiting].some((one) => one.moves !== undefined && one.moves > moves) || caretMoves > moves)) await readBesideLater(now)
       const caret = await work()
@@ -3779,6 +3787,8 @@ export function useFastDocViewEditor(options: {
   async function putWord(word: ModelComposition, text: string, isEnded: boolean, typedAt: Place | null, put: (start: Place, end: Place, fields: TypedTextFields) => Promise<Place>): Promise<Place | null> {
     await settleWord(word)
     const isSaved = isSavedWord(word)
+    // nothing new to put in: no place is needed, though another view typed in the word since
+    if (isSaved && word.saved === text) return isLostRange(word) ? null : { ...word.places[1] }
     const model = isSaved ? null : typedAt ? [typedAt, typedAt] as const : modelRangeFor(word.behind)
     const range: readonly [Place, Place] | null = model ?? (isLostRange(word) ? null : word.selected ? await rangeOf(word.selected) : word.places)
     if (!range) {
@@ -3787,7 +3797,7 @@ export function useFastDocViewEditor(options: {
     }
     // (copies: the edit itself moves the word's own places)
     const start = { ...range[0] }, end = { ...range[1] }
-    if (isSaved ? word.saved === text : !text && samePlace(start, end)) return end
+    if (!isSaved && !text && samePlace(start, end)) return end
     const format = word.format ?? caretFormatAt(start)      // (Bold pressed at that caret meanwhile: as a key typed there)
     if (format) caretFormat = null
     const after = await put(start, end, { ...continuingTyping(isSaved ? end : start, text), ...(format ? caretFormatFields(format) : {}), ofSelection: !isSaved })      // (what a save put in is the word's own)

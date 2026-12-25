@@ -2051,6 +2051,57 @@ describe('a word and what else goes on, one by one', () => {
   })
 })
 
+describe('a save with nothing new to put in, a save that cannot read', () => {
+  it("another view types in a word that is in the file while saves of it and its end wait: nothing is lost, nothing is told", async () => {
+    const t = setUp(['אב', '1234'])
+    t.state.renumbers = true
+    t.caretAt(1, 2)
+    t.ime.start()
+    t.ime.draws('נס')
+    await t.editor.flush()
+    void t.editor.flush()
+    t.ime.end('נס')
+    t.othersEdit(1, { offset: 3, length: 0, text: 'ZZ' })
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נZZס34'])
+    expect(vi.mocked(showToast)).not.toHaveBeenCalled()
+  })
+
+  it('the paragraph of its caret cannot be read: the key is told, and later edits wait for their carets as before', async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    void t.editor.pasteContent(['p'])
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    t.send('insertText', 'x')
+    t.ime.start()
+    t.ime.draws('נ')
+    const reads = vi.mocked(t.session.paragraphText), read = reads.getMockImplementation()!
+    const saved = t.editor.flush()
+    t.othersWhole(['אב', '12p34!'])
+    reads.mockImplementation(async () => { throw new Error('not read') })
+    await saved
+    reads.mockImplementation(read)
+    t.ime.end('נ')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12p34!'])
+    expect(vi.mocked(showToast).mock.calls.length).toBeGreaterThan(0)
+    // an edit's caret is waited for as before that save: the next edit comes after it
+    t.caretAt(1, 0)
+    t.state.mountsRows = false
+    void t.editor.pasteContent(['q'])
+    void t.editor.pasteContent(['y'])
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(t.file()).toEqual(['אב', 'q12p34!'])
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'qy12p34!'])
+  })
+})
+
 describe('an Enter the page drew, refused', () => {
   it('a key that waits behind it is not typed, and is told; the next one goes where the Enter was', async () => {
     const t = setUp(['אב', '1234'])
@@ -2072,6 +2123,27 @@ describe('an Enter the page drew, refused', () => {
     await t.editor.flush()
     await t.idle()
     expect(t.file()).toEqual(['אב', '12y34'])
+  })
+
+  it('a word begun behind it goes where the Enter was', async () => {
+    const t = setUp(['אב', '1234'])
+    t.state.renumbers = true
+    t.caretAt(1, 2)
+    let open = () => {}
+    t.state.editGate = new Promise((resolve) => { open = resolve })
+    t.state.refuses = true
+    t.send('insertParagraph')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    t.ime.start()
+    t.ime.draws('נ')
+    t.state.editGate = null
+    open()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    t.state.refuses = false
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נס34'])
+    expect(vi.mocked(showToast)).toHaveBeenCalledTimes(1)      // the refusal
   })
 
   for (const enters of [1, 2])
