@@ -28,6 +28,7 @@ function opened() {
     blocksChanged: vi.fn(async (first: number, oldLast: number, newLast: number, reach: object) => { calls.push(`changed ${first} ${oldLast} ${newLast}${told(reach)}`); return null }),
     blocksChangedInPlace: vi.fn(async (pairs: readonly number[], reach: object) => { calls.push(`in place ${pairs.join(' ')}${told(reach)}`); return null }),
     blocksRefetched: vi.fn(async (first: number, last: number) => { calls.push(`refetched ${first} ${last}`); return null }),
+    typedInto: vi.fn(),
   }
   let tell: BlocksChanged = () => {}
   const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {} }
@@ -65,6 +66,28 @@ describe('the pages behind an edit, in the Pages view', () => {
     await new Promise((resolve) => setTimeout(resolve))
     expect(isTold).toBe(false)
     expect(editing.renumbered(6)).toBeNull()
+  })
+})
+
+describe('a page drawn again around the blocks that stand', () => {
+  it('only the new ones are made ready; the line of a break alone is not put in twice', () => {
+    const { editing } = opened()
+    const page = document.querySelector<HTMLElement>('.paged-page')!, body = page.firstElementChild!
+    body.innerHTML = '<div class="paged-block paged-break-only" data-block="4"><p><span class="page-break"></span></p></div>'
+    editing.pageFilled(page)
+    const first = body.innerHTML
+    expect(body.querySelectorAll('.paged-mark-line')).toHaveLength(1)
+    body.insertAdjacentHTML('beforeend', '<div class="paged-block" data-block="5"><p>y</p></div>')
+    editing.pageFilled(page)
+    expect(body.innerHTML.startsWith(first)).toBe(true)
+    expect(body.lastElementChild!.hasAttribute('data-fast-doc-view-text-root')).toBe(true)
+  })
+  it('the view is told of the block the browser typed into, a letter being composed too', () => {
+    const { pages, type } = opened()
+    type()
+    expect(pages.typedInto).toHaveBeenLastCalledWith(document.querySelector('p')!.firstChild)
+    document.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+    expect(pages.typedInto).toHaveBeenCalledTimes(2)
   })
 })
 

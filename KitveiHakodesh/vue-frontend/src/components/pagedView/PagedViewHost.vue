@@ -576,6 +576,8 @@ defineExpose({
     layoutSaved = false
     await shown.blocksChangedInPlace(pairs, reach)
   },
+  /** The browser changed the drawn block `node` is in (typing): it is drawn anew with its page (PagedView.typedInto). */
+  typedInto: (node: Node) => view.value?.typedInto(node),
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,
   state: () => view.value && { ...view.value.state(), idleSteps: view.value.idleSteps },

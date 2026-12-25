@@ -71,15 +71,16 @@ function sourcesOf(dir) {
 /** What each press of a traced hold cost, and the long frames, as lines of the log (ms from the hold's start). */
 function logTrace({ keys, shown, from }, trace, log) {
   const at = (time) => time === undefined ? '-' : (time - from).toFixed(0)
-  const blocksOf = ({ name }) => { const [, first, end] = /(\d+)-(\d+)/.exec(name); return end - first }
+  // (the pass's name gives the blocks it goes over and how many of them it laid out itself: the others stand by their kept heights)
+  const blocksOf = ({ name }) => Number(/(\d+) blocks laid out/.exec(name)?.[1] ?? 0)
   keys.forEach((key, press) => {
     const edited = trace.edits[press], next = trace.edits[press + 1] ?? Infinity
     const passes = trace.passes.filter(({ startTime }) => startTime >= edited && startTime < next)
     log(`TRACE press ${press + 1}: key ${at(key)}, edit drawn ${at(edited)}, laid out ${at(trace.laidOut.find((time) => time >= edited))}, shown ${at(key + shown[press])}; `
-      + `${passes.length} passes, ${passes.reduce((sum, one) => sum + blocksOf(one), 0)} blocks: ${passes.map((one) => `${at(one.startTime)} +${one.duration.toFixed(1)} ms ${one.name.slice(11)}`).join(' | ')}`)
+      + `${passes.length} passes, ${passes.reduce((sum, one) => sum + blocksOf(one), 0)} blocks laid out: ${passes.map((one) => `${at(one.startTime)} +${one.duration.toFixed(1)} ms ${one.name.slice(11)}`).join(' | ')}`)
   })
   const { frames } = trace, gaps = frames.slice(1).map((time, i) => time - frames[i])
-  log(`TRACE frames ${frames.length}, longest between two ${Math.max(0, ...gaps).toFixed(0)} ms; blocks measured in all ${trace.passes.reduce((sum, one) => sum + blocksOf(one), 0)} in ${trace.passes.length} passes, ${trace.passes.reduce((sum, one) => sum + one.duration, 0).toFixed(0)} ms`)
+  log(`TRACE frames ${frames.length}, longest between two ${Math.max(0, ...gaps).toFixed(0)} ms; blocks laid out in all ${trace.passes.reduce((sum, one) => sum + blocksOf(one), 0)} in ${trace.passes.length} passes, ${trace.passes.reduce((sum, one) => sum + one.duration, 0).toFixed(0)} ms`)
   if (!trace.isLongTold) log('TRACE long frames: this browser does not tell them')
   for (const one of [...trace.long].sort((a, b) => b.duration - a.duration).slice(0, 12))
     log(`TRACE long frame at ${at(one.startTime)}, ${one.duration.toFixed(0)} ms, rendering from ${at(one.renderStart)}, style and layout from ${at(one.styleAndLayoutStart)}: `
@@ -289,7 +290,10 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           await session.send('Profiler.start')
           // the profiler's own start holds the page: not in the first press's frame
           await page.waitForTimeout(1000)
+          const drawn = () => page.evaluate(() => window.__fastDocViewTest.pagesState().blocksDrawn), drawnBefore = await drawn()
           const { times, ...traced } = await holdEnter(page, undefined, true)
+          const drawnAfter = await drawn()
+          log(`TRACE blocks put on the pages for ${HELD_PRESSES} presses: ${drawnAfter.made - drawnBefore.made} drawn, ${drawnAfter.kept - drawnBefore.kept} stayed`)
           const { profile } = await session.send('Profiler.stop')
           const trace = await page.evaluate(() => window.__heldTrace.stop())
           await session.detach()

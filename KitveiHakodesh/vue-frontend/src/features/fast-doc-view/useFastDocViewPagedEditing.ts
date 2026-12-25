@@ -35,6 +35,8 @@ export function useFastDocViewPagedEditing(options: {
     blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
     blocksRefetched(first: number, last: number): Promise<unknown>
     blocksChangedInPlace(pairs: readonly number[], reach: PagedEditReach): Promise<unknown>
+    /** The browser changed the drawn block `node` is in. */
+    typedInto(node: Node): void
   } | null
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean) => void) => () => unknown
   /** Edits this view drew are not all in the file yet: a read waits until they are, and the layout of the next one behind it. */
@@ -138,7 +140,7 @@ export function useFastDocViewPagedEditing(options: {
     selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset)
   }
   useEventListener(hostWindow.document, 'selectionchange', showCaret)
-  // A page typed into taken out of the document: the DOM collapses the caret to the page's layer (the page replaced) or to
+  // The caret's block taken out of the document: the DOM collapses the caret to its page's body (the page drawn again), to the page's layer (the page replaced) or to
   // the scroller's content (its whole row gone) - put back on the typed row's drawn copy, if there is one, before the next
   // key looks for it. Only that collapse, no mouse button down (a click or drag of the user's own, select all on the host
   // root and the virtual selections are left alone).
@@ -153,7 +155,7 @@ export function useFastDocViewPagedEditing(options: {
     const root = options.host.value
     if (buttonsDown || !selection?.isCollapsed || !anchor || anchor === root || !root?.contains(anchor)) return
     const holder = (anchor as Element).classList
-    if (!holder?.contains('windowed-scroller-content') && !holder?.contains('paged-view-layer')) return
+    if (!holder?.contains('windowed-scroller-content') && !holder?.contains('paged-view-layer') && !holder?.contains('paged-page-body')) return
     options.editor()?.keepCaret()
   }
   useEventListener(hostWindow.document, 'selectionchange', caretBackFromRemovedPage)
@@ -183,10 +185,11 @@ export function useFastDocViewPagedEditing(options: {
     block.classList.add('paged-break-line')      // (FastDocViewPagedView.vue: the line's height, taken back)
   }
 
-  /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
+  /** A page drawn: its blocks are text roots, the rest locked (those that stand from the drawing before are already); the caret put back if its block was drawn again. */
   function pageFilled(page: HTMLElement): void {
-    for (const child of page.children) if (!child.classList.contains('paged-page-body')) child.setAttribute('contenteditable', 'false')
+    for (const child of page.children) if (!child.matches('.paged-page-body, [contenteditable]')) child.setAttribute('contenteditable', 'false')
     for (const block of page.querySelectorAll<HTMLElement>(PAGE_BLOCK)) {
+      if (block.matches(`[contenteditable], [${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)) continue
       // an endnote drawn after the text (withEndnotes: block bodyBlocks + k) is not a body paragraph: never a text root
       if (block.querySelector(':scope > .paged-endnote')) { block.setAttribute('contenteditable', 'false'); continue }
       block.setAttribute(FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, '')
@@ -256,6 +259,8 @@ export function useFastDocViewPagedEditing(options: {
       .catch((error: unknown) => console.error('[FastDocView] laying out the typing failed', { index, error }))
   }, 120, true, true)
   useEventListener(options.host, 'input', (event: Event) => {
+    const typedAt = hostWindow.getSelection()?.anchorNode
+    if (typedAt && options.host.value?.contains(typedAt)) options.pages()?.typedInto(typedAt)
     if ((event as InputEvent).isComposing) return
     typedRedrawn = false
     typedBlock = caretBlockIndex()
