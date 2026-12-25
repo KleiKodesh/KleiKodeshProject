@@ -579,7 +579,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The one change over paragraphs `action` made, for the other views' places; undefined: told as `textChange`, or not known (markup kept between, a table's cell). */
   function replacedOf(action: FastDocViewEditAction, last: number, added: number, result: FastDocViewEditResult): FastDocViewReplacedRange | undefined {
-    if (textChangeOf(action) !== undefined || !('block' in action)) return undefined
+    if (textChangeOf(action, last === ('block' in action && action.block) && added === 0) !== undefined || !('block' in action)) return undefined
     if (action.action === 'join') return added === -1 && result.caretOffset !== undefined ? replacedBy(action, { block: last, offset: result.caretOffset }) : undefined
     const replaced = replacedBy(action)
     return replaced?.endBlock === last && action.block + replaced.lines.length - 1 === last + added ? replaced : undefined
@@ -829,7 +829,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const outlineKept = action.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
     if (!outlineKept) typedSinceOutline = 0
     // what it did to the text, told with the blocks the edit is of
-    const text = isStep ? undefined : textChangeOf(action)
+    const text = isStep ? undefined : textChangeOf(action, !!own && own.first === own.oldLast && !drawn && shift === 0)
     const textToldOf = (one: { first: number; oldLast: number }) => text === 'none' ? { textChange: text }
       : own && one.first === own.first && one.oldLast === own.oldLast ? { textChange: text, replaced: replacedOf(action, last, shift, result) } : {}
     for (const one of changes ?? []) noteTouched(view, one, text === 'none' && one.oldLast === one.newLast)

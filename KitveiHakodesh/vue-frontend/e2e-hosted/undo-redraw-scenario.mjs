@@ -270,12 +270,92 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       return 'ok'
     }, 60_000)
 
-    // wip/undo-caret turns it on: LibreOffice (unspnd.cxx SwUndoSplitNode::UndoImpl) and VS Code (cursor.ts, beforeCursorState) leave the caret
-    // where the Enter was, ours goes to the paragraph's end
-    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => ({ notChecked: "the caret an undone Enter leaves is wrong yet: the undo step does not hold it" }))
+    // the caret goes where the Enter was: LibreOffice unspnd.cxx SwUndoSplitNode::UndoImpl, VS Code cursor.ts (beforeCursorState)
+    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => {
+      const before = lineText(split)
+      await caretInWord(split)
+      await page.keyboard.press('Enter')
+      await settled()
+      await page.keyboard.press('Control+z')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      const shown = `${before.slice(0, 4)}נס${before.slice(4)}`
+      await holds(split, shown, 6)
+      must(await textOf(split + 1) === lineText(split + 1), 'the paragraph after changed')
+      return 'ok'
+    }, 60_000)
+
+    // LibreOffice undobj.cxx SwUndRng::SetPaM, VS Code cursor.ts (beforeCursorState): the selection comes back; VS Code: not for a single key
+    const reselected = block + 2      // (the paragraph after `split` was asked above)
+    const selection = () => page.evaluate(() => getSelection().toString().replace(/[\u200b\u200e\u200f\r\n]/g, ''))
+    for (const [name, isOverTwo] of [['in a paragraph', false], ['over two paragraphs', true]]) await check(`undo redraw: ${view}, a selection ${name} deleted and undone is selected again, and typed over`, async () => {
+      const before = lineText(reselected), after = lineText(reselected + 1)
+      await caretInWord(reselected)
+      if (isOverTwo) await page.keyboard.press('Shift+ArrowDown')
+      else for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft')
+      const chosen = await selection()
+      must(chosen.length >= 3, `selected: "${chosen}"`)
+      await page.keyboard.press('Delete')
+      await settled()
+      must(await textOf(reselected) !== before, 'nothing was deleted')
+      await page.keyboard.press('Control+z')
+      await settled()
+      must(await textOf(reselected) === before && await textOf(reselected + 1) === after, `drawn after the undo: "${await textOf(reselected)}", "${await textOf(reselected + 1)}"`)
+      must(await selection() === chosen, `selected after the undo: "${await selection()}", not "${chosen}"`)
+      // the letter takes its place, and its undo selects it again
+      await page.keyboard.press('x')
+      await settled()
+      const shown = await textOf(reselected)
+      must(shown.startsWith(`${before.slice(0, 4)}x`) && !shown.includes(chosen), `typed over: "${shown}"`)
+      await page.keyboard.press('Control+z')
+      await settled()
+      must(await selection() === chosen, `selected after the letter's undo: "${await selection()}", not "${chosen}"`)
+      await holds(reselected, before)
+      await holds(reselected + 1, after)
+      return `"${chosen}"`
+    }, 60_000)
+
+    // LibreOffice unattr.cxx SwUndoAttr::UndoImpl / RedoImpl (AddUndoRedoPaM), VS Code cursor.ts (beforeCursorState / afterCursorState). The
+    // text stays the same, so the rows drawn again after the answer must keep the selection
+    const isFormatted = {
+      'Control+b': (root) => [...root.querySelectorAll('*')].some((one) => one.childElementCount === 0 && Number(getComputedStyle(one).fontWeight) >= 600),
+      'Control+e': (root) => [root, ...root.querySelectorAll('p')].some((one) => getComputedStyle(one).textAlign === 'center'),
+    }
+    for (const [key, name] of [['Control+b', 'made bold'], ['Control+e', 'centered']]) {
+      let chosen = ''
+      const holdsFormat = async (what, isOn) => {
+        for (const one of [reselected, reselected + 1]) {
+          must(await inBlock(one, isFormatted[key]) === isOn, `paragraph ${one} is ${isOn ? 'not ' : ''}${name} ${what}`)
+          await holds(one, lineText(one))
+        }
+        must(await selection() === chosen, `selected ${what}: "${await selection()}", not "${chosen}"`)
+      }
+      await check(`undo redraw: ${view}, a selection ${name} and undone is selected again`, async () => {
+        await caretInWord(reselected)
+        await page.keyboard.press('Shift+ArrowDown')
+        chosen = await selection()
+        must(chosen.length >= 3, `selected: "${chosen}"`)
+        await page.keyboard.press(key)
+        await settled()
+        await holdsFormat('after it', true)
+        await page.keyboard.press('Control+z')
+        await settled()
+        await holdsFormat('after the undo', false)
+        return `"${chosen}"`
+      }, 60_000)
+      await check(`undo redraw: ${view}, a selection ${name}, undone and made again is selected again`, async () => {
+        await page.keyboard.press('Control+y')
+        await settled()
+        await holdsFormat('after the redo', true)
+        await page.keyboard.press('Control+z')
+        await settled()
+        await holdsFormat('after the second undo', false)
+        return `"${chosen}"`
+      }, 60_000)
+    }
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {
+    await caretInWord([...expected.keys()].at(-1))      // Ctrl+S is the document's while its text has the focus, whatever a check above left
     await page.keyboard.press('Control+s')
     let texts = []
     await waitFor('the save', async () => {

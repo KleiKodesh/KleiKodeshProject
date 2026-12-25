@@ -1,4 +1,5 @@
 using KitveiHakodesh.Core.FastDocView;
+using KitveiHakodesh.Core.Notebooks;
 
 namespace KitveiHakodeshService.Tests;
 
@@ -129,7 +130,14 @@ public static class FastDocViewNotebookStartCheck
         string body = string.Concat(Enumerable.Range(0, 300).Select(i => i % 50 == 3
             ? $"<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>part {i} ab</w:t></w:r></w:p>"
             : $"<w:p><w:r><w:t>line {i}{(i % 25 == 9 ? " ab" : "")}</w:t></w:r></w:p>"));
-        WriteDocx(path, body);
+        // a new notebook as the app makes it (its styles too), this text in it
+        NotebookTemplate.Write(path);
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Update))
+        {
+            zip.GetEntry("word/document.xml")!.Delete();
+            using var writer = new StreamWriter(zip.CreateEntry("word/document.xml").Open(), new System.Text.UTF8Encoding(false));
+            writer.Write($"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
+        }
 
         using var documents = new FastDocViewOpenDocuments();
         FastDocViewSummary opened = documents.Open(path);
@@ -175,6 +183,37 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo", Steps = 2 });
         Expect(enters.BlockCount == 301 && enters.BlocksChanged is [{ First: 200, OldLast: 201, NewLast: 200 }, { First: 20, OldLast: 21, NewLast: 20 }],
                $"two Enters undone at once: two ranges ({string.Join(" ", enters.BlocksChanged.Select(one => $"{one.First}-{one.OldLast}>{one.NewLast}"))})");
+        Expect(enters is { CaretBlock: 20, CaretOffset: 2 }, $"the caret is where the last one undone was ({enters.CaretBlock}, {enters.CaretOffset})");
+        FastDocViewEditResult enterAgain = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
+        Expect(enterAgain is { CaretBlock: 21, CaretOffset: 0 }, $"redone, it is at the new paragraph's start ({enterAgain.CaretBlock}, {enterAgain.CaretOffset})");
+        enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        // a deleted selection comes back selected, a Backspace's letter with a bare caret
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replace", Block = 40, Offset = 1, EndBlock = 41, EndOffset = 3, Lines = [""], OfSelection = true });
+        FastDocViewEditResult selected = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(selected is { SelectionStartBlock: 40, SelectionStartOffset: 1, CaretBlock: 41, CaretOffset: 3 },
+               $"an undone deletion of a selection tells it ({selected.SelectionStartBlock}, {selected.SelectionStartOffset} - {selected.CaretBlock}, {selected.CaretOffset})");
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "text", Block = 40, Offset = 1, Length = 1, Text = "" });
+        enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(enters is { SelectionStartBlock: null, CaretBlock: 40, CaretOffset: 2 }, $"a key's leaves a bare caret ({enters.SelectionStartBlock}, {enters.CaretBlock}, {enters.CaretOffset})");
+        // a selection formatted: selected again when it is undone and when it is made again; at a caret, a bare caret
+        foreach (FastDocViewEditArgs format in new[]
+        {
+            new FastDocViewEditArgs { Action = "format", Bold = true }, new FastDocViewEditArgs { Action = "paragraph", Alignment = "center" }, new FastDocViewEditArgs { Action = "style", StyleId = "Heading1" },
+            new FastDocViewEditArgs { Action = "createStyle", StyleName = "Undo caret" }, new FastDocViewEditArgs { Action = "updateStyle", StyleId = "Heading1", Bold = true },
+        })
+        {
+            (format.DocumentId, format.Block, format.Offset, format.EndBlock, format.EndOffset, format.OfSelection) = (opened.DocumentId, 40, 1, 41, 3, true);
+            documents.Edit(format);
+            foreach (string action in new[] { "undo", "redo", "undo" })
+            {
+                enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action });
+                Expect(enters is { SelectionStartBlock: 40, SelectionStartOffset: 1, CaretBlock: 41, CaretOffset: 3 },
+                       $"{action} of \"{format.Action}\" over a selection tells it ({enters.SelectionStartBlock}, {enters.SelectionStartOffset} - {enters.CaretBlock}, {enters.CaretOffset})");
+            }
+        }
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "paragraph", Alignment = "center", Block = 40, Offset = 2, EndBlock = 40, EndOffset = 2 });
+        enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(enters is { SelectionStartBlock: null, CaretBlock: 40, CaretOffset: 2 }, $"one at a caret leaves a bare caret ({enters.SelectionStartBlock}, {enters.CaretBlock}, {enters.CaretOffset})");
         // the version a blocks reply carries: raised by what changed the copy, the edit's own in its result, carried on by a save
         int Version() => documents.Blocks(opened.DocumentId, 0, 1).Version;
         FastDocViewEditResult Edited(string action, int block = 0) => documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action, Block = block, Offset = 2 });

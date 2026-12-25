@@ -151,7 +151,7 @@ describe('typing in flight, wired into the editor', () => {
     document.dispatchEvent(new Event('selectionchange'))
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.session.paragraphText.mockImplementation(async () => 'אבג')
-    t.session.edit.mockImplementation(() => { row.innerHTML = '<p data-fast-doc-view-text-root>אבג</p>'; return Promise.resolve({ caretBlock: 1 } as never) })
+    t.session.edit.mockImplementation(() => { row.innerHTML = '<p data-fast-doc-view-text-root>אבג</p>'; return Promise.resolve({ caretBlock: 1, caretOffset: 3 } as never) })
     t.editor.undo()
     await vi.waitFor(() => expect(getSelection()!.anchorOffset).toBe(3))
     const again = row.cloneNode(true) as HTMLElement
@@ -177,7 +177,7 @@ describe('typing in flight, wired into the editor', () => {
       const warned = vi.spyOn(console, 'warn')
       const answers: (() => void)[] = []
       const edits = t.session.edit as unknown as ReturnType<typeof vi.fn<(action: { action: string }) => Promise<unknown>>>
-      edits.mockImplementation((action) => action.action === 'undo' ? new Promise((resolve) => { answers.push(() => resolve({ caretBlock: 1 })) }) : Promise.resolve({ caretBlock: 1 }).then((result) => { file = 'אבנס'; return result }))
+      edits.mockImplementation((action) => action.action === 'undo' ? new Promise((resolve) => { answers.push(() => resolve({ caretBlock: 1, caretOffset: 2 })) }) : Promise.resolve({ caretBlock: 1 }).then((result) => { file = 'אבנס'; return result }))
       t.editor.undo()
       await vi.waitFor(() => expect(answers).toHaveLength(1))
       t.editor.forTests.onCompositionStart()
