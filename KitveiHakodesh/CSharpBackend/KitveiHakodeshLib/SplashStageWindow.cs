@@ -49,7 +49,7 @@ namespace KitveiHakodeshLib
             _overlay = SplashOverlay.CreateStage(_versionText);
             _overlay.BackColor = BackColor;
             _overlay.Dock = DockStyle.Fill;
-            lock (_boundsLock) _overlay.SetBackdrop(_latestBackdrop);
+            lock (_boundsLock) { _overlay.SetBackdrop(_latestBackdrop); _backdropDelivered = true; }
             Controls.Add(_overlay);
         }
 
@@ -74,9 +74,7 @@ namespace KitveiHakodeshLib
             lock (_boundsLock) { r = _latestBounds; back = _latestBack; }
             if (r != Bounds) Bounds = r;
             if (back != BackColor) { BackColor = back; if (_overlay != null) _overlay.BackColor = back; }
-            Image backdrop;
-            lock (_boundsLock) backdrop = _latestBackdrop;
-            _overlay?.SetBackdrop(backdrop);   // one set before the window existed
+            DeliverBackdrop();   // one set before the window existed
         }
 
         private readonly object _boundsLock = new object();
@@ -148,8 +146,17 @@ namespace KitveiHakodeshLib
             Post(() => { BackColor = c; if (_overlay != null) _overlay.BackColor = c; });
         }
 
-        // The newest backdrop (the app's last look, cut to the stage); the overlay owns and disposes it.
+        // The newest backdrop (the app's last look, cut to the stage). Once delivered the overlay owns and
+        // disposes it; one replaced before delivery is disposed here (the stage thread never touched it).
         private Image _latestBackdrop;
+        private bool _backdropDelivered = true;
+
+        // Stage thread.
+        private void DeliverBackdrop()
+        {
+            if (_overlay == null) return;
+            lock (_boundsLock) { _overlay.SetBackdrop(_latestBackdrop); _backdropDelivered = true; }
+        }
 
         /// <summary>
         /// Called from the UI thread: <paramref name="part"/> (null = none) is drawn behind the book. Its
@@ -157,8 +164,31 @@ namespace KitveiHakodeshLib
         /// </summary>
         public void SetBackdrop(Image part)
         {
-            lock (_boundsLock) _latestBackdrop = part;
-            Post(() => { Image latest; lock (_boundsLock) latest = _latestBackdrop; _overlay?.SetBackdrop(latest); });
+            Image undelivered = null;
+            lock (_boundsLock)
+            {
+                if (!_backdropDelivered) undelivered = _latestBackdrop;
+                _latestBackdrop = part;
+                _backdropDelivered = false;
+            }
+            undelivered?.Dispose();
+            Post(DeliverBackdrop);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Image undelivered = null;
+                lock (_boundsLock)
+                {
+                    if (!_backdropDelivered) undelivered = _latestBackdrop;
+                    _latestBackdrop = null;
+                    _backdropDelivered = true;
+                }
+                undelivered?.Dispose();   // a delivered one goes with the overlay
+            }
+            base.Dispose(disposing);
         }
 
         /// <summary>Called from the UI thread: ends the stage thread.</summary>
