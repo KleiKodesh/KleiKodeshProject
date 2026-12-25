@@ -172,6 +172,7 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   editor: () => editor,
   pages: () => pagesView.value ? pagedView.value : null,
   onBlocksChanged: fastDocument.onBlocksChanged,
+  isFileBehind: () => fastDocument.unacknowledgedDraws() > 0,
 }) : null
 if (props.editing) {
   editor = useFastDocViewEditor({

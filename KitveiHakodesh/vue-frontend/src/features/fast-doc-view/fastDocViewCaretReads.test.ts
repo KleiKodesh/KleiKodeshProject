@@ -34,7 +34,7 @@ describe('a caret move in the Pages view', () => {
     Object.assign(Range.prototype, { getClientRects: measured })
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
     scope = effectScope()
-    scope.run(() => useFastDocViewPagedEditing({ host: ref(host), editor: () => null, pages: () => null, onBlocksChanged: () => () => {} }))
+    scope.run(() => useFastDocViewPagedEditing({ host: ref(host), editor: () => null, pages: () => null, onBlocksChanged: () => () => {}, isFileBehind: () => false }))
     return measured
   }
 

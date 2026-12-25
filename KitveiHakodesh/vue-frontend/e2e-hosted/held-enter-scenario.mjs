@@ -5,8 +5,10 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { HELD_PRESSES, holdEnter, installHeldMeter } from './held-enter-meter.mjs'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
+import { HELD_PRESSES, holdEnter, installHeldMeter, installHeldTrace } from './held-enter-meter.mjs'
 import { writeDocxParts } from './notebook-scenario.mjs'
+import { logProfile } from './replace-speed-scenario.mjs'
 
 const PARAGRAPHS = 50_000
 /** The last press in the file at most this long after the key is let go. */
@@ -36,6 +38,38 @@ function writeParagraphs(file, scratch) {
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   }, scratch)
+}
+
+/** The source of a profile's place, by the source maps beside the rig's own build (`dir`). */
+function sourcesOf(dir) {
+  const maps = new Map()
+  return ({ url, lineNumber, columnNumber }) => {
+    if (!/\.js$/.test(url)) return null
+    const name = new URL(url).pathname
+    if (!maps.has(name)) {
+      try { maps.set(name, new TraceMap(fs.readFileSync(path.join(dir, `${name}.map`), 'utf8'))) } catch { maps.set(name, null) }          // no map: told by the built place
+    }
+    const map = maps.get(name), at = map && originalPositionFor(map, { line: lineNumber + 1, column: columnNumber })
+    return at?.source ? `${at.name ?? ''}@${at.source.split('/').pop()}:${at.line}` : null
+  }
+}
+
+/** What each press of a traced hold cost, and the long frames, as lines of the log (ms from the hold's start). */
+function logTrace({ keys, shown, from }, trace, log) {
+  const at = (time) => time === undefined ? '-' : (time - from).toFixed(0)
+  const blocksOf = ({ name }) => { const [, first, end] = /(\d+)-(\d+)/.exec(name); return end - first }
+  keys.forEach((key, press) => {
+    const edited = trace.edits[press], next = trace.edits[press + 1] ?? Infinity
+    const passes = trace.passes.filter(({ startTime }) => startTime >= edited && startTime < next)
+    log(`TRACE press ${press + 1}: key ${at(key)}, edit drawn ${at(edited)}, laid out ${at(trace.laidOut.find((time) => time >= edited))}, shown ${at(key + shown[press])}; `
+      + `${passes.length} passes, ${passes.reduce((sum, one) => sum + blocksOf(one), 0)} blocks: ${passes.map((one) => `${at(one.startTime)} +${one.duration.toFixed(1)} ms ${one.name.slice(11)}`).join(' | ')}`)
+  })
+  const { frames } = trace, gaps = frames.slice(1).map((time, i) => time - frames[i])
+  log(`TRACE frames ${frames.length}, longest between two ${Math.max(0, ...gaps).toFixed(0)} ms; blocks measured in all ${trace.passes.reduce((sum, one) => sum + blocksOf(one), 0)} in ${trace.passes.length} passes, ${trace.passes.reduce((sum, one) => sum + one.duration, 0).toFixed(0)} ms`)
+  if (!trace.isLongTold) log('TRACE long frames: this browser does not tell them')
+  for (const one of [...trace.long].sort((a, b) => b.duration - a.duration).slice(0, 12))
+    log(`TRACE long frame at ${at(one.startTime)}, ${one.duration.toFixed(0)} ms, rendering from ${at(one.renderStart)}, style and layout from ${at(one.styleAndLayoutStart)}: `
+      + one.scripts.sort((a, b) => b.duration - a.duration).slice(0, 5).map((script) => `${script.invoker} ${script.name}@${script.at} ${script.duration.toFixed(0)} ms (style / layout forced ${script.forced.toFixed(0)})`).join(' | '))
 }
 
 export async function runHeldEnter({ page, check, waitFor, root, log, monacoResults }) {
@@ -140,7 +174,8 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         await page.keyboard.press('End')
         await page.waitForTimeout(500)
         await asksEnded()
-        await page.evaluate(() => {
+        /** The meter counts from the caret's block now. */
+        const countFromHere = () => page.evaluate(() => {
           const block = () => {
             const node = document.getSelection()?.anchorNode
             const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-index], .paged-block[data-block]')
@@ -149,6 +184,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           const at = block()
           window.__heldMeter.caret = () => block() - at
         })
+        await countFromHere()
         asks = []
         const { released, ...numbers } = await holdEnter(page)
         seen = numbers
@@ -176,6 +212,31 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           return row.getClientRects().length > 0 && Math.abs(index - b) < 40 && row.textContent.includes(`שורה ${index - moved} `)
         }), [middle, HELD_PRESSES + 5]), 30_000)
         const shown = Date.now() - jumped
+        // why: once more at the top, each press's times and the CPU profile in the log, their cost in none of the numbers above
+        if (inPages) {
+          await waitFor('the edits in the file', async () => { const at = await now(); return at.editorIdle === true && at.unacknowledgedDraws === 0 }, 60_000)
+          await page.keyboard.press('Control+Home')
+          await page.keyboard.press('End')
+          await waitFor('the pages laid out', () => page.evaluate(() => { const pages = window.__fastDocViewTest.pagesState(); return !!pages && pages.dirtyBlocks === 0 && !pages.hasLayoutWork }), LAID_OUT_WITHIN_MS)
+          await asksEnded()
+          await countFromHere()
+          const session = await page.context().newCDPSession(page)
+          await page.evaluate(installHeldTrace)
+          await session.send('Profiler.enable')
+          await session.send('Profiler.setSamplingInterval', { interval: 200 })
+          await session.send('Profiler.start')
+          const { times, ...traced } = await holdEnter(page, undefined, true)
+          const { profile } = await session.send('Profiler.stop')
+          const trace = await page.evaluate(() => window.__heldTrace.stop())
+          await session.detach()
+          log(`TRACE profiled once more: ${JSON.stringify(traced)}`)
+          logTrace(times, trace, log)
+          logProfile('heldEnter', profile, 40, sourcesOf(path.join(root, 'host', 'KitveiHakodesh')))
+          if (process.env.NOTEBOOK_ARTIFACTS) {
+            fs.mkdirSync(process.env.NOTEBOOK_ARTIFACTS, { recursive: true })
+            fs.writeFileSync(path.join(process.env.NOTEBOOK_ARTIFACTS, 'held-enter-pages.cpuprofile'), JSON.stringify(profile))
+          }
+        }
         const notes = `every press in the file ${written} ms after the key was let go; asks for blocks, by window: ${JSON.stringify(held)}; the middle shown ${shown} ms after a jump; ${JSON.stringify(numbers)}`
         log(`RESULT heldEnter.${leg} ${notes}`)
         const problems = []

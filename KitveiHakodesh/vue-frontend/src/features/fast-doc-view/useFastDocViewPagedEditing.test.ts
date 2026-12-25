@@ -22,7 +22,7 @@ function opened() {
   const host = document.createElement('div')
   host.innerHTML = '<div class="paged-page"><div class="paged-page-body"><div class="paged-block" data-block="4" data-fast-doc-view-text-root><p>x</p></div></div></div>'
   document.body.append(host)
-  const held = new Set<number>()
+  const held = new Set<number>(), file = { isBehind: false }
   const calls: string[] = []
   const pages = {
     blocksChanged: vi.fn(async (first: number, oldLast: number, newLast: number, reach: object) => { calls.push(`changed ${first} ${oldLast} ${newLast}${told(reach)}`); return null }),
@@ -33,7 +33,7 @@ function opened() {
   const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {} }
   scope = effectScope()
   const editing = scope.run(() => useFastDocViewPagedEditing({
-    host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} },
+    host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} }, isFileBehind: () => file.isBehind,
   } as unknown as Options))!
   /** The browser drew a key in block 4 and the editor holds it. */
   const type = () => {
@@ -42,7 +42,7 @@ function opened() {
     host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
     calls.length = 0
   }
-  return { held, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere) }
+  return { held, file, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere) }
 }
 
 describe('the pages behind an edit, in the Pages view', () => {
@@ -84,6 +84,22 @@ describe('this view\'s own Enters in the file, in the Pages view', () => {
       expect(calls).toEqual([])
       vi.advanceTimersByTime(1)
       expect(calls).toEqual(['in place 5 7'])
+    } finally { vi.useRealTimers() }
+  })
+  it('an answer that takes longer than the rest: nothing is read while Enters go on or the file has not all of them', () => {
+    vi.useFakeTimers()
+    try {
+      const { file, calls, edit } = opened()
+      file.isBehind = true
+      edit(4, 4, 5)
+      edit(4, 5, 5, { isDrawnHere: true })
+      for (let press = 5; press < 15; press++) { vi.advanceTimersByTime(33); edit(press, press, press + 1) }
+      vi.advanceTimersByTime(1000)
+      expect(calls.filter((call) => !call.startsWith('changed'))).toEqual([])
+      file.isBehind = false
+      edit(5, 15, 15, { isDrawnHere: true })
+      vi.advanceTimersByTime(200)
+      expect(calls.at(-1)).toBe('in place 4 15')
     } finally { vi.useRealTimers() }
   })
   it('one typed into then: once the editor lets it go', () => {

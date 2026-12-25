@@ -37,6 +37,8 @@ export function useFastDocViewPagedEditing(options: {
     blocksChangedInPlace(pairs: readonly number[], reach: PagedEditReach): Promise<unknown>
   } | null
   onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean) => void) => () => unknown
+  /** Edits this view drew are not all in the file yet: a read waits until they are, and the layout of the next one behind it. */
+  isFileBehind: () => boolean
 }) {
   const hostWindow = useHostWindow()
 
@@ -274,7 +276,8 @@ export function useFastDocViewPagedEditing(options: {
    * at input (layact.cxx SwLayIdle, SwLayAction::IsInterrupt).
    */
   let dueAtRest: { pairs: number[]; reach: PagedEditReach }[] = []
-  const readAtRest = useWhenInputRests(() => {
+  const readAtRest: () => void = useWhenInputRests(() => {
+    if (options.isFileBehind()) { readAtRest(); return }
     dueAfterTyping.push(...dueAtRest)
     dueAtRest = []
     readDueNow()
@@ -302,6 +305,7 @@ export function useFastDocViewPagedEditing(options: {
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
   const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changed, reach, isDrawnHere) => {
     const pages = options.pages()
+    if (dueAtRest.length > 0) readAtRest()            // no rest yet: counted from the last edit, not from the last answer (one can take longer than the rest)
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
     if (!pages) { dueAfterTyping = []; dueAtRest = []; return }
     // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
