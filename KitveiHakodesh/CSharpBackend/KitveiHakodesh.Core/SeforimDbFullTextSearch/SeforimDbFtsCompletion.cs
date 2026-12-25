@@ -110,6 +110,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             lock (_completions) DropIdleCompletions();
             return result;
         }
+        // a reset stops it, and waits for it before closing the engine; while the index is not ready, nothing
+        using var search = BeginSearch(ct);
+        if (search == null) return result;
         CompletionRun run;
         CancellationTokenSource mine;
         lock (_completions)
@@ -118,20 +121,9 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             if (!_completions.TryGetValue(request.EditorId, out run!))
                 _completions[request.EditorId] = run = new CompletionRun();
             run.Current?.Cancel();
-            mine = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            mine = CancellationTokenSource.CreateLinkedTokenSource(search.Token);
             run.Current = mine;
             run.LastUsed = DateTime.UtcNow;
-        }
-        // a reset waits for it before closing the engine; while the index is not ready, nothing
-        lock (_lock)
-        {
-            if (!Ready)
-            {
-                lock (_completions) if (run.Current == mine) run.Current = null;
-                mine.Dispose();
-                return result;
-            }
-            _activeOneShotSearches++;
         }
         try
         {
@@ -196,7 +188,6 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         }
         finally
         {
-            lock (_lock) _activeOneShotSearches--;
             lock (_completions)
                 if (run.Current == mine) run.Current = null;
             mine.Dispose();
@@ -215,6 +206,20 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         run.Gate.Wait();
         try { run.Dispose(); }
         finally { run.Gate.Release(); }
+    }
+
+    /// <summary>The editors' runs let go of the index (each holds a snapshot of it between requests); the next
+    /// request opens it again.</summary>
+    private void CloseCompletionSessions()
+    {
+        List<CompletionRun> runs;
+        lock (_completions) runs = _completions.Values.ToList();
+        foreach (var run in runs)
+        {
+            run.Gate.Wait();
+            try { run.Dispose(); }
+            finally { run.Gate.Release(); }
+        }
     }
 
     private void DropIdleCompletions()

@@ -25,6 +25,14 @@ namespace FtsLib
         /// Without lists are ignored.</summary>
         public List<FtsScope> Without { get; } = new List<FtsScope>();
 
+        /// <summary>This scope with nothing left out as already searched (<see cref="Without"/>).</summary>
+        public FtsScope WithNothingSearched()
+        {
+            var all = new FtsScope { RequireAny = RequireAny };
+            all.AnyOf.AddRange(AnyOf);
+            return all;
+        }
+
         /// <summary>True when no line can be in scope.</summary>
         public bool IsEmpty => AnyOf.Count == 0 || (RequireAny != null && RequireAny.Count == 0);
 

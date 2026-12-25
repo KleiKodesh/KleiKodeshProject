@@ -127,6 +127,7 @@
     <Compile Include="AppViewer.cs">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="WebView2Requirement.cs" />
     <Compile Include="AppViewerSplash.cs">
       <DependentUpon>AppViewer.cs</DependentUpon>
       <SubType>UserControl</SubType>
@@ -218,6 +219,9 @@
     <!-- The names of the files a save leaves beside a notebook: one source with FastDocView. -->
     <Compile Include="..\..\FastDocView\FastDocView\Docx\DocxSetAside.cs">
       <Link>Core\LocalFiles\DocxSetAside.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfReadOnlyMark.cs">
+      <Link>Core\LocalFiles\PdfReadOnlyMark.cs</Link>
     </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfFileWriter.cs">
       <Link>Core\LocalFiles\PdfFileWriter.cs</Link>

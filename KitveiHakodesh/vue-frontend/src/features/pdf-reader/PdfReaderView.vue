@@ -17,6 +17,7 @@ import { usePdfZoomInput } from './usePdfZoomInput'
 import { usePdfHandTool } from './usePdfHandTool'
 import { usePdfPresentation } from './usePdfPresentation'
 import PdfPropertiesDialog from './PdfPropertiesDialog.vue'
+import PdfReadOnlyDialog from './PdfReadOnlyDialog.vue'
 import PdfPrintChoiceDialog from './PdfPrintChoiceDialog.vue'
 import AlertDialog from '@/components/AlertDialog.vue'
 import PdfOrganizerWindow from '@/features/pdf-organizer/PdfOrganizerWindow.vue'
@@ -243,7 +244,7 @@ const settingsStore = useSettingsStore()
 
 // Table of contents: the PDF's outline in the readers' side panel (a dropdown from its
 // toolbar button - SidePanel).
-const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber)
+const outline = usePdfOutline(pdf.pdfDocument, pdf.pageNumber, pdf.loading)
 // Outline editing; outlineEdit.buildSaveOutline() is what the save passes as saveDocument({ outline }).
 const outlineEdit = usePdfOutlineEdit(outline, pdf.pdfDocument, pdf.pageNumber, ocrSourceOf)
 const tocVisible = ref(false)
@@ -1064,6 +1065,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @cancel="pdf.passwordRequest.value?.cancel()"
     />
     <AlertDialog v-if="pdf.scriptAlerts.value.length" :message="pdf.scriptAlerts.value[0]!" @close="pdf.scriptAlerts.value = pdf.scriptAlerts.value.slice(1)" />
+    <PdfReadOnlyDialog v-if="saving.readOnlyPrompt.isOpen.value" @choose="saving.readOnlyPrompt.answer" />
     <PdfPrintChoiceDialog v-if="printChoiceOpen" :can-save="saving.canSave.value" @choose="onPrintChoice" />
     <PdfPropertiesDialog
       v-if="showProperties && pdf.pdfDocument.value"

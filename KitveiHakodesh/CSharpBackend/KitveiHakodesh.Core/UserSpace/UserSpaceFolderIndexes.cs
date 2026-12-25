@@ -536,6 +536,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 catch (OperationCanceledException) { continue; }
                 try { RunPassHoldingGate(entry); }
                 finally { entry.WriteGate.Release(); }
+                lock (entry.State) entry.PassesEnded = entry.PassesStarted;   // one pass at a time: the ones started are over
+                NotifyStatus();
             }
         }
         catch (OperationCanceledException) { }
@@ -549,18 +551,19 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         // not connected, or being removed right now ("Safely remove"): no pass - it runs after the next connect
         if (!IsConnected(entry, passVolumes) || (VolumeOf(entry, passVolumes) is { } removing && LocalVolumeWatcher.IsRemovalPending(removing.AliasRoot)))
         {
-            lock (entry.State) { entry.State.Phase = "ready"; entry.State.Connected = false; }
+            lock (entry.State) { entry.PassesStarted++; entry.State.Phase = "ready"; entry.State.Connected = false; }
             NotifyStatus();
             return;
         }
         if (entry.Meta.Paused)
         {
-            lock (entry.State) entry.State.Phase = "ready";   // paused by the user: the resume queues the pass
+            lock (entry.State) { entry.PassesStarted++; entry.State.Phase = "ready"; }   // paused by the user: the resume queues the pass
             NotifyStatus();
             return;
         }
         lock (entry.State)
         {
+            entry.PassesStarted++;
             entry.State.Phase = "building";
             entry.State.FilesChecked = 0; entry.State.FilesToCheck = -1; entry.State.FilesIndexed = 0; entry.State.FilesFailed = 0;
             entry.State.Error = "";
@@ -648,7 +651,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     /// <summary>
     /// Searches the indexes holding <paramref name="folders"/> as ONE search, filtered to those folders, streaming frames of located
     /// hits in arrival order until a frame with Done. The search starts at once on the indexes as they are; each index involved
-    /// takes in its changed files in the background queue meanwhile (a hit in a file changed since its pass is counted unreadable).
+    /// takes in its changed files in the background queue meanwhile (a hit in a file changed since its pass says so in its row).
     /// </summary>
     public async Task SearchAsync(UserSpaceFolderIndexSearchOptions options, IReadOnlyList<string> folders,
         Func<UserSpaceFolderIndexSearchFrame, Task> emit, CancellationToken token)
@@ -688,6 +691,20 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         }
     }
 
+    /// <summary>What the indexes hold now under <paramref name="folders"/>, as a search's first frame gives it
+    /// (<see cref="UserSpaceFolderIndexSearchFrame.IndexStamp"/>): a restored tab keeps its results while it is the same. "" when no
+    /// connected index holds any of them.</summary>
+    public async Task<string> StampAsync(IReadOnlyList<string> folders, CancellationToken token)
+    {
+        await Opened().ConfigureAwait(false);
+        (List<UserSpaceFolderIndexEntry> involved, List<string> prefixes, _) = Involved(folders, LocalVolumeWatcher.CheckNow());
+        if (involved.All(e => e.IsRemoved)) return "";
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        (IDisposable reading, UserSpaceIndexSet set, _) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        using (reading)
+            return await Task.Run(() => UserSpaceFolderIndexSearch.ContentStamp(set.Documents(), set.BooksUnder(prefixes)), linked.Token).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// The places of PDF hits the page shows as page strips: each hit's page and its matched word positions. FAST: the index's line
     /// sources and the asked lines' postings only, no text read - a PDF snippet costs its page's text (~0.1 s a page), which a strip
@@ -698,7 +715,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         await Opened().ConfigureAwait(false);
         if (request.LineIdHighs.Length != request.LineIdLows.Length) throw new ArgumentException("The line id halves differ in length.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
-        (IDisposable reading, UserSpaceIndexSet set, _) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
+        (IDisposable reading, UserSpaceIndexSet set, List<UserSpaceFolderIndexEntry> all) = await ReadSetAsync(linked.Token).ConfigureAwait(false);
         using (reading)
         {
             var ids = new List<long>(request.LineIdHighs.Length);
@@ -713,10 +730,18 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             int[]?[] positions = new int[]?[ids.Count];
             UserSpaceFolderIndexSearch.Live? live;
             lock (_lives) live = request.SearchId == 0 ? null : _lives.FirstOrDefault(l => l.Id == request.SearchId);
+            // a file changed since it was indexed: its page now is another one, so no strip of it is drawn (its snippet says it changed)
+            await Task.Run(() =>
+            {
+                UserSpaceFolderIndexSearch.OpenDocuments documents = live?.Documents ?? FileReads(all);
+                foreach (var file in Enumerable.Range(0, ids.Count).Where(i => pages[i] > 0)
+                             .GroupBy(i => UserSpaceFolderIndexPaths.WindowsForm(sources[i]!.Path), StringComparer.OrdinalIgnoreCase).ToList())
+                    if (documents.IsFileChanged(file.Key)) foreach (int i in file) pages[i] = -1;
+            }, linked.Token).ConfigureAwait(false);
             if (live is not null)
             {
-                // a file changed since it was indexed: its positions number the old text's words, so its strips box by the
-                // query's words instead (as its snippet refuses to read it)
+                // a file that cannot be reached to compare: its positions may number another text's words, so its strips box by the
+                // query's words instead
                 var asIndexed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
                 bool Current(int i)
                 {
@@ -731,9 +756,9 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 for (int k = 0; k < wanted.Count; k++) positions[wanted[k]] = found[k];
             }
             var ends = new int[ids.Count];
-            var all = new List<int>();
-            for (int i = 0; i < ids.Count; i++) { if (positions[i] is { } p) all.AddRange(p); ends[i] = all.Count; }
-            return new UserSpaceFolderIndexHitPlacesResult { Pages = pages, PositionEnds = ends, Positions = all.ToArray() };
+            var words = new List<int>();
+            for (int i = 0; i < ids.Count; i++) { if (positions[i] is { } p) words.AddRange(p); ends[i] = words.Count; }
+            return new UserSpaceFolderIndexHitPlacesResult { Pages = pages, PositionEnds = ends, Positions = words.ToArray() };
         }
     }
 
@@ -874,7 +899,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     /// <summary>
     /// The snippets of hits the page shows (its rows on screen), from the live search when <paramref name="request"/> names it; else
     /// (a restored tab, or a search since) the request's options and folders open a new live search for them (its id is returned).
-    /// A hit whose text cannot be read now comes back with an empty text.
+    /// A hit whose text cannot be read now comes back with an empty text, one whose file changed marked so.
     /// </summary>
     public async Task<UserSpaceFolderIndexSnippetsResult> SnippetsAsync(UserSpaceFolderIndexSnippetsRequest request, CancellationToken token)
     {
@@ -904,6 +929,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                 UserSpaceFolderTextSearchChunk? chunk = await Task.Run(() => UserSpaceFolderIndexSearch.Snippets(chosen, request.HitIndexes, lineIds), linked.Token).ConfigureAwait(false);
                 if (chunk is not null)
                 {
+                    // the changed files' indexes take them in now, so the search the row offers finds them as they are
+                    if (chunk.Flags.Any(f => (f & UserSpaceFolderTextSearchChunk.FlagFileChanged) != 0)) QueueUpdatesForSearch(Involved(request.Folders).Involved);
                     ExternalPaths(chunk, LocalVolumeWatcher.Volumes);
                     return new UserSpaceFolderIndexSnippetsResult { SearchId = chosen.Id, Chunk = chunk };
                 }
@@ -1027,6 +1054,48 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         if (opening is null || !opening.IsCompletedSuccessfully || string.IsNullOrWhiteSpace(path)) return;
         string held = Internal(path, LocalVolumeWatcher.Volumes);
         QueueUpdatesForSearch(Entries().Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(held, e.Folder)).ToList());
+    }
+
+    /// <summary>
+    /// The index holding <paramref name="path"/> takes in its changed files, and this returns once that is over: a pass that began after
+    /// the call has ended and, for a PDF, its page texts are in (the pass takes its old text out). It returns all the same when the file
+    /// could not be read, the index is paused, removed or its drive is gone: the search after it then shows the row as it is.
+    /// </summary>
+    public async Task UpdateFileAsync(string path, CancellationToken token)
+    {
+        await Opened().ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(path)) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.CheckNow();
+        // of nested indexes the innermost holds the file
+        UserSpaceFolderIndexEntry? entry = Entries().Where(e => !e.IsRemoved && IsConnected(e, volumes) && IsInside(path, e, volumes))
+            .OrderByDescending(e => External(e.Folder, volumes).Length).FirstOrDefault();
+        if (entry is null) return;
+        string held = FormOf(path, entry, volumes);
+        var channel = System.Threading.Channels.Channel.CreateBounded<bool>(
+            new System.Threading.Channels.BoundedChannelOptions(1) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite });
+        lock (_statusSubscribers) _statusSubscribers.Add(channel);
+        try
+        {
+            // the number is read before the pass is queued: a pass running now may have passed the file already
+            long pass;
+            lock (entry.State) pass = entry.PassesStarted + 1;
+            QueuePass(entry);
+            NotifyStatus();
+            while (!entry.IsRemoved)
+            {
+                bool passed;
+                lock (entry.State) passed = entry.PassesEnded >= pass;
+                // asked after the pass: it queued its PDFs before it ended. Nothing busy = nothing that could still bring the text
+                if (passed && (!_pdfText.IsBusy || !IsConnected(entry))) return;
+                lock (entry.State) if (passed && (entry.Meta.Paused || !entry.Meta.PdfsWaitingForText.Contains(held))) return;
+                await channel.Reader.ReadAsync(linked.Token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            lock (_statusSubscribers) _statusSubscribers.Remove(channel);
+        }
     }
 
     /// <summary>Each index whose first build finished takes in its changed files in the background queue (below normal, reported in

@@ -48,6 +48,8 @@ public sealed class FastDocViewEditArgs
     public string? Text { get; set; }
     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
     public bool ContinuesUndoStep { get; set; }
+    /// <summary>What it takes out ("text" / "replace") or formats ("format", "paragraph", "style", "createStyle", "updateStyle") was selected, not beside a caret: its undo selects it again, and so does a format's redo.</summary>
+    public bool OfSelection { get; set; }
     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
     public int Steps { get; set; }
     /// <summary>"replace": where the range ends.</summary>
@@ -426,8 +428,11 @@ public sealed class FastDocViewEditResult
     public int Version { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
-    /// <summary>"insertTable" / "table" / "splitCell" / "deleteBeside": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
+    /// <summary>"insertTable" / "table" / "splitCell" / "deleteBeside": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
     public int CaretOffset { get; set; }
+    /// <summary>"undo" of an edit <see cref="FastDocViewEditArgs.OfSelection"/>, or "redo" of a format: where the selection put back starts (it ends at the caret); null: a bare caret.</summary>
+    public int? SelectionStartBlock { get; set; }
+    public int? SelectionStartOffset { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
     public bool CanRedo { get; set; }
@@ -453,6 +458,8 @@ public sealed class FastDocViewEditResult
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
+    /// <summary>"deleteBeside": the key took a field that is a range of text, and no character: the paragraph's text is as it was.</summary>
+    public bool FieldRemoved { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
     /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
@@ -757,7 +764,7 @@ public sealed partial class FastDocViewOpenDocuments
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
         },
-        args.ResetParagraphs, args.ToDocumentEnd);
+        args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection };
 
     /// <summary>The end of an edit of whole paragraphs: int.MaxValue takes the last one whole, though the selection only comes to its start (an empty last line and Ctrl+A).</summary>
     private static int WholeEndOf(FastDocViewEditArgs args) => args.ToDocumentEnd ? int.MaxValue : args.EndOffset;
@@ -769,7 +776,7 @@ public sealed partial class FastDocViewOpenDocuments
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         DeleteTextStart = args.DeleteTextStart,
-    }, args.Offset, WholeEndOf(args));
+    }, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection };
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -812,7 +819,7 @@ public sealed partial class FastDocViewOpenDocuments
             if (args.Action is not ("start" or "flush" or "revert")) docx.ThrowIfChangedOutsideUnedited();
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
-            bool recovered = false, dropped = false, outlineKept = false;
+            bool recovered = false, dropped = false, outlineKept = false, fieldRemoved = false;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
@@ -843,7 +850,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
                     outlineKept = !docx.IsHeadingBlock(args.Block);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat) { OfSelection = args.OfSelection });
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
@@ -866,12 +873,12 @@ public sealed partial class FastDocViewOpenDocuments
                             paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
                             paragraph.ListKind, paragraph.ListLevel));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
-                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted) { OfSelection = args.OfSelection });
                     }
                     // Enter with a look chosen at the caret (Bold, then Enter)
                     else if (lines is ["", ""] && args.EndBlock == args.Block && args.EndOffset == args.Offset && PendingLookOf(args) is { } chosen)
                         outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphEnter(args.Offset, chosen));
-                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
+                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines) { OfSelection = args.OfSelection });
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "format":
@@ -882,17 +889,17 @@ public sealed partial class FastDocViewOpenDocuments
                     // found by its Word name (a localized Word gives built-in styles other ids); one of Word's own that the document
                     // has not is made as Word makes it, with the edit (FastDocView, DocxWindowedDocument.BuiltInStyles.cs)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args))));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
-                        PendingLookOf(args))));
+                        PendingLookOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
-                        null, PendingLookOf(args))));
+                        null, PendingLookOf(args)) { OfSelection = args.OfSelection }));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":
@@ -1014,13 +1021,17 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = args.Block + 1;
                     break;
                 case "join":
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
+                    int joinedAt = docx.ParagraphText(args.Block, keepsCodes: true).Length;
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext()) with { CaretOffset = joinedAt };
                     caret = args.Block;
                     break;
                 case "deleteBeside":
                     int deletedFrom = args.Backward ? args.Offset - args.Length : args.Offset;
+                    outlineKept = !docx.IsHeadingBlock(args.Block);
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
-                    if (!outcome.Changed) outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, args.Length, "")) with { CaretOffset = deletedFrom };
+                    fieldRemoved = outcome.Changed;
+                    if (!fieldRemoved) outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, args.Length, "")) with { CaretOffset = deletedFrom };
+                    outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
@@ -1034,11 +1045,12 @@ public sealed partial class FastDocViewOpenDocuments
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
-                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
+                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset,
+                SelectionStartBlock = undone?.SelectedFrom?.Block, SelectionStartOffset = undone?.SelectedFrom?.Offset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
-                HasListItem = outcome.HasListItem,
+                HasListItem = outcome.HasListItem, FieldRemoved = fieldRemoved,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
@@ -1104,36 +1116,33 @@ public sealed partial class FastDocViewOpenDocuments
 
     private delegate int? UndoStep(out DocxUndoneChange? change);
 
-    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the last one's block, -1 when there was none.</summary>
+    /// <summary>Undoes or redoes <paramref name="steps"/> steps, what they changed in <paramref name="undone"/> (null: nothing); the block the last one leaves the caret in, -1 when there was none.</summary>
     private static int StepThrough(DocxWindowedDocument docx, int steps, UndoStep step, out DocxUndoneChange? undone)
     {
         DocxUndoneChange? all = null;
-        int caret = Made() ?? -1;
-        for (int done = 1; done < steps && caret >= 0; done++)
+        bool isMade = Made();
+        for (int done = 1; done < steps && isMade; done++)
         {
-            int? next;
             int countBefore = docx.BlockCount;
             // the steps before are made: the page is told of them, the failure is logged. The step that failed may have changed the body
             // before it did (the index after it could not be made), so the whole document is drawn again
-            try { next = Made(); }
+            try { isMade = Made(); }
             catch (Exception exception)
             {
                 HandledErrorLog.Report("Undoing several steps", exception);
-                var whole = new DocxUndoneChange([new DocxBlocksChange(0, Math.Max(0, countBefore - 1), Math.Max(0, docx.BlockCount - 1)) { IsWhole = true }], []);
-                all = all?.Then(whole) ?? whole;
+                var whole = new DocxUndoneChange([new DocxBlocksChange(0, Math.Max(0, countBefore - 1), Math.Max(0, docx.BlockCount - 1)) { IsWhole = true }], []) { Caret = all!.Caret };      // the caret where the last step made left it
+                all = all.Then(whole);
                 break;
             }
-            if (next is null) break;
-            caret = next.Value;
         }
         undone = all;
-        return caret;
+        return all?.Caret.Block ?? -1;
 
-        int? Made()
+        bool Made()
         {
-            int? block = step(out DocxUndoneChange? change);
+            step(out DocxUndoneChange? change);
             if (change is not null) all = all?.Then(change) ?? change;
-            return block;
+            return change is not null;
         }
     }
 

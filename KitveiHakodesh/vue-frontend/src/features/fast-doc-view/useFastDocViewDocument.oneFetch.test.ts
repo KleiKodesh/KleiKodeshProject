@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, watch } from 'vue'
+import { effectScope, ref, watch } from 'vue'
 import { FAST_DOC_VIEW_SOURCE_CHANGED, type FastDocViewApi, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { acquireSharedOpen, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 import { useFastDocViewDocument } from './useFastDocViewDocument'
+import { moveNotes } from './fastDocViewEditReach'
+import { useVirtualizedTextSelection } from '@/composables/useVirtualizedTextSelection'
 import type { PagedEditReach } from '@fast-doc-view-paged'
 
 /**
@@ -716,6 +718,72 @@ describe('one fetch of a place at a time', () => {
     expect(file.asked.filter((one) => one.first > 20_000).length).toBeLessThanOrEqual(4)
     scope.stop()
     await editor.release()
+  })
+
+  // Drawn here and not in the file: an Enter in paragraph 2, so the file's paragraph 5 is the view's 6
+  for (const [what, change, note, rows, told] of [
+    ['an Enter right above', { first: 4, oldLast: 4, newLast: 5 }, 7, [7, 9], [5, 5, 6]],
+    ['an Enter in it', { first: 5, oldLast: 5, newLast: 6 }, 6, [6, 9], [6, 6, 7]],
+    ['an Enter right below', { first: 6, oldLast: 6, newLast: 7 }, 6, [6, 9], [7, 7, 8]],
+    ['a join right above', { first: 3, oldLast: 4, newLast: 3 }, 5, [5, 7], [4, 5, 4]],
+  ] as const)
+    it(`${what}, another view's, while an Enter drawn here is not in the file: the open note and the selection's rows stay with their paragraphs`, async () => {
+      const { view, tell, turn, done } = await answeredByHand()
+      const heard: number[][] = [], pages: number[][] = []
+      const open = { block: 6 }
+      const scroller = document.createElement('div')
+      scroller.innerHTML = [6, 7, 8].map((index) => `<div data-index="${index}"><p>text ${index}</p></div>`).join('')
+      document.body.append(scroller)
+      const scope = effectScope()
+      const selection = scope.run(() => useVirtualizedTextSelection(ref(scroller), () => 0))!
+      view.drawLocally(2, 2, SPLIT)
+      view.onSpliced((first, oldLast, newLast) => { heard.push([first, oldLast, newLast]); moveNotes([open], oldLast, newLast); selection.rowsReplaced(oldLast, newLast) })
+      view.onBlocksChanged((first, oldLast, newLast) => { pages.push([first, oldLast, newLast]) })
+      getSelection()!.setBaseAndExtent(scroller.querySelectorAll('p')[0]!.firstChild!, 0, scroller.querySelectorAll('p')[2]!.firstChild!, 1)
+      document.dispatchEvent(new Event('selectionchange'))
+      tell({ kind: 'blocks', ...change })
+      expect(selection.pinnedRowIndexes.value).toEqual(rows)
+      await turn()
+      expect(heard).toEqual([told])
+      expect(pages[0]).toEqual(told)
+      expect(open.block).toBe(note)
+      // a second one, by the numbers after the first
+      tell({ kind: 'blocks', first: 0, oldLast: 0, newLast: 1 })
+      tell({ kind: 'blocks', first: 10, oldLast: 10, newLast: 11 })
+      expect(heard.slice(1)).toEqual([[0, 0, 1], [11, 11, 12]])
+      expect(open.block).toBe(note + 1)
+      scope.stop()
+      scroller.remove()
+      await done()
+    })
+
+  it('Enters and a join drawn here and refused: the open note below goes back to its paragraph with the rows', async () => {
+    const { view, done } = await answeredByHand()
+    const above = { block: 1 }, below = { block: 9 }, heard: number[][] = [], counts: number[] = []
+    view.onSpliced((first, oldLast, newLast, own) => { heard.push([first, oldLast, newLast, Number(own)]); counts.push(view.blockCount.value); moveNotes([above, below], oldLast, newLast) })
+    view.drawLocally(4, 4, SPLIT)
+    view.drawLocally(2, 3, [{ kind: 'paragraph', html: 'c' }])
+    view.drawLocally(5, 5, SPLIT)
+    expect([above.block, below.block]).toEqual([1, 10])
+    view.redrawFromFile()
+    expect([above.block, below.block]).toEqual([1, 9])
+    expect(heard.slice(3)).toEqual([[5, 6, 5, 1], [2, 2, 3, 1], [4, 5, 4, 1]])
+    expect(counts).toEqual([1001, 1000, 1001, 1000, 1001, 1000])
+    expect(view.summary.value?.blockCount).toBe(1000)
+    view.redrawFromFile()      // nothing drawn here: nobody is told
+    expect(heard).toHaveLength(6)
+    await done()
+  })
+
+  it('an Enter of another view inside paragraphs deleted here, not in the file yet: what is after them is not taken as changed', async () => {
+    const { view, tell, turn, done } = await answeredByHand()
+    const heard: number[][] = []
+    view.drawLocally(3, 8, [{ kind: 'paragraph', html: 'a' }])
+    view.onSpliced((first, oldLast, newLast) => { heard.push([first, oldLast, newLast]) })
+    tell({ kind: 'blocks', first: 5, oldLast: 5, newLast: 6 })
+    await turn()
+    expect(heard).toEqual([[3, 3, 4]])
+    await done()
   })
 
   it('another reader after an Enter not in the file: nothing asked that would be thrown away; answered once it is, told at once when a further one comes', async () => {

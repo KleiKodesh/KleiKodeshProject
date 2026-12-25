@@ -5,8 +5,8 @@
 //! | method | arguments | answer |
 //! |---|---|---|
 //! | `month` | `year`, `month`, `place` | 42 [`Cell`]s from the Sunday on or before the 1st |
-//! | `week` | `start` (a Sunday), `settings` | 7 [`WeekRow`]s with candle lighting, havdalah, fasts |
-//! | `day` | `date`, `settings`, `now` (ms; today only) | [`Day`]: title, zmanim table, special lines |
+//! | `week` | `start` (a Sunday), `settings` | 7 [`WeekRow`]s with their main special times (candle lighting, end of Shabbat, fasts) |
+//! | `day` | `date`, `settings`, `now` (ms; today only) | [`Day`]: title, zmanim table with the day's special times in their slots |
 //! | `learning` | `date`, `reviews` | [`Line`]s with their app links |
 //! | `labels` | `year`, `month` or `from`, `to` | `{hebrew, greg}` header labels |
 //! | `hebrew_parts` | `date` | `[day, month, year]` (months 1 = Nisan) |
@@ -293,16 +293,20 @@ fn day(settings: &Settings, date: Ymd, now: Option<i64>) -> Day {
     out.place_path = with_tree(|t| model::place_path(t, p.id)).unwrap_or_default();
     let shown = model::shown_lines(a, settings, p.id);
     out.primary = model::primary_lines(a, settings, p.id).into_values().map(|n| n.as_str().to_string()).collect();
-    let mut rows = model::zman_rows(&model::day_zmanim(a, &p, date), date, &shown, now);
+    let table = |date| {
+        let day = model::day_zmanim(a, &p, date);
+        model::zman_rows(&day, &shown, &model::day_events(a, &p, settings, date, &day), now)
+    };
+    let mut rows = table(date);
     if now.is_some() && !rows.is_empty() && rows.iter().all(|z| z.passed || z.missing) {
-        let next = add_days(date, 1);
-        rows = model::zman_rows(&model::day_zmanim(a, &p, next), next, &shown, now);
+        rows = table(add_days(date, 1));
         out.tomorrow = true;
     }
     out.zmanim = rows
         .into_iter()
         .map(|z| ZmanRow {
-            name: z.name.as_str().to_string(),
+            special: z.name.is_none(),
+            name: z.name.map_or(String::new(), |n| n.as_str().to_string()),
             label: z.label,
             time: z.time,
             sign: z.sign.to_string(),
@@ -310,10 +314,6 @@ fn day(settings: &Settings, date: Ymd, now: Option<i64>) -> Day {
             next: z.next,
             passed: z.passed,
         })
-        .collect();
-    out.specials = model::special_rows(a, &p, date)
-        .into_iter()
-        .map(|(label, time, sign)| Special { label: label.to_string(), time, sign: sign.to_string() })
         .collect();
     out
 }

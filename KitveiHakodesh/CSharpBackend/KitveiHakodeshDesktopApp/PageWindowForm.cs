@@ -56,6 +56,7 @@ namespace KitveiHakodeshDesktopApp
                 return;
             }
             base.OnFormClosing(e);
+            if (!e.Cancel) DropStartupPicture("close");
             PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " FormClosing goes on: cancel " + e.Cancel);
         }
 
@@ -75,8 +76,24 @@ namespace KitveiHakodeshDesktopApp
             catch (System.Exception ex) { PdfOpenLog.Log("close", "page window " + WindowKey + ": snapshot failed: " + ex.Message); }
             finally { _savingLook = false; }
             if (IsDisposed || PageOwner.IsDisposed) return;
-            if (Program.IsLastOpenWindow(this)) PageOwner.Close();
-            else CloseWhenAnotherWindowStays();
+            if (!Program.IsLastOpenWindow(this)) { CloseWhenAnotherWindowStays(); return; }
+            // The host takes the page's view with it a moment before this window goes: in that moment
+            // whatever is behind the view shows, so a startup picture left there (and its animation) goes first.
+            // The window itself stays up: the host's close can still be cancelled (an unsaved PDF).
+            DropStartupPicture("quit");
+            PageOwner.Close();
+        }
+
+        // A startup picture still up when the window closes: the page never drew this window (or the
+        // removal was missed). Logged, so a leak shows, and gone before the page's view goes.
+        private void DropStartupPicture(string when)
+        {
+            Control splash = StartupPicture;
+            if (splash == null) return;
+            PdfOpenLog.Log("startup", "page window " + (WindowKey ?? "(startup)") + ": startup picture still up at " + when + ", removed now");
+            splash.Parent?.Controls.Remove(splash);
+            splash.Dispose();
+            _splash = null;
         }
 
         // Closed in the same moment as the others (all windows at once, or the app killed): the

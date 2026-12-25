@@ -30,7 +30,7 @@ function opened() {
     blocksRefetched: vi.fn(async (first: number, last: number) => { calls.push(`refetched ${first} ${last}`); return null }),
   }
   let tell: BlocksChanged = () => {}
-  const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {} }
+  const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {}, composedBlock: () => null, composedRoot: () => null }
   scope = effectScope()
   const editing = scope.run(() => useFastDocViewPagedEditing({
     host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} },

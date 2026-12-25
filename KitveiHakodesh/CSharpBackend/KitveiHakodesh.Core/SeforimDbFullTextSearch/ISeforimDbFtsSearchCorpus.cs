@@ -13,14 +13,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     /// </summary>
     internal interface ISeforimDbFtsSearchCorpus : IFtsScopedCorpus, IFtsPlacedCorpus
     {
-        /// <summary>Each book's block of index positions (first position, line count).</summary>
+        /// <summary>Each book's block of index positions (first position, line count) in an index
+        /// this app builds; an index laid out by Otzaria is asked by book instead.</summary>
         Dictionary<long, (long First, long Count)> BookPositionRanges();
 
         /// <summary>The placement (book id, lineIndex) of each line; an id with no line is absent.</summary>
         Dictionary<long, FtsDocumentPlacement> FetchPlacements(IReadOnlyList<long> ids);
 
-        /// <summary>The line's index position, given <see cref="BookPositionRanges"/>; null when it cannot be placed.</summary>
-        long? PositionOfLine(long lineId, Dictionary<long, (long First, long Count)> books);
+        /// <summary>Otzaria's layout: where a hit's marks - (start, length, termId) triples over the line laid out
+        /// with its footnotes - stand in the stored line (<see cref="OtzariaHitPlace"/>).</summary>
+        FtsHitPlace HitPlace(long lineId, IReadOnlyList<int> marks);
 
         /// <summary>The snippet texts of the lines, with neighbour context for the short ones.</summary>
         List<FtsSnippetText> FetchSnippetTexts(IReadOnlyList<long> lineIds, IReadOnlyCollection<long> shortLineIds);

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUpdate, onUpdated, ref, watch, type StyleValue } from 'vue'
-import { domOffset, domText, placeCaret } from '@/features/notebooks/notebookDomText'
+import { onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch, type StyleValue } from 'vue'
+import { domOffset, placeCaret } from '@/features/notebooks/notebookDomText'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
 import { vFastDocViewTabs } from './fastDocViewTabs'
 import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
-import { isTypedRootLetGo, rootDrawn } from './fastDocViewTypedRoots'
+import { isTypedRootLetGo, rootDrawn, rootReplaced } from './fastDocViewTypedRoots'
 
 /**
  * One FastDocView block as the reader draws it: its column (the section's text width) and its text
@@ -17,7 +17,7 @@ import { isTypedRootLetGo, rootDrawn } from './fastDocViewTypedRoots'
  */
 const props = defineProps<{
   html: string
-  /** The block `html` was made from: another object for each read from the file. */
+  /** The block `html` was made from, another object for each read from the file; none while it is to be read again (an old text). */
   block?: object
   columnStyle?: StyleValue
   textStyle?: StyleValue
@@ -29,19 +29,26 @@ const props = defineProps<{
 const textRoot = ref<HTMLElement | null>(null)
 let caretOffset: number | null = null
 // The browser's typing changes the text element, not `html`. Read from the file again with the very HTML it had before (a letter
-// undone before it was read back), Vue writes nothing: the element is made anew when it does not show that text. Only an element
-// the browser typed in, and never while the editor holds that typing (its block is read again once let go).
+// undone before it was read back), Vue writes nothing: the element is made anew when what it shows is not that HTML - its text or its
+// formatting (VS Code viewLine.ts ViewLine.renderLine compares the whole render input, decorations too). Only an element the browser
+// typed in, and never while the editor holds that typing (its block is read again once let go).
 const redraws = ref(0)
-watch([() => props.block, () => props.html] as const, ([, html], [, before]) => {
+watch([() => props.block, () => props.html] as const, ([block, html], [, before]) => {
   const root = textRoot.value
   if (!root) return
-  if (html !== before) { rootDrawn(root); return }
-  if (!props.editable || !isTypedRootLetGo(root)) return
+  if (html !== before) { rootReplaced(root); rootDrawn(root); return }
+  if (!block || !props.editable || !isTypedRootLetGo(root)) return
   const read = root.ownerDocument.createElement('template')      // inert: no picture in it loads
-  read.innerHTML = `<div>${html}</div>`
-  if (domText(read.content.firstElementChild!) === domText(root)) rootDrawn(root)
+  read.innerHTML = html
+  const shown = read.content.ownerDocument.createDocumentFragment()
+  for (const node of root.childNodes) shown.append(shown.ownerDocument.importNode(node, true))
+  // the browser cuts a text node in two as it types. A block a directive adds spans to is never equal: drawn again, as any changed one
+  shown.normalize()
+  read.content.normalize()
+  if (shown.isEqualNode(read.content)) rootDrawn(root)
   else redraws.value++
 }, { flush: 'post' })
+onBeforeUnmount(() => { if (textRoot.value) rootReplaced(textRoot.value) })
 onBeforeUpdate(() => {
   caretOffset = null
   const root = textRoot.value

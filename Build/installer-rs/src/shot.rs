@@ -73,7 +73,7 @@ pub fn capture(hwnd: isize, path: &Path) {
 }
 
 /// The screens shot, in order, each in Hebrew and English, light and dark.
-pub const SCENES: [&str; 13] = [
+pub const SCENES: [&str; 14] = [
     "welcome",
     "welcome-update",
     "welcome-major",
@@ -84,6 +84,7 @@ pub const SCENES: [&str; 13] = [
     "progress-close",
     "done",
     "done-failed",
+    "done-webview2",
     "manage",
     "manage-remove",
     "manage-old-windows",

@@ -1,4 +1,5 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
+import { until } from '@vueuse/core'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { TreeNodeItem } from '@/components/treeTypes'
 import { logged } from '@/utils/errorLog'
@@ -32,9 +33,10 @@ type RawOutlineItem = Awaited<ReturnType<PDFDocumentProxy['getOutline']>>[number
  * The PDF's outline (bookmarks): an editable tree model (`roots`) and its flat TreeView rows in
  * document order (`nodes`), plus the current entry: the deepest row whose destination page is
  * at or before the current page. Pages are resolved lazily, once per document, after the
- * outline is shown. Edits (usePdfOutlineEdit) change `roots` and call `commit()`.
+ * outline is shown and the first page is drawn (`loading` false): one worker request per entry (700 in a big book),
+ * which would hold up the page the reader is waiting for. Edits (usePdfOutlineEdit) change `roots` and call `commit()`.
  */
-export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNumber: Ref<number>) {
+export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNumber: Ref<number>, loading: Ref<boolean>) {
   const nodes = shallowRef<PdfOutlineNode[]>([])
   /** The editable tree; plain objects - `commit()` redraws the rows from it. */
   let roots: PdfOutlineEntry[] = []
@@ -128,6 +130,7 @@ export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNum
     roots = build(outline)
     stampSources(roots)
     commit()
+    await until(loading).toBe(false)
     void resolvePages(doc)
   }, { immediate: true })
 

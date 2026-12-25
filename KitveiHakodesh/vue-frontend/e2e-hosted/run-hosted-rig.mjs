@@ -35,6 +35,7 @@ import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
 import { runViewSwitch } from './view-switch-scenario.mjs'
+import { runUndoRedraw } from './undo-redraw-scenario.mjs'
 import { runHeldEnter } from './held-enter-scenario.mjs'
 import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
@@ -85,6 +86,8 @@ const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
 // --view-switch: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
 const viewSwitch = flag('--view-switch')
+// --undo-redraw: a letter or a Backspace undone, or undone and redone, at once: what is drawn is the file's (undo-redraw-scenario.mjs)
+const undoRedraw = flag('--undo-redraw')
 // --held-enter --monaco <results.json>: Enter held at the top of 50,000 paragraphs, beside Monaco's (held-enter-scenario.mjs)
 const heldEnter = flag('--held-enter')
 // --field-typing: letters, keys and the mouse at the fields of a paragraph, both views (field-typing-scenario.mjs)
@@ -95,7 +98,7 @@ const fieldCounters = flag('--field-counters')
 const semantic = flag('--semantic')
 // --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
-const noFileLaunch = !!commandSpeed || semantic || viewSwitch || fieldCounters || fieldTyping || heldEnter || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+const noFileLaunch = !!commandSpeed || semantic || viewSwitch || undoRedraw || fieldCounters || fieldTyping || heldEnter || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -504,6 +507,7 @@ async function main() {
   await attachAndRun(port, async (page, consoleErrors) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
     else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
+    else if (undoRedraw) await runUndoRedraw({ page, check, waitFor, root })
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (fieldTyping) await runFieldTyping({ page, check, waitFor, root, consoleErrors })
     else if (fieldCounters) await runFieldCounters({ page, check, waitFor, root, consoleErrors })
@@ -610,7 +614,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || viewSwitch || fieldCounters || fieldTyping || heldEnter || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (replaceSpeed || viewSwitch || undoRedraw || fieldCounters || fieldTyping || heldEnter || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once

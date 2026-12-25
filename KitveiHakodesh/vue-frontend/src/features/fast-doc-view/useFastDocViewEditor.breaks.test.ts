@@ -329,12 +329,12 @@ describe('a field that is a range of text', () => {
     const after = t.text('gh') as Text
     t.session.paragraphText.mockImplementation(async () => text)
     t.session.edit.mockImplementation((async (action: { action: string; offset: number; length: number; text?: string }) => {
-      let caretOffset = action.offset
+      const fieldRemoved = action.action === 'deleteBeside' && hasField && action.offset === 6
       if (action.action === 'text') text = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
-      else if (hasField && action.offset === 6) hasField = false
-      else { caretOffset -= action.length; text = text.slice(0, caretOffset) + text.slice(action.offset) }
+      else if (fieldRemoved) hasField = false
+      else text = text.slice(0, action.offset - action.length) + text.slice(action.offset)
       after.data = text.slice(6)      // drawn
-      return { canUndo: true, canRedo: false, caretOffset, blocksChanged: [] }
+      return { canUndo: true, canRedo: false, fieldRemoved, blocksChanged: [] }
     }) as never)
     getSelection()!.collapse(t.text('cdef'), 4)
     for (const [inputType, data] of [['insertText', 'x'], ['deleteContentBackward', null], ['deleteContentBackward', null]] as const) {

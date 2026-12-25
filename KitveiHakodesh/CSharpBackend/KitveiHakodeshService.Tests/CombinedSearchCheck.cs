@@ -86,6 +86,10 @@ internal static class CombinedSearchCheck
             Check(failing.Count == 3 && failing[1].Results.Count == 1, "the meaning side failing: the words alone");
             var building = Run(new List<FtsStreamChunk> { new() { Ready = false, Done = true } }, _ => meaningResult);
             Check(building.Count == 1 && !building[0].Ready, "the index being built: its frame as is");
+            var stopped = Run(new List<FtsStreamChunk> { new() { Results = { Hit(1) } }, new() { Stopped = true } }, _ => meaningResult);
+            Check(stopped.Count == 1 && stopped[0].Stopped, "the words' search stopped by an index change: said at once, not left waiting for more hits");
+            var superseded = Run(new List<FtsStreamChunk> { new() { Results = { Hit(1) } }, new() { Superseded = true } }, _ => meaningResult);
+            Check(superseded.Count == 1 && superseded[0].Superseded, "the words' search ended by a newer one: said at once");
 
             Console.WriteLine("== The semantic source");
             using var source = new SemanticEngineSource();
