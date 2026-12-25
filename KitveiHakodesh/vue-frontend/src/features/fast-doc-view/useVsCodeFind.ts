@@ -84,6 +84,8 @@ export function useVsCodeFind(options: {
   isSelectionFound: () => boolean
   /** `opens`: the opens of the file the matches were found in. */
   replace: (action: ReplaceAction, opens?: number) => Promise<FastDocViewEditResult>
+  /** The block for which a replace was refused; null: another error, or not told. */
+  refusedBlock: (error: unknown) => number | null
   /** How often the file was opened again: the places read before are not known to be the same text's after. */
   opens?: () => number
   /** The focus is in the text: a search made again after a change there moves nothing. */
@@ -432,6 +434,15 @@ export function useVsCodeFind(options: {
       stage = performance.now()
       if (selectionAfter) await options.select(await selectionAfter, false)
       editTiming(`${action.action}: selection put back`, stage)
+    } catch (caught) {
+      // refused for one place, nothing replaced: that match is shown, for the user to see which (the message says why)
+      const block = options.refusedBlock(caught)
+      if (block !== null) {
+        const match = found.value.after({ block, offset: 0 })
+        if (match?.start.block === block) await setCurrent(match)
+        else await options.select({ start: { block, offset: 0 }, end: { block, offset: 0 } }, true)
+      }
+      throw caught
     } finally { isApplying = false }
   }
   const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {

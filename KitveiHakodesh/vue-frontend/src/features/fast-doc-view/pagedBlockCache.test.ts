@@ -52,6 +52,12 @@ describe('PagedBlockCache: splice', () => {
     expect(cache.splice(0, 0, 0, { beside: [5, 6] })).toEqual([5, 6])
     expect(cache.peek(7)).toEqual({ index: 7, html: 'block 6' })
   })
+  it('only the counted fields inside the told range go, wherever the edit is', () => {
+    const cache = filled(20, (index) => index % 5 === 0 ? { showsCounter: true } : {})
+    expect(cache.splice(3, 3, 3, { counted: { first: 4, end: 15 } })).toEqual([5, 10])
+    expect(cache.peek(6)).toEqual({ index: 6, html: 'block 6' })
+    expect(cache.peek(15)).toEqual({ index: 15, html: 'block 15', showsCounter: true })
+  })
   it('over its bound the block read longest ago goes first, moved ones as the others', async () => {
     const source = { knownBlockCount: () => 100, renderBlocks: async (first: number) => [{ index: first, html: 'x'.repeat(40) }] } as unknown as PagedDocumentSource
     const cache = new PagedBlockCache(source, 100, 1)

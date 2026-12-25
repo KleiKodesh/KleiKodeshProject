@@ -8,7 +8,7 @@ import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
-import { replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
+import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
@@ -306,7 +306,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const edit = vi.fn((asked: Edit, drawn?: { text?: string }, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
     // (useNotebookDocument.ts edit: what the page drew is known at once)
     if (drawn?.text !== undefined && asked.action === 'text') known.set(asked.block, drawn.text)
-    else if (!drawn && asked.action === 'text') known.delete(asked.block)
+    else if (!drawn && (asked.action === 'text' || asked.action === 'deleteBeside')) known.delete(asked.block)
     editsGiven++
     // the letters it puts in: the row's own, or those that waited
     const row = drawn && asked.action === 'text' ? rowLetters.get(rowAt(asked.block)!) : undefined
@@ -319,7 +319,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       letters.forEach((line, index) => { shown[first + index] = page[first + index] = line; redraw(first + index) })
     }
     return enqueue(() => {
-      const action = inTurn?.(asked) ?? asked, { block } = action
+      const action = madeAs((inTurn?.(asked) ?? asked) as never, {}) as unknown as Edit, { block } = action      // (no field in these texts)
       if (action.action === 'undo') return undoLast()
       if (action.action === 'format') {
         const { endBlock, endOffset, offset } = action

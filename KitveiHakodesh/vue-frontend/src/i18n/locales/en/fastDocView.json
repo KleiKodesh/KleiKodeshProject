@@ -145,6 +145,7 @@
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
     "notTogether": "The words are not next to each other: not replaced",
+    "refused": "Nothing was replaced: the match now selected can't be, {reason}",
     "failed": "Replace failed"
   },
   "formatBar": {

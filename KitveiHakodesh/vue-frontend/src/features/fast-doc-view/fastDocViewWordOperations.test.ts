@@ -31,6 +31,11 @@ describe('word deletes (VS Code deleteWordLeft / deleteWordRight)', () => {
     expect(deleteWordRightTo('..אב', 0)).toBe(2)
     expect(deleteWordRightTo('..אב', 2)).toBe(4)
   })
+  test('a field is no part of the word beside it', () => {
+    expect(deleteWordLeftFrom('אב\uFFFCגד', 5)).toBe(3)
+    expect(deleteWordLeftFrom('אב\uFFFCגד', 3)).toBe(2)
+    expect(deleteWordRightTo('אב\uFFFCגד', 0)).toBe(2)
+  })
   test('all-whitespace text', () => {
     expect(deleteWordLeftFrom('   ', 3)).toBe(0)
     expect(deleteWordLeftFrom(' ', 1)).toBe(0)

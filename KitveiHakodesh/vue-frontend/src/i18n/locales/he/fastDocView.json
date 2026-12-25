@@ -145,6 +145,7 @@
     "replaceAllTitle": "החלף הכול (Ctrl+Enter)",
     "replacedAll": "הוחלפו {count}",
     "notTogether": "המילים אינן סמוכות זו לזו, ולכן לא הוחלפו",
+    "refused": "לא הוחלף דבר: את המופע המסומן כעת אי אפשר להחליף, {reason}",
     "failed": "ההחלפה נכשלה"
   },
   "formatBar": {

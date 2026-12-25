@@ -14,8 +14,10 @@ export const GHOST_TEXT_CLASS = 'fast-doc-view-ghost-text'
 /** A page or column break of a .docx (w:br w:type="page" / "column"): drawn, never entered, one '\n' of the text (notebookDomText.ts lockedText). */
 export const FAST_DOC_VIEW_BREAK_SELECTOR = '.page-break, .column-break'
 
-/** Around a field of an edited note that is one character of its text (the library's DocxNoteFields.DrawnClass). */
+/** Around a field that is one character of its paragraph's text (the library's DocxNoteFields.DrawnClass). */
 export const FAST_DOC_VIEW_FIELD_CLASS = 'field-object'
+/** Around a field whose text is the paragraph's own and that is no link (the library's DocxNoteFields.DrawnRangeClass): typed in, its two ends known. */
+export const FAST_DOC_VIEW_RANGE_FIELD_CLASS = 'range-field'
 
 /** The empty line a page draws for a paragraph mark that stands after a break (pagedFlow.ts markLine): the page's, never text. */
 export const PAGE_MARK_LINE_CLASS = 'paged-mark-line'
@@ -29,7 +31,7 @@ export const PAGE_BREAK_JOINED_SELECTOR = '.paged-break-joined'
  * pictures, shapes, charts, math, form controls, breaks. In editable text the caret never enters them.
  */
 export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
-  // (a note's field is one of these: FAST_DOC_VIEW_FIELD_CLASS)
+  // (a field that is one character is one of these: FAST_DOC_VIEW_FIELD_CLASS)
   '[data-field]', '[class^="field-"]', '[class*=" field-"]',
   '.note-reference', '.note-mark', '.footnote-marker', '.list-marker', '.te-label', '.tab', '.toc-leader',
   'img', 'svg', '.word-picture', '.word-shape', '.word-chart', '.word-art', '[data-fontwork]', '[data-autogrow]',
@@ -84,4 +86,17 @@ export const NOTE_REFERENCE = '.note-reference[data-note-kind]'
 export function blockNoteReferences(row: Element, kind?: string): HTMLElement[] {
   const selector = kind === undefined ? NOTE_REFERENCE : `.note-reference[data-note-kind="${kind}"]`
   return [...row.querySelectorAll<HTMLElement>(selector)].filter((element) => !element.closest('.paged-repeated-header'))
+}
+
+/**
+ * A double click on a field that is one character selects it, a word of its own (LibreOffice: SwCursor::SelectWordWT, swcrsr.cxx, the word boundary around the
+ * field's one character). The browser selects nothing there: its own word selection does not go into a part that is not typed in. True when it did.
+ */
+export function selectClickedField(event: MouseEvent, selection: Selection | null): boolean {
+  const field = event.button === 0 && !event.shiftKey ? (event.target as Element | null)?.closest?.(`.${FAST_DOC_VIEW_FIELD_CLASS}`) : null
+  const parent = field?.parentNode
+  if (!parent || !selection) return false
+  const at = [...parent.childNodes].indexOf(field as ChildNode)
+  selection.setBaseAndExtent(parent, at, parent, at + 1)
+  return true
 }

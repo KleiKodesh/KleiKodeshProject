@@ -157,7 +157,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 foreach (WordDocumentNoteHtml note in block.Notes)
                     notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
                 blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional,
-                    List = block.ListId, Levels = block.ListLevels, ReadsOtherBlocks = block.ReadsOtherBlocks });
+                    List = block.ListId, Levels = block.ListLevels, ReadsOtherBlocks = block.ReadsOtherBlocks, ShowsCounter = block.ShowsCounter });
             }
             return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), BlockCount = document.BlockCount, Blocks = blocks };
         });
@@ -170,7 +170,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             IReadOnlyList<WordDocumentNoteHtml> rendered = document.RenderNotesForDisplay(Math.Max(0, first), Math.Clamp(count, 0, MaxBlocksPerRequest));
             var notes = new List<FastDocViewNote>(rendered.Count);
             foreach (WordDocumentNoteHtml note in rendered)
-                notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Html = note.Html, Provisional = note.IsProvisional });
+                notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Html = note.Html, Provisional = note.IsProvisional, ReadsOtherBlocks = note.ReadsOtherBlocks });
             return notes;
         });
 

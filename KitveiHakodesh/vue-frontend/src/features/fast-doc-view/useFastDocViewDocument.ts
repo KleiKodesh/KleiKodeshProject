@@ -454,8 +454,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   const spliceListeners = new Set<FastDocViewSpliceListener>()
   /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. `own`: by this view's own edit. */
   const wholeChangeListeners = new Set<(own: boolean) => void>()
-  /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
-  const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
+  /**
+   * Told when an edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. 'fields': the notes are as they were,
+   * but what a field in one shows of the body may be another now (the rule for a block that reads others, isReached).
+   */
+  const notesChangedListeners = new Set<(kind: 'list' | 'text' | 'fields') => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -502,7 +505,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       isOutlineWhole = false
     }
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
-    if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
+    const notesKind = change.notesChanged ? change.notesChanged === 'text' ? 'text' : 'list'
+      : change.kind === 'all' || change.newLast !== change.oldLast || !isNoReach(change.reach ?? {}) ? 'fields' : null
+    if (notesKind) for (const listener of [...notesChangedListeners]) listener(notesKind)
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       fileChanged({ version: change.version, first: 0, oldLast: Infinity, newLast: -1, reach: {} })
@@ -1414,8 +1419,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     asksUnderWay: () => windowAsks.filter((ask) => ask.isRunning).length + readers.size + inFlight.size,
     refetchBlocks,
     refetchRange,
-    /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
-    onNotesChanged: (listener: (kind: 'list' | 'text') => void) => {
+    /** Editing mode: told when an edit changed the notes, or what their fields read ('fields'). Returns the unsubscribe. */
+    onNotesChanged: (listener: (kind: 'list' | 'text' | 'fields') => void) => {
       notesChangedListeners.add(listener)
       return () => notesChangedListeners.delete(listener)
     },

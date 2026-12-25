@@ -9,7 +9,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// fastDocViewEdit: one edit of an open .docx (FastDocView docs/EDITING-PLAN.md). <see cref="Action"/>:
 /// "start" (attach the crash journal; unsaved edits from a crash are replayed), "text" (replace <see cref="Length"/>
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
-/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "replace" (paste / typing over a selection: from
+/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "deleteBeside" (Backspace or Delete with nothing selected: right after, or right before, a field that is a range of text the field goes and its text stays, else the <see cref="Length"/> characters there), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "deleted" (the same once
@@ -42,6 +42,8 @@ public sealed class FastDocViewEditArgs
     public string? NoteRestart { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
+    /// <summary>"deleteBeside": what ends at <see cref="Offset"/> goes; else what begins there.</summary>
+    public bool Backward { get; set; }
     public int Length { get; set; }
     public string? Text { get; set; }
     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
@@ -426,7 +428,7 @@ public sealed class FastDocViewEditResult
     public int Version { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
-    /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
+    /// <summary>"insertTable" / "table" / "splitCell" / "deleteBeside": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
     public int CaretOffset { get; set; }
     /// <summary>"undo" of an edit <see cref="FastDocViewEditArgs.OfSelection"/>, or "redo" of a format: where the selection put back starts (it ends at the caret); null: a bare caret.</summary>
     public int? SelectionStartBlock { get; set; }
@@ -456,6 +458,8 @@ public sealed class FastDocViewEditResult
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
+    /// <summary>"deleteBeside": the key took a field that is a range of text, and no character: the paragraph's text is as it was.</summary>
+    public bool FieldRemoved { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
     /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
@@ -475,7 +479,9 @@ public sealed class FastDocViewBlocksChange
     public FastDocViewListRenumbered[]? Renumbered { get; set; }
     /// <summary>The notes of the blocks from this one on have another number; null: none.</summary>
     public int? NotesFrom { get; set; }
-    /// <summary>Every block from this one on may read otherwise (a counted field, a field going on past the range); null: none.</summary>
+    /// <summary>The counted fields (SEQ, AUTONUM, LISTNUM) of these blocks, [first, end), may show another number; null: none.</summary>
+    public FastDocViewBlockSpan? Counted { get; set; }
+    /// <summary>Every block from this one on may read otherwise (a field going on past the range); null: none.</summary>
     public int? RenumbersFrom { get; set; }
     /// <summary>What a field elsewhere may read of the changed blocks is another now.</summary>
     public bool IsReadElsewhere { get; set; }
@@ -488,9 +494,18 @@ public sealed class FastDocViewBlocksChange
     {
         First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
         Renumbered = change.Renumbered is { } lists ? Array.ConvertAll(lists, one => new FastDocViewListRenumbered { List = one.List, Levels = one.Levels, First = one.First, End = one.End }) : null,
-        NotesFrom = change.NotesFrom, RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
+        NotesFrom = change.NotesFrom, Counted = change.Counted is { } counted ? new FastDocViewBlockSpan { First = counted.First, End = counted.End } : null,
+        RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
         IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
     };
+}
+
+/// <summary>Blocks [First, End).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewBlockSpan
+{
+    public int First { get; set; }
+    public int End { get; set; }
 }
 
 /// <summary>The items of a list (null: of any) in blocks [First, End) whose label shows one of the levels (a bit each) count otherwise (<see cref="DocxListRenumbered"/>).</summary>
@@ -573,6 +588,16 @@ public sealed class FastDocViewParagraphTextArgs
     public int Block { get; set; }
     /// <summary>For an edit of the look: a paragraph holding a field or a tracked deletion is told too (those count no text), not refused.</summary>
     public bool KeepsCodes { get; set; }
+}
+
+/// <summary>A paragraph's text, and whether text in it is edited: reading it is no edit, so an answer, never an error.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewParagraphText
+{
+    public string Text { get; set; } = "";
+    /// <summary>Why an edit of its text is refused (<see cref="global::FastDocView.Docx.DocxEditRefusal"/>), as the edit itself would be; null: it is edited.</summary>
+    public string? RefusedReason { get; set; }
+    public string? RefusedMessage { get; set; }
 }
 
 public sealed partial class FastDocViewOpenDocuments
@@ -794,7 +819,7 @@ public sealed partial class FastDocViewOpenDocuments
             if (args.Action is not ("start" or "flush" or "revert")) docx.ThrowIfChangedOutsideUnedited();
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
-            bool recovered = false, dropped = false, outlineKept = false;
+            bool recovered = false, dropped = false, outlineKept = false, fieldRemoved = false;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
@@ -1000,6 +1025,15 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext()) with { CaretOffset = joinedAt };
                     caret = args.Block;
                     break;
+                case "deleteBeside":
+                    int deletedFrom = args.Backward ? args.Offset - args.Length : args.Offset;
+                    outlineKept = !docx.IsHeadingBlock(args.Block);
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
+                    fieldRemoved = outcome.Changed;
+                    if (!fieldRemoved) outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, args.Length, "")) with { CaretOffset = deletedFrom };
+                    outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
+                    caret = args.Block;
+                    break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
                 case "redo": caret = StepThrough(docx, args.Steps, docx.Redo, out undone); break;
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
@@ -1016,7 +1050,7 @@ public sealed partial class FastDocViewOpenDocuments
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
-                HasListItem = outcome.HasListItem,
+                HasListItem = outcome.HasListItem, FieldRemoved = fieldRemoved,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
@@ -1270,13 +1304,16 @@ public sealed partial class FastDocViewOpenDocuments
             return styles.ToArray();
         });
 
-    /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text.</summary>
-    public string ParagraphText(string documentId, int block, bool keepsCodes = false) =>
+    /// <summary>The paragraph's text as the edit offsets count it; the page edits a paragraph only when it shows this text and it is not refused (a table the editor does not model, a field that goes on in another paragraph).</summary>
+    public FastDocViewParagraphText ParagraphText(string documentId, int block, bool keepsCodes = false) =>
         Use(documentId, document =>
         {
-            // a table the editor does not model: told by its code, so the page still copies it whole
-            try { return Editable(document).ParagraphText(block, keepsCodes); }
-            catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
+            try { return new FastDocViewParagraphText { Text = Editable(document).ParagraphText(block, keepsCodes) }; }
+            catch (DocxEditRefusedException exception)
+            {
+                var refused = new FastDocViewEditRefusedException(exception);
+                return new FastDocViewParagraphText { RefusedReason = refused.ErrorData["reason"], RefusedMessage = refused.Message };
+            }
         });
 
     /// <summary>

@@ -29,7 +29,7 @@ import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
-import { replacedBy, textChangeOf, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
+import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -648,7 +648,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   function lastBlockOf(_view: NotebookView, action: FastDocViewEditAction): number {
     const count = copy?.summary.blockCount ?? 0
     switch (action.action) {
-      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': case 'insertNote': case 'deleteNote': return action.block
+      case 'text': case 'split': case 'deleteBeside': case 'insertTable': case 'splitCell': case 'note': case 'insertNote': case 'deleteNote': return action.block
       case 'table': return action.command.startsWith('delete') ? Math.min(action.block + 1, count - 1) : action.block
       case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return action.endBlock
       case 'join': return Math.max(action.block, Math.min(action.block + 1, count - 1))
@@ -742,7 +742,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (action.action === 'text' && drawnText !== undefined) paragraphTexts.set(action.block, drawnText)
     let place = placeOf(view, action, drawn)
     // drawn while another view's drawing waits too: neither shows what the file will hold. Not drawn: what is known lacks it: asked again, after it
-    if (action.action === 'text' && (drawnText !== undefined ? othersAhead(view) : !drawn)) paragraphTexts.delete(action.block)
+    if (action.action === 'deleteBeside' || (action.action === 'text' && (drawnText !== undefined ? othersAhead(view) : !drawn))) paragraphTexts.delete(action.block)
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     let shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
     if (drawn) view.ahead++
@@ -876,6 +876,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
     editTiming(`service call ${action.action}`, sent)
     const told = performance.now()
+    const made = madeAs(action, result)
     hasUnsavedEdits.value = result.hasEdits
     hasSteps = result.canUndo || result.canRedo
     const notesChanged = result.noteVersion !== undefined && result.noteVersion !== noteVersion && (action.action === 'note' ? 'text' : true)
@@ -898,19 +899,19 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : fileTold.reduce((sum, one) => sum + one.newLast - one.oldLast, 0) === shift && (!drawn || fileTold.length === 1))
     // Drawn here, or with blocks more or fewer: by the blocks the edit is of (the places in the blocks after them move by it), the file's wider range named beside them.
     // One change of text at a place too: the other views' places in its blocks go with their letters.
-    const isAtPlace = !isStep && !!replacedBy(action)
+    const isAtPlace = !isStep && !!replacedBy(made)
     const changes: { first: number; oldLast: number; newLast: number; reach?: PagedEditReach; changedBlocks?: readonly number[] }[] | null = !isTold ? null
       : fileTold.length === 0 ? own && !isStep ? [own] : []
       : fileTold.length === 1 && own && (drawn || shift !== 0 || isAtPlace) ? [{ ...own, reach: reachOf(fileTold[0]!, own) }]
       : fileTold.map((one) => ({ first: one.first, oldLast: one.oldLast, newLast: one.newLast, reach: reachOf(one), changedBlocks: one.changedBlocks ?? undefined }))
     // a letter or two moves no scroll bar; more text than a few lines since the lengths were last read does
-    typedSinceOutline += action.action === 'text' ? action.text.length + action.length : 0
-    const outlineKept = action.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
+    typedSinceOutline += made.action === 'text' ? made.text.length + made.length : 0
+    const outlineKept = made.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
     if (!outlineKept) typedSinceOutline = 0
     // what it did to the text, told with the blocks the edit is of
-    const text = isStep ? undefined : textChangeOf(action, !!own && own.first === own.oldLast && !drawn && shift === 0)
+    const text = isStep ? undefined : textChangeOf(made, !!own && own.first === own.oldLast && !drawn && shift === 0)
     const textToldOf = (one: { first: number; oldLast: number }) => text === 'none' ? { textChange: text }
-      : own && one.first === own.first && one.oldLast === own.oldLast ? { textChange: text, replaced: replacedOf(action, last, shift, result) } : {}
+      : own && one.first === own.first && one.oldLast === own.oldLast ? { textChange: text, replaced: replacedOf(made, last, shift, result) } : {}
     for (const one of changes ?? []) noteTouched(view, one, text === 'none' && one.oldLast === one.newLast)
     changes?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, ...one, ...textToldOf(one), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
       notesChanged: step === 0 && notesChanged, outlineKept }))

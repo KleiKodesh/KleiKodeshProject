@@ -50,6 +50,7 @@ export function movedReach(reach: PagedEditReach, splice: Splice): PagedEditReac
   return {
     renumbered: reach.renumbered?.map((one) => ({ ...one, first: movedStart(one.first, splice), end: movedEnd(one.end, splice) })),
     notesFrom: start(reach.notesFrom),
+    counted: reach.counted && { first: movedStart(reach.counted.first, splice), end: movedEnd(reach.counted.end, splice) },
     renumbersFrom: start(reach.renumbersFrom),
     isReadElsewhere: reach.isReadElsewhere,
     beside: reach.beside && movedPairs(reach.beside, splice),
@@ -62,8 +63,8 @@ export function moveNotes(notes: Iterable<{ block: number }>, oldLast: number, n
 }
 
 /** Nothing outside the edit's own blocks. */
-export const isNoReach = ({ renumbered, notesFrom, renumbersFrom, isReadElsewhere, beside }: PagedEditReach) =>
-  !renumbered?.length && notesFrom == null && renumbersFrom == null && !isReadElsewhere && !beside?.length
+export const isNoReach = ({ renumbered, notesFrom, counted, renumbersFrom, isReadElsewhere, beside }: PagedEditReach) =>
+  !renumbered?.length && notesFrom == null && counted == null && renumbersFrom == null && !isReadElsewhere && !beside?.length
 
 /** What the service told of `change` beside its blocks; `own`: the blocks the edit itself made of its own ones, when the caller goes by those. */
 export function reachOf(change: FastDocViewBlocksChange, own?: { first: number; newLast: number }): PagedEditReach {
@@ -73,6 +74,7 @@ export function reachOf(change: FastDocViewBlocksChange, own?: { first: number; 
   return {
     renumbered: change.renumbered ?? undefined,
     notesFrom: change.notesFrom ?? undefined,
+    counted: change.counted ?? undefined,
     renumbersFrom: change.renumbersFrom ?? undefined,
     isReadElsewhere: change.isReadElsewhere,
     beside: beside.length > 0 ? beside : undefined,

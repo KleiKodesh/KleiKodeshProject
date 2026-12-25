@@ -10,7 +10,7 @@ import { ServiceError } from '@/webview-host/serviceClient'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
-import { replacedBy, textChangeBetween, withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
+import { madeAs, replacedBy, textChangeBetween, withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
@@ -37,9 +37,10 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   let hooks: FastDocViewEditorHooks | null = null
   const count = ref(file.length)
   /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one, and the reads too; `editGate`: the edits alone; `refuses`: what the page drew already. */
+  /** `takesField`: the next Backspace takes a field, no letter (the texts here show none). */
   /** `scrolledAway`: rows not drawn; `drawnAs`: a paragraph's HTML, where it reads otherwise than its text (a field), which the service refuses for typing. */
   const scrolledAway = new Set<number>(), drawnAs = new Map<number, string>()
-  const state = { refuses: false, renumbers: false, mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null }
+  const state = { refuses: false, renumbers: false, mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null, takesField: false }
   const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
   const drawRow = (block: number) => {
     if (scrolledAway.has(block)) return
@@ -85,7 +86,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   const drawn0: { first: number; was: string[]; now: number }[] = []
   let turn: Promise<void> | null = null, hasFailed = false
   const edit = vi.fn(async (asked: Edit, drawn?: object, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
-    if (asked.action === 'text') {      // (useNotebookDocument.ts edit: known as drawn, else asked again after it)
+    if (asked.action === 'text' || asked.action === 'deleteBeside') {      // (useNotebookDocument.ts edit: known as drawn, else asked again after it)
       const text = (drawn as { text?: string } | undefined)?.text
       if (text === undefined) known.delete(asked.block)
       else known.set(asked.block, text)
@@ -95,7 +96,9 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       await mine
       if (turn === mine) turn = null
     }
-    const action = inTurn?.(asked) ?? asked
+    const fieldRemoved = state.takesField && asked.action === 'deleteBeside'
+    if (fieldRemoved) state.takesField = false
+    const action = madeAs((inTurn?.(asked) ?? asked) as never, { fieldRemoved }) as unknown as Edit
     if (state.refuses && drawn) {      // the first; the drawn ones behind it are skipped (useNotebookDocument.ts edit, view.failed)
       const isFirst = !hasFailed
       hasFailed = true
@@ -156,7 +159,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     }
     known.clear()
     queueMicrotask(() => { if (state.mountsRows) draw() })      // read from the file again
-    return { caretBlock: action.block, noteOrdinal: 0 }
+    return { caretBlock: action.block, noteOrdinal: 0, fieldRemoved }
   })
   const session = {
     filePath: 'x.docx', edit,
@@ -1156,6 +1159,19 @@ describe('a selection to the document\'s end, its first row drawn again (live ru
     await t.idle()
     expect(t.file()).toEqual(['אב', '12'])
   })
+  for (const keeps of [true, false]) it(`is still all selected when that row is moved into another holder (a page kept, in another page row)${keeps ? '' : ', nobody told of it'}`, async () => {
+    const t = selectedToEnd()
+    const layer = document.createElement('div'), row = t.host.querySelector('[data-index="1"]')!
+    t.host.insertBefore(layer, row)
+    layer.append(row)
+    if (keeps) t.editor.keepCaret()
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(getSelection()!.toString()).toContain('345678')
+    expect(getSelection()!.toString()).not.toContain('12')
+    t.send('deleteContentForward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12'])
+  })
   it('the user\'s own one, the row drawn before its selectionchange comes, is left', () => {
     const t = selectedToEnd()
     getSelection()!.collapse(t.rootOf(0)!.firstChild, 1)
@@ -1394,6 +1410,46 @@ describe('an IME that runs while something else is done', () => {
 
   const type = typeKey, before = { offset: 0, length: 0, text: 'אחר' }
   const enterAt = (block: number, offset: number): FastDocViewReplacedRange => ({ offset, endBlock: block, endOffset: offset, lines: ['', ''] })
+
+  for (const [what, others, at, file] of [
+    ['typed before it in its paragraph', (t: ReturnType<typeof setUp>) => t.othersEdit(1, before), { block: 1, offset: 5 }, ['אב', 'אחר12', '34']],
+    ['typed right at it', (t: ReturnType<typeof setUp>) => t.othersEdit(1, { offset: 2, length: 0, text: 'אחר' }), { block: 1, offset: 5 }, ['אב', '12אחר', '34']],
+    ['pressed Enter above it', (t: ReturnType<typeof setUp>) => t.othersReplace(0, enterAt(0, 1)), { block: 2, offset: 2 }, ['א', 'ב', '12', '34']],
+  ] as const) it(`Bold at a caret, then Enter, another view ${what} meanwhile: one Enter with the look, at its letters, the caret in the new paragraph`, async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.send('insertParagraph')
+    others(t)
+    open()
+    t.state.gate = null
+    await t.idle()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(t.edits).toEqual([{ action: 'replace', ...at, endBlock: at.block, endOffset: at.offset, lines: ['', ''], bold: true }])
+    expect(t.file()).toEqual(file)
+    expect(t.caret()).toEqual({ block: at.block + 1, offset: 0 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('Bold in an empty document, then Ctrl+A and Enter while a save is on its way: the Enter with the look at a place, not at the document\'s edges', async () => {
+    const t = setUp([''])
+    t.caretAt(0, 0)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.editor.selectAll()
+    getSelection()!.removeAllRanges()
+    t.send('insertParagraph')
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(t.edits).toEqual([{ action: 'replace', block: 0, offset: 0, endBlock: 0, endOffset: 0, lines: ['', ''], bold: true }])
+    expect(t.file()).toEqual(['', ''])
+    expect(showToast).not.toHaveBeenCalled()
+  })
 
   it('an Enter before the place a caret rests at: the caret goes with its letters, and the next key there', async () => {
     const t = setUp(['אב', '123456'])
@@ -2318,6 +2374,29 @@ describe('keys that wait at a save', () => {
       await t.editor.flush()
       await t.idle()
       expect(t.file().slice(1, -1).join('/')).toBe(`ZZ${made.replace('34', 'y34')}`)
+      running.pop()!()
+    }
+  })
+
+  it('a Backspace among them, that takes a letter or a field: the keys after it, and the next one, go where it left the caret, another view typing before it too', async () => {
+    for (const takesField of [false, true]) for (const others of [false, true]) for (const [keys, made] of [['xz<', takesField ? '12pxz|34' : '12px|34'], ['xz<q', takesField ? '12pxzq|34' : '12pxq|34'], ['<<', '1|34']] as const) {
+      if (takesField && keys === '<<') continue
+      const t = await waiting('paste', '')
+      for (const key of keys) { if (key === '<') t.send('deleteContentBackward'); else t.send('insertText', key) }
+      await soon(30)
+      t.state.takesField = takesField
+      let open = () => {}
+      t.state.editGate = new Promise((resolve) => { open = resolve })
+      void t.editor.flush()
+      await soon(10)
+      if (others) t.othersEdit(1, { offset: 0, length: 0, text: 'ZZ' })
+      open()
+      t.state.editGate = null
+      await drawn(t)
+      typeAtCaret(t, 'y')
+      await t.editor.flush()
+      await t.idle()
+      expect(t.file().slice(1, -1).join('/'), `${keys} ${takesField} ${others}`).toBe(`${others ? 'ZZ' : ''}${made.replace('|', 'y')}`)
       running.pop()!()
     }
   })
