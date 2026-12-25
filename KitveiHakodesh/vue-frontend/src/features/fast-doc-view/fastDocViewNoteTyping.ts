@@ -27,9 +27,9 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     const field = note()
     if (field) inNote(field, [toNote(target.places[0]), toNote(target.places[1])])
   }
-  function target(): Target {
+  function target(keepsDrawing = true): Target {
     const field = note()
-    if (!field) return editor.captureFormatTarget()
+    if (!field) return editor.captureFormatTarget(keepsDrawing)
     const [start, end] = field.selection()
     return { selected: null, places: [toPlace(start), toPlace(end)] }
   }

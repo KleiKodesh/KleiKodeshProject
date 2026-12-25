@@ -11,7 +11,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
 /// <see cref="Offset"/>), "join" (the paragraph and the next become one), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
-/// one paragraph per line, as one undo step), "revert" (the unsaved edits are dropped and the document closed: the user
+/// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "undo", "redo", "flush" (the crash journal
 /// forced to the disk: the page asks a moment after the last edit, as VS Code writes its backups 1 s after a change),
 /// "format" (run formatting over <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/>:
@@ -83,6 +83,8 @@ public sealed class FastDocViewEditArgs
     public bool ClearFormat { get; set; }
     /// <summary>"format": Word's "Clear All Formatting" - every paragraph the range touches reset to Normal too (<see cref="DocxParagraphFormatRange.ResetParagraphs"/>).</summary>
     public bool ResetParagraphs { get; set; }
+    /// <summary>"format" and the edits of whole paragraphs ("style", "createStyle", "updateStyle", "paragraph"): the selection goes on to the document's end (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included (<see cref="DocxParagraphFormatRange.ToDocumentEnd"/>).</summary>
+    public bool ToDocumentEnd { get; set; }
     /// <summary>"style": "Normal" or "Heading1".."Heading6" (the notebook's styles, found in the document by their Word names, added when missing), or a document style's Word name (Home > Styles' gallery); null = Normal.</summary>
     public string? StyleId { get; set; }
     /// <summary>
@@ -429,21 +431,17 @@ public sealed class FastDocViewEditResult
     public bool DroppedEdits { get; set; }
     /// <summary>"start": unsaved edits of an earlier session whose file was changed outside since were saved as this separate file.</summary>
     public string? RescuedPath { get; set; }
+    /// <summary>"start": the file the copy reads (<see cref="FastDocViewSummary.FileStamp"/>), its index complete now.</summary>
+    public string? FileStamp { get; set; }
     /// <summary>"format": runs left unformatted (inside links, content controls, ...: not formatted yet); the page tells the user.</summary>
     public int UnformattedRuns { get; set; }
     /// <summary>"format": tables in the range, left unformatted (not formatted yet); the page tells the user.</summary>
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
-    /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
-    /// null: the edit's whole range. The Pages view lays out only these again.</summary>
-    public int[]? ChangedBlocks { get; set; }
-    /// <summary>An edit that kept the block count and changed what its own blocks count: the numbers of the blocks from this one on follow
-    /// (<see cref="DocxEditOutcome.RenumbersFrom"/>); null: they do not, or the action's host refreshes them itself. An undo tells its own (<see cref="BlocksChanged"/>).</summary>
-    public int? RenumbersFrom { get; set; }
-    /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
-    /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
-    public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
+    /// <summary>What an edit, an undo or a redo changed: the block ranges, in the order they were made, and which blocks outside them read otherwise
+    /// (<see cref="DocxEditOutcome.Told"/>; VS Code tells an edit and its undo by the same events too, textModel.ts _applyUndo -> _doApplyEdits). Empty: nothing.</summary>
+    public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -454,19 +452,43 @@ public sealed class FastDocViewEditResult
     public int NoteOrdinal { get; set; } = -1;
 }
 
-/// <summary>Blocks [First, OldLast] are [First, NewLast] now (<see cref="DocxBlocksChange"/>).</summary>
+/// <summary>Blocks [First, OldLast] are [First, NewLast] now, and what else reads otherwise, by the numbering after it (<see cref="DocxBlocksChange"/>).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewBlocksChange
 {
     public int First { get; set; }
     public int OldLast { get; set; }
     public int NewLast { get; set; }
-    /// <summary>The blocks from this one on show other numbers (a list, a note, a counted field); null: none.</summary>
+    /// <summary>The lists that count otherwise after the range, each with where; null: none.</summary>
+    public FastDocViewListRenumbered[]? Renumbered { get; set; }
+    /// <summary>The notes of the blocks from this one on have another number; null: none.</summary>
+    public int? NotesFrom { get; set; }
+    /// <summary>Every block from this one on may read otherwise (a counted field, a field going on past the range); null: none.</summary>
     public int? RenumbersFrom { get; set; }
+    /// <summary>What a field elsewhere may read of the changed blocks is another now.</summary>
+    public bool IsReadElsewhere { get; set; }
     /// <summary>Any block may look otherwise (a style, a section): the document is drawn again.</summary>
     public bool IsWhole { get; set; }
     /// <summary>The blocks really changed, [first, last] pairs; null: the whole range.</summary>
     public int[]? ChangedBlocks { get; set; }
+
+    internal static FastDocViewBlocksChange Of(DocxBlocksChange change) => new()
+    {
+        First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
+        Renumbered = change.Renumbered is { } lists ? Array.ConvertAll(lists, one => new FastDocViewListRenumbered { List = one.List, Levels = one.Levels, First = one.First, End = one.End }) : null,
+        NotesFrom = change.NotesFrom, RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
+        IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
+    };
+}
+
+/// <summary>The items of a list (null: of any) in blocks [First, End) whose label shows one of the levels (a bit each) count otherwise (<see cref="DocxListRenumbered"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewListRenumbered
+{
+    public int? List { get; set; }
+    public int Levels { get; set; }
+    public int First { get; set; }
+    public int End { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -505,6 +527,12 @@ public sealed class FastDocViewSaveCopyResult
     public string Path { get; set; } = "";
     /// <summary>The file changed outside so this body no longer fits its other parts: the copy holds the text, without formatting, pictures or notes.</summary>
     public bool TextOnly { get; set; }
+    /// <summary>A big document, its file changed outside: the rest of its text was in the file, so the copy holds the text of the edited paragraphs alone.</summary>
+    public bool EditedTextOnly { get; set; }
+    /// <summary>The same, and there is no text in what was changed (paragraphs deleted whole, or emptied): no file was written, <see cref="Path"/> is empty.</summary>
+    public bool NothingToKeep { get; set; }
+    /// <summary>Save As: the new file starts with no undo, because the old text it needs could not be kept (a full disk) or only the text was.</summary>
+    public bool UndoDropped { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -515,6 +543,13 @@ public sealed class FastDocViewSelectionTextArgs
     public int Offset { get; set; }
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
+    /// <summary>The selection starts after the content standing at <see cref="Offset"/> that offsets do not count (a link holding a field's code).</summary>
+    public bool StartsPastNested { get; set; }
+    /// <summary>The selection takes such content at <see cref="EndOffset"/>; null: not told, taken at the paragraph's end only.</summary>
+    public bool? EndsPastNested { get; set; }
+    /// <summary>The text is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
+    public int? CutOffset { get; set; }
+    public int? CutEndOffset { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -582,18 +617,47 @@ public sealed partial class FastDocViewOpenDocuments
         })) { }
         lock (_startGates.GetOrAdd(path, _ => new object()))
         {
+            // a copy a reader tab opened before the file was written over (a Save As onto it): told, so the page opens the file as it is now
+            Use(args.DocumentId, document => { Editable(document).ThrowIfChangedOutsideUnedited(); return 0; });
             // A page that reloaded (or a window that went away) left its copy open with the journal attached: the newest
             // copy takes the document over, and the journal brings back what the old one had not saved. Only copies being
             // edited are closed: read-only copies of the file belong to other views (shared tabs) and stay open.
             _documents.CloseOtherEditingCopiesOf(args.DocumentId);
             bool unreadable = false;
-            string? rescued = Use(args.DocumentId, document => Editable(document).IsEditing) ? null : RescueEdits(path, out unreadable);
+            bool isEditing = Use(args.DocumentId, document => Editable(document).IsEditing);
+            string? rescued = isEditing ? null : RescueEdits(path, out unreadable);
+            if (!isEditing) TakeSavedAsHistory(args.DocumentId, path);
             FastDocViewEditResult started = ApplyEditAction(args);
             started.RescuedPath = rescued;
             started.DroppedEdits |= unreadable;
             return started;
         }
     }
+
+    /// <summary>
+    /// The undo history of the file the last Save As wrote, until that file is opened for editing: the document goes on in it, undo too
+    /// (LibreOffice objstor.cxx SfxObjectShell::DoSaveCompleted). One only: the page opens the file right after its Save As, so one still
+    /// here at the next was not opened. Closed with the service, or by the next Save As.
+    /// </summary>
+    private SavedAsHistory? _savedAsHistory;
+
+    private sealed record SavedAsHistory(string Path, DocxEditHistory History);
+
+    private void KeepSavedAsHistory(string path, DocxEditHistory? history) =>
+        Interlocked.Exchange(ref _savedAsHistory, history is null ? null : new SavedAsHistory(path, history))?.History.Dispose();
+
+    /// <summary>The copy that starts being edited goes on with the history its file was written with (before its journal is attached); a file changed since has none.</summary>
+    private void TakeSavedAsHistory(string documentId, string path)
+    {
+        if (_savedAsHistory is not { } kept || !string.Equals(kept.Path, path, StringComparison.OrdinalIgnoreCase)
+            || Interlocked.CompareExchange(ref _savedAsHistory, null, kept) != kept) return;
+        DocxEditHistory history = kept.History;
+        try { Use(documentId, document => { Editable(document).AdoptEditHistory(history); return 0; }); }
+        catch (DocxEditRefusedException exception) { HandledErrorLog.Report("Save As: the file changed since, its undo is not taken over", exception); }
+        catch { history.Dispose(); throw; }
+    }
+
+    private void DisposeSavedAsHistory() => KeepSavedAsHistory("", null);
 
     /// <summary>Where a rescued version goes when the document's own folder cannot be written.</summary>
     private static string RescuedEditsDirectory => Path.Combine(AppFileLocator.DataRoot, "FastDocViewRescuedEdits");
@@ -645,7 +709,10 @@ public sealed partial class FastDocViewOpenDocuments
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
         },
-        args.ResetParagraphs);
+        args.ResetParagraphs, args.ToDocumentEnd);
+
+    /// <summary>The end of an edit of whole paragraphs: int.MaxValue takes the last one whole, though the selection only comes to its start (an empty last line and Ctrl+A).</summary>
+    private static int WholeEndOf(FastDocViewEditArgs args) => args.ToDocumentEnd ? int.MaxValue : args.EndOffset;
 
     /// <summary>The "paragraph" edit of <paramref name="args"/> (the body's blocks, or a note's paragraphs).</summary>
     private static DocxParagraphSetFormat ParagraphEditOf(FastDocViewEditArgs args) => new(args.EndBlock, new DocxParagraphFormat
@@ -654,7 +721,7 @@ public sealed partial class FastDocViewOpenDocuments
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         DeleteTextStart = args.DeleteTextStart,
-    }, args.Offset, args.EndOffset);
+    }, args.Offset, WholeEndOf(args));
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -672,7 +739,7 @@ public sealed partial class FastDocViewOpenDocuments
             try
             {
                 FastDocViewEditResult edited = edit(document);
-                isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged is { Length: > 0 }, _ => true };
+                isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged.Length > 0, _ => true };
                 edited.Version = isChanged ? version + 1 : version;
                 return edited;
             }
@@ -693,6 +760,8 @@ public sealed partial class FastDocViewOpenDocuments
         {
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
+            // nothing unsaved and the file is another now (Word saved it): the page opens it again (VS Code reloads a model that is not dirty)
+            if (args.Action is not ("start" or "flush" or "revert")) docx.ThrowIfChangedOutsideUnedited();
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
             bool recovered = false, dropped = false, outlineKept = false;
@@ -758,16 +827,16 @@ public sealed partial class FastDocViewOpenDocuments
                     // template had the heading styles gets them with the edit (the save writes them)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
                     outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName,
-                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, args.EndOffset)));
+                        Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), args.Offset, WholeEndOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, args.EndOffset,
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
                         PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, args.EndOffset,
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
                         Notebooks.NotebookTemplate.StyleDefinition(args.StyleId, docx.DefaultParagraphStyleId), PendingLookOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
@@ -851,7 +920,7 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
-                    Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
                     caret = args.Block;
                     break;
                 case "insertTable":
@@ -886,7 +955,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // the place is read here, before the document's edit: the refusal is told with its block as the document's own are
                     try { (run, offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset); }
                     catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) when (exception.Block < 0) { throw exception.AtBlock(args.Block); }
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
                     caret = args.Block + 1;
                     break;
                 case "join":
@@ -899,22 +968,19 @@ public sealed partial class FastDocViewOpenDocuments
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
-            int[]? told = args.Action is "undo" or "redo" ? (args.Steps <= 1 && undone is { Blocks: [var only] } ? only.ChangedBlocks : null) : outcome.ChangedBlocks;
+            DocxBlocksChange[] told = args.Action is "undo" or "redo" ? undone?.Blocks ?? [] : outcome.Told;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
-            if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
+            if (replaceStep && told is [{ ChangedBlocks: null }, ..])
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
-                ChangedBlocks = told, BlocksChanged = args.Action is "undo" or "redo" ? (undone?.Blocks ?? []).Select(change => new FastDocViewBlocksChange
-                {
-                    First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
-                    RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
-                }).ToArray() : null,
-                HasListItem = outcome.HasListItem, RenumbersFrom = outcome.RenumbersFrom,
+                BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
+                HasListItem = outcome.HasListItem,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
+                FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
         });
         if (flushed is not null)
@@ -1229,7 +1295,8 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>
     /// The rescue when this version cannot be saved over the file (CannotOverwrite): the held edited version is written to
     /// a new file beside the notebook, "&lt;name&gt; (my version).docx" (a number added when that name is taken); the
-    /// original file is not touched and the edits stay held. User content, so it goes in the notebook's own folder.
+    /// original file is not touched and the edits stay held. Of a big document whose file changed, the edited paragraphs' text alone
+    /// (<see cref="FastDocViewSaveCopyResult.EditedTextOnly"/>). User content, so it goes in the notebook's own folder.
     /// </summary>
     public FastDocViewSaveCopyResult SaveEditsAsCopy(FastDocViewSaveCopyArgs args) =>
         Use(args.DocumentId, document =>
@@ -1254,6 +1321,11 @@ public sealed partial class FastDocViewOpenDocuments
                 bool textOnly = docx.SaveEditsAsCopy(copy);
                 return new FastDocViewSaveCopyResult { Path = copy, TextOnly = textOnly };
             }
+            catch (DocxEditRefusedException refused) when (refused.Reason == global::FastDocView.Docx.DocxEditRefusal.ChangedOutside)
+            {
+                if (!docx.SaveEditedTextAsCopy(copy)) return new FastDocViewSaveCopyResult { EditedTextOnly = true, NothingToKeep = true };
+                return new FastDocViewSaveCopyResult { Path = copy, EditedTextOnly = true };
+            }
             catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))
             {
                 throw new FastDocViewFileBusyException(exception.Message, exception);      // the page tries again
@@ -1262,8 +1334,11 @@ public sealed partial class FastDocViewOpenDocuments
         }
     }
 
+    /// <summary>For tests: runs when a Save As has just put its file in place.</summary>
+    internal static Action<string>? SavedAsForTest;
+
     /// <summary>Save As: written beside the target first, then moved over it, so a failed write leaves a file there as it was.</summary>
-    private static FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)
+    private FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)
     {
         if (!string.Equals(Path.GetExtension(target), ".docx", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Only a .docx is written: " + target);
@@ -1273,8 +1348,13 @@ public sealed partial class FastDocViewOpenDocuments
         try
         {
             bool textOnly = docx.SaveEditsAsCopy(written);
-            File.Move(written, target, overwrite: true);
-            return new FastDocViewSaveCopyResult { Path = target, TextOnly = textOnly };
+            // taken of the file written, before it stands where another program can write it too: its undo is never put over another's text
+            DocxEditHistory? history = textOnly ? null : docx.CopyEditHistory(written);
+            try { File.Move(written, target, overwrite: true); }
+            catch { history?.Dispose(); throw; }
+            SavedAsForTest?.Invoke(target);
+            KeepSavedAsHistory(target, history);
+            return new FastDocViewSaveCopyResult { Path = target, TextOnly = textOnly, UndoDropped = history is null && (docx.CanUndo || docx.CanRedo) };
         }
         finally
         {
@@ -1284,14 +1364,19 @@ public sealed partial class FastDocViewOpenDocuments
 
     /// <summary>The plain text of a selection (copy / cut, select-all included): paragraphs joined by '\n', as edit offsets count it.</summary>
     public string SelectionText(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+        Use(args.DocumentId, document =>
+        {
+            DocxWindowedDocument docx = Editable(document);
+            if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to);
+            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested);
+        });
 
     /// <summary>
     /// The selection as clipboard HTML (copy / cut over paragraphs): Word-like paragraphs, headings and lists with each run's
     /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
     /// </summary>
     public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset));
+        Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

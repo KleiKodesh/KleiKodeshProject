@@ -5,7 +5,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
 // Fontwork and shape text, and the document's own colour variables.
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
+import { withEndnotes, type PagedDocumentSource, type PagedEditReach, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
@@ -57,6 +57,8 @@ const props = defineProps<{
   reopenIfSourceChanged?: (caught: unknown, documentId: string) => Promise<boolean>
   /** Editing (a notebook): the pages are edited in place (PagedViewHost editable). */
   editable?: boolean
+  /** Another view of the document is open (PagedViewHost isEditedElsewhere). */
+  isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): editing marks its text and puts the caret back. */
   pageFilled?: (page: HTMLElement) => void
   /** Pages may have been taken out or moved (PagedViewHost rowDrawn). */
@@ -65,6 +67,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   topBlock: [block: number]
+  readerMove: []
   position: [anchor: ReadingAnchor]
   zoomChange: [percent: number]
   pageInfo: [info: { page: number; total: number; laidOut: number }]
@@ -154,13 +157,12 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
   })
 }
 
-function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
+function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
   const source = {
     markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words, { phrase: true }) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
     isRightToLeft: props.summary.isRightToLeft,
     sections: [] as PagedSection[],
-    anchors: [] as PagedAnchor[],
     weights: new Int32Array(0) as Int32Array,
     footnoteBodyMinimum: /\.(docx|docm|dotx|dotm)$/i.test(props.filePath ?? '') ? 0.05 : 0.2,
     // the count, completion and settled blocks as of the last refresh, together with the sections read then: a page is never
@@ -184,6 +186,8 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       return Promise.all(blocks.map(async block => ({
         index: block.index,
         html: await shownHtmlOf(block),
+        // what an edit elsewhere is checked against (isReached)
+        list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks,
         notes: await Promise.all((block.notes?.length ? notesByBlock.get(block.index) ?? [] : []).map(async note => ({
           kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
         }))),
@@ -203,40 +207,36 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       renumbered++
       const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
       source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
-      source.anchors = source.anchors.map(anchor => anchor.blockIndex > first ? { ...anchor, blockIndex: move(anchor.blockIndex) } : anchor)
-      const old = source.weights
-      if (old.length > first) {
-        const weights = new Int32Array(Math.max(0, old.length + delta))
-        weights.set(old.subarray(0, first))
-        weights.fill(old[first] ?? 0, first, Math.min(weights.length, newLast + 1))
-        if (oldLast + 1 < old.length) weights.set(old.subarray(oldLast + 1), newLast + 1)
-        source.weights = weights
-      }
+      // (the view moves the weights with the blocks itself: PagedDocumentSource.weights.) An edit that brought more than an Enter's two blocks: theirs are
+      // estimates from the block edited, until the index is read again
+      if (newLast - first > 1) weightsAreGuessed = true
       // the counts as of the last refresh move with the edit too, until the next refresh brings the service's own
       const known = Math.max(0, indexState.known + delta)
       indexState = { ...indexState, known,
         settled: indexState.complete ? known : indexState.settled > oldLast ? indexState.settled + delta : Math.min(indexState.settled, known) }
     },
-    /** Index data that grows with the index: weights, sections, saved page breaks. */
-    async refresh(): Promise<void> {
+    /** Index data that grows with the index: weights, sections. */
+    async refresh(isIndexNew = false): Promise<void> {
       const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
-      const [weights, sections, anchors] = await reopenOnFailure(() => Promise.all([
-        props.api.weights(documentId()),
+      const [weights, sections] = await reopenOnFailure(() => Promise.all([
+        // every block's: not again after each Enter, only when the index was made (again) or blocks came whose weights are guessed
+        !isIndexNew && indexState.complete && !weightsAreGuessed ? source.weights : props.api.weights(documentId()),
         props.api.pageSections ? props.api.pageSections(documentId()) : Promise.resolve([]),
-        props.api.pageAnchors ? props.api.pageAnchors(documentId()) : Promise.resolve([]),
       ]))
       // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
-      if (before !== renumbered) return source.refresh()
+      if (before !== renumbered) return source.refresh(isIndexNew)
       source.weights = weights as Int32Array
+      weightsAreGuessed = false
       source.sections = sections as PagedSection[]
-      source.anchors = anchors
       indexState = state
     },
   }
   /** Edits that changed the block count (renumber). */
   let renumbered = 0
+  /** Blocks came with an edit whose weights are not read yet. */
+  let weightsAreGuessed = false
   let indexState = { known: 0, complete: false, settled: 0 }
   return source
 }
@@ -291,7 +291,7 @@ let lastRefresh = 0
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
-  if (complete && !wasComplete) await Promise.all([source.refresh(), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
+  if (complete && !wasComplete) await Promise.all([source.refresh(true), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
   indexChanged?.()
 })
@@ -324,7 +324,7 @@ async function notesChanged(kind: 'list' | 'text'): Promise<void> {
   if (now === before) {
     if (now > 0) await host.value?.blocksRefetched(body, body + now - 1)
   // from the body's last block: with no endnote before (or left) there is no endnote block to name
-  } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now)
+  } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now, {})
 }
 
 defineExpose({
@@ -337,6 +337,7 @@ defineExpose({
   /** The note (body order) drawn as block `block` after the text, or null. */
   noteOfEndnoteBlock: (block: number): number | null => source && endnotes ? endnotes.positions()[block - source.knownBlockCount()] ?? null : null,
   jumpToBlock: (block: number) => host.value?.jumpToBlock(block),
+  revealBlock: (block: number, offset?: number) => host.value?.revealBlock(block, offset),
   goToPage: (page: number) => host.value?.goToPage(page),
   thumbnailSource: () => host.value?.thumbnailSource(),
   topBlock: () => host.value?.topBlock() ?? props.initialBlock,
@@ -345,11 +346,11 @@ defineExpose({
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
-  blocksChangedInPlace: (pairs: readonly number[]) => host.value?.blocksChangedInPlace(pairs) ?? Promise.resolve(),
-  /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. */
-  blocksChanged: (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+  blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve(),
+  /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. `reach`: what else reads otherwise. */
+  blocksChanged: (first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null = null, drawnHtml?: string) => {
     source?.renumber(first, oldLast, newLast)
-    return host.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml) ?? Promise.resolve()
+    return host.value?.blocksChanged(first, oldLast, newLast, reach, keep, drawnHtml) ?? Promise.resolve()
   },
 })
 </script>
@@ -375,10 +376,12 @@ defineExpose({
     :current-match="currentMatch"
     :read-aloud-word="readAloudWord"
     :editable="editable"
+    :is-edited-elsewhere="isEditedElsewhere"
     :page-filled="pageFilled"
     :row-drawn="rowDrawn"
     :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId())"
     @top-block="emit('topBlock', $event)"
+    @reader-move="emit('readerMove')"
     @position="emit('position', $event)"
     @zoom-change="emit('zoomChange', $event)"
     @page-info="emit('pageInfo', $event)"
@@ -398,6 +401,11 @@ defineExpose({
   --fdv-table-border: initial;
   --fdv-frame-border: initial;
 }
+/* the line drawn for the caret in a paragraph holding only a break (useFastDocViewPagedEditing.ts addBreakLine): one pixel high
+   and taken back, for the pages were laid out without it; its character stands as in a line of its own */
+.fast-doc-view-pages :deep(.paged-break-line :is(p, h1, h2, h3, h4, h5, h6)) { line-height: 1px !important; }
+.fast-doc-view-pages :deep(.paged-break-line :is(p, h1, h2, h3, h4, h5, h6)::before) { content: ''; display: block; margin-bottom: -1px; }
+.fast-doc-view-pages :deep(.paged-break-line .paged-mark-line) { position: relative; top: .6em; line-height: 1px; }
 /* a reference in the text is clickable (its footnote at the page's foot is flashed); the note it landed on is marked */
 .fast-doc-view-pages :deep(.note-reference) { cursor: pointer; color: var(--accent-color); }
 .fast-doc-view-pages :deep(.note-reference--current) {

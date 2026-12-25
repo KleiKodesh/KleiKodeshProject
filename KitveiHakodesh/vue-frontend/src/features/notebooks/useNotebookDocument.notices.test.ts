@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const edit = vi.hoisted(() => vi.fn())
+const saveEdits = vi.hoisted(() => vi.fn())
+const saveCopy = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewSaveEditsAsCopy: saveCopy }))
+vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
+vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
+  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
+}))
+
+import { useNotebookDocument } from './useNotebookDocument'
+
+const STARTED = { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
+afterEach(() => edit.mockReset())
+
+/** A view of `filePath` and the notices it got. */
+function view() {
+  const notebook = useNotebookDocument()
+  const notices: string[] = []
+  notebook.onNotice((notice) => notices.push(notice))
+  const show = (filePath: string) => notebook.load({ folder: '', categoryPath: [], title: 'x', filePath })
+  return { notebook, notices, show }
+}
+
+describe('edits of another version, dropped when the file is opened', () => {
+  it('are told once to the view that opened it', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ ...STARTED, droppedEdits: action.action === 'start' }))
+    const [first, second] = [view(), view()]
+    await first.show('told.docx')
+    await second.show('told.docx')
+    expect([first.notices, second.notices]).toEqual([['droppedEdits'], []])
+    await Promise.all([first.notebook.close(), second.notebook.close()])
+  })
+
+  it('are told to the next view when the one that opened it is gone before the answer', async () => {
+    let started: (result: object) => void = () => {}
+    edit.mockImplementation((_id: string, action: { action: string }) => action.action === 'start' ? new Promise((resolve) => { started = resolve }) : Promise.resolve(STARTED))
+    const first = view()
+    const shown = first.show('late.docx')
+    await vi.waitFor(() => expect(edit).toHaveBeenCalled())
+    const closed = first.notebook.close()
+    started({ ...STARTED, droppedEdits: true })
+    await Promise.all([shown, closed])
+    expect(first.notices).toEqual([])
+    // the journal is gone: the next open has nothing to tell by itself
+    edit.mockImplementation(async () => STARTED)
+    const second = view()
+    await second.show('late.docx')
+    expect(second.notices).toEqual(['droppedEdits'])
+    await second.notebook.close()
+  })
+})
+
+describe('an edit asked for at its turn (a cut, whose clipboard is written first)', () => {
+  const plan = (block: number) => ({ action: 'replace' as const, block, offset: 1, endBlock: block + 1, endOffset: 2, lines: [''] })
+  const replaces = () => edit.mock.calls.filter(([, action]) => action.action === 'replace')
+  it('is asked after the edits queued before it, another view\'s too', async () => {
+    let block = 1
+    edit.mockImplementation(async (_id: string, action: { action: string }) => { if (action.action === 'split') block = 2; return STARTED })
+    const [first, second] = [view(), view()]
+    await first.show('turn.docx')
+    await second.show('turn.docx')
+    const other = second.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    await Promise.all([other, first.notebook.edit(plan(1), undefined, undefined, () => plan(block))])
+    expect(replaces()).toEqual([['one', plan(2)]])
+    // refused at its turn: nothing was sent, so what it left in the file is not asked either
+    const sent = edit.mock.calls.length
+    await expect(first.notebook.edit(plan(1), undefined, undefined, () => null)).rejects.toThrow()
+    expect(edit.mock.calls.length).toBe(sent)
+    await Promise.all([first.notebook.close(), second.notebook.close()])
+  })
+  it('goes to the copy a save before it opened (its new id)', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => ({ ...STARTED, hasEdits: action.action === 'split' }))
+    saveEdits.mockImplementation(async () => ({ summary: { documentId: 'two', blockCount: 1, version: 0 }, changedOutside: false }))
+    const one = view()
+    await one.show('saved.docx')
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    const saved = one.notebook.save()
+    await Promise.all([saved, one.notebook.edit(plan(1), undefined, undefined, () => plan(1))])
+    expect(saveEdits).toHaveBeenCalled()
+    expect(replaces()).toEqual([['two', plan(1)]])
+    await one.notebook.close()
+  })
+  it('is asked again when the file was opened again: not made on another text', async () => {
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'replace') throw new Error('FastDocViewSourceChanged')
+      return STARTED
+    })
+    const one = view()
+    await one.show('again.docx')
+    let asked = 0
+    await expect(one.notebook.edit(plan(1), undefined, undefined, () => asked++ ? null : plan(1))).rejects.toThrow()
+    expect([asked, replaces().length]).toEqual([2, 1])
+    await one.notebook.close()
+  })
+})
+
+describe('the file changed by another program with nothing unsaved', () => {
+  it('an undo then acts on the file opened again', async () => {
+    let isOld = true
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'undo' && isOld) { isOld = false; throw new Error('FastDocViewSourceChanged') }
+      return { ...STARTED, blocksChanged: [] }
+    })
+    const one = view()
+    await one.show('outside.docx')
+    const opens = one.notebook.opens()
+    await one.notebook.edit({ action: 'undo' })
+    expect(one.notebook.opens()).toBe(opens + 1)
+    expect(edit.mock.calls.map(([, action]) => action.action).slice(0, 4)).toEqual(['start', 'undo', 'start', 'undo'])
+    await one.notebook.close()
+  })
+  it('tells that the undo there was is gone, only when there was one and it is', async () => {
+    const steps = { undo: true, after: false }
+    let refuses = false
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'flush' && refuses) { refuses = false; throw new Error('FastDocViewSourceChanged') }
+      return { ...STARTED, canUndo: action.action === 'start' ? steps.after : steps.undo, canRedo: false }
+    })
+    const one = view()
+    await one.show('steps.docx')
+    const reopened = async () => { refuses = true; await one.notebook.edit({ action: 'flush' }) }
+    await reopened()
+    expect(one.notices).toEqual([])                                   // nothing done yet: no undo lost
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    steps.after = true
+    await reopened()
+    expect(one.notices).toEqual([])                                   // brought back (the journal's edits)
+    steps.after = false
+    await reopened()
+    expect(one.notices).toEqual(['undoDroppedReopened'])
+    await one.notebook.close()
+  })
+  it('a copy found old when its editing starts is opened again, once', async () => {
+    let refusals = 1
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'start' && refusals-- > 0) throw new Error('FastDocViewSourceChanged')
+      return STARTED
+    })
+    const one = view()
+    await one.show('old-copy.docx')
+    expect(edit.mock.calls.filter(([, action]) => action.action === 'start').length).toBe(2)
+    await one.notebook.close()
+    refusals = 5
+    await expect(view().show('always-old.docx')).rejects.toThrow('FastDocViewSourceChanged')
+    expect(refusals).toBe(3)
+  })
+})
+
+describe('Save As', () => {
+  it('tells only when the new file starts with no undo', async () => {
+    edit.mockImplementation(async () => STARTED)
+    const one = view()
+    await one.show('as.docx')
+    saveCopy.mockResolvedValueOnce({ path: 'b.docx', textOnly: false, editedTextOnly: false, undoDropped: false })
+    await one.notebook.saveAs('b.docx')
+    expect(one.notices).toEqual([])
+    saveCopy.mockResolvedValueOnce({ path: 'c.docx', textOnly: false, editedTextOnly: false, undoDropped: true })
+    await one.notebook.saveAs('c.docx')
+    expect(one.notices).toEqual(['undoDropped'])
+    await one.notebook.close()
+  })
+})

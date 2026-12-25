@@ -2,7 +2,7 @@
  * One change of a paragraph's text (VS Code textModelEvents.ts IModelContentChange: rangeOffset, rangeLength, text), and how what
  * waits here - an action, a range, a caret - moves through one another view made before it.
  */
-import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { FAST_DOC_VIEW_DOCUMENT_EDGE, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 
 export interface FastDocViewTextChange { offset: number; length: number; text: string }
 
@@ -135,10 +135,12 @@ const AT_PLACES = new Set<string>(['text', 'replace', 'split', 'join', 'insertTa
 /** `action` as it is made after the edit (the same object when nothing in it moves); null: its place is not known, or both take the same letters. */
 export function movedAction(splice: FastDocViewSplice, action: FastDocViewEditAction): FastDocViewEditAction | null {
   if (!('block' in action)) return action
-  const offset = 'offset' in action ? action.offset : 0
+  // a replace to the document's own edge takes all that stands there, and is told as one still
+  const isFromEdge = action.action === 'replace' && action.offset === FAST_DOC_VIEW_DOCUMENT_EDGE, isToEdge = action.action === 'replace' && action.endOffset === FAST_DOC_VIEW_DOCUMENT_EDGE
+  const offset = isFromEdge ? 0 : 'offset' in action ? action.offset : 0
   const start = { block: action.block, offset }
   const end = { block: 'endBlock' in action ? action.endBlock : action.block,
-    offset: 'endOffset' in action ? action.endOffset : action.action === 'text' ? offset + action.length : offset }
+    offset: isToEdge ? Infinity : 'endOffset' in action ? action.endOffset : action.action === 'text' ? offset + action.length : offset }
   // paragraphs added or taken away among its own (a join takes the next one too): which are its own is known only where the place is told
   const last = action.action === 'join' ? end.block + 1 : end.block
   if (splice.newLast !== splice.oldLast && splice.first <= last && splice.oldLast >= start.block && !(splice.replaced && AT_PLACES.has(action.action))) return null
@@ -184,9 +186,9 @@ export function movedAction(splice: FastDocViewSplice, action: FastDocViewEditAc
   if (isSame(from, start) && isSame(to, end) && !edits?.some((value, at) => value !== (action as { places: number[] }).places[at])) return action
   return {
     ...action, block: from.block,
-    ...('offset' in action ? { offset: from.offset } : {}),
+    ...('offset' in action ? { offset: isFromEdge ? FAST_DOC_VIEW_DOCUMENT_EDGE : from.offset } : {}),
     ...('endBlock' in action ? { endBlock: to.block } : {}),
-    ...('endOffset' in action ? { endOffset: to.offset } : {}),
+    ...('endOffset' in action ? { endOffset: isToEdge ? FAST_DOC_VIEW_DOCUMENT_EDGE : to.offset } : {}),
     ...(action.action === 'text' ? { length: to.offset - from.offset } : {}),
     ...(edits ? { places: edits } : {}),
   } as FastDocViewEditAction

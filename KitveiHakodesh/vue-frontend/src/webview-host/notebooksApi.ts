@@ -27,18 +27,16 @@ export interface FastDocViewEditResult {
   droppedEdits: boolean
   /** `start`: unsaved edits of an earlier session were saved as this separate file (the file was changed outside since). */
   rescuedPath?: string | null
+  /** `start`: the file the copy reads (FastDocViewSummary.fileStamp) */
+  fileStamp?: string | null
   /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */
   skippedTables: number
   /** 'replaceMatches': how many matches were replaced (0: nothing changed, no undo step) */
   replaced?: number
-  /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
-  changedBlocks?: number[] | null
-  /** an edit in place whose list paragraph that ends a section got its first text or lost its last: the blocks from this one on show other numbers; null: none */
-  renumbersFrom?: number | null
-  /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
-  blocksChanged?: FastDocViewBlocksChange[] | null
+  /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
+  blocksChanged?: FastDocViewBlocksChange[]
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
@@ -54,8 +52,14 @@ export interface FastDocViewBlocksChange {
   first: number
   oldLast: number
   newLast: number
-  /** the blocks from this one on show other numbers (a list, a note, a counted field); null: none */
+  /** the lists that count otherwise after the range: the items of `list` (null: of any) in [first, end) whose label shows one of `levels` (a bit each) */
+  renumbered?: { list: number | null; levels: number; first: number; end: number }[] | null
+  /** the notes of the blocks from this one on have another number; null: none */
+  notesFrom?: number | null
+  /** every block from this one on may read otherwise (a counted field); null: none */
   renumbersFrom?: number | null
+  /** what a field elsewhere may read of the changed blocks is another now */
+  isReadElsewhere?: boolean
   /** any block may look otherwise (a style, a section): drawn whole again */
   isWhole: boolean
   /** the blocks really changed, [first, last] pairs; null: the whole range */
@@ -102,22 +106,23 @@ export type FastDocViewEditAction =
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
   /**
    * clearFormat: Word's "Clear character formatting" (every direct run property removed first); resetParagraphs: "Clear All
-   * Formatting" (the paragraphs the range touches reset to Normal too)
+   * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
+   * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -470,19 +475,28 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 }
 
 /**
+ * On which side of content the offsets do not count (a link holding a field's code, no length in them) the range's ends are:
+ * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
+ * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
+ */
+export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
+/** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
+export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
+
+/** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
+export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
+  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
+}
+
+/**
  * The plain text from `offset` of `block` to `endOffset` of `endBlock` (copy / cut, select-all included), shaped as the
  * page copy: one line per paragraph, counted as edit offsets count them, hyperlink / content control text where it sits,
  * a text box's paragraphs after their paragraph; no trailing line end, out-of-range blocks clamped. A table, or a
  * paragraph the editor does not model (a field, a tracked deletion), gives all its paragraphs whole: offsets are not
  * applied inside it (a selection starting or ending there takes all of that block).
  */
-/** The range [block offset, endBlock endOffset) as clipboard HTML (Word-like paragraphs, headings, lists, run formatting inline). */
-export async function fastDocViewSelectionHtml(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionHtml', { documentId, block, offset, endBlock, endOffset })) ?? ''
-}
-
-export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number): Promise<string> {
-  return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset })) ?? ''
+export async function fastDocViewSelectionText(documentId: string, block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
+  return (await serviceCall<string>('fastDocViewSelectionText', { documentId, block, offset, endBlock, endOffset, ...sides })) ?? ''
 }
 
 export interface FastDocViewSaveCopyResult {
@@ -490,6 +504,12 @@ export interface FastDocViewSaveCopyResult {
   path: string
   /** the file changed outside so this version no longer fits its other parts: only the text was kept */
   textOnly: boolean
+  /** a big document whose file changed outside: only the text of the paragraphs edited was kept */
+  editedTextOnly: boolean
+  /** the same, and what was changed holds no text (paragraphs deleted or emptied): no file was written, `path` is empty */
+  nothingToKeep: boolean
+  /** Save As: the new file starts with no undo (the old text it needs could not be kept, or only the text was) */
+  undoDropped: boolean
 }
 
 /**

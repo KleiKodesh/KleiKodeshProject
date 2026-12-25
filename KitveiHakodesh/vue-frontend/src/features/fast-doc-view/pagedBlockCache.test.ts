@@ -20,6 +20,49 @@ function heldSource() {
 
 const ticks = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
+describe('PagedBlockCache: splice', () => {
+  const block = (index: number, more: Partial<PagedBlock> = {}): PagedBlock => ({ index, html: `block ${index}`, ...more })
+  const filled = (count: number, more: (index: number) => Partial<PagedBlock> = () => ({})) => {
+    const cache = new PagedBlockCache({ knownBlockCount: () => count } as unknown as PagedDocumentSource)
+    for (let index = 0; index < count; index++) cache.store(block(index, more(index)))
+    return cache
+  }
+
+  it('the blocks after an edit stay, under their new number; the edited ones go', () => {
+    const cache = filled(10)
+    expect(cache.splice(3, 4, 6, {})).toEqual([])
+    expect([3, 4, 5, 6].map((index) => cache.peek(index))).toEqual([undefined, undefined, undefined, undefined])
+    expect(cache.peek(2)).toEqual(block(2))
+    expect(cache.peek(7)).toEqual({ index: 7, html: 'block 5' })
+    expect(cache.peek(11)).toEqual({ index: 11, html: 'block 9' })
+    cache.splice(3, 8, 3, {})
+    expect(cache.peek(4)).toEqual({ index: 4, html: 'block 7' })
+  })
+  it('more blocks pasted than a call takes as arguments', () => {
+    const cache = filled(10)
+    cache.splice(3, 3, 200_003, {})
+    expect(cache.peek(200_004)).toEqual({ index: 200_004, html: 'block 4' })
+    expect(cache.has(3, 1)).toBe(false)
+  })
+  it('the blocks an edit reaches go: named by a range, or reading other blocks when the count changed', () => {
+    const cache = filled(10, (index) => index === 8 ? { readsOtherBlocks: true } : {})
+    expect(cache.splice(3, 3, 3, {})).toEqual([])
+    expect(cache.splice(3, 3, 4, {})).toEqual([9])
+    expect(cache.splice(0, 0, 0, { beside: [5, 6] })).toEqual([5, 6])
+    expect(cache.peek(7)).toEqual({ index: 7, html: 'block 6' })
+  })
+  it('over its bound the block read longest ago goes first, moved ones as the others', async () => {
+    const source = { knownBlockCount: () => 100, renderBlocks: async (first: number) => [{ index: first, html: 'x'.repeat(40) }] } as unknown as PagedDocumentSource
+    const cache = new PagedBlockCache(source, 100, 1)
+    await cache.get(5, 1)
+    await cache.get(6, 1)
+    cache.splice(0, 0, 1, {})
+    cache.peek(6)                          // block 5 before the edit
+    await cache.get(20, 1)
+    expect([cache.has(6, 1), cache.has(7, 1), cache.has(20, 1)]).toEqual([true, false, true])
+  })
+})
+
 describe('PagedBlockCache: dropRange during a get()', () => {
   it('a block dropped while its fetch is out is fetched again and delivered on the 2nd attempt', async () => {
     const { source, waiting, answer, setVersion, calls } = heldSource()

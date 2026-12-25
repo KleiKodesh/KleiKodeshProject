@@ -31,6 +31,8 @@ export interface FastDocViewSummary {
   sectionsVersion?: number
   /** The copy's version (FastDocViewBlocks) now: 0 at an open; a save's copy goes on with the count (the same blocks). */
   version: number
+  /** The file a .docx copy reads: the same in another opening, the same file. None: another format, or its index is not made yet. */
+  fileStamp?: string | null
   /** The page cancelled the open before it finished: nothing opened (the service's quiet answer to a cancel). */
   cancelled?: boolean
 }
@@ -93,6 +95,11 @@ export interface FastDocViewBlock {
   /** Drawn before the index was final with something only the final index knows (an .odt connector
    * glued to shapes in other blocks): fetched again once the index is complete. */
   provisional?: boolean
+  /** The list its label is counted in (null: no number), and the levels, a bit each, whose numbers the label shows. */
+  list?: number | null
+  levels?: number
+  /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
+  readsOtherBlocks?: boolean
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */
@@ -219,8 +226,6 @@ export interface FastDocViewApi {
   close(documentId: string): Promise<void>
   /** The paged view (optional: a host without it shows no pages): every section's page setup, in block order. */
   pageSections?(documentId: string): Promise<FastDocViewPageSection[]>
-  /** The paged view: page breaks the producer saved (.docx / .odt), far-jump hints. */
-  pageAnchors?(documentId: string): Promise<FastDocViewPageAnchor[]>
   /** The paged view: one header / footer story's HTML ('' when unknown). */
   headerFooter?(documentId: string, story: number): Promise<string>
   /** The paged view: the saved page index of this file as it is now (empty when none; saved beside the lines index). */
@@ -269,13 +274,6 @@ export interface FastDocViewPageSection {
   } | null
   /** Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew. */
   pageFootnotes?: { format: string; start: number } | null
-}
-
-/** A page break the producer saved in the file. */
-export interface FastDocViewPageAnchor {
-  blockIndex: number
-  isAtBlockStart: boolean
-  pageIndex: number
 }
 
 /** What `fastDocViewPicture` returns: one picture's bytes. */
@@ -402,8 +400,6 @@ const serviceFastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewProperties>('fastDocViewProperties', { documentId })) ?? null,
   pageSections: async (documentId) =>
     (await serviceCall<FastDocViewPageSection[]>('fastDocViewPageSections', { documentId })) ?? [],
-  pageAnchors: async (documentId) =>
-    (await serviceCall<FastDocViewPageAnchor[]>('fastDocViewPageAnchors', { documentId })) ?? [],
   headerFooter: async (documentId, story) =>
     (await serviceCall<{ html?: string }>('fastDocViewHeaderFooter', { documentId, story }))?.html ?? '',
   pagedLayout: async (documentId, key) =>

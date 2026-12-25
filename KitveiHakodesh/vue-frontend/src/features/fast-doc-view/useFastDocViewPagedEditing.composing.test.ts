@@ -26,19 +26,19 @@ function setUp(composed: number | null) {
 
 it('an undo that comes back while an IME composes leaves the page composed into as it is', () => {
   const t = setUp(0)
-  t.changed(0, 0, 0, false, false)
-  expect(t.blocksChanged).toHaveBeenLastCalledWith(0, 0, 0, t.page)
-  t.changed(1, 1, 1, false, false)      // another paragraph of the document: that page stays too
-  expect(t.blocksChanged).toHaveBeenLastCalledWith(1, 1, 1, t.page)
-  t.changed(0, 0, 1, false, false)      // a paragraph more: the page's numbers are old, it is drawn again
-  expect(t.blocksChanged).toHaveBeenLastCalledWith(0, 0, 1, null)
+  t.changed(0, 0, 0, false, false, undefined, {})
+  expect(t.blocksChanged).toHaveBeenLastCalledWith(0, 0, 0, {}, t.page)
+  t.changed(1, 1, 1, false, false, undefined, {})      // another paragraph of the document: that page stays too
+  expect(t.blocksChanged).toHaveBeenLastCalledWith(1, 1, 1, {}, t.page)
+  t.changed(0, 0, 1, false, false, undefined, {})      // a paragraph more: the page's numbers are old, it is drawn again
+  expect(t.blocksChanged).toHaveBeenLastCalledWith(0, 0, 1, {}, null)
   t.stop()
 })
 
 it('with no IME composing the page is drawn again from the file', () => {
   const t = setUp(null)
-  t.changed(0, 0, 0, false, false)
-  expect(t.blocksChanged).toHaveBeenLastCalledWith(0, 0, 0, null)
+  t.changed(0, 0, 0, false, false, undefined, {})
+  expect(t.blocksChanged).toHaveBeenLastCalledWith(0, 0, 0, {}, null)
   t.stop()
 })
 

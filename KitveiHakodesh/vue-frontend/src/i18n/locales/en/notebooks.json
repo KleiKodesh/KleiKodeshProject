@@ -18,11 +18,14 @@
   "backToCatalog": "Back to notebooks",
   "editorPlaceholder": "Write your notes here...",
   "cannotEditHere": "This paragraph can't be edited here (it has a list number, a field or other special content). Open the notebook in Word to change it.",
+  "keysDropped": "One of your last actions was not carried out. | {count} of your last actions were not carried out.",
+  "textChanged": "The text may have changed elsewhere in the meantime, so nothing was done to it. Select it again.",
   "saveFailed": "The notebook could not be saved: {message}",
   "openFailed": "The notebook could not be opened: {message}",
   "openFileFailed": "The file could not be opened for editing: {message}",
   "changedOutsideKeepMine": "This notebook was changed in another program (Word) while you had unsaved changes here.\n\nOK - keep your version (it replaces the file).\nCancel - take the file's version (your unsaved changes are dropped).",
   "undoDropped": "Saved, but changes made before this save can no longer be undone (the disk may be full).",
+  "undoDroppedReopened": "The file was opened again (it may have changed in another program), so earlier changes can no longer be undone.",
   "droppedEdits": "Unsaved changes from last time could not be restored: since then the file was changed in another program, or the app was updated.",
   "rescued": {
     "title": "Your unsaved changes were kept in a separate file",
@@ -32,5 +35,7 @@
   "fileBusy": "The notebook is open in another program (Word). Saving will try again every few seconds.",
   "cannotOverwrite": "Your version could not replace the file: images, lists or styles were changed in it too. The file's version is shown now; your version was saved beside it as {path}",
   "keepAsCopyFailed": "Your version could not replace the file, and keeping it as a separate copy failed too: {message}",
+  "cannotOverwriteEditedTextOnly": "Your version could not replace the file: it is a big document, and another program changed it. The file's version is shown now; the text of the paragraphs you edited (without formatting, pictures or notes) was saved beside it as {path}",
+  "cannotOverwriteNothingToKeep": "Your version could not replace the file: it is a big document, and another program changed it. The file's version is shown now. What you changed held no text to keep (paragraphs you deleted, for example), so no separate file was saved.",
   "cannotOverwriteTextOnly": "Your version could not replace the file: images, lists or styles were changed in it too. The file's version is shown now; your version's text (without formatting, pictures or notes) was saved beside it as {path}"
 }

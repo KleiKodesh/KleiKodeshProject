@@ -1,3 +1,4 @@
+import type { PagedEditReach } from '@fast-doc-view-paged'
 import type { FastDocViewApi, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
@@ -47,13 +48,12 @@ export type FastDocViewContentChange =
   /** `origin`: the view that drew the edit itself (it knows the change already) */
   /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
-  /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
-  /** `renumbersFrom`: the same, from this block on (the file tells where: an undo, a letter that makes its paragraph a list item) */
+  /** `reach`: what else reads otherwise, by the numbering after the edit (a list's numbers after it, a note's, a field): every other block is kept */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
   /** `replaced`: the one change over paragraphs the edit made (an Enter, a join, a replace), from `first` on: places in them go with their letters */
   /** `textChange`: the edit changed no block's text ('none'), or that of the one block `first` alone, there (another view's typing and carets in it move with it). */
-  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none'; replaced?: FastDocViewReplacedRange }
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none'; replaced?: FastDocViewReplacedRange }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number }
 
@@ -287,7 +287,7 @@ export function cancelSharedOpen(api: FastDocViewApi, openId: string): void {
   }
 }
 
-/** For tests: how many views hold the copy of `documentId` (0 when it is closed). */
+/** How many hold the copy of `documentId` (0 when it is closed): each view of it, and the notebook editing it. */
 export function sharedOpenHolders(api: FastDocViewApi, documentId: string): number {
   return registryOf(api).byId.get(documentId)?.holders ?? 0
 }

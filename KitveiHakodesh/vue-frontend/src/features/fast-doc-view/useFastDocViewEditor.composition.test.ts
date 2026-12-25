@@ -5,11 +5,15 @@ import { effectScope, ref } from 'vue'
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { showToast } from '@/composables/useToast'
+import { FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
 import { withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
+
+// jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number }
 
@@ -88,7 +92,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
     } else if (action.action === 'replace') {
       const lines = [...action.lines]
       lines[0] = file[action.block]!.slice(0, action.offset) + lines[0]
-      lines[lines.length - 1] += file[action.endBlock]!.slice(action.endOffset)
+      lines[lines.length - 1] += action.endOffset === FAST_DOC_VIEW_DOCUMENT_EDGE ? '' : file[action.endBlock]!.slice(action.endOffset)      // (the document's own end)
       file.splice(action.block, action.endBlock - action.block + 1, ...lines)
       count.value = file.length
     }
@@ -154,11 +158,11 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
     forget: (block: number) => { known.delete(block) },
     editor, host, session, fastDocument, edits, state, draw, drawRow, rootOf, caretAt, send, ime,
     file: () => file, splice: (first: number, oldLast: number, newLast: number, own: boolean) => splice(first, oldLast, newLast, own),
-    /** Another view's edit of paragraph `block`: to `change` (a whole text: how it came to it is not told), as useNotebookDocument tells it. */
-    othersEdit: (block: number, change: string | FastDocViewTextChange) => {
+    /** Another view's edit of paragraph `block`: to `change` (a whole text: how it came to it is not told), as useNotebookDocument tells it; `inFile`: its number there, when edits drawn here are not in it yet. */
+    othersEdit: (block: number, change: string | FastDocViewTextChange, inFile = block) => {
       file[block] = typeof change === 'string' ? change : withTextChange(file[block]!, change)
       known.delete(block)
-      splice(block, block, block, false, () => typeof change === 'string' ? null : change)
+      splice(block, block, block, false, () => typeof change === 'string' ? null : change, undefined, { first: inFile, oldLast: inFile, newLast: inFile })
       hooks!.beforeRedraw()
       if (state.mountsRows) draw()
     },
@@ -719,7 +723,7 @@ describe("another view's edit in the paragraph typed in here", () => {
     t.state.gate = null
     await t.idle()
     expect(written).toHaveBeenCalledTimes(1)
-    expect(t.session.selectionText).toHaveBeenCalledWith(1, 5, 2, 1)
+    expect(t.session.selectionText).toHaveBeenCalledWith(1, 5, 2, 1, { cutOffset: 5, cutEndOffset: 1 })
     expect(t.file()).toEqual(['קראב', 'אחר12678'])
   })
 
@@ -893,6 +897,24 @@ describe('an IME that runs while something else is done', () => {
     expect(t.file()).toEqual(['אב', '12xyנ34'])
     expect(t.rootOf(1)!.textContent).toBe('12xyנ34')
     expect(t.caret()).toEqual({ block: 1, offset: 5 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('an Enter drawn here and not in the file yet, told by the file\'s numbers: the letter after it goes where it was typed', async () => {
+    const t = setUp(['אב', '1234'])
+    let open!: () => void
+    t.state.editGate = new Promise((resolve) => { open = resolve })
+    t.caretAt(0, 1)
+    t.send('insertParagraph')
+    await vi.waitFor(() => expect(t.rootOf(2)?.textContent).toBe('1234'))
+    await vi.waitFor(() => expect(t.caret()).toEqual({ block: 1, offset: 0 }))
+    t.caretAt(2, 2)
+    typeKey(t, 'x')
+    t.othersEdit(2, { offset: 0, length: 0, text: 'אחר' }, 1)
+    open()
+    t.state.editGate = null
+    await t.idle()
+    expect(t.file()).toEqual(['א', 'ב', 'אחר12x34'])
     expect(showToast).not.toHaveBeenCalled()
   })
 

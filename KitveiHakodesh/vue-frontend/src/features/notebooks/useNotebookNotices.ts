@@ -20,13 +20,14 @@ export function useNotebookNotices(notebook: ReturnType<typeof useNotebookDocume
   notebook.onChangedOutside(
     () => hostWindow.confirm(t('notebooks.changedOutsideKeepMine')),
     (kept) => {
-      if ('path' in kept) hostWindow.alert(t(kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
+      if ('path' in kept) hostWindow.alert(t(kept.nothingToKeep ? 'notebooks.cannotOverwriteNothingToKeep' : kept.editedTextOnly ? 'notebooks.cannotOverwriteEditedTextOnly' : kept.textOnly ? 'notebooks.cannotOverwriteTextOnly' : 'notebooks.cannotOverwrite', { path: kept.path }))
       else hostWindow.alert(t('notebooks.keepAsCopyFailed', { message: messageOf(kept.error) }))
     },
   )
   notebook.onNotice((notice, path) => {
     if (notice === 'droppedEdits') showToast(t('notebooks.droppedEdits'), { variant: 'error', duration: 8000 })
     else if (notice === 'undoDropped') showToast(t('notebooks.undoDropped'), { variant: 'error', duration: 8000 })
+    else if (notice === 'undoDroppedReopened') showToast(t('notebooks.undoDroppedReopened'), { duration: 8000 })
     else if (notice === 'recovered') onRecovered()
     else if (notice === 'rescuedEdits') onRescued(path!)
     else if (notice === 'fileBusyNotSaved') showToast(t('fastDocView.saveFile.busy'), { variant: 'error', duration: 8000 })
