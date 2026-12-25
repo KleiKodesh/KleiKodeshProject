@@ -155,7 +155,7 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
   })
 }
 
-function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
+function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
   const source = {
     markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words, { phrase: true }) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
@@ -205,37 +205,36 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       renumbered++
       const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
       source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
-      const old = source.weights
-      if (old.length > first) {
-        const weights = new Int32Array(Math.max(0, old.length + delta))
-        weights.set(old.subarray(0, first))
-        weights.fill(old[first] ?? 0, first, Math.min(weights.length, newLast + 1))
-        if (oldLast + 1 < old.length) weights.set(old.subarray(oldLast + 1), newLast + 1)
-        source.weights = weights
-      }
+      // (the view moves the weights with the blocks itself: PagedDocumentSource.weights.) An edit that brought more than an Enter's two blocks: theirs are
+      // estimates from the block edited, until the index is read again
+      if (newLast - first > 1) weightsAreGuessed = true
       // the counts as of the last refresh move with the edit too, until the next refresh brings the service's own
       const known = Math.max(0, indexState.known + delta)
       indexState = { ...indexState, known,
         settled: indexState.complete ? known : indexState.settled > oldLast ? indexState.settled + delta : Math.min(indexState.settled, known) }
     },
     /** Index data that grows with the index: weights, sections. */
-    async refresh(): Promise<void> {
+    async refresh(isIndexNew = false): Promise<void> {
       const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
       const [weights, sections] = await reopenOnFailure(() => Promise.all([
-        props.api.weights(documentId()),
+        // every block's: not again after each Enter, only when the index was made (again) or blocks came whose weights are guessed
+        !isIndexNew && indexState.complete && !weightsAreGuessed ? source.weights : props.api.weights(documentId()),
         props.api.pageSections ? props.api.pageSections(documentId()) : Promise.resolve([]),
       ]))
       // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
-      if (before !== renumbered) return source.refresh()
+      if (before !== renumbered) return source.refresh(isIndexNew)
       source.weights = weights as Int32Array
+      weightsAreGuessed = false
       source.sections = sections as PagedSection[]
       indexState = state
     },
   }
   /** Edits that changed the block count (renumber). */
   let renumbered = 0
+  /** Blocks came with an edit whose weights are not read yet. */
+  let weightsAreGuessed = false
   let indexState = { known: 0, complete: false, settled: 0 }
   return source
 }
@@ -290,7 +289,7 @@ let lastRefresh = 0
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
-  if (complete && !wasComplete) await Promise.all([source.refresh(), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
+  if (complete && !wasComplete) await Promise.all([source.refresh(true), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
   indexChanged?.()
 })
