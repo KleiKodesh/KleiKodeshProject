@@ -131,8 +131,12 @@ jobs:
         shell: pwsh
         run: |
           npx playwright install chromium | Out-Null
-          node e2e-hosted/page-edge/edge.mjs 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
-          exit $LASTEXITCODE
+          $wrong = 0
+          foreach ($check in 'edge', 'cells-over-pages') {
+            node "e2e-hosted/page-edge/$check.mjs" 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
+            if ($LASTEXITCODE -ne 0) { $wrong = 1 }
+          }
+          exit $wrong
 
       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
       - name: Monaco's Replace All, undo, redo

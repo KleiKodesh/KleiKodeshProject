@@ -31,10 +31,10 @@ function opened() {
     typedInto: vi.fn(),
   }
   let tell: BlocksChanged = () => {}
-  const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {} }
+  const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {}, caretShown: () => {} }
   scope = effectScope()
   const editing = scope.run(() => useFastDocViewPagedEditing({
-    host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} }, isFileBehind: () => file.isBehind,
+    host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} }, isFileBehind: () => file.isBehind, blockHtml: () => undefined,
   } as unknown as Options))!
   /** The browser drew a key in block 4 and the editor holds it. */
   const type = () => {
