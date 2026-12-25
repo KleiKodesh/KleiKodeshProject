@@ -529,6 +529,8 @@ public sealed class FastDocViewSaveCopyResult
     public bool TextOnly { get; set; }
     /// <summary>A big document, its file changed outside: the rest of its text was in the file, so the copy holds the text of the edited paragraphs alone.</summary>
     public bool EditedTextOnly { get; set; }
+    /// <summary>The same, and there is no text in what was changed (paragraphs deleted whole, or emptied): no file was written, <see cref="Path"/> is empty.</summary>
+    public bool NothingToKeep { get; set; }
     /// <summary>Save As: the new file starts with no undo, because the old text it needs could not be kept (a full disk) or only the text was.</summary>
     public bool UndoDropped { get; set; }
 }
@@ -1320,7 +1322,7 @@ public sealed partial class FastDocViewOpenDocuments
             }
             catch (DocxEditRefusedException refused) when (refused.Reason == global::FastDocView.Docx.DocxEditRefusal.ChangedOutside)
             {
-                docx.SaveEditedTextAsCopy(copy);
+                if (!docx.SaveEditedTextAsCopy(copy)) return new FastDocViewSaveCopyResult { EditedTextOnly = true, NothingToKeep = true };
                 return new FastDocViewSaveCopyResult { Path = copy, EditedTextOnly = true };
             }
             catch (IOException exception) when (FastDocViewFileBusyException.IsBusy(exception))

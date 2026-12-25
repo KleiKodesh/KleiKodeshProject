@@ -382,6 +382,17 @@ public static class FastDocViewNotebookStartCheck
             Edit(besideId, "revert");
         }
         Edit(bigId, "revert");
+        documents.Close(bigId);
+        // nothing but a paragraph emptied: no text of it to save
+        bigId = documents.Open(big).DocumentId;
+        Edit(bigId, "start");
+        Delete(9, 0, TextOf(bigId, 9).Length);
+        WriteDocx(big + ".new", BigBody("again"));
+        File.Move(big + ".new", big, overwrite: true);
+        int files = Directory.GetFiles(folder).Length;
+        beside = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = bigId });
+        Expect(beside is { EditedTextOnly: true, NothingToKeep: true, Path: "" } && Directory.GetFiles(folder).Length == files, "only text deleted in it: told, and no empty file beside it");
+        Edit(bigId, "revert");
         Console.WriteLine(failures == 0 ? "Save As undo selftest: all ok" : $"Save As undo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }

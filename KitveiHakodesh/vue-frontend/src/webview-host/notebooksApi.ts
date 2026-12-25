@@ -506,6 +506,8 @@ export interface FastDocViewSaveCopyResult {
   textOnly: boolean
   /** a big document whose file changed outside: only the text of the paragraphs edited was kept */
   editedTextOnly: boolean
+  /** the same, and what was changed holds no text (paragraphs deleted or emptied): no file was written, `path` is empty */
+  nothingToKeep: boolean
   /** Save As: the new file starts with no undo (the old text it needs could not be kept, or only the text was) */
   undoDropped: boolean
 }

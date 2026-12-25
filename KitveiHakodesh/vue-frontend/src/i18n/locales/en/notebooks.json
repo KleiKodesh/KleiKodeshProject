@@ -36,5 +36,6 @@
   "cannotOverwrite": "Your version could not replace the file: images, lists or styles were changed in it too. The file's version is shown now; your version was saved beside it as {path}",
   "keepAsCopyFailed": "Your version could not replace the file, and keeping it as a separate copy failed too: {message}",
   "cannotOverwriteEditedTextOnly": "Your version could not replace the file: it is a big document, and another program changed it. The file's version is shown now; the text of the paragraphs you edited (without formatting, pictures or notes) was saved beside it as {path}",
+  "cannotOverwriteNothingToKeep": "Your version could not replace the file: it is a big document, and another program changed it. The file's version is shown now. What you changed held no text to keep (paragraphs you deleted, for example), so no separate file was saved.",
   "cannotOverwriteTextOnly": "Your version could not replace the file: images, lists or styles were changed in it too. The file's version is shown now; your version's text (without formatting, pictures or notes) was saved beside it as {path}"
 }
