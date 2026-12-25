@@ -155,7 +155,7 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
   })
 }
 
-function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
+function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
   const source = {
     markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words, { phrase: true }) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
@@ -214,17 +214,17 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
         settled: indexState.complete ? known : indexState.settled > oldLast ? indexState.settled + delta : Math.min(indexState.settled, known) }
     },
     /** Index data that grows with the index: weights, sections. */
-    async refresh(): Promise<void> {
+    async refresh(isIndexNew = false): Promise<void> {
       const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
       const [weights, sections] = await reopenOnFailure(() => Promise.all([
-        // every block's: not again after each Enter
-        indexState.complete && !weightsAreGuessed ? source.weights : props.api.weights(documentId()),
+        // every block's: not again after each Enter, only when the index was made (again) or blocks came whose weights are guessed
+        !isIndexNew && indexState.complete && !weightsAreGuessed ? source.weights : props.api.weights(documentId()),
         props.api.pageSections ? props.api.pageSections(documentId()) : Promise.resolve([]),
       ]))
       // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
-      if (before !== renumbered) return source.refresh()
+      if (before !== renumbered) return source.refresh(isIndexNew)
       source.weights = weights as Int32Array
       weightsAreGuessed = false
       source.sections = sections as PagedSection[]
@@ -289,7 +289,7 @@ let lastRefresh = 0
 watch(() => [props.summary.knownBlockCount, props.summary.isIndexComplete] as const, async ([, complete], [, wasComplete]) => {
   if (!source) return
   const now = Date.now()
-  if (complete && !wasComplete) await Promise.all([source.refresh(), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
+  if (complete && !wasComplete) await Promise.all([source.refresh(true), afterNotes(async () => endnotes?.load())]).catch(logged('FastDocViewPagedView: refresh'))
   else if (now - lastRefresh > 2000) { lastRefresh = now; await source.refresh().catch(logged('FastDocViewPagedView: refresh')) }
   indexChanged?.()
 })
