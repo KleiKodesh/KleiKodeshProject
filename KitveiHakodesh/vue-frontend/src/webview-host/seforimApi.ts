@@ -911,17 +911,14 @@ export async function isScopeWithin(
   })).within
 }
 
-/** Held results' lines rebuilt under other settings, no search (see FtsEvaluateResult). `notReady`: not answered, no
- *  index can be read now. */
-export async function ftsEvaluateLines(args: {
-  query: string, lineIds: number[], maxWordDistance: number, requireOrdered: boolean, contextWords: number,
-  /** Each line's hit index position (in lineIds' order): on Otzaria's shared index it finds the hit's window. */
-  positions?: number[],
-  /** The indexStamp of the search the positions came from: `indexChanged` when the index is another one now (they
-   *  name other lines in it; the hits were located by line id). */
-  indexStamp?: string | null,
-}): Promise<{ hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[], indexChanged?: boolean, notReady?: boolean }> {
-  return serviceCall('ftsEvaluateLines', args)
+/** Held results' lines marked with their search's saved matcher (the stream's `matcher`): their snippets, read off
+ *  their text alone, and those texts - no search, and no index, whatever became of it. A line that is gone or does not
+ *  match is absent. `refused`: the matcher is damaged or of another engine version. */
+export async function ftsMarkLines(args: { matcher: Uint8Array, lineIds: number[], contextWords: number }): Promise<{
+  hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[],
+  snippetTexts?: FtsSnippetText[], refused?: boolean,
+}> {
+  return serviceCall('ftsMarkLines', args)
 }
 
 /** Where a hit's marked words - its (start, length, termId) triples - stand in its stored line: `marks` in the

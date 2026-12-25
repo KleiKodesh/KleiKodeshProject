@@ -100,9 +100,8 @@ public sealed class FullTextSearchService
 
     public string? IndexStamp() => _coordinator.IndexStamp();
 
-    public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds, int maxWordDistance, bool requireOrdered, int contextWords,
-                                           IReadOnlyList<long>? positions = null, string? indexStamp = null) =>
-        _coordinator.EvaluateLines(query, lineIds, maxWordDistance, requireOrdered, contextWords, positions, indexStamp);
+    public FtsMarkedLines MarkLines(byte[] matcher, IReadOnlyList<long> lineIds, int contextWords) =>
+        _coordinator.MarkLines(matcher, lineIds, contextWords);
 
     public Task StreamIndexingProgress(Func<FtsIndexStatus, Task> emit, CancellationToken ct) =>
         _coordinator.StreamIndexingProgress(emit, ct);

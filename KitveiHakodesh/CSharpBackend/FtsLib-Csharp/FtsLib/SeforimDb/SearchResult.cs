@@ -45,8 +45,7 @@ namespace FtsLib.SeforimDb
         /// </summary>
         public FtsDocumentPlacement Placement { get; }
 
-        /// <summary>The line's position in the index (its result order, 1-based); 0 when the result
-        /// did not come off an index walk (FtsSeforimIndex.EvaluateLines).
+        /// <summary>The line's position in the index (its result order, 1-based).
         /// A caller holding results keys them by it: a later search skips held positions and
         /// merges its new results in index order.</summary>
         public long IndexPosition { get; internal set; }

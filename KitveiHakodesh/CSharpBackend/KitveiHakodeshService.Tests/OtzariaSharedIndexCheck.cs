@@ -12,9 +12,10 @@ namespace KitveiHakodeshService.Tests;
 ///   after), never its own index;
 /// - every query, at word distances 3, 10 and 1000 and in order at 5, finds the same lines as this app's own index (the words
 ///   checked on the text) over a copy of the same library: the engine decides from the positions alone;
-/// - only the rows shown get a window: a broad search locates its first screen only (the seeded hits), the rest
-///   carry the pending flag; a window asked for three rows locates three, each equal to the own index's window
-///   for a line without footnotes (word distance included: what the relevance sort reads);
+/// - only the rows shown get a window: a broad search marks its first screen only (the seeded hits); the others are
+///   marked from their text with the search's saved matcher when asked for, equal to the own index's window for a line
+///   without footnotes (word distance included: what the relevance sort reads), a word in a footnote marked too, and
+///   the same on the own index as its search located them; also after the index changed or was closed;
 /// - the same code serves both indexes (no Otzaria search path): the in-book substring candidates (LinesSearch)
 ///   answer and hold the own index's, a resumed stream continues after its last position, notebook
 ///   completion offers the own index's words;
@@ -89,10 +90,15 @@ internal static class OtzariaSharedIndexCheck
             Relevance(otz, own, "\"בית גימל\"");
             Relevance(otz, own, "\"גימל בית\"");
             Relevance(otz, own, "שמש*");
-            BestOfTiedWindows(own, "בית גימל");
-            BestOfTiedWindows(own, "גימל בית");
-            BestOfTiedWindows(own, "אמת אור דבר");
-            BestOfTiedWindows(own, "שמש*");
+            foreach (string tied in new[] { "בית גימל", "גימל בית", "אמת אור דבר", "שמש*" })
+            {
+                BestOfTiedWindows(own, tied);
+                BestOfTiedWindows(otz, tied, own);
+            }
+            foreach (string q in Queries.Append("שמש*"))
+                foreach (var (distance, ordered) in new[] { (3, false), (10, false), (5, true) })
+                    MarkedAsSearched(own, q, distance, ordered);
+            RefusedMatcher(otz, "אלפא");
             OneSource(otz, "בית גימל");
             OneSource(otz, "אלפא");
             Completion(otz, own, otzDb, new[] { "יוסף ראובן שמעון ", "ראובן שמעון לו" }, requireAll: true);
@@ -107,9 +113,12 @@ internal static class OtzariaSharedIndexCheck
             ScopeKeysWithoutLines(dir, otzDb);
             ChangedBook(otz, otzDb, folder);
             TwoUpdatersAtOnce(otz, otzDb, folder, dir);
+            var held = otz.Search("בית גימל", 0, 10, false, 8);
+            var rows = held.Results.TakeLast(20).Select(h => h.LineId).ToList();
+            string open = Marks(otz.MarkLines(held.Matcher!, rows, 8));
+            Check(WaitIdle(otz) && otz.ReleaseIdleResources() && open.Length > 0 && Marks(otz.MarkLines(held.Matcher!, rows, 8)) == open && !otz.GetEngine().IsOpen,
+                  "held rows marked the same with the index closed, and it stays closed");
             otz.Shutdown();
-            var closed = otz.EvaluateLines("אלפא", new long[] { 1 }, 10, false, 8, new long[] { 1 }, indexStamp: "then");
-            Check(closed.NotReady && !closed.IndexChanged && closed.Hits.Count == 0, "rows' windows with no index to read: not ready, not another index");
             own.Shutdown();
             Extras(dir, otzDb, ownDb, folder);
         }
@@ -170,6 +179,10 @@ internal static class OtzariaSharedIndexCheck
             var only = otz.Search("דתן אבירם", 0, 10, false, 8);
             Check(only.Results.Count == 1 && only.Results[0].LineId == (1L << 40) + 90001 && only.Results[0].BookId == 50_000_000 + 4,
                   $"extra libraries: a line of the extra library found, lifted ids: {string.Join(",", only.Results.Select(h => h.LineId + "/" + h.BookId))}");
+            var markedExtra = otz.MarkLines(only.Matcher!, new[] { only.Results[0].LineId }, 8);
+            Check(markedExtra.Hits.Count == 1 && markedExtra.Hits[0].SnippetMarks.Length == 6 && Marks(markedExtra) == only.Results[0].LineId + ": " + Snippet(only.Results[0], only.Terms),
+                  "extra libraries: its line marked with the search's matcher: " + Marks(markedExtra));
+            CancelledInMerge(Path.Combine(dir, "app2", "cancelled"), folder, Libraries());
             var texts = otz.SnippetTexts(only.Results.Select(h => h.LineId).ToList(), Array.Empty<long>());
             Check(texts.Count == 1 && texts[0].Text.Contains("אבירם"), "extra libraries: its text read from the extra library");
 
@@ -243,6 +256,25 @@ internal static class OtzariaSharedIndexCheck
         }
     }
 
+    /// <summary>The extra libraries' index build cancelled once every line is committed: it stops, what it committed is
+    /// kept and current, and the merge and the sidecar are made up for later, once.</summary>
+    private static void CancelledInMerge(string extras, string folder, IReadOnlyList<global::KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibrary> libraries)
+    {
+        using var stop = new CancellationTokenSource();
+        bool cancelled = false;
+        try { OtzariaExtrasIndex.Build(extras, folder, libraries, new CancelAt("merging", stop), stop.Token); }
+        catch (OperationCanceledException) { cancelled = true; }
+        Check(cancelled && OtzariaExtrasIndex.IsCurrent(extras, folder, libraries), $"extra libraries: cancelled in the merge ({cancelled}), the committed index is kept and current");
+        bool finished = OtzariaExtrasIndex.FinishMerge(extras, CancellationToken.None);
+        Check(finished && !OtzariaExtrasIndex.FinishMerge(extras, CancellationToken.None) && OtzariaExtrasIndex.IsCurrent(extras, folder, libraries),
+              $"extra libraries: the merge and the sidecar made up for once ({finished})");
+    }
+
+    private sealed class CancelAt(string stage, CancellationTokenSource stop) : IProgress<OtzariaBuildProgress>
+    {
+        public void Report(OtzariaBuildProgress value) { if (value.Stage == stage) stop.Cancel(); }
+    }
+
     private static readonly string[] Queries = { "אלפא", "בית גימל", "שלום תורה", "אור אמת", "\"מים דבר\"", "חסד ברכה דלת", "גימל אלפא",
                                                  "שלום | תורה ברכה", "\"אור אמת\" חסד" };
 
@@ -286,31 +318,51 @@ internal static class OtzariaSharedIndexCheck
         var r = otz.Search(query, 0, 10, false, 8);
         int seeded = Math.Min(r.Results.Count, SeforimDbFtsSearcher.SeedSnippetTextHitCount);
         Check(r.Results.Count > SeforimDbFtsSearcher.SeedSnippetTextHitCount, $"a broad search: {r.Results.Count} hits");
-        int pending = r.Results.Count(h => (h.SnippetFlags & FtsHit.SnippetFlagPending) != 0);
-        Check(pending == r.Results.Count - seeded, $"the first screen located, the other hits wait for their rows: {pending} pending of {r.Results.Count}");
+        int waiting = r.Results.Count(h => h.SnippetEnd == 0);
+        Check(waiting == r.Results.Count - seeded, $"the first screen marked, the other hits wait for their rows: {waiting} of {r.Results.Count}");
         Check(r.Results.Take(seeded).All(h => h.SnippetEnd > h.SnippetStart && h.SnippetMarks.Length >= 3), "the first screen has its windows");
         Check(r.SnippetTexts.Count == seeded, $"seeded texts: {r.SnippetTexts.Count}");
         Check(r.Results.All(h => h.BookId > 0), "every hit has its book (from the index)");
 
-        // three rows further down, as the page asks for them (with their index positions)
-        var rows = r.Results.Where(h => (h.SnippetFlags & FtsHit.SnippetFlagPending) != 0).Skip(40).Take(3).ToList();
-        var windows = otz.EvaluateLines(query, rows.Select(h => h.LineId).ToList(), 10, false, 8, rows.Select(h => h.IndexPosition).ToList());
-        Check(windows.Hits.Count == 3 && windows.Hits.All(h => h.SnippetEnd > h.SnippetStart && h.SnippetMarks.Length >= 3
-                                                             && (h.SnippetFlags & FtsHit.SnippetFlagPending) == 0),
-              $"three rows, three windows ({windows.Hits.Count})");
+        // three rows further down, as the page asks for them (with the search's matcher)
+        Console.WriteLine($"         matcher \"{query}\": {r.Matcher!.Length} bytes");
+        var rows = r.Results.Where(h => h.SnippetEnd == 0).Skip(40).Take(3).ToList();
+        var windows = otz.MarkLines(r.Matcher!, rows.Select(h => h.LineId).ToList(), 8);
+        Check(windows.Hits.Count == 3 && windows.SnippetTexts.Count == 3 && windows.Hits.All(h => h.SnippetEnd > h.SnippetStart && h.SnippetMarks.Length >= 3),
+              $"three rows, three windows with their texts ({windows.Hits.Count}, {windows.SnippetTexts.Count})");
         var texts = otz.SnippetTexts(rows.Select(h => h.LineId).ToList(), Array.Empty<long>());
         Check(texts.Count == 3 && texts.All(t => t.Text.IndexOf('\u001F') < 0), "the rows' texts, part breaks shown as spaces");
 
         // every line without footnotes: the window (and its word distance) equals the own index's
         var all = r.Results.ToList();
-        var allWindows = otz.EvaluateLines(query, all.Select(h => h.LineId).ToList(), 10, false, 8, all.Select(h => h.IndexPosition).ToList());
-        var ownHits = own.EvaluateLines(query, all.Select(h => h.LineId).ToList(), 10, false, 8);
+        var allWindows = otz.MarkLines(r.Matcher!, all.Select(h => h.LineId).ToList(), 8);
+        var ownHits = own.Search(query, 0, 10, false, 8);
         var otzTexts = otz.SnippetTexts(all.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
         var ownTexts = own.SnippetTexts(all.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        Check(allWindows.Hits.Count >= all.Count * (1 - allowedDiffer), $"every hit marked from its text: {allWindows.Hits.Count} of {all.Count}");
+        if (allowedDiffer == 0)
+        {
+            // each mark, as the page shows it (an inline tag touching a word is inside its mark; the page draws no
+            // tags), is the word it names, in the line or in one of its footnotes
+            var textOf = allWindows.SnippetTexts.ToDictionary(t => t.LineId, t => t.Text);
+            int wrong = 0, inNotes = 0;
+            foreach (var w in allWindows.Hits)
+                for (int m = 0; m < w.SnippetMarks.Length; m += 3)
+                {
+                    if (System.Text.RegularExpressions.Regex.Replace(textOf[w.LineId].Substring(w.SnippetMarks[m], w.SnippetMarks[m + 1]), "<[^>]*>", "") != allWindows.Terms[w.SnippetMarks[m + 2]])
+                    {
+                        wrong++;
+                        Console.WriteLine($"         line {w.LineId}, mark at {w.SnippetMarks[m]}+{w.SnippetMarks[m + 1]} for \"{allWindows.Terms[w.SnippetMarks[m + 2]]}\" in \"{textOf[w.LineId]}\"");
+                    }
+                    if (w.SnippetMarks[m] >= ownTexts[w.LineId].Length) inNotes++;
+                }
+            Check(wrong == 0 && inNotes > 0, $"marks stand on their words: {wrong} do not, {inNotes} in footnotes");
+        }
+        var ownOf = ownHits.Results.ToDictionary(h => h.LineId);
         int compared = 0, differ = 0, invalid = 0;
         foreach (var w in allWindows.Hits)
         {
-            var o = ownHits.Hits.FirstOrDefault(h => h.LineId == w.LineId);
+            var o = ownOf.GetValueOrDefault(w.LineId);
             // a line with a footnote reads otherwise on Otzaria's index (the note laid out after it)
             if (o == null || !ownTexts.TryGetValue(w.LineId, out var ot) || otzTexts[w.LineId] != ot) continue;
             compared++;
@@ -325,37 +377,33 @@ internal static class OtzariaSharedIndexCheck
                 Console.WriteLine("           " + Head(ot.Substring(Math.Min(w.SnippetStart, o.SnippetStart))));
             }
         }
-        Check(invalid == 0, $"every window from positions holds its marks: {invalid} not");
-        Check(compared > all.Count / 2 && differ <= compared * allowedDiffer, $"windows from positions equal the own index's: {compared} lines compared, {differ} differ");
+        Check(invalid == 0, $"every window holds its marks: {invalid} not");
+        Check(compared > all.Count / 2 && differ <= compared * allowedDiffer, $"windows equal the own index's: {compared} lines compared, {differ} differ");
     }
 
     /// <summary>
     /// On Otzaria's index every hit of a search carries its word distance and its best window's terms, read from the
-    /// positions by the search's own session: the distance equals the window located on the text; both are the same
+    /// positions by the search's own session: the distance equals the window marked on the text; both are the same
     /// whatever the context shown, on either index; the hits within a smaller distance are exactly those a search with
     /// that distance finds (the page's distance filter); and the relevance key (fullTextSearchRelevance.ts, ported
     /// below) and the order it gives equal the own index's for the lines whose text reads the same on both (no
     /// footnote laid out). <paramref name="allowedDiffer"/>: as in OnlyShownRows.
-    /// Several windows can be equally tight in any order or with an expansion. The own index then takes the best of
-    /// them (typed order, typed words: BestOfTiedWindows); the engine's positions still give the earliest, until its
-    /// snippets.rs find_window has the same rule. Such a line (the same distance, the own key smaller) is counted
-    /// apart and printed, and the order is compared only for queries that cannot have one.
+    /// Several windows can be equally tight in any order or with an expansion: both take the best of them (typed
+    /// order, typed words: BestOfTiedWindows).
     /// </summary>
     private static void Relevance(SeforimDbFtsIndexCoordinator otz, SeforimDbFtsIndexCoordinator own, string query,
         double allowedDiffer = 0, bool ordered = false)
     {
         var r = otz.Search(query, 0, 10, ordered, 8);
         var ids = r.Results.Select(h => h.LineId).ToList();
-        var positions = r.Results.Select(h => h.IndexPosition).ToList();
-        var located = otz.EvaluateLines(query, ids, 10, ordered, 8, positions);
-        var ownHits = own.EvaluateLines(query, ids, 10, ordered, 8);
+        var located = otz.MarkLines(r.Matcher!, ids, 8);
+        var ownHits = own.Search(query, 0, 10, ordered, 8);
         var otzTexts = otz.SnippetTexts(ids, Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
         var ownTexts = own.SnippetTexts(ids, Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
         var loc = located.Hits.ToDictionary(h => h.LineId);
-        var mine = ownHits.Hits.ToDictionary(h => h.LineId);
+        var mine = ownHits.Results.ToDictionary(h => h.LineId);
         var typed = TypedWords(query);
-        bool canTie = query.Contains('*') || (typed.Count > 1 && !ordered && !query.StartsWith('"'));
-        int distanceDiffer = 0, compared = 0, differ = 0, tied = 0;
+        int distanceDiffer = 0, compared = 0, differ = 0;
         var keys = new List<(int Streamed, int Own)>();   // the compared lines, in streamed order
         foreach (var h in r.Results)
         {
@@ -366,8 +414,7 @@ internal static class OtzariaSharedIndexCheck
             int a = RelevanceKey(typed, h.WordDistance, SortTerms(h, r.Terms));
             int b = RelevanceKey(typed, o.WordDistance, SortTerms(o, ownHits.Terms));
             keys.Add((a, b));
-            if (canTie && b < a && o.WordDistance == h.WordDistance) tied++;
-            else if (a != b && differ++ < 3)
+            if (a != b && differ++ < 3)
                 Console.WriteLine($"         line {h.LineId}: key {a} [{string.Join(" ", SortTerms(h, r.Terms))}] d{h.WordDistance}, own {b} [{string.Join(" ", SortTerms(o, ownHits.Terms))}] d{o.WordDistance}");
         }
         int withTerms = r.Results.Count(h => h.SortTerms.Length > 0);
@@ -376,13 +423,13 @@ internal static class OtzariaSharedIndexCheck
         foreach (int context in new[] { 0, 30 })
         {
             var again = otz.Search(query, 0, 10, ordered, context);
-            var ownAgain = own.EvaluateLines(query, ids, 10, ordered, context);
+            var ownAgain = own.Search(query, 0, 10, ordered, context);
             Check(again.Results.Select(h => Inputs(h, again.Terms)).SequenceEqual(r.Results.Select(h => Inputs(h, r.Terms)))
-                  && ownAgain.Hits.Select(h => Inputs(h, ownAgain.Terms)).SequenceEqual(ownHits.Hits.Select(h => Inputs(h, ownHits.Terms))),
+                  && ownAgain.Results.Select(h => Inputs(h, ownAgain.Terms)).SequenceEqual(ownHits.Results.Select(h => Inputs(h, ownHits.Terms))),
                   $"relevance \"{query}\": the same sort inputs with {context} words of context as with 8, on both indexes");
         }
         Check(withTerms == ids.Count && located.Hits.Count == ids.Count && distanceDiffer <= ids.Count * allowedDiffer,
-              $"relevance \"{query}\": sort inputs on {withTerms} of {ids.Count} hits; distance as the located window: {distanceDiffer} differ");
+              $"relevance \"{query}\": sort inputs on {withTerms} of {ids.Count} hits; distance as the marked window: {distanceDiffer} differ");
         foreach (int distance in new[] { 0, 3 })
         {
             var kept = r.Results.Where(h => h.WordDistance <= distance).Select(h => h.LineId).ToList();
@@ -392,22 +439,30 @@ internal static class OtzariaSharedIndexCheck
                   $"distance lowered to {distance} \"{query}\": {kept.Count} held hits kept, {searched.Count} searched, {off} differ");
         }
         Check(compared > ids.Count / 2 && differ <= compared * allowedDiffer,
-              $"relevance \"{query}\": key equals the own index's: {compared} lines compared, {differ} differ, {tied} take another of the equally tight windows");
-        if (allowedDiffer == 0 && !canTie)   // the sort is stable: equal keys keep the streamed order
+              $"relevance \"{query}\": key equals the own index's: {compared} lines compared, {differ} differ");
+        if (allowedDiffer == 0)   // the sort is stable: equal keys keep the streamed order
             Check(Enumerable.Range(0, keys.Count).OrderBy(i => keys[i].Streamed).SequenceEqual(Enumerable.Range(0, keys.Count).OrderBy(i => keys[i].Own)),
                   $"relevance \"{query}\": the order equals the own index's");
     }
 
     /// <summary>
-    /// Without positions: among a line's equally tight windows the sort reads the best one - the typed words in order,
+    /// On either index: among a line's equally tight windows the sort reads the best one - the typed words in order,
     /// then typed words only, then the earliest. Compared with every window of the line's words tried in turn; some
     /// line must have an earlier window that scores worse, or the check says nothing.
     /// </summary>
-    private static void BestOfTiedWindows(SeforimDbFtsIndexCoordinator own, string query)
+    /// <param name="plain">On Otzaria's index: the own one, whose text says which lines have no footnote laid out
+    /// (only those are compared).</param>
+    private static void BestOfTiedWindows(SeforimDbFtsIndexCoordinator index, string query, SeforimDbFtsIndexCoordinator? plain = null)
     {
         var typed = TypedWords(query);
-        var r = own.Search(query, 0, 1000, false, 8);
-        var texts = own.SnippetTexts(r.Results.Select(h => h.LineId).ToList(), Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        var r = index.Search(query, 0, 1000, false, 8);
+        var ids = r.Results.Select(h => h.LineId).ToList();
+        var texts = index.SnippetTexts(ids, Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+        if (plain != null)
+        {
+            var same = plain.SnippetTexts(ids, Array.Empty<long>()).ToDictionary(t => t.LineId, t => t.Text);
+            texts = texts.Where(t => same.GetValueOrDefault(t.Key) == t.Value).ToDictionary(t => t.Key, t => t.Value);
+        }
         bool star = query.EndsWith('*');   // one word with a suffix star
         int compared = 0, differ = 0, earlierWorse = 0;
         foreach (var h in r.Results)
@@ -433,17 +488,57 @@ internal static class OtzariaSharedIndexCheck
                 Console.WriteLine($"         line {h.LineId}: key {read} [{string.Join(" ", SortTerms(h, r.Terms))}], best {best}: {Head(text)}");
         }
         Check(compared > 0 && differ == 0 && earlierWorse > 0,
-              $"best of the equally tight windows \"{query}\": {compared} lines, {differ} differ, {earlierWorse} with a worse one earlier");
+              $"best of the equally tight windows \"{query}\"{(plain == null ? "" : " on Otzaria's index")}: {compared} lines, {differ} differ, {earlierWorse} with a worse one earlier");
     }
 
+    /// <summary>The own index's lines marked with the search's matcher: the snippets are the ones its search located, the
+    /// distance, the order and a quoted phrase kept.</summary>
+    private static void MarkedAsSearched(SeforimDbFtsIndexCoordinator own, string query, int distance, bool ordered)
+    {
+        var r = own.Search(query, 0, distance, ordered, 8);
+        if (r.Results.Count == 0) return;
+        var marked = own.MarkLines(r.Matcher!, r.Results.Select(h => h.LineId).ToList(), 8);
+        var of = marked.Hits.ToDictionary(h => h.LineId, h => Snippet(h, marked.Terms));
+        int differ = 0;
+        foreach (var h in r.Results)
+        {
+            string searched = Snippet(h, r.Terms);
+            if (of.GetValueOrDefault(h.LineId) != searched && differ++ < 3)
+                Console.WriteLine($"         line {h.LineId}: searched {searched}, marked {of.GetValueOrDefault(h.LineId)}");
+        }
+        Check(differ == 0, $"own index, \"{query}\" d={distance}{(ordered ? " ordered" : "")}: {r.Results.Count} lines marked as the search located them, {differ} differ");
+    }
+
+    /// <summary>Damaged bytes are refused (the page then searches again), never marked with.</summary>
+    private static void RefusedMatcher(SeforimDbFtsIndexCoordinator otz, string query)
+    {
+        var r = otz.Search(query, 0, 10, false, 8);
+        var ids = r.Results.Take(3).Select(h => h.LineId).ToList();
+        foreach (byte[] bytes in new[] { r.Matcher![..^3], Array.Empty<byte>(), new byte[] { 1, 2, 3 } })
+        {
+            var refused = otz.MarkLines(bytes, ids, 8);
+            Check(refused.Refused && refused.Hits.Count == 0, $"a matcher of {bytes.Length} bytes, not a saved one: refused");
+        }
+        Check(!otz.MarkLines(r.Matcher!, ids, 8).Refused, "the saved one is taken");
+    }
+
+    private static string Snippet(FtsHit h, List<string> terms)
+    {
+        var marks = Enumerable.Range(0, h.SnippetMarks.Length / 3).Select(m => $"{h.SnippetMarks[3 * m]}+{h.SnippetMarks[3 * m + 1]}={terms[h.SnippetMarks[3 * m + 2]]}");
+        return $"{h.SnippetStart}-{h.SnippetEnd} f{h.SnippetFlags} [{string.Join(" ", marks)}]";
+    }
+
+    private static string Marks(FtsMarkedLines marked) =>
+        string.Join("\n", marked.Hits.OrderBy(h => h.LineId).Select(h => h.LineId + ": " + Snippet(h, marked.Terms)));
+
     /// <summary>
-    /// With positions, the first screen's hits (their windows located at once) and the rest have one source for the
-    /// distance and the sort's terms: the search's own session. The located window carries a distance and marks of its
+    /// With positions, the first screen's hits (marked at once) and the rest have one source for the
+    /// distance and the sort's terms: the search's own session. The marked window carries a distance and marks of its
     /// own, and only its snippet is taken.
     /// </summary>
     private static void OneSource(SeforimDbFtsIndexCoordinator otz, string query)
     {
-        var hit = new FtsHit { LineId = 1, WordDistance = 2, SortTerms = new[] { 5, 6 }, SnippetFlags = FtsHit.SnippetFlagPending };
+        var hit = new FtsHit { LineId = 1, WordDistance = 2, SortTerms = new[] { 5, 6 } };
         SeforimDbFtsSearcher.TakeShownWindow(hit, new FtsHit
         {
             LineId = 1, WordDistance = 9, SortTerms = new[] { 7 }, SnippetStart = 3, SnippetEnd = 8, SnippetMarks = new[] { 3, 2, 7 }, Score = 4,
@@ -455,11 +550,11 @@ internal static class OtzariaSharedIndexCheck
         var r = otz.Search(query, 0, 10, false, 8);
         var session = otz.GetEngine().Index.Search(query, withPlacement: false, maxWordDistance: 10, sortInputs: true)
             .ToDictionary(s => s.LineId, s => $"{s.WordDistance} {string.Join(" ", s.WindowTerms)}");
-        int seeded = r.Results.Count(h => (h.SnippetFlags & FtsHit.SnippetFlagPending) == 0);
+        int seeded = r.Results.Count(h => h.SnippetEnd > 0);
         int off = r.Results.Count(h => !session.TryGetValue(h.LineId, out var s) || s != $"{h.WordDistance} {string.Join(" ", SortTerms(h, r.Terms))}");
         int contextMarks = r.Results.Take(seeded).Count(h => !Terms(h.SnippetMarks, r.Terms).SequenceEqual(SortTerms(h, r.Terms)));
         Check(seeded > 0 && seeded < r.Results.Count && off == 0 && contextMarks > 0,
-              $"one source \"{query}\": {seeded} located of {r.Results.Count}, {off} with other sort inputs than the search's, {contextMarks} whose shown marks hold more");
+              $"one source \"{query}\": {seeded} marked of {r.Results.Count}, {off} with other sort inputs than the search's, {contextMarks} whose shown marks hold more");
     }
 
     /// <summary>
@@ -673,8 +768,8 @@ internal static class OtzariaSharedIndexCheck
     }
 
     /// <summary>Another program merges the index: no line changed, yet its places are another index's. What the caller
-    /// holds - the last place, the places to skip, the scopes searched, the places of shown rows - is of the old one:
-    /// everything is searched, and no window is located by it. On the same index each of them is followed.</summary>
+    /// holds - the last place, the places to skip, the scopes searched - is of the old one: everything is searched. On the
+    /// same index each of them is followed. The rows held are marked the same before and after.</summary>
     private static void AfterMerge(SeforimDbFtsIndexCoordinator otz, string folder, string query)
     {
         var all = Stream(otz, query, 0, null, out bool _, out string? held);
@@ -683,14 +778,14 @@ internal static class OtzariaSharedIndexCheck
         foreach (var h in all.Take(40)) skip[h.IndexPosition >> 3] |= (byte)(1 << (int)(h.IndexPosition & 7));
         var everything = new[] { new FtsSearchedScope() };
         var shown = all.TakeLast(3).ToList();
-        FtsEvaluateResult Windows(string? stamp) => otz.EvaluateLines(query, shown.Select(h => h.LineId).ToList(), 10, false, 8,
-            shown.Select(h => h.IndexPosition).ToList(), indexStamp: stamp);
+        byte[] matcher = otz.Search(query, 0, 10, false, 8).Matcher!;
+        string Shown() => Marks(otz.MarkLines(matcher, shown.Select(h => h.LineId).ToList(), 8));
 
         Check(Stream(otz, query, 0, held, out bool r1, out _, skip).Select(h => h.LineId).SequenceEqual(ids.Skip(40)) && !r1,
               "the same index: the held places are skipped");
         Check(Stream(otz, query, 0, held, out bool r2, out _, searched: everything).Count == 0 && !r2, "the same index: the scope searched is left out");
-        var same = Windows(held);
-        Check(shown.Count > 0 && !same.IndexChanged && same.Hits.Count == shown.Count, $"the same index: {same.Hits.Count} windows");
+        string before = Shown();
+        Check(before.Split('\n').Length == shown.Count, $"the rows held are marked: {before}");
 
         Check(WaitIdle(otz) && SpinWait.SpinUntil(() => !otz.Status().IsUpdating, TimeSpan.FromSeconds(30)), "nobody changes the index");
         int statuses = 0;
@@ -719,10 +814,7 @@ internal static class OtzariaSharedIndexCheck
         Whole("resumed", Stream(otz, query, all[all.Count / 2].IndexPosition, held, out bool r3, out _), r3);
         Whole("held places given", Stream(otz, query, 0, held, out bool r4, out _, skip), r4);
         Whole("searched scopes given", Stream(otz, query, 0, held, out bool r5, out _, searched: everything), r5);
-        var other = Windows(held);
-        Check(other.IndexChanged && !other.NotReady && other.Hits.Select(h => h.LineId).OrderBy(x => x).SequenceEqual(shown.Select(h => h.LineId).OrderBy(x => x))
-              && other.Hits.All(h => h.SnippetEnd > h.SnippetStart && h.SnippetMarks.Length >= 3),
-              $"after a merge, rows' windows: located by line id ({other.Hits.Count} of {shown.Count}), index changed {other.IndexChanged}");
+        Check(Shown() == before, "after a merge, the rows held are marked as before it");
     }
 
     /// <summary>Two searches at once: one that runs by itself (afterOthers) waits for the running one and ends none; one
@@ -1052,8 +1144,7 @@ internal static class OtzariaSharedIndexCheck
                     Console.WriteLine($"  diag snippet layout={layout} {t.LineId}: {t.Text.Length} chars");
             }
             Console.WriteLine($"  diag coordinator texts: otz {otz.SnippetTexts(ids, Array.Empty<long>()).Count}, own {own.SnippetTexts(ids, Array.Empty<long>()).Count}");
-            var w = otz.EvaluateLines(query, ids, 10, false, 8, pos);
-            Console.WriteLine($"  diag windows with positions: {w.Hits.Count}; without: {otz.EvaluateLines(query, ids, 10, false, 8).Hits.Count}");
+            Console.WriteLine($"  diag lines marked: {otz.MarkLines(otz.Search(query, 0, 10, false, 8).Matcher!, ids, 8).Hits.Count}");
         }
         catch (Exception ex)
         {

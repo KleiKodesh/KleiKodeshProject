@@ -73,6 +73,16 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             catch (IOException) { return false; }
         }
 
+        /// <summary>A build cancelled after its last commit: its merge into one segment and its sidecar, which the
+        /// read-only searching handle never makes. False: there was nothing to finish.</summary>
+        public static bool FinishMerge(string folder, CancellationToken ct)
+        {
+            using (var built = SeforimIndex.OpenReadOnly(folder)) if (built.HasFmSidecar) return false;
+            using var index = SeforimIndex.Open(folder);
+            using (var w = index.OpenWriter()) w.MergeAndClose(ct);
+            return index.BuildFmSidecar(ct);
+        }
+
         /// <summary>The extra libraries are gone: their index folder is deleted, under its update lock (no other step
         /// of this app or another copy writes it meanwhile). The searching handle has let go of it first. The lock's
         /// own file goes last, once the lock is released.</summary>
@@ -110,6 +120,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             Directory.CreateDirectory(folder);
             var skipped = new List<OtzariaSkippedLine>();
             var index = SeforimIndex.Create(folder, OtzariaIndexFormat.Options());
+            bool committed = false;
             try
             {
                 var w = index.OpenWriter();
@@ -139,6 +150,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         }
                     }
                     w.Commit(Stamp(basePosition, libraries));
+                    committed = true;
                 }
                 catch
                 {
@@ -146,9 +158,19 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                     w.Dispose();
                     throw;
                 }
-                w.MergeAndClose();
-                index.BuildFmSidecar();
+                using (w)
+                {
+                    progress?.Report(new OtzariaBuildProgress("merging", 0, 0, "extra libraries"));
+                    w.MergeAndClose(ct);
+                }
+                index.BuildFmSidecar(ct);
                 progress?.Report(new OtzariaBuildProgress("extras", position - basePosition, position - basePosition, "extra libraries"));
+            }
+            catch (OperationCanceledException) when (committed)
+            {
+                // cancelled in the merge or the sidecar build: every line is committed and searchable (FinishMerge)
+                index.Dispose();
+                throw;
             }
             catch
             {

@@ -1994,12 +1994,11 @@ public sealed class Dispatcher(
                         fts.Coordinator, seforim.Queries, a)));
                 }
 
-                // Held results' lines rebuilt under changed settings (context size, a smaller word
-                // distance) for the rows a page shows - no search.
-                case "ftsEvaluateLines":
+                // The rows a page shows marked with their search's saved matcher - no search, no index.
+                case "ftsMarkLines":
                 {
-                    var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions, a.IndexStamp)));
+                    var a = MsgPack.De<FtsMarkLinesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.MarkLines(a.Matcher ?? Array.Empty<byte>(), a.LineIds ?? new(), a.ContextWords)));
                 }
 
                 // A clicked or previewed hit: where its marked words stand in the stored line and its footnotes.
