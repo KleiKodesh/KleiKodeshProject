@@ -175,7 +175,32 @@ public static class FastDocViewNotebookStartCheck
         Expect(enters is { CaretBlock: 20, CaretOffset: 2 }, $"the caret is where the last one undone was ({enters.CaretBlock}, {enters.CaretOffset})");
         FastDocViewEditResult enterAgain = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
         Expect(enterAgain is { CaretBlock: 21, CaretOffset: 0 }, $"redone, it is at the new paragraph's start ({enterAgain.CaretBlock}, {enterAgain.CaretOffset})");
-        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        // the version a blocks reply carries: raised by what changed the copy, the edit's own in its result, carried on by a save
+        int Version() => documents.Blocks(opened.DocumentId, 0, 1).Version;
+        FastDocViewEditResult Edited(string action, int block = 0) => documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action, Block = block, Offset = 2 });
+        int before = Version();
+        Expect(before == enters.Version && before > 0 && opened.Version == 0, $"the blocks are of the last edit's version ({before}), an open copy's of 0 ({opened.Version})");
+        Expect(Edited("split", 5).Version == before + 1 && Version() == before + 1, "an Enter raises it by one");
+        Expect(Edited("undo").Version == before + 2 && Edited("redo").Version == before + 3 && Edited("undo").Version == before + 4, "an undo and a redo raise it too");
+        Expect(Edited("flush").Version == before + 4 && Version() == before + 4, "a flush does not");
+        while (Edited("undo").BlocksChanged is { Length: > 0 }) { }
+        int emptied = Version();
+        Expect(Edited("undo").Version == emptied && Version() == emptied, "nor an undo with nothing to undo");
+        try { Edited("split", 100_000); Expect(false, "a split past the end is refused"); }
+        catch (Exception exception) { Expect(Version() - emptied is 0 or 1, $"a split past the end fails, the version {emptied} -> {Version()} ({exception.GetType().Name})"); }
+        // reads beside edits: each reply holds exactly the edits of its version (every Enter puts one more paragraph before the last one)
+        int start = Version(), startCount = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "flush" }).BlockCount, wrongReplies = 0, replies = 0;
+        Task editing = Task.Run(() => { for (int i = 0; i < 50; i++) Edited("split", 5); });
+        while (!editing.IsCompleted)
+        {
+            FastDocViewBlocks read = documents.Blocks(opened.DocumentId, startCount - 10, 100);
+            replies++;
+            if (read.Blocks.Count != 10 + read.Version - start || read.BlockCount != startCount + read.Version - start) wrongReplies++;
+        }
+        editing.Wait();
+        Expect(wrongReplies == 0 && Version() == start + 50, $"{replies} reads beside 50 Enters: each holds the edits of its version ({wrongReplies} do not)");
+        int unsaved = Version();
         // the original copied beside the journal takes its time (a slow disk): neither the flush that asked for it nor the save after it waits
         using (var go = new System.Threading.ManualResetEventSlim())
         {
@@ -191,6 +216,21 @@ public static class FastDocViewNotebookStartCheck
             Expect(flushing.Wait(20_000) && saved?.Summary is not null, "two flushes and a save are answered while the original's copy waits");
             go.Set();
             flushing.Wait(20_000);
+            if (saved?.Summary is { } copy)
+                Expect(copy.Version == unsaved + 1 && documents.Blocks(copy.DocumentId, 0, 1).Version == copy.Version, $"the saved file's copy goes on with the count ({unsaved + 1} -> {copy.Version})");
+            // closed with an edit only in the journal: opened again it is version 0, and what "start" brings back is one change
+            if (saved?.Summary is { } unclosed)
+            {
+                documents.Edit(new FastDocViewEditArgs { DocumentId = unclosed.DocumentId, Action = "start" });      // as the notebook does after a save: the journal goes on
+                documents.Edit(new FastDocViewEditArgs { DocumentId = unclosed.DocumentId, Action = "split", Block = 1, Offset = 1 });
+                documents.Edit(new FastDocViewEditArgs { DocumentId = unclosed.DocumentId, Action = "flush" });
+                documents.Close(unclosed.DocumentId);
+                FastDocViewSummary reopened = documents.Open(path);
+                int asOpened = documents.Blocks(reopened.DocumentId, 0, 1).Version;
+                FastDocViewEditResult replayed = documents.Edit(new FastDocViewEditArgs { DocumentId = reopened.DocumentId, Action = "start" });
+                Expect(replayed.Recovered && reopened.Version == 0 && asOpened == 0 && replayed.Version == 1 && documents.Blocks(reopened.DocumentId, 0, 1).Version == 1,
+                       $"edits brought back from the journal: recovered {replayed.Recovered}, version {asOpened} -> {replayed.Version}");
+            }
         }
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;

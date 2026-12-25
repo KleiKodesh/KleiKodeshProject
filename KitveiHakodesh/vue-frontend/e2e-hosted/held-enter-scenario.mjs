@@ -1,0 +1,198 @@
+/**
+ * `--held-enter` scenario of the hosted rig: Enter held for two seconds at the top of 50,000 paragraphs, the file open in one
+ * window, in two, and in the Pages view. Each press in the file soon after it is made, few asks for blocks, a jump right after shown, and key to
+ * paint beside Monaco's of the same run (monaco-held-enter.mjs, before this).
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { HELD_PRESSES, holdEnter, installHeldMeter } from './held-enter-meter.mjs'
+import { writeDocxParts } from './notebook-scenario.mjs'
+
+const PARAGRAPHS = 50_000
+/** The last press in the file at most this long after the key is let go. */
+const IN_FILE_WITHIN_MS = 1_000
+/** The middle shown at most this long after a jump there. */
+const SHOWN_WITHIN_MS = 1_000
+/** The asks have ended once none ran for this long (the rows beyond the window are read once the edits rest: useFastDocViewDocument.ts READ_AHEAD_AFTER_EDIT_MS). */
+const QUIET_MS = 500
+/**
+ * The most requests for blocks a window may make for the held key. Its rows once for each Enter that got into the file and once after the last
+ * (one ask of a place runs at a time, and fits one request); the rows beyond them, one request a side, once the edits rest; and each time
+ * the view, following the caret down by a row of `rowPx` a press, mounts more rows (at least 1,200 px of them at once, or 40 rows:
+ * useWindowedScrollerWindow.ts MIN_EDGE_PX, EXTEND_ROWS), those rows and the ones after them.
+ */
+const mostRequests = (rowPx) => HELD_PRESSES + 1 + 2 + 2 * Math.ceil(HELD_PRESSES / Math.min(40, Math.ceil(1200 / rowPx)))
+/** Every page of the document laid out (as command-speed-scenario.mjs waits). */
+const LAID_OUT_WITHIN_MS = 240_000
+/** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
+const FRAME_MS = 17
+
+function writeParagraphs(file, scratch) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  }, scratch)
+}
+
+export async function runHeldEnter({ page, check, waitFor, root, log, monacoResults }) {
+  const monaco = JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
+  /** Monaco's middle round of three, by its median. */
+  const theirs = [...monaco].sort((a, b) => a.median - b.median)[1]
+  const scratch = path.join(root, 'held-enter-scratch')
+  fs.mkdirSync(scratch, { recursive: true })
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  await page.evaluate(installHeldMeter)
+  /** The asks for blocks since it was emptied. */
+  let asks = []
+  page.on('console', (message) => {
+    const asked = /-> fastDocViewBlocks .*first: (\d+), count: (\d+)/.exec(message.text())
+    if (asked) asks.push({ first: Number(asked[1]), count: Number(asked[2]) })
+  })
+  /** Of the window at the top, or the one at the end: how many asks, and how often the block asked for most was. */
+  const asksOf = (isAtEnd) => {
+    const times = new Map(), own = asks.filter((one) => (one.first >= PARAGRAPHS / 2) === isAtEnd)
+    for (const { first, count } of own) for (let index = first; index < first + count; index++) times.set(index, (times.get(index) ?? 0) + 1)
+    return { requests: own.length, mostOfOneBlock: Math.max(0, ...times.values()) }
+  }
+
+  for (const { leg, windows, inPages, what } of [
+    { leg: '1windows', windows: 1, inPages: false, what: 'one window' },
+    { leg: '2windows', windows: 2, inPages: false, what: 'the end in a second window' },
+    { leg: 'pages', windows: 1, inPages: true, what: 'the Pages view' },
+  ]) {
+    const name = `Enter held at the top of ${PARAGRAPHS} paragraphs, ${what}`
+    let seen = null
+    await check(`${name}: every press in the file ${IN_FILE_WITHIN_MS} ms after the key is let go, a jump right after shown`, async () => {
+      const file = path.join(root, `held-enter-${leg}.docx`)
+      writeParagraphs(file, scratch)
+      const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+      const openTab = () => page.evaluate((p) => {
+        const title = p.split(/[\\/]/).pop()
+        return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id
+      }, file)
+      let editorTab = null, failure = null
+      try {
+        editorTab = await openTab()
+        await waitFor('the text', async () => ((await state())?.blockCount ?? 0) > 0, 90_000)
+        await waitFor('the index', async () => (await state())?.isIndexComplete, 120_000)
+        await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+        await waitFor('the document open for editing', async () => {
+          const now = await state()
+          return now?.isIndexComplete && now.blockCount > PARAGRAPHS && now.editorIdle === true
+        }, 60_000)
+        await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), inPages)
+        await waitFor(inPages ? 'the pages' : 'the continuous view', () => page.evaluate((on) => !!document.querySelector('.paged-block[data-block][data-fast-doc-view-text-root]') === on, inPages), 60_000)
+        if (inPages) await waitFor('the pages laid out', () => page.evaluate(() => { const pages = window.__fastDocViewTest.pagesState(); return !!pages && pages.dirtyBlocks === 0 && !pages.hasLayoutWork }), LAID_OUT_WITHIN_MS)
+        if (windows === 2) {
+          // a second tab of the file, moved to a window of its own, at the end; the test hook is the last mounted view's, so the first is kept
+          await page.evaluate(() => { window.__firstHook = window.__fastDocViewTest; window.__windowsBefore = new Set(window.__khTest.allHostWindows()) })
+          await openTab()
+          await waitFor('the second view', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__firstHook), 60_000)
+          await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.moveTabToWindow(tabStore.tabs.at(-1).id, null) })
+          await waitFor('the second window', () => page.evaluate(() => {
+            window.__other = window.__khTest.allHostWindows().find((one) => !window.__windowsBefore.has(one))
+            return !!window.__other?.document.querySelector('[data-fast-doc-view-text-root]')
+          }), 60_000)
+          await waitFor('its index', async () => (await state())?.isIndexComplete, 60_000)
+          await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), PARAGRAPHS - 1)
+          await waitFor('the end in the second window', () => page.evaluate((n) => window.__other.document.body.textContent.includes(`שורה ${n} `), PARAGRAPHS - 1), 60_000)
+          // the window a tab left shows its first tab, not the one it showed before (tabStore leaveWindowIfEmpty)
+          await page.evaluate((id) => { window.__khTest.tabStore.activeTabId = id }, editorTab)
+        }
+        // the view of this window, whichever mounted last: found again after the tab was shown again
+        await page.bringToFront()
+        const text = page.locator('[contenteditable="true"] [data-fast-doc-view-text-root]:visible').first()
+        await text.waitFor({ timeout: 60_000 })
+        const hook = await page.evaluateHandle((n) => (n === 2 ? window.__firstHook : window.__fastDocViewTest), windows)
+        const now = () => hook.evaluate((one) => one.state())
+        const { blockCount } = await now()
+        const rowPx = await text.evaluate((row) => (row.closest('[data-index], .paged-block[data-block]') ?? row).getBoundingClientRect().height)
+        await text.click()
+        await page.keyboard.press('Control+Home')
+        await page.keyboard.press('End')
+        await page.waitForTimeout(500)
+        await page.evaluate(() => {
+          const block = () => {
+            const node = document.getSelection()?.anchorNode
+            const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-index], .paged-block[data-block]')
+            return row ? Number(row.dataset.index ?? row.dataset.block) : -1
+          }
+          const at = block()
+          window.__heldMeter.caret = () => block() - at
+        })
+        asks = []
+        const { released, ...numbers } = await holdEnter(page)
+        seen = numbers
+        let last = null
+        const inFile = async () => { last = await now(); return last.blockCount === blockCount + HELD_PRESSES && last.editorIdle === true && last.unacknowledgedDraws === 0 }
+        try { await waitFor('every Enter in the file', inFile, 120_000) }
+        catch (error) { throw new Error(`${error.message}: ${JSON.stringify({ blocks: last?.blockCount - blockCount, idle: last?.editorIdle, unacknowledged: last?.unacknowledgedDraws, pending: last?.editorPendingInputs, asks: asks.length, ...numbers })}`) }
+        const written = Date.now() - released
+        // counted once every ask has ended: those the last edits caused too
+        let quietSince = null
+        await waitFor('the asks to end', async () => {
+          const underWay = await page.evaluate(([one, other]) => [one, other].reduce((sum, view) => sum + (view?.state().asksUnderWay ?? 0), 0), [hook, windows === 2 ? await page.evaluateHandle(() => window.__fastDocViewTest) : null])
+          if (underWay > 0) quietSince = null
+          else quietSince ??= Date.now()
+          return quietSince !== null && Date.now() - quietSince >= QUIET_MS
+        }, 60_000)
+        const held = [asksOf(false), ...(windows === 2 ? [asksOf(true)] : [])]
+        // right after more presses: the reader jumps before they are all in the file
+        for (let press = 0; press < 5; press++) await page.keyboard.press('Enter')
+        const jumped = Date.now()
+        const middle = PARAGRAPHS / 2
+        await hook.evaluate((one, b) => { void one.scrollToBlock(b) }, middle)
+        await waitFor('the middle shown', () => page.evaluate(([b, moved]) => [...document.querySelectorAll('[data-index], .paged-block[data-block]')].some((row) => {
+          const index = Number(row.dataset.index ?? row.dataset.block)
+          return row.getClientRects().length > 0 && Math.abs(index - b) < 40 && row.textContent.includes(`שורה ${index - moved} `)
+        }), [middle, HELD_PRESSES + 5]), 30_000)
+        const shown = Date.now() - jumped
+        const notes = `every press in the file ${written} ms after the key was let go; asks for blocks, by window: ${JSON.stringify(held)}; the middle shown ${shown} ms after a jump; ${JSON.stringify(numbers)}`
+        log(`RESULT heldEnter.${leg} ${notes}`)
+        const problems = []
+        if (numbers.keys !== HELD_PRESSES || numbers.shown !== HELD_PRESSES) problems.push(`${numbers.shown} of ${HELD_PRESSES} presses drawn, ${numbers.keys} came`)
+        if (written > IN_FILE_WITHIN_MS) problems.push(`the last press in the file only after ${written} ms`)
+        // a block is old again only when an Enter gets into the file, and one ask of a place runs: never asked for more often than the key was pressed
+        held.forEach(({ mostOfOneBlock }, at) => { if (mostOfOneBlock > HELD_PRESSES) problems.push(`a block asked for ${mostOfOneBlock} times by window ${at + 1}`) })
+        const most = mostRequests(rowPx)
+        held.forEach(({ requests }, at) => { if (requests > most) problems.push(`${requests} requests by window ${at + 1}, at most ${most} meant (rows of ${Math.round(rowPx)} px)`) })
+        // and once more at least, after the last one: what is shown is the file's
+        if (held.some(({ requests }) => requests === 0)) problems.push('a window read nothing after the edits')
+        if (shown > SHOWN_WITHIN_MS) problems.push(`the middle only after ${shown} ms`)
+        if (problems.length) throw new Error(`${problems.join('; ')} (${notes})`)
+        return notes
+      } catch (error) {
+        failure = error
+        throw error
+      } finally {
+        // the file's last tab asks what to do with the edits not saved (AutoSave is off for a user's own file): given up
+        try {
+          const tabs = await page.evaluate((p) => window.__khTest.tabStore.tabs.filter((one) => one.localFilePath === p).map((one) => one.id), file)
+          const isOpen = (id) => page.evaluate((one) => window.__khTest.tabStore.tabs.some((tab) => tab.id === one), id)
+          for (const id of tabs.sort((first, second) => (first === editorTab) - (second === editorTab))) {
+            await page.evaluate((one) => window.__khTest.tabStore.closeTab(one, false, true), id)
+            // the question about this file (WindowOverlays.vue names each file in it), no other dialog
+            const question = page.locator('.dlg-card:visible', { has: page.locator('.confirm-desc', { hasText: `held-enter-${leg}` }) })
+            await waitFor('the tab closed, or its question', async () => !(await isOpen(id)) || await question.count() > 0, 15_000)
+            if (await isOpen(id)) await question.locator('.dlg-btn[data-answer="confirm"]').click({ timeout: 15_000 })
+            await waitFor('the tab closed', async () => !(await isOpen(id)), 15_000)
+          }
+        } catch (error) {
+          if (!failure) throw error
+          log(`the file was not closed after the failure: ${error.message}`)          // the failure itself is what is reported
+        }
+      }
+    }, inPages ? 300_000 + LAID_OUT_WITHIN_MS : 300_000)
+    await check(`${name}: key to paint as Monaco's`, async () => {
+      if (!seen) throw new Error('not measured')
+      const notes = `median ${seen.median} / ${theirs.median}, p95 ${seen.p95} / ${theirs.p95}, worst ${seen.worst} / ${theirs.worst}, longest frame ${seen.longestFrame} / ${theirs.longestFrame} ms (ours / Monaco's)`
+      log(`RESULT heldEnter.${leg}.monaco ${notes}`)
+      if (seen.median > theirs.median + FRAME_MS || seen.p95 > theirs.p95 + FRAME_MS) throw new Error(notes)
+      return notes
+    }, 10_000)
+  }
+}

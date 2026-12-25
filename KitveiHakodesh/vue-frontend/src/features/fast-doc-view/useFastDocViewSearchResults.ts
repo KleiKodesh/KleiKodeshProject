@@ -65,7 +65,7 @@ export function useFastDocViewSearchResults(options: {
       else runs.push([block, 1])
     }
     try {
-      const fetched = (await Promise.all(runs.map(([first, count]) => options.api.blocks(documentId, first, count)))).flat()
+      const fetched = (await Promise.all(runs.map(([first, count]) => options.api.blocks(documentId, first, count)))).flatMap((reply) => reply.blocks)
       if (myGeneration !== generation) return
       for (const block of fetched) cache.set(block.index, block.html)
       // A block that did not come back (past the end) is empty, so a row waiting on it as

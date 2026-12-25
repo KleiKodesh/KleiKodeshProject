@@ -26,6 +26,12 @@ namespace KitveiHakodeshDesktopApp
         // The startup picture, until the window's page draws.
         private Control _splash;
 
+        /// <summary>The startup picture while it is up; null once the page has drawn.</summary>
+        internal Control StartupPicture => _splash == null || _splash.IsDisposed ? null : _splash;
+
+        /// <summary>True while the startup picture still covers the page.</summary>
+        internal bool ShowsStartupPicture => StartupPicture != null;
+
         /// <summary>
         /// Set when the page itself closes the window (its last tab left, or the reader's
         /// close went through the page), or when the owner window goes: the close goes ahead.
@@ -46,12 +52,31 @@ namespace KitveiHakodeshDesktopApp
                 // The last window of the app: closing it is quitting, and quitting keeps the
                 // tabs for the next start - the page's window closes, and this one with it.
                 PdfOpenLog.Log("close", "page window " + WindowKey + ": close cancelled, " + (last ? "the host form is asked to close" : "the page is asked to close the window"));
-                if (Program.IsLastOpenWindow(this)) PageOwner.Close();
-                else CloseWhenAnotherWindowStays();
+                SaveLookThenClose();
                 return;
             }
             base.OnFormClosing(e);
             PdfOpenLog.Log("close", "page window " + (WindowKey ?? "(startup)") + " FormClosing goes on: cancel " + e.Cancel);
+        }
+
+        // The reader's close of the last window (quitting) is the one moment it is still on screen and
+        // drawn before it hides: its picture for the next start is taken now, for at most
+        // Program.SnapshotCaptureTimeoutMs, then the close goes on as before.
+        private bool _savingLook;
+
+        private async void SaveLookThenClose()
+        {
+            if (_savingLook) return;
+            // Only quitting needs the picture: a window closed while others stay does not come back at
+            // the next start, so it hides at once as before.
+            if (!Program.IsLastOpenWindow(this)) { CloseWhenAnotherWindowStays(); return; }
+            _savingLook = true;
+            try { await Program.SaveStartupSnapshotAsync(this); }
+            catch (System.Exception ex) { PdfOpenLog.Log("close", "page window " + WindowKey + ": snapshot failed: " + ex.Message); }
+            finally { _savingLook = false; }
+            if (IsDisposed || PageOwner.IsDisposed) return;
+            if (Program.IsLastOpenWindow(this)) PageOwner.Close();
+            else CloseWhenAnotherWindowStays();
         }
 
         // Closed in the same moment as the others (all windows at once, or the app killed): the

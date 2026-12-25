@@ -121,7 +121,7 @@ function runPropertiesOf(documentXml, text) {
 /** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
-export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log }) {
+export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log, serviceErrors }) {
   // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
   // NB_REPEAT=<regular expression>: the checks it matches run eight times, where the whole scenario meets them (a failure that comes and goes)
@@ -237,6 +237,25 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return path.basename(file)
   })
   if (!file) return
+
+  // A font that is not installed ("Frank Ruehl Libre", the notebook's own, on most machines) once had every installed font file read inside the
+  // first draw, under the document's lock: 1.1 to 3.2 s here, 50 s once, and the first key waited behind it. Windows is asked for the file now
+  // (LibreOffice: vcl/win/gdi/salfont.cxx ImplEnumDWriteSystemFonts). Counted: no font file opened to find one (Office's cloud fonts, in no folder on
+  // the runner, are the only ones searched)
+  await check('notebook: a new notebook - its first draw searches no font files', async () => {
+    const line = /\[edit-timing\] service (\w+): waited ([\d.]+)ms for the document, held it ([\d.]+)ms \(index ([\d.]+)ms, read ([\d.]+)ms, fonts ([\d.]+)ms: (\d+) looked up ([\d.]+)ms, (\d+) files searched, slowest "([^"]*)"\)/g
+    const tell = () => [...serviceErrors().matchAll(line)].map(([, asked, waited, held, , , fonts, lookUps, lookUpMs, files, slowest]) =>
+      ({ asked, waited: +waited, held: +held, fonts: +fonts, lookUps: +lookUps, lookUpMs: +lookUpMs, files: +files, slowest }))
+    await waitFor('the service to tell of a draw that met a font (KH_EDIT_TIMINGS=1?)', () => tell().some((one) => one.lookUps > 0), 30_000)
+    const told = tell(), draws = told.filter((one) => one.lookUps > 0)
+    const sum = (key) => draws.reduce((total, one) => total + one[key], 0)
+    result('notebook.first-draw.held.ms', fmt(Math.max(...draws.map((one) => one.held)))); result('notebook.first-draw.font-look-up.ms', fmt(sum('lookUpMs')))
+    if (sum('files') > 0) throw new Error(`${sum('files')} font files searched for ${sum('lookUps')} fonts: ${JSON.stringify(draws)}`)
+    // the times are only told: they measure the runner too
+    const longest = (key) => fmt(Math.max(...told.map((one) => one[key])))
+    result('notebook.first-notebook.longest-wait.ms', longest('waited'))
+    return `${sum('lookUps')} fonts looked up in ${fmt(sum('lookUpMs'))} ms, none searched for in the font files; the longest such draw ${fmt(Math.max(...draws.map((one) => one.held)))} ms, the longest wait for the document ${longest('waited')} ms`
+  })
 
   await check('notebook: typing, Enter, Backspace (page and docx)', async () => {
     await caretToEnd()

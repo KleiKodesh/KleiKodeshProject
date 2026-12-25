@@ -414,6 +414,8 @@ public sealed class FastDocViewFoundPlaces
 public sealed class FastDocViewEditResult
 {
     public int BlockCount { get; set; }
+    /// <summary>The copy's version with this edit in it (<see cref="FastDocViewBlocks.Version"/>).</summary>
+    public int Version { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
     /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
@@ -436,6 +438,9 @@ public sealed class FastDocViewEditResult
     /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
     /// null: the edit's whole range. The Pages view lays out only these again.</summary>
     public int[]? ChangedBlocks { get; set; }
+    /// <summary>An edit that kept the block count and changed what its own blocks count: the numbers of the blocks from this one on follow
+    /// (<see cref="DocxEditOutcome.RenumbersFrom"/>); null: they do not, or the action's host refreshes them itself. An undo tells its own (<see cref="BlocksChanged"/>).</summary>
+    public int? RenumbersFrom { get; set; }
     /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
     /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
     public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
@@ -654,12 +659,37 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
 
+    /// <summary>
+    /// Runs one edit action under the copy's lock and counts it in the copy's version when it changed the copy: every action does but a
+    /// flush, a revert (it drops the journal, then closes the copy: the blocks stay as they are), a start that brought nothing back, an undo or redo with nothing to take, and an edit refused (nothing is made then). One
+    /// that failed otherwise may have changed the copy before it did, so it counts: the page asks what the file holds now.
+    /// </summary>
+    private FastDocViewEditResult UseCounted(FastDocViewEditArgs args, Func<IWordWindowedDocument, FastDocViewEditResult> edit) =>
+        Use(args.DocumentId, document =>
+        {
+            int version = _versions.GetValueOrDefault(args.DocumentId);
+            bool isChanged = args.Action is not ("flush" or "revert");
+            try
+            {
+                FastDocViewEditResult edited = edit(document);
+                isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged is { Length: > 0 }, _ => true };
+                edited.Version = isChanged ? version + 1 : version;
+                return edited;
+            }
+            catch (Exception exception) when (exception is DocxEditRefusedException or FastDocViewEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
+            {
+                isChanged = false;
+                throw;
+            }
+            finally { if (isChanged) _versions[args.DocumentId] = version + 1; }
+        }, args.Action);
+
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {
         var total = System.Diagnostics.Stopwatch.StartNew();
         double waited = -1;
         DocxWindowedDocument? flushed = null;
-        FastDocViewEditResult edited = Use(args.DocumentId, document =>
+        FastDocViewEditResult edited = UseCounted(args, document =>
         {
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
@@ -691,7 +721,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
                     outlineKept = !docx.IsHeadingBlock(args.Block);
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat));
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
@@ -714,9 +744,9 @@ public sealed partial class FastDocViewOpenDocuments
                             paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
                             paragraph.ListKind, paragraph.ListLevel));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
-                        docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted));
                     }
-                    else docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
+                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines));
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "format":
@@ -882,7 +912,7 @@ public sealed partial class FastDocViewOpenDocuments
                     First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
                     RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
                 }).ToArray() : null,
-                HasListItem = outcome.HasListItem,
+                HasListItem = outcome.HasListItem, RenumbersFrom = outcome.RenumbersFrom,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
@@ -1153,6 +1183,7 @@ public sealed partial class FastDocViewOpenDocuments
     public FastDocViewSaveResult SaveEdits(FastDocViewSaveEditsArgs args)
     {
         DocxEditHistory? history = null;
+        int version = 0;
         string? path = Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
@@ -1164,6 +1195,7 @@ public sealed partial class FastDocViewOpenDocuments
                 throw new FastDocViewFileBusyException(exception.Message, exception);      // the page tries again
             }
             history = docx.TakeEditHistory();
+            version = _versions.GetValueOrDefault(args.DocumentId);
             return docx.FilePath;
         });
         if (path is null) return new FastDocViewSaveResult { ChangedOutside = true };
@@ -1173,6 +1205,8 @@ public sealed partial class FastDocViewOpenDocuments
         {
             Close(args.DocumentId);
             FastDocViewSummary summary = Open(path);
+            // the same blocks under a new id: the count goes on, so a reply read before the save still tells which edits it holds
+            _versions[summary.DocumentId] = summary.Version = version;
             if (history is not null)
             {
                 // Undo goes on across the save (VS Code): the saved file's copy takes the history over when it holds the same body.

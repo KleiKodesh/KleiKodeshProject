@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { caretAfterTextChange, movedTextChange, textChangeBetween, textChangeOf, withTextChange, type FastDocViewTextChange } from './fastDocViewTextChange'
+import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { caretAfterTextChange, movedAction, movedTextChange, spliceAfter, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -44,5 +45,62 @@ describe('a change of a paragraph and what another view typed there', () => {
     expect(textChangeOf({ action: 'replace', block: 1, offset: 2, endBlock: 1, endOffset: 4, lines: ['x'] })).toEqual({ offset: 2, length: 2, text: 'x' })
     expect(textChangeOf({ action: 'replace', block: 1, offset: 2, endBlock: 2, endOffset: 4, lines: ['x'] })).toBeUndefined()
     expect(textChangeOf({ action: 'split', block: 1, offset: 2 })).toBeUndefined()
+    expect(textChangeOf({ action: 'format', block: 1, offset: 2, endBlock: 1, endOffset: 4, bold: true })).toBe('none')
+    expect(textChangeOf({ action: 'paragraph', block: 1, offset: 0, endBlock: 1, endOffset: 0, list: 'bullet', deleteTextStart: 2 })).toBeUndefined()
+  })
+})
+
+describe("an edit of this view's that waits, and another view's made before it", () => {
+  const texts = ['abcd', 'efgh', 'ijkl']
+  const typedIn = (block: number, change: FastDocViewTextChange): FastDocViewSplice => ({ first: block, oldLast: block, newLast: block, textIn: () => change })
+  const make = (file: string[], action: FastDocViewEditAction): string[] => {
+    const now = [...file]
+    if (action.action === 'text') now[action.block] = withTextChange(now[action.block]!, action)
+    else if (action.action === 'split') now.splice(action.block, 1, now[action.block]!.slice(0, action.offset), now[action.block]!.slice(action.offset))
+    else if (action.action === 'join') now.splice(action.block, 2, now[action.block]! + now[action.block + 1]!)
+    else if (action.action === 'replace') {
+      const lines = [...action.lines]
+      lines[0] = now[action.block]!.slice(0, action.offset) + lines[0]
+      lines[lines.length - 1] += now[action.endBlock]!.slice(action.endOffset)
+      now.splice(action.block, action.endBlock - action.block + 1, ...lines)
+    }
+    return now
+  }
+  const own: { action: FastDocViewEditAction; joinedAt?: FastDocViewTextPlace }[] = [
+    { action: { action: 'split', block: 1, offset: 0 } }, { action: { action: 'split', block: 1, offset: 2 } }, { action: { action: 'split', block: 1, offset: 4 } },
+    { action: { action: 'join', block: 0 }, joinedAt: { block: 1, offset: 4 } }, { action: { action: 'join', block: 1 }, joinedAt: { block: 2, offset: 4 } },
+    { action: { action: 'replace', block: 0, offset: 2, endBlock: 1, endOffset: 2, lines: [''] } }, { action: { action: 'replace', block: 0, offset: 2, endBlock: 2, endOffset: 1, lines: [''] } },
+    { action: { action: 'text', block: 1, offset: 2, length: 0, text: 'Q' } }, { action: { action: 'text', block: 1, offset: 1, length: 2, text: '' } },
+  ]
+
+  it('comes to one document whichever the page shows first', () => {
+    let known = 0
+    for (const { action, joinedAt } of own) for (let block = 0; block < 3; block++) for (const change of all) {
+      const splice = typedIn(block, change), moved = movedAction(splice, action)
+      if (!moved) continue
+      const inFile = make(make(texts, { action: 'text', block, ...change }), moved)
+      // on the page: this view's edit first, the other's as it comes to that
+      const after = spliceAfter(splice, action, joinedAt), then = textChangeAt(after, after.first)
+      if (then === null) continue
+      const onPage = then === 'none' ? make(texts, action) : make(make(texts, action), { action: 'text', block: after.first, ...then })
+      known++
+      expect(onPage, JSON.stringify({ action, block, change })).toEqual(inFile)
+    }
+    expect(known).toBeGreaterThan(900)
+  })
+
+  it('moves with the paragraphs added or taken away above it, and is not known among them', () => {
+    const enter: FastDocViewSplice = { first: 1, oldLast: 1, newLast: 2, textIn: () => null }
+    expect(movedAction(enter, { action: 'split', block: 2, offset: 1 })).toEqual({ action: 'split', block: 3, offset: 1 })
+    expect(movedAction(enter, { action: 'text', block: 1, offset: 1, length: 0, text: 'Q' })).toBeNull()
+    const first = { action: 'text', block: 0, offset: 1, length: 0, text: 'Q' } as const
+    expect(movedAction(enter, first)).toBe(first)
+  })
+
+  it('a format takes in what the other put inside it; text to be replaced that is not what it was is not known', () => {
+    const inside = typedIn(1, { offset: 2, length: 0, text: 'XY' })
+    expect(movedAction(inside, { action: 'format', block: 1, offset: 1, endBlock: 1, endOffset: 3, bold: true })).toMatchObject({ offset: 1, endOffset: 5 })
+    expect(movedAction(inside, { action: 'replace', block: 1, offset: 1, endBlock: 1, endOffset: 3, lines: ['a', 'b'] })).toBeNull()
+    expect(movedAction(inside, { action: 'replaceEach', block: 0, endBlock: 1, places: [0, 0, 0, 1, 1, 3, 1, 4], replacements: ['Q'] })).toMatchObject({ places: [0, 0, 0, 1, 1, 5, 1, 6] })
   })
 })

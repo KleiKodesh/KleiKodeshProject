@@ -137,7 +137,12 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         return true;
     }
 
-    public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
+    /// <summary>Per open copy: how many changes were made to it (none: 0). Read and raised under the copy's lock; a page tells by it which of its
+    /// edits a blocks reply holds. Each open copy counts its own: one another process or window opened is another copy.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _versions = new(StringComparer.Ordinal);
+
+    /// <summary>The blocks and the copy's version they were read at, in one step under its lock.</summary>
+    public FastDocViewBlocks Blocks(string documentId, int first, int count) =>
         Use(documentId, document =>
         {
             int start = Math.Max(0, first);
@@ -152,7 +157,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
                 blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
             }
-            return blocks;
+            return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), BlockCount = document.BlockCount, Blocks = blocks };
         });
 
     /// <summary>Notes [first, first + count) of the document's note references (body order) - the notes pane's own
@@ -487,6 +492,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void Close(string documentId)
     {
         _sections.TryRemove(documentId, out _);
+        _versions.TryRemove(documentId, out _);
         _compiledQueries.TryRemove(documentId, out _);
         _documents.Close(documentId);
     }
@@ -539,7 +545,8 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         catch (WordDocumentChangedOutsideException exception) { throw new FastDocViewChangedOutsideException(exception.Message); }
     }
 
-    /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it.</summary>
+    /// <summary>With the timing log on: a request that waited long for the document, or held it long, is told with its name, so a wait has its cause beside it;
+    /// and with the steps of its draw that may wait for the disk or for Windows. One that met a font for the first time is always told (the live test counts the font files searched for it).</summary>
     private static Func<IWordWindowedDocument, T> Timed<T>(Func<IWordWindowedDocument, T> action, string asked)
     {
         const double LongMs = 100;
@@ -547,12 +554,15 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         return document =>
         {
             double waited = System.Diagnostics.Stopwatch.GetElapsedTime(from).TotalMilliseconds;
+            WordDrawTimes before = WordDrawTimes.Take();
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             try { return action(document); }
             finally
             {
                 double held = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
-                if (waited >= LongMs || held >= LongMs) Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {asked}: waited {waited:0.0}ms for the document, held it {held:0.0}ms"));
+                WordDrawTimes steps = WordDrawTimes.Take() - before;
+                if (waited >= LongMs || held >= LongMs || steps.FontLookUps > 0)
+                    Console.Error.WriteLine(FormattableString.Invariant($"[edit-timing] service {asked}: waited {waited:0.0}ms for the document, held it {held:0.0}ms (index {steps.ScanMilliseconds:0.0}ms, read {steps.ReadMilliseconds:0.0}ms, fonts {steps.FontMilliseconds:0.0}ms: {steps.FontLookUps} looked up {steps.FontLookUpMilliseconds:0.0}ms, {steps.FontFiles} files searched, slowest \"{steps.SlowestFont}\")"));
             }
         };
     }

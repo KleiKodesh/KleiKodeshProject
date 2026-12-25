@@ -104,16 +104,19 @@ describe('typing in flight, wired into the editor', () => {
     t.stop()
   })
 
-  it('a paragraph typed in is not let go while an IME composes in it, in the page or into the model', async () => {
+  it('a paragraph is not let go while an IME composes in it, begun on its drawing or on a typing that lost it', async () => {
     const t = setUp()
-    t.session.edit.mockImplementation(() => Promise.resolve({} as never))
+    // (the file has the word then: the caret is placed once the row shows the file's text)
+    t.session.edit.mockImplementation(() => { t.session.paragraphText.mockResolvedValue('נ'); return Promise.resolve({} as never) })
     const root = document.querySelector('[data-index="1"] p')!
-    const at = { block: 1, offset: 0 }
-    expect(t.editor.forTests.typeInPage('insertCompositionText', '', at, at)).toBe(true)
+    getSelection()!.collapse(root, 0)
+    t.editor.forTests.onCompositionStart()
     root.textContent = 'נ'
     expect(isTypedRootLetGo(root)).toBe(false)
-    t.editor.forTests.sendTyping(true)               // cut short: its text goes to the file
+    t.editor.forTests.onCompositionEnd({ data: 'נ' } as CompositionEvent)
+    expect(isTypedRootLetGo(root)).toBe(false)       // until the file has the word
     await vi.waitFor(() => expect(isTypedRootLetGo(root)).toBe(true))
+    await vi.waitFor(() => expect(t.editor.inputIdle()).toBe(true))
     // the row lost a typing: the IME composes into the model at the typing's caret (in the row the selection is in)
     getSelection()!.collapse(root.firstChild, 1)
     const flight = t.editor.forTests.sentInFlight.send(1, 'שו')
@@ -228,7 +231,7 @@ describe('typing in flight, wired into the editor', () => {
     second!.textContent = 'ד'
     t.fastDocument.refetchBlocks.mockImplementation((blocks: number[]) => { if (blocks.includes(1)) second!.textContent = 'גד' })
     t.editor.forTests.onCompositionEnd({ data: 'נ' } as CompositionEvent)
-    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalledWith(expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 1, lines: ['נ'] }), undefined, expect.anything()))
+    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalledWith(expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 1, lines: ['נ'] }), undefined, expect.anything(), expect.any(Function)))
     t.stop()
   })
 
@@ -288,7 +291,7 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.forTests.sentInFlight.send(1, 'שו')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.editor.forTests.onCompositionStart()
-    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }], selected: null })
+    expect(t.editor.forTests.compositionStart()).toMatchObject({ places: [{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }], selected: null })
     t.stop()
   })
 

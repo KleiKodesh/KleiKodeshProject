@@ -256,6 +256,15 @@ async function traceStartup(side) {
   const buckets = new Map()
   for (const e of tasks) { const b = Math.floor(ms(e.ts) / 100) * 100; buckets.set(b, (buckets.get(b) ?? 0) + (e.dur ?? 0) / 1000) }
   log(`TRACE ${side.name}: main thread busy ms per 100 ms: ` + [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([b, v]) => `${b}:${Math.round(v)}`).join(' '))
+  // V8 code cache: per script compile, whether a cached compile was consumed (second runs should) and ms spent.
+  const compiles = events.filter((e) => e.pid === pid && /^v8\.(compile|compileModule|produceCache|produceModuleCache)$/.test(e.name) && e.ts <= end)
+  for (const e of compiles) {
+    const d = e.args?.data ?? e.args ?? {}
+    log(`CACHE ${side.name}: ${e.name} ${Math.round((e.dur ?? 0) / 100) / 10} ms ${String(d.url ?? d.fileName ?? '').replace(/^.*\//, '').slice(0, 40)}`
+      + ` consume=${d.cacheConsumeOptions ?? d.consumeCacheOption ?? '-'} consumed=${d.consumedCacheSize ?? '-'} rejected=${d.cacheRejected ?? '-'} produced=${d.producedCacheSize ?? '-'} notCached=${d.notCachedReason ?? '-'}`)
+  }
+  const lazyMs = main.filter((e) => e.name === 'V8.CompileCode' || e.name === 'V8.CompileLazy').reduce((s, e) => s + (e.dur ?? 0) / 1000, 0)
+  log(`CACHE ${side.name}: ${compiles.length} script compiles; lazy function compile ${Math.round(lazyMs)} ms on the main thread`)
   const own = new Map()
   const sorted = main.slice().sort((a, b) => a.ts - b.ts || (b.dur ?? 0) - (a.dur ?? 0))
   const stack = []

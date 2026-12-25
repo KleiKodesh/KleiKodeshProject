@@ -144,8 +144,10 @@ namespace FtsLib.Tokenization
                             else { supTransparent = HtmlBlockTags.IsTransparentSup(text, tagLt, i); breaks = !supTransparent; }
                         }
                         else breaks = HtmlBlockTags.IsWordBreakTag(_tagName, tagLen);
+                        // the word ends at the tag's '<', so a highlight never takes part of the tag
+                        // (the engine's tokenizer.rs scan_until does the same)
                         if (breaks)
-                            Element(' ', i, visible);
+                            Element(' ', tagLt, visible);
                         inTag = false;
                         tagLen = 0;
                     }
