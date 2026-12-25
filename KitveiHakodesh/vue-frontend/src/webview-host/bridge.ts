@@ -334,7 +334,7 @@ export async function deleteNotebookFile(folder: string, filePath: string, perma
  * Hosted: the C# host writes (`writePdfTail`, bytes as base64). Dev: the service op.
  * Returns an error message, or null when written.
  */
-export async function writePdfTail(filePath: string, offset: number, tail: Uint8Array, anchor: Uint8Array, length: number): Promise<string | null> {
+export async function writePdfTail(filePath: string, offset: number, tail: Uint8Array, anchor: Uint8Array, length: number, clearReadOnly = false): Promise<string | null> {
   try {
     const r =
       typeof window.__webviewAction !== 'function'
@@ -344,6 +344,7 @@ export async function writePdfTail(filePath: string, offset: number, tail: Uint8
             tail: new Uint8Array(tail),
             anchor: new Uint8Array(anchor),
             length,
+            clearReadOnly,
           })
         : await action<{ ok?: boolean; error?: string }>('writePdfTail', {
             filePath,
@@ -351,6 +352,7 @@ export async function writePdfTail(filePath: string, offset: number, tail: Uint8
             tail: bytesToBase64(tail),
             anchor: bytesToBase64(anchor),
             length,
+            clearReadOnly,
           })
     return r?.ok ? null : r?.error || 'write failed'
   } catch (e) {
@@ -358,12 +360,16 @@ export async function writePdfTail(filePath: string, offset: number, tail: Uint8
   }
 }
 
-export async function writePdfFile(filePath: string, bytes: Uint8Array): Promise<string | null> {
+/** The error of writePdfTail / writePdfFile for a file marked read-only in Windows (Core PdfReadOnlyMark):
+ *  nothing was written. `clearReadOnly` = the reader agreed to take the mark off. */
+export const PDF_READ_ONLY = 'read-only'
+
+export async function writePdfFile(filePath: string, bytes: Uint8Array, clearReadOnly = false): Promise<string | null> {
   try {
     const r =
       typeof window.__webviewAction !== 'function'
-        ? await serviceCall<{ ok?: boolean; error?: string }>('writePdfFile', { path: filePath, bytes: new Uint8Array(bytes) })
-        : await action<{ ok?: boolean; error?: string }>('writePdfFile', { filePath, bytes: bytesToBase64(bytes) })
+        ? await serviceCall<{ ok?: boolean; error?: string }>('writePdfFile', { path: filePath, bytes: new Uint8Array(bytes), clearReadOnly })
+        : await action<{ ok?: boolean; error?: string }>('writePdfFile', { filePath, bytes: bytesToBase64(bytes), clearReadOnly })
     return r?.ok ? null : r?.error || 'write failed'
   } catch (e) {
     return String(e)

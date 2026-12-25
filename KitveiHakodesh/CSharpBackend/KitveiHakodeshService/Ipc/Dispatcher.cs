@@ -595,7 +595,8 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<WritePdfTailArgs>(req.Args);
                     if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
-                    string? writeError = PdfIncrementalSaveWriter.WriteTail(full, a.Offset, a.Tail, a.Anchor, a.Length);
+                    string? writeError = PdfReadOnlyMark.Write(full, a.ClearReadOnly,
+                        () => PdfIncrementalSaveWriter.WriteTail(full, a.Offset, a.Tail, a.Anchor, a.Length));
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
                         ? new OkOrErrorResult { Ok = true }
                         : new OkOrErrorResult { Error = writeError }));
@@ -673,7 +674,8 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<WritePdfFileArgs>(req.Args);
                     if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
-                    string? writeError = PdfFileWriter.Write(full, a.Bytes, mustExist: true);
+                    string? writeError = PdfReadOnlyMark.Write(full, a.ClearReadOnly,
+                        () => PdfFileWriter.Write(full, a.Bytes, mustExist: true));
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
                         ? new OkOrErrorResult { Ok = true }
                         : new OkOrErrorResult { Error = writeError }));

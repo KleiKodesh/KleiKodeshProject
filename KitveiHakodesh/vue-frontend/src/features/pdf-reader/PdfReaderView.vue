@@ -17,6 +17,7 @@ import { usePdfZoomInput } from './usePdfZoomInput'
 import { usePdfHandTool } from './usePdfHandTool'
 import { usePdfPresentation } from './usePdfPresentation'
 import PdfPropertiesDialog from './PdfPropertiesDialog.vue'
+import PdfReadOnlyDialog from './PdfReadOnlyDialog.vue'
 import PdfPrintChoiceDialog from './PdfPrintChoiceDialog.vue'
 import AlertDialog from '@/components/AlertDialog.vue'
 import PdfOrganizerWindow from '@/features/pdf-organizer/PdfOrganizerWindow.vue'
@@ -1064,6 +1065,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @cancel="pdf.passwordRequest.value?.cancel()"
     />
     <AlertDialog v-if="pdf.scriptAlerts.value.length" :message="pdf.scriptAlerts.value[0]!" @close="pdf.scriptAlerts.value = pdf.scriptAlerts.value.slice(1)" />
+    <PdfReadOnlyDialog v-if="saving.readOnlyPrompt.isOpen.value" @choose="saving.readOnlyPrompt.answer" />
     <PdfPrintChoiceDialog v-if="printChoiceOpen" :can-save="saving.canSave.value" @choose="onPrintChoice" />
     <PdfPropertiesDialog
       v-if="showProperties && pdf.pdfDocument.value"

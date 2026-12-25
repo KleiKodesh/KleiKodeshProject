@@ -216,6 +216,9 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\NotebookFileDeletion.cs">
       <Link>Core\LocalFiles\NotebookFileDeletion.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfReadOnlyMark.cs">
+      <Link>Core\LocalFiles\PdfReadOnlyMark.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\PdfFileWriter.cs">
       <Link>Core\LocalFiles\PdfFileWriter.cs</Link>
     </Compile>
