@@ -166,3 +166,10 @@ Page numbers carry on across a new section break, unlike Word. The usage limit s
   (docxexport.cxx DocxExport::InitStyles). Starts with a Word run: what Word writes then.
 - Table steps 1 and 2 are on FDV undo-next-2 (f3e6fb88): a key in 2,000 rows 0.3 ms (was 24, local). Entering a table reads it whole
   once: 5.5 ms in 2,000 rows, 116 ms in 20,000 (local); if felt when measured in GitHub, the row index goes in the index file.
+- Page starts that depend on timing (found in golden 51692350357, older than the branch): document 1's tables of contents are flagged
+  dirty (0x8c), so we drop Word's saved result and build it from the headings indexed so far (WordFieldEvaluator.cs:388); the block is
+  marked provisional but the Pages view drops the mark (PagedBlock, FastDocViewPagedView.vue:177), so it is not measured again when the
+  index is complete. LibreOffice tests only 0x10 there (ww8par5.cxx:1622, 1946). Check in real Word first, then: keep the saved table or
+  not, and measure provisional blocks again. Document 2 also gives 4375 / 4376 pages: cause not looked for.
+- The Pages view may stop for good when a pass waits for the index ("try later", pagedLayout.ts:757 -> pagedView.ts:1064 isStalled, cleared only
+  by a jump or a reset): read in code, seen once in a verify warmup at page 721. Must go on by itself.
