@@ -13,6 +13,8 @@ export interface NotebookFile {
 /** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed). */
 export interface FastDocViewEditResult {
   blockCount: number
+  /** The copy's version with this edit in it (FastDocViewBlocks.version) */
+  version: number
   caretBlock: number
   /** 'insertTable' / 'table' / 'splitCell': the caret's place in `caretBlock` */
   caretOffset?: number
@@ -33,6 +35,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** 'replaceEach' / 'replacePlain' that kept the block count: the blocks really changed, [first, last] pairs (bounded); null: the whole range */
   changedBlocks?: number[] | null
+  /** an edit in place whose list paragraph that ends a section got its first text or lost its last: the blocks from this one on show other numbers; null: none */
+  renumbersFrom?: number | null
   /** 'undo' / 'redo': the block ranges the steps changed, in the order they were made (empty: nothing to undo) */
   blocksChanged?: FastDocViewBlocksChange[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */

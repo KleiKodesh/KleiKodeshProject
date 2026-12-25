@@ -137,7 +137,12 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         return true;
     }
 
-    public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
+    /// <summary>Per open copy: how many changes were made to it (none: 0). Read and raised under the copy's lock; a page tells by it which of its
+    /// edits a blocks reply holds. Each open copy counts its own: one another process or window opened is another copy.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _versions = new(StringComparer.Ordinal);
+
+    /// <summary>The blocks and the copy's version they were read at, in one step under its lock.</summary>
+    public FastDocViewBlocks Blocks(string documentId, int first, int count) =>
         Use(documentId, document =>
         {
             int start = Math.Max(0, first);
@@ -152,7 +157,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                     notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
                 blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
             }
-            return blocks;
+            return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), BlockCount = document.BlockCount, Blocks = blocks };
         });
 
     /// <summary>Notes [first, first + count) of the document's note references (body order) - the notes pane's own
@@ -487,6 +492,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void Close(string documentId)
     {
         _sections.TryRemove(documentId, out _);
+        _versions.TryRemove(documentId, out _);
         _compiledQueries.TryRemove(documentId, out _);
         _documents.Close(documentId);
     }

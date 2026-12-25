@@ -310,7 +310,7 @@ public sealed class Dispatcher(
                 case "fastDocViewBlocks":
                 {
                     var a = MsgPack.De<FastDocViewBlocksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Blocks(a.DocumentId, a.First, a.Count)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Blocks(a.DocumentId, a.First, a.Count)));
                 }
                 case "fastDocViewNotes":
                 {

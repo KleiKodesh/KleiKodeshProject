@@ -84,7 +84,7 @@ export function editRefusalReason(told: unknown): (typeof EDIT_REFUSAL_REASONS)[
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -568,11 +568,15 @@ export function useFastDocViewEditor(options: {
     return { block: at.block, offset: 0 }
   }
 
-  /** The drawn caret is in a list item and `type` acts on the item: Backspace at its start, Enter when it is empty. */
+  /** The drawn row is an empty paragraph that ends a section: a list item there shows no label (Word: it gets no number), only the file tells it is one
+   * (LibreOffice edtwin.cxx KEY_RETURN too asks the paragraph's rule, GetNumRuleAtCurrCursorPos, not its label). */
+  const isEmptySectionEnd = (root: Element) => !!root.querySelector('.section-break') && showsOnlyItsLabel(root)
+
+  /** The drawn caret is in a list item (or a paragraph that may be one: isEmptySectionEnd) and `type` acts on the item: Backspace at its start, Enter when it is empty. */
   function isListItemKey(type: string, at: Place): boolean {
     if (at.offset !== 0 || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
-    if (!element?.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`)) return false
+    if (!element || !(element.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`) || isEmptySectionEnd(element))) return false
     return type !== 'insertParagraph' || ((typing?.block === at.block ? typing.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
   }
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
@@ -691,16 +695,26 @@ export function useFastDocViewEditor(options: {
     }).catch((error) => console.error('[FastDocView] after a typed edit was saved, releasing its row failed', { block, error }))
   }
 
+  /** The drawing from the file that a failed edit asked for, while it runs. */
+  let drawingAgain: Promise<void> | null = null
+  function drawAgain(): void {
+    drawingAgain ??= session.reloadAll().catch((caught) => {
+      console.error('[FastDocView] drawing the document again failed', caught)
+      fastDocument.drawingAgainFailed(caught, drawAgain)
+    }).finally(() => { drawingAgain = null })
+  }
+
   /** A drawn edit failed: the page shows what the file does not hold; drawn from the file again. */
   function drawnEditFailed(error: unknown): void {
-    if (error instanceof FastDocViewEditSkipped) return
+    // after a failed one the owner skips the rest until the page is drawn from the file: that runs, or it failed and is tried again
+    if (error instanceof FastDocViewEditSkipped) return drawAgain()
     console.error('[FastDocView] an edit could not be saved', error)
     typing = null
     typedRootDirty()
     sentInFlight.allUnknown()        // drawn from the file again: the flights still out land later (and go then)
     lastTyping = null
     showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : messageOf(error), { variant: 'error', duration: 6000 })
-    void session.reloadAll().catch((caught) => console.error('[FastDocView] drawing the document again failed', caught))
+    drawAgain()
   }
   const sendTypingSoon = useDebounceFn(() => sendTyping(), 100, { maxWait: 500 })
 
@@ -1240,19 +1254,19 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A caret beside the section break an empty list item ends with (a click on its line: it is drawn after the paragraph)
-   * goes into the item: from beside it the browser makes Enter a line break. On Enter only: an arrow may stop there.
+   * A caret beside the section break an empty paragraph ends with (a click on its line: it is drawn after the paragraph)
+   * goes into the paragraph: from beside it the browser makes Enter a line break. On Enter only: an arrow may stop there.
    */
-  function caretOffItemsBreak(): void {
+  function caretOffSectionBreak(): void {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return
     const element = anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement
     const row = element?.closest<HTMLElement>(BLOCK_ROW)
     const root = row && rowTextRoot(row)
-    const paragraph = root?.querySelector('.list-marker')?.closest<HTMLElement>(PARAGRAPH_SELECTOR)
-    if (!root || !paragraph || paragraph.contains(anchor) || !root.querySelector('.section-break')) return
-    if (kindAt(rowBlock(row)) === 'paragraph' && showsOnlyItsLabel(root)) placeCaret(paragraph, 0)
+    const paragraph = root?.querySelector<HTMLElement>(PARAGRAPH_SELECTOR)
+    if (!root || !paragraph || paragraph.contains(anchor)) return
+    if (kindAt(rowBlock(row)) === 'paragraph' && isEmptySectionEnd(root)) placeCaret(paragraph, 0)
   }
 
   // The selection's place is read once for each change and handed to all it concerns (VS Code cursor.ts
@@ -2473,7 +2487,7 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
+    if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
