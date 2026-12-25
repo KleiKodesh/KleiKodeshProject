@@ -13,7 +13,8 @@ public sealed class FastDocViewChangedOutsideException(string detail)
 
 /// <summary>
 /// A format or style edit was refused (nothing changed). The message is "<see cref="Marker"/>:&lt;reason&gt;: detail", the reason
-/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, Other), so the page can say why.
+/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, Other), so the page can say why;
+/// data "block": the one that refused an edit of many (a Replace All), -1 when not told.
 /// </summary>
 public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.DocxEditRefusedException inner)
     : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner), ITypedServiceError
@@ -21,7 +22,10 @@ public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.Doc
     public const string Marker = "FastDocViewEditRefused";
 
     public string ErrorCode => Marker;
-    public IReadOnlyDictionary<string, string> ErrorData { get; } = new Dictionary<string, string> { ["reason"] = inner.Reason.ToString() };
+    public IReadOnlyDictionary<string, string> ErrorData { get; } = new Dictionary<string, string>
+    {
+        ["reason"] = inner.Reason.ToString(), ["block"] = inner.Block.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
 }
 
 /// <summary>

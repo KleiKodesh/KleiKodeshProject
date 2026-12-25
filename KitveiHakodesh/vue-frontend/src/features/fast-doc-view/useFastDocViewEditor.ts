@@ -418,7 +418,7 @@ export function useFastDocViewEditor(options: {
     const before = count()
     switch (action.action) {
       // a note: its paragraph's page alone (the endnotes after the text are drawn again by notesChanged)
-      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': case 'removeField': return { before, last: action.block }
+      case 'text': case 'split': case 'insertTable': case 'splitCell': case 'note': case 'deleteBeside': return { before, last: action.block }
       // a table deleted (its last rows or columns too): the block after takes its place
       case 'table': return { before, last: action.command.startsWith('delete') ? Math.min(action.block + 1, before - 1) : action.block }
       case 'replace': case 'format': case 'style': case 'createStyle': case 'paragraph': case 'sortParagraphs': case 'replaceMatches': case 'replaceEach': case 'replacePlain': return { before, last: action.endBlock }
@@ -788,12 +788,27 @@ export function useFastDocViewEditor(options: {
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
   let typedMarkerAt: Place | null = null
 
+  /** How many code units the character before (`backward`) or after `offset` has: a pair of surrogates is one. */
+  function characterLength(text: string, offset: number, backward: boolean): number {
+    const first = backward ? offset - 2 : offset
+    return first >= 0 && /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(first, first + 2)) ? 2 : 1
+  }
+
+  /**
+   * Backspace or Delete with nothing selected, within a paragraph: right after a field that is a range of text, or right before one, the field goes and its text stays (LibreOffice delete.cxx
+   * SwWrtShell::DelLeft / DelRight: the character there is the field mark's own), else one character. The service tells which: a key typed ahead has no drawing to ask.
+   */
+  async function deleteBeside(at: Place, backward: boolean, text?: string): Promise<Place> {
+    text ??= await session.paragraphText(at.block)
+    if (text[backward ? at.offset - 1 : at.offset] === CELL_MARK) return at       // a cell's edge: cells are never joined
+    const { caretOffset } = await editHere({ action: 'deleteBeside', block: at.block, offset: at.offset, length: characterLength(text, at.offset, backward), backward })
+    return { block: at.block, offset: caretOffset! }
+  }
+
   async function deleteBackward(at: Place): Promise<Place> {
     if (at.offset > 0) {
-      const text = await session.paragraphText(at.block)
-      if (text[at.offset - 1] === CELL_MARK) return at       // a cell's start: cells are never joined
-      const length = at.offset >= 2 && /[\uDC00-\uDFFF]/.test(text[at.offset - 1]!) && /[\uD800-\uDBFF]/.test(text[at.offset - 2]!) ? 2 : 1
-      return replace({ block: at.block, offset: at.offset - length }, at, '')
+      await checkEditable(at)
+      return deleteBeside(at, true)
     }
     // at a list item's start the marker goes first (LibreOffice edtwin.cxx KEY_BACKSPACE), the next Backspace joins
     if (await isListItem(at.block)) return leaveList(at.block)
@@ -808,10 +823,8 @@ export function useFastDocViewEditor(options: {
   async function deleteForward(at: Place): Promise<Place> {
     const length = await checkEditable(at.block)
     if (at.offset < length) {
-      const text = await session.paragraphText(at.block)
-      if (text[at.offset] === CELL_MARK) return at
-      const size = /[\uD800-\uDBFF]/.test(text[at.offset]!) && at.offset + 1 < length ? 2 : 1
-      return replace(at, { block: at.block, offset: at.offset + size }, '')
+      await checkEditable(at)
+      return deleteBeside(at, false)
     }
     const next = nextParagraph(at.block)
     if (next <= at.block || kindAt(next) === 'other' || kindAt(next) === 'table' || kindAt(at.block) === 'table') return at
@@ -981,7 +994,7 @@ export function useFastDocViewEditor(options: {
     const row = root.closest<HTMLElement>(BLOCK_ROW)
     if (!row) return false
     const block = rowBlock(row)
-    return composing.value || typing?.block === block || sentInFlight.stateOf(block) !== undefined
+    return (composing.value && lastTypedInto === root) || typing?.block === block || sentInFlight.stateOf(block) !== undefined
   }
   const redrawnRoots = new WeakSet<Element>()
   const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
@@ -1056,7 +1069,7 @@ export function useFastDocViewEditor(options: {
     // (an empty paragraph has no text on either side of a drawn part - a new paragraph's placeholder: typed in the page)
     if (kind === 'insert' && anchor && anchorRoot && afterEmptyDrawnPart(anchorRoot, anchor, selection!.anchorOffset)
         && domText(anchorRoot) !== '') return refuse('after a mark')
-    // right after a field the text takes the field's look (LibreOffice: the look of the character before), the browser's that of the text after it
+    // right after a field the text takes the field's look, as any character's before the caret (LibreOffice ndtxt.cxx SwTextNode::Update: an attribute ending there grows over the text); the browser's is that of the text after it
     if (kind === 'insert' && anchor && anchorRoot && drawnCharacterBeside(anchorRoot, anchor, selection!.anchorOffset, false)
         && domText(anchorRoot)[start.offset - 1] === FIELD_CHARACTER) return refuse('after a field')
     // at a link's edge the model types beside the link, the browser into it
@@ -2001,15 +2014,14 @@ export function useFastDocViewEditor(options: {
     if (target && targetPlaces?.[0]?.block === targetPlaces?.[1]?.block && isOverRows(target)) targetPlaces = null
     // a field is one character, whatever it shows (LibreOffice delete.cxx DelLeft); beside a page or column break the browser's range is empty (it draws the break as a block, and joins nothing): the model
     // takes the one character (VS Code cursorDeleteOperations.ts deleteLeft / deleteRight, LibreOffice delete.cxx DelLeft)
-    // right after a field that is a range of text, or right before one, the key takes the field and leaves its text (LibreOffice delete.cxx
-    // SwWrtShell::DelLeft / DelRight: the character there is the field mark's own, and nothing is selected)
+    // right after a field that is a range of text, or right before one, the key takes the field (deleteBeside), not what the browser would
     const forward = type === 'deleteContentForward'
     if ((forward || type === 'deleteContentBackward') && pendingInputs === 0 && !virtual && hostWindow.getSelection()?.isCollapsed && !lostTypingCaret()) {
       const root = caretRoot()
       const at = root && root.getElementsByClassName(FAST_DOC_VIEW_RANGE_FIELD_CLASS).length > 0 ? selectionPlaces()?.[0] : null
       if (at && rangeFieldBeside(root!, at.offset, forward)) {
         event.preventDefault()
-        run(unlessRefused(async () => { await editHere({ action: 'removeField', block: at.block, offset: at.offset, backward: !forward }); return at }))
+        run(unlessRefused(() => forward ? deleteForward(at) : deleteBackward(at)))
         return
       }
     }
@@ -3529,7 +3541,7 @@ export function useFastDocViewEditor(options: {
    * Types keys left at close, in order, from `at` (null: not known, they are dropped). A cut reads its range (documentEnd: a couple
    * of blocks) and writes the clipboard first: the keys after it are typed once that is done, so none overtakes it.
    */
-  function typeClosingKeys(waiting: FastDocViewReplayedInput[], at: Place | null, dropped: number, sent: Promise<boolean>[] = []): Promise<void> {
+  function typeClosingKeys(waiting: FastDocViewReplayedInput[], at: Place | null, dropped: number, sent: Promise<unknown>[] = []): Promise<void> {
     for (let index = 0; index < waiting.length; index++) {
       const input = waiting[index]!
       if (input.cut) {
@@ -3554,9 +3566,10 @@ export function useFastDocViewEditor(options: {
         // within the paragraph (the char before; a surrogate pair is one); a join at its start is dropped
         const known = session.knownText(place.block)
         if (known?.[place.offset - 1] === CELL_MARK) continue       // a cell's start: nothing to delete
-        const size = place.offset > 1 && known !== undefined && /[\uDC00-\uDFFF]/.test(known[place.offset - 1] ?? '') ? 2 : 1
-        sent.push(sendClosing({ action: 'text', block: place.block, offset: place.offset - size, length: size, text: '' }, input.type))
-        at = { block: place.block, offset: place.offset - size }
+        const rest = waiting.slice(index + 1)
+        const made = sendClosing({ action: 'deleteBeside', block: place.block, offset: place.offset, length: characterLength(known ?? '', place.offset, true), backward: true }, input.type)
+        // where the caret is after it only the service knows (a field, or a character); refused: no key is typed after it
+        return made.then((after) => typeClosingKeys(rest, after && { block: place.block, offset: after.caretOffset! }, dropped, [...sent, made]))
       } else dropped++
     }
     if (dropped) {
@@ -3593,14 +3606,14 @@ export function useFastDocViewEditor(options: {
     }
   }
 
-  /** One edit of a key typed while closing: a throw or a rejection logged, the flush always goes on. Resolves whether it was made. */
-  function sendClosing(action: FastDocViewEditAction, inputType: string): Promise<boolean> {
+  /** One edit of a key typed while closing: a throw or a rejection logged, the flush always goes on. Null: it was not made. */
+  function sendClosing(action: FastDocViewEditAction, inputType: string): Promise<Awaited<ReturnType<typeof session.edit>> | null> {
     const failed = (error: unknown) => {
       console.error('[FastDocView] a key typed while closing was not saved', { inputType, action, error })
-      return false
+      return null
     }
     try {
-      return editHere(action).then(() => true, failed)
+      return editHere(action).catch(failed)
     } catch (error) {
       return Promise.resolve(failed(error))
     }
@@ -4145,8 +4158,8 @@ export function useFastDocViewEditor(options: {
     if (type === 'deleteContentBackward' || type === 'deleteWordBackward') {
       if (at.offset > 0) {
         const known = await session.paragraphText(at.block)
-        const from = type === 'deleteWordBackward' ? wordEdge(known, at.offset, true)
-          : at.offset - (at.offset > 1 && /[\uDC00-\uDFFF]/.test(known[at.offset - 1] ?? '') ? 2 : 1)
+        if (type === 'deleteContentBackward') return deleteBeside(at, true, known)
+        const from = wordEdge(known, at.offset, true)
         await editHere({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
         return { block: at.block, offset: from }
       }
@@ -4163,8 +4176,8 @@ export function useFastDocViewEditor(options: {
     if (type === 'deleteContentForward' || type === 'deleteWordForward') {
       const known = await session.paragraphText(at.block)
       if (at.offset < known.length) {
-        const to = type === 'deleteWordForward' ? wordEdge(known, at.offset, false)
-          : at.offset + (/[\uD800-\uDBFF]/.test(known[at.offset] ?? '') && at.offset + 1 < known.length ? 2 : 1)
+        if (type === 'deleteContentForward') return deleteBeside(at, false, known)
+        const to = wordEdge(known, at.offset, false)
         await editHere({ action: 'text', block: at.block, offset: at.offset, length: to - at.offset, text: '' })
         return at
       }

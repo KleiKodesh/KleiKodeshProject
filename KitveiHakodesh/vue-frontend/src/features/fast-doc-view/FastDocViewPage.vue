@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -98,7 +98,7 @@ import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
-import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { editRefusalReason, useFastDocViewEditor } from './useFastDocViewEditor'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1055,6 +1055,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
   replace: (action, opens) => editor!.replaceMatches(action, opens),
+  refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
@@ -1062,7 +1063,9 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    showToast(refusedBlock(error) !== null
+      ? t('fastDocView.findReplace.refused', { reason: t(`fastDocView.formatBar.refusedReason.${editRefusalReason(typedServiceError(error)!.data.reason)}`) })
+      : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())

@@ -9,7 +9,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// fastDocViewEdit: one edit of an open .docx (FastDocView docs/EDITING-PLAN.md). <see cref="Action"/>:
 /// "start" (attach the crash journal; unsaved edits from a crash are replayed), "text" (replace <see cref="Length"/>
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
-/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "removeField" (Backspace right after, or Delete right before, a field that is a range of text: it goes, its text stays), "replace" (paste / typing over a selection: from
+/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "deleteBeside" (Backspace or Delete with nothing selected: right after, or right before, a field that is a range of text the field goes and its text stays, else the <see cref="Length"/> characters there), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "deleted" (the same once
@@ -42,7 +42,7 @@ public sealed class FastDocViewEditArgs
     public string? NoteRestart { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
-    /// <summary>"removeField": the field ends at <see cref="Offset"/>; else it begins there.</summary>
+    /// <summary>"deleteBeside": what ends at <see cref="Offset"/> goes; else what begins there.</summary>
     public bool Backward { get; set; }
     public int Length { get; set; }
     public string? Text { get; set; }
@@ -426,7 +426,7 @@ public sealed class FastDocViewEditResult
     public int Version { get; set; }
     /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
     public int CaretBlock { get; set; } = -1;
-    /// <summary>"insertTable" / "table" / "splitCell": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
+    /// <summary>"insertTable" / "table" / "splitCell" / "deleteBeside": the caret's place in <see cref="CaretBlock"/>'s text.</summary>
     public int CaretOffset { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
@@ -1017,8 +1017,10 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
-                case "removeField":
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward));
+                case "deleteBeside":
+                    int deletedFrom = args.Backward ? args.Offset - args.Length : args.Offset;
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
+                    if (!outcome.Changed) outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, args.Length, "")) with { CaretOffset = deletedFrom };
                     caret = args.Block;
                     break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;

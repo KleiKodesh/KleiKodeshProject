@@ -207,6 +207,22 @@ export async function runFieldTyping({ page, check, waitFor, root, consoleErrors
       return 'ok'
     }, 120_000)
 
+    await check(`field typing: ${view}, keys typed ahead after a field that is text: the letter, then the field, never the field's letters`, async () => {
+      const fields = () => inBlock(CITED, (root) => root.querySelectorAll('.range-field').length)
+      await idle()
+      if (await fields() !== 1) throw new Error('the undo did not bring the field back')
+      await home(CITED)
+      await press('ArrowLeft', 7)
+      // no wait between them: the second Backspace is asked before the first is drawn
+      await Promise.all([page.keyboard.type('x'), page.keyboard.press('Backspace'), page.keyboard.press('Backspace')])
+      await waitFor('the field gone', async () => await fields() === 0, 10_000, 20)
+      await idle()
+      await shows(CITED, 'ראה ספר שם')
+      for (let i = 0; i < 6 && await fields() !== 1; i++) { await page.keyboard.press('Control+z'); await idle(); await frame() }
+      await undoTo(CITED, 'ראה ספר שם')
+      return 'ok'
+    }, 60_000)
+
     await check(`field typing: ${view}, the first paragraph of a contents field is refused and the user told`, async () => {
       await home(CONTENTS)
       await page.keyboard.type('x')

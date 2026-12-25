@@ -89,6 +89,11 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
+/** The block that refused an edit of many (a Replace All); null: not told, or another error. */
+export const refusedBlock = (error: unknown): number | null => {
+  const block = isEditRefused(error) ? Number(typedServiceError(error)!.data.block ?? -1) : -1
+  return block >= 0 ? block : null
+}
 /** The service's error when an edit's place is past the paragraph's text or runs (the page and the file disagree). */
 export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsideParagraph'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
@@ -106,8 +111,8 @@ export type FastDocViewEditAction =
   | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
-  /** The field that is a range of text and ends (`backward`) or begins at `offset`: gone, its text stays. */
-  | { action: 'removeField'; block: number; offset: number; backward: boolean }
+  /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the `length` characters there. `caretOffset` tells which. */
+  | { action: 'deleteBeside'; block: number; offset: number; length: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[] }
