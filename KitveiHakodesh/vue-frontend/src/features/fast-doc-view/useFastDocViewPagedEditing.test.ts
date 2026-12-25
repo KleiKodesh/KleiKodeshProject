@@ -32,9 +32,9 @@ function opened() {
   let tell: BlocksChanged = () => {}
   const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {} }
   scope = effectScope()
-  scope.run(() => useFastDocViewPagedEditing({
+  const editing = scope.run(() => useFastDocViewPagedEditing({
     host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} },
-  } as unknown as Options))
+  } as unknown as Options))!
   /** The browser drew a key in block 4 and the editor holds it. */
   const type = () => {
     held.add(4)
@@ -42,8 +42,31 @@ function opened() {
     host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
     calls.length = 0
   }
-  return { held, calls, type, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {} } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach) }
+  return { held, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {} } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach) }
 }
+
+describe('the pages behind an edit, in the Pages view', () => {
+  it('an Enter: the blocks from it on wait for its layout, those before it do not; two edits: for both', async () => {
+    const { pages, editing, edit } = opened()
+    const layouts: (() => void)[] = []
+    pages.blocksChanged.mockImplementation(() => new Promise((resolve) => { layouts.push(() => resolve(null)) }))
+    expect(editing.renumbered(4)).toBeNull()
+    edit(4, 4, 5)
+    expect(editing.renumbered(3)).toBeNull()
+    let isTold = false
+    void editing.renumbered(4)!.then(() => { isTold = true })
+    edit(5, 5, 6)
+    layouts[0]!()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(isTold).toBe(true)              // block 4 is before the second edit
+    expect(editing.blockElement(4)).not.toBeNull()
+    void editing.renumbered(6)!.then(() => { isTold = false })
+    layouts[1]!()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(isTold).toBe(false)
+    expect(editing.renumbered(6)).toBeNull()
+  })
+})
 
 describe('what an edit reaches, in the Pages view', () => {
   it('a letter that changes numbers after it, the typed block held: they are read once it is let go', () => {

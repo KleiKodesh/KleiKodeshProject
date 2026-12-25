@@ -52,13 +52,28 @@ export function useFastDocViewPagedEditing(options: {
    * later one overtook settles with that one (PagedView.blocksChanged).
    */
   const renumbering = new Map<number, number>()
+  /** Told when a change's pages are laid out (renumbered). */
+  let layoutWaits: (() => void)[] = []
+  function tellLaidOut(): void {
+    const told = layoutWaits
+    layoutWaits = []
+    for (const tell of told) tell()
+  }
+  onScopeDispose(() => { renumbering.clear(); tellLaidOut() })
+  const isBehind = (index: number) => [...renumbering.values()].some((pending) => index >= pending)
+
+  /** Settles once block `index`'s copies carry its number again (blockElement finds them); null: they do now. */
+  function renumbered(index: number): Promise<void> | null {
+    if (!isBehind(index)) return null
+    return new Promise<void>((resolve) => { layoutWaits.push(resolve) }).then(() => renumbered(index) ?? undefined)
+  }
 
   /** Block `index`'s copy the editor works in: the one the selection is in, else one a page shows, else any; none while the pages are behind the blocks. */
   function blockElement(index: number): HTMLElement | null {
     // only the blocks a pending change renumbers (from its first block on) have stale copies; a change within the same
     // blocks keeps every copy's number (VS Code viewLayer.ts VisibleLinesCollection: onLinesChanged keeps the line DOM,
     // onLinesInserted / onLinesDeleted shift the numbers)
-    for (const pending of renumbering.values()) if (index >= pending) return null
+    if (isBehind(index)) return null
     const copies = copiesOf(index)
     if (copies.length <= 1) return copies[0] ?? null
     const anchor = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
@@ -77,7 +92,7 @@ export function useFastDocViewPagedEditing(options: {
 
   /** The copy of block `index` whose page shows the text at `offset` (each page holds a whole copy, the parts of other pages hidden), or null. */
   function copyShowing(index: number, offset: number): HTMLElement | null {
-    for (const pending of renumbering.values()) if (index >= pending) return null
+    if (isBehind(index)) return null
     return copiesOf(index).find((copy) => isShown(boxAt(copy, offset) ?? undefined, copy)) ?? null
   }
 
@@ -312,13 +327,14 @@ export function useFastDocViewPagedEditing(options: {
     if (newLast !== oldLast) renumbering.set(version, first)
     const settled = () => { renumbering.delete(version) }
     pages.blocksChanged(first, oldLast, newLast, now, keep)
-      .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
+      .then(() => { settled(); options.editor()?.keepCaret(); showCaret(); tellLaidOut() }, (error: unknown) => {
         settled()
+        tellLaidOut()
         console.error('[FastDocView] laying out the pages after an edit failed', { first, oldLast, newLast, error })
       })
     readDueNow()
   })
   onScopeDispose(stop)
 
-  return { blockElement, copyShowing, isShownAt, pageFilled }
+  return { blockElement, copyShowing, renumbered, isShownAt, pageFilled }
 }
