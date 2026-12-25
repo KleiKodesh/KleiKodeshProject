@@ -332,12 +332,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
-  /** Save As: the document as it is now written to `targetPath`; this file keeps what it had when this was its only view. */
+  /**
+   * Save As: the document as it is now written to `targetPath`, which goes on with its undo when it is opened for editing; this file keeps
+   * what it had when this was its only view.
+   */
   function saveAs(targetPath: string): Promise<void> {
     for (const view of views) view.beforeRedraw()
     return enqueue(async () => {
       if (!summary.value) throw new Error('The file is not open.')
-      await onOpenCopy((id) => fastDocViewSaveEditsAsCopy(id, targetPath))
+      const { value: saved } = await onOpenCopy((id) => fastDocViewSaveEditsAsCopy(id, targetPath))
+      if (saved.undoDropped) firstView()?.notify('undoDropped')
       savedElsewhere = views.size <= 1
     })
   }
@@ -367,7 +371,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const isAgain = !!copy
     try { return await openCopyOf(filePath) } finally { if (isAgain) opens++ }
   }
-  async function openCopyOf(filePath: string): Promise<{ recovered: boolean }> {
+  async function openCopyOf(filePath: string, isRetry = false): Promise<{ recovered: boolean }> {
     const previous = copy
     // a stale copy (changed on disk, service restarted): the open below must not attach to it
     previous?.retire()
@@ -377,7 +381,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     opened.tellsChanges(settled)
     void previous?.release().catch((error) => console.error('[notebooks] closing the stale copy failed', error))
     summary.value = opened.summary
-    const started = await startEditing()
+    let started: FastDocViewEditResult
+    try {
+      started = await startEditing()
+    } catch (error) {
+      // the copy another view held is of the file before it was written over (a Save As onto it): opened again, once
+      if (isRetry || !isFastDocViewSourceChangedError(error)) throw error
+      return openCopyOf(filePath, true)
+    }
     if (started.droppedEdits) droppedEditsPaths.add(filePath)
     if (started.rescuedPath) rescuedPaths.set(filePath, started.rescuedPath)
     tellRescued(firstView())
@@ -422,7 +433,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       const saved = await fastDocViewSaveEdits(id, true)
       if (saved.summary) {
         adoptSaved(saved)
-        await startEditing()
+        await onOpenCopy(startEditing)
         await reloadBlocks(await blockCount())
         return
       }
@@ -846,7 +857,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     } finally { isSaving = false }
     toldFileBusy = false
     adoptSaved(saved)
-    await startEditing()
+    await onOpenCopy(startEditing)      // (changed again since: opened again)
   }
 
   /** The save after a refused one; a user's file no view shows any more is let go once it is written. */

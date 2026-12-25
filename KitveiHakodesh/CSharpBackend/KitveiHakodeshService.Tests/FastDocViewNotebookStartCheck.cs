@@ -129,17 +129,7 @@ public static class FastDocViewNotebookStartCheck
         string body = string.Concat(Enumerable.Range(0, 300).Select(i => i % 50 == 3
             ? $"<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>part {i} ab</w:t></w:r></w:p>"
             : $"<w:p><w:r><w:t>line {i}{(i % 25 == 9 ? " ab" : "")}</w:t></w:r></w:p>"));
-        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
-        {
-            void Entry(string entry, string text)
-            {
-                using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
-                writer.Write(text);
-            }
-            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
-            Entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
-            Entry("word/document.xml", $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
-        }
+        WriteDocx(path, body);
 
         using var documents = new FastDocViewOpenDocuments();
         FastDocViewSummary opened = documents.Open(path);
@@ -237,6 +227,107 @@ public static class FastDocViewNotebookStartCheck
             }
         }
         Console.WriteLine(failures == 0 ? "Replace All undo / redo selftest: all ok" : $"Replace All undo / redo selftest: {failures} FAILED");
+        return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>A .docx of <paramref name="body"/>'s paragraphs alone.</summary>
+    private static void WriteDocx(string path, string body)
+    {
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            void Entry(string entry, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(entry).Open(), new System.Text.UTF8Encoding(false));
+                writer.Write(text);
+            }
+            Entry("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
+            Entry("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+            Entry("word/document.xml", $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>");
+        }
+    }
+
+    /// <summary>
+    ///   --fastdocview-save-as-undo-selftest: Save As goes on with its undo in the new file, whether the old one is closed first or not, and over a file that
+    /// another copy had open; a file another program changed is told before an edit when nothing is unsaved, and left to the user when something is.
+    /// </summary>
+    public static int RunSaveAsUndoSelftest()
+    {
+        int failures = 0;
+        void Expect(bool ok, string what)
+        {
+            if (!ok) failures++;
+            Console.WriteLine((ok ? "  ok:   " : "  FAIL: ") + what);
+        }
+        string folder = Path.Combine(AppContext.BaseDirectory, "TestOutput", "save-as-undo");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "first.docx"), target = Path.Combine(folder, "second.docx");
+        string Body(string word) => string.Concat(Enumerable.Range(0, 50).Select(i => $"<w:p><w:r><w:t>{word} {i}</w:t></w:r></w:p>"));
+        WriteDocx(path, Body("line"));
+
+        using var documents = new FastDocViewOpenDocuments();
+        FastDocViewEditResult Edit(string id, string action, int block = 0, string? text = null) =>
+            documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = action, Block = block, Text = text });
+        string TextOf(string id, int block) => documents.ParagraphText(id, block);
+        bool IsChanged(Action action)
+        {
+            try { action(); return false; }
+            catch (FastDocViewSourceChangedException) { return true; }
+        }
+
+        string first = documents.Open(path).DocumentId;
+        Edit(first, "start");
+        Edit(first, "text", 3, "saved ");
+        first = documents.SaveEdits(new FastDocViewSaveEditsArgs { DocumentId = first }).Summary!.DocumentId;
+        Edit(first, "start");
+        Edit(first, "text", 7, "typed ");
+        foreach (bool closesFirst in new[] { false, true })
+        {
+            string of = closesFirst ? "the old file closed first" : "the old file still open";
+            FastDocViewSaveCopyResult copied = documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = first, TargetPath = target });
+            Expect(copied is { TextOnly: false, UndoDropped: false }, $"Save As, {of}: written with its undo");
+            if (closesFirst) { Edit(first, "revert"); documents.Close(first); }
+            string second = documents.Open(target).DocumentId;
+            FastDocViewEditResult started = Edit(second, "start");
+            Expect(started is { CanUndo: true, HasEdits: false }, $"{of}: the new file has nothing unsaved, and undo");
+            Edit(second, "undo");
+            Expect(TextOf(second, 7) == "line 7" && TextOf(second, 3) == "saved line 3", $"{of}: the last edit is undone in it ({TextOf(second, 7)})");
+            Expect(!Edit(second, "undo").CanUndo && TextOf(second, 3) == "line 3", $"{of}: and the one before the old file's save ({TextOf(second, 3)})");
+            if (!closesFirst) Expect(TextOf(first, 7) == "typed line 7" && Edit(first, "flush") is { HasEdits: true, CanUndo: true }, "the old file keeps its edits and undo");
+            Edit(second, "revert");
+            documents.Close(second);
+        }
+
+        // a reader tab has the target open when it is written over: its copy is told to be old when it is to be edited
+        first = documents.Open(path).DocumentId;
+        Edit(first, "start");
+        Edit(first, "text", 9, "over ");
+        string reader = documents.Open(target).DocumentId;
+        documents.SaveEditsAsCopy(new FastDocViewSaveCopyArgs { DocumentId = first, TargetPath = target });
+        Expect(IsChanged(() => Edit(reader, "start")), "a copy opened before the Save As over its file is told to be old");
+        string again = documents.Open(target).DocumentId;
+        Edit(again, "start");
+        Edit(again, "undo");
+        Expect(TextOf(again, 9) == "line 9", $"opened again, it goes on with the undo ({TextOf(again, 9)})");
+
+        // changed by another program: with an edit unsaved it is the user's to decide, with none the copy is old
+        WriteDocx(target + ".new", Body("other"));
+        File.Move(target + ".new", target, overwrite: true);
+        Expect(!IsChanged(() => Edit(again, "text", 1, "a ")) && Edit(again, "flush").HasEdits, "with an undo unsaved, the edit goes on");
+        Expect(documents.SaveEdits(new FastDocViewSaveEditsArgs { DocumentId = again }).ChangedOutside, "and the save asks");
+        Edit(again, "revert");
+        documents.Close(again);
+        again = documents.Open(target).DocumentId;
+        Edit(again, "start");
+        WriteDocx(target + ".new", Body("newer"));
+        File.Move(target + ".new", target, overwrite: true);
+        Expect(IsChanged(() => Edit(again, "text", 1, "a ")), "with nothing unsaved, an edit tells that the file is another now");
+        again = documents.Open(target).DocumentId;
+        FastDocViewEditResult anew = Edit(again, "start");
+        Expect(anew is { Recovered: false, DroppedEdits: false, CanUndo: false } && TextOf(again, 1) == "newer 1", $"opened again: the file's text, no edits told of ({TextOf(again, 1)})");
+        Edit(again, "revert");
+        Edit(first, "revert");
+        Console.WriteLine(failures == 0 ? "Save As undo selftest: all ok" : $"Save As undo selftest: {failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
 

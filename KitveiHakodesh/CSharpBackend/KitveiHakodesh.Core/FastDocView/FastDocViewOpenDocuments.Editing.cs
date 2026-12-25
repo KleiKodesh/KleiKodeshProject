@@ -525,6 +525,8 @@ public sealed class FastDocViewSaveCopyResult
     public string Path { get; set; } = "";
     /// <summary>The file changed outside so this body no longer fits its other parts: the copy holds the text, without formatting, pictures or notes.</summary>
     public bool TextOnly { get; set; }
+    /// <summary>Save As: the new file starts with no undo, because the old text it needs could not be kept (a full disk) or only the text was.</summary>
+    public bool UndoDropped { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -609,17 +611,47 @@ public sealed partial class FastDocViewOpenDocuments
         })) { }
         lock (_startGates.GetOrAdd(path, _ => new object()))
         {
+            // a copy a reader tab opened before the file was written over (a Save As onto it): told, so the page opens the file as it is now
+            Use(args.DocumentId, document => { Editable(document).ThrowIfChangedOutsideUnedited(); return 0; });
             // A page that reloaded (or a window that went away) left its copy open with the journal attached: the newest
             // copy takes the document over, and the journal brings back what the old one had not saved. Only copies being
             // edited are closed: read-only copies of the file belong to other views (shared tabs) and stay open.
             _documents.CloseOtherEditingCopiesOf(args.DocumentId);
             bool unreadable = false;
-            string? rescued = Use(args.DocumentId, document => Editable(document).IsEditing) ? null : RescueEdits(path, out unreadable);
+            bool isEditing = Use(args.DocumentId, document => Editable(document).IsEditing);
+            string? rescued = isEditing ? null : RescueEdits(path, out unreadable);
+            if (!isEditing) TakeSavedAsHistory(args.DocumentId, path);
             FastDocViewEditResult started = ApplyEditAction(args);
             started.RescuedPath = rescued;
             started.DroppedEdits |= unreadable;
             return started;
         }
+    }
+
+    /// <summary>
+    /// The undo histories of files a Save As wrote, by path, until the file is opened for editing: the document goes on in it, undo too
+    /// (LibreOffice objstor.cxx SfxObjectShell::DoSaveCompleted). Closed with the service, or when another Save As writes the file.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DocxEditHistory> _savedAsHistories = new(StringComparer.OrdinalIgnoreCase);
+
+    private void KeepSavedAsHistory(string path, DocxEditHistory? history)
+    {
+        if (_savedAsHistories.TryRemove(path, out DocxEditHistory? older)) older.Dispose();
+        if (history is not null && !_savedAsHistories.TryAdd(path, history)) history.Dispose();
+    }
+
+    /// <summary>The copy that starts being edited goes on with the history its file was written with (before its journal is attached); a file changed since has none.</summary>
+    private void TakeSavedAsHistory(string documentId, string path)
+    {
+        if (!_savedAsHistories.TryRemove(path, out DocxEditHistory? history)) return;
+        try { Use(documentId, document => { Editable(document).AdoptEditHistory(history); return 0; }); }
+        catch (DocxEditRefusedException exception) { HandledErrorLog.Report("Save As: the file changed since, its undo is not taken over", exception); }
+        catch { history.Dispose(); throw; }
+    }
+
+    private void DisposeSavedAsHistories()
+    {
+        foreach (string path in _savedAsHistories.Keys) KeepSavedAsHistory(path, null);
     }
 
     /// <summary>Where a rescued version goes when the document's own folder cannot be written.</summary>
@@ -723,6 +755,8 @@ public sealed partial class FastDocViewOpenDocuments
         {
             waited = total.Elapsed.TotalMilliseconds;
             DocxWindowedDocument docx = Editable(document);
+            // nothing unsaved and the file is another now (Word saved it): the page opens it again (VS Code reloads a model that is not dirty)
+            if (args.Action is not ("start" or "flush" or "revert")) docx.ThrowIfChangedOutsideUnedited();
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
             bool recovered = false, dropped = false, outlineKept = false;
@@ -1288,7 +1322,7 @@ public sealed partial class FastDocViewOpenDocuments
     }
 
     /// <summary>Save As: written beside the target first, then moved over it, so a failed write leaves a file there as it was.</summary>
-    private static FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)
+    private FastDocViewSaveCopyResult SaveAs(DocxWindowedDocument docx, string path, string target)
     {
         if (!string.Equals(Path.GetExtension(target), ".docx", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Only a .docx is written: " + target);
@@ -1299,7 +1333,9 @@ public sealed partial class FastDocViewOpenDocuments
         {
             bool textOnly = docx.SaveEditsAsCopy(written);
             File.Move(written, target, overwrite: true);
-            return new FastDocViewSaveCopyResult { Path = target, TextOnly = textOnly };
+            DocxEditHistory? history = textOnly ? null : docx.CopyEditHistory(target);
+            KeepSavedAsHistory(target, history);
+            return new FastDocViewSaveCopyResult { Path = target, TextOnly = textOnly, UndoDropped = history is null && (docx.CanUndo || docx.CanRedo) };
         }
         finally
         {

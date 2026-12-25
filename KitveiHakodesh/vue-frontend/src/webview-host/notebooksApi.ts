@@ -502,6 +502,8 @@ export interface FastDocViewSaveCopyResult {
   path: string
   /** the file changed outside so this version no longer fits its other parts: only the text was kept */
   textOnly: boolean
+  /** Save As: the new file starts with no undo (the old text it needs could not be kept, or only the text was) */
+  undoDropped: boolean
 }
 
 /**
