@@ -548,6 +548,33 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
   }
 
+  /** Where an edit puts something in (nothing taken out): its paragraph, the text it had when the edit was made (undefined: not known), and the opening of the file it was made on. */
+  interface PlaceOfEdit { block: number; text: string | undefined; opens: number }
+
+  /** The place of `action`, an edit that puts something in at a place; null: another edit (one that takes text is refused by the editor, atTurn). A drawn one's text is in the cache already. */
+  function placeOf(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit): PlaceOfEdit | null {
+    if (!(action.action === 'split' || action.action === 'insertTable' || action.action === 'insertNote' || (action.action === 'text' && action.length === 0))) return null
+    const { block } = action
+    let text = drawn ? drawn.text : knownText(view, block)
+    if (drawn && action.action === 'text' && text !== undefined) text = text.slice(0, action.offset) + text.slice(action.offset + action.text.length)
+    if (drawn && action.action === 'split') {
+      const first = paragraphTexts.get(block), second = paragraphTexts.get(block + 1)
+      text = first === undefined || second === undefined ? undefined : first + second
+    }
+    return { block, text, opens }
+  }
+
+  /**
+   * The file was opened again since the edit was made (another program saved it): the edit goes in only where its paragraph reads as it did then, else its
+   * place would be in another text. VS Code opens a file changed on the disk again before a key can be typed on the old text, and moves the cursor by the
+   * difference (textFileEditorModelManager.ts onDidFilesChange, modelService.ts updateModel); here it is found out by the edit.
+   * Two paragraphs that read the same (empty ones) are not told apart.
+   */
+  async function checkPlace(id: string, place: PlaceOfEdit): Promise<void> {
+    if (place.text === undefined || place.block >= (copy?.summary.blockCount ?? 0) || await fastDocViewParagraphText(id, place.block) !== place.text)
+      throw new FastDocViewTextChanged('The paragraph the edit was made in is another one in the file opened again.')
+  }
+
   function editAtTurn(atTurn: () => FastDocViewEditAction | null): FastDocViewEditAction {
     const action = atTurn()
     if (!action) throw new FastDocViewTextChanged('What the edit was for changed before its turn.')
@@ -562,6 +589,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult> {
     if (drawn?.text !== undefined && action.action === 'text') paragraphTexts.set(action.block, drawn.text)
+    const place = placeOf(view, action, drawn)
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     let shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
     if (drawn) view.ahead++
@@ -579,7 +607,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           if (now !== action) shape = view.shapeOf?.(now) ?? { before: countOf(view), last: lastBlockOf(view, now) }
           action = now
         }
-        return await applyEdit(view, action, drawn, shape, madeBy, atTurn)
+        return await applyEdit(view, action, drawn, shape, madeBy, atTurn, place)
       } catch (error) {
         if (drawn) {
           view.failed = true
@@ -620,7 +648,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * it, so the file must reach that count). Edits the view drew later are not in the file yet: not counted here.
    */
   async function applyEdit(view: NotebookView, action: FastDocViewEditAction, drawnAs: NotebookDrawnEdit | undefined,
-                           shape: { before: number; last: number }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult> {
+                           shape: { before: number; last: number }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, place?: PlaceOfEdit | null): Promise<FastDocViewEditResult> {
     const drawn = !!drawnAs
     let { before, last } = shape
     const versionBefore = copy?.summary.version
@@ -656,7 +684,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     editTrail('apply', () => ({ action, drawn: drawnAs?.text ?? null, cached: 'block' in action ? paragraphTexts.get(action.block) ?? null : null }))
     const sent = performance.now()
     let isTried = false
-    const { value: result, reopened } = await onOpenCopy((id) => {
+    const { value: result, reopened } = await onOpenCopy(async (id) => {
+      if (place && place.opens !== opens) await checkPlace(id, place)
       if (atTurn && isTried) action = editAtTurn(atTurn)
       isTried = true
       return fastDocViewEdit(id, action)

@@ -323,7 +323,7 @@ export function useFastDocViewEditor(options: {
       return null
     }
   }
-  /** The edit takes or changes text that is there: never text of another opening of the file. (Text typed at a caret goes in all the same.) */
+  /** The edit takes or changes text that is there: never text of another opening of the file. (What is put in at a caret, the owner checks: useNotebookDocument.ts checkPlace.) */
   const isForText = (action: FastDocViewEditAction) => 'block' in action && action.action !== 'split' && action.action !== 'insertTable' && action.action !== 'insertNote' && !(action.action === 'text' && action.length === 0)
 
   // ---- The virtual selection (Ctrl+A, Ctrl+Shift+Home / End): its ends, and the DOM selection drawn for it ----
