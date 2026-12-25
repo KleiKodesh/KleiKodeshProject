@@ -715,11 +715,15 @@ export function useFastDocViewEditor(options: {
     return { block: at.block, offset: 0 }
   }
 
-  /** The drawn caret is in a list item and `type` acts on the item: Backspace at its start, Enter when it is empty. */
+  /** The drawn row is an empty paragraph that ends a section: a list item there shows no label (Word: it gets no number), only the file tells it is one
+   * (LibreOffice edtwin.cxx KEY_RETURN too asks the paragraph's rule, GetNumRuleAtCurrCursorPos, not its label). */
+  const isEmptySectionEnd = (root: Element) => !!root.querySelector('.section-break') && showsOnlyItsLabel(root)
+
+  /** The drawn caret is in a list item (or a paragraph that may be one: isEmptySectionEnd) and `type` acts on the item: Backspace at its start, Enter when it is empty. */
   function isListItemKey(type: string, at: Place): boolean {
     if (at.offset !== 0 || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
-    if (!element?.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`)) return false
+    if (!element || !(element.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`) || isEmptySectionEnd(element))) return false
     return type !== 'insertParagraph' || ((typing?.block === at.block ? typing.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
   }
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
@@ -1421,19 +1425,19 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A caret beside the section break an empty list item ends with (a click on its line: it is drawn after the paragraph)
-   * goes into the item: from beside it the browser makes Enter a line break. On Enter only: an arrow may stop there.
+   * A caret beside the section break an empty paragraph ends with (a click on its line: it is drawn after the paragraph)
+   * goes into the paragraph: from beside it the browser makes Enter a line break. On Enter only: an arrow may stop there.
    */
-  function caretOffItemsBreak(): void {
+  function caretOffSectionBreak(): void {
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     if (!selection?.isCollapsed || !anchor || composing.value || !host.value?.contains(anchor)) return
     const element = anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement
     const row = element?.closest<HTMLElement>(BLOCK_ROW)
     const root = row && rowTextRoot(row)
-    const paragraph = root?.querySelector('.list-marker')?.closest<HTMLElement>(PARAGRAPH_SELECTOR)
-    if (!root || !paragraph || paragraph.contains(anchor) || !root.querySelector('.section-break')) return
-    if (kindAt(rowBlock(row)) === 'paragraph' && showsOnlyItsLabel(root)) placeCaret(paragraph, 0)
+    const paragraph = root?.querySelector<HTMLElement>(PARAGRAPH_SELECTOR)
+    if (!root || !paragraph || paragraph.contains(anchor)) return
+    if (kindAt(rowBlock(row)) === 'paragraph' && isEmptySectionEnd(root)) placeCaret(paragraph, 0)
   }
 
   // The selection's place is read once for each change and handed to all it concerns (VS Code cursor.ts
@@ -2996,7 +3000,7 @@ export function useFastDocViewEditor(options: {
       event.stopPropagation()
       return
     }
-    if (event.key === 'Enter' && !event.shiftKey) caretOffItemsBreak()
+    if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format

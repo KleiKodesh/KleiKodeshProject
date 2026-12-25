@@ -61,6 +61,12 @@ Not changed here: an Enter in one view still marks every cached block after it s
 changed), so a second window further down reads its window again on each Enter. Ending that needs the service to tell which
 blocks a change renumbers.
 
+The Pages view pays more for the same rule: its own cache drops every block after an Enter too (pagedBlockCache.ts `splice`, the count
+changed), so each Enter reads the pages laid out again - up to the last one shown - and one pass more, asked for ahead
+(pagedLayout.ts `measurePass`) and dropped by the next Enter. Measured (live 51691375439): 920 requests for 60 presses, 8 a press at
+first, 16 once more pages are shown; one window of the continuous view: 4. It was so before this work. It ends with the list numbers:
+both caches keep and shift what no list renumbers, and the pass ahead is asked for only while the edit has pages left to replace.
+
 Key to paint is another matter: an Enter draws every row below it again, as rows are keyed by their index (WindowedScroller.vue
 `renderedGroups`, key `r${index}`; nobody calls `replaceRows` for an Enter), so each is given its neighbour's HTML. VS Code keeps
 those lines and their DOM nodes and moves only their number (viewLayer.ts `RenderedLinesCollection.onLinesInserted`, told by
