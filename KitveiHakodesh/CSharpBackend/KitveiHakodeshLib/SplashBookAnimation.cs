@@ -119,6 +119,14 @@ namespace KitveiHakodeshLib
         }
 
         /// <summary>A page outline; mirror = the left page.</summary>
+        /// <summary>Both pages' outline (for the shadow under the book).</summary>
+        internal static GraphicsPath BookOutline(RectangleF r)
+        {
+            var path = PagePath(r, false);
+            using (var other = PagePath(r, true)) path.AddPath(other, false);
+            return path;
+        }
+
         private static GraphicsPath PagePath(RectangleF r, bool mirror)
         {
             Func<float, float, PointF> P = (x, y) => ToScreen(r, x, y, mirror ? -1 : 1);

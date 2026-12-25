@@ -1,11 +1,13 @@
 import { ref, computed, onMounted } from 'vue'
 import { serviceStream } from '@/webview-host/serviceClient'
-import { useSearchCacheStore } from '@/stores/searchCacheStore'
 import { reportSearchIndexStatus, type SearchIndexStatus } from '@/composables/useSearchIndexStatus'
 
 export interface IndexingState {
   isReady: boolean
   isIndexing: boolean
+  /** The searchable index is being changed (a library update, by this program or Otzaria): each commit is another
+   *  index for held results. */
+  isUpdating?: boolean
   percentage: number
   processedChunks: number
   totalChunks: number
@@ -40,6 +42,7 @@ const IDLE: IndexingState = {
 interface IndexStatusFrame {
   isReady: boolean
   isIndexing: boolean
+  isUpdating?: boolean
   percentage: number
   processedChunks: number
   totalChunks: number
@@ -77,28 +80,59 @@ function fullTextSearchIndexStatusOf(frame: IndexStatusFrame): SearchIndexStatus
  */
 const sharedIndexingState = ref<IndexingState>({ ...IDLE })
 let isWatching = false
+/** The last status of the stream open now; null while none is open or it has said nothing yet. */
+let current: IndexingState | null = null
+/** Who waits for a status (whenFullTextSearchIndex): asked at every frame. */
+const waiting = new Set<() => void>()
+
+/** Whether a search can read the index (it may still be built or updated under it). */
+export const isIndexSearchable = (s: IndexingState) => s.isReady && !s.dbNotFound
+
+/** Whether the index can be read and nothing is changing it: no build and no update of it runs. */
+export const isIndexSettled = (s: IndexingState) => isIndexSearchable(s) && !s.isIndexing && !s.isUpdating
+
+/** Nothing more will be pushed until a new build starts. */
+const hasEnded = (s: IndexingState) => s.dbNotFound || s.buildFailed || isIndexSettled(s)
+
+/** How long until the service is asked again: after a status that ended without what is waited for. */
+export const INDEX_ASK_AGAIN_MS = 3000
+
+/**
+ * True once the index's status is `reached`, as the service says it from now on (the shared stream, reopened when it
+ * had ended). The held state alone cannot answer: it is the default before the first frame, and out of date once the
+ * stream has ended. No database or a failed build does not end the wait - the index may be reset or built later -
+ * but `unavailable` is told. False once nobody waits any more (`wanted`, asked at every status).
+ */
+export function whenFullTextSearchIndex(reached: (s: IndexingState) => boolean, wanted: () => boolean,
+                                        unavailable?: () => void): Promise<boolean> {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (wanted() && !(current && reached(current))) {
+        if (current && !isIndexSearchable(current) && hasEnded(current)) unavailable?.()
+        return
+      }
+      waiting.delete(check)
+      resolve(wanted())
+    }
+    waiting.add(check)
+    watchFullTextSearchIndexStatus()
+    check()
+  })
+}
 
 export function watchFullTextSearchIndexStatus(): void {
   if (isWatching) return
   isWatching = true
-  const cache = useSearchCacheStore()
   const consume = async () => {
-    // A rebuild that starts while we watch means the index was found stale or corrupt.
-    // Every cached search result is from the old index, so purge the cache once per
-    // ready -> indexing transition rather than serve stale hits on the next search.
-    let wasReady = false
     for (;;) {
       try {
         const stream = serviceStream<IndexStatusFrame>('ftsIndexProgressStream', {})
-        let last: IndexStatusFrame | null = null
         for await (const s of stream) {
-          last = s
           reportSearchIndexStatus('fullTextSearch', fullTextSearchIndexStatusOf(s))
-          if (wasReady && s.isIndexing) cache.clear().catch(() => {/* non-fatal */})
-          wasReady = s.isReady && !s.isIndexing
           sharedIndexingState.value = {
             isReady: s.isReady,
             isIndexing: s.isIndexing,
+            isUpdating: s.isUpdating ?? false,
             percentage: s.percentage ?? 0,
             processedChunks: s.processedChunks ?? 0,
             totalChunks: s.totalChunks ?? 0,
@@ -109,17 +143,24 @@ export function watchFullTextSearchIndexStatus(): void {
             mergePassesExpected: s.mergePassesExpected ?? 0,
             bookOrder: s.bookOrder ?? 'catalogOrder',
           }
+          current = sharedIndexingState.value
+          for (const check of [...waiting]) check()
         }
-        // Terminal state reached — nothing more will be pushed until a new build starts.
-        if (last && (last.dbMissing || last.failed || (last.isReady && !last.isIndexing))) return
+        if (current && hasEnded(current)) return
       } catch {
         /* service restarting — fall through to the reconnect delay */
       }
+      current = null
       // Stream dropped before a terminal state (service restart) — reconnect.
       await new Promise((r) => setTimeout(r, 1500))
     }
   }
-  void consume().finally(() => { isWatching = false })
+  void consume().finally(() => {
+    isWatching = false
+    current = null
+    // Ended without what someone waits for: a failed build, or a change since the last frame.
+    if (waiting.size) setTimeout(watchFullTextSearchIndexStatus, INDEX_ASK_AGAIN_MS)
+  })
 }
 
 /** The order results stream in (the index's book order), app-wide. */

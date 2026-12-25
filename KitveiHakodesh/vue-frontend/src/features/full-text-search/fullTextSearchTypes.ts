@@ -16,8 +16,9 @@ export interface FullTextSearchResult {
   bookId: number
   /** Character span of the tightest window covering all query terms (smaller = closer). */
   score: number
-  /** Word distance of the tightest window — number of tokens between the outermost matched
-   *  words (0 = adjacent). This is the primary relevancy key. */
+  /** Word distance of the window tightest in words — number of tokens between its outermost matched
+   *  words (0 = adjacent). This is the primary relevancy key. The line's own number: locating its
+   *  snippet again never changes it. */
   wordDistance: number
   /**
    * Snippet DESCRIPTOR over the MATCHED LINE's text, located once by the search: the raw
@@ -41,12 +42,12 @@ export interface FullTextSearchResult {
    *  hit arrives). A row shown under other settings has its descriptor located again. */
   snippetDistance: number
   snippetContext: number
-  /** An index with positions (SNIPPET_FLAG_POSITIONS): the term ids (the search's table) of the hit's marks in
-   *  document order and its word distance, read from the positions for the relevance sort, under the settings
-   *  `relevanceStamp` names. Page-only: not cached, not on the wire as a hit field. */
-  relevanceTerms?: number[]
-  relevanceDistance?: number
-  relevanceStamp?: string
+  /** On the wire only: the term id of each matched word in that window, document order, no context
+   *  word. Becomes sortBits when the hit arrives, then goes. */
+  sortTerms?: number[]
+  /** What the relevance sort needs beside the word distance: SORT_BIT_* (fullTextSearchRelevance.ts).
+   *  Page and cache only, not on the wire. */
+  sortBits?: number
 }
 
 /** The hit's (source) book is not a base book (book.isBaseBook): the relevance sort ranks it down. */
@@ -59,17 +60,14 @@ export const SNIPPET_FLAG_TRAILING_ELLIPSIS = 2
 /** The window holds fewer words than the requested context: shown with its neighbour lines as plain context. */
 export const SNIPPET_FLAG_SHORT = 4
 /** The hit has no descriptor yet (Otzaria's shared index: the engine decided the hit from the index
- *  positions; its window is located when its row is shown, ftsEvaluateLines with its index position). */
+ *  positions; its window is located when its row is shown, ftsEvaluateLines with its index position).
+ *  Its word distance and sort terms are final. */
 export const SNIPPET_FLAG_PENDING = 8
-/** The hit comes from an index with positions (Otzaria's): the relevance sort reads its word distance and matched
- *  terms from the positions (`relevanceTerms`, ftsEvaluateLines with relevanceOnly), never its text. */
-export const SNIPPET_FLAG_POSITIONS = 16
 /** Ints per entry of `snippetMarks`: start, length, termId. */
 export const SNIPPET_MARK_STRIDE = 3
 
-/** The hit's marked words as flat (start, length) pairs in its line's raw text, without term ids. */
-export function snippetMarkRanges(hit: FullTextSearchResult): number[] | undefined {
-  const marks = hit.snippetMarks ?? []
+/** Marks - (start, length, termId) triples - as flat (start, length) pairs, without term ids; undefined = none. */
+export function snippetMarkRanges(marks: ArrayLike<number>): number[] | undefined {
   const ranges: number[] = []
   for (let i = 0; i + 1 < marks.length; i += SNIPPET_MARK_STRIDE) ranges.push(marks[i]!, marks[i + 1]!)
   return ranges.length ? ranges : undefined

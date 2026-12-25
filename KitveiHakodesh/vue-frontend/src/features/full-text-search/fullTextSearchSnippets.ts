@@ -17,7 +17,7 @@ import { ftsResultRows, ftsEvaluateLines, type BookSummary, type FtsSnippetText 
 import { seedBookSummaries } from '@/stores/bookSummaries'
 import { logged } from '@/utils/errorLog'
 import {
-  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_PENDING, SNIPPET_FLAG_POSITIONS, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
+  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_PENDING, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
 } from './fullTextSearchTypes'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 
@@ -116,6 +116,24 @@ export interface SnippetSearch {
   contextWords: number
   /** Maps an evaluation's term table onto the search's (entry i = local id of its term i). */
   mapTerms: (terms: readonly string[]) => number[]
+  /** The index the held hits came from (the stream's indexStamp); '' while unknown. */
+  readonly indexStamp: string
+  /** The service's index is another one now: the held hits are to be compared with it once it is settled. */
+  indexChanged: () => void
+  /** Resolves once the index can be read again (or this search is no longer the one shown). */
+  whenIndexReady: () => Promise<unknown>
+}
+/** Searches whose rows ask for no place now: the index cannot be read. Asked again once it can, or once the search
+ *  runs again or its settings change (snippetSearchChanged). */
+const waitingForIndex = new WeakSet<SnippetSearch>()
+function waitForIndex(owner: SnippetSearch): void {
+  if (waitingForIndex.has(owner)) return
+  waitingForIndex.add(owner)
+  void owner.whenIndexReady().then(() => snippetSearchChanged(owner)).catch(logged('fullTextSearchSnippets: wait for the index'))
+}
+function isWaitingForIndex(hit: FullTextSearchResult): boolean {
+  const owner = owners.get(hit)
+  return !!owner && waitingForIndex.has(owner)
 }
 /** Each hit's search (registered as the hits arrive or are restored). */
 const owners = new WeakMap<FullTextSearchResult, SnippetSearch>()
@@ -125,9 +143,10 @@ export function registerSnippetHits(hits: readonly FullTextSearchResult[], owner
   for (const hit of hits) owners.set(hit, owner)
 }
 
-/** A search's settings changed (its object was updated in place): its rows re-render, and
- *  those located under the old settings are located again. */
-export function snippetSearchChanged(): void {
+/** A search's settings changed (its object was updated in place), or it runs anew: its rows re-render, and
+ *  those located under the old settings, or not yet, are located. */
+export function snippetSearchChanged(owner: SnippetSearch): void {
+  waitingForIndex.delete(owner)
   snippetsVersion.value++
 }
 
@@ -156,11 +175,14 @@ async function relocate(hits: readonly FullTextSearchResult[]): Promise<void> {
 async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[], batchSize = FETCH_BATCH): Promise<void> {
   for (let i = 0; i < hits.length; i += batchSize) {
     const batch = hits.slice(i, i + batchSize)
-    const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords }
-    const { hits: located, terms } = await ftsEvaluateLines({
+    const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords, stamp: owner.indexStamp }
+    const { hits: located, terms, indexChanged, notReady } = await ftsEvaluateLines({
       query: now.query, lineIds: batch.map((h) => h.lineId), positions: batch.map((h) => h.indexPosition ?? 0),
-      maxWordDistance: now.d, requireOrdered: now.ordered, contextWords: now.ctx,
+      maxWordDistance: now.d, requireOrdered: now.ordered, contextWords: now.ctx, indexStamp: now.stamp || null,
     })
+    if (owner.indexStamp !== now.stamp) return   // searched again meanwhile: these rows are gone
+    if (notReady) { waitForIndex(owner); return }
+    if (indexChanged) owner.indexChanged()   // these rows were located by line id: shown meanwhile
     // Settings moved on meanwhile: the next pass locates under them.
     if (owner.query !== now.query || owner.maxWordDistance !== now.d || owner.contextWords !== now.ctx) return
     const toLocal = owner.mapTerms(terms)
@@ -174,7 +196,6 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
         hit.snippetEnd = fresh.snippetEnd
         hit.snippetFlags = fresh.snippetFlags
         hit.snippetMarks = marks
-        hit.wordDistance = fresh.wordDistance
         hit.score = fresh.score
       } else {
         // A line that no longer passes keeps its old descriptor (the page filters it by distance); one that
@@ -186,54 +207,6 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
       snippetHtml.delete(hit)
     }
   }
-}
-
-/** Ids per request when the relevance inputs of a result set are read (positions only, no text). */
-const RELEVANCE_BATCH = 5000
-
-/**
- * The relevance sort's inputs of every hit from an index with positions (SNIPPET_FLAG_POSITIONS): its word distance
- * and the term ids of its marks in document order, read from the index positions with no text, in pages
- * (ftsEvaluateLines with relevanceOnly). Every such hit takes them from there, shown or not, so the order never
- * depends on which rows were shown. Hits of an index without positions carry their marks from the search already.
- */
-export async function loadRelevanceInputs(hits: readonly FullTextSearchResult[]): Promise<void> {
-  const bySearch = new Map<SnippetSearch, FullTextSearchResult[]>()
-  for (const hit of hits) {
-    if (((hit.snippetFlags ?? 0) & SNIPPET_FLAG_POSITIONS) === 0) continue
-    const owner = owners.get(hit)
-    if (!owner || hit.relevanceStamp === stampOf(owner)) continue
-    const list = bySearch.get(owner)
-    if (list) list.push(hit)
-    else bySearch.set(owner, [hit])
-  }
-  for (const [owner, ownHits] of bySearch) {
-    for (let i = 0; i < ownHits.length; i += RELEVANCE_BATCH) {
-      const batch = ownHits.slice(i, i + RELEVANCE_BATCH)
-      const stamp = stampOf(owner)
-      const { hits: read, terms } = await ftsEvaluateLines({
-        query: owner.query, lineIds: batch.map((h) => h.lineId), positions: batch.map((h) => h.indexPosition ?? 0),
-        maxWordDistance: owner.maxWordDistance, requireOrdered: owner.requireOrdered, contextWords: owner.contextWords,
-        relevanceOnly: true,
-      })
-      if (stampOf(owner) !== stamp) return   // settings moved on: the next sort reads under them
-      const toLocal = owner.mapTerms(terms)
-      const byLine = new Map(read.map((h) => [h.lineId, h]))
-      for (const hit of batch) {
-        const got = byLine.get(hit.lineId)
-        const termIds: number[] = []
-        const marks = got?.snippetMarks ?? []
-        for (let m = SNIPPET_MARK_STRIDE - 1; m < marks.length; m += SNIPPET_MARK_STRIDE) termIds.push(toLocal[marks[m]!] ?? marks[m]!)
-        hit.relevanceTerms = termIds
-        hit.relevanceDistance = got?.wordDistance ?? hit.wordDistance ?? 0
-        hit.relevanceStamp = stamp
-      }
-    }
-  }
-}
-
-function stampOf(owner: SnippetSearch): string {
-  return `${owner.query}\u0000${owner.maxWordDistance}\u0000${owner.requireOrdered}\u0000${owner.contextWords}`
 }
 
 /** Rows already on screen when the settings changed: located again, then shown. */
@@ -309,7 +282,10 @@ function remember(row: FtsSnippetText, withContext: boolean, books: BookSummary[
  */
 export function snippetHtmlOf(hit: FullTextSearchResult): string | undefined {
   void snippetsVersion.value
-  if (needsRelocate(hit)) { queueRelocate(hit); return undefined }
+  if (needsRelocate(hit)) {
+    if (!isWaitingForIndex(hit)) queueRelocate(hit)
+    return undefined
+  }
   const cached = snippetHtml.get(hit)
   if (cached !== undefined) {
     touch(snippetHtml, hit, cached, SNIPPET_HTML_CAP)
@@ -507,7 +483,7 @@ async function fetchRows(batch: readonly RowAsk[]): Promise<void> {
 export async function ensureSnippets(hits: readonly FullTextSearchResult[], options: { lookahead?: boolean } = {}): Promise<void> {
   // Descriptors located under other settings are located again first (their flags decide
   // whether the text needs neighbour context).
-  const stale = hits.filter(needsRelocate)
+  const stale = hits.filter((hit) => needsRelocate(hit) && !isWaitingForIndex(hit))
   if (stale.length) await relocate(stale)
   const shown = !options.lookahead
   // A row still without its text after the waits (its line was asked as plain while it needs

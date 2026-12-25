@@ -51,6 +51,15 @@ namespace FtsLib.SeforimDb
         /// merges its new results in index order.</summary>
         public long IndexPosition { get; internal set; }
 
+        /// <summary>On an index with positions, when the search was asked for its sort inputs: the words
+        /// between the matched ones in the line's best window (0 = adjacent). Else 0: without positions
+        /// the caller's snippet locate gives it.</summary>
+        public int WordDistance { get; internal set; }
+
+        /// <summary>With <see cref="WordDistance"/>: the index term of each matched word in that window, in
+        /// document order (no context word). Else empty.</summary>
+        public string[] WindowTerms { get; internal set; } = System.Array.Empty<string>();
+
         public SearchResult(long lineId, string bookTitle, string content,
             System.Collections.Generic.IReadOnlyList<
                 System.Collections.Generic.IReadOnlyCollection<string>> matchedGroups = null,
