@@ -11,8 +11,8 @@ import type { PagedEditReach } from '@fast-doc-view-paged'
  * overtook is asked for again once it is back, and only that (VS Code documentSemanticTokens.ts _fetchDocumentSemanticTokensNow).
  */
 
-/** The service: a file of paragraphs behind a lock, one call at a time in the order asked, each `ms.blocks` / `ms.edit` long. */
-function fileOf(paragraphs: number, ms: { blocks: number; edit: number }, isItem: (text: string) => boolean = () => false) {
+/** The service: a file of paragraphs behind a lock, one call at a time in the order asked, each `ms.blocks` / `ms.edit` long; `ms.reply`: how long blocks are on their way back, edits made and told meanwhile. */
+function fileOf(paragraphs: number, ms: { blocks: number; edit: number; reply?: number }, isItem: (text: string) => boolean = () => false) {
   const texts = Array.from({ length: paragraphs }, (_, i) => `p${i}`)
   const asked: { id: string; first: number; count: number }[] = []
   /** Block `index` as drawn: an item of the one list (`isItem`) with its number in it. */
@@ -39,6 +39,7 @@ function fileOf(paragraphs: number, ms: { blocks: number; edit: number }, isItem
       asked.push({ id, first, count })
       most = Math.max(most, ++running)
       const reply = await inTurn(ms.blocks, () => id !== `doc-${opens}` ? null : { version, blockCount: texts.length, blocks: texts.slice(first, first + count).map((_, i) => blockOf(first + i)) })
+      if (ms.reply) await new Promise((resolve) => setTimeout(resolve, ms.reply))
       running--
       if (!reply) throw new Error(`[${FAST_DOC_VIEW_SOURCE_CHANGED}] no such document`)          // a save gave it a new id
       return reply
@@ -819,7 +820,7 @@ describe('one fetch of a place at a time', () => {
     let kept = 0
     for (let run = 0; run < 200; run++) {
       const began = seed
-      const file = fileOf(200, { blocks: 1 + random(20), edit: 1 + random(5) }, isItem)
+      const file = fileOf(200, { blocks: 1 + random(20), edit: 1 + random(5), reply: random(20) }, isItem)
       for (let index = 0; index < 200; index++) if (random(3) === 0) file.texts[index] = `item ${index}`
       const { view, scope, settled } = await viewOf(file.api, { start: 0, end: 120 })
       const editor = await acquireSharedOpen(file.api, 'C:/x.docx', 'editor')
@@ -864,7 +865,7 @@ describe('one fetch of a place at a time', () => {
       await editor.release()
     }
     expect(kept).toBeGreaterThan(200 * 120)
-  })
+  }, 120_000)
 
   it('random edits, joins, deletes over paragraphs, undos, Replace All, saves, held blocks and other readers while fetches are out: what is kept, and what a reader is given, is what the file holds', async () => {
     let seed = 7
