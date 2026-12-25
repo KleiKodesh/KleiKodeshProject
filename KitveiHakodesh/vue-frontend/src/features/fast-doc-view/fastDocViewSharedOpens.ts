@@ -1,3 +1,4 @@
+import type { PagedEditReach } from '@fast-doc-view-paged'
 import type { FastDocViewApi, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
 import { logged } from '@/utils/errorLog'
@@ -46,11 +47,10 @@ export type FastDocViewContentChange =
   /** `origin`: the view that drew the edit itself (it knows the change already) */
   /** `notesChanged`: the notes changed too (made, deleted, renumbered): the notes are listed again; 'text': only what a note says, the list is the same */
   /** `madeBy`: the view whose editor made the edit, drawn or not (its own splices move its editor's places) */
-  /** `renumbersLists`: list items changed (a level, a list): the blocks after may show other numbers, though none moved */
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
-  /** `renumbersFrom`: the same, from this block on (the file tells where: an undo, a letter that makes its paragraph a list item) */
+  /** `reach`: what else reads otherwise, by the numbering after the edit (a list's numbers after it, a note's, a field): every other block is kept */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
-  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; renumbersLists?: boolean; renumbersFrom?: number; changedBlocks?: readonly number[]; outlineKept?: boolean }
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number }
 

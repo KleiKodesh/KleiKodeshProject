@@ -13,10 +13,11 @@
  */
 import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
-import { removePageDrawing } from '@fast-doc-view-paged'
+import { removePageDrawing, type PagedEditReach } from '@fast-doc-view-paged'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
+import { isNoReach, movedPairs, movedReach } from './fastDocViewEditReach'
 import { isShownAt, isShownOnPage as isShown } from './useFastDocViewPagedDrag'
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
@@ -30,11 +31,11 @@ export function useFastDocViewPagedEditing(options: {
   editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
-    blocksChanged(first: number, oldLast: number, newLast: number, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
+    blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
     blocksRefetched(first: number, last: number): Promise<unknown>
-    blocksChangedInPlace(pairs: readonly number[]): Promise<unknown>
+    blocksChangedInPlace(pairs: readonly number[], reach: PagedEditReach): Promise<unknown>
   } | null
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks?: readonly number[]) => void) => () => unknown
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach) => void) => () => unknown
 }) {
   const hostWindow = useHostWindow()
 
@@ -232,7 +233,7 @@ export function useFastDocViewPagedEditing(options: {
     const block = elementOf(hostWindow.getSelection()?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     if (!pages || !block || !options.host.value?.contains(block)) return
     const index = Number(block.dataset.block)
-    pages.blocksChanged(index, index, index, block.closest<HTMLElement>('.paged-page'), drawnHtmlOf(block))
+    pages.blocksChanged(index, index, index, {}, block.closest<HTMLElement>('.paged-page'), drawnHtmlOf(block))
       .then(() => showCaret())
       .catch((error: unknown) => console.error('[FastDocView] laying out the typing failed', { index, error }))
   }, 120, true, true)
@@ -245,73 +246,77 @@ export function useFastDocViewPagedEditing(options: {
   useEventListener(options.host, 'compositionend', () => { typedRedrawn = false; typedBlock = caretBlockIndex(); void layOutTyping() })
 
   /**
-   * Blocks whose numbers the typing changed (its first letter made its paragraph a list item), read again once the editor lets the typed
-   * block go: it is most often on their page, and drawing that page now would take the caret and the keys typed meanwhile with it.
+   * What an edit reaches beside its own blocks (list numbers after it, notes, fields), and blocks only to be read again (`pairs`: [first, last, ...]):
+   * read once the editor lets the typed block go. It is most often on their page too, and drawing that page now would take the caret and the keys typed
+   * meanwhile with it. In the order told, each moved with the blocks since.
    */
-  let dueAfterTyping: { first: number; last: number } | null = null
+  let dueAfterTyping: { pairs: number[]; reach: PagedEditReach }[] = []
   const isTypingHeld = () => typedBlock >= 0 && options.editor()?.isBlockHeld(typedBlock) === true
-  function readPagesAgain(first: number, last: number): void {
-    // the typed block drawn from the file with them: a throttled typing layout of it is stale
-    if (typedBlock >= first && typedBlock <= last) { typedRedrawn = true; typedBlock = -1 }
-    options.pages()?.blocksRefetched(first, last)
-      .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last, error }))
+  /** The typed block drawn from the file: a throttled typing layout of it is stale. */
+  function typedIsRedrawn(): void { typedRedrawn = true; typedBlock = -1 }
+  const isIn = (pairs: readonly number[], block: number) => pairs.some((first, k) => k % 2 === 0 && block >= first && block <= pairs[k + 1]!)
+  function readDueNow(): void {
+    if (dueAfterTyping.length === 0 || isTypingHeld()) return
+    const pages = options.pages(), due = dueAfterTyping
+    dueAfterTyping = []
+    for (const { pairs, reach } of due) {
+      if (isIn(pairs, typedBlock)) typedIsRedrawn()
+      changeInPlace(pages, pairs, reach)
+    }
   }
-  function readDueAgain(): void {
-    if (!dueAfterTyping || isTypingHeld()) return
-    const { first, last } = dueAfterTyping
-    dueAfterTyping = null
-    readPagesAgain(first, last)
+  function changeInPlace(pages: ReturnType<typeof options.pages>, pairs: readonly number[], reach: PagedEditReach): void {
+    pages?.blocksChangedInPlace(pairs, reach)
+      .then(() => { options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
+        console.error('[FastDocView] laying out the pages after an edit in place failed', { ranges: pairs.length / 2, first: pairs[0], reach, error })
+      })
   }
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
-  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changedBlocks) => {
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changed, reach) => {
     const pages = options.pages()
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
-    if (!pages) { dueAfterTyping = null; return }
-    // blocks changed in place (a Replace All, the count kept): only the blocks really changed are laid out again, the shown
-    // pages now and the rest when idle (PagedView.blocksChangedInPlace, after LibreOffice's SwLayAction / SwLayIdle)
-    if (changedBlocks && changedBlocks.length > 0 && newLast === oldLast && !typedHere) {
-      const touchesTyped = (block: number) => { for (let k = 0; k < changedBlocks.length; k += 2) if (block >= changedBlocks[k]! && block <= changedBlocks[k + 1]!) return true; return false }
-      if (typedBlock >= 0 && touchesTyped(typedBlock)) { typedRedrawn = true; typedBlock = -1 }
-      pages.blocksChangedInPlace(changedBlocks)
-        .then(() => { options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
-          console.error('[FastDocView] laying out the pages after an edit in place failed', { first, last: oldLast, ranges: changedBlocks.length / 2, error })
-        })
-      readDueAgain()
-      return
-    }
+    if (!pages) { dueAfterTyping = []; return }
     // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
     if (refetchOnly) {
       // a block the editor holds (typing drawn by the browser, not sent or in flight) keeps its drawing, as the cache keeps it
       // (useFastDocViewDocument: fetched once let go - holdSent refetches it): drawn again now, the page would lose the
       // caret and the keys typed meanwhile would go through the model (run 49455761128: 'pending' after a refetch of the typed row)
       if (first === oldLast && options.editor()?.isBlockHeld(first)) return
-      if (isTypingHeld()) {
-        dueAfterTyping = { first: Math.min(first, dueAfterTyping?.first ?? first), last: Math.max(oldLast, dueAfterTyping?.last ?? oldLast) }
-        return
-      }
-      readPagesAgain(first, oldLast)
-      readDueAgain()
+      if (isTypingHeld()) { dueAfterTyping.push({ pairs: [first, oldLast], reach: {} }); return }
+      if (typedBlock >= first && typedBlock <= oldLast) typedIsRedrawn()
+      pages.blocksRefetched(first, oldLast)
+        .catch((error: unknown) => console.error('[FastDocView] laying out the pages after a refetch failed', { first, last: oldLast, error }))
+      readDueNow()
+      return
+    }
+    const splice = { first, oldLast, newLast }
+    if (newLast !== oldLast) dueAfterTyping = dueAfterTyping.map((due) => ({ pairs: movedPairs(due.pairs, splice), reach: movedReach(due.reach, splice) }))
+    // no block of its own (first past oldLast): only what it reaches
+    const changedBlocks = newLast === oldLast && oldLast < first ? [] : changed
+    if (typedBlock >= 0 && !typedHere && isIn(changedBlocks ?? [first, oldLast], typedBlock)) typedIsRedrawn()
+    else if (typedBlock > oldLast) typedBlock += newLast - oldLast
+    // the page typed into waits, whoever's edit reaches it
+    const waits = !isNoReach(reach) && isTypingHeld(), now = waits ? {} : reach
+    if (waits) dueAfterTyping.push({ pairs: [], reach })
+    // blocks changed in place (a Replace All, the count kept): only the blocks really changed are laid out again, the shown
+    // pages now and the rest when idle (PagedView.blocksChangedInPlace, after LibreOffice's SwLayAction / SwLayIdle)
+    if (changedBlocks && newLast === oldLast && !typedHere) {
+      if (changedBlocks.length > 0 || !isNoReach(now)) changeInPlace(pages, changedBlocks, now)
+      readDueNow()
       return
     }
     const selection = hostWindow.getSelection()
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
     const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null
-    // drawn from the file (not this page's own typing): a throttled typing layout of that block is stale now
-    if (!typedHere && typedBlock >= first && typedBlock <= oldLast) { typedRedrawn = true; typedBlock = -1 }
-    else if (typedBlock > oldLast) typedBlock += newLast - oldLast
-    if (dueAfterTyping && newLast !== oldLast) {
-      dueAfterTyping = { first: dueAfterTyping.first > oldLast ? dueAfterTyping.first + newLast - oldLast : Math.min(dueAfterTyping.first, first), last: dueAfterTyping.last + newLast - oldLast }
-    }
     const version = ++changedVersion
     if (newLast !== oldLast) renumbering.set(version, first)
     const settled = () => { renumbering.delete(version) }
-    pages.blocksChanged(first, oldLast, newLast, keep)
+    pages.blocksChanged(first, oldLast, newLast, now, keep)
       .then(() => { settled(); options.editor()?.keepCaret(); showCaret() }, (error: unknown) => {
         settled()
         console.error('[FastDocView] laying out the pages after an edit failed', { first, oldLast, newLast, error })
       })
-    readDueAgain()
+    readDueNow()
   })
   onScopeDispose(stop)
 

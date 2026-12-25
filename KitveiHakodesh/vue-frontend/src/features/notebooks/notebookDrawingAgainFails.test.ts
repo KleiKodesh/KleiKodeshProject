@@ -187,7 +187,7 @@ it('an edit that failed after the service made it and was never told: the next e
   await notebook.close()
 })
 
-it('an Enter drawn in one view: another view of the file moves its blocks and reads again only those after it', async () => {
+it('an Enter drawn in one view: another view of the file keeps and moves its blocks, and reads again only the two the Enter made', async () => {
   const file = 'C:/two views.docx'          // its own: a file closed with edits not saved (AutoSave off, the tests above) stays open as it was
   const other = scope.run(() => useNotebookDocument())!
   await other.load({ folder: '', categoryPath: [], title: 'x', filePath: file })
@@ -204,8 +204,14 @@ it('an Enter drawn in one view: another view of the file moves its blocks and re
   expect(redrawn).not.toHaveBeenCalled()
   expect(shown.blockCount.value).toBe(301)
   expect(shown.isBlockFresh(2)).toBe(true)          // before the Enter: nothing of it changed
-  expect(shown.blockAt(6)?.html).toBe('<p>p5</p>')          // after it: drawn in its new place, read again when asked for
-  expect(shown.isBlockFresh(6)).toBe(false)
+  expect(shown.blockAt(6)?.html).toBe('<p>p5</p>')          // after it: in its new place, and as the file has it
+  expect(shown.isBlockFresh(6)).toBe(true)
+  expect([4, 5].map((index) => shown.isBlockFresh(index))).toEqual([false, false])
+  service.asked.length = 0
+  await shown.ensureBlocks(0, 20)
+  await wait()
+  expect(service.asked).toEqual([[4, 2]])
+  expect([3, 4, 5, 6].map((index) => shown.blockAt(index)?.html)).toEqual(['<p>p3</p>', '<p>p</p>', '<p>4</p>', '<p>p5</p>'])
   await notebook.close()
   await other.close()
 })

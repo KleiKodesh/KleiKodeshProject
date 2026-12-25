@@ -160,6 +160,12 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         // counted once every ask has ended: those the last edits caused too
         await asksEnded()
         held = [asksOf(false), ...(windows === 2 ? [asksOf(true)] : [])]
+        // the second window reads nothing for them: its rows are kept, each under its new number
+        const wrongRows = windows === 2 ? await page.evaluate((moved) => {
+          const rows = [...window.__other.document.querySelectorAll('[data-index]')].filter((row) => /שורה \d+ /.test(row.textContent))
+          const wrong = rows.filter((row) => Number(/שורה (\d+) /.exec(row.textContent)[1]) !== Number(row.dataset.index) - moved)
+          return rows.length === 0 ? ['no row is shown'] : wrong.map((row) => `row ${row.dataset.index}: ${row.textContent.slice(0, 30)}`)
+        }, HELD_PRESSES) : []
         // right after more presses: the reader jumps before they are all in the file
         for (let press = 0; press < 5; press++) await page.keyboard.press('Enter')
         const jumped = Date.now()
@@ -175,8 +181,9 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         const problems = []
         if (numbers.keys !== HELD_PRESSES || numbers.shown !== HELD_PRESSES) problems.push(`${numbers.shown} of ${HELD_PRESSES} presses drawn, ${numbers.keys} came`)
         if (written > IN_FILE_WITHIN_MS) problems.push(`the last press in the file only after ${written} ms`)
-        // and once more at least, after the last one: what is shown is the file's
-        if (held.some(({ requests }) => requests === 0)) problems.push('a window read nothing after the edits')
+        // and once more at least, after the last one: what is drawn here is the file's
+        if (held[0].requests === 0) problems.push('the window typed in read nothing after the edits')
+        if (wrongRows.length > 0) problems.push(`the second window shows ${wrongRows.length} rows wrong: ${wrongRows.slice(0, 3).join('; ')}`)
         if (shown > SHOWN_WITHIN_MS) problems.push(`the middle only after ${shown} ms`)
         if (problems.length) throw new Error(`${problems.join('; ')} (${notes})`)
         return notes
@@ -202,10 +209,10 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         }
       }
     }, inPages ? 300_000 + LAID_OUT_WITHIN_MS : 300_000)
-    // A check of its own: in the Pages view the asks are the page layout's, not the fetches' (docs/NOTEBOOK-CONTINUE.md step 8). An edit that
-    // changes the block count drops every block after it from the pages' own cache (pagedBlockCache.ts splice) and makes the view's old
-    // (useFastDocViewDocument.ts markStaleFrom), as list numbers may have changed; so each Enter reads the pages shown again, and those
-    // after them for a pass not made (pagedLayout.ts measurePass). The limit is the continuous view's: what an Enter needs is no more.
+    // A check of its own: in the Pages view the asks are the page layout's, not the fetches'. An edit tells which blocks elsewhere read otherwise
+    // (FastDocView.Docx.DocxBlocksChange; this file has no list, note or field), and every other one is kept and moved, by the pages' own cache
+    // (pagedBlockCache.ts splice) and the view's (useFastDocViewDocument.ts reachBlocks). So an Enter reads its own blocks and what it brings into view:
+    // the limit is the continuous view's in both views.
     await check(`${name}: few asks for blocks`, async () => {
       if (!held) throw new Error('not measured')
       const problems = [], most = mostRequests(rowPx)
@@ -215,7 +222,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         if (requests > most) problems.push(`${requests} requests by window ${at + 1}, at most ${most} meant (rows of ${Math.round(rowPx)} px)`)
       })
       const notes = `by window: ${JSON.stringify(held)}`
-      if (problems.length) throw new Error(`${problems.join('; ')} (${notes})${inPages ? '; the page layout reads its pages again on each Enter: list numbers, docs/NOTEBOOK-CONTINUE.md step 8' : ''}`)
+      if (problems.length) throw new Error(`${problems.join('; ')} (${notes})`)
       return notes
     }, 10_000)
     await check(`${name}: key to paint as Monaco's`, async () => {

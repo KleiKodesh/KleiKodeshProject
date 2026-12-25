@@ -102,6 +102,11 @@ public sealed class FastDocViewBlock
     public List<FastDocViewNote> Notes { get; set; } = [];
     /// <summary>Drawn before the index was final with something only the final index knows - fetch it again once the index is complete.</summary>
     public bool Provisional { get; set; }
+    /// <summary>The list its label is counted in (null: no number), and the levels, a bit each, whose numbers the label shows.</summary>
+    public int? List { get; set; }
+    public int Levels { get; set; }
+    /// <summary>A field in it read other blocks. With the list: what an edit elsewhere is checked against (<see cref="FastDocViewBlocksChange"/>).</summary>
+    public bool ReadsOtherBlocks { get; set; }
 }
 
 /// <summary>What <c>fastDocViewBlocks</c> returns.</summary>

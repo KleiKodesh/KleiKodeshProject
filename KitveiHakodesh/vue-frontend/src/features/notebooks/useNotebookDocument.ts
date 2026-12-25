@@ -24,8 +24,10 @@
  * holds the file without sharing is tried again every few seconds; undo goes on across saves.
  */
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
+import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
+import { reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -682,39 +684,35 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // known. Beside the version `before` was counted at: a blocks reply may have told that edit while this one was out
     const isOneMissed = !!copy && result.version > (versionBefore ?? copy.summary.version) + 1
     const whole = reopened || testWhole || isOneMissed
-    // an undo / redo: the ranges its steps changed, told as the edits told them (VS Code textModel.ts _applyUndo / _applyRedo ->
-    // _doApplyEdits send the same content-change events as an edit) - every other block and page is kept. Drawn whole only when a
-    // step reaches any block (a style, a section), or the counts do not add up
-    const undone = !whole && !drawn && (action.action === 'undo' || action.action === 'redo') && result.blocksChanged
-      && !result.blocksChanged.some((one) => one.isWhole)
-      && result.blocksChanged.reduce((count, one) => count + one.newLast - one.oldLast, before) === result.blockCount ? result.blocksChanged : null
+    // An edit, an undo and a redo alike tell the blocks they changed and what else reads otherwise (VS Code textModel.ts _applyUndo / _applyRedo ->
+    // _doApplyEdits send the same content-change events as an edit): every other block and page is kept. Drawn whole only when any block may look
+    // otherwise (a style, a section), or the counts do not add up.
+    const isStep = action.action === 'undo' || action.action === 'redo'
+    const fileTold = result.blocksChanged ?? [], shift = drawn ? drawnShift : result.blockCount - before
+    const own = last >= 0 && 'block' in action ? { first: action.block, oldLast: last, newLast: last + shift } : null
+    const isTold = !whole && !fileTold.some((one) => one.isWhole) && (fileTold.length === 0 ? isStep ? shift === 0 : !!own
+      : fileTold.reduce((sum, one) => sum + one.newLast - one.oldLast, 0) === shift && (!drawn || fileTold.length === 1))
+    // Drawn here, or with blocks more or fewer: by the blocks the edit is of (the places in the blocks after them move by it), the file's wider range named beside them.
+    const changes: { first: number; oldLast: number; newLast: number; reach?: PagedEditReach; changedBlocks?: readonly number[] }[] | null = !isTold ? null
+      : fileTold.length === 0 ? own && !isStep ? [own] : []
+      : fileTold.length === 1 && own && (drawn || shift !== 0) ? [{ ...own, reach: reachOf(fileTold[0]!, own) }]
+      : fileTold.map((one) => ({ first: one.first, oldLast: one.oldLast, newLast: one.newLast, reach: reachOf(one), changedBlocks: one.changedBlocks ?? undefined }))
     // a letter or two moves no scroll bar; more text than a few lines since the lengths were last read does
     typedSinceOutline += action.action === 'text' ? action.text.length + action.length : 0
     const outlineKept = action.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
     if (!outlineKept) typedSinceOutline = 0
-    undone?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, first: one.first, oldLast: one.oldLast, newLast: one.newLast,
-      madeBy, notesChanged: step === 0 && notesChanged, renumbersFrom: one.renumbersFrom ?? undefined, changedBlocks: one.changedBlocks ?? undefined }))
-    if (!undone) copy?.noteContentChanged(!whole && last >= 0 && 'block' in action
-      ? { kind: 'blocks', version: result.version, first: action.block, oldLast: last, newLast: last + (drawn ? drawnShift : result.blockCount - before), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin, notesChanged,
-          outlineKept,
-          // a list item's place, a note more or less: the numbers in the blocks after follow
-          renumbersLists: (action.action === 'paragraph' && (action.list !== undefined || !!action.indentSteps)) || action.action === 'insertNote' || action.action === 'deleteNote',
-          // the edit's own blocks count otherwise in their lists now (a style, a sort, the first letter of a section's end): told by the file, an undo's as well
-          renumbersFrom: result.renumbersFrom ?? undefined,
-          changedBlocks: !drawn && result.blockCount === before && (action.action === 'replaceEach' || action.action === 'replacePlain') ? result.changedBlocks ?? undefined : undefined }
-      // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
-      : { kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+    changes?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, ...one, origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
+      notesChanged: step === 0 && notesChanged, outlineKept }))
+    // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
+    if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
-    // an undo / redo has no block of its own (last < 0): told by its changed blocks it is redrawn as the range edit it takes back
-    if (action.action === 'undo' || action.action === 'redo') editTrail('undo / redo blocks', () => ({ action: action.action, changes: result.blocksChanged ?? null, whole: !undone }))
-    const reloadsAll = !undone && (whole || last < 0)
-    if (reloadsAll) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount, isOneMissed }))
+    if (isStep) editTrail('undo / redo blocks', () => ({ action: action.action, changes: result.blocksChanged ?? null, whole: !changes }))
+    if (!changes) editTrail('reload all', () => ({ action: action.action, reopened, testWhole, last, before, result: result.blockCount, isOneMissed, told: fileTold }))
     // a drawn edit the file counts otherwise than the view drew it: a bug (the live test fails on this error)
     if (unexpected) console.error('[notebooks] a drawn edit was counted otherwise by the file: the views are drawn whole again',
       { action, before, result: result.blockCount, copy: copy?.summary.blockCount ?? null, ahead: view.ahead })
-    if (undone) for (const one of undone) await redrawRange(one.first, one.oldLast, one.newLast, views)
-    else if (reloadsAll || unexpected) {
+    if (!changes || unexpected) {
       // A view with drawn edits still queued after this one is drawn whole only once the file has them all (the finally
       // in edit()): drawing it now from the file would drop rows and typing it drew and has not sent yet.
       const ready = [...views].filter((one) => {
@@ -724,9 +722,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       })
       await reloadBlocks(result.blockCount, ready)
     }
-    else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
     // drawn by this view (a letter, an Enter, a join, lines typed over a selection): the others were told its blocks (noteContentChanged) and keep the rest
-    else if ('block' in action) await redrawRange(action.block, last, last + drawnShift, others, true)
+    else for (const one of changes) await redrawRange(one.first, one.oldLast, one.newLast, drawn ? others : views, drawn)
     editTiming(`views redrawn ${action.action}`, told)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()

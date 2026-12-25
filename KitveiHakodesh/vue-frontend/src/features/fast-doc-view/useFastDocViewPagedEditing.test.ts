@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Numbers changed by typing (the first letter of a list paragraph that ends a section): the page typed into is not drawn again under the caret.
+// What an edit reaches beside its own blocks (the numbers after the first letter of a list paragraph that ends a section): the page typed into is not drawn again under the caret.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
 
@@ -14,6 +14,10 @@ type BlocksChanged = Parameters<Options['onBlocksChanged']>[0]
 let scope: EffectScope | null = null
 afterEach(() => { scope?.stop(); scope = null; document.body.innerHTML = '' })
 
+/** The items of list 1 in [first, end) count otherwise. */
+const numbers = (first: number, end: number) => ({ renumbered: [{ list: 1, levels: 1, first, end }] })
+const told = (reach: ReturnType<typeof numbers> | object) => 'renumbered' in reach && reach.renumbered ? ` numbers ${reach.renumbered.map(({ first, end }) => `${first}-${end}`).join()}` : ''
+
 function opened() {
   const host = document.createElement('div')
   host.innerHTML = '<div class="paged-page"><div class="paged-page-body"><div class="paged-block" data-block="4" data-fast-doc-view-text-root><p>x</p></div></div></div>'
@@ -21,7 +25,8 @@ function opened() {
   const held = new Set<number>()
   const calls: string[] = []
   const pages = {
-    blocksChanged: vi.fn(async (first: number, oldLast: number, newLast: number) => { calls.push(`changed ${first} ${oldLast} ${newLast}`); return null }),
+    blocksChanged: vi.fn(async (first: number, oldLast: number, newLast: number, reach: object) => { calls.push(`changed ${first} ${oldLast} ${newLast}${told(reach)}`); return null }),
+    blocksChangedInPlace: vi.fn(async (pairs: readonly number[], reach: object) => { calls.push(`in place ${pairs.join(' ')}${told(reach)}`); return null }),
     blocksRefetched: vi.fn(async (first: number, last: number) => { calls.push(`refetched ${first} ${last}`); return null }),
   }
   let tell: BlocksChanged = () => {}
@@ -37,60 +42,68 @@ function opened() {
     host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
     calls.length = 0
   }
-  return { held, calls, type, tell: (...change: Parameters<BlocksChanged>) => tell(...change) }
+  return { held, calls, type, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {} } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach) }
 }
 
-describe('numbers changed by typing, in the Pages view', () => {
-  it('while the editor holds the typed block: read again once it lets go', () => {
-    const { held, calls, type, tell } = opened()
+describe('what an edit reaches, in the Pages view', () => {
+  it('a letter that changes numbers after it, the typed block held: they are read once it is let go', () => {
+    const { held, calls, type, edit } = opened()
     type()
-    tell(4, 4, 4, true, false)
-    tell(5, 99, 99, false, true)
+    edit(4, 4, 4, { typedHere: true, reach: numbers(5, 100) })
     expect(calls).toEqual(['changed 4 4 4'])
     held.delete(4)
-    tell(4, 4, 4, false, false)          // the editor's release: the typed block from the file
-    expect(calls.filter((call) => call.startsWith('refetched'))).toEqual(['refetched 5 99'])
-    tell(4, 4, 4, false, false)
-    expect(calls.filter((call) => call.startsWith('refetched'))).toHaveLength(1)
+    edit(4, 4, 4)          // the editor's release: the typed block from the file
+    edit(4, 4, 4)
+    expect(calls).toEqual(['changed 4 4 4', 'changed 4 4 4', 'in place  numbers 5-100', 'changed 4 4 4'])
   })
-  it('an Enter made meanwhile moves the blocks waiting', () => {
-    const { held, calls, type, tell } = opened()
+  it('the typed block not held any more: at once', () => {
+    const { held, calls, type, edit } = opened()
     type()
-    tell(4, 4, 4, true, false)
-    tell(5, 99, 99, false, true)
-    tell(2, 2, 3, false, false)
+    held.delete(4)
+    edit(4, 4, 4, { typedHere: true, reach: numbers(5, 100) })
+    expect(calls).toEqual(['changed 4 4 4 numbers 5-100'])
+  })
+  it('an Enter made meanwhile moves what waits', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    edit(4, 4, 4, { typedHere: true, reach: numbers(5, 100) })
+    held.delete(4)
+    held.add(5)          // the editor moved its hold with the Enter, before the pages are told (onSpliced)
+    edit(2, 2, 3)
+    expect(calls).toEqual(['changed 4 4 4', 'changed 2 2 3'])
     held.clear()
-    tell(5, 5, 5, false, false)
-    expect(calls.filter((call) => call.startsWith('refetched'))).toEqual(['refetched 6 100'])
+    edit(5, 5, 5)
+    expect(calls).toEqual(['changed 4 4 4', 'changed 2 2 3', 'changed 5 5 5', 'in place  numbers 6-101'])
   })
-  it('the typed block among the ones read again: the page typed into waits as well', () => {
-    const { held, calls, type, tell } = opened()
+  it('another view\'s edit in place that reaches the page typed into: its own blocks now, the others once the typed one is let go', () => {
+    const { held, calls, type, edit } = opened()
     type()
-    tell(2, 99, 99, false, true)
+    edit(1, 2, 2, { blocks: [2, 2], reach: numbers(3, 100) })
+    expect(calls).toEqual(['in place 2 2'])
+    held.clear()
+    edit(4, 4, 4)
+    expect(calls).toEqual(['in place 2 2', 'changed 4 4 4', 'in place  numbers 3-100'])
+  })
+  it('an Enter in the file, its own half held: drawn from the file with what it reaches', () => {
+    const { calls, type, edit } = opened()
+    type()
+    edit(3, 4, 4, { reach: numbers(5, 100) })
+    expect(calls).toEqual(['changed 3 4 4 numbers 5-100'])
+  })
+  it('blocks only read again: after the typing too, with the typed one among them', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    edit(2, 99, 99, { refetchOnly: true })
     expect(calls).toEqual([])
     held.delete(4)
-    tell(4, 4, 4, false, false)
-    expect(calls).toEqual(['changed 4 4 4', 'refetched 2 99'])
+    edit(4, 4, 4)
+    expect(calls).toEqual(['changed 4 4 4', 'in place 2 99'])
   })
-  it('the typed block after the ones read again: they wait too', () => {
-    const { held, calls, type, tell } = opened()
-    type()
-    tell(1, 3, 3, false, true)
-    expect(calls).toEqual([])
-    held.delete(4)
-    tell(4, 4, 4, false, false)
-    expect(calls).toEqual(['changed 4 4 4', 'refetched 1 3'])
-  })
-  it('the typed block let go before: read again at once', () => {
-    const { held, calls, type, tell } = opened()
-    type()
-    held.delete(4)
-    tell(2, 99, 99, false, true)
-    expect(calls).toEqual(['refetched 2 99'])
-  })
-  it('nothing typed: read again at once', () => {
-    const { calls, tell } = opened()
-    tell(5, 99, 99, false, true)
-    expect(calls).toEqual(['refetched 5 99'])
+  it('nothing typed: read again at once; an edit that changed no block of this view, only what it reaches', () => {
+    const { calls, edit } = opened()
+    edit(5, 99, 99, { refetchOnly: true })
+    edit(0, -1, -1)
+    edit(0, -1, -1, { reach: numbers(5, 100) })
+    expect(calls).toEqual(['refetched 5 99', 'in place  numbers 5-100'])
   })
 })

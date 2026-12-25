@@ -8,7 +8,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { until, useDebounceFn, useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
-import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
+import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedEditReach, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ZOOM_CONFIG } from '@/composables/useZoom'
@@ -542,11 +542,12 @@ defineExpose({
   topBlock: () => (opening.value != null && view.value ? view.value.topBlock() : props.initialBlock),
   /**
    * An edit replaced blocks [first, oldLast] by [first, newLast]: the pages from the edited one on are laid out again, the
-   * pages showing changed blocks drawn again - all but `keep`, the page typed into, while its start and size stay.
+   * pages showing changed blocks drawn again - all but `keep`, the page typed into, while its start and size stay. `reach`:
+   * the blocks elsewhere that read otherwise (PagedEditReach); every other one is kept.
    */
-  blocksChanged: async (first: number, oldLast: number, newLast: number, keep: HTMLElement | null = null, drawnHtml?: string) => {
+  blocksChanged: async (first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null = null, drawnHtml?: string) => {
     layoutSaved = false                                           // laid out again: saved again once complete
-    dropThumbnails(await view.value?.blocksChanged(first, oldLast, newLast, keep, drawnHtml))
+    dropThumbnails(await view.value?.blocksChanged(first, oldLast, newLast, reach, keep, drawnHtml))
     editTrail('pages laid out', () => ({ first, oldLast, newLast, ...view.value?.regionsTrail() }))
   },
   /**
@@ -561,13 +562,13 @@ defineExpose({
   },
   /**
    * An edit changed blocks in place, their count kept (a Replace All): `pairs` = [first, last, ...], the blocks really changed.
-   * Only those are laid out again: the shown pages now, the rest when idle (PagedView.blocksChangedInPlace).
+   * Only those and what they reach are laid out again: the shown pages now, the rest when idle (PagedView.blocksChangedInPlace).
    */
-  blocksChangedInPlace: async (pairs: readonly number[]) => {
+  blocksChangedInPlace: async (pairs: readonly number[], reach: PagedEditReach) => {
     const shown = view.value
     if (!shown) return
     layoutSaved = false
-    await shown.blocksChangedInPlace(pairs)
+    await shown.blocksChangedInPlace(pairs, reach)
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */
   hostElement: () => host.value,

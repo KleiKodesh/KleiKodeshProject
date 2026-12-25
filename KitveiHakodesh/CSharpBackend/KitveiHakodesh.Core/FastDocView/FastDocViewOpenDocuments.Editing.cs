@@ -437,15 +437,9 @@ public sealed class FastDocViewEditResult
     public int SkippedTables { get; set; }
     /// <summary>"replaceMatches": how many matches were replaced (0: nothing changed, no undo step).</summary>
     public int Replaced { get; set; }
-    /// <summary>"replaceEach" / "replacePlain" that kept the block count, and one undo / redo of such an edit: the blocks really changed, [first, last] pairs (bounded);
-    /// null: the edit's whole range. The Pages view lays out only these again.</summary>
-    public int[]? ChangedBlocks { get; set; }
-    /// <summary>An edit that kept the block count and changed what its own blocks count: the numbers of the blocks from this one on follow
-    /// (<see cref="DocxEditOutcome.RenumbersFrom"/>); null: they do not, or the action's host refreshes them itself. An undo tells its own (<see cref="BlocksChanged"/>).</summary>
-    public int? RenumbersFrom { get; set; }
-    /// <summary>"undo" / "redo": the block ranges the steps changed, in the order they were made (empty: nothing to undo), told as an edit's own
-    /// is (VS Code textModel.ts _applyUndo -> _doApplyEdits); null on any other action.</summary>
-    public FastDocViewBlocksChange[]? BlocksChanged { get; set; }
+    /// <summary>What an edit, an undo or a redo changed: the block ranges, in the order they were made, and which blocks outside them read otherwise
+    /// (<see cref="DocxEditOutcome.Told"/>; VS Code tells an edit and its undo by the same events too, textModel.ts _applyUndo -> _doApplyEdits). Empty: nothing.</summary>
+    public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -456,19 +450,43 @@ public sealed class FastDocViewEditResult
     public int NoteOrdinal { get; set; } = -1;
 }
 
-/// <summary>Blocks [First, OldLast] are [First, NewLast] now (<see cref="DocxBlocksChange"/>).</summary>
+/// <summary>Blocks [First, OldLast] are [First, NewLast] now, and what else reads otherwise, by the numbering after it (<see cref="DocxBlocksChange"/>).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewBlocksChange
 {
     public int First { get; set; }
     public int OldLast { get; set; }
     public int NewLast { get; set; }
-    /// <summary>The blocks from this one on show other numbers (a list, a note, a counted field); null: none.</summary>
+    /// <summary>The lists that count otherwise after the range, each with where; null: none.</summary>
+    public FastDocViewListRenumbered[]? Renumbered { get; set; }
+    /// <summary>The notes of the blocks from this one on have another number; null: none.</summary>
+    public int? NotesFrom { get; set; }
+    /// <summary>Every block from this one on may read otherwise (a counted field, a field going on past the range); null: none.</summary>
     public int? RenumbersFrom { get; set; }
+    /// <summary>What a field elsewhere may read of the changed blocks is another now.</summary>
+    public bool IsReadElsewhere { get; set; }
     /// <summary>Any block may look otherwise (a style, a section): the document is drawn again.</summary>
     public bool IsWhole { get; set; }
     /// <summary>The blocks really changed, [first, last] pairs; null: the whole range.</summary>
     public int[]? ChangedBlocks { get; set; }
+
+    internal static FastDocViewBlocksChange Of(DocxBlocksChange change) => new()
+    {
+        First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
+        Renumbered = change.Renumbered is { } lists ? Array.ConvertAll(lists, one => new FastDocViewListRenumbered { List = one.List, Levels = one.Levels, First = one.First, End = one.End }) : null,
+        NotesFrom = change.NotesFrom, RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
+        IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
+    };
+}
+
+/// <summary>The items of a list (null: of any) in blocks [First, End) whose label shows one of the levels (a bit each) count otherwise (<see cref="DocxListRenumbered"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewListRenumbered
+{
+    public int? List { get; set; }
+    public int Levels { get; set; }
+    public int First { get; set; }
+    public int End { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -684,7 +702,7 @@ public sealed partial class FastDocViewOpenDocuments
             try
             {
                 FastDocViewEditResult edited = edit(document);
-                isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged is { Length: > 0 }, _ => true };
+                isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged.Length > 0, _ => true };
                 edited.Version = isChanged ? version + 1 : version;
                 return edited;
             }
@@ -863,7 +881,7 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
-                    Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal)));
                     caret = args.Block;
                     break;
                 case "insertTable":
@@ -898,11 +916,11 @@ public sealed partial class FastDocViewOpenDocuments
                     // the place is read here, before the document's edit: the refusal is told with its block as the document's own are
                     try { (run, offset) = DocxParagraphEditor.RunAt(docx.BlockXml(args.Block), args.Offset); }
                     catch (global::FastDocView.Docx.DocxPlaceOutsideParagraphException exception) when (exception.Block < 0) { throw exception.AtBlock(args.Block); }
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSplit(run, offset));
                     caret = args.Block + 1;
                     break;
                 case "join":
-                    docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
                     caret = args.Block;
                     break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;
@@ -910,21 +928,17 @@ public sealed partial class FastDocViewOpenDocuments
                 case "flush": flushed = docx; break;      // written to the disk below, outside the document's lock
                 default: throw new ArgumentException($"Unknown edit action '{args.Action}'.", nameof(args));
             }
-            int[]? told = args.Action is "undo" or "redo" ? (args.Steps <= 1 && undone is { Blocks: [var only] } ? only.ChangedBlocks : null) : outcome.ChangedBlocks;
+            DocxBlocksChange[] told = args.Action is "undo" or "redo" ? undone?.Blocks ?? [] : outcome.Told;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
-            if (replaceStep && told is null && (args.Action is "undo" or "redo" ? caret >= 0 : outcome.Changed))
+            if (replaceStep && told is [{ ChangedBlocks: null }, ..])
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = outcome.CaretOffset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
-                ChangedBlocks = told, BlocksChanged = args.Action is "undo" or "redo" ? (undone?.Blocks ?? []).Select(change => new FastDocViewBlocksChange
-                {
-                    First = change.First, OldLast = change.OldLast, NewLast = change.NewLast,
-                    RenumbersFrom = change.RenumbersFrom, IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
-                }).ToArray() : null,
-                HasListItem = outcome.HasListItem, RenumbersFrom = outcome.RenumbersFrom,
+                BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
+                HasListItem = outcome.HasListItem,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
             };
         });
