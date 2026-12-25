@@ -57,10 +57,10 @@ internal static class FtsSelectionScopeCheck
             ExpectScope(engine, "book 1 held, skipped", null, new global::FtsLib.FtsPositionSet(bits), notes1, 2, 3);
 
             // Held lines rebuilt under other settings, no search.
-            var evaluated = new SeforimDbFtsSearcher().EvaluateLines(engine, "common", new long[] { 10, 20, 30 }, 50, false, 2, new FtsTermTable());
+            var evaluated = new SeforimDbFtsSearcher().EvaluateLines(engine, "common", new long[] { 10, 20, 30 }, 50, false, 2, new FtsTermTable())!;
             Check(evaluated.Select(h => h.LineId).SequenceEqual(new long[] { 10, 20, 30 }) && evaluated.All(h => h.BookId > 0 && h.SnippetMarks.Length > 0),
                   "evaluate lines: all three, with book and marks");
-            var none = new SeforimDbFtsSearcher().EvaluateLines(engine, "five", new long[] { 10, 20 }, 50, false, 2, new FtsTermTable());
+            var none = new SeforimDbFtsSearcher().EvaluateLines(engine, "five", new long[] { 10, 20 }, 50, false, 2, new FtsTermTable())!;
             Check(none.Count == 0, "evaluate lines: lines that no longer match are absent");
 
             Check(queries.IsSelectionWithin(new[] { Cat(3, false) }.ToList(), new List<BookSelectionRule>()), "narrowing from everything");

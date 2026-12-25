@@ -911,16 +911,30 @@ export async function isScopeWithin(
   })).within
 }
 
-/** Held results' lines rebuilt under other settings, no search (see FtsEvaluateResult). */
+/** Held results' lines rebuilt under other settings, no search (see FtsEvaluateResult). `notReady`: not answered, no
+ *  index can be read now. */
 export async function ftsEvaluateLines(args: {
   query: string, lineIds: number[], maxWordDistance: number, requireOrdered: boolean, contextWords: number,
   /** Each line's hit index position (in lineIds' order): on Otzaria's shared index it finds the hit's window. */
   positions?: number[],
-  /** Only what the relevance sort reads (an index with positions): each hit's word distance and its marks'
-   *  term ids as (0, 0, term) triples, from the positions with no text. */
-  relevanceOnly?: boolean,
-}): Promise<{ hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[] }> {
+  /** The indexStamp of the search the positions came from: `indexChanged` when the index is another one now (they
+   *  name other lines in it; the hits were located by line id). */
+  indexStamp?: string | null,
+}): Promise<{ hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[], indexChanged?: boolean, notReady?: boolean }> {
   return serviceCall('ftsEvaluateLines', args)
+}
+
+/** Where a hit's marked words - its (start, length, termId) triples - stand in its stored line: `marks` in the
+ *  line's raw text, `noteIndex` the footnote holding one of them (-1 = none). Otzaria's shared index reads a line
+ *  and its footnotes as one text, so there the hit's own offsets are not the line's. */
+export async function ftsHitPlace(lineId: number, marks: number[]): Promise<{ noteIndex: number, marks: number[] }> {
+  return serviceCall('ftsHitPlace', { lineId, marks })
+}
+
+/** The identity of the full-text index a search now would read (the search stream's indexStamp); null while none
+ *  is ready. */
+export async function ftsIndexStamp(): Promise<string | null> {
+  return (await serviceCall<{ stamp?: string | null }>('ftsIndexStamp', {})).stamp ?? null
 }
 
 /** Title and catalog path of the given books; ids the library does not have are absent. */

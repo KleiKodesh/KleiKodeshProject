@@ -63,8 +63,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// long-lived reader of a few rows at a time).</param>
         /// <param name="otzariaLayout">The corpus of an index of Otzaria's format (its build feed,
         /// <c>OtzariaIndexBuilder.BookLineDocuments</c>): a line's text is the line laid out with its footnotes
-        /// (<c>OtzariaNoteLayout.LaidOutText</c>), there are no notes books, and the books follow Otzaria's catalog
-        /// order (<c>OtzariaSeforimSource.CatalogBookOrder</c>), the order the index's positions follow.</param>
+        /// (<c>OtzariaNoteLayout.LaidOutText</c>) and there are no notes books. The index's positions are Otzaria's
+        /// own (it sorts its index itself): none is worked out here.</param>
         public SeforimDbFtsCorpus(string databasePath, string? bookOrder = null, bool includeNotes = true, bool scanTuning = true,
                                   bool otzariaLayout = false)
         {
@@ -226,9 +226,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// </summary>
         public IReadOnlyDictionary<long, IReadOnlyList<string>> BlockScopeKeys()
         {
-            var (bookOrder, _) = BooksInResultOrderOnce();
-            var sourceIds = new List<int>(bookOrder.Count);
-            foreach (long blockId in bookOrder)
+            var blockIds = BlockIds();
+            var sourceIds = new List<int>(blockIds.Count);
+            foreach (long blockId in blockIds)
                 if (!SeforimDbNoteIds.IsVirtual(blockId)) sourceIds.Add(checked((int)blockId));
             var chains = new SeforimDbQueries(_databasePath).GetBookCategoryChains(sourceIds);
             var keysOfBook = new Dictionary<long, IReadOnlyList<string>>(chains.Count);
@@ -238,27 +238,27 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 foreach (int categoryId in chain.CategoryIds) keys.Add(SeforimDbFtsSelectionScope.CategoryKey(categoryId));
                 keysOfBook[chain.BookId] = keys;
             }
-            var keysOfBlock = new Dictionary<long, IReadOnlyList<string>>(bookOrder.Count);
-            foreach (long blockId in bookOrder)
-                if (keysOfBook.TryGetValue(SeforimDbNoteIds.SourceBookOf(blockId), out var keys)) keysOfBlock[blockId] = keys;
+            var keysOfBlock = new Dictionary<long, IReadOnlyList<string>>(blockIds.Count);
+            foreach (long blockId in blockIds)
+                keysOfBlock[blockId] = keysOfBook.TryGetValue(SeforimDbNoteIds.SourceBookOf(blockId), out var keys) ? keys : Array.Empty<string>();
             return keysOfBlock;
+        }
+
+        /// <summary>Every block's id. Otzaria's layout has no notes books and its order is not ours, so the
+        /// book table alone answers; this app's order is worked out for the build anyway.</summary>
+        internal List<long> BlockIds()
+        {
+            if (!_otzariaLayout) return BooksInResultOrderOnce().BookOrder;
+            var books = _session.ReadTreeOrderInputs().Books;
+            var ids = new List<long>(books.Count);
+            foreach (var book in books) ids.Add(book.Id);
+            return ids;
         }
 
         private (List<long> BookOrder, Dictionary<long, long> LineCounts) BooksInResultOrder()
         {
             if (_otzariaLayout)
-            {
-                // the order Otzaria's builder numbers the positions in (OtzariaIndexBuilder.BuildFeed)
-                var counts = _session.ReadLineCountsByBook();
-                var order = new List<long>();
-                foreach (long b in OtzariaSource.CatalogBookOrder())
-                {
-                    if (SeforimDbNoteIds.IsVirtual(b)) continue;
-                    order.Add(b);
-                    if (!counts.ContainsKey(b)) counts[b] = 0;
-                }
-                return (order, counts);
-            }
+                throw new InvalidOperationException("Otzaria orders its own index: no position in it is worked out from the database.");
             var (categories, books) = _session.ReadTreeOrderInputs();
             var treeOrder = SeforimDbBookTreeOrder.Compute(categories, books);
 
@@ -402,28 +402,28 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             return placements;
         }
 
-        /// <summary>
-        /// The line's index position — where a search resumed after it continues
-        /// (<see cref="BookPositionRanges"/>: the book's first position plus the line's rank in
-        /// the book). Two primary-key / index reads. Null for a line that no longer exists or a
-        /// book the ranges do not hold.
-        /// </summary>
-        public long? PositionOfLine(long lineId, Dictionary<long, (long First, long Count)> books)
+        /// <inheritdoc cref="ISeforimDbFtsSearchCorpus.HitPlace"/>
+        public FtsHitPlace HitPlace(long lineId, IReadOnlyList<int> marks)
         {
-            if (SeforimDbNoteIds.TryDecodeLine(lineId, out long sourceLineId, out int noteIndex))
+            string? line = GetDocumentText(lineId);
+            if (line == null) return new FtsHitPlace();
+            var ids = new List<long> { lineId };
+            var notes = NotesOf(ids) is { } rows && rows.TryGetValue(lineId, out var own)
+                ? own : new List<KitveiHakodesh.SeforimDbReading.OtzariaIndex.OtzariaLineNote>();
+            // the layout takes the readable notes in noteIndex order, without their noteIndex: the same rows again
+            var noteIndexes = new List<int>(notes.Count);
+            if (notes.Count > 0)
             {
-                foreach (var note in FetchNotes(new[] { lineId }))
+                foreach (var (_, noteIndex, body, _, _) in _session.ReadNotesOfLines(ids, 0, 1))
                 {
-                    if (!books.TryGetValue(SeforimDbNoteIds.EncodeBook(note.BookId), out var notesBook)) return null;
-                    long noteRank = _session.ReadNoteRankInBook(note.BookId, note.LineIndex, sourceLineId, noteIndex);
-                    return noteRank < notesBook.Count ? notesBook.First + noteRank : null;
+                    if (noteIndex < 0 || noteIndex > SeforimDbNoteIds.MaxNoteIndex) continue;
+                    try { _codec.Decode(body, lineId); }
+                    catch (SeforimDbContentCodecException) { continue; }
+                    noteIndexes.Add((int)noteIndex);
                 }
-                return null;
+                noteIndexes.Sort();
             }
-            var placement = FetchPlacements(new[] { lineId });
-            if (!placement.TryGetValue(lineId, out var at) || !books.TryGetValue(at.BookId, out var book)) return null;
-            long rank = _session.ReadLineRankInBook(at.BookId, at.LineIndex, lineId);
-            return rank < book.Count ? book.First + rank : null;
+            return OtzariaHitPlace.Of(line, notes, noteIndexes, marks);
         }
 
         /// <summary>Search-result content plus each line's placement (book id, lineIndex),

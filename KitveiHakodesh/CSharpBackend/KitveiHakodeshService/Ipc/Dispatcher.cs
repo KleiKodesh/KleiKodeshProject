@@ -1999,8 +1999,19 @@ public sealed class Dispatcher(
                 case "ftsEvaluateLines":
                 {
                     var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions, a.RelevanceOnly)));
+                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions, a.IndexStamp)));
                 }
+
+                // A clicked or previewed hit: where its marked words stand in the stored line and its footnotes.
+                case "ftsHitPlace":
+                {
+                    var a = MsgPack.De<FtsHitPlaceArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.HitPlace(a.LineId, a.Marks ?? new())));
+                }
+
+                // The identity of the index now: cached results of another one are searched again.
+                case "ftsIndexStamp":
+                    return RpcResponse.Ok(MsgPack.Ser(new FtsIndexStampResult { Stamp = fts.IndexStamp() }));
 
                 // Notebook autocomplete: the words that follow the text before the caret (Core
                 // SeforimDbFtsCompletion). A newer call from the same editor cancels this one.
@@ -2352,9 +2363,10 @@ public sealed class Dispatcher(
                 var a = MsgPack.De<FtsSearchStreamArgs>(req.Args);
                 await fts.StreamSearch(
                     a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords,
-                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
+                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterPosition,
                     selection: a.Selection, atBookIds: a.AtBookIds,
-                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions);
+                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions,
+                    indexStamp: a.IndexStamp, afterOthers: a.AfterOthers);
                 return true;
             }
 
@@ -2367,7 +2379,7 @@ public sealed class Dispatcher(
                 await global::KitveiHakodesh.Core.SemanticSearch.CombinedSearch.StreamAsync(a.Query ?? "", a.Selection, a.AtBookIds,
                     semantic.Search,
                     emit => fts.StreamSearch(a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords, emit, ct,
-                        selection: a.Selection, atBookIds: a.AtBookIds),
+                        selection: a.Selection, atBookIds: a.AtBookIds, afterOthers: a.AfterOthers),
                     chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct);
                 return true;
             }

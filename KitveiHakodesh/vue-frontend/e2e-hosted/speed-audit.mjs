@@ -475,7 +475,7 @@ async function attempt(what, fn, limitMs = 300_000) {
 }
 
 const HOME_BOX = { inputSelector: '.home-search-bar__field', listSelector: '.global-search-dropdown__list', rowSelector: '.global-search-dropdown__list .global-search-dropdown__item', gapMs: 90, quietMs: 1500 }
-const FTS_ARGS = (query) => ({ query, maxWordDistance: 10, requireOrdered: false, contextWords: 12, resumeAfterLineId: 0 })
+const FTS_ARGS = (query) => ({ query, maxWordDistance: 10, requireOrdered: false, contextWords: 12 })
 const GLOBAL_ARGS = (q) => ({ query: q, fileQuery: q, localFolder: '', segmentOrder: [0, 1, 2, 3], segmentMask: 0 })
 
 // ── book view: what the reader sees ─────────────────────────────────────────
