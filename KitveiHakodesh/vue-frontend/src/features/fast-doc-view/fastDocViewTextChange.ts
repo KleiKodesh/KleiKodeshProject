@@ -31,7 +31,9 @@ export function textChangeOf(action: FastDocViewEditAction): FastDocViewTextChan
   if (action.action === 'text') return { offset: action.offset, length: action.length, text: action.text }
   if (action.action === 'replace' && action.block === action.endBlock && action.lines.length === 1)
     return { offset: action.offset, length: action.endOffset - action.offset, text: action.lines[0]! }
-  return KEEPS_TEXT.has(action.action) && !(action.action === 'paragraph' && action.deleteTextStart) ? 'none' : undefined
+  // a typed list marker taken out of its paragraph
+  if (action.action === 'paragraph' && action.deleteTextStart) return action.block === action.endBlock ? { offset: 0, length: action.deleteTextStart, text: '' } : undefined
+  return KEEPS_TEXT.has(action.action) ? 'none' : undefined
 }
 
 export const withTextChange = (text: string, { offset, length, text: inserted }: FastDocViewTextChange) =>
@@ -232,6 +234,33 @@ export function spliceAfter(splice: FastDocViewSplice, own: FastDocViewEditActio
   }
   const oldLast = Math.max(splice.oldLast + added, start.block + lines.length - 1)
   return { first: Math.min(splice.first, start.block), oldLast, newLast: oldLast + splice.newLast - splice.oldLast, textIn: () => null }
+}
+
+/**
+ * What made paragraphs [first, newLast] of the paragraphs that said `was`, one change (an undo: which paragraphs alone is told): what is the
+ * same at both ends is kept (the splice of the paragraphs in between alone). Reads at most one paragraph more than there were, from each end.
+ */
+export async function replacedBetween(first: number, was: readonly string[], newLast: number, read: (block: number) => Promise<string>): Promise<FastDocViewSplice> {
+  const now = newLast - first + 1, some = Math.min(now, was.length + 1)
+  const before = was.join('\n')
+  const at = async (from: number) => (await Promise.all(Array.from({ length: some }, (_, index) => read(from + index)))).join('\n')
+  const head = await at(first), tail = some === now ? head : await at(newLast - some + 1)
+  let start = 0
+  while (start < before.length && start < head.length && before[start] === head[start]) start++
+  let end = 0
+  const most = Math.min(before.length - start, some === now ? head.length - start : tail.length)
+  while (end < most && before[before.length - 1 - end] === tail[tail.length - 1 - end]) end++
+  const placeIn = (text: string, offset: number) => {
+    const lines = text.slice(0, offset).split('\n')
+    return { line: lines.length - 1, offset: lines.at(-1)!.length }
+  }
+  const from = placeIn(before, start), to = placeIn(before, before.length - end), after = placeIn(tail, tail.length - end)
+  const lines = Array.from({ length: now - some + after.line - from.line + 1 }, () => '')
+  // (only the last one's length is asked: where what comes after it stands)
+  lines[lines.length - 1] = tail.slice(tail.length - end - (after.offset - (lines.length === 1 ? from.offset : 0)), tail.length - end)
+  const block = first + from.line, oldLast = first + to.line, change = { offset: from.offset, length: to.offset - from.offset, text: lines[0]! }
+  return { first: block, oldLast, newLast: block + lines.length - 1, textIn: () => block === oldLast && lines.length === 1 ? change : null,
+    replaced: { offset: from.offset, endBlock: oldLast, endOffset: to.offset, lines } }
 }
 
 /** The change that made `text` of `was`: where they differ; with `caret`, a caret text was typed up to, ending there (one letter among its like). */

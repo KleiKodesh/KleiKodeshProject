@@ -1,4 +1,5 @@
 using KitveiHakodesh.Core.FastDocView;
+using KitveiHakodesh.Core.Notebooks;
 
 namespace KitveiHakodeshService.Tests;
 
@@ -127,7 +128,7 @@ public static class FastDocViewNotebookStartCheck
             ? $"<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>part {i} ab</w:t></w:r></w:p>"
             : $"<w:p><w:r><w:t>line {i}{(i % 25 == 9 ? " ab" : "")}</w:t></w:r></w:p>"));
         // a new notebook as the app makes it (its styles too), this text in it
-        KitveiHakodesh.Core.Notebooks.NotebookTemplate.Write(path);
+        NotebookTemplate.Write(path);
         using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Update))
         {
             zip.GetEntry("word/document.xml")!.Delete();

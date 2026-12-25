@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
-import { caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -46,7 +46,7 @@ describe('a change of a paragraph and what another view typed there', () => {
     expect(textChangeOf({ action: 'replace', block: 1, offset: 2, endBlock: 2, endOffset: 4, lines: ['x'] })).toBeUndefined()
     expect(textChangeOf({ action: 'split', block: 1, offset: 2 })).toBeUndefined()
     expect(textChangeOf({ action: 'format', block: 1, offset: 2, endBlock: 1, endOffset: 4, bold: true })).toBe('none')
-    expect(textChangeOf({ action: 'paragraph', block: 1, offset: 0, endBlock: 1, endOffset: 0, list: 'bullet', deleteTextStart: 2 })).toBeUndefined()
+    expect(textChangeOf({ action: 'paragraph', block: 1, offset: 0, endBlock: 1, endOffset: 0, list: 'bullet', deleteTextStart: 2 })).toEqual({ offset: 0, length: 2, text: '' })
   })
 })
 
@@ -156,5 +156,28 @@ describe("an edit of this view's that waits, and another view's made before it",
     expect(movedAction(inside, { action: 'format', block: 1, offset: 1, endBlock: 1, endOffset: 3, bold: true })).toMatchObject({ offset: 1, endOffset: 5 })
     expect(movedAction(inside, { action: 'replace', block: 1, offset: 1, endBlock: 1, endOffset: 3, lines: ['a', 'b'] })).toBeNull()
     expect(movedAction(inside, { action: 'replaceEach', block: 0, endBlock: 1, places: [0, 0, 0, 1, 1, 3, 1, 4], replacements: ['Q'] })).toMatchObject({ places: [0, 0, 0, 1, 1, 5, 1, 6] })
+  })
+})
+
+describe('what an undo changed, from the texts alone', () => {
+  const between = async (was: string[], now: string[]) => {
+    const read: number[] = []
+    const { first, oldLast, newLast, textIn, replaced } = await replacedBetween(5, was, 4 + now.length, async (block) => { read.push(block); return now[block - 5]! })
+    return { first, oldLast, newLast, change: textIn(first), replaced, read: new Set(read).size }
+  }
+  it('an Enter taken back, at any place', async () => {
+    expect(await between(['ab', 'cd'], ['abcd'])).toMatchObject({ first: 5, oldLast: 6, newLast: 5, replaced: { offset: 2, endBlock: 6, endOffset: 0, lines: [''] } })
+    expect(await between(['', 'cd'], ['cd'])).toMatchObject({ first: 5, oldLast: 6, newLast: 5, replaced: { offset: 0, endBlock: 6, endOffset: 0, lines: [''] } })
+  })
+  it('a join taken back; one paragraph among several', async () => {
+    expect(await between(['abcd'], ['ab', 'cd'])).toMatchObject({ first: 5, oldLast: 5, newLast: 6, replaced: { offset: 2, endBlock: 5, endOffset: 2, lines: ['', ''] } })
+    expect(await between(['ab', 'cd', 'ef'], ['ab', 'cxd', 'ef'])).toMatchObject({ first: 6, oldLast: 6, newLast: 6, change: { offset: 1, length: 0, text: 'x' } })
+  })
+  it('many paragraphs put back: no more read than there were and one, from each end', async () => {
+    const now = Array.from({ length: 1000 }, (_, index) => `p${index}`)
+    const told = await between(['p0999'], ['p0', ...now.slice(1, -1), '999'])
+    expect(told).toMatchObject({ first: 5, oldLast: 5, newLast: 1004, read: 4 })
+    expect(told.replaced).toMatchObject({ offset: 2, endOffset: 2 })
+    expect(told.replaced!.lines).toHaveLength(1000)
   })
 })

@@ -74,7 +74,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
         const [block, text, edit] = texts0.pop()!
         file[block] = text
         known.clear()
-        splice(block, block, block, true)
+        splice(block, block, block, true, () => null)
         draw()
         return { caretBlock: block, caretOffset: edit.offset + edit.length, ...(edit.ofSelection && { selectionStartBlock: block, selectionStartOffset: edit.offset }) }
       }
@@ -83,24 +83,33 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       file = [...undo.file]
       known.clear()
       count.value = file.length
-      splice(undo.caretBlock, undo.caretBlock + Math.max(0, before - file.length), undo.caretBlock + Math.max(0, file.length - before), true)
+      splice(undo.caretBlock, undo.caretBlock + Math.max(0, before - file.length), undo.caretBlock + Math.max(0, file.length - before), true, () => null)
       draw()
       return { caretBlock: undo.caretBlock, caretOffset: undo.caretOffset, selectionStartBlock: undo.from?.[0], selectionStartOffset: undo.from?.[1] }
     }
+    // an edit the page did not draw is told to this view like any other (useFastDocViewDocument)
     if (action.action === 'text') {
       const text = file[action.block]!
       if (action.offset + action.length > text.length) throw new FastDocViewPlaceOutsideParagraph(action.block, action.block, 'past the text', new Error('past the text'))
       texts0.push([action.block, text, action])
       file[action.block] = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
+      if (!drawn) splice(action.block, action.block, action.block, true, () => ({ offset: action.offset, length: action.length, text: action.text }))
     } else if (action.action === 'replace') {
       const lines = [...action.lines]
       lines[0] = file[action.block]!.slice(0, action.offset) + lines[0]
       lines[lines.length - 1] += file[action.endBlock]!.slice(action.endOffset)
       file.splice(action.block, action.endBlock - action.block + 1, ...lines)
       count.value = file.length
+      splice(action.block, action.endBlock, action.block + lines.length - 1, true, () => null, { offset: action.offset, endBlock: action.endBlock, endOffset: action.endOffset, lines: action.lines })
+    } else if (action.action === 'split') {
+      file.splice(action.block, 1, file[action.block]!.slice(0, action.offset), file[action.block]!.slice(action.offset))
+      count.value = file.length
+      splice(action.block, action.block, action.block + 1, true, () => null, { offset: action.offset, endBlock: action.block, endOffset: action.offset, lines: ['', ''] })
     } else if (action.action === 'join') {
+      const joinedAt = file[action.block]!.length
       file.splice(action.block, 2, file[action.block]! + file[action.block + 1]!)
       count.value = file.length
+      splice(action.block, action.block + 1, action.block, true, () => null, { offset: joinedAt, endBlock: action.block + 1, endOffset: 0, lines: [''] })
     }
     known.clear()
     queueMicrotask(() => { if (state.mountsRows) draw() })      // read from the file again
@@ -354,6 +363,150 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     expect(t.file()).toEqual(['אב', 'גד', 'הו'])      // (refused and told)
     expect(getSelection()!.isCollapsed).toBe(true)
     expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  const click = (t: ReturnType<typeof setUp>, block: number, offset: number) => {
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(block, offset)
+    window.dispatchEvent(new Event('pointerup'))
+  }
+
+  it('an undo that waits, a key behind it and a click: the key where the undo leaves the caret, the caret at the click', async () => {
+    const t = setUp(['אב', 'גדהו'], [{ file: ['אב', 'גדהו'], caretBlock: 1, caretOffset: 2 }])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    press(t, 'z', { ctrlKey: true, code: 'KeyZ' })
+    t.send('insertText', 'x')
+    click(t, 0, 1)
+    t.state.mountsRows = true
+    t.draw()
+    await t.answer()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גדxהו'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('an Enter that waits and two clicks with keys: each place moved by it once', async () => {
+    const t = setUp(['אב', 'גדהו', 'זח', 'טי', 'כל'])
+    t.caretAt(1, 2)
+    t.send('insertParagraph')
+    t.send('insertParagraph')
+    await Promise.resolve()      // (the rows after the first Enter; the second waits for its caret)
+    expect(t.rootOf(4)!.textContent).toBe('טי')
+    click(t, 4, 1)
+    t.send('insertText', 'z')
+    click(t, 0, 1)
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', '', 'הו', 'זח', 'טzי', 'כל'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('the page closes: keys go where each was pressed, moved by the ones before, and a selection is replaced', async () => {
+    const t = setUp(['אב', 'גדהו', 'זחט'])
+    t.caretAt(1, 2)
+    t.send('insertParagraph')
+    t.send('insertText', 'x')
+    t.send('insertParagraph')
+    await Promise.resolve()
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const text = t.rootOf(3)!.firstChild!
+    getSelection()!.setBaseAndExtent(text, 1, text, 3)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.send('insertText', 'y')
+    t.send('insertText', 'z')
+    click(t, 0, 1)
+    t.send('insertText', 'w')
+    await t.editor.flush()
+    await vi.waitFor(() => expect(t.edits).toHaveLength(6))
+    expect(t.file()).toEqual(['אwב', 'גד', 'x', 'הו', 'זyz'])
+  })
+
+  it('a cut that waits, then a click: its letters, moved by the keys before it, are taken out; the caret stays at the click', async () => {
+    const written = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } })
+    const t = setUp(['אב', 'גדהו', 'זחט'])
+    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.caretAt(1, 2)
+    t.send('insertParagraph')
+    t.send('insertParagraph')
+    await Promise.resolve()
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const text = t.rootOf(3)!.firstChild!
+    getSelection()!.setBaseAndExtent(text, 1, text, 3)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+    click(t, 0, 1)
+    await t.idle()
+    expect(t.session.selectionText).toHaveBeenCalledWith(4, 1, 4, 3)
+    expect(t.file()).toEqual(['אב', 'גד', '', 'הו', 'ז'])
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it("a Backspace after a click where a waiting paste goes in, another view's edit between: it takes the paste's last letter", async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(0, 1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    void t.editor.pasteContent(['xy'])
+    click(t, 0, 1)
+    t.send('deleteContentBackward')
+    t.othersEdit(0, { offset: 0, length: 0, text: 'q' })
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(t.file()).toEqual(['qאxב', 'גדהו'])
+  })
+
+  it('a Backspace or a Delete behind letters its row does not show yet, then a click: it takes its letter', async () => {
+    for (const [key, file] of [['deleteContentBackward', 'xהו'], ['deleteContentForward', 'xyו']] as const) {
+      const t = setUp(['אב', 'גדהו'])
+      t.caretAt(1, 2)
+      t.send('insertParagraph')
+      t.send('insertText', 'x')
+      t.send('insertText', 'y')
+      t.send(key)
+      await Promise.resolve()
+      t.state.mountsRows = false      // (the new row stays as the Enter drew it)
+      click(t, 0, 1)
+      await vi.waitFor(() => expect(t.file()).toEqual(['אב', 'גד', file]))
+      t.state.mountsRows = true
+      t.draw()
+      await t.idle()
+      expect(t.caret()).toEqual({ block: 0, offset: 1 })
+    }
+  })
+
+  it('a note that waits, then a click: made where it was asked', async () => {
+    const t = await clickedAfter((t) => {
+      t.send('insertText', 'x')
+      t.editor.insertNote(() => {})
+    })
+    expect(t.edits.at(-1)).toMatchObject({ action: 'insertNote', block: 2, offset: 1 })
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('a selection still being dragged is not put back by a key whose edit does not move it', async () => {
+    const t = setUp(['אב', 'גדהו', 'זחט'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.send('insertText', 'x')
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const text = t.rootOf(0)!.firstChild!
+    const select = (from: number, to: number) => { getSelection()!.setBaseAndExtent(text, from, text, to); document.dispatchEvent(new Event('selectionchange')) }
+    select(0, 1)
+    const set = vi.spyOn(Selection.prototype, 'addRange'), extended = vi.spyOn(Selection.prototype, 'setBaseAndExtent')
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', 'xהו', 'זחט'])
+    expect(set.mock.calls.length + extended.mock.calls.length).toBe(0)
+    set.mockRestore()
+    extended.mockRestore()
+    select(0, 2)
+    expect([getSelection()!.anchorOffset, getSelection()!.focusOffset]).toEqual([0, 2])
   })
 
   it('Ctrl+End and a key before the click: the key at the end, the caret at the click', async () => {
