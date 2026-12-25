@@ -254,6 +254,29 @@ describe('one fetch of a place at a time', () => {
     await done()
   })
 
+  it('another holder\'s Enters above rows drawn already, one of the rows being read: nothing asked beside it, then the rows in one request', async () => {
+    const { view, tell, asked, answer, turn, done } = await answeredByHand()
+    const first = view.ensureBlocks(100, 180)
+    await turn()
+    await answer(0)
+    await first
+    await answer(1)          // the rows beyond
+    tell({ kind: 'blocks', first: 1, oldLast: 1, newLast: 2 })
+    const reader = view.readBlocks(140, 1).catch(() => [])
+    void view.ensureBlocks(101, 181)          // the scroller's window went with its rows
+    await turn()
+    const ofRows = () => asked.filter(([start]) => start > 100).slice(1)          // (the rows before the window are asked for beside it)
+    expect(ofRows()).toEqual([[140, 1]])
+    tell({ kind: 'blocks', first: 1, oldLast: 1, newLast: 2 })
+    void view.ensureBlocks(102, 182)
+    await turn()
+    expect(ofRows()).toEqual([[140, 1]])
+    await answer(asked.findIndex(([start]) => start === 140))
+    expect(ofRows()).toEqual([[140, 1], [102, 80]])
+    await reader
+    await done()
+  })
+
   it('a save while a fetch is out: the same blocks under a new id, no second ask for them', async () => {
     const { view, editor, asked, answer, turn, done } = await answeredByHand()
     const ask = view.ensureBlocks(0, 80)

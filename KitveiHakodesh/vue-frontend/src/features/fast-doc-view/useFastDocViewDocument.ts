@@ -934,14 +934,21 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /**
    * One round of an ask for the blocks of [start, end) not had: the fetches already under way for some of them (waited for, never
    * asked again - "there is already a request running, let it finish", documentSemanticTokens.ts) and new ones for the rest.
+   * `isDrawn`: every row has an old drawing, no reader waits for the rest: nothing is asked beside a fetch that has some of them. What
+   * another holder's change moved while it ran is old again when it is back, and the rows are one request then: asked for around it, each change would
+   * leave one piece more.
    */
-  function askFor(start: number, end: number, isHad: (index: number) => boolean, focus: readonly [number, number]): Promise<void>[] {
+  function askFor(start: number, end: number, isHad: (index: number) => boolean, focus: readonly [number, number], isDrawn = false): Promise<void>[] {
     const spans: [number, number][] = []
     for (let index = start; index < end; index++) {
       const number = isHad(index) ? -1 : numberToRead(index), last = spans.at(-1)
       if (number < 0) continue
       if (last?.[1] === number) last[1]++
       else spans.push([number, number + 1])
+    }
+    if (isDrawn) {
+      const running = [...inFlight].filter((one) => spans.some(([first, spanEnd]) => one.start < spanEnd && one.end > first))
+      if (running.length > 0) return running.map((one) => one.reply.catch(() => {}))      // failed: that ask's error; fetched here in the next round
     }
     const asks: Promise<void>[] = []
     for (const [first, spanEnd] of spans) {
@@ -975,12 +982,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     while (true) {
       if (!summary.value || ask.generation !== openGeneration) throw staleFetch()
       const { start } = ask, end = Math.min(ask.end, blockCount.value)
-      if (!ask.isDrawn && !isAnyMissing(start, end)) {
+      const hasDrawings = !isAnyMissing(start, end)
+      if (!ask.isDrawn && hasDrawings) {
         ask.isDrawn = true
         ask.tellDrawn()
       }
       if (ask.isDrawn && ask.isSuperseded) return
-      const asks = askFor(start, end, isHad, [start, end])
+      const asks = askFor(start, end, isHad, [start, end], hasDrawings)
       if (asks.length > 0) await Promise.all(asks)
       else if (drawsInFile && !isEach(start, end, isHad)) {
         await drawsInFile.promise
