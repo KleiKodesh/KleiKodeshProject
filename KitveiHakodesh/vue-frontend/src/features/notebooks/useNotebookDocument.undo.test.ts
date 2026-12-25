@@ -62,6 +62,33 @@ describe("another view's edit made before an edit that waits its turn", () => {
     expect(notebook.knownText(3)).toBeUndefined()      // the text it was sent with lacks the other view's
     await notebook.close()
   })
+  for (const [what, others, read, isMade] of [
+    ['above its paragraph', { action: 'split', block: 1, offset: 2 }, ['1234'], true],
+    ['above its paragraph, another text there now', { action: 'split', block: 1, offset: 2 }, ['other'], false],
+    ['in its paragraph', { action: 'split', block: 3, offset: 0 }, ['1234'], false],
+  ] as const)
+    it(`the file opened again then, the other's Enter ${what}: ${isMade ? 'made where its paragraph is' : 'not made'}`, async () => {
+      let isGone = false
+      edit.mockImplementation(async (_id: string, action: { action: string }) => {
+        if (action.action === 'text' && isGone) { isGone = false; throw new Error('FastDocViewSourceChanged: the file changed') }
+        return { blockCount: action.action === 'split' ? 101 : 100, hasEdits: false, recovered: false, droppedEdits: false }
+      })
+      paragraphRead.mockImplementation(async () => read[0])
+      const notebook = useNotebookDocument(), other = useNotebookDocument()
+      for (const one of [notebook, other]) await one.load({ folder: '', categoryPath: [], title: 'x', filePath: 'again.docx' })
+      edit.mockClear()
+      const typed = { action: 'text', block: 3, offset: 4, length: 0, text: 'x' } as const, moved = { ...typed, block: 4 }
+      const first = other.edit(others, undefined, {})
+      const mine = notebook.edit(typed, { text: '1234x', origin: {} }, {}, () => moved).then(() => true, () => false)
+      isGone = true
+      await first
+      expect(await mine).toBe(isMade)
+      const sent = edit.mock.calls.map(([, action]) => action).filter((action) => action.action === 'text')
+      expect(sent).toEqual(isMade ? [moved, moved] : [moved])
+      if (isMade) expect(paragraphRead.mock.calls.map(([, block]) => block)).toEqual([4])
+      await notebook.close()
+      await other.close()
+    })
   it("both drawn in one paragraph, neither moved: neither view's text is taken for the file's", async () => {
     edit.mockImplementation(answered)
     const mine = useNotebookDocument(), other = useNotebookDocument()

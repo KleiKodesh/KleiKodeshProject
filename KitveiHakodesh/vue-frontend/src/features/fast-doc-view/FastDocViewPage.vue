@@ -56,6 +56,7 @@ import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewInlineNoteEditor from './FastDocViewInlineNoteEditor.vue'
 import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
 import type { NoteContent } from './useFastDocViewNoteField'
+import { moveNotes } from './fastDocViewEditReach'
 import type { FastDocViewNoteEdit, FastDocViewNoteKind } from '@/webview-host/notebooksApi'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -1767,8 +1768,7 @@ watch(pagesView, () => { if (noteEditing.value) closeNoteEditor() })
 watch(notesVisible, (visible) => { if (!visible && !pagesView.value && noteEditing.value) closeNoteEditor() })
 // the paragraph holding the reference moves with the edits before it
 if (editor) onScopeDispose(fastDocument.onSpliced((_first, oldLast, newLast) => {
-  for (const note of new Set([...notesSending.keys(), ...(noteEditing.value ? [noteEditing.value] : [])]))
-    if (note.block > oldLast) note.block += newLast - oldLast
+  moveNotes(new Set([...notesSending.keys(), ...(noteEditing.value ? [noteEditing.value] : [])]), oldLast, newLast)
 }))
 /** A click in a note's text while editing (a page's foot, the endnotes after the text): typed there. False: no note there. */
 function editClickedNote(event: MouseEvent): boolean {

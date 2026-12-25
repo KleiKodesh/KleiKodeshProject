@@ -3204,9 +3204,10 @@ export function useFastDocViewEditor(options: {
     if (held) { holdSent(held.block, 1); sentHolds.add(held) }
     const letGo = () => { waiting.delete(started); if (held) releaseSent(held) }
     const putIn = () => putComposed(started, text, letGo)
-    // composed in no row: the one it goes in is brought into view first, as for a key typed there (onBeforeInput)
+    // composed in no row: the one it goes in is brought into view first, as for a key typed there (onBeforeInput). The drawn caret alone: no edit left it
+    // there (modelCaret), or putComposed would put the word in anew beside what a save has put in of it
     const place = started.places?.[0]
-    if (wasAway && place && !isLostRange(started) && caretMoves === started.behind && pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) caretAfterDrawnEdit(placeOnly(place))
+    if (wasAway && place && !isLostRange(started) && caretMoves === started.behind && pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) caretSoon(placeOnly(place))
     // keys queued before it go first (their caret is its place)
     if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'insertText', data: text, action: putIn, onTaken: letGo, refusals, sent: viewSent() })
     else putIn()
@@ -3528,7 +3529,6 @@ export function useFastDocViewEditor(options: {
     }
   }
 
-  /** Runs a key's action now, or in its turn after the keys still waiting (an undo never overtakes typing queued before it). */
   /**
    * A paste the clipboard handler built (useFastDocViewClipboard; VS Code clipboardUtils.ts createClipboardPasteEvent ->
    * setHandled, the editor then makes the edit itself): `lines` over the selection (the virtual one too) or at `at`, one
@@ -3577,7 +3577,10 @@ export function useFastDocViewEditor(options: {
     }))
   }
 
-  /** `isForSelection`: it takes what is selected - not carried out when an edit asked for before it is refused meanwhile. `onTaken`: as FastDocViewReplayedInput's. */
+  /**
+   * Runs a key's action now, or in its turn after the keys still waiting (an undo never overtakes typing queued before it).
+   * `isForSelection`: it takes what is selected - not carried out when an edit asked for before it is refused meanwhile. `onTaken`: as FastDocViewReplayedInput's.
+   */
   function inTurn(action: () => void, isForSelection = false, onTaken?: () => void): void {
     if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action, onTaken, ...(isForSelection ? { refusals, isRepeat: isKeyRepeat } : {}) })
     else action()

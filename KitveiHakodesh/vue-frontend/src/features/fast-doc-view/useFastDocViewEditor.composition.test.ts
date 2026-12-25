@@ -1227,3 +1227,104 @@ describe('an IME that runs while something else is done', () => {
     expect(showToast).not.toHaveBeenCalled()
   })
 })
+
+describe('a word composed in its own box: the row of its paragraph is scrolled away or not drawn yet', () => {
+  type Opened = ReturnType<typeof setUp>
+  const scrolledAway = (t: Opened, isAway: boolean) => t.rootOf(1)!.closest('[data-index]')!.classList.toggle('pinned-out-of-window', isAway)
+  /** Composes `text`: in the box, in no paragraph. */
+  const compose = (t: Opened, text: string) => {
+    const drawn = [...t.host.querySelectorAll('p')].map((one) => one.textContent)
+    t.ime.start()
+    t.ime.draws(text)
+    expect(getSelection()!.anchorNode!.parentElement!.style.position).toBe('fixed')
+    expect([...t.host.querySelectorAll('p')].map((one) => one.textContent)).toEqual(drawn)
+  }
+  const opened = () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    scrolledAway(t, true)
+    return t
+  }
+  const save = async (t: Opened) => { await t.editor.flush(); await new Promise((resolve) => setTimeout(resolve, 60)) }
+
+  it('a save in its middle and nothing more composed: it is in the text once', async () => {
+    const t = opened()
+    compose(t, 'נ')
+    await save(t)
+    expect(t.file()).toEqual(['אב', '12נ34'])
+    scrolledAway(t, false)
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נ34'])
+  })
+
+  it('a save in its middle and more composed: the whole word takes the place of what was saved', async () => {
+    const t = opened()
+    compose(t, 'נ')
+    await save(t)
+    scrolledAway(t, false)
+    t.ime.draws('ס')
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נס34'])
+  })
+
+  it('keys right behind the word: after it, in order', async () => {
+    const t = opened()
+    compose(t, 'נ')
+    scrolledAway(t, false)
+    t.ime.end('נ')
+    t.send('insertText', 'x')
+    t.send('insertText', 'y')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12נxy34'])
+  })
+
+  it('after an Enter whose row is not drawn yet, a save in its middle: once, in the new paragraph', async () => {
+    const t = setUp(['אב', 'גדהו'])
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    compose(t, 'נ')
+    await save(t)
+    t.state.mountsRows = true
+    t.draw()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'גד', 'נהו'])
+  })
+
+  it('behind a Backspace that waits for the row, a save in its middle: both made, once each', async () => {
+    const t = opened()
+    t.send('deleteContentBackward')
+    compose(t, 'נ')
+    await save(t)
+    scrolledAway(t, false)
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1נ34'])
+  })
+
+  it('a key queued behind an edit, the box opened before its turn: the key goes where it was typed', async () => {
+    const t = setUp(['אב', '1234'])
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    const node = t.rootOf(1)!.firstChild!
+    getSelection()!.setBaseAndExtent(node, 0, node, 1)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.caretAt(1, 2)
+    t.send('insertText', 'x')
+    scrolledAway(t, true)
+    compose(t, 'נ')
+    open()
+    t.state.gate = null
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    scrolledAway(t, false)
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12xנ34'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+})

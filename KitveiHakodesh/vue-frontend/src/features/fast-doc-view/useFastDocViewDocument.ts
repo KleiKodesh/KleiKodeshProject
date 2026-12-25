@@ -15,7 +15,7 @@ import {
 } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
-import { isNoReach, movedPairs, movedReach } from './fastDocViewEditReach'
+import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './fastDocViewEditReach'
 import { logged } from '@/utils/errorLog'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 
@@ -415,7 +415,16 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     drawsInFile?.resolve()
     drawsInFile = null
   }
-  /** Another holder's change moved blocks from `first` on (the file's number), told while draws are outstanding. */
+  /** Another holder's `change` of the block count, by the view's numbers; the draws are numbered from here on as if made after it. */
+  function takenThroughDraws(change: Splice): Splice {
+    draws = draws.map((draw) => {
+      const moved = splicedAfter(draw, change)
+      change = splicedAfter(change, draw)
+      return moved
+    })
+    return change
+  }
+  /** Another holder's change moved blocks from `first` on (the file's number, or the view's when that is less), told while draws are outstanding. */
   function drawsUnmapped(first: number) {
     if (draws.length === 0) return
     unmappedFrom = Math.min(unmappedFrom, first)
@@ -543,7 +552,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const added = change.newLast - change.oldLast, told = change.reach ?? {}
       let { first, oldLast, newLast } = change, changedBlocks = added === 0 ? change.changedBlocks : undefined
       let reach = told
-      if (draws.length > 0 && added !== 0) reach = { renumbersFrom: first }
+      if (draws.length > 0 && added !== 0) {
+        ;({ first, oldLast, newLast } = takenThroughDraws({ first, oldLast, newLast }))
+        reach = { renumbersFrom: Math.min(first, change.first) }
+      }
       else if (draws.length > 0 && isMapped()) {
         // in place, in a view with edits of its own not in the file: its numbers for these blocks (none: they are replaced there)
         const [from = 0, to = -1] = draws.reduce(movedPairs, [first, newLast])
@@ -556,7 +568,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       reachBlocks(reach, added)
       fileChanged({ ...change, reach: told })
       noteChanged(first, oldLast, added !== 0)
-      if (added !== 0) drawsUnmapped(first)
+      if (added !== 0) drawsUnmapped(Math.min(first, change.first))
       blockCount.value = held.summary.blockCount + localDelta
       // (by the file's numbers, as `change`)
       const changed = change.oldLast === change.newLast ? change.changedBlocks : undefined
