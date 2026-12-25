@@ -6,7 +6,7 @@ const noted = vi.hoisted(() => vi.fn())
 vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: vi.fn() }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 100 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: noted })),
+  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 100, version: 0 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: noted })),
 }))
 
 import { useNotebookDocument } from './useNotebookDocument'
@@ -14,12 +14,12 @@ import { useNotebookDocument } from './useNotebookDocument'
 afterEach(() => { edit.mockReset(); noted.mockReset() })
 
 /** What the open copy's views are told when the service answers an undo with `answer`. */
-async function toldOnUndo(answer: object) {
-  edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, hasEdits: true, recovered: false, droppedEdits: false, ...(action.action === 'undo' ? answer : {}) }))
+async function toldOnUndo(answer: object, madeBy?: string) {
+  edit.mockImplementation(async (_id: string, action: { action: string }) => ({ blockCount: 100, version: 0, hasEdits: true, recovered: false, droppedEdits: false, ...(action.action === 'undo' ? answer : {}) }))
   const notebook = useNotebookDocument()
   await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'undo.docx' })
   noted.mockClear()
-  await notebook.edit({ action: 'undo' })
+  await notebook.edit({ action: 'undo' }, undefined, madeBy)
   const told = noted.mock.calls.map(([change]) => JSON.parse(JSON.stringify(change)))
   await notebook.close()
   return told
@@ -41,6 +41,14 @@ describe('an undo tells the views the blocks it changed', () => {
     expect((await toldOnUndo({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all'])
     expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
   })
+})
+
+it('the whole document changed: by the view that asked, unless an edit not told came between', async () => {
+  const style = { blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] }
+  expect((await toldOnUndo({ ...style, version: 1 }, 'view'))[0]).toMatchObject({ kind: 'all', version: 1, madeBy: 'view' })
+  const missed = (await toldOnUndo({ ...style, version: 2 }, 'view'))[0]
+  expect(missed).toMatchObject({ kind: 'all', version: 2 })
+  expect(missed.madeBy).toBeUndefined()
 })
 
 describe('an edit in place tells the views where the numbers change', () => {

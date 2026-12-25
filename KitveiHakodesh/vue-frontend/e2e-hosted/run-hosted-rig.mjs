@@ -17,6 +17,7 @@
  *     which the launcher never elevates or replaces and the installed service leaves alone;
  *   - only the pids this script started are killed (with their child trees).
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -187,13 +188,34 @@ function freePort() {
 const pipeName = `KitveiHakodesh.rig-${process.pid}`
 const pipeListed = () => { try { return fs.readdirSync('\\\\.\\pipe\\').some((n) => n.toLowerCase() === pipeName.toLowerCase()) } catch { return false } }
 
+let lastWait = null
+/** What runs under a check or a try of a wait: `isOver` once it was given up on. It may still be running, and must not touch the page while others do. */
+const work = new AsyncLocalStorage()
+const isGivenUp = (one) => !!one && (one.isOver || isGivenUp(one.within))
+const under = (one, fn) => work.run(Object.assign(one, { isOver: false, within: work.getStore() }), fn)
+/** Every page call of `browser` (they all go to it through one place) is refused to work given up on. */
+function refuseGivenUp(browser) {
+  const connection = browser._connection, send = connection?.sendMessageToServer
+  if (typeof send !== 'function') throw new Error('Playwright sends its calls another way now: refuseGivenUp must follow')
+  connection.sendMessageToServer = function (...call) {
+    if (isGivenUp(work.getStore())) return Promise.reject(new Error('this step was given up on'))
+    return send.apply(this, call)
+  }
+}
+/** A try that never answers (a page call waiting for the user) ends with the time too: the wait fails by its name, the check does not hang. */
 async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
   const end = Date.now() + timeoutMs
+  lastWait = { what, isOver: false }
+  const wait = lastWait
   let last
   while (Date.now() < end) {
-    try { last = await fn(); if (last) return last } catch (e) { last = e }
+    let timer
+    const attempt = {}
+    const noAnswer = new Promise((_, reject) => { timer = setTimeout(() => { attempt.isOver = true; reject(new Error('a try gave no answer')) }, end - Date.now()) })
+    try { last = await Promise.race([under(attempt, async () => fn()), noAnswer]); if (last) { wait.isOver = true; return last } } catch (e) { last = e } finally { clearTimeout(timer) }
     await new Promise((r) => setTimeout(r, stepMs))
   }
+  wait.isOver = true
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? ': ' + last.message : ''}`)
 }
 
@@ -239,8 +261,11 @@ async function check(name, fn, timeoutMs = 180_000) {
     return
   }
   let timer
+  lastWait = null
+  const whole = {}
+  const step = () => !lastWait ? 'before its first wait' : `${lastWait.isOver ? 'after' : 'at'} "${lastWait.what}"`
   try {
-    const detail = await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung)`)) }, timeoutMs) })])
+    const detail = await Promise.race([under(whole, async () => fn()), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; whole.isOver = true; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
     // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
     if (detail && typeof detail === 'object' && 'notChecked' in detail) {
       results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
@@ -569,6 +594,7 @@ function stopProcess(name) {
 async function attachAndRun(port, run) {
   await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 90_000, 500)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+  refuseGivenUp(browser)
   try {
     const page = await waitFor('app page', async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('kitveihakodesh-app')), 60_000)
     const consoleErrors = []

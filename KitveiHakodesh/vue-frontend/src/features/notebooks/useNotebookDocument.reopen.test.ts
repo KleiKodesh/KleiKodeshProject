@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref } from 'vue'
+
+/*
+ * Another program (Word) saved the file while nothing here was unsaved: the first call on it opens it again
+ * (useNotebookDocument onOpenCopy), whatever call that is. An edit over text chosen before is not made on the new file.
+ */
+const service = vi.hoisted(() => ({ open: 0, version: 0, changed: false, edits: [] as Record<string, unknown>[], calls: [] as string[], opening: null as (() => void | Promise<void>) | null, fresh: true }))
+vi.mock('@/webview-host/notebooksApi', async (original) => {
+  /** Refused on a copy the file changed under, as the service does. */
+  const on = (documentId: string, call: string) => {
+    service.calls.push(call)
+    if (service.changed && documentId === `copy ${service.open}`) { service.changed = false; service.open++; service.version = 0; throw new Error('FastDocViewSourceChanged: the file changed') }
+    if (documentId !== `copy ${service.open}`) throw new Error('FastDocViewSourceChanged: not open')
+  }
+  return {
+    ...await original<object>(),
+    fastDocViewEdit: vi.fn(async (id: string, action: Record<string, unknown>) => {
+      on(id, String(action.action))
+      if (!['start', 'flush'].includes(String(action.action))) { service.edits.push(action); service.version++ }
+      return { blockCount: 3, version: service.version, caretBlock: -1, hasEdits: false, canUndo: true, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
+    }),
+    fastDocViewSelectionText: vi.fn(async (id: string) => { on(id, 'selectionText'); return `text of ${id}` }),
+    fastDocViewSelectionHtml: vi.fn(async (id: string) => { on(id, 'selectionHtml'); return '<p></p>' }),
+    fastDocViewParagraphText: vi.fn(async (id: string, block: number) => { on(id, 'paragraphText'); return ['one', 'two', 'three'][block] }),
+  }
+})
+vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
+  acquireSharedOpen: vi.fn(async () => {
+    await service.opening?.()
+    const documentId = `copy ${service.open}`
+    const summary = { documentId, blockCount: 3, version: service.version }
+    return { documentId, summary, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(),
+      noteContentChanged: (change: { version: number }) => { summary.version = change.version } }
+  }),
+}))
+vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
+const showToast = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useToast', () => ({ showToast }))
+
+import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
+import { useNotebookDocument } from './useNotebookDocument'
+
+let stop: (() => Promise<void>) | null = null
+afterEach(async () => { await stop?.(); stop = null; showToast.mockClear(); Object.assign(service, { changed: false, edits: [], calls: [], opening: null, fresh: true }) })
+
+async function open(name: string) {
+  const notebook = useNotebookDocument()
+  let drawer: { redrawn: () => void } | null = null
+  const blocks = [0, 1, 2].map(() => ({ kind: 'paragraph', html: '' }))
+  await notebook.load({ folder: '', categoryPath: [], title: name, filePath: `${name}.docx` })
+  notebook.attachDrawer({ shapeOf: (action) => ({ before: 3, last: 'endBlock' in action ? action.endBlock ?? 0 : 0 }), beforeRedraw: () => {}, redrawn: () => drawer?.redrawn(), flush: async () => {} })
+  const host = document.createElement('div')
+  host.contentEditable = 'true'
+  host.tabIndex = 0
+  host.innerHTML = ['one', 'two', 'three'].map((text, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root><p>${text}</p></div></div>`).join('')
+  document.body.append(host)
+  const written: string[] = []
+  const clipboard = { writeText: vi.fn(async (text: string) => { written.push(text) }) }
+  Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: clipboard })
+  const scope = effectScope()
+  const editor = scope.run(() => useFastDocViewEditor({
+    session: { ...notebook, selectionHtml: undefined, filePath: 'x.docx', recoverCopy: notebook.recover, attachEditor: (attached: typeof drawer) => { drawer = attached } } as never,
+    fastDocument: {
+      blockAt: (index: number) => blocks[index], isBlockFresh: () => service.fresh, blockCount: ref(3),
+      drawLocally: vi.fn(), redrawFromFile: vi.fn(), drawingAgainFailed: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(), onSpliced: () => () => {}, onWholeChange: () => () => {},
+      readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
+    } as never,
+    host: ref(host), revealIndex: () => {}, scrollToIndex: () => {},
+  }))!
+  stop = async () => { scope.stop(); host.remove(); await notebook.close() }
+  const text = (index: number) => host.querySelector(`[data-index="${index}"] p`)!.firstChild!
+  const select = (from: number, offset: number, to: number, endOffset: number) => {
+    host.focus()
+    getSelection()!.setBaseAndExtent(text(from), offset, text(to), endOffset)
+  }
+  const press = (inputType: string, data: string | null = null) => {
+    const event = new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [] })
+    host.dispatchEvent(event)
+  }
+  const keyDown = (key: string, repeat = false, more: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, repeat, ...more, bubbles: true, cancelable: true })
+    host.dispatchEvent(event)
+    return !event.defaultPrevented
+  }
+  await notebook.settled()
+  service.edits.length = 0
+  return { notebook, editor, host, select, press, keyDown, written, clipboard }
+}
+
+/** The file saved by another program from here on. */
+const savedOutside = () => { service.changed = true }
+const told = () => vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 3000)
+
+describe('the file saved by another program, and an edit over text chosen before', () => {
+  it('a cut whose own read opens it again: nothing copied or deleted, told', async () => {
+    const t = await open('read')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.editor.cutSelection()
+    await told()
+    expect(service.calls).toContain('selectionText')
+    expect([t.written, service.edits]).toEqual([[], []])
+  })
+  it('a cut, the file saved between the clipboard and the delete: not deleted, told', async () => {
+    const t = await open('write')
+    t.select(0, 1, 1, 2)
+    t.clipboard.writeText.mockImplementationOnce(async () => savedOutside())
+    t.editor.cutSelection()
+    await told()
+    expect(service.edits).toEqual([])
+  })
+  it('a cut after the file was opened again deletes what is selected now', async () => {
+    const t = await open('after')
+    savedOutside()
+    await t.notebook.selectionText(0, 0, 0, 1)
+    t.select(0, 1, 1, 2)
+    t.editor.cutSelection()
+    await vi.waitFor(() => expect(service.edits.length).toBe(1), 3000)
+    expect(service.edits[0]).toMatchObject({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 2 })
+  })
+  const acts: Record<string, (t: Awaited<ReturnType<typeof open>>) => void> = {
+    'Delete': (t) => t.press('deleteContentForward'),
+    'typing over it': (t) => t.press('insertText', 'x'),
+    'a paste over it': (t) => t.editor.pasteText('x'),
+    'bold': (t) => t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true }),
+  }
+  for (const [name, act] of Object.entries(acts)) it(`${name}: not made, told`, async () => {
+    const t = await open(name)
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    act(t)
+    await told()
+    expect(service.edits).toEqual([])
+  })
+  it('text typed at a caret goes in', async () => {
+    const t = await open('caret')
+    savedOutside()
+    await t.notebook.edit({ action: 'text', block: 0, offset: 1, length: 0, text: 'x' })
+    expect(service.edits.length).toBe(1)
+  })
+
+  const deletes: Record<string, (t: Awaited<ReturnType<typeof open>>) => void> = {
+    'Delete': (t) => t.press('deleteContentForward'),
+    'Backspace': (t) => t.press('deleteContentBackward'),
+    'a cut': (t) => t.editor.cutSelection(),
+    'a word of another spelling': (t) => t.editor.replaceText(0, 0, 2, 'x'),
+  }
+  for (const [name, act] of Object.entries(deletes)) {
+    it(`${name} pressed while the file is being opened again: not made, told once`, async () => {
+      const t = await open(`${name} opening`)
+      savedOutside()
+      let release!: () => void
+      const isOpening = new Promise<void>((begun) => { service.opening = () => { begun(); return new Promise<void>((go) => { release = go }) } })
+      const read = t.notebook.selectionText(0, 0, 0, 1)
+      await isOpening
+      t.select(0, 1, 1, 2)
+      act(t)
+      release()
+      await read
+      await told()
+      expect(service.edits).toEqual([])
+    })
+    it(`${name} over rows still drawn from the old file: not made, told once; made once they are read`, async () => {
+      const t = await open(`${name} old rows`)
+      savedOutside()
+      service.fresh = false
+      await t.notebook.selectionText(0, 0, 0, 1)
+      t.select(0, 1, 1, 2)
+      act(t)
+      await told()
+      expect(service.edits).toEqual([])
+      service.fresh = true
+      t.keyDown('Delete')
+      t.select(0, 1, 1, 2)
+      act(t)
+      await vi.waitFor(() => expect(service.edits.length).toBe(1), 3000)
+    })
+  }
+  it('an open that failed midway counts too', async () => {
+    const t = await open('failed')
+    savedOutside()
+    service.opening = () => { throw new Error('busy') }
+    await t.notebook.selectionText(0, 0, 0, 1).catch(() => {})
+    expect(t.notebook.opens()).toBe(1)
+  })
+  it('a held Backspace stops at the refusal until a key is pressed anew', async () => {
+    const t = await open('held')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.keyDown('Backspace')
+    t.press('deleteContentBackward')
+    t.keyDown('Backspace', true)
+    t.press('deleteContentBackward')      // waits behind the first
+    await told()
+    expect(t.keyDown('Backspace', true)).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(service.edits).toEqual([])
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(t.keyDown('Backspace')).toBe(true)
+  })
+  it('a letter that waited behind the refused key: not typed, told as one action', async () => {
+    const t = await open('waited')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    t.keyDown('x')
+    t.press('insertText', 'x')
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2), 3000)
+    expect(service.edits).toEqual([])
+    expect(showToast.mock.calls[1]![0]).not.toMatch(/[|{0-9]/)
+  })
+  const late: Record<string, (t: Awaited<ReturnType<typeof open>>) => () => void> = {
+    'a format': (t) => { const target = t.editor.captureFormatTarget(); return () => t.editor.applyRunFormat(target, { bold: true }) },
+    'a style deleted': (t) => { const target = t.editor.captureFormatTarget(); return () => t.editor.changeOwnStyle(target, 'Own', null) },
+    'a selection put back': (t) => { t.editor.selectAll(); const kept = t.editor.selectionOrCaret()!; return () => { kept.selected!.start = { block: 0, offset: 1 }; t.editor.selectionTo(kept); setTimeout(() => t.press('deleteContentForward'), 20) } },
+  }
+  for (const [name, capture] of Object.entries(late)) it(`${name}, chosen before the file was opened again: not made, told`, async () => {
+    const t = await open(name)
+    t.select(0, 1, 1, 2)
+    const act = capture(t)
+    savedOutside()
+    await t.notebook.selectionText(0, 0, 0, 1)
+    act()
+    await told()
+    expect(service.edits).toEqual([])
+  })
+  it('a selection to the document\'s end is refused once: the caret alone stays, and what is selected anew is deleted', async () => {
+    const t = await open('to the end')
+    t.select(0, 1, 0, 1)
+    t.keyDown('End', false, { ctrlKey: true, shiftKey: true })
+    expect(getSelection()!.isCollapsed).toBe(false)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    await told()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(service.edits).toEqual([])
+    t.select(0, 1, 1, 2)
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    await vi.waitFor(() => expect(service.edits.length).toBe(1), 3000)
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+  it('a paste from the ribbon behind a refused key: not made, and it ends', async () => {
+    const t = await open('ribbon')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.press('deleteContentForward')
+    expect(await t.editor.pasteContent(['y'])).toBe(null)
+    expect(service.edits).toEqual([])
+  })
+  it('a menu paste over a selection, waiting behind a refused key: not made', async () => {
+    const t = await open('menu')
+    t.select(0, 1, 1, 2)
+    savedOutside()
+    t.keyDown('Delete')
+    t.press('deleteContentForward')
+    t.press('insertText', 'x')
+    t.editor.pasteText('y')
+    await told()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(service.edits).toEqual([])
+  })
+  it('matches found before: not replaced', async () => {
+    const t = await open('matches')
+    const opens = t.notebook.opens()
+    savedOutside()
+    await t.notebook.selectionText(0, 0, 0, 1)
+    const action = { action: 'replaceEach' as const, block: 0, endBlock: 0, places: [0, 0, 0, 1], replacements: ['x'] }
+    await expect(t.editor.replaceMatches(action, opens)).rejects.toThrow()
+    expect(service.edits).toEqual([])
+    await t.editor.replaceMatches(action, t.notebook.opens())
+    expect(service.edits.length).toBe(1)
+  })
+})

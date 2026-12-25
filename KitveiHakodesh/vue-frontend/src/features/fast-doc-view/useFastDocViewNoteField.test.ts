@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref, type EffectScope } from 'vue'
+
+const showToast = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useToast', () => ({ showToast }))
+
+import { domPosition, domText } from '@/features/notebooks/notebookDomText'
+import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
+import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
+
+const FIELD = '\uFFFC'
+// as the service draws a note for editing (FastDocView.Tests DocxNoteFieldsTest)
+const page = '<span class="field-object"><span class="field-page-placeholder" title="PAGE" data-field="PAGE">#</span></span>'
+const reference = '<span class="field-object"><a class="link" href="#Mark">zero</a></span>'
+const link = '<a class="link" href="http://a.example/" rel="noopener noreferrer" target="_blank">cdef</a><a class="link" href="http://a.example/" rel="noopener noreferrer" target="_blank"></a>'
+const mark = '<span class="note-mark">1</span>'
+
+let scope: EffectScope | null = null
+afterEach(() => { scope?.stop(); scope = null; document.body.innerHTML = ''; showToast.mockClear(); vi.useRealTimers() })
+
+/** A note of `paragraphs` ([drawn HTML, the service's text]) in its field. */
+function open(...paragraphs: [string, string | null][]) {
+  const element = document.createElement('div')
+  element.contentEditable = 'true'
+  element.tabIndex = 0
+  document.body.append(element)
+  const content: NoteContent = { html: paragraphs.map(([html]) => `<p dir="ltr">${html}</p>`).join(''), paragraphs: paragraphs.map(([, text]) => text) }
+  const sent: FastDocViewNoteEdit[][] = []
+  scope = effectScope()
+  const model = scope.run(() => useFastDocViewNoteField({
+    field: ref(element), content, prepareHtml: (html) => html,
+    send: async (edits) => { sent.push(edits); return true },
+    undo: async () => true, read: async () => content, gone: () => {}, changed: () => {},
+  }))!
+  model.draw()
+  const paragraph = (index: number) => element.children[index] as HTMLElement
+  const select = (from: number, offset: number, to = from, endOffset = offset) => {
+    element.focus()
+    const start = domPosition(paragraph(from), offset)!, end = domPosition(paragraph(to), endOffset) ?? { node: paragraph(to), offset: paragraph(to).childNodes.length }
+    getSelection()!.setBaseAndExtent(start.node, start.offset, end.node, end.offset)
+  }
+  /** A key's beforeinput where the selection is; true: the browser draws it. */
+  const press = (inputType: string, data: string | null = null, target?: Partial<StaticRange>) => {
+    const event = new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true })
+    const range = getSelection()!.getRangeAt(0)
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [target ?? range] })
+    element.dispatchEvent(event)
+    return !event.defaultPrevented
+  }
+  const made = () => vi.waitFor(() => expect(sent.length).toBe(1), 2000)
+  return { model, element, paragraph, select, press, sent, made }
+}
+const replace = (block: number, offset: number, endBlock: number, endOffset: number, ...lines: string[]) => ({ action: 'replace', block, offset, endBlock, endOffset, lines })
+
+describe('a note that holds fields', () => {
+  it('a field is one character of the text, whatever it shows', () => {
+    const t = open([`aa ${page} b ${reference}`, `aa ${FIELD} b ${FIELD}`])
+    expect(domText(t.paragraph(0))).toBe(`aa ${FIELD} b ${FIELD}`)
+    expect(t.paragraph(0).hasAttribute('contenteditable')).toBe(false)
+    expect(t.paragraph(0).querySelector('.field-object')!.getAttribute('contenteditable')).toBe('false')
+    // the places on both sides of it
+    expect([t.model.placeOf(t.paragraph(0), 1), t.model.placeOf(t.paragraph(0), 2)]).toEqual([{ paragraph: 0, offset: 3 }, { paragraph: 0, offset: 4 }])
+  })
+  it('typed right before and right after a field: made by the service, at that side', async () => {
+    for (const offset of [3, 4]) {
+      const t = open([`aa ${page} bb`, `aa ${FIELD} bb`])
+      const node = offset === 3 ? t.paragraph(0).firstChild! : t.paragraph(0).lastChild!
+      getSelection()!.collapse(node, offset === 3 ? 3 : 0)
+      expect(t.press('insertText', 'X')).toBe(false)
+      await t.made()
+      expect(t.sent[0]).toEqual([replace(0, offset, 0, offset, 'X')])
+      scope?.stop()
+    }
+  })
+  it('typed one letter away from it: drawn by the browser, sent as the smallest change', async () => {
+    const t = open([`aa ${page} bb`, `aa ${FIELD} bb`])
+    const text = t.paragraph(0).lastChild as Text
+    getSelection()!.collapse(text, 1)
+    expect(t.press('insertText', 'X')).toBe(true)
+    text.insertData(1, 'X')
+    t.element.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await t.made()
+    expect(t.sent[0]).toEqual([replace(0, 5, 0, 5, 'X')])
+  })
+  it('Backspace after a field and Delete before it take it whole; a selection over it too', async () => {
+    const keys: [string, number, number, number, number][] = [['deleteContentBackward', 4, 4, 3, 4], ['deleteContentForward', 3, 3, 3, 4], ['deleteContentBackward', 1, 6, 1, 6]]
+    for (const [type, from, to, start, end] of keys) {
+      const t = open([`aa ${page} bb`, `aa ${FIELD} bb`])
+      t.select(0, from, 0, to)
+      if (from === to) getSelection()!.collapse(t.paragraph(0), from === 3 ? 1 : 2)
+      const range = document.createRange()
+      if (from === to) range.setStart(t.paragraph(0), 1), range.setEnd(t.paragraph(0), 2)
+      expect(t.press(type, null, from === to ? range : undefined)).toBe(false)
+      await t.made()
+      expect(t.sent[0]).toEqual([replace(0, start, 0, end, '')])
+      scope?.stop()
+    }
+  })
+  it('Enter at a field, and a field alone after the note\'s number', async () => {
+    const t = open([`${mark}${page}`, FIELD])
+    getSelection()!.collapse(t.paragraph(0), 2)
+    expect(t.press('insertParagraph')).toBe(false)
+    await t.made()
+    expect(t.sent[0]).toEqual([replace(0, 1, 0, 1, '', '')])
+  })
+  it('typed at a link\'s ends: made by the service (it is outside the link); inside it: the browser\'s', async () => {
+    const t = open([`aa ${link} bb`, 'aa cdef bb'])
+    const inLink = t.paragraph(0).querySelector('a')!.firstChild!
+    getSelection()!.collapse(inLink, 2)
+    expect(t.press('insertText', 'X')).toBe(true)
+    getSelection()!.collapse(inLink, 4)
+    expect(t.press('insertText', 'X')).toBe(false)
+    await t.made()
+    expect(t.sent[0]).toEqual([replace(0, 7, 0, 7, 'X')])
+  })
+  it('a field that runs over two paragraphs: a deletion over the paragraphs\' edge', async () => {
+    const t = open(['aa cd', 'aa cd'], ['ef bb', 'ef bb'])
+    t.select(0, 4, 1, 1)
+    expect(t.press('deleteContentBackward')).toBe(false)
+    await t.made()
+    expect(t.sent[0]).toEqual([replace(0, 4, 1, 1, '')])
+  })
+  it('a paragraph the service does not edit is locked, the others are typed in', async () => {
+    const t = open(['aa cd', null], ['gg', 'gg'])
+    expect(t.paragraph(0).getAttribute('contenteditable')).toBe('false')
+    t.select(1, 1)
+    expect(t.press('insertText', 'X')).toBe(true)
+    t.select(0, 1, 1, 1)
+    expect(t.press('insertText', 'X')).toBe(false)
+    expect(showToast).toHaveBeenCalledTimes(1)
+    expect(t.sent).toEqual([])
+  })
+  it('an IME\'s text beside a field: sent there, and the note drawn from the file', async () => {
+    const t = open([`aa ${page} bb`, `aa ${FIELD} bb`])
+    const text = t.paragraph(0).lastChild as Text
+    getSelection()!.collapse(text, 0)
+    t.element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    text.insertData(0, 'X')
+    t.element.dispatchEvent(new CompositionEvent('compositionend', { data: 'X', bubbles: true }))
+    await t.made()
+    expect(t.sent[0]).toEqual([replace(0, 4, 0, 4, 'X')])
+    await vi.waitFor(() => expect(domText(t.paragraph(0))).toBe(`aa ${FIELD} bb`))      // (the fake file never changes)
+  })
+})
+
+describe('formatting a whole note', () => {
+  const all: NoteRange = [{ paragraph: 0, offset: 0 }, { paragraph: 1, offset: 0 }], line: NoteRange = [all[0], { paragraph: 0, offset: 4 }]
+  type Model = ReturnType<typeof open>['model']
+  const commands: [string, (model: Model, range: NoteRange) => void][] = [
+    ['bold', (model, range) => model.applyRunFormat(range, { bold: true })],
+    ['clear all', (model, range) => model.clearFormatting(range, true)],
+    ['an alignment', (model, range) => model.applyParagraphFormat(range, { alignment: 'center' })],
+  ]
+  for (const [what, act] of commands)
+    it(`${what}: all of the note takes its empty last paragraph, a part does not`, async () => {
+      for (const [range, isWhole] of [[all, true], [line, false]] as const) {
+        const t = open([`one${page}`, `one${FIELD}`], ['', ''])
+        act(t.model, range)
+        await t.made()
+        expect((t.sent[0]![0] as { toDocumentEnd?: boolean }).toDocumentEnd === true).toBe(isWhole)
+        scope?.stop()
+      }
+    })
+})
+
+it('a triple click in a note is the clicked paragraph alone for a command, any other selection takes the paragraph it comes to', () => {
+  for (const [clicks, end] of [[3, { paragraph: 0, offset: 3 }], [1, { paragraph: 1, offset: 0 }]] as const) {
+    const t = open(['one', 'one'], ['two', 'two'])
+    t.element.dispatchEvent(new MouseEvent('mousedown', { button: 0, detail: clicks, bubbles: true }))
+    t.select(0, 0, 1, 0)
+    expect(t.model.selection()).toEqual([{ paragraph: 0, offset: 0 }, end])
+    scope?.stop()
+  }
+})
