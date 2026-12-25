@@ -131,7 +131,8 @@ public sealed class FastDocViewEditArgs
     public bool WholeWord { get; set; }
     /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
-    /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>); refused when the reference now points elsewhere. -1: not checked.</summary>
+    /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>), its <see cref="NoteKind"/> with it (each kind counts its own ids); refused when the
+    /// reference now points elsewhere. -1: not checked.</summary>
     public int NoteId { get; set; } = -1;
     /// <summary>
     /// "note": the edits made in order inside the note <see cref="Ordinal"/> of paragraph <see cref="Block"/>: "replace" (<see cref="Lines"/>),
@@ -917,7 +918,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 }
                 case "noteText":
-                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], args.NoteId)));
+                    outcome = Refusable(() => docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetNoteText(args.Ordinal, args.Lines is { Length: > 0 } noteLines ? noteLines : [""], ExpectedNoteOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "note":
@@ -928,7 +929,7 @@ public sealed partial class FastDocViewOpenDocuments
                             "format" => FormatEditOf(step),
                             "paragraph" => ParagraphEditOf(step),
                             _ => throw new ArgumentException($"A note does not take the edit '{step.Action}'.", nameof(args)),
-                        })), args.NoteId)));
+                        })), ExpectedNoteOf(args))));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "deleteNote":
@@ -1159,6 +1160,9 @@ public sealed partial class FastDocViewOpenDocuments
         words = CompiledQuery(documentId, "find", query ?? "", maxWordDistance ?? int.MaxValue, requireOrdered);
         return new DocxParagraphSearch(query ?? "", words);
     }
+
+    private static (WordDocumentNoteKind Kind, int NoteId)? ExpectedNoteOf(FastDocViewEditArgs args) =>
+        args.NoteId < 0 ? null : (NoteKindOf(args.NoteKind ?? throw new ArgumentException("The note's kind is missing beside its id.", nameof(args))), args.NoteId);
 
     private static WordDocumentNoteKind NoteKindOf(string? kind) => kind switch
     {

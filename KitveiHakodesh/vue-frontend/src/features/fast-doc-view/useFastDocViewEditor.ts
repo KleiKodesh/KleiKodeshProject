@@ -2618,7 +2618,7 @@ export function useFastDocViewEditor(options: {
    * Edits inside a note (useFastDocViewNoteField), one undo step, in their turn; the body's caret is left alone. `note`: read
    * when the turn comes (an edit before it may have moved the paragraph). False: not made, the reason shown.
    */
-  function editNote(note: () => { block: number; ordinal: number; noteId: number }, noteEdits: FastDocViewNoteEdit[]): Promise<boolean> {
+  function editNote(note: () => { block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind }, noteEdits: FastDocViewNoteEdit[]): Promise<boolean> {
     return new Promise((resolve) => {
       run(async () => {
         try {

@@ -1730,7 +1730,7 @@ const noteFieldOf = (note: EditedNote) => ({
   content: note.content,
   clickedAt: note.clickedAt,
   drawn: () => drawnNote(note),
-  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId }), edits)),
+  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
   undo: (redo: boolean, steps: number) => editor!.undoInNote(redo, steps),
   read: () => readEditedNote(note),
   isRevealing: () => revealsUnderWay > 0,

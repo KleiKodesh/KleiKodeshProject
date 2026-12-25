@@ -112,7 +112,10 @@ public sealed class NotebookBackupRun(INotebookBackupTarget target, string state
         foreach (string relative in state.Files.Keys.Where(key => !found.Contains(key)))
         {
             string fullPath = Path.Combine(folder, relative);
-            if (DocxSetAside.IsThereOrComesBack(fullPath)) result.Skipped.Add(relative);
+            bool isMissing;
+            try { isMissing = !DocxSetAside.IsThereOrComesBack(fullPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { isMissing = false; }      // its folder does not answer: not known to be deleted
+            if (!isMissing) result.Skipped.Add(relative);
         }
         return files;
     }

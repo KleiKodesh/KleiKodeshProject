@@ -22,7 +22,7 @@ afterEach(() => { edit.mockReset(); keptVersions.mockReset(); keptVersions.mockR
 function view() {
   const notebook = useNotebookDocument()
   const notices: string[] = []
-  notebook.onNotice((notice) => notices.push(notice))
+  notebook.onNotice((notice, _path, _count, onEnd) => { notices.push(notice); onEnd?.(true) })
   const show = (filePath: string) => notebook.load({ folder: '', categoryPath: [], title: 'x', filePath })
   return { notebook, notices, show }
 }
@@ -57,7 +57,7 @@ describe('edits of another version, dropped when the file is opened', () => {
 })
 
 describe('versions kept beside the file', () => {
-  const saved = { summary: { documentId: 'two', blockCount: 1 }, changedOutside: false }
+  const saved = { summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true }
   /** "start" tells of them only after a save (that save kept one). */
   function keptAtSave() {
     let starts = 0
@@ -75,6 +75,21 @@ describe('versions kept beside the file', () => {
     expect(one.notices).toEqual(['keptVersion'])
     expect(keptVersions).toHaveBeenCalledWith('kept-at-save.docx', ['a (kept 2)', 'a (kept 1)'])
     await one.notebook.close()
+  })
+  it('are not marked told, and told to the next view, when the notice went before its time', async () => {
+    keptAtSave()
+    saveEdits.mockImplementation(async () => saved)
+    const one = view()
+    one.notebook.onNotice((_notice, _path, _count, onEnd) => onEnd?.(false))
+    await one.show('kept-unseen.docx')
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    await one.notebook.save()
+    expect(keptVersions).not.toHaveBeenCalled()
+    const next = view()
+    await next.show('kept-unseen.docx')
+    expect(next.notices).toEqual(['keptVersion'])
+    expect(keptVersions).toHaveBeenCalledTimes(1)
+    await Promise.all([one.notebook.close(), next.notebook.close()])
   })
   it('are told when the save went over a version another program wrote', async () => {
     keptAtSave()

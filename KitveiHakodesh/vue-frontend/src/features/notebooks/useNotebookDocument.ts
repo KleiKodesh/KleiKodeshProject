@@ -100,7 +100,8 @@ interface NotebookView {
   keepMineOverChangedFile: () => boolean
   /** The user's version could not go over the file: saved beside it as `path` (or that failed too), then dropped here. */
   keptAsCopy: (kept: { path: string; textOnly: boolean; editedTextOnly: boolean; nothingToKeep: boolean } | { error: unknown }) => void
-  notify: (notice: NotebookNotice, path?: string, count?: number) => void
+  /** `onEnd`: the notice is over, told to the user or not (its window closed before). */
+  notify: (notice: NotebookNotice, path?: string, count?: number, onEnd?: (isTold: boolean) => void) => void
   /** The notebook was deleted (from any window): the view leaves it. */
   deleted: () => void
   /** Edits this view drew that the file does not hold yet: its blocks are ahead of the file by these. */
@@ -122,6 +123,8 @@ const rescuedPaths = new Map<string, string>()
 const droppedEditsPaths = new Set<string>()
 /** Files other versions were kept beside (their paths, newest first), not told yet. */
 const keptVersionPaths = new Map<string, string[]>()
+/** Those of them on the screen, or waiting for it: told only once the notice was closed or had its time. */
+const tellingKept = new Set<string>()
 
 let nextKey = 0
 const block = (kind: string, html: string): NotebookBlock => ({ kind, html, key: nextKey++ })
@@ -371,16 +374,20 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   }
   /** The part of it told once: dropped edits, versions kept beside the file. */
   function tellOnce(view: NotebookView | undefined): void {
-    if (path && view && views.has(view)) {
-      const kept = keptVersionPaths.get(path)
-      if (droppedEditsPaths.delete(path)) view.notify('droppedEdits')
-      // one banner at a time: beside the dropped edits' it waits for the next view
-      else if (kept) {
-        keptVersionPaths.delete(path)
-        view.notify('keptVersion', kept[0], kept.length)
-        fastDocViewKeptVersions(path, kept).catch((error) => console.error('[notebooks] the kept versions will be told again', error))
-      }
-    }
+    const filePath = path
+    if (!filePath || !view || !views.has(view)) return
+    if (droppedEditsPaths.delete(filePath)) view.notify('droppedEdits', undefined, undefined, (isTold) => { if (!isTold) droppedEditsPaths.add(filePath) })
+    const kept = keptVersionPaths.get(filePath)
+    if (!kept || tellingKept.has(filePath)) return
+    tellingKept.add(filePath)
+    view.notify('keptVersion', kept[0], kept.length, (isTold) => {
+      tellingKept.delete(filePath)
+      if (!isTold) return      // told to the next view
+      const later = keptVersionPaths.get(filePath)!.filter((one) => !kept.includes(one))
+      if (later.length) keptVersionPaths.set(filePath, later)      // kept by a save meanwhile: told after the next one
+      else keptVersionPaths.delete(filePath)
+      fastDocViewKeptVersions(filePath, kept).catch((error) => console.error('[notebooks] the kept versions will be told again', error))
+    })
   }
 
   /** No file opened, so no "start" tells of them. */
@@ -1198,6 +1205,6 @@ export function useNotebookDocument() {
       view.keptAsCopy = keptAsCopy
     },
     onDeleted: (handler: () => void) => { view.deleted = handler },
-    onNotice: (handler: (notice: NotebookNotice, path?: string, count?: number) => void) => { view.notify = handler },
+    onNotice: (handler: NotebookView['notify']) => { view.notify = handler },
   }
 }

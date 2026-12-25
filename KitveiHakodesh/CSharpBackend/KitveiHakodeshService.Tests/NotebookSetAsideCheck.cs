@@ -86,7 +86,7 @@ public static class NotebookSetAsideCheck
                 string gone = Path.Combine(to, "shelf", (missing ? "one" : "two") + ".docx"), aside = DocxSetAside.OriginalPathFor(gone);
                 if (missing) CutShort(gone); else File.Copy(gone, aside);
                 Expect(NotebookFileDeletion.Delete(to, gone, permanent: true) is null && !Locate(to, Path.GetFileNameWithoutExtension(gone), create: false).Exists && !File.Exists(aside),
-                       $"deleted (missing under its name: {missing}): does not come back, nothing beside");
+                       $"deleted (missing under its name: {missing}): does not come back, its original is not under its own name any more");
             }
         if (OperatingSystem.IsWindows())
         {
@@ -97,11 +97,13 @@ public static class NotebookSetAsideCheck
             if (answer == NotebookFileDeletion.NoRecycleBin) Console.WriteLine("  not checked: this drive has no Recycle Bin");
             else
             {
-                string bin = Path.Combine(Path.GetPathRoot(binned)!, "$Recycle.Bin");
-                bool inBin = Directory.EnumerateFiles(bin, "$R*.docx", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 })
-                                      .Any(file => File.ReadAllText(file) == words);
-                Expect(answer is null && DocxSetAside.FilesOf(binned).Length == 0 && inBin, $"to the Recycle Bin: the version kept beside the notebook is there too ({answer ?? "deleted"}, in the bin: {inBin})");
+                Expect(answer is null && !File.Exists(binned) && StillKept(binned, words), $"to the Recycle Bin: the version kept beside the notebook stays ({answer ?? "deleted"})");
             }
+            string forGood = Locate(to, "for good", create: true).Path;
+            File.WriteAllText(DocxSetAside.OriginalPathFor(forGood), words);
+            DocxSetAside.PutBack(forGood);
+            Expect(NotebookFileDeletion.Delete(to, forGood, permanent: true) is null && !File.Exists(forGood) && StillKept(forGood, words), "deleted for good: the version kept beside the notebook stays");
+            static bool StillKept(string path, string words) => DocxSetAside.FilesOf(path) is [{ } kept] && DocxSetAside.IsKept(kept) && File.ReadAllText(kept) == words;
         }
         Expect(Holds(Path.Combine(to, "shelf", "kept.docx"), "kept"), "the other notebook untouched");
         Console.WriteLine(failures == 0 ? "ALL PASSED" : $"{failures} FAILURE(S)");
