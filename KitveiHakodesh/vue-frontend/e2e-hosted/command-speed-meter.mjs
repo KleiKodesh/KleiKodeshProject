@@ -122,6 +122,9 @@ export function summary(rounds) {
   }
 }
 
+/** A command's rounds end after this long: fewer are told (3 at least), or the command failed; the next one is timed. */
+const ROUNDS_END_MS = 60_000, LEAST_ROUNDS = 3
+
 /**
  * One command: a calibration round that learns what the result looks like, then `rounds` of command, undo, redo and an undo that is not
  * timed. `select` puts the selection; `prepare` does what comes before the timed press (a menu opened) and returns the press; `type`: the
@@ -148,7 +151,12 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
   if (undoable) { await undo(); before = await settled(800) }
   await cleanup?.(undoable)
   const out = { do: [], undo: [], redo: [] }
+  const end = Date.now() + ROUNDS_END_MS
   for (let round = 0; round < rounds; round++) {
+    if (Date.now() > end) {
+      if (round >= LEAST_ROUNDS) break
+      throw new Error(`${round} rounds took ${ROUNDS_END_MS / 1000} s`)
+    }
     await select()
     await page.waitForTimeout(150)       // the ribbon has read the selection's look (its 60-80 ms timers): not the command's time
     const press = await prepare()
