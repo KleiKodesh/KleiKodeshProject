@@ -962,6 +962,47 @@ describe('an IME that runs while something else is done', () => {
     expect(showToast).toHaveBeenCalled()
   })
 
+  it('a Backspace or a Delete after the other view\'s undo in the paragraph: takes the letter beside the caret now', async () => {
+    for (const [type, left] of [['deleteContentBackward', '124'], ['deleteContentForward', '123']] as const) {
+      const t = setUp(['אב', '12345'])
+      t.caretAt(1, 3)
+      t.othersEdit(1, '1234')
+      t.send(type)
+      await t.idle()
+      expect(t.file()).toEqual(['אב', left])
+    }
+  })
+
+  it('paragraphs added where the caret rested, and a click before that is told: the click\'s caret stays', async () => {
+    const t = setUp(['אב', '123456'])
+    t.caretAt(1, 4)
+    let open!: () => void
+    t.state.gate = new Promise<void>((resolve) => { open = resolve })
+    t.editor.applyParagraphStyle(t.editor.captureFormatTarget(), 'Heading1')      // (an edit on its way: what follows waits)
+    t.othersReplace(1, enterAt(1, 2), false)
+    for (const click of ['pointerdown', 'mousedown']) t.host.dispatchEvent(new MouseEvent(click, { bubbles: true }))
+    t.caretAt(0, 1)
+    open()
+    await t.idle()
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+
+  it('no caret: every key that would edit is told, no other', async () => {
+    const t = setUp(['אב', '123456'])
+    t.caretAt(1, 4)
+    t.othersReplace(1, enterAt(1, 2), false)
+    await t.idle()
+    const press = (key: string, more: KeyboardEventInit = {}) => {
+      vi.mocked(showToast).mockClear()
+      t.host.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+      return vi.mocked(showToast).mock.calls.length
+    }
+    for (const key of ['x', 'Enter', 'Backspace', 'Delete', 'Tab', 'Process']) expect([key, press(key)]).toEqual([key, 1])
+    expect(press('v', { ctrlKey: true, code: 'KeyV' })).toBe(1)
+    for (const key of ['Escape', 'Shift', 'F5']) expect([key, press(key)]).toEqual([key, 0])
+    expect(press('c', { ctrlKey: true, code: 'KeyC' })).toBe(0)
+  })
+
   it('a click and a key in a row not drawn again yet: the key goes with the letters it was typed at', async () => {
     const t = setUp(['אב', '1234'])
     t.caretAt(0, 1)
@@ -973,6 +1014,22 @@ describe('an IME that runs while something else is done', () => {
     t.draw()
     await t.idle()
     expect(t.file()).toEqual(['אב', 'אחר123x4'])
+  })
+
+  it('the same over a selection the other view typed right at an end of, not drawn yet: its own letters go', async () => {
+    for (const offset of [1, 3]) {
+      const t = setUp(['אב', '1234'])
+      t.caretAt(0, 1)
+      t.state.mountsRows = false
+      t.othersEdit(1, { offset, length: 0, text: 'אחר' })
+      getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 1, t.rootOf(1)!.firstChild!, 3)
+      t.send('deleteContentBackward')
+      t.state.mountsRows = true
+      t.draw()
+      await t.idle()
+      expect(t.file()).toEqual(['אב', '1אחר4'])
+    }
+    expect(showToast).not.toHaveBeenCalled()
   })
 
   it('the same over a selection the other view typed in, not drawn yet: refused and told', async () => {
