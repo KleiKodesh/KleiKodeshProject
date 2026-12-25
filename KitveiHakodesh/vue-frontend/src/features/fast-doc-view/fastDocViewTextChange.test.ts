@@ -106,8 +106,9 @@ describe("an edit of this view's that waits, and another view's made before it",
       const after = make(texts, action)
       texts.forEach((text, block) => {
         for (let offset = 0; offset < text.length; offset++) {
-          const letter = text[offset]!, at = after.findIndex((one) => one.includes(letter)), place = followedPlace(told(action), { block, offset: offset + 1 })
-          if (at >= 0) expect(place, JSON.stringify({ action, letter })).toEqual({ block: at, offset: after[at]!.indexOf(letter) + 1 })
+          // (a caret before the letter: right at an Enter it goes to the new paragraph with it, below)
+          const letter = text[offset]!, at = after.findIndex((one) => one.includes(letter)), place = followedPlace(told(action), { block, offset })
+          if (at >= 0) expect(place, JSON.stringify({ action, letter })).toEqual({ block: at, offset: after[at]!.indexOf(letter) })
         }
       })
     }

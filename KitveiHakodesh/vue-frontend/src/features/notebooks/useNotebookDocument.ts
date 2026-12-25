@@ -185,6 +185,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** Another view than `view` drew edits the file does not hold yet: the cached texts are that view's, not the file's. */
   const othersAhead = (view: NotebookView) => [...views].some((one) => one !== view && one.ahead > 0)
 
+  /** Edits drawn by any view so far: a text read from the file meanwhile is older than what they left in the cache. */
+  let drawnEdits = 0
+
   /** Runs `work` after every edit queued before it. */
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
     const run = queue.then(work, work)
@@ -496,8 +499,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (othersAhead(view)) return (await onOpenCopy((id) => fastDocViewParagraphText(id, index))).value
       let text = paragraphTexts.get(index)
       if (text === undefined) {
+        const drawnBefore = drawnEdits
         text = (await onOpenCopy((id) => fastDocViewParagraphText(id, index))).value
-        paragraphTexts.set(index, text)
+        // an edit drawn while it was read: the cache holds what that leaves (redrawRange's textsKnown), never this older text
+        if (drawnEdits === drawnBefore) paragraphTexts.set(index, text)
       }
       return text
     })
@@ -547,7 +552,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     }
     // Counted now, not when the edit's turn comes: the view may draw later edits (an Enter, a join) before then.
     const shape = view.shapeOf?.(action) ?? { before: countOf(view), last: lastBlockOf(view, action) }
-    if (drawn) view.ahead++
+    if (drawn) { view.ahead++; drawnEdits++ }
     const queued = performance.now()
     return enqueue(async () => {
       if (!drawn) editTiming(`waited in the edit queue ${action.action}`, queued)

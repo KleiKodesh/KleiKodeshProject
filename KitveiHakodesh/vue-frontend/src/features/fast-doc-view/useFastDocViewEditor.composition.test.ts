@@ -916,6 +916,7 @@ describe('an IME that runs while something else is done', () => {
     expect(showToast).not.toHaveBeenCalled()
   })
 
+  const type = typeKey, before = { offset: 0, length: 0, text: 'אחר' }
   const enterAt = (block: number, offset: number): FastDocViewReplacedRange => ({ offset, endBlock: block, endOffset: offset, lines: ['', ''] })
 
   it('an Enter before the place a caret rests at: the caret goes with its letters, and the next key there', async () => {
