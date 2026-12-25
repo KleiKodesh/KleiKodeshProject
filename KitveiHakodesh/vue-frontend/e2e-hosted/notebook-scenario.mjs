@@ -42,24 +42,44 @@ async function typeNote(page, text) {
 /** The paragraphs the page shows, in block order (one copy per block; drawn-only parts left out). */
 /**
  * A real Enter key and, in its own turn right after the editor took it, a jump (`block`), the Pages view (`pages`), or a scroll of
- * `down` px that no wheel made (as the scrollbar and touch scroll: the page is told of it by its scroll event alone).
+ * `down` px that no wheel made (as the scrollbar and touch scroll: the page is told of it by its scroll event alone); `pages` with
+ * `block`: the Pages view and a jump in it. Returns the first paragraph on the screen then - the reader's place, before the Pages
+ * view is switched to, after a scroll - with how far the view went (`went`: the browser stops it at the end of the rows drawn).
+ * The browser runs what is waiting (a microtask: Vue's nextTick) between the listeners of one key, so a caret far away may be brought
+ * into the view before this listener runs, as VS Code reveals the cursor in the edit's own turn (cursor.ts CursorsController._executeEdit).
  * (document.execCommand will not do: Chromium tells the page no beforeinput for it, so the editor makes no Enter and the browser
  * splits the row's element by itself.)
  */
 const enterAndInItsTurn = async (page, then) => {
   await page.evaluate(({ block, pages, down }) => {
-    window.__enterTurn = 0
+    window.__enterTurn = null
     window.addEventListener('beforeinput', (event) => {
       if (event.inputType !== 'insertParagraph') return
-      window.__enterTurn++
+      const view = event.target.closest('.windowed-scroller-viewport'), from = view.scrollTop
+      if (down) view.scrollTop += down
+      const box = view.getBoundingClientRect()
+      const first = [...view.querySelectorAll('[data-fast-doc-view-text-root]')]
+        .find((root) => {
+          const rect = root.getBoundingClientRect()
+          return !root.closest('.pinned-out-of-window') && root.textContent.trim() !== '' && rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom
+        })
+      window.__enterTurn = { went: Math.round(view.scrollTop - from), first: first && { text: first.textContent, top: Math.round(first.getBoundingClientRect().top - box.top) } }
       if (pages) window.__fastDocViewTest.setPagesView(true)
-      else if (down) event.target.closest('.windowed-scroller-viewport').scrollTop += down
-      else void window.__fastDocViewTest.scrollToBlock(block)
+      if (block !== undefined) void window.__fastDocViewTest.scrollToBlock(block)
     }, { once: true })
   }, then)
   await page.keyboard.press('Enter')
-  if (await page.evaluate(() => window.__enterTurn) !== 1) throw new Error('the Enter key did not reach the page')
+  const turn = await page.evaluate(() => window.__enterTurn)
+  if (!turn) throw new Error('the Enter key did not reach the page')
+  return turn
 }
+/** Where the paragraph with exactly this text stands, from the view's top (px): its copy nearest `near` (a page draws copies past its end); null: not drawn. */
+const topOnScreen = (page, text, near) => page.evaluate(([wanted, near]) => {
+  const tops = [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+    .filter((root) => root.offsetParent !== null && !root.closest('.pinned-out-of-window') && root.textContent === wanted)
+    .map((root) => Math.round(root.getBoundingClientRect().top - root.closest('.windowed-scroller-viewport').getBoundingClientRect().top))
+  return tops.sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0] ?? null
+}, [text, near])
 /** The paragraphs on the screen (view, text, top from the view's top) and how far the view is scrolled. */
 const screenNow = (page) => page.evaluate(() => {
   const view = [...document.querySelectorAll('.windowed-scroller-viewport:has([data-fast-doc-view-text-root])')].find((one) => one.offsetParent !== null)
@@ -581,14 +601,15 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
         }
         // a scroll no wheel made stands too: the Enter's caret does not take the view back
         await enterFrom(where)
-        const top = () => page.evaluate(() => document.querySelector('[data-fast-doc-view-text-root]').closest('.windowed-scroller-viewport').scrollTop)
-        const from = await top()
-        await enterAndInItsTurn(page, { down: 5000 })
+        // (what stands is the text the reader scrolled to: the scroll position itself changes as rows above are taken out)
+        const { went, first } = await enterAndInItsTurn(page, { down: 5000 })
+        if (went < 1000 || !first) throw new Error(`${where}: the scroll in the turn of an Enter went ${went} px only, nothing was tested; ${await screenNow(page)}`)
         await waitFor(`${where}: the Enter before a scroll`, async () => (await fdv()).blockCount === blocks + 1, 20_000)
         await settle()
         await sleep(500)
-        if (Math.abs(await top() - from - 5000) > 200) throw new Error(`${where}: scrolled 5000 px in the turn of an Enter, the view is ${Math.round(await top() - from)} px on; ${await screenNow(page)}`)
-        told.push(`${where}: a scroll in the turn of an Enter stands`)
+        const stands = await topOnScreen(page, first.text, first.top)
+        if (stands === null || Math.abs(stands - first.top) > 200) throw new Error(`${where}: scrolled ${went} px in the turn of an Enter to "${first.text}" ${first.top} px down, it stands at ${stands}; ${await screenNow(page)}`)
+        told.push(`${where}: a scroll in the turn of an Enter stands (${went} px)`)
         await undoneTo(`${where}: the Enter before the scroll undone`, blocks)
         return text
       }
@@ -3580,11 +3601,26 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await settle()
     await goTo(far)
     await settle()
-    // the caret of the Enter is put a moment later, when there is no Pages view yet: it does not say where that opens
-    await enterAndInItsTurn(page, { pages: true })
+    // the Pages view opens where the reader was at the switch: at the caret's paragraph if the Enter brought it into the view already
+    const { first: seen } = await enterAndInItsTurn(page, { pages: true })
+    place = Number(/\d+/.exec(seen?.text ?? '')?.[0] ?? NaN)
+    if (Number.isNaN(place)) throw new Error(`no paragraph on the screen at the switch: ${JSON.stringify(seen)}`)
+    const opened = place
     await stays('the Pages view opened in the turn of an Enter far above')
-    const blocks = (await fdv()).blockCount
-    if (blocks !== count + 1) throw new Error(`no Enter was made: ${blocks} blocks`)
+    if ((await fdv()).blockCount !== count + 1) throw new Error(`no Enter was made: ${(await fdv()).blockCount} blocks`)
+    // with a jump in it, in the same turn: the caret of the Enter is put a moment later, when there is no Pages view yet, and does not
+    // say where that opens
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settle()
+    const again = await goTo(edited)
+    await settle()
+    await page.mouse.click(again.x, again.y)
+    await settle()
+    // (one Enter above it: paragraph `far` is block far + 1, and with this one far + 2)
+    await enterAndInItsTurn(page, { pages: true, block: far + 2 })
+    place = far
+    await stays('the Pages view and a jump in it, in the turn of an Enter')
+    if ((await fdv()).blockCount !== count + 2) throw new Error(`no second Enter was made: ${(await fdv()).blockCount} blocks`)
     // the Pages view opens at the top of the reader's page (openingPosition): the paragraph there is the place from now on
     const topText = (JSON.parse(await screenNow(page)).first ?? [])[1] ?? ''
     place = Number(/\d+/.exec(topText)?.[0] ?? NaN)
@@ -3598,7 +3634,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await waitFor('the notebook left', () => page.evaluate(() => !document.querySelector('.paged-page')), 30_000)
     await page.evaluate((one) => { window.__khTest.tabStore.activeTabId = one }, id)
     await stays('the notebook opened again')
-    return `paragraph ${far}'s page stayed on the screen (paragraph ${place} at its top), the caret in paragraph ${edited}`
+    return `paragraph ${far}'s page stayed on the screen (paragraph ${place} at its top), the caret in paragraph ${edited}; switched at paragraph ${opened} in the turn of an Enter`
   })
 
   await check('notebook: a word an IME composes after an Enter and a scroll away goes in the new paragraph, never loose in the view', async () => {
