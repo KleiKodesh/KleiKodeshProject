@@ -2263,6 +2263,92 @@ function typeAtCaret(t: ReturnType<typeof setUp>, text: string, isKey = true): v
  * paragraph's start waits (not made then, and told), an undo after typing that another view's edit followed (whose step it is, the service says).
  * WORD_SEEDS, WORD_FROM: more of them, or from another one.
  */
+describe('keys that wait at a save', () => {
+  const soon = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  /** An Enter or a paste in 12|34, then `keys` (E: Enter) that wait for its row. */
+  const waiting = async (first: 'Enter' | 'paste', keys: string) => {
+    const t = setUp(['אב', '1234', 'zz'])
+    t.state.renumbers = true
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    if (first === 'Enter') t.send('insertParagraph')
+    else { void t.editor.pasteContent(['p']); await soon(1) }
+    for (const key of keys) { if (key === 'E') t.send('insertParagraph'); else t.send('insertText', key) }
+    return t
+  }
+  const drawn = async (t: ReturnType<typeof setUp>) => {
+    t.state.mountsRows = true
+    t.draw()
+    await t.idle()
+  }
+
+  it.each([['Enter', 'E'], ['Enter', 'xE'], ['Enter', 'EE'], ['Enter', 'Ex'], ['paste', 'E'], ['paste', 'xE'], ['paste', 'EE'], ['paste', 'Ex']] as const)('%s, %s, a save, another key: each after the one before it', async (first, keys) => {
+    for (const isSlow of [false, true]) for (const gap of [null, 0, 20]) {
+      const t = await waiting(first, keys)
+      let open = () => {}
+      if (isSlow) t.state.editGate = new Promise((resolve) => { open = resolve })
+      void t.editor.flush()
+      if (gap !== null) await soon(gap)
+      t.send('insertText', 'y')
+      await soon(10)
+      open()
+      t.state.editGate = null
+      await drawn(t)
+      await t.editor.flush()
+      await t.idle()
+      expect(t.file().slice(1, -1).join('/')).toBe(`${first === 'Enter' ? '12/' : '12p'}${[...keys].map((key) => key === 'E' ? '/' : key).join('')}y34`)
+      expect(showToast).not.toHaveBeenCalled()
+      running.pop()!()
+    }
+  })
+
+  it('another view types before them while their edits are made: the next key goes after them still', async () => {
+    for (const [keys, made] of [['x', '12px34'], ['Ex', '12p/x34'], ['xE', '12px/34']] as const) {
+      const t = await waiting('paste', keys)
+      await soon(30)
+      let open = () => {}
+      t.state.editGate = new Promise((resolve) => { open = resolve })
+      void t.editor.flush()
+      await soon(10)
+      t.othersEdit(1, { offset: 0, length: 0, text: 'ZZ' })
+      open()
+      t.state.editGate = null
+      await drawn(t)
+      typeAtCaret(t, 'y')
+      await t.editor.flush()
+      await t.idle()
+      expect(t.file().slice(1, -1).join('/')).toBe(`ZZ${made.replace('34', 'y34')}`)
+      running.pop()!()
+    }
+  })
+
+  it('a key refused at a save does not hold it, and is told', async () => {
+    const t = await waiting('paste', 'x')
+    await soon(30)
+    t.session.edit.mockImplementationOnce(() => Promise.reject(new Error('refused')))
+    expect(await Promise.race([t.editor.flush().then(() => 'saved'), soon(500)])).toBe('saved')
+    expect(vi.mocked(showToast)).toHaveBeenCalledTimes(1)
+    expect(t.file()[1]).toBe('12p34')
+  })
+})
+
+it('typing, an Enter, another view types in the paragraph just left: the caret stays where the Enter put it', async () => {
+  const t = setUp(['אבגד', '12345678', 'הוזח'])
+  t.state.renumbers = true
+  t.caretAt(1, 4)
+  typeAtCaret(t, 'a')
+  t.send('insertParagraph')
+  await t.idle()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  t.othersEdit(1, { offset: 5, length: 0, text: 'ZZ' })
+  await t.idle()
+  expect(t.caret()).toEqual({ block: 2, offset: 0 })
+  typeAtCaret(t, 'd')
+  await t.editor.flush()
+  await t.idle()
+  expect(t.file()).toEqual(['אבגד', '1234aZZ', 'd5678', 'הוזח'])
+})
+
 describe('words composed among everything else, at random', () => {
   const SEEDS = Number(process.env.WORD_SEEDS ?? 1000), FROM = Number(process.env.WORD_FROM ?? 0)
   async function runSeed(seed: number, seen: Record<string, number>): Promise<string | null> {

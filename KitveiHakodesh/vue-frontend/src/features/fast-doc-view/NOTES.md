@@ -31,7 +31,9 @@ one paragraph. Nothing follows the document's size.
 
 Keys that wait at a save or a close are one input in the queue of inputs (`flushWaitingKeys`): after those given before it, before those given after it. A Backspace at a
 paragraph's start among them is not made, and told. An Enter or a join the page drew and the service refused: the keys behind it are not made and told, the caret goes
-back to where it was made (`sendDrawn`).
+back to where it was made (`sendDrawn`). The turn ends when their edits are made, as any input's: told their caret before that, `onSpliced` moved it through them once more, and
+the next key went a paragraph too low. A save or a close waits for no more by it: what it does next is queued behind those edits (useNotebookDocument.ts `edit`, `saveHeld`).
+**Difference:** a letter another view types inside a selection a key that waits is to replace goes with it, untold (VS Code: the selection grows with it too, but its key acts at once).
 
 Not as VS Code: an undo of another view that changes the number of paragraphs, or takes back a Replace All, still draws again the page an IME
 composes in (Pages view): the composition is dropped and begins anew at the undo's caret.
@@ -164,6 +166,8 @@ the lines another page shows, hidden, and parts of the page's own (the mark's li
 header, spaces changed at a page's top).
 - Before a copy is laid out again, split, cut or joined, `removePageDrawing` (FastDocView, beside `buildFlow` that adds them, so that whoever adds one
   sees where it is taken off; `pagedDrawingCheck.mjs` there compares the two flows) takes them out.
+- A selection to the document's start or end (`virtual`) is the model's (VS Code cursor.ts `CursorsController.getSelections`): a row or page it is drawn in taken out
+  leaves the DOM's selection in what held it, and `keepVirtual` shows it again; one that stands anywhere else is the user's (`hasVirtualFallen`).
 - "The same block" does not mean "the browser can do it": the two ends of a selection may be in two pages' copies of one paragraph, with a footer and
   a header between. Ask `isOverRows`. Such a selection is copied, cut, deleted, typed over and composed over by the model;
   `selectedDrawing` gives its drawn text where that is all that is asked for.
