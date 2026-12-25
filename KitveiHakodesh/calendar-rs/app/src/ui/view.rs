@@ -609,7 +609,7 @@ fn day_panel(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: u
         let disclaimer = model::disclaimer();
         y += c.px(4.0);
         let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
-        c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
+        c.text(rect(x, y, wdt, th), disclaimer, TINY, t.danger, RTL | WRAP);
         y += th;
     } else {
         let green = rgb(0x3a, 0x9e, 0x6e);
@@ -746,7 +746,7 @@ fn panel_body(app: &mut App, c: &mut Canvas, x: i32, wdt: i32, mut y: i32, tab: 
         }
         let disclaimer = model::disclaimer();
         let (_, th) = c.measure(wdt, disclaimer, TINY, RTL | WRAP);
-        c.text(rect(x, y, wdt, th), disclaimer, TINY, t.muted, RTL | WRAP);
+        c.text(rect(x, y, wdt, th), disclaimer, TINY, t.danger, RTL | WRAP);
         y += th;
     } else {
         let mut bx = x;
