@@ -207,9 +207,7 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
       renumbered++
       const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
       source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
-      // (the view moves the weights with the blocks itself: PagedDocumentSource.weights.) An edit that brought more than an Enter's two blocks: theirs are
-      // estimates from the block edited, until the index is read again
-      if (newLast - first > 1) weightsAreGuessed = true
+      // (the view moves the weights with the blocks itself, and weighs the changed ones as it reads them: PagedDocumentSource.weights)
       // the counts as of the last refresh move with the edit too, until the next refresh brings the service's own
       const known = Math.max(0, indexState.known + delta)
       indexState = { ...indexState, known,
@@ -221,22 +219,19 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
       const [weights, sections] = await reopenOnFailure(() => Promise.all([
-        // every block's: not again after each Enter, only when the index was made (again) or blocks came whose weights are guessed
-        !isIndexNew && indexState.complete && !weightsAreGuessed ? source.weights : props.api.weights(documentId()),
+        // every block's: not again after an edit, only when the index was made (again)
+        !isIndexNew && indexState.complete ? source.weights : props.api.weights(documentId()),
         props.api.pageSections ? props.api.pageSections(documentId()) : Promise.resolve([]),
       ]))
       // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
       if (before !== renumbered) return source.refresh(isIndexNew)
       source.weights = weights as Int32Array
-      weightsAreGuessed = false
       source.sections = sections as PagedSection[]
       indexState = state
     },
   }
   /** Edits that changed the block count (renumber). */
   let renumbered = 0
-  /** Blocks came with an edit whose weights are not read yet. */
-  let weightsAreGuessed = false
   let indexState = { known: 0, complete: false, settled: 0 }
   return source
 }
@@ -337,7 +332,7 @@ defineExpose({
   /** The note (body order) drawn as block `block` after the text, or null. */
   noteOfEndnoteBlock: (block: number): number | null => source && endnotes ? endnotes.positions()[block - source.knownBlockCount()] ?? null : null,
   jumpToBlock: (block: number) => host.value?.jumpToBlock(block),
-  revealBlock: (block: number, offset?: number) => host.value?.revealBlock(block, offset),
+  revealBlock: (block: number, offset?: number, sideOf?: (page: HTMLElement) => number | null) => host.value?.revealBlock(block, offset, sideOf),
   goToPage: (page: number) => host.value?.goToPage(page),
   thumbnailSource: () => host.value?.thumbnailSource(),
   topBlock: () => host.value?.topBlock() ?? props.initialBlock,
@@ -345,6 +340,8 @@ defineExpose({
   state: () => host.value?.state(),
   /** Blocks [first, last] read again, the count unchanged: the shown pages laid out again now, the others when shown. */
   blocksRefetched: (first: number, last: number) => host.value?.blocksRefetched(first, last) ?? Promise.resolve(),
+  /** The browser changed the drawn block `node` is in (typing): it is drawn anew with its page. */
+  typedInto: (node: Node) => host.value?.typedInto(node),
   /** Blocks changed in place, the count kept ([first, last] pairs): only those laid out again, the shown pages now, the rest when idle. */
   blocksChangedInPlace: (pairs: readonly number[], reach: PagedEditReach) => host.value?.blocksChangedInPlace(pairs, reach) ?? Promise.resolve(),
   /** An edit replaced blocks [first, oldLast] by [first, newLast]: laid out and drawn again from the edited page on. `reach`: what else reads otherwise. */

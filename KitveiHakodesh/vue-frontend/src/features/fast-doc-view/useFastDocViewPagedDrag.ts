@@ -22,10 +22,15 @@ export function isShownOnPage(rect: DOMRect | undefined, root: Element): boolean
   if (!rect || !body) return false
   if (rect.width === 0 && rect.height === 0 && rect.x === 0 && rect.y === 0) return true    // nothing to measure: left alone
   const box = body.getBoundingClientRect()
-  // a caret after a line's last spaces: they hang past the text area's edge (a justified line's always), still on the line;
-  // what the page hides is a page's width away (pagedView.ts: the body's column gap)
-  const hang = rect.width === 0 ? Math.min(box.width, 4 * rect.height) : 1
-  return rect.left >= box.left - hang && rect.right <= box.right + hang && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+  // a caret after a line's last spaces hangs past the text area's edge (a justified line's always), and a table may be wider than it: still on the
+  // page, whose hidden columns are two page widths away (pagedView.ts buildPage: the body's column gap)
+  const hang = box.width
+  // the line whose middle the page shows: letters stand higher than their line where the line is set closer than the font (the first line of a page
+  // then began above its text area, and no page was found to show it)
+  const middle = (rect.top + rect.bottom) / 2
+  if (rect.left < box.left - hang || rect.right > box.right + hang) return false
+  // (a line higher than the page, a picture's: on each page that shows a part of it)
+  return rect.height > box.height ? rect.top < box.bottom && rect.bottom > box.top : middle >= box.top && middle <= box.bottom
 }
 
 /** Whether a page shows the caret put at (node, offset). `endsLine`: a caret at a wrapped line's end counts as on that line. */

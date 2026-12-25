@@ -20,6 +20,22 @@ describe('PagedWeights', () => {
       }
     }
   })
+  it('blocks weighed as they are read; those past the last one held are passed over', () => {
+    const weights = new PagedWeights(new Int32Array(1_000).fill(10))
+    weights.weigh(250, Array.from({ length: 20 }, () => 30))
+    expect([250, 260, 270, 1_000].map((end) => weights.before(end))).toEqual([2_500, 2_800, 3_100, 10_400])
+    weights.weigh(999, [50, 70, 90])
+    expect([weights.length, weights.total]).toEqual([1_000, 10_440])
+  })
+  it('blocks that have no weight here (the endnotes) come and go after the last one: nothing is written for them', () => {
+    const weights = new PagedWeights(Int32Array.from({ length: 100 }, (_, block) => block === 99 ? 3_000 : 10))
+    for (const [oldLast, newLast] of [[99, 101], [101, 103], [103, 99]] as const) {
+      weights.splice(99, oldLast, newLast, 100)
+      expect([weights.length, weights.total]).toEqual([100, 3_990])
+    }
+    weights.splice(99, 99, 100, 101)          // an Enter in the last one
+    expect([weights.length, weights.total]).toEqual([101, 6_990])
+  })
   it('an Enter reads and writes as many weights in a long document as in a short one', () => {
     const [short, long] = [2_000, 1_000_000].map((length) => {
       const weights = new PagedWeights(new Int32Array(length).fill(10))

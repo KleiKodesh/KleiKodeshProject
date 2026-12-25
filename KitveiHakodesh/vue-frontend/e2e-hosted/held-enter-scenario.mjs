@@ -5,8 +5,10 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { HELD_PRESSES, holdEnter, installHeldMeter } from './held-enter-meter.mjs'
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
+import { HELD_PRESSES, holdEnter, installHeldMeter, installHeldTrace } from './held-enter-meter.mjs'
 import { writeDocxParts } from './notebook-scenario.mjs'
+import { logProfile } from './replace-speed-scenario.mjs'
 
 const PARAGRAPHS = 50_000
 /** The last press in the file at most this long after the key is let go. */
@@ -27,15 +29,62 @@ const LAID_OUT_WITHIN_MS = 240_000
 /** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
 const FRAME_MS = 17
 
-function writeParagraphs(file, scratch) {
+const PARAGRAPH = (i, properties = '', look = '') => `<w:p><w:pPr>${properties}<w:bidi/></w:pPr><w:r><w:rPr>${look}<w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`
+
+function writeParagraphs(file, scratch, body = Array.from({ length: PARAGRAPHS }, (_, i) => PARAGRAPH(i)).join(''), styles = '') {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-  const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
   writeDocxParts(file, {
-    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>${styles && '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'}</Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    ...(styles && {
+      'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+      'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${styles}</w:styles>`,
+    }),
   }, scratch)
+}
+
+/** Paragraphs whose second half is no copy of the first (DocxParagraphEditor.Split), and one whose runs carry the line heights: the Enters drawn here are those of the file. */
+const UNLIKE_HALVES = [
+  { at: 20, what: 'a page break before the paragraph says itself', properties: '<w:pageBreakBefore/>' },
+  { at: 10, what: 'a style with contextual spacing', properties: '<w:pStyle w:val="Close"/>' },
+  { at: 5, what: 'text larger than its paragraph', look: '<w:sz w:val="40"/><w:szCs w:val="40"/>' },
+]
+const CLOSE_STYLE = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Close"><w:name w:val="Close"/><w:pPr><w:spacing w:before="200" w:after="160"/><w:contextualSpacing/></w:pPr></w:style>'
+
+/** The source of a profile's place, by the source maps beside the rig's own build (`dir`). */
+function sourcesOf(dir) {
+  const maps = new Map()
+  return ({ url, lineNumber, columnNumber }) => {
+    if (!/\.js$/.test(url)) return null
+    const name = new URL(url).pathname
+    if (!maps.has(name)) {
+      try { maps.set(name, new TraceMap(fs.readFileSync(path.join(dir, `${name}.map`), 'utf8'))) } catch { maps.set(name, null) }          // no map: told by the built place
+    }
+    const map = maps.get(name), at = map && originalPositionFor(map, { line: lineNumber + 1, column: columnNumber })
+    return at?.source ? `${at.name ?? ''}@${at.source.split('/').pop()}:${at.line}` : null
+  }
+}
+
+/** What each press of a traced hold cost, and the long frames, as lines of the log (ms from the hold's start). */
+function logTrace({ keys, shown, from }, trace, log) {
+  const at = (time) => time === undefined ? '-' : (time - from).toFixed(0)
+  // (the pass's name gives the blocks it goes over and how many of them it laid out itself: the others stand by their kept heights)
+  const blocksOf = ({ name }) => Number(/(\d+) blocks laid out/.exec(name)?.[1] ?? 0)
+  keys.forEach((key, press) => {
+    const edited = trace.edits[press], next = trace.edits[press + 1] ?? Infinity
+    const passes = trace.passes.filter(({ startTime }) => startTime >= edited && startTime < next)
+    log(`TRACE press ${press + 1}: key ${at(key)}, edit drawn ${at(edited)}, laid out ${at(trace.laidOut.find((time) => time >= edited))}, shown ${at(key + shown[press])}; `
+      + `${passes.length} passes, ${passes.reduce((sum, one) => sum + blocksOf(one), 0)} blocks laid out: ${passes.map((one) => `${at(one.startTime)} +${one.duration.toFixed(1)} ms ${one.name.slice(11)}`).join(' | ')}`)
+  })
+  const { frames } = trace, gaps = frames.slice(1).map((time, i) => time - frames[i])
+  log(`TRACE frames ${frames.length}, longest between two ${Math.max(0, ...gaps).toFixed(0)} ms; blocks laid out in all ${trace.passes.reduce((sum, one) => sum + blocksOf(one), 0)} in ${trace.passes.length} passes, ${trace.passes.reduce((sum, one) => sum + one.duration, 0).toFixed(0)} ms`)
+  if (!trace.isLongTold) log('TRACE long frames: this browser does not tell them')
+  for (const one of [...trace.long].sort((a, b) => b.duration - a.duration).slice(0, 12))
+    log(`TRACE long frame at ${at(one.startTime)}, ${one.duration.toFixed(0)} ms, rendering from ${at(one.renderStart)}, style and layout from ${at(one.styleAndLayoutStart)}: `
+      + one.scripts.sort((a, b) => b.duration - a.duration).slice(0, 5).map((script) => `${script.invoker} ${script.name}@${script.at} ${script.duration.toFixed(0)} ms (style / layout forced ${script.forced.toFixed(0)})`).join(' | '))
 }
 
 export async function runHeldEnter({ page, check, waitFor, root, log, monacoResults }) {
@@ -58,6 +107,54 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     for (const { first, count } of own) for (let index = first; index < first + count; index++) times.set(index, (times.get(index) ?? 0) + 1)
     return { requests: own.length, mostOfOneBlock: Math.max(0, ...times.values()) }
   }
+
+  // what is drawn while the key is held is what the file has: no page more then than after, and no line of another height once the file is read
+  await check('Enter held where the halves differ, the Pages view: the pages and lines drawn meanwhile are the file\'s', async () => {
+    const file = path.join(root, 'held-enter-halves.docx')
+    writeParagraphs(file, scratch, Array.from({ length: 40 }, (_, i) => { const unlike = UNLIKE_HALVES.find(({ at }) => at === i); return PARAGRAPH(i, unlike?.properties, unlike?.look) }).join(''), CLOSE_STYLE)
+    const id = await page.evaluate((p) => window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: 'halves', localFileName: 'held-enter-halves.docx', localFilePath: p, windowKey: '' }).id, file)
+    const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+    const problems = [], notes = []
+    await waitFor('the text', async () => (await state())?.isIndexComplete && (await state()).blockCount >= 40, 90_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await waitFor('the document open for editing', async () => (await state())?.editorIdle === true, 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('the pages', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block][data-fast-doc-view-text-root]')), 60_000)
+    // from the last to the first: the numbers before are as they were
+    for (const { at, what } of UNLIKE_HALVES) {
+      await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), at)
+      const row = page.locator(`.paged-block[data-block="${at}"]:visible`, { hasText: `שורה ${at} ` }).last()          // (a page holds the next one's first paragraphs too, cut off: the last copy is the one shown)
+      await row.click({ timeout: 15_000 })
+      await page.keyboard.press('End')
+      await page.waitForTimeout(1000)
+      await page.evaluate((at) => {
+        const row = (index) => document.querySelector(`.paged-block[data-block="${index}"]`)
+        const caret = () => { const node = document.getSelection()?.anchorNode; return Number((node?.nodeType === 1 ? node : node?.parentElement)?.closest('.paged-block[data-block]')?.dataset.block ?? -1) }
+        const pages = () => window.__fastDocViewTest.pagesState().estimatedTotalPages
+        window.__heldMeter.caret = () => caret() - at
+        /** The heights of the last new paragraphs shown, by their number, and how many pages there are. */
+        window.__halves = { most: 0, isOn: true, look: () => { const last = caret(); return { pages: pages(), lines: [6, 5, 4, 3].map((back) => { const box = row(last - back)?.firstElementChild?.getBoundingClientRect(); return box ? Math.round(box.height * 4) / 4 : null }) } } }
+        const frame = () => { if (!window.__halves.isOn) return; window.__halves.most = Math.max(window.__halves.most, pages()); requestAnimationFrame(frame) }
+        requestAnimationFrame(frame)
+      }, at)
+      await holdEnter(page)
+      const held = await page.evaluate(() => { window.__halves.isOn = false; return { ...window.__halves.look(), most: window.__halves.most } })
+      await waitFor('every Enter in the file', async () => { const now = await state(); return now.editorIdle === true && now.unacknowledgedDraws === 0 }, 60_000)
+      await page.waitForTimeout(1500)                          // read from the file again
+      const after = await page.evaluate(() => window.__halves.look())
+      notes.push(`${what}: held ${JSON.stringify(held)}, after ${JSON.stringify(after)}`)
+      if (held.most > after.pages + 1) problems.push(`${what}: ${held.most} pages while held, ${after.pages} in the file`)
+      if (held.lines.some((height, i) => height === null || !(height > 0) || Math.abs(height - after.lines[i]) > 0.5)) problems.push(`${what}: lines of ${held.lines} px while held, ${after.lines} after`)
+    }
+    await page.evaluate((one) => window.__khTest.tabStore.closeTab(one, false, true), id)
+    const question = page.locator('.dlg-card:visible', { has: page.locator('.confirm-desc', { hasText: 'held-enter-halves' }) })
+    const isOpen = () => page.evaluate((one) => window.__khTest.tabStore.tabs.some((tab) => tab.id === one), id)
+    await waitFor('the tab closed, or its question', async () => !(await isOpen()) || await question.count() > 0, 15_000)
+    if (await isOpen()) await question.locator('.dlg-btn[data-answer="confirm"]').click({ timeout: 15_000 })
+    log(`RESULT heldEnter.halves ${notes.join('; ')}`)
+    if (problems.length) throw new Error(`${problems.join('; ')} (${notes.join('; ')})`)
+    return notes.join('; ')
+  }, 300_000)
 
   for (const { leg, windows, inPages, what } of [
     { leg: '1windows', windows: 1, inPages: false, what: 'one window' },
@@ -140,7 +237,8 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
         await page.keyboard.press('End')
         await page.waitForTimeout(500)
         await asksEnded()
-        await page.evaluate(() => {
+        /** The meter counts from the caret's block now. */
+        const countFromHere = () => page.evaluate(() => {
           const block = () => {
             const node = document.getSelection()?.anchorNode
             const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('[data-index], .paged-block[data-block]')
@@ -149,6 +247,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           const at = block()
           window.__heldMeter.caret = () => block() - at
         })
+        await countFromHere()
         asks = []
         const { released, ...numbers } = await holdEnter(page)
         seen = numbers
@@ -176,6 +275,36 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
           return row.getClientRects().length > 0 && Math.abs(index - b) < 40 && row.textContent.includes(`שורה ${index - moved} `)
         }), [middle, HELD_PRESSES + 5]), 30_000)
         const shown = Date.now() - jumped
+        // why: once more at the top, each press's times and the CPU profile in the log, their cost in none of the numbers above
+        if (inPages) {
+          await waitFor('the edits in the file', async () => { const at = await now(); return at.editorIdle === true && at.unacknowledgedDraws === 0 }, 60_000)
+          await page.keyboard.press('Control+Home')
+          await page.keyboard.press('End')
+          await waitFor('the pages laid out', () => page.evaluate(() => { const pages = window.__fastDocViewTest.pagesState(); return !!pages && pages.dirtyBlocks === 0 && !pages.hasLayoutWork }), LAID_OUT_WITHIN_MS)
+          await asksEnded()
+          await countFromHere()
+          const session = await page.context().newCDPSession(page)
+          await page.evaluate(installHeldTrace)
+          await session.send('Profiler.enable')
+          await session.send('Profiler.setSamplingInterval', { interval: 200 })
+          await session.send('Profiler.start')
+          // the profiler's own start holds the page: not in the first press's frame
+          await page.waitForTimeout(1000)
+          const drawn = () => page.evaluate(() => window.__fastDocViewTest.pagesState().blocksDrawn), drawnBefore = await drawn()
+          const { times, ...traced } = await holdEnter(page, undefined, true)
+          const drawnAfter = await drawn()
+          log(`TRACE blocks put on the pages for ${HELD_PRESSES} presses: ${drawnAfter.made - drawnBefore.made} drawn, ${drawnAfter.kept - drawnBefore.kept} stayed`)
+          const { profile } = await session.send('Profiler.stop')
+          const trace = await page.evaluate(() => window.__heldTrace.stop())
+          await session.detach()
+          log(`TRACE profiled once more: ${JSON.stringify(traced)}`)
+          logTrace(times, trace, log)
+          logProfile('heldEnter', profile, 40, sourcesOf(path.join(root, 'host', 'KitveiHakodesh')))
+          if (process.env.NOTEBOOK_ARTIFACTS) {
+            fs.mkdirSync(process.env.NOTEBOOK_ARTIFACTS, { recursive: true })
+            fs.writeFileSync(path.join(process.env.NOTEBOOK_ARTIFACTS, 'held-enter-pages.cpuprofile'), JSON.stringify(profile))
+          }
+        }
         const notes = `every press in the file ${written} ms after the key was let go; asks for blocks, by window: ${JSON.stringify(held)}; the middle shown ${shown} ms after a jump; ${JSON.stringify(numbers)}`
         log(`RESULT heldEnter.${leg} ${notes}`)
         const problems = []

@@ -172,7 +172,9 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
   editor: () => editor,
   pages: () => pagesView.value ? pagedView.value : null,
+  blockHtml: (index) => fastDocument.blockAt(index)?.html,
   onBlocksChanged: fastDocument.onBlocksChanged,
+  isFileBehind: () => fastDocument.unacknowledgedDraws() > 0,
 }) : null
 if (props.editing) {
   editor = useFastDocViewEditor({
@@ -182,10 +184,10 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     renumbered: (index) => pagesView.value ? pagedEditing?.renumbered(index) ?? null : null,
-    isShownAt: (node, offset) => !pagesView.value || (pagedEditing?.isShownAt(node, offset) ?? true),
+    isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
-      if (pagesView.value) void pagedView.value?.revealBlock(index, offset)
+      if (pagesView.value) void pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
       else windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {

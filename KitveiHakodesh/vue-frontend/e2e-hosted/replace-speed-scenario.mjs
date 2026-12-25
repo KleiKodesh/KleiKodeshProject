@@ -135,14 +135,14 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
   }, 900_000)
 }
 
-/** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log. */
-export function logProfile(name, profile, top = 30) {
+/** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log; `sourceOf`: where a place of the built page (its url path, line and column from 0) is in the source. */
+export function logProfile(name, profile, top = 30, sourceOf = () => null) {
   const byId = new Map(profile.nodes.map((node) => [node.id, node]))
   const parent = new Map()
   for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id)
   const label = (node) => {
     const f = node.callFrame
-    return `${f.functionName || '(anonymous)'} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`
+    return `${f.functionName || '(anonymous)'} ${sourceOf(f) ?? ''} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`
   }
   const self = new Map(), total = new Map()
   for (let i = 0; i < profile.samples.length; i++) {
@@ -161,5 +161,5 @@ export function logProfile(name, profile, top = 30) {
   const list = (map) => [...map].filter(([key]) => !/^\((root|idle|program|garbage collector)\)/.test(key)).sort((a, b) => b[1] - a[1]).slice(0, top)
   for (const [key, ms] of list(self)) console.log(`PROFILE ${name} self ${ms.toFixed(1)}ms ${key}`)
   for (const [key, ms] of list(total)) console.log(`PROFILE ${name} total ${ms.toFixed(1)}ms ${key}`)
-  for (const key of ['(garbage collector)', '(program)', '(idle)']) console.log(`PROFILE ${name} self ${(self.get(key + ' :0:0') ?? 0).toFixed(1)}ms ${key}`)
+  for (const key of ['(garbage collector)', '(program)', '(idle)']) console.log(`PROFILE ${name} self ${(self.get(key + '  :0:0') ?? 0).toFixed(1)}ms ${key}`)
 }

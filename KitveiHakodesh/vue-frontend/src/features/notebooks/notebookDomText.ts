@@ -395,9 +395,9 @@ export function domPosition(root: Node, offset: number): DomPosition | null {
 interface DomPosition { node: Node; offset: number; emptyParagraph?: Element }
 
 /** The paragraph element a block draws (its only element child), or null when the drawing is another shape. */
-function drawnParagraph(block: Element): Element | null {
+function drawnParagraph(block: Element): HTMLElement | null {
   const children = [...block.childNodes].filter((node) => node.nodeType !== Node.TEXT_NODE || (node as Text).data.trim() !== '')
-  return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as Element : null
+  return children.length === 1 && children[0]!.nodeType === Node.ELEMENT_NODE ? children[0] as HTMLElement : null
 }
 
 /** A block's drawing to make new HTML of: a copy without what one page added to it. */
@@ -410,6 +410,63 @@ function drawnCopy(block: HTMLElement): HTMLElement {
 /** On a list item the page's own Enter made, until it is drawn from the file with its label. */
 export const UNLABELLED_ITEM_ATTRIBUTE = 'data-unlabelled-item'
 
+/** `data-enter-read` (FastDocView, DocxBlockHtmlRenderer.AfterEnterAttributes): "always" - only the file tells how what an Enter or a join here makes looks; "end" - so where nothing stands after an Enter. */
+const READ_FROM_FILE_ATTRIBUTE = 'data-enter-read'
+/** Drawn paragraphs that are not all the file will draw: a note's text, a new list item's label, and what only the file tells. */
+export const isDrawnAsFile = (html: string) => !html.includes('note-reference') && !html.includes(UNLABELLED_ITEM_ATTRIBUTE) && !html.includes(`${READ_FROM_FILE_ATTRIBUTE}="always"`)
+/** What stays with the first half of a paragraph that says it itself (FastDocView DocxParagraphEditor.WithoutKept; LibreOffice ndtxt.cxx SwTextNode::MakeNewTextNode). */
+const PAGINATION = ['keep-next', 'keep-lines', 'page-break-before']
+
+/** The second half of a paragraph gets its own place on the page: what `data-enter-*` says it has otherwise than the first. */
+function givePlaceAfterEnter(second: HTMLElement): void {
+  const pagination = second.getAttribute('data-enter-pagination'), space = second.getAttribute('data-enter-space')
+  if (pagination !== null) for (const name of PAGINATION) second.toggleAttribute(`data-${name}`, pagination.split(' ').includes(name))
+  if (space !== null) second.style.marginTop = space
+  second.removeAttribute('data-enter-pagination')
+  second.removeAttribute('data-enter-space')
+}
+
+/**
+ * A half with no text takes its line from the run it was cut in, as the file's empty paragraph takes it from its mark: where the runs carry the line heights the
+ * paragraph has none of its own (WordParagraphLineBoxes), and a run with nothing in it makes no line. False: that run does not tell it.
+ */
+function giveLineOfRun(half: HTMLElement): boolean {
+  if (half.textContent !== '' || half.querySelector('img, svg, math, br')) return true
+  const runs = [...half.querySelectorAll<HTMLElement>('span[style]')].reverse()          // the innermost first
+  if (runs.some((run) => run.style.verticalAlign)) return false
+  const size = runs.find((run) => run.style.fontSize)?.style.fontSize, height = runs.find((run) => run.style.lineHeight)?.style.lineHeight
+  const hasNoLine = Number.parseFloat(half.style.lineHeight) === 0
+  if (hasNoLine && !(Number.parseFloat(height ?? '') > 0)) return false
+  if ((size || hasNoLine) && !half.hasAttribute(LINE_OF_RUN_ATTRIBUTE)) half.setAttribute(LINE_OF_RUN_ATTRIBUTE, [half.style.lineHeight, half.style.fontSize].join('|'))
+  if (size) half.style.fontSize = size
+  if (hasNoLine) half.style.lineHeight = height!
+  return true
+}
+
+/** On a half with no text: the line height and font size the paragraph has of its own, by which it is drawn again once it has text (takeOwnLine). */
+const LINE_OF_RUN_ATTRIBUTE = 'data-line-of-run'
+
+/** A paragraph that was an empty half (giveLineOfRun) and has text again, joined or typed: its runs carry the lines, as in the file. */
+function takeOwnLine(paragraph: HTMLElement): void {
+  const own = paragraph.getAttribute(LINE_OF_RUN_ATTRIBUTE)?.split('|')
+  if (!own || paragraph.textContent === '') return
+  paragraph.style.lineHeight = own[0]!
+  paragraph.style.fontSize = own[1]!
+  paragraph.removeAttribute(LINE_OF_RUN_ATTRIBUTE)
+}
+
+/** The browser drew typed text in `block`: takeOwnLine, once that text stands in a run with a line of its own (else the paragraph's 0 would leave it none). */
+export function takeOwnLineOfTyped(block: HTMLElement): void {
+  const paragraph = drawnParagraph(block), own = paragraph?.getAttribute(LINE_OF_RUN_ATTRIBUTE)
+  if (!paragraph || own == null) return
+  const walker = paragraph.ownerDocument.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+    const run = text.parentElement!
+    if (text.data !== '' && (run === paragraph || ![...paragraph.querySelectorAll<HTMLElement>('span[style]')].some((one) => one.contains(run) && (one.style.lineHeight || one.style.fontSize)))) return
+  }
+  takeOwnLine(paragraph)
+}
+
 /**
  * Enter drawn by the page: the HTML of the two paragraphs a block's drawing becomes when split at text offset `offset`
  * (the second a copy of the paragraph element with the content after the place, its formatting kept), or null when the
@@ -419,14 +476,25 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   const copy = drawnCopy(block)
   const paragraph = drawnParagraph(copy)
   if (!paragraph) return null
+  takeOwnLine(paragraph)
   const range = copy.ownerDocument.createRange()
   const at = domPosition(paragraph, offset)
   if (at) range.setStart(at.node, at.offset)
   else { range.selectNodeContents(paragraph); range.collapse(false) }
   range.setEnd(paragraph, paragraph.childNodes.length)
-  const second = paragraph.cloneNode(false) as Element
+  // breaks and the stretched lines before a manual break belong to one half or the other as the file reads them
+  let isKnown = !paragraph.querySelector('.page-break, .column-break, .justified-lines')
+  const second = paragraph.cloneNode(false) as HTMLElement
   second.removeAttribute('id')
   second.append(range.extractContents())
+  givePlaceAfterEnter(second)
+  for (const half of [paragraph, second]) {
+    // only blanks, in runs that carry the lines: the file draws them as a line of the paragraph's
+    if (half.textContent !== '' && half.textContent!.trim() === '' && Number.parseFloat(half.style.lineHeight) === 0) isKnown = false
+    if (!giveLineOfRun(half)) isKnown = false
+  }
+  if (second.textContent === '' && second.getAttribute(READ_FROM_FILE_ATTRIBUTE) === 'end') isKnown = false
+  if (!isKnown) second.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
   // a new list item has no label until the file draws it: the keys typed meanwhile know it by this (a half of a half keeps it)
   if (paragraph.querySelector('.list-marker')) second.setAttribute(UNLABELLED_ITEM_ATTRIBUTE, '')
   return [paragraph.outerHTML, second.outerHTML]
@@ -453,6 +521,7 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
   into.append(...from.childNodes)
+  takeOwnLine(into)
   return into.outerHTML
 }
 
@@ -462,6 +531,7 @@ export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): st
   const from = drawnParagraph(drawnCopy(second))
   if (!into || !from) return null
   into.append(...from.childNodes)
+  takeOwnLine(into)
   return into.outerHTML
 }
 

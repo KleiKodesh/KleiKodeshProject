@@ -25,7 +25,7 @@ import {
   type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
+import { takeOwnLineOfTyped, afterEmptyDrawnPart, alignDrawing, breakBeside, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
@@ -156,8 +156,8 @@ export function useFastDocViewEditor(options: {
   copyShowing?: (index: number, offset: number) => HTMLElement | null | undefined
   /** The Pages view: settles once the pages that show block `index` carry its number again after an edit (their layout is in); null: they do. */
   renumbered?: (index: number) => Promise<void> | null
-  /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). */
-  isShownAt?: (node: Node, offset: number) => boolean
+  /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). `endsLine`: at a wrapped line's end is on that line. */
+  isShownAt?: (node: Node, offset: number, endsLine?: boolean) => boolean
   /**
    * Brings a row into view (the caret's after an edit). The Pages view: the page showing the text at `offset`; one the scroller has already
    * stays where it is (it may be just beside the view), the caret's own line is shown once drawn (revealCaretLine).
@@ -1555,12 +1555,23 @@ export function useFastDocViewEditor(options: {
    * window, a step to another page). LibreOffice: crsrsh.cxx SwCursorShell::UpdateCursor -> MakeSelVisible makes the cursor's own rectangle visible (MakeVisible(m_aCharRect)).
    */
   function revealCaretLine(): void {
+    caretUndrawn = null
     const root = host.value, rect = caretRect()
     if (!root || !rect) return
+    // Pages: the line is on a page not drawn now, the caret in what another holds hidden: that page brought in (caretShown goes on)
+    const selection = hostWindow.getSelection()!, node = selection.focusNode!, at = selection.focusOffset
+    if (options.isShownAt?.(node, at, true) === false) {
+      const place = placeOf(node, at)
+      if (place) { caretUndrawn = viewSent(); options.revealIndex(place.block, place.offset) }
+      return
+    }
     const view = root.getBoundingClientRect()
     if (rect.bottom > view.bottom) root.scrollTop += rect.bottom - view.bottom + 8
     else if (rect.top < view.top) root.scrollTop -= view.top - rect.top + 8
   }
+
+  /** The caret is to be brought into view once a page shows its line (revealCaretLine): `viewSent` then, or null. */
+  let caretUndrawn: number | null = null
 
   /** placeCaretWhenDrawn, not awaited: a failure logged. */
   function caretSoon(place: Place, sent = viewSent()): void {
@@ -1741,6 +1752,7 @@ export function useFastDocViewEditor(options: {
     }
     if (!typing) return
     const element = blockElement(typing.block)
+    if (element) takeOwnLineOfTyped(element)
     // The page drew something other than the keys' model text (autocorrect, a grapheme Backspace without target ranges, a
     // caret inside a drawn-only part): the model wins - it is sent, and the block is drawn again from the file after it.
     if (element && (typing.checkDrawn || import.meta.env.DEV) && domText(element) !== typing.text) {
@@ -3088,9 +3100,9 @@ export function useFastDocViewEditor(options: {
     }
     const first = { block, offset: domOffset(root, to, 0) }
     const last = { block, offset: domOffset(root, to, to.childNodes.length) }
-    // Pages: the cell is on a page not drawn now (the table goes on there): scrolled to
-    for (let frame = 0; frame < 20 && options.copyShowing?.(block, last.offset) === null && host.value; frame++) {
-      host.value.scrollTop += (back ? -1 : 1) * host.value.clientHeight / 2
+    // Pages: the cell is on a page not drawn now (the table goes on there): brought in, by where the pages start
+    for (let frame = 0; frame < 40 && options.copyShowing?.(block, last.offset) === null && host.value; frame++) {
+      if (frame === 0) options.revealIndex(block, first.offset)
       await nextFrame()
     }
     if (!selectPlaces(first, last)) return null
@@ -5632,6 +5644,8 @@ export function useFastDocViewEditor(options: {
     },
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */
     keepCaret: () => keepCaret(keptPlace() ?? lastCaret),
+    /** The Pages view drew the page of the caret's line and moved the caret there: brought into view if that waited for it. */
+    caretShown: () => { if (caretUndrawn === viewSent()) revealCaretLine() },
     /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */
     placeAt: (node: Node, offset: number) => placeOf(node, offset),
     /**
