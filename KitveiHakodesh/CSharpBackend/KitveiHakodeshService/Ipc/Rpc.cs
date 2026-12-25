@@ -688,6 +688,13 @@ public sealed class UserSpaceFolderTextSearchPollArgs
     public int FromFile { get; set; }
 }
 
+/// <summary>Args for <c>userSpaceFolderIndexUpdateFile</c>: a file of an indexed folder, by its path.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexFileArgs
+{
+    public string? Path { get; set; }
+}
+
 /// <summary>Args for <c>userSpaceFolderIndexAdd</c> / <c>userSpaceFolderIndexRemove</c> / <c>userSpaceFolderIndexUnsearchableFiles</c>: a computer folder.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexFolderArgs
@@ -699,7 +706,7 @@ public sealed class UserSpaceFolderIndexFolderArgs
     public bool Paused { get; set; }
 }
 
-/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together.</summary>
+/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together; <c>userSpaceFolderIndexStamp</c>: the folders only.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexSearchArgs
 {

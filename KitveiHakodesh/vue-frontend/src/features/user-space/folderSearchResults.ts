@@ -88,6 +88,8 @@ export const FLAG_ENDNOTE = 2
 export const FLAG_PDF_PAGE = 4
 /** An indexed-search hit sent with its file and relevance only: its text, place and note come when its row is shown (`loadSnippets`). */
 export const FLAG_PENDING = 8
+/** An indexed-search hit whose file changed (or was deleted) since the search: it has no text, its row says so. */
+export const FLAG_FILE_CHANGED = 16
 const LABEL_SEPARATOR = '\u0001'
 
 export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
@@ -123,6 +125,14 @@ export function chunkFromWire(wire: FolderSearchWireChunk): FolderSearchChunk {
     ...(wire.relevances?.length ? { relevances: Float32Array.from(wire.relevances) } : {}),
     ...(wire.lineIdHighs?.length ? { lineIdHighs: Int32Array.from(wire.lineIdHighs), lineIdLows: Int32Array.from(wire.lineIdLows ?? []) } : {}),
   }
+}
+
+/** Snippets as the service answered them: hit k of `chunk` is the global row `rows[k]` (-1 = left out). The cache keeps the shown rows' so. */
+export interface FolderSnippetAnswer {
+  rows: Int32Array
+  chunk: FolderSearchChunk
+  /** Per hit: see FolderSearchWireChunk.pdfCenters (empty = none). */
+  pdfCenters: Float32Array
 }
 
 /** A pending hit's snippet once read: what its chunk would have held. */
@@ -185,6 +195,8 @@ export class FolderSearchResults {
   private loading = new Map<number, Promise<void>>()
   /** Reads pending hits' snippets (set by the page; none = pending rows stay without text). */
   snippetLoader: FolderSnippetLoader | null = null
+  /** Hears every answer (set by the page: it keeps them with the stored search). */
+  onSnippets: ((answer: FolderSnippetAnswer) => void) | null = null
 
   /** Hits held, scope or not. */
   get totalHits(): number { return this.starts[this.starts.length - 1]! }
@@ -394,6 +406,8 @@ export class FolderSearchResults {
   isEndnote(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_ENDNOTE) !== 0 }
   /** An indexed-search hit whose snippet has not come yet (`loadSnippets`). */
   isPending(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_PENDING) !== 0 }
+  /** An indexed-search hit whose file changed since the search (known once its snippet was asked for): there is no text to show. */
+  isFileChanged(row: number): boolean { return (this.flagsOf(this.globalRow(row)) & FLAG_FILE_CHANGED) !== 0 }
 
   /** The note's mark ("3", "*"), and the hit's text: decoded from its chunk when asked, kept while the chunk is among the latest few. */
   labelOf(row: number): string { return this.regionOf(row).label }
@@ -562,25 +576,30 @@ export class FolderSearchResults {
       const got = chunkFromWire(answer.chunk)
       // no answer for them (the service could not read them now): they stay pending and are asked again when shown
       if (got.count < rows.length) return
-      const text = utf8.decode(got.text)
-      for (let k = 0; k < rows.length; k++) {
-        if (k >= got.count) {
-          this.loaded.set(rows[k]!, { label: '', text: '', marks: new Int32Array(0), block: -1, flags: 0, pdfCenter: NaN })
-          continue
-        }
-        const region = text.slice(k > 0 ? got.textEnds[k - 1]! : 0, got.textEnds[k]!)
-        const at = region.indexOf(LABEL_SEPARATOR)
-        this.loaded.set(rows[k]!, {
-          pdfCenter: answer.chunk.pdfCenters?.[k] ?? NaN,
-          label: at < 0 ? '' : region.slice(0, at),
-          text: at < 0 ? region : region.slice(at + 1),
-          marks: got.marks.slice(k > 0 ? got.markEnds[k - 1]! : 0, got.markEnds[k]!),
-          block: got.blocks[k]!,
-          flags: got.flags[k]!,
-        })
-      }
+      const answered: FolderSnippetAnswer = { rows: Int32Array.from(rows), chunk: got, pdfCenters: Float32Array.from(answer.chunk.pdfCenters ?? []) }
+      this.addSnippets(answered)
+      // a row without its text (its file changed, or could not be read just now) is not kept: a restored tab asks for it again
+      this.onSnippets?.({ ...answered, rows: answered.rows.map((global) => (this.loaded.get(global)!.text ? global : -1)) })
     } finally {
       if (generation === this.snippetGeneration) for (const global of rows) this.loading.delete(global)
+    }
+  }
+
+  /** The snippets of rows, just answered or kept with a stored search: the rows have their text, no one is asked for it. */
+  addSnippets({ rows, chunk, pdfCenters }: FolderSnippetAnswer) {
+    const text = utf8.decode(chunk.text)
+    for (let k = 0; k < rows.length; k++) {
+      if (rows[k]! < 0) continue
+      const region = text.slice(k > 0 ? chunk.textEnds[k - 1]! : 0, chunk.textEnds[k]!)
+      const at = region.indexOf(LABEL_SEPARATOR)
+      this.loaded.set(rows[k]!, {
+        pdfCenter: pdfCenters[k] ?? NaN,
+        label: at < 0 ? '' : region.slice(0, at),
+        text: at < 0 ? region : region.slice(at + 1),
+        marks: chunk.marks.slice(k > 0 ? chunk.markEnds[k - 1]! : 0, chunk.markEnds[k]!),
+        block: chunk.blocks[k]!,
+        flags: chunk.flags[k]!,
+      })
     }
   }
 

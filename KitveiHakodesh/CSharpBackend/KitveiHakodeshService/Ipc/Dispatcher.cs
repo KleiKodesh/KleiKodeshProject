@@ -2237,6 +2237,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.Ocr.PdfOcrAreaResult { Text = text }));
                 }
 
+                // What the indexes hold under a search's folders, as one text (a restored tab searches again only when it differs).
+                case "userSpaceFolderIndexStamp":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexStampResult
+                    {
+                        Stamp = await userSpaceFolderIndexes.StampAsync(a.Folders ?? new(), ct),
+                    }));
+                }
+
+                // The index holding a changed file takes it in; answers when that is over ("search again" waits for it).
+                case "userSpaceFolderIndexUpdateFile":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFileArgs>(req.Args);
+                    await userSpaceFolderIndexes.UpdateFileAsync(a.Path ?? "", ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 

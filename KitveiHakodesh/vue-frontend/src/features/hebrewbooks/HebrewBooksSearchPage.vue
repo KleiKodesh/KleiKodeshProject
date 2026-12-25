@@ -519,11 +519,13 @@ onMounted(async () => {
             :results="folderSearch.results.value"
             :version="folderSearch.version.value"
             :generation="folderSearch.generation.value"
+            :place-kept-in="folderSearch.placeKeptIn.value"
             :query="folderSearch.query.value"
             :is-searching="folderSearch.running.value"
             :initial-index="restoredScroll?.i"
             :initial-offset-px="restoredScroll?.o"
             @open="openHit"
+            @search-again="(path) => folderSearch.searchAgain(path, () => onSearch(folderSearch.query.value))"
             @save-scroll="saveScroll"
           />
         </div>
