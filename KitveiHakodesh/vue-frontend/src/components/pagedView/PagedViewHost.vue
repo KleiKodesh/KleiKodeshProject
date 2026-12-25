@@ -6,7 +6,7 @@
 // calls, pictures, notes, own layout of tabs and the like, its stylesheet scope) comes in through the props.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { until, useDebounceFn, useEventListener } from '@vueuse/core'
-import { WindowedScroller, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
+import { WindowedScroller, WindowedScrollerRowSizes, type WindowedScrollerApi, type WindowedScrollerMoveSource } from 'vue-windowed-scroller'
 import { isPaperColor, readableTextOn } from '@/utils/paperColor'
 import { PAGED_LAYOUT_VERSION, PagedView, decodePagedLayout, encodePagedLayout, type PagedDocumentSource, type PagedEditReach, type PagedViewSnapshot, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode, type PagedViewport } from '@fast-doc-view-paged'
 import TopProgressBar from '@/components/TopProgressBar.vue'
@@ -144,7 +144,8 @@ let disposed = false
 
 // ── The rows the scroller lists (PagedView rows: they grow as the layout goes) ──
 const rowCount = ref(0)
-const rowSizes = shallowRef<Float64Array>(new Float64Array(0))
+/** Their sizes, as told: whole once (rowsReplaced), then a change at a time (rowsChanged). */
+const rowSizes = shallowRef(WindowedScrollerRowSizes.of([]))
 const crossSize = ref(0)
 /** Bumped on every change of the rows: the rows shown are drawn again. */
 const rowsVersion = ref(0)
@@ -160,7 +161,6 @@ function readRows() {
   const shown = view.value
   if (!shown) return
   rowCount.value = shown.rowCount
-  rowSizes.value = shown.rowSizes
   crossSize.value = shown.rowCrossSize()
   rowLead.value = shown.rowLead()
   rowsVersion.value++
@@ -204,18 +204,21 @@ const viewport: PagedViewport = {
   holdsText: () => !!props.isEditedElsewhere?.() && !(hostWindow.document.hasFocus() && host.value?.contains(hostWindow.document.activeElement)),
   rowsChanged(change) {
     // rows taken out with what they hold (the caret): told in the live test's log, with the layout that did it
-    if (change.removed > 0) editTrail('page rows replaced', () => ({ ...change, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
+    if (change.removed > 0) editTrail('page rows replaced', () => ({ at: change.at, removed: change.removed, inserted: change.inserted, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
     if (change.removed > 0 || change.inserted > 0) {
       scroller.value?.replaceRows(change.at, change.removed, change.inserted)
       // the selection's rows go with their pages (found again from the selection once drawn)
       const { at, removed, inserted } = change
       if (pinnedRows.value.some((row) => row >= at)) pinnedRows.value = pinnedRows.value.flatMap((row) => row < at ? [row] : row < at + removed ? [] : [row + inserted - removed])
     }
+    // (told while the view opens too: it is the only word of them)
+    rowSizes.value = change.sizes.reduce((sizes, { at, removed, added }) => sizes.replaced(at, removed, added), rowSizes.value)
     readRows()
     return nextTick()
   },
-  rowsReplaced(start) {
+  rowsReplaced(start, sizes) {
     editTrail('page rows all replaced', () => ({ start, rows: view.value?.rowCount, ...view.value?.regionsTrail() }))
+    rowSizes.value = WindowedScrollerRowSizes.of(sizes)
     readRows()
     if (!opening.value) return                                   // not open yet: it opens where the reading position is then
     const next = view.value!.arrangement()
@@ -642,7 +645,7 @@ function pageAt(rect: DOMRect): HTMLElement | null {
           <PagedViewRow
             :view="view"
             :row="index"
-            :size="rowSizes[index] ?? 0"
+            :size="index < rowSizes.length ? rowSizes.sizeAt(index) : 0"
             :cross-size="crossSize"
             :horizontal="arrangement.axis === 'horizontal'"
             :version="rowsVersion"
