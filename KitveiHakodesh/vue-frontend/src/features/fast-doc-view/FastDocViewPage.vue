@@ -245,6 +245,13 @@ const scrollerPins = computed(() => {
   return caret == null || pinnedRowIndexes.value.includes(caret) ? pinnedRowIndexes.value : [...pinnedRowIndexes.value, caret]
 })
 
+// Another view's edit wholly above the rows shown here: the window goes with its rows, so the reader's text stays and the rows asked for are those
+// already being read, as VS Code's other editor of a model keeps its lines (viewLayer.ts RenderedLinesCollection.onLinesInserted moves the first
+// line's number, viewModelImpl.ts keeps the first visible line in place). Left where it was, the window named other rows after each edit and grew to the end.
+onScopeDispose(fastDocument.onSpliced((first, oldLast, newLast, own) => {
+  if (!own && newLast !== oldLast && oldLast < renderedRange.value.start) windowedScroller.value?.replaceRows(first, oldLast - first + 1, newLast - first + 1)
+}))
+
 // ── Position and zoom (per tab, in TabState) ─────────────────────────────────
 const initialIndex = ref<number | undefined>(undefined)
 /** The Pages view's zoom follows the window ('auto' by default, as the PDF viewer); null = the reader's own zoom (a typed / stepped / wheel zoom). */

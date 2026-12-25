@@ -725,8 +725,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       await reloadBlocks(result.blockCount, ready)
     }
     else if (!drawn && 'block' in action) await redrawRange(action.block, last, last + result.blockCount - before, views)
-    else if (action.action === 'text') await redrawRange(action.block, action.block, action.block, others, true)
-    else await reloadBlocks(result.blockCount, caughtUp(others))      // an Enter or a join another view drew
+    // drawn by this view (a letter, an Enter, a join, lines typed over a selection): the others were told its blocks (noteContentChanged) and keep the rest
+    else if ('block' in action) await redrawRange(action.block, last, last + drawnShift, others, true)
     editTiming(`views redrawn ${action.action}`, told)
     if (result.hasEdits) scheduleSave()
     scheduleJournalToDisk()

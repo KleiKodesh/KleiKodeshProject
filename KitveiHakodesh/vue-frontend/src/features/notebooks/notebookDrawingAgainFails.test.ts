@@ -62,17 +62,17 @@ afterEach(() => { scope.stop(); document.body.innerHTML = '' })
 const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** The notebook open in an editor, the caret in block 4. `pressEnter(drawn)`: an Enter there; `drawn` runs once it is drawn, before the file has it. */
-async function openedEditor() {
+async function openedEditor(filePath = 'C:/again.docx') {
   const notebook = scope.run(() => useNotebookDocument())!
-  await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'C:/again.docx' })
+  await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath })
   const session = {
-    filePath: 'C:/again.docx', edit: notebook.edit, drawLocally: notebook.drawLocally, paragraphText: notebook.paragraphText, knownText: notebook.knownText,
+    filePath, edit: notebook.edit, drawLocally: notebook.drawLocally, paragraphText: notebook.paragraphText, knownText: notebook.knownText,
     save: notebook.save, noteTyped: notebook.noteTyped, isLocked: () => false, reloadAll: notebook.reloadAll, recoverCopy: notebook.recover, selectionText: notebook.selectionText,
     paragraphLooks: notebook.paragraphLooks, quickStyles: notebook.quickStyles, editHistory: notebook.editHistory, settled: notebook.settled,
     attachEditor: notebook.attachDrawer,
   } as unknown as FastDocViewEditingSession
   const view = scope.run(() => useFastDocViewDocument({ api: fastDocViewApi, recoverCopy: session.recoverCopy }))!
-  await view.open('C:/again.docx')
+  await view.open(filePath)
   await view.ensureBlocks(0, 20)
   const host = document.createElement('div')
   host.contentEditable = 'true'
@@ -185,4 +185,27 @@ it('an edit that failed after the service made it and was never told: the next e
   expect(view.blockAt(31)?.html).toBe('<p>30</p>')
   expect(view.blockAt(35)?.html).toBe('<p>p34</p>')
   await notebook.close()
+})
+
+it('an Enter drawn in one view: another view of the file moves its blocks and reads again only those after it', async () => {
+  const file = 'C:/two views.docx'          // its own: a file closed with edits not saved (AutoSave off, the tests above) stays open as it was
+  const other = scope.run(() => useNotebookDocument())!
+  await other.load({ folder: '', categoryPath: [], title: 'x', filePath: file })
+  const { notebook, pressEnter } = await openedEditor(file)
+  const shown = scope.run(() => useFastDocViewDocument({ api: fastDocViewApi }))!
+  await shown.open(file)
+  await shown.ensureBlocks(0, 20)
+  await wait()
+  const redrawn = vi.fn(() => shown.redrawFromFile())
+  other.attachDrawer({ shapeOf: () => ({ before: shown.blockCount.value, last: -1 }), beforeRedraw: () => {}, redrawn, flush: async () => {} })
+  pressEnter(() => {})
+  await wait(50)
+  expect(service.texts).toHaveLength(301)
+  expect(redrawn).not.toHaveBeenCalled()
+  expect(shown.blockCount.value).toBe(301)
+  expect(shown.isBlockFresh(2)).toBe(true)          // before the Enter: nothing of it changed
+  expect(shown.blockAt(6)?.html).toBe('<p>p5</p>')          // after it: drawn in its new place, read again when asked for
+  expect(shown.isBlockFresh(6)).toBe(false)
+  await notebook.close()
+  await other.close()
 })
