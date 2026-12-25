@@ -11,7 +11,7 @@ import { rootReplaced } from './fastDocViewTypedRoots'
 import { withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
-type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number }
+type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number; ofSelection?: boolean }
 
 const running: (() => void)[] = []
 beforeEach(() => vi.mocked(showToast).mockClear())
@@ -19,9 +19,9 @@ afterEach(() => { for (const stop of running.splice(0)) stop() })
 
 /**
  * An editor over a small document whose edits are really made in `file`, its rows drawn from it (never a held one). `undos`: the
- * paragraphs each undo leaves and its caret; an undo is answered when the test calls `answer()`. `mountsRows` false: a new row is drawn by `draw()`.
+ * paragraphs each undo leaves and its caret (`from`: with a selection put back, from there to it); an undo is answered when the test calls `answer()`. `mountsRows` false: a new row is drawn by `draw()`.
  */
-function setUp(texts: string[], undos: { file: string[]; caretBlock: number; caretOffset: number }[] = []) {
+function setUp(texts: string[], undos: { file: string[]; caretBlock: number; caretOffset: number; from?: [number, number] }[] = []) {
   let file = [...texts]
   const host = document.createElement('div')
   host.contentEditable = 'true'
@@ -54,7 +54,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   const known = new Map<number, string>()
   const edits: Edit[] = []
   /** Each text edit's paragraph as it was before it. */
-  const texts0: [number, string][] = []
+  const texts0: [number, string, Edit][] = []
   const edit = vi.fn(async (asked: Edit, drawn?: object, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
     if (state.gate) await state.gate
     if (state.editGate) await state.editGate
@@ -64,12 +64,12 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     if (action.action === 'undo') {
       const undo = undos.shift()
       if (!undo) {      // the last edit of a paragraph's text taken back
-        const [block, text] = texts0.pop()!
+        const [block, text, edit] = texts0.pop()!
         file[block] = text
         known.clear()
         splice(block, block, block, true)
         draw()
-        return { caretBlock: block }
+        return { caretBlock: block, caretOffset: edit.offset + edit.length, ...(edit.ofSelection && { selectionStartBlock: block, selectionStartOffset: edit.offset }) }
       }
       await new Promise<void>((resolve) => { answers.push(resolve) })
       const before = file.length
@@ -78,12 +78,12 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       count.value = file.length
       splice(undo.caretBlock, undo.caretBlock + Math.max(0, before - file.length), undo.caretBlock + Math.max(0, file.length - before), true)
       draw()
-      return { caretBlock: undo.caretBlock, caretOffset: undo.caretOffset }
+      return { caretBlock: undo.caretBlock, caretOffset: undo.caretOffset, selectionStartBlock: undo.from?.[0], selectionStartOffset: undo.from?.[1] }
     }
     if (action.action === 'text') {
       const text = file[action.block]!
       if (action.offset + action.length > text.length) throw new FastDocViewPlaceOutsideParagraph(action.block, action.block, 'past the text', new Error('past the text'))
-      texts0.push([action.block, text])
+      texts0.push([action.block, text, action])
       file[action.block] = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
     } else if (action.action === 'replace') {
       const lines = [...action.lines]
@@ -1155,5 +1155,100 @@ describe('an IME that runs while something else is done', () => {
     expect(t.file()).toEqual(['אב', 'אחר12נ34'])
     expect(t.rootOf(1)!.textContent).toBe('אחר12נ34')
     expect(showToast).not.toHaveBeenCalled()
+  })
+})
+
+describe('a deletion undone: a selection is selected again, a key\'s leaves a bare caret', () => {
+  const select = (t: ReturnType<typeof setUp>, [block, from]: [number, number], [endBlock, to]: [number, number]) => {
+    getSelection()!.setBaseAndExtent(t.rootOf(block)!.firstChild!, from, t.rootOf(endBlock)!.firstChild!, to)
+    document.dispatchEvent(new Event('selectionchange'))
+  }
+  const typeKey = (t: ReturnType<typeof setUp>, letter: string) => {
+    t.send('insertText', letter)
+    const selection = getSelection()!
+    selection.deleteFromDocument()
+    const node = selection.anchorNode as Text, at = selection.anchorOffset
+    node.insertData(at, letter)
+    selection.collapse(node, at + letter.length)
+    t.host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: letter, bubbles: true }))
+  }
+  const landed = () => new Promise((resolve) => setTimeout(resolve, 60))
+
+  it('a selection in a paragraph: selected again; the next letter replaces it', async () => {
+    const t = setUp(['אב', '123456'])
+    t.forget(1)
+    select(t, [1, 1], [1, 4])
+    t.send('deleteContentBackward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '156'])
+    expect(t.edits.at(-1)).toMatchObject({ action: 'text', offset: 1, length: 3, text: '', ofSelection: true })
+    t.editor.undo()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+    t.send('insertText', 'x')
+    t.editor.sendPendingTyping()
+    await t.idle()
+    expect(t.edits.at(-1)).toMatchObject({ action: 'text', offset: 1, length: 3, text: 'x', ofSelection: true })
+  })
+
+  it('a key pressed before the undo is answered replaces the selection it puts back', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    t.send('insertText', 'x')
+    await t.answer()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1x56'])
+    expect(t.caret()).toEqual({ block: 1, offset: 2 })
+  })
+
+  it('a word composed before the undo is answered replaces it too', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    t.ime.start()
+    t.ime.draws('נ')
+    await t.answer()
+    t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '1נ56'])
+  })
+
+  it('a selection over paragraphs is selected again over them', async () => {
+    const t = setUp(['אד'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 1, from: [0, 1] }])
+    t.caretAt(0, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    const { startContainer, startOffset, endContainer, endOffset } = getSelection()!.getRangeAt(0)
+    expect([startContainer, startOffset, endContainer, endOffset]).toEqual([t.rootOf(0)!.firstChild, 1, t.rootOf(1)!.firstChild, 1])
+  })
+
+  it('a Backspace: a bare caret', async () => {
+    const t = setUp(['אב', '1234'])
+    t.forget(1)
+    t.caretAt(1, 3)
+    t.send('deleteContentBackward')
+    await t.idle()
+    expect(t.edits.at(-1)).not.toHaveProperty('ofSelection')
+    t.editor.undo()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.isCollapsed).toBe(true)
+    expect(t.caret()).toEqual({ block: 1, offset: 3 })
+  })
+
+  it('typed over in the page by the letter it began with: the edit takes out all that was selected', async () => {
+    const t = setUp(['אב', '123456'])
+    select(t, [1, 1], [1, 4])
+    typeKey(t, '2')
+    typeKey(t, 'x')
+    t.editor.sendPendingTyping()
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12x56'])
+    expect(t.edits).toHaveLength(1)
+    expect(t.edits[0]).toMatchObject({ action: 'text', offset: 1, length: 3, text: '2x', ofSelection: true })
   })
 })

@@ -181,6 +181,14 @@ public static class FastDocViewNotebookStartCheck
         FastDocViewEditResult enterAgain = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "redo" });
         Expect(enterAgain is { CaretBlock: 21, CaretOffset: 0 }, $"redone, it is at the new paragraph's start ({enterAgain.CaretBlock}, {enterAgain.CaretOffset})");
         enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        // a deleted selection comes back selected, a Backspace's letter with a bare caret
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "replace", Block = 40, Offset = 1, EndBlock = 41, EndOffset = 3, Lines = [""], OfSelection = true });
+        FastDocViewEditResult selected = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(selected is { SelectionStartBlock: 40, SelectionStartOffset: 1, CaretBlock: 41, CaretOffset: 3 },
+               $"an undone deletion of a selection tells it ({selected.SelectionStartBlock}, {selected.SelectionStartOffset} - {selected.CaretBlock}, {selected.CaretOffset})");
+        documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "text", Block = 40, Offset = 1, Length = 1, Text = "" });
+        enters = documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = "undo" });
+        Expect(enters is { SelectionStartBlock: null, CaretBlock: 40, CaretOffset: 2 }, $"a key's leaves a bare caret ({enters.SelectionStartBlock}, {enters.CaretBlock}, {enters.CaretOffset})");
         // the version a blocks reply carries: raised by what changed the copy, the edit's own in its result, carried on by a save
         int Version() => documents.Blocks(opened.DocumentId, 0, 1).Version;
         FastDocViewEditResult Edited(string action, int block = 0) => documents.Edit(new FastDocViewEditArgs { DocumentId = opened.DocumentId, Action = action, Block = block, Offset = 2 });

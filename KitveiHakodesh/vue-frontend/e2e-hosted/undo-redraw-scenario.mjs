@@ -283,6 +283,36 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
       must(await textOf(split + 1) === lineText(split + 1), 'the paragraph after changed')
       return 'ok'
     }, 60_000)
+
+    // LibreOffice undobj.cxx SwUndRng::SetPaM, VS Code cursor.ts (beforeCursorState): the selection comes back; VS Code: not for a single key
+    const reselected = block + 2      // (the paragraph after `split` was asked above)
+    for (const [name, isOverTwo] of [['in a paragraph', false], ['over two paragraphs', true]]) await check(`undo redraw: ${view}, a selection ${name} deleted and undone is selected again, and typed over`, async () => {
+      const before = lineText(reselected), after = lineText(reselected + 1)
+      const selection = () => page.evaluate(() => getSelection().toString().replace(/[\u200b\u200e\u200f\r\n]/g, ''))
+      await caretInWord(reselected)
+      if (isOverTwo) await page.keyboard.press('Shift+ArrowDown')
+      else for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowLeft')
+      const chosen = await selection()
+      must(chosen.length >= 3, `selected: "${chosen}"`)
+      await page.keyboard.press('Delete')
+      await settled()
+      must(await textOf(reselected) !== before, 'nothing was deleted')
+      await page.keyboard.press('Control+z')
+      await settled()
+      must(await textOf(reselected) === before && await textOf(reselected + 1) === after, `drawn after the undo: "${await textOf(reselected)}", "${await textOf(reselected + 1)}"`)
+      must(await selection() === chosen, `selected after the undo: "${await selection()}", not "${chosen}"`)
+      // the letter takes its place, and its undo selects it again
+      await page.keyboard.press('x')
+      await settled()
+      const shown = await textOf(reselected)
+      must(shown.startsWith(`${before.slice(0, 4)}x`) && !shown.includes(chosen), `typed over: "${shown}"`)
+      await page.keyboard.press('Control+z')
+      await settled()
+      must(await selection() === chosen, `selected after the letter's undo: "${await selection()}", not "${chosen}"`)
+      await holds(reselected, before)
+      await holds(reselected + 1, after)
+      return `"${chosen}"`
+    }, 60_000)
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {
