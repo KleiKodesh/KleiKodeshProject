@@ -26,7 +26,6 @@ function setUp(paragraphs: Paragraph[]) {
     stylesheet: '',
     isRightToLeft: false,
     sections: [],
-    anchors: [],
     weights: new Int32Array(doc.length).fill(50),
     renderBlocks: async (first, count) => doc.slice(first, first + count).map((h, i) => ({ index: first + i, html: h })),
   }
@@ -58,7 +57,7 @@ function setUp(paragraphs: Paragraph[]) {
 }
 
 async function layOutWhole(layout: PagedLayout) {
-  ;(await layout.planIsland(0))?.()
+  ;(await layout.planStart())?.()
   for (;;) {
     const first = layout.regions[0]
     if (first?.kind !== 'run' || first.run.next === null) break
@@ -125,7 +124,7 @@ describe('PagedLayout: a changed paragraph is laid out again only until its page
     cache.dropRange(changed, changed)
     const change = await layout.planBlocksChanged(changed, changed, changed, { block: 40, offset: 0, y0: 0 }, () => true, false)
     change!()
-    expect(layout.regions.length).toBeGreaterThan(1)                     // the old behaviour: a gap left to the pump
+    expect(layout.regions.length).toBeGreaterThan(1)                     // the kept pages stand beside the new ones; the layout goes on from the new to them
   })
 
   it('keep-with-next: the paragraph before a grown paragraph goes to the next page with it', async () => {

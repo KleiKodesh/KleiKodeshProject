@@ -362,15 +362,6 @@ public sealed class FastDocViewHeaderFooterIds
     public int FooterEven { get; set; }
 }
 
-/// <summary>A page break Word or LibreOffice saved in the file: where the paged view may start measuring near a far page.</summary>
-[MessagePackObject(keyAsPropertyName: true)]
-public sealed class FastDocViewPageAnchor
-{
-    public int BlockIndex { get; set; }
-    public bool IsAtBlockStart { get; set; }
-    public int PageIndex { get; set; }
-}
-
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewHeaderFooterArgs
 {

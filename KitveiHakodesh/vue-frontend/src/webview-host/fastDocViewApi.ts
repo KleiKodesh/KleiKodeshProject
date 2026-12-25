@@ -219,8 +219,6 @@ export interface FastDocViewApi {
   close(documentId: string): Promise<void>
   /** The paged view (optional: a host without it shows no pages): every section's page setup, in block order. */
   pageSections?(documentId: string): Promise<FastDocViewPageSection[]>
-  /** The paged view: page breaks the producer saved (.docx / .odt), far-jump hints. */
-  pageAnchors?(documentId: string): Promise<FastDocViewPageAnchor[]>
   /** The paged view: one header / footer story's HTML ('' when unknown). */
   headerFooter?(documentId: string, story: number): Promise<string>
   /** The paged view: the saved page index of this file as it is now (empty when none; saved beside the lines index). */
@@ -269,13 +267,6 @@ export interface FastDocViewPageSection {
   } | null
   /** Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew. */
   pageFootnotes?: { format: string; start: number } | null
-}
-
-/** A page break the producer saved in the file. */
-export interface FastDocViewPageAnchor {
-  blockIndex: number
-  isAtBlockStart: boolean
-  pageIndex: number
 }
 
 /** What `fastDocViewPicture` returns: one picture's bytes. */
@@ -402,8 +393,6 @@ const serviceFastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewProperties>('fastDocViewProperties', { documentId })) ?? null,
   pageSections: async (documentId) =>
     (await serviceCall<FastDocViewPageSection[]>('fastDocViewPageSections', { documentId })) ?? [],
-  pageAnchors: async (documentId) =>
-    (await serviceCall<FastDocViewPageAnchor[]>('fastDocViewPageAnchors', { documentId })) ?? [],
   headerFooter: async (documentId, story) =>
     (await serviceCall<{ html?: string }>('fastDocViewHeaderFooter', { documentId, story }))?.html ?? '',
   pagedLayout: async (documentId, key) =>
