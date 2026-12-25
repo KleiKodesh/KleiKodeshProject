@@ -12,6 +12,7 @@ import {
   type FastDocViewSection,
   type FastDocViewSummary,
 } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { logged } from '@/utils/errorLog'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
@@ -65,6 +66,13 @@ export interface FastDocViewDocumentOptions {
   /** The window the view is in (its timers run on that window's clock). */
   hostWindow?: () => Window
 }
+
+/**
+ * Told when a holder's change renumbered blocks [first, oldLast] to [first, newLast]. `textChangeIn`: what it did to the text of a
+ * block in that range: 'none', the one change it made, or null (not known); `replaced`: the one change over paragraphs it was, where told.
+ */
+export type FastDocViewSpliceListener = (first: number, oldLast: number, newLast: number, own: boolean,
+  textChangeIn?: (block: number) => FastDocViewTextChange | 'none' | null, replaced?: FastDocViewReplacedRange) => void
 
 /**
  * One open FastDocView document: open/close, the bounded block cache behind the
@@ -430,9 +438,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Own drawn edits whose change came back as the whole content (the live test reads it). */
   let ownEditsCameBackWhole = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
-  const spliceListeners = new Set<(first: number, oldLast: number, newLast: number, own: boolean) => void>()
-  /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. */
-  const wholeChangeListeners = new Set<() => void>()
+  const spliceListeners = new Set<FastDocViewSpliceListener>()
+  /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. `own`: by this view's own edit. */
+  const wholeChangeListeners = new Set<(own: boolean) => void>()
   /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
   const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
   /**
@@ -474,7 +482,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       fileChanged({ version: change.version, first: 0, oldLast: Infinity, newLast: -1, oldFrom: 0 })
       noteChanged(0, Infinity, true)
       cache.markStaleWhere(() => true)
-      for (const listener of [...wholeChangeListeners]) listener()
+      for (const listener of [...wholeChangeListeners]) listener(change.madeBy === origin)
       // this view's own drawn edit came back as the whole content: that one draw is acknowledged (as in the 'blocks'
       // branch below), so it is counted once - followSavedCopy and the summary check below would add it again. Draws
       // still queued after it stay counted (the notebook marks the view stale and draws it whole once they are in).
@@ -525,7 +533,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (renumbersFrom !== undefined) noteChanged(renumbersFrom, Infinity, true)
       if (change.newLast !== change.oldLast) drawsUnmapped(change.first)
       blockCount.value = held.summary.blockCount + localDelta
-      for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin)
+      const changed = change.oldLast === change.newLast ? change.changedBlocks : undefined
+      const textChangeIn = (block: number) => {
+        if (changed && !changed.some((from, k) => k % 2 === 0 && block >= from && block <= changed[k + 1]!)) return 'none'
+        if (change.textChange === 'none' && change.oldLast === change.newLast) return 'none'
+        return change.first === change.oldLast && change.first === change.newLast ? change.textChange ?? null : null
+      }
+      for (const listener of [...spliceListeners]) listener(change.first, change.oldLast, change.newLast, change.madeBy === origin, textChangeIn, change.replaced)
       refetchVersion.value++
       blocksChanged(change.first, change.oldLast, change.newLast, false, false, change.oldLast === change.newLast ? change.changedBlocks : undefined)
       // nothing after moved: only read again
@@ -1350,12 +1364,12 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       return () => notesChangedListeners.delete(listener)
     },
     /** Editing mode: told when another holder's change renumbered blocks [first, oldLast] to [first, newLast]. Returns the unsubscribe. */
-    onSpliced: (listener: (first: number, oldLast: number, newLast: number, own: boolean) => void) => {
+    onSpliced: (listener: FastDocViewSpliceListener) => {
       spliceListeners.add(listener)
       return () => spliceListeners.delete(listener)
     },
     /** Told when the whole content changed (the 'all' change: the copy reopened or replaced) - not a splice. Returns the unsubscribe. */
-    onWholeChange: (listener: () => void) => {
+    onWholeChange: (listener: (own: boolean) => void) => {
       wholeChangeListeners.add(listener)
       return () => { wholeChangeListeners.delete(listener) }
     },

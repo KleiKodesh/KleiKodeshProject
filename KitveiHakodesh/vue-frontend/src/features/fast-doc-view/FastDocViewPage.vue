@@ -1508,6 +1508,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       if (!documentId) return { error: 'no document' }
       try { fastDocument.noteUntoldChange((await fastDocViewEdit(documentId, edit)).version); return {} } catch (error) { return { error: String(error) } }
     },
+    /** Editing: one edit as another view of the document makes it: through the session, told to this view as not its own. */
+    editAsAnotherView: async (edit: FastDocViewEditAction) => { await props.editing?.edit(edit, undefined, {}) },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
     /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
@@ -2326,6 +2328,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :editable="isEditable"
           :page-filled="pagedEditing?.pageFilled"
+          :row-drawn="pagedEditing?.rowDrawn"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
@@ -2377,6 +2380,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :column-style="blockColumnStyle(index)"
                     :text-style="blockTextStyle"
                     :html="blockHtml(index)"
+                    :block="fastDocument.isBlockFresh(index) ? fastDocument.blockAt(index) : undefined"
                     :editable="isEditable"
                   />
                 </template>

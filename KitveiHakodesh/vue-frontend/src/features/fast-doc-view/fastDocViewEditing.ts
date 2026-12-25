@@ -19,7 +19,8 @@ export interface FastDocViewEditingSession {
   readonly startCaret?: { block: number; offset: number }
   /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
   /** `madeBy`: the document view whose editor made the edit (drawn or not): its holders tell their own splices from others'. */
-  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown): Promise<FastDocViewEditResult>
+  /** `inTurn`: the edit as it is when its turn comes, moved by the other views' edits made meanwhile; throws when its place is lost. */
+  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown, inTurn?: (action: FastDocViewEditAction) => FastDocViewEditAction): Promise<FastDocViewEditResult>
   /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
   drawLocally(first: number, removed: number, texts: [number, string][]): void
   /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once.

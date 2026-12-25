@@ -72,6 +72,8 @@ const props = defineProps<{
   editable?: boolean
   /** A page was drawn (its text is in): the document type's own work on it (editing locks, the caret put back). */
   pageFilled?: (page: HTMLElement) => void
+  /** A row's pages were drawn or its row taken out (PagedViewRow): pages may have gone or moved to another row. */
+  rowDrawn?: () => void
 }>()
 /** Where the page number goes (settingsStore pagesNumberPlace): bound on the scroller's viewport, paperSurface.css places it. */
 const settings = useSettingsStore()
@@ -622,6 +624,7 @@ function pageAt(rect: DOMRect): HTMLElement | null {
             :cross-size="crossSize"
             :horizontal="arrangement.axis === 'horizontal'"
             :version="rowsVersion"
+            :drawn="rowDrawn"
           />
         </template>
       </WindowedScroller>

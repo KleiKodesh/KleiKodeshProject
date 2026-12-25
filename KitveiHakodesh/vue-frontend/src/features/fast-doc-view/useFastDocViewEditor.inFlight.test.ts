@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
+import { isTypedRootLetGo, rootReplaced } from './fastDocViewTypedRoots'
+
+// a test that failed leaves its editor and host in the document: the next one starts clean
+const running: (() => void)[] = []
+afterEach(() => { for (const stop of running.splice(0)) stop() })
 
 /** An editor over a stub document of two paragraphs drawn as '' (a relayout drew the copy) - block 1 has typing in flight. */
 function setUp() {
@@ -38,7 +43,9 @@ function setUp() {
     session: session as never, fastDocument: fastDocument as never, host: ref(host),
     revealIndex: () => {}, scrollToIndex: () => {},
   }))!
-  return { editor, session, fastDocument, hooks: () => hooks!, splice: () => splice!, whole: () => whole!, stop: () => { scope.stop(); host.remove() } }
+  const stop = () => { scope.stop(); host.remove() }
+  running.push(stop)
+  return { editor, host, session, fastDocument, hooks: () => hooks!, splice: () => splice!, whole: () => whole!, stop }
 }
 
 describe('typing in flight, wired into the editor', () => {
@@ -68,6 +75,165 @@ describe('typing in flight, wired into the editor', () => {
       t.stop()
     })
   }
+
+  // the reply to letter 1 is read while letters 2 and 3 are only on screen: FastDocViewBlock may not draw the paragraph from it
+  it('a paragraph typed in is not let go while a letter of it is buffered or in flight, nor in the paragraph next to it', async () => {
+    const t = setUp()
+    const landed: (() => void)[] = []
+    t.session.edit.mockImplementation(() => new Promise((resolve) => { landed.push(() => resolve({} as never)) }))
+    const root = document.querySelector('[data-index="1"] p')!
+    const type = (text: string, at: number) => {
+      expect(t.editor.forTests.typeInPage('insertText', text, { block: 1, offset: at }, { block: 1, offset: at })).toBe(true)
+      root.textContent += text      // the browser draws the key
+    }
+    expect(isTypedRootLetGo(root)).toBe(false)      // never typed in: nothing to draw again
+    type('א', 0)
+    expect(isTypedRootLetGo(root)).toBe(false)
+    t.editor.forTests.sendTyping()
+    type('ב', 1)
+    await vi.waitFor(() => expect(landed).toHaveLength(1))
+    landed[0]!()                                     // letter 1 is in the file, letter 2 on screen only
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(isTypedRootLetGo(root)).toBe(false)
+    t.editor.forTests.sendTyping()
+    await vi.waitFor(() => expect(landed).toHaveLength(2))
+    expect(isTypedRootLetGo(root)).toBe(false)
+    landed[1]!()
+    await vi.waitFor(() => expect(isTypedRootLetGo(root)).toBe(true))
+    expect(isTypedRootLetGo(document.querySelector('[data-index="0"] p')!)).toBe(false)
+    t.stop()
+  })
+
+  it('a paragraph is not let go while an IME composes in it, begun on its drawing or on a typing that lost it', async () => {
+    const t = setUp()
+    // (the file has the word then: the caret is placed once the row shows the file's text)
+    t.session.edit.mockImplementation(() => { t.session.paragraphText.mockResolvedValue('נ'); return Promise.resolve({} as never) })
+    const root = document.querySelector('[data-index="1"] p')!
+    getSelection()!.collapse(root, 0)
+    t.editor.forTests.onCompositionStart()
+    root.textContent = 'נ'
+    expect(isTypedRootLetGo(root)).toBe(false)
+    t.editor.forTests.onCompositionEnd({ data: 'נ' } as CompositionEvent)
+    expect(isTypedRootLetGo(root)).toBe(false)       // until the file has the word
+    await vi.waitFor(() => expect(isTypedRootLetGo(root)).toBe(true))
+    await vi.waitFor(() => expect(t.editor.inputIdle()).toBe(true))
+    // the row lost a typing: the IME composes into the model at the typing's caret (in the row the selection is in)
+    getSelection()!.collapse(root.firstChild, 1)
+    const flight = t.editor.forTests.sentInFlight.send(1, 'שו')
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.editor.forTests.onCompositionStart()
+    t.editor.forTests.sentInFlight.landed(flight)
+    expect(t.editor.forTests.compositionStart()).not.toBeNull()
+    expect(isTypedRootLetGo(root)).toBe(false)
+    t.stop()
+  })
+
+  // run 51556336948: a Backspace undone in the Pages view, its page drawn again, the caret back where the Backspace had left it
+  it('a row drawn again after an undo keeps the caret of the undo, not of the typing before it', async () => {
+    const t = setUp()
+    const host = t.host
+    host.tabIndex = 0
+    host.focus()
+    expect(document.activeElement).toBe(host)
+    const row = document.querySelector('[data-index="1"]')!
+    row.innerHTML = '<p data-fast-doc-view-text-root>אב</p>'
+    getSelection()!.collapse(row.querySelector('p')!.firstChild, 2)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
+    t.session.paragraphText.mockImplementation(async () => 'אבג')
+    t.session.edit.mockImplementation(() => { row.innerHTML = '<p data-fast-doc-view-text-root>אבג</p>'; return Promise.resolve({ caretBlock: 1 } as never) })
+    t.editor.undo()
+    await vi.waitFor(() => expect(getSelection()!.anchorOffset).toBe(3))
+    const again = row.cloneNode(true) as HTMLElement
+    row.replaceWith(again)      // its page laid out again: the caret is out of the rows
+    t.editor.keepCaret()
+    expect(getSelection()!.anchorNode).toBe(again.querySelector('p')!.firstChild)
+    expect(getSelection()!.anchorOffset).toBe(3)
+    t.stop()
+  })
+
+  // run 51556341564: a word composed 10 ms after an undo was lost: the undo's caret was put in the row and ended the composition
+  for (const isAnsweredFirst of [true, false])
+    it(`an IME started behind an undo composes undisturbed, its text put where the undo left the caret (the undo answered ${isAnsweredFirst ? 'while it composes' : 'after it ended'})`, async () => {
+      const t = setUp()
+      const row = document.querySelector('[data-index="1"]')!
+      const root = row.querySelector('p')!
+      root.textContent = 'אבx'                         // x typed in the page, undone at once
+      const text = root.firstChild as Text
+      getSelection()!.collapse(text, 3)
+      let file = 'אב'                                  // as the undo leaves it
+      t.session.paragraphText.mockImplementation(async () => file)
+      t.fastDocument.refetchBlocks.mockImplementation(() => { if (!t.editor.isBlockHeld(1)) root.textContent = file })
+      const warned = vi.spyOn(console, 'warn')
+      const answers: (() => void)[] = []
+      const edits = t.session.edit as unknown as ReturnType<typeof vi.fn<(action: { action: string }) => Promise<unknown>>>
+      edits.mockImplementation((action) => action.action === 'undo' ? new Promise((resolve) => { answers.push(() => resolve({ caretBlock: 1 })) }) : Promise.resolve({ caretBlock: 1 }).then((result) => { file = 'אבנס'; return result }))
+      t.editor.undo()
+      await vi.waitFor(() => expect(answers).toHaveLength(1))
+      t.editor.forTests.onCompositionStart()
+      text.data = 'אבxנ'
+      getSelection()!.collapse(text, 4)
+      expect(t.editor.isBlockHeld(1)).toBe(true)
+      expect(isTypedRootLetGo(root)).toBe(false)
+      const answered = async () => { answers[0]!(); await new Promise((resolve) => setTimeout(resolve, 100)) }
+      if (isAnsweredFirst) {
+        await answered()
+        expect([getSelection()!.anchorNode, getSelection()!.anchorOffset]).toEqual([text, 4])
+        expect(t.editor.forTests.compositionStart()?.places).toEqual([{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }])
+      }
+      t.editor.forTests.onCompositionEnd({ data: 'נס' } as CompositionEvent)
+      expect(t.editor.isBlockHeld(1)).toBe(true)      // until the file has the word
+      if (!isAnsweredFirst) await answered()
+      await vi.waitFor(() => expect(edits.mock.calls.map(([action]) => action)).toContainEqual(expect.objectContaining({ action: 'text', block: 1, offset: 2, length: 0, text: 'נס' })))
+      await vi.waitFor(() => expect(t.editor.isBlockHeld(1)).toBe(false))
+      await vi.waitFor(() => expect(t.editor.inputIdle()).toBe(true))
+      expect(root.textContent).toBe('אבנס')
+      expect([getSelection()!.anchorNode, getSelection()!.anchorOffset]).toEqual([root.firstChild, 4])
+      // nothing waited (60 frames) for the held row to show the undo's text
+      expect(warned).not.toHaveBeenCalledWith(expect.stringContaining('the caret was not placed'), expect.anything())
+      warned.mockRestore()
+      t.stop()
+    })
+
+  // Chromium: the row composed in replaced (its page drawn again) - no compositionend, nothing else told (useFastDocViewEditor.composition.test.ts)
+  it('a composition whose row was drawn again under it does not hold its block for good', async () => {
+    const t = setUp()
+    const root = document.querySelector('[data-index="1"] p')!
+    root.textContent = 'אב'
+    getSelection()!.collapse(root.firstChild, 2)
+    t.session.edit.mockImplementation(() => new Promise(() => {}))
+    t.editor.undo()                                  // pending: the IME composes into the model
+    t.editor.forTests.onCompositionStart()
+    expect(t.editor.composedBlock()).toBe(1)
+    root.replaceWith(root.cloneNode(true))
+    rootReplaced(root)      // as FastDocViewBlock tells
+    expect(t.editor.composedBlock()).toBeNull()
+    expect(t.editor.isBlockHeld(1)).toBe(false)
+    expect(t.fastDocument.refetchBlocks).toHaveBeenCalledWith([1])
+    // a second composition with no end of the first: the block is held once, by the second
+    t.editor.forTests.onCompositionStart()
+    t.editor.forTests.onCompositionStart()
+    t.editor.forTests.onCompositionEnd({ data: '' } as CompositionEvent)
+    expect(t.editor.composedBlock()).toBeNull()
+    t.stop()
+  })
+
+  it('a word composed over a selection of two paragraphs is put in, its first row held till then', async () => {
+    const t = setUp()
+    const [first, second] = [...document.querySelectorAll('p')]
+    first!.textContent = 'אב'
+    second!.textContent = 'גד'
+    t.session.paragraphText.mockImplementation((async (block: number) => block === 0 ? 'אב' : 'גד') as never)
+    t.session.edit.mockImplementation(() => Promise.resolve({} as never))
+    getSelection()!.setBaseAndExtent(first!.firstChild!, 1, second!.firstChild!, 1)
+    t.editor.forTests.onCompositionStart()
+    first!.textContent = 'אנ'                        // the IME wrote in the first row
+    second!.textContent = 'ד'
+    t.fastDocument.refetchBlocks.mockImplementation((blocks: number[]) => { if (blocks.includes(1)) second!.textContent = 'גד' })
+    t.editor.forTests.onCompositionEnd({ data: 'נ' } as CompositionEvent)
+    await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalledWith(expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 1, lines: ['נ'] }), undefined, expect.anything(), expect.any(Function)))
+    t.stop()
+  })
 
   it('the editor going clears every flight', () => {
     const t = setUp()
@@ -125,7 +291,7 @@ describe('typing in flight, wired into the editor', () => {
     t.editor.forTests.sentInFlight.send(1, 'שו')
     t.editor.forTests.setTypedCaret({ block: 1, offset: 2 })
     t.editor.forTests.onCompositionStart()
-    expect(t.editor.forTests.compositionStart()).toEqual({ places: [{ block: 1, offset: 2 }, { block: 1, offset: 2 }], selected: null })
+    expect(t.editor.forTests.compositionStart()).toMatchObject({ places: [{ block: 1, offset: 2, inModel: true }, { block: 1, offset: 2, inModel: true }], selected: null })
     t.stop()
   })
 

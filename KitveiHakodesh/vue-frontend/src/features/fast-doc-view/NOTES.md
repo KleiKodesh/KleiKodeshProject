@@ -1,4 +1,48 @@
-# FastDocView page: design notes
+# FastDocView editing: notes
+
+## A letter undone at once, and an IME begun right after an edit (2026-12-25)
+
+VS Code (src/vs/editor/...) and LibreOffice (sw/source/...) read on main / master, 2026-12-25. The browser draws our typing in the
+paragraph itself; the paragraph's HTML from the file is behind it until it is read again. VS Code draws every key from its model.
+
+| Step | VS Code (file: function) | Ours | Difference and reason |
+|---|---|---|---|
+| What an undo draws again | viewLayer.ts `RenderedLinesCollection.onLinesChanged` -> viewLine.ts `ViewLine.onContentChanged` marks the changed lines alone; `renderLine` compares the new render input (text and decorations) with the drawn one and writes nothing when equal | the changed blocks are read again; `FastDocViewBlock` draws its element anew when its HTML is the one before but the element, typed in by the browser, shows something else (text or formatting) | VS Code's drawn input is always what is on screen. Ours is not after the browser typed: only then is what the element shows compared with the HTML (`fastDocViewTypedRoots`), one paragraph |
+| Letters newer than what is drawn | `renderLine` reads the model at render time: it holds every key | a block with typing buffered, in flight or being composed is not drawn from the file (`isBlockHeld`), nor from a block still to be read again; read once let go | the model is in the service, a round trip away |
+| A key right after a composed word: the undo step | cursorTypeEditOperations.ts `CompositionOperation.getEdits` and `SimpleCharacterTypeOperation.getEdits` are both `TypingOther`: `shouldPushStackElementBetween` puts no undo stop between them, nor does cursor.ts `endComposition`; an undo ends the step (`onModelContentChanged`) | the key continues the word's step (`typedInModel`, `continuesUndoStep`): one Ctrl+Z takes both | none |
+| The caret after an undo | editStack.ts `SingleModelEditStackElement.undo` -> textModel.ts `_applyUndo(..., beforeCursorState)` -> cursor.ts `CursorsController.onModelContentChanged`: the editor with the focus takes the saved selection (`_hasFocus && e.resultingSelection`), another one its markers' (`readSelectionFromMarkers`) | the end of what the undo changed in its paragraph, compared with the text just before this undo (`undoOrRedo`, in its turn); `runNow` makes it the caret a row drawn again gets (`keepCaret`) | our step holds only the caret's block, so the place is found from the texts. Undoing an Enter so gives the paragraph's end, not the place of the Enter: wrong, to be fixed with the caret kept in the undo step (wip/undo-caret). LibreOffice puts the caret where the change was: unins.cxx `SwUndoInsert::UndoImpl` (where the text began), unspnd.cxx `SwUndoSplitNode::UndoImpl` (where the paragraphs meet), undel.cxx `SwUndoDelete::UndoImpl` -> undobj.cxx `SwUndRng::AddUndoRedoPaM` -> `SwUndRng::SetPaM` (the restored text selected) |
+| Where an IME's text goes | nativeEditContext.ts `textupdate` -> `_emitTypeEvent` -> `_onType`: `ViewController.type` at the model's cursor; `compositionType` only when characters beside the cursor are replaced or the cursor moves (a replace count or position delta) | the typing before it is sent when it begins; the word is one edit when it ends (`putComposed`), over the range it began on or where an edit since left the model's caret (`compositionStart.behind`). A save meanwhile puts in what there is of it, and the word's end takes the place of that | the browser composes in our drawing; VS Code's model has the text at every update. An undo during the word takes back what was typed before it, not the word's letters so far |
+| An IME over a selection | cursorTypeEditOperations.ts `CompositionOperation._compositionType`: null (nothing done) for a selection that is not empty; the first text comes by `type`, which replaces it | the word replaces it | the same result. LibreOffice too: edtwin.cxx `Command`, `StartExtTextInput`: `DelRight` when there is a selection, then `CreateExtTextInput` |
+| Another view's edit in that paragraph meanwhile: carets, a word composed | cursor.ts `onModelContentChanged` -> cursorCollection.ts / oneCursor.ts `readSelectionFromMarkers`: the cursor follows the edit (a tracked range, `AlwaysGrowsWhenTypingAtEdges`, an empty one taken at its end; moved by intervalTree.ts `nodeAcceptEdit`) | the same rule (`caretAfterTextChange`) when the edit is told: one place in that paragraph (`textChangeOf`: typing, a paste or a delete inside it). Else, or both take the same letters: refused and the user told. Text put in right at the end of a selection a key is to replace, before the page drew it: not taken, whether the key waits (`followedRange`) or is pressed then (`offsetInText`, `isRangeEnd`). **Difference:** VS Code's selection grows at both ends there (`nodeAcceptEdit`: with `AlwaysGrowsWhenTypingAtEdges` the start stays, the end moves), so its key takes that text too; ours never takes text the user was not shown | in the paragraphs an undo, an Enter or a paste of paragraphs by another view changed, only the blocks are told, not the letters; a format tells that the text is the same (`textChangeOf` 'none') |
+| The same, what waits: edits given to the session (`sentEdits`), queued inputs, cuts, a word composed (`waiting`), carets | nothing waits: each key is in the model at once (`ViewController.type`) | one rule in one place (`onSpliced`): every action is moved through the others' edits made before it (`movedAction`) and given to the service so in its turn (`editHere`); the page's own places go through the same edit as it comes after what the page already shows (`spliceAfter`). Typing not sent becomes a waiting edit at once (`handOverTyping`). The caret or selection of a paragraph changed is put back moved (`keepCaretBehind`, a selection to the document's edge too). Places being worked out from the file's text are moved as well (`follow`), never worked out again. A place read from the drawing keeps the text it was read with (`Place.shown`), so a word composed there before its turn does not refuse it | the model is in the service, one queue for all views. A place not known: refused and told, the row drawn from the file |
+| Drawing while an IME composes | the lines are drawn again freely: the edit context is no part of them (`_updateEditContext`) | the row composed in, and its page in the Pages view, stay as they are until the word is in the file | the composition is in our drawing. When our own code replaces the row's nodes, moves its page or takes it out, Chromium ends it with no event: whoever does that tells (`rootReplaced`: FastDocViewBlock, useFastDocViewPagedEditing `rowDrawn`), and it is let go right then (`compositionDropped`), the caret where it began. What the browser takes out itself is not told and drops nothing. Another view's edit no longer cuts it short: the word is sent when it ends |
+
+Chromium 2026-12-25 (headless, CDP `Input.imeSetComposition`, this editor with FastDocViewBlock and with the Pages view's listeners): the
+composition goes on when another row is replaced or attributes of its own row change. Begun over a selection of a whole paragraph of two
+runs, or of whole paragraphs, Chromium itself takes out the node it began in and composes on in another, with its `compositionend`. When our
+code replaces its node, or takes it out and puts it back, it is gone with no `compositionend`; the word comes in a new composition, or as a
+plain `insertText`. A real Windows IME: not tried.
+
+Work: one paragraph's drawing compared for each undo of typing; a key press adds one WeakMap entry; a page row drawn looks at
+the page composed in. Another view's edit looks at the edits and inputs of this view still queued. An undo reads the texts of the rows on screen. Nothing follows the document's size.
+
+Not as VS Code: an undo that changes the number of paragraphs, or takes back a Replace All, still draws again the page an IME
+composes in (Pages view): the composition is dropped and begins anew at the undo's caret.
+
+Another view's Enter, join or replace over paragraphs is told whole (`replaced`: VS Code's one content change with line ends in it), so places go
+with their letters over it too (`caretAfterReplaced`, `followedRange`). Where the place is not told:
+- its undo or redo in one paragraph: a caret moves by what the text differs by; paragraphs added or taken away: no caret till the user puts it, a key is told.
+- the whole content (its undo of a style): what waits goes in only if its paragraph says what it said when the place was read (`settleLost`); an edit
+  given to the session already is refused and told.
+- a place read from a row not drawn again yet (`Place.shown`): moved by what the text was changed by since; a selection only if its letters are the same.
+- a Backspace or Delete that waits: the letter beside the caret is followed as text from the key on (`deleteBeside`; VS Code takes it at the key,
+  cursorDeleteOperations.ts `deleteLeft` / `deleteRight`). The other view took that letter out itself: nothing is deleted, and nothing told.
+  Ctrl+Backspace / Ctrl+Delete take the word as the file has it when their turn comes, the other view's letters in it too.
+- paragraphs added or taken away above the caret: the drawn caret is put back in its own (`keepRenumberedCaret`): the rows are drawn by number.
+Work: the paragraphs of the places that wait, never the document.
+
+Known, not as VS Code: a delete or cut of a selection the other view pressed Enter or typed in is refused (VS Code takes that out too); a replace over
+paragraphs with a section mark between them, and lines put in a table's cell, are not told whole.
 
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 

@@ -1,0 +1,287 @@
+/**
+ * `--undo-redraw` scenario of the hosted rig: in plain paragraphs of a .docx, a letter or a Backspace undone at once (before the page
+ * read the edited paragraph back), and undone and redone at once. The browser typed in the page itself, so the paragraph must be drawn
+ * again from the file although its HTML is the one before the typing. The caret and a word being composed stay. Then an IME, a paste and
+ * a second undo right behind an edit, a composition Chromium dropped, one begun over a selection, and another view's edit in the paragraph
+ * typed or composed in.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
+
+const PARAGRAPHS = 400
+const lineText = (i) => `שורה ${i} מן הספר`
+/** From the key to Ctrl+Z, ms: the paragraph is read back some 10 to 40 ms after a key. */
+const PAUSES = [0, 5, 10, 15, 20, 30, 45, 70]
+
+function writeDocument(file, scratch) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t xml:space="preserve">${lineText(i)}</w:t></w:r></w:p>`).join('')
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  }, scratch)
+}
+
+export async function runUndoRedraw({ page, check, waitFor, root }) {
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const file = path.join(root, 'undo-redraw.docx')
+  const scratch = path.join(root, 'undo-redraw-scratch')
+  fs.mkdirSync(scratch, { recursive: true })
+  writeDocument(file, scratch)
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+
+  /** Runs `read(the block's text element, its argument)` in the page. */
+  const inBlock = (block, read, argument) => page.evaluate(([index, source, value]) => {
+    const row = [...document.querySelectorAll(`[data-index="${index}"], .paged-page:not([data-retiring]) .paged-block[data-block="${index}"]`)].find((one) => one.offsetParent !== null)
+    if (!row) return null
+    const textRoot = row.matches('[data-fast-doc-view-text-root]') ? row : row.querySelector('[data-fast-doc-view-text-root]') ?? row
+    return new Function('root', 'value', `return (${source})(root, value)`)(textRoot, value)
+  }, [block, read.toString(), argument])
+  const textOf = (block) => inBlock(block, (root) => root.textContent.replace(/[\u200b\u200e\u200f]/g, ''))
+  /** The caret's text offset in the block; -1: the caret is elsewhere. */
+  const caretIn = (block) => inBlock(block, (root) => {
+    const selection = getSelection()
+    if (!selection.isCollapsed || !root.contains(selection.anchorNode)) return -1
+    const before = document.createRange()
+    before.setStart(root, 0)
+    before.setEnd(selection.anchorNode, selection.anchorOffset)
+    return before.toString().replace(/[\u200b\u200e\u200f]/g, '').length
+  })
+  const settled = async () => {
+    await waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000)
+    await page.waitForTimeout(400)      // the paragraph read back and drawn: what stays wrong now stays
+  }
+  /** The caret after the word of paragraph `block`'s text (4 letters in). */
+  const caretInWord = async (block) => {
+    const box = await inBlock(block, (root) => { root.scrollIntoView({ block: 'nearest' }); const box = root.getBoundingClientRect(); return { right: box.right, y: box.top + 8 } })
+    await page.mouse.click(box.right - 3, box.y)
+    await page.keyboard.press('Home')
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
+    await settled()
+  }
+
+  await check('undo redraw: a plain document open for editing', async () => {
+    await page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+    }, file)
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 90_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await waitFor('editing', async () => await page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root]):visible').count() > 0, 30_000)
+    await settled()
+    return `${(await state()).blockCount} blocks`
+  }, 180_000)
+
+  /** What each paragraph must hold in the file at the end. */
+  const expected = new Map()
+  let block = 0
+  for (const pages of [false, true]) {
+    const view = pages ? 'Pages view' : 'continuous view'
+    await check(`undo redraw: the ${view} open`, async () => {
+      await page.evaluate((p) => window.__fastDocViewTest.setPagesView(p), pages)
+      await waitFor(`the ${view}`, async () => {
+        const shown = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+        return pages ? (shown?.mountedPages ?? 0) > 0 : shown === null
+      }, 60_000)
+      await settled()
+      return 'ok'
+    }, 90_000)
+    block = pages ? 18 : 2
+    for (const [name, key, isRedone] of [['a letter undone', 'x', false], ['a Backspace undone', 'Backspace', false], ['a letter undone and redone', 'x', true], ['a Backspace undone and redone', 'Backspace', true]]) {
+      const own = block++
+      await check(`undo redraw: ${view}, ${name} at once`, async () => {
+        const before = lineText(own)
+        const edited = key === 'x' ? `${before.slice(0, 4)}x${before.slice(4)}` : before.slice(0, 3) + before.slice(4)
+        const wrong = []
+        await caretInWord(own)
+        for (const pause of PAUSES) {
+          await page.keyboard.press(key)
+          if (pause) await page.waitForTimeout(pause)
+          await page.keyboard.press('Control+z')
+          if (isRedone) await page.keyboard.press('Control+y')
+          await settled()
+          const shown = await textOf(own), right = isRedone ? edited : before
+          if (shown !== right) wrong.push(`${pause} ms: "${shown}"`)
+          const caret = await caretIn(own), place = isRedone && key === 'x' ? 5 : isRedone ? 3 : 4
+          if (caret !== place) wrong.push(`${pause} ms, the caret at ${caret}, not ${place}`)
+          if (isRedone) { await page.keyboard.press('Control+z'); await settled() }
+          const back = await textOf(own)
+          if (isRedone && back !== before) wrong.push(`${pause} ms, undone after: "${back}"`)
+        }
+        // the caret stayed where the undo put it, and the file is what is drawn
+        await page.keyboard.type('ש')
+        const typed = before.slice(0, 4) + 'ש' + before.slice(4)
+        expected.set(own, typed)
+        await settled()
+        const last = await textOf(own)
+        if (last !== typed) wrong.push(`typed after them: "${last}", not "${typed}"`)
+        if (wrong.length) throw new Error(`"${before}" is drawn after ${wrong.join('; ')}`)
+        return `${PAUSES.length} times`
+      }, 120_000)
+    }
+
+    const composed = block++
+    await check(`undo redraw: ${view}, a word composed (IME) right after an undo stays`, async () => {
+      const before = lineText(composed)
+      await caretInWord(composed)
+      const session = await page.context().newCDPSession(page)
+      const wrong = []
+      // the word goes in after the undo; the next time round the undo takes the x and that word back in one step, as VS Code: a composition and
+      // a key are both TypingOther, no undo stop between them (cursorTypeEditOperations.ts CompositionOperation / SimpleCharacterTypeOperation.getEdits,
+      // shouldPushStackElementBetween; cursor.ts endComposition sets none)
+      const text = `${before.slice(0, 4)}נס${before.slice(4)}`
+      for (const pause of [0, 10, 20]) {
+        await page.keyboard.press('x')
+        await page.keyboard.press('Control+z')
+        if (pause) await page.waitForTimeout(pause)
+        await session.send('Input.imeSetComposition', { text: 'נ', selectionStart: 1, selectionEnd: 1 })
+        await page.waitForTimeout(150)
+        await session.send('Input.imeSetComposition', { text: 'נס', selectionStart: 2, selectionEnd: 2 })
+        await page.waitForTimeout(150)
+        await session.send('Input.insertText', { text: 'נס' })
+        await settled()
+        const shown = await textOf(composed)
+        if (shown !== text) wrong.push(`${pause} ms: "${shown}", not "${text}"`)
+      }
+      await session.detach()
+      expected.set(composed, text)
+      if (wrong.length) throw new Error(wrong.join('; '))
+      return 'three times'
+    }, 60_000)
+
+    // ---- right behind an edit. The paragraphs added and taken away here stay below the ones above, so `expected` keeps its numbers ----
+    const compose = async (body) => {
+      const session = await page.context().newCDPSession(page)
+      const draws = (text) => session.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+      try { return await body(draws, (text) => session.send('Input.insertText', { text })) } finally { await session.detach() }
+    }
+    const must = (is, what) => { if (!is) throw new Error(what) }
+    /** Paragraph `index` shows `text`, the caret at `at` in it. */
+    const holds = async (index, text, at) => {
+      await settled()
+      const shown = await textOf(index), caret = await caretIn(index)
+      must(shown === text, `paragraph ${index}: "${shown}", not "${text}"`)
+      must(at === undefined || caret === at, `the caret at ${caret} of paragraph ${index}, not ${at}`)
+      expected.set(index, text)
+    }
+
+    const twice = block++
+    await check(`undo redraw: ${view}, two undos at once, the caret where the second one was`, async () => {
+      const before = lineText(twice)
+      await caretInWord(twice)
+      await page.keyboard.press('x')
+      await settled()
+      await page.keyboard.press('End')
+      await page.keyboard.press('y')
+      await settled()
+      await page.keyboard.press('Control+z')
+      await page.keyboard.press('Control+z')
+      await holds(twice, before, 4)
+      return 'ok'
+    }, 60_000)
+
+    const pasted = block++
+    await check(`undo redraw: ${view}, a paste right after an undo`, async () => {
+      const before = lineText(pasted)
+      await caretInWord(pasted)
+      await page.keyboard.press('End')
+      await page.keyboard.press('x')
+      await page.keyboard.press('Control+z')
+      await page.evaluate(() => { window.__fastDocViewTest.pastePlain('קר') })
+      await holds(pasted, `${before}קר`, before.length + 2)
+      return 'ok'
+    }, 60_000)
+
+    const others = block++
+    await check(`undo redraw: ${view}, another view's edit in the paragraph composed in`, async () => {
+      const before = lineText(others)
+      await caretInWord(others)
+      await page.keyboard.press('x')
+      await compose(async (draws, commits) => {
+        await Promise.all([page.keyboard.press('Control+z'), draws('נ')])
+        await page.waitForTimeout(150)
+        await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'text', block: index, offset: 0, length: 0, text: 'אחר ' }), others)
+        await commits('נס')
+      })
+      // composed behind the undo, or in the page when that was in already: where it was begun, the paragraph's start moved
+      await holds(others, `אחר ${before.slice(0, 4)}נס${before.slice(4)}`, 10)
+      return 'ok'
+    }, 60_000)
+
+    const typedIn = block++
+    await check(`undo redraw: ${view}, another view's edit before a letter not sent yet`, async () => {
+      const before = lineText(typedIn)
+      await caretInWord(typedIn)
+      await page.keyboard.press('x')
+      await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'text', block: index, offset: 0, length: 0, text: 'אחר ' }), typedIn)
+      await page.keyboard.press('y')
+      await holds(typedIn, `אחר ${before.slice(0, 4)}xy${before.slice(4)}`, 10)
+      return 'ok'
+    }, 60_000)
+
+    const selected = block++
+    await check(`undo redraw: ${view}, an IME over a selected paragraph, a part of it bold`, async () => {
+      await caretInWord(selected)
+      await page.keyboard.press('Shift+Home')
+      await page.keyboard.press('Control+b')
+      await settled()
+      await page.keyboard.press('Home')
+      await page.keyboard.press('Shift+End')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      await holds(selected, 'נס', 2)
+      return 'ok'
+    }, 60_000)
+
+    const dropped = block++
+    await check(`undo redraw: ${view}, a composition whose row was replaced, then Ctrl+Z, then a paste`, async () => {
+      const before = lineText(dropped)
+      await caretInWord(dropped)
+      await page.keyboard.press('x')
+      await settled()
+      await compose(async (draws) => {
+        await draws('נ')
+        await page.waitForTimeout(150)
+        // another view's Enter in a paragraph above: the row, or the page, is drawn again with other numbers
+        await page.evaluate((index) => window.__fastDocViewTest.editAsAnotherView({ action: 'split', block: index, offset: 2 }), dropped - 1)
+        await page.waitForTimeout(150)
+        await page.keyboard.press('Control+z')
+        await page.keyboard.press('Control+z')
+        await holds(dropped, before, 4)
+      })
+      await page.evaluate(() => { window.__fastDocViewTest.pastePlain('קר') })
+      await holds(dropped, `${before.slice(0, 4)}קר${before.slice(4)}`, 6)
+      return 'ok'
+    }, 60_000)
+
+    const split = block++
+    await check(`undo redraw: ${view}, an IME right after Enter`, async () => {
+      const before = lineText(split)
+      await caretInWord(split)
+      await page.keyboard.press('Enter')
+      await compose(async (draws, commits) => { await draws('נ'); await page.waitForTimeout(100); await draws('נס'); await commits('נס') })
+      await holds(split, before.slice(0, 4))
+      await holds(split + 1, `נס${before.slice(4)}`, 2)
+      expected.delete(split); expected.delete(split + 1)
+      // the paragraphs back as they were: the word, then the Enter
+      for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z')
+      await holds(split, before)
+      return 'ok'
+    }, 60_000)
+
+    // wip/undo-caret turns it on: LibreOffice (unspnd.cxx SwUndoSplitNode::UndoImpl) and VS Code (cursor.ts, beforeCursorState) leave the caret
+    // where the Enter was, ours goes to the paragraph's end
+    await check(`undo redraw: ${view}, an IME right after an Enter was undone`, async () => ({ notChecked: "the caret an undone Enter leaves is wrong yet: the undo step does not hold it" }))
+  }
+
+  await check('undo redraw: the file holds what was drawn', async () => {
+    await page.keyboard.press('Control+s')
+    let texts = []
+    await waitFor('the save', async () => {
+      try { texts = [...readDocx(file, scratch).documentXml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map(([p]) => [...p.matchAll(/<w:t[ >][^<]*|<w:t>[^<]*/g)].map(([t]) => t.replace(/^<w:t[^>]*>/, '')).join('')) } catch { return false }
+      return [...expected].every(([index, text]) => texts[index] === text)
+    }, 30_000, 500).catch(() => { throw new Error([...expected].filter(([index, text]) => texts[index] !== text).map(([index, text]) => `paragraph ${index}: "${texts[index]}", not "${text}"`).join('; ')) })
+    return `${expected.size} paragraphs`
+  }, 60_000)
+}
