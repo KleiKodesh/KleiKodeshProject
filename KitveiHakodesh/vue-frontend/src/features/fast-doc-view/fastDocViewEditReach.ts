@@ -25,6 +25,20 @@ export function movedPairs(pairs: readonly number[], splice: Splice): number[] {
   return moved
 }
 
+/** The blocks of both, [first, last] pairs in order; those beside each other are one range. */
+export function mergedPairs(pairs: readonly number[], others: readonly number[]): number[] {
+  const merged: number[] = []
+  for (let i = 0, k = 0; i < pairs.length || k < others.length;) {
+    const isFirst = k >= others.length || (i < pairs.length && pairs[i]! <= others[k]!)
+    const [first, last] = isFirst ? [pairs[i]!, pairs[i + 1]!] : [others[k]!, others[k + 1]!]
+    if (isFirst) i += 2
+    else k += 2
+    if (merged.length > 0 && first <= merged.at(-1)! + 1) merged[merged.length - 1] = Math.max(merged.at(-1)!, last)
+    else merged.push(first, last)
+  }
+  return merged
+}
+
 export function movedReach(reach: PagedEditReach, splice: Splice): PagedEditReach {
   const start = (block: number | null | undefined) => block == null ? undefined : movedStart(block, splice)
   return {

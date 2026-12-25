@@ -17,7 +17,8 @@ import { removePageDrawing, type PagedEditReach } from '@fast-doc-view-paged'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
-import { isNoReach, movedPairs, movedReach } from './fastDocViewEditReach'
+import { isNoReach, mergedPairs, movedPairs, movedReach } from './fastDocViewEditReach'
+import { useWhenInputRests } from './useWhenInputRests'
 import { isShownAt, isShownOnPage as isShown } from './useFastDocViewPagedDrag'
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_LAST_MARK_LINE, PAGE_MARK_LINE_CLASS, lockDrawnPartsIfEditable } from './fastDocViewEditableParts'
 
@@ -35,7 +36,7 @@ export function useFastDocViewPagedEditing(options: {
     blocksRefetched(first: number, last: number): Promise<unknown>
     blocksChangedInPlace(pairs: readonly number[], reach: PagedEditReach): Promise<unknown>
   } | null
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach) => void) => () => unknown
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean) => void) => () => unknown
 }) {
   const hostWindow = useHostWindow()
 
@@ -266,6 +267,18 @@ export function useFastDocViewPagedEditing(options: {
    * meanwhile with it. In the order told, each moved with the blocks since.
    */
   let dueAfterTyping: { pairs: number[]; reach: PagedEditReach }[] = []
+  /**
+   * What this view's own Enters and joins made (drawn here at once) and what they reach, to be read from the file once the input rests. Read as each one got
+   * to the file, the layout of the next Enter waited for the file to have all those drawn since (a held Enter stood still 130-200 ms at a time, run 51716542628).
+   * VS Code: a typed line is drawn from the model and nothing comes back for it; LibreOffice: what need not be seen now is left to the idle layout, given up
+   * at input (layact.cxx SwLayIdle, SwLayAction::IsInterrupt).
+   */
+  let dueAtRest: { pairs: number[]; reach: PagedEditReach }[] = []
+  const readAtRest = useWhenInputRests(() => {
+    dueAfterTyping.push(...dueAtRest)
+    dueAtRest = []
+    readDueNow()
+  })
   const isTypingHeld = () => typedBlock >= 0 && options.editor()?.isBlockHeld(typedBlock) === true
   /** The typed block drawn from the file: a throttled typing layout of it is stale. */
   function typedIsRedrawn(): void { typedRedrawn = true; typedBlock = -1 }
@@ -287,10 +300,10 @@ export function useFastDocViewPagedEditing(options: {
   }
 
   // every block change laid out again from the edited page on; the page typed into stays (the browser drew the typing)
-  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changed, reach) => {
+  const stop = options.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, changed, reach, isDrawnHere) => {
     const pages = options.pages()
     // Pages not shown: nothing laid out to update (an editable document keeps no saved layout).
-    if (!pages) { dueAfterTyping = []; return }
+    if (!pages) { dueAfterTyping = []; dueAtRest = []; return }
     // only read again, nothing moved: the shown pages now, the others when shown (PagedView.blocksRefetched)
     if (refetchOnly) {
       // a block the editor holds (typing drawn by the browser, not sent or in flight) keeps its drawing, as the cache keeps it
@@ -304,8 +317,19 @@ export function useFastDocViewPagedEditing(options: {
       readDueNow()
       return
     }
+    if (isDrawnHere) {
+      const last = dueAtRest.at(-1), pairs = first <= newLast ? [first, newLast] : []
+      if (last && isNoReach(reach)) last.pairs = mergedPairs(last.pairs, pairs)
+      else dueAtRest.push({ pairs, reach })
+      readAtRest()
+      return
+    }
     const splice = { first, oldLast, newLast }
-    if (newLast !== oldLast) dueAfterTyping = dueAfterTyping.map((due) => ({ pairs: movedPairs(due.pairs, splice), reach: movedReach(due.reach, splice) }))
+    if (newLast !== oldLast) {
+      const moved = (due: { pairs: number[]; reach: PagedEditReach }) => ({ pairs: movedPairs(due.pairs, splice), reach: movedReach(due.reach, splice) })
+      dueAfterTyping = dueAfterTyping.map(moved)
+      dueAtRest = dueAtRest.map(moved)
+    }
     // no block of its own (first past oldLast): only what it reaches
     const changedBlocks = newLast === oldLast && oldLast < first ? [] : changed
     if (typedBlock >= 0 && !typedHere && isIn(changedBlocks ?? [first, oldLast], typedBlock)) typedIsRedrawn()

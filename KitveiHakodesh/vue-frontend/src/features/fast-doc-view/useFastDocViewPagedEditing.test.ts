@@ -42,7 +42,7 @@ function opened() {
     host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
     calls.length = 0
   }
-  return { held, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {} } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach) }
+  return { held, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {}, isDrawnHere = false } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach, isDrawnHere) }
 }
 
 describe('the pages behind an edit, in the Pages view', () => {
@@ -65,6 +65,39 @@ describe('the pages behind an edit, in the Pages view', () => {
     await new Promise((resolve) => setTimeout(resolve))
     expect(isTold).toBe(false)
     expect(editing.renumbered(6)).toBeNull()
+  })
+})
+
+describe('this view\'s own Enters in the file, in the Pages view', () => {
+  it('nothing is laid out for them while Enters go on; once the input rests they are read again together, where they are by then', () => {
+    vi.useFakeTimers()
+    try {
+      const { calls, edit } = opened()
+      edit(4, 4, 5)
+      edit(4, 5, 5, { isDrawnHere: true })
+      edit(5, 5, 6)
+      edit(5, 6, 6, { isDrawnHere: true })
+      edit(1, 1, 2)
+      expect(calls).toEqual(['changed 4 4 5', 'changed 5 5 6', 'changed 1 1 2'])
+      calls.length = 0
+      vi.advanceTimersByTime(199)
+      expect(calls).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect(calls).toEqual(['in place 5 7'])
+    } finally { vi.useRealTimers() }
+  })
+  it('one typed into then: once the editor lets it go', () => {
+    vi.useFakeTimers()
+    try {
+      const { held, calls, type, edit } = opened()
+      edit(3, 4, 4, { isDrawnHere: true, reach: numbers(9, 20) })
+      type()
+      vi.advanceTimersByTime(200)
+      expect(calls).toEqual([])
+      held.delete(4)
+      edit(4, 4, 4)
+      expect(calls).toEqual(['changed 4 4 4', 'in place 3 4 numbers 9-20'])
+    } finally { vi.useRealTimers() }
   })
 })
 
