@@ -337,17 +337,6 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             : null;
     }
 
-    /// <summary>The page breaks the producer saved (.docx / .odt; empty for the others): index-time data.</summary>
-    public List<FastDocViewPageAnchor> PageAnchors(string documentId) =>
-        Use(documentId, document =>
-        {
-            var anchors = new List<FastDocViewPageAnchor>();
-            if (document is IWordDocumentWithPageAnchors anchored)
-                foreach (WordDocumentPageAnchor anchor in anchored.PageAnchors)
-                    anchors.Add(new FastDocViewPageAnchor { BlockIndex = anchor.BlockIndex, IsAtBlockStart = anchor.IsAtBlockStart, PageIndex = anchor.PageIndex });
-            return anchors;
-        });
-
     /// <summary>The saved page index of the Pages view for this file as it is now (same path, size and write time) and this
     /// paginator version; empty when there is none. Kept in the lines index's cache folder, beside the app.</summary>
     public FastDocViewPagedLayoutResult PagedLayoutLoad(string documentId, string key) =>

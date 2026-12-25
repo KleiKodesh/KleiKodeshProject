@@ -5,7 +5,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
 // Fontwork and shape text, and the document's own colour variables.
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { withEndnotes, type PagedAnchor, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
+import { withEndnotes, type PagedDocumentSource, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
@@ -161,7 +161,6 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
     isRightToLeft: props.summary.isRightToLeft,
     sections: [] as PagedSection[],
-    anchors: [] as PagedAnchor[],
     weights: new Int32Array(0) as Int32Array,
     footnoteBodyMinimum: /\.(docx|docm|dotx|dotm)$/i.test(props.filePath ?? '') ? 0.05 : 0.2,
     // the count, completion and settled blocks as of the last refresh, together with the sections read then: a page is never
@@ -204,7 +203,6 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       renumbered++
       const move = (block: number) => block > oldLast ? block + delta : Math.min(block, Math.max(first, newLast))
       source.sections = source.sections.map(section => section.firstBlockIndex > first ? { ...section, firstBlockIndex: move(section.firstBlockIndex) } : section)
-      source.anchors = source.anchors.map(anchor => anchor.blockIndex > first ? { ...anchor, blockIndex: move(anchor.blockIndex) } : anchor)
       const old = source.weights
       if (old.length > first) {
         const weights = new Int32Array(Math.max(0, old.length + delta))
@@ -218,21 +216,19 @@ function createSource(): PagedDocumentSource & { refresh(): Promise<void>; renum
       indexState = { ...indexState, known,
         settled: indexState.complete ? known : indexState.settled > oldLast ? indexState.settled + delta : Math.min(indexState.settled, known) }
     },
-    /** Index data that grows with the index: weights, sections, saved page breaks. */
+    /** Index data that grows with the index: weights, sections. */
     async refresh(): Promise<void> {
       const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }
-      const [weights, sections, anchors] = await reopenOnFailure(() => Promise.all([
+      const [weights, sections] = await reopenOnFailure(() => Promise.all([
         props.api.weights(documentId()),
         props.api.pageSections ? props.api.pageSections(documentId()) : Promise.resolve([]),
-        props.api.pageAnchors ? props.api.pageAnchors(documentId()) : Promise.resolve([]),
       ]))
       // an edit renumbered the blocks meanwhile: this is the index from before it, with the old count - asked again
       if (before !== renumbered) return source.refresh()
       source.weights = weights as Int32Array
       source.sections = sections as PagedSection[]
-      source.anchors = anchors
       indexState = state
     },
   }
@@ -400,6 +396,11 @@ defineExpose({
   --fdv-table-border: initial;
   --fdv-frame-border: initial;
 }
+/* the line drawn for the caret in a paragraph holding only a break (useFastDocViewPagedEditing.ts addBreakLine): one pixel high
+   and taken back, for the pages were laid out without it; its character stands as in a line of its own */
+.fast-doc-view-pages :deep(.paged-break-line :is(p, h1, h2, h3, h4, h5, h6)) { line-height: 1px !important; }
+.fast-doc-view-pages :deep(.paged-break-line :is(p, h1, h2, h3, h4, h5, h6)::before) { content: ''; display: block; margin-bottom: -1px; }
+.fast-doc-view-pages :deep(.paged-break-line .paged-mark-line) { position: relative; top: .6em; line-height: 1px; }
 /* a reference in the text is clickable (its footnote at the page's foot is flashed); the note it landed on is marked */
 .fast-doc-view-pages :deep(.note-reference) { cursor: pointer; color: var(--accent-color); }
 .fast-doc-view-pages :deep(.note-reference--current) {

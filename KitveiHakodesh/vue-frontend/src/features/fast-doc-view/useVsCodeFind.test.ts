@@ -13,14 +13,15 @@ afterEach(() => { scope?.stop(); scope = null })
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, onSelectionRead: () => {} }
+  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, opens: 0, opensGiven: -1 }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
   const find = scope.run(() => useVsCodeFind({
     query, isActive: () => true, documentId: () => 'd', blockCount: () => doc.blocks.length, host: ref(null),
     texts: async (from, max, containing) => {
-      if (doc.isFailing) throw new Error('no answer')
+      if (doc.isOpenFailing) doc.opens++      // counted too
+      if (doc.isFailing || doc.isOpenFailing) throw new Error('no answer')
       doc.reads++
       const texts = doc.blocks.slice(from, from + Math.min(max, options.step ?? Infinity))
       const next = from + texts.length
@@ -41,7 +42,9 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
     select: async (to) => { doc.selection = to; doc.isFound = true },
     isSelectionFound: () => doc.isFound,
     settled: async () => {},
-    replace: async (action) => {
+    opens: () => doc.opens,
+    replace: async (action, opens) => {
+      doc.opensGiven = opens!
       doc.actions.push(action.action)
       if (action.action === 'replacePlain') {
         doc.edits++
@@ -78,6 +81,18 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
 }
 
 describe('useVsCodeFind', () => {
+  it('the file opened again since the matches were found, no block told: Replace All searches the text there is now', async () => {
+    const { find, doc, type, idle } = setup(['ab ab', 'x'])
+    await type('ab')
+    doc.blocks[0] = 'xxab'
+    doc.opens++
+    find.replaceText.value = 'c'
+    await find.replaceAll()
+    await idle()
+    expect(doc.blocks).toEqual(['xxc', 'x'])
+    expect(doc.opensGiven).toBe(1)
+  })
+
   it('the text changing while a search runs: the same match is selected, never the next one', async () => {
     const { find, doc, edit, idle, errors } = setup([...Array(2500).fill('ab'), 'x'], { step: 500 })
     find.typeQuery('ab')
@@ -102,6 +117,23 @@ describe('useVsCodeFind', () => {
     await idle()
     expect(doc.selection).toEqual(range(7, 1, 1))
     expect(find.matchCount.value).toBe(1)
+  })
+
+  it('the file cannot be opened again: a command searches once more, told, and ends; the next one finds again', async () => {
+    const { find, doc, type, idle, errors } = setup(['ab ab', 'x'])
+    await type('ab')
+    doc.isOpenFailing = true
+    doc.opens++
+    find.replaceText.value = 'c'
+    await find.replaceAll()
+    await find.step('forward')
+    await idle()
+    expect(errors.length).toBeLessThan(6)
+    expect(find.isReplacing.value).toBe(false)
+    expect(doc.edits).toBe(0)
+    doc.isOpenFailing = false
+    await find.replaceAll()
+    expect(doc.blocks).toEqual(['c c', 'x'])
   })
 
   it('a line break and a paragraph end in one match are each put back as they were', async () => {

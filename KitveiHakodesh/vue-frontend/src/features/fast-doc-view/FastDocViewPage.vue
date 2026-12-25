@@ -68,6 +68,8 @@ import { documentSearchLanguage } from '@/utils/searchLanguage'
 import { useFastDocViewSearchResults } from './useFastDocViewSearchResults'
 import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useFastDocViewCopy } from './useFastDocViewCopy'
+import { useFastDocViewPagedDrag } from './useFastDocViewPagedDrag'
+import { selectedText } from './fastDocViewSelectedDrawing'
 import ContextMenu from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
@@ -94,7 +96,7 @@ import { logged } from '@/utils/errorLog'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
 import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
-import type { FastDocViewEditingSession } from './fastDocViewEditing'
+import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
@@ -163,6 +165,7 @@ const { pinnedRowIndexes, selectedRowIndexRange } = useVirtualizedTextSelection(
 const editingHost = computed(() => pagesView.value ? pagedHostElement.value : scrollerElement.value)
 /** The copy of a block to work in: the Pages view's choice (a page-cut block is drawn twice); undefined in the continuous view. */
 const editingBlockElement = (index: number) => pagesView.value ? pagedEditing?.blockElement(index) ?? null : undefined
+useFastDocViewPagedDrag({ host: pagedHostElement, isEditable })
 // The Pages view is edited the same way: the same editor, on the pages (useFastDocViewPagedEditing).
 const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
@@ -177,6 +180,7 @@ if (props.editing) {
     host: editingHost,
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
+    isShownAt: (node, offset) => !pagesView.value || (pagedEditing?.isShownAt(node, offset) ?? true),
     revealIndex: (index) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
       if (pagesView.value) void pagedView.value?.jumpToBlock(index)
@@ -660,6 +664,8 @@ function startReadAloud() {
     {
       // Read on each pass: the count grows while the document's index is still being built.
       get totalLines() { return fastDocument.blockCount.value },
+      // (over a page's edge the browser's text of it has the hidden lines and the footer)
+      selectedText: () => { const selection = hostWindow.getSelection(); return selection?.rangeCount ? selectedText(selection.getRangeAt(0)) : '' },
       // the page's own block cache (shared with the rows and the Pages view): a block on screen is not fetched again
       fetch: async (offset, count) =>
         (await fastDocument.readBlocks(offset, Math.min(count, 100))).map((block) => ({
@@ -896,8 +902,6 @@ const isPagedSelectAll = ref(false)
 const isSelectAllShown = computed(() => pagesView.value ? isPagedSelectAll.value : isContinuousSelectAll.value)
 useFastDocViewCopy({
   viewport: () => pagesView.value ? pagedView.value?.hostElement() ?? null : scrollerElement.value,
-  rowSelector: () => pagesView.value ? '.paged-block[data-block]:not(:has(> .paged-endnote))' : '[data-index]',
-  rowIndex: (row) => Number(pagesView.value ? row.dataset.block : row.dataset.index),
   isSelectAll: isSelectAllShown,
   blockCount: () => fastDocument.blockCount.value,
   isRightToLeft: () => isRightToLeft.value,
@@ -1033,6 +1037,7 @@ findReplace = editor ? useFastDocViewFindReplace({
   language: (text) => (openedSearch.value && text.trim() === openedSearch.value.query ? openedSearch.value : null),
   blockRow: (block) => editingHostElementOf(block),
   land: (match) => landInEditor(match),
+  opens: () => props.editing?.opens?.() ?? 0,
 }) : null
 /** Editing mode's find and replace, VS Code's (Ctrl+F, Ctrl+H). */
 const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
@@ -1047,14 +1052,15 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
-  replace: (action) => editor!.replaceMatches(action),
+  replace: (action, opens) => editor!.replaceMatches(action, opens),
+  opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
   // blocks only read again: the text is the same
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(t('fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    showToast(t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
@@ -1509,6 +1515,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         tocState: tocState.value ?? null,
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
+        /** The note typed in: all its typing in the document (null: no note is open). */
+        noteEditorSettled: inlineNoteEditor.value?.model.isSettled() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
         editorKeysViaModel: editor?.keysViaModel() ?? null,
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,

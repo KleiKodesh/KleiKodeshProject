@@ -123,6 +123,17 @@ jobs:
           node e2e-hosted/run-hosted-rig.mjs --aot ${{ inputs.only_command_speed && format('--command-speed {0} --monaco {1}/monaco-command-speed.json --profile unused', inputs.only_command_speed, runner.temp) || inputs.only_replace_speed && format('--replace-speed ../FastDocView/samples/dor-hamelaktim-shabbat.docx --profile {0}/replace.cpuprofile', runner.temp) || inputs.only_view_switch && '--view-switch' || inputs.only_held_enter && format('--held-enter --monaco {0}/monaco-held-enter.json', runner.temp) || inputs.only_file_editing && '--file-editing' || '--notebook --file-editing' }} 2>&1 | Tee-Object -FilePath "$env:NOTEBOOK_ARTIFACTS-log.txt"
           exit $LASTEXITCODE
 
+      # selections over a page's edge, in Chromium alone: the edits, drags and copies of exactly the text selected
+      - name: Page edge check
+        if: ${{ !cancelled() && !inputs.only_command_speed && !inputs.only_replace_speed && !inputs.only_view_switch && !inputs.only_held_enter }}
+        timeout-minutes: 5
+        working-directory: KitveiHakodesh/vue-frontend
+        shell: pwsh
+        run: |
+          npx playwright install chromium | Out-Null
+          node e2e-hosted/page-edge/edge.mjs 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
+          exit $LASTEXITCODE
+
       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
       - name: Monaco's Replace All, undo, redo
         if: always() && inputs.only_replace_speed

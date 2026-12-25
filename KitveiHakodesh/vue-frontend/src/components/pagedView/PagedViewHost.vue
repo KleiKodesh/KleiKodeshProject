@@ -314,8 +314,8 @@ onMounted(async () => {
     if (disposed || !engineHost.value) return
     // a finished layout from the disk is not saved again; a part-finished one is, once it completes
     const startSnapshot = saved
-    layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.every(region => region.kind === 'run') && startSnapshot.layout.regions.at(-1)?.kind === 'run'
-      && (startSnapshot.layout.regions.at(-1) as { run: { next: unknown } }).run.next === null
+    // (a kept view left right after an edit has runs that have not met: not finished)
+    layoutSaved = startSnapshot !== undefined && startSnapshot.layout.regions.length > 0 && startSnapshot.layout.regions.every(region => region.kind === 'run' && region.run.next === null)
     const shown = new PagedView(engineHost.value, source, {
       zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate: props.decorate, levelColumnEnds: props.levelColumnEnds,
       fit: props.fit ?? null,
@@ -334,6 +334,8 @@ onMounted(async () => {
         if (percent === null && !layoutSaved && view.value) { layoutSaved = true; void saveLayout(view.value.snapshot()).catch(logged('PagedViewHost: save layout')) }
       },
     })
+    // every way blocks are laid out later (shown, or an idle step): an edit of several paragraphs is one of them
+    shown.onDirtyMeasured = dirtyMeasured
     view.value = shown
     // the kept position is used only when the tab still is where it was left (a toggle to the continuous view and back, or a jump from
     // elsewhere, opens at its block); the kept pages are used either way
@@ -555,7 +557,6 @@ defineExpose({
     const shown = view.value
     if (!shown) return
     layoutSaved = false
-    shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksRefetched(first, last)
   },
   /**
@@ -566,7 +567,6 @@ defineExpose({
     const shown = view.value
     if (!shown) return
     layoutSaved = false
-    shown.onDirtyMeasured ??= dirtyMeasured
     await shown.blocksChangedInPlace(pairs)
   },
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */

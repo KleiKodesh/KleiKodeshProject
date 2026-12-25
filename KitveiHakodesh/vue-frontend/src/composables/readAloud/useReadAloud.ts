@@ -42,6 +42,8 @@ export interface ReadAloudLineSource {
   readonly totalLines: number
   /** Lines `offset`..`offset + count - 1` (fewer at the end), each with its row index. */
   fetch(offset: number, count: number): Promise<ReadAloudLine[]>
+  /** The text selected in the view, where the browser's own text of the selection is not it. */
+  selectedText?(): string
 }
 
 export interface ReadAloudLine {
@@ -223,7 +225,7 @@ export function useReadAloud() {
       await waitForVoices()
       refreshVoices()
       const voice = chosenVoice()
-      const selected = readSelection ? hostWindow.getSelection()?.toString().trim() ?? '' : ''
+      const selected = readSelection ? (source?.selectedText?.() ?? hostWindow.getSelection()?.toString() ?? '').trim() : ''
       if (selected) {
         await speakText(withDivineNamesSpoken(readAloudTextOfPlain(selected, activeSkip())), -1, voice, gen)
         return

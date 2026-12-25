@@ -2,7 +2,7 @@ import { WIDGET_ITEMS } from '@/features/widgets/widgetItems'
 import { useTabStore } from '@/stores/tabStore'
 import { useWidgetWindowStore, type WidgetId } from '@/features/widgets/widgetWindowStore'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
-import { SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
+import { isTextEditingKey } from './textEditingKey'
 import { computed, onScopeDispose, type ComputedRef, type Ref } from 'vue'
 import { hasHostBridge } from '@/webview-host/seforimDb'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
@@ -129,9 +129,6 @@ export function useAppTitleBarShortcuts(options: {
   const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel'] as const
   /** Reader keys this handler answers; while another view is active they are still swallowed. */
   const READER_IDS: readonly string[] = [...BOOK_IDS, ...DOC_IDS]
-  /** The notebook find's keys that act only while its bar shows (FastDocViewPage). */
-  const FIND_BAR_KEYS: readonly string[] = ['doc.find.previous', 'doc.find.matchCase', 'doc.find.wholeWord', 'doc.find.regex',
-    'doc.find.preserveCase', 'doc.find.replaceOne', 'doc.find.replaceAll']
   const APP_IDS = [
     ...WIDGET_ITEMS.map((w) => `widget.${w.id}`),
     'view.fullscreen', 'view.scrollbars', 'view.readingMode', 'view.keepScreenOn',
@@ -366,27 +363,9 @@ export function useAppTitleBarShortcuts(options: {
     return shortcuts.isOrphanedDefault(e)
   }
 
-  /**
-   * A text-editing key (bold, headings...) typed in an edited document (FastDocView editing), or a find key anywhere in its
-   * page while its find bar shows: the page's own handler takes it. The find's toggles (Alt+W...) are the app's while no bar shows.
-   */
-  function isTextEditingKey(e: KeyboardEvent): boolean {
-    const target = e.target as Element | null
-    if (shortcuts.capturing || !target?.closest) return false
-    const isInText = !!target.closest('.fast-doc-view-scroller[contenteditable="true"], .paged-view-scroll[contenteditable="true"]')      // the continuous view's text, the Pages view's
-    const isFindShown = !!target.closest('.fast-doc-view')?.querySelector('[data-doc-find-bar]')
-      || !!target.closest('[data-doc-find-shown]')      // a note's editor, drawn outside its page
-    if (!isInText && !isFindShown) return false
-    return shortcuts.idsFor(e).some((id) => {
-      if (id === 'doc.find' || id === 'doc.replace' || id.startsWith('doc.find.')) return isFindShown || (isInText && !FIND_BAR_KEYS.includes(id))
-      if (id.startsWith('doc.inlineSuggest.')) return isInText && !!target.closest('[data-inline-suggest-shown]')   // only while grey text shows
-      return isInText && SHORTCUTS_BY_ID.get(id)?.scope === 'docEditing'
-    })
-  }
-
   useEventListener(hostWindow, 'keydown',
     (e: KeyboardEvent) => {
-      if (isTextEditingKey(e)) return
+      if (!shortcuts.capturing && isTextEditingKey(e.target, shortcuts.idsFor(e))) return
       if (handlePageShortcut(e)) {
         e.preventDefault()
         return
