@@ -147,7 +147,6 @@ pub fn country_name(code: &str) -> String {
 
 const OPTIONAL: [ZmanName; 4] =
     [ZmanName::SunriseElevated, ZmanName::SunsetElevated, ZmanName::SunriseTerrain, ZmanName::SunsetTerrain];
-const ELEVATED: [ZmanName; 2] = [ZmanName::SunriseElevated, ZmanName::SunsetElevated];
 
 /// '+' = rounded down (the real time is a little after it), '-' = rounded up; '' for nearest or exact.
 pub fn round_sign(ms: i64, rounding: Rounding) -> &'static str {
@@ -180,12 +179,7 @@ pub fn day_zmanim(assets: &Assets, place: &Place, date: Ymd) -> BTreeMap<ZmanNam
     ZmanName::ALL
         .iter()
         .map(|&name| {
-            let z = instants
-                .get(&name)
-                .copied()
-                .flatten()
-                .filter(|_| !(place.elevation <= 0.0 && ELEVATED.contains(&name)));
-            let z = z.and_then(|ms| {
+            let z = instants.get(&name).copied().flatten().and_then(|ms| {
                 let printed = format_time(ms as f64, name.rounding(), &place.tzid).ok()?;
                 Some(Zman { ms, printed, sign: round_sign(ms, name.rounding()) })
             });
@@ -632,6 +626,18 @@ mod tests {
         assert_eq!(hebrew_label(2026, 12), "כסלו – טבת תשפ״ז");
         assert_eq!(hebrew_label(2026, 9), "אלול תשפ״ו – תשרי תשפ״ז");
         assert_eq!(greg_label(2026, 12), "דצמבר 2026");
+    }
+
+    #[test]
+    fn below_sea_level_has_a_sunset() {
+        let assets = Assets::bundled();
+        let tiberias = assets.get_place(100).unwrap();
+        assert!(tiberias.elevation < 0.0);
+        let day = day_zmanim(assets, &tiberias, (2026, 12, 25));
+        let shown = shown_lines(assets, &Settings::default(), 100);
+        let rows = zman_rows(&day, &shown, &Default::default(), None);
+        assert!(rows.iter().any(|r| r.name == Some(ZmanName::SunsetElevated) && !r.missing));
+        assert_eq!(timed(&day, ZmanName::SunsetElevated).map(|z| z.ms), timed(&day, ZmanName::Sunset).map(|z| z.ms));
     }
 
     #[test]

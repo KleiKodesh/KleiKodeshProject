@@ -9,11 +9,8 @@ export type CalendarZmanim = Record<ZmanName, string | null>
 /** i18n key of a zman's label (both locales; zmanLabels.test.ts checks every library name). */
 export const zmanLabelKey = (name: ZmanName): string => `hebrewCalendar.zmanim.${name}`
 
-/** Zmanim seen from the place's height; null (and hidden) where the place is not above sea level. */
-export const ELEVATED_ZMANIM: ReadonlySet<string> = new Set(['sunriseElevated', 'sunsetElevated'])
-
 /** Lines hidden (not shown as "not reached") when null: the elevated ones, and the terrain ones for a place without terrain data. */
-export const OPTIONAL_ZMANIM: ReadonlySet<string> = new Set([...ELEVATED_ZMANIM, 'sunriseTerrain', 'sunsetTerrain'])
+export const OPTIONAL_ZMANIM: ReadonlySet<string> = new Set(['sunriseElevated', 'sunsetElevated', 'sunriseTerrain', 'sunsetTerrain'])
 
 export interface CalendarDay {
   date: Date
