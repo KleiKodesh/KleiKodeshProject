@@ -149,6 +149,8 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number }[] 
     end: (data: string) => host.dispatchEvent(new CompositionEvent('compositionend', { data, bubbles: true })),
   }
   return {
+    /** The page does not know the text of `block` (not read yet). */
+    forget: (block: number) => { known.delete(block) },
     editor, host, session, fastDocument, edits, state, draw, drawRow, rootOf, caretAt, send, ime,
     file: () => file, splice: (first: number, oldLast: number, newLast: number, own: boolean) => splice(first, oldLast, newLast, own),
     /** Another view's edit of paragraph `block`: to `change` (a whole text: how it came to it is not told), as useNotebookDocument tells it. */
@@ -819,6 +821,51 @@ describe('an IME that runs while something else is done', () => {
     t.ime.start()
     t.ime.draws('נ')
     t.ime.end('נ')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12xנ34'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  // the random probe's seeds 8 and 18: the paragraph's text not read yet when the keys come, so they wait for it
+  for (const isAnswered of [true, false]) it(`keys in a paragraph whose text is not known yet, a word composed right behind them${isAnswered ? '' : ', still composed when their turn comes'}: all of it goes in, in order`, async () => {
+    const t = setUp(['אב', '1234'])
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.caretAt(1, 2)
+    t.send('insertText', 'x')
+    t.send('insertText', 'y')
+    t.ime.start()
+    t.ime.draws('נ')
+    if (isAnswered) t.ime.end('נ')
+    open()
+    t.state.gate = null
+    if (!isAnswered) {
+      await vi.waitFor(() => expect(t.file()).toEqual(['אב', '12xy34']))
+      t.ime.end('נ')
+    }
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12xyנ34'])
+    expect(t.rootOf(1)!.textContent).toBe('12xyנ34')
+    expect(t.caret()).toEqual({ block: 1, offset: 5 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a key behind an edit that leaves no caret, a word composed right behind it: the key goes where it was typed', async () => {
+    const t = setUp(['אב', '1234'])
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    const node = t.rootOf(1)!.firstChild!
+    getSelection()!.setBaseAndExtent(node, 0, node, 1)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.caretAt(1, 2)
+    t.send('insertText', 'x')
+    t.ime.start()
+    t.ime.draws('נ')
+    t.ime.end('נ')
+    open()
+    t.state.gate = null
     await t.idle()
     expect(t.file()).toEqual(['אב', '12xנ34'])
     expect(showToast).not.toHaveBeenCalled()
