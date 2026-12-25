@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest'
+import { createApp, defineComponent, h, nextTick, shallowRef } from 'vue'
+
+// it exports a function named `then`: vitest's import() of it takes the module for a promise
+vi.mock('./fastDocViewShapeText', () => ({ vFastDocViewShapeText: {} }))
+
+import FastDocViewBlock from './FastDocViewBlock.vue'
+import * as notebookDomText from '@/features/notebooks/notebookDomText'
+import { rootTypedInto } from './fastDocViewTypedRoots'
+
+// jsdom has none (the tab stops watch their text's width)
+window.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
+
+/** The block mounted, its text element, and what the page gives it: `read` is a read from the file (or the block moved: another object). */
+function mounted(html: string) {
+  const given = shallowRef({ html, block: {} })
+  const host = document.createElement('div')
+  createApp(defineComponent({ render: () => h(FastDocViewBlock, { html: given.value.html, block: given.value.block, editable: true }) })).mount(host)
+  const text = () => host.querySelector('.fast-doc-view-block-text')!
+  const read = async (now: string) => { given.value = { html: now, block: {} }; await nextTick(); await nextTick() }
+  /** The browser's typing: the element's text alone; `held`: the editor holds it. */
+  const typed = (now: string, held: { value: boolean }) => { rootTypedInto(text(), () => held.value); text().querySelector('p')!.firstChild!.nodeValue = now }
+  return { text, read, typed }
+}
+
+describe('a block drawn again from the file', () => {
+  it("shows the file's text when its HTML is the very one before the browser typed in it", async () => {
+    const { text, read, typed } = mounted('<p>abc</p>')
+    typed('abxc', { value: false })      // undone before it was read back
+    await read('<p>abc</p>')
+    expect(text().textContent).toBe('abc')
+  })
+
+  it('leaves letters the editor still holds, until they are let go', async () => {
+    const { text, read, typed } = mounted('<p>abc</p>')
+    const held = { value: true }
+    typed('abxyzc', held)
+    const root = text()
+    await read('<p>abc</p>')
+    expect(text()).toBe(root)
+    expect(text().textContent).toBe('abxyzc')
+    held.value = false
+    await read('<p>abc</p>')
+    expect(text().textContent).toBe('abc')
+  })
+
+  it('keeps its elements, and looks no further, when it shows the text read', async () => {
+    const { text, read, typed } = mounted('<p>abc</p>')
+    const root = text()
+    typed('abc', { value: false })      // a letter typed and taken back
+    await read('<p>abc</p>')
+    const reads = vi.spyOn(notebookDomText, 'domText')
+    await read('<p>abc</p>')
+    expect(text()).toBe(root)
+    expect(reads).not.toHaveBeenCalled()
+    reads.mockRestore()
+  })
+
+  it('takes another HTML as before, in the same element', async () => {
+    const { text, read, typed } = mounted('<p>abc</p>')
+    const root = text()
+    typed('abxc', { value: false })
+    await read('<p>abxc</p>')
+    expect(text()).toBe(root)
+    expect(text().innerHTML).toBe('<p>abxc</p>')
+  })
+})

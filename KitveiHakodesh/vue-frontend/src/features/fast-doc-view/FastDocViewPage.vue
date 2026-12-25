@@ -2424,6 +2424,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :column-style="blockColumnStyle(index)"
                     :text-style="blockTextStyle"
                     :html="blockHtml(index)"
+                    :block="fastDocument.blockAt(index)"
                     :editable="isEditable"
                   />
                 </template>

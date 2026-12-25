@@ -9,7 +9,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// fastDocViewEdit: one edit of an open .docx (FastDocView docs/EDITING-PLAN.md). <see cref="Action"/>:
 /// "start" (attach the crash journal; unsaved edits from a crash are replayed), "text" (replace <see cref="Length"/>
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
-/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "replace" (paste / typing over a selection: from
+/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "removeField" (Backspace right after, or Delete right before, a field that is a range of text: it goes, its text stays), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "deleted" (the same once
@@ -42,6 +42,8 @@ public sealed class FastDocViewEditArgs
     public string? NoteRestart { get; set; }
     public int Block { get; set; }
     public int Offset { get; set; }
+    /// <summary>"removeField": the field ends at <see cref="Offset"/>; else it begins there.</summary>
+    public bool Backward { get; set; }
     public int Length { get; set; }
     public string? Text { get; set; }
     /// <summary>"text": the typing goes on (same kind of edit as the last, same paragraph): one undo step takes both back.</summary>
@@ -992,6 +994,10 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "join":
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext());
+                    caret = args.Block;
+                    break;
+                case "removeField":
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward));
                     caret = args.Block;
                     break;
                 case "undo": caret = StepThrough(docx, args.Steps, docx.Undo, out undone); break;

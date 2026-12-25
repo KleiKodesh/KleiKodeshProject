@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -219,12 +219,12 @@ describe('a page or column break (one character of the text, as the service coun
     it(`${kind}: beside the caret only with nothing between`, () => {
       const root = draw(`<p><b>ab</b>${mark}<i>cd</i><img>${mark}</p>`)
       const [ab, cd] = [root.querySelector('b')!.firstChild!, root.querySelector('i')!.firstChild!]
-      expect(breakBeside(root, ab, 2, true)).toBe(true)
-      expect(breakBeside(root, cd, 0, false)).toBe(true)
-      expect(breakBeside(root, root.firstChild!, 1, true)).toBe(true)
-      expect(breakBeside(root, ab, 1, true)).toBe(false)
-      expect(breakBeside(root, ab, 0, false)).toBe(false)
-      expect(breakBeside(root, cd, 2, true)).toBe(false)      // a picture between
+      expect(drawnCharacterBeside(root, ab, 2, true)).toBe(true)
+      expect(drawnCharacterBeside(root, cd, 0, false)).toBe(true)
+      expect(drawnCharacterBeside(root, root.firstChild!, 1, true)).toBe(true)
+      expect(drawnCharacterBeside(root, ab, 1, true)).toBe(false)
+      expect(drawnCharacterBeside(root, ab, 0, false)).toBe(false)
+      expect(drawnCharacterBeside(root, cd, 2, true)).toBe(false)      // a picture between
     })
   }
 
@@ -247,7 +247,7 @@ describe('a page or column break (one character of the text, as the service coun
     expect(domOffset(root, focusNode!, focusOffset)).toBe(3)
     expect(root.querySelectorAll('.paged-mark-line').length).toBe(1)
     expect(domText(root)).toBe('ab\n')
-    expect(breakBeside(root, focusNode!, focusOffset, false)).toBe(true)
+    expect(drawnCharacterBeside(root, focusNode!, focusOffset, false)).toBe(true)
   })
 })
 
