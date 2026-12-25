@@ -29,16 +29,30 @@ const LAID_OUT_WITHIN_MS = 240_000
 /** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
 const FRAME_MS = 17
 
-function writeParagraphs(file, scratch) {
+const PARAGRAPH = (i, properties = '', look = '') => `<w:p><w:pPr>${properties}<w:bidi/></w:pPr><w:r><w:rPr>${look}<w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`
+
+function writeParagraphs(file, scratch, body = Array.from({ length: PARAGRAPHS }, (_, i) => PARAGRAPH(i)).join(''), styles = '') {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-  const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
   writeDocxParts(file, {
-    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>${styles && '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'}</Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    ...(styles && {
+      'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+      'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${styles}</w:styles>`,
+    }),
   }, scratch)
 }
+
+/** Paragraphs whose second half is no copy of the first (DocxParagraphEditor.Split), and one whose runs carry the line heights: the Enters drawn here are those of the file. */
+const UNLIKE_HALVES = [
+  { at: 20, what: 'a page break before the paragraph says itself', properties: '<w:pageBreakBefore/>' },
+  { at: 10, what: 'a style with contextual spacing', properties: '<w:pStyle w:val="Close"/>' },
+  { at: 5, what: 'text larger than its paragraph', look: '<w:sz w:val="40"/><w:szCs w:val="40"/>' },
+]
+const CLOSE_STYLE = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+  + '<w:style w:type="paragraph" w:styleId="Close"><w:name w:val="Close"/><w:pPr><w:spacing w:before="200" w:after="160"/><w:contextualSpacing/></w:pPr></w:style>'
 
 /** The source of a profile's place, by the source maps beside the rig's own build (`dir`). */
 function sourcesOf(dir) {
@@ -92,6 +106,54 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     for (const { first, count } of own) for (let index = first; index < first + count; index++) times.set(index, (times.get(index) ?? 0) + 1)
     return { requests: own.length, mostOfOneBlock: Math.max(0, ...times.values()) }
   }
+
+  // what is drawn while the key is held is what the file has: no page more then than after, and no line of another height once the file is read
+  await check('Enter held where the halves differ, the Pages view: the pages and lines drawn meanwhile are the file\'s', async () => {
+    const file = path.join(root, 'held-enter-halves.docx')
+    writeParagraphs(file, scratch, Array.from({ length: 40 }, (_, i) => { const unlike = UNLIKE_HALVES.find(({ at }) => at === i); return PARAGRAPH(i, unlike?.properties, unlike?.look) }).join(''), CLOSE_STYLE)
+    const id = await page.evaluate((p) => window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: 'halves', localFileName: 'held-enter-halves.docx', localFilePath: p, windowKey: '' }).id, file)
+    const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+    const problems = [], notes = []
+    await waitFor('the text', async () => (await state())?.isIndexComplete && (await state()).blockCount >= 40, 90_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await waitFor('the document open for editing', async () => (await state())?.editorIdle === true, 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('the pages', () => page.evaluate(() => !!document.querySelector('.paged-block[data-block][data-fast-doc-view-text-root]')), 60_000)
+    // from the last to the first: the numbers before are as they were
+    for (const { at, what } of UNLIKE_HALVES) {
+      await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), at)
+      const row = page.locator(`.paged-block[data-block="${at}"]:visible`, { hasText: `שורה ${at} ` }).first()
+      await row.click({ timeout: 15_000 })
+      await page.keyboard.press('End')
+      await page.waitForTimeout(1000)
+      await page.evaluate((at) => {
+        const row = (index) => document.querySelector(`.paged-block[data-block="${index}"]`)
+        const caret = () => { const node = document.getSelection()?.anchorNode; return Number((node?.nodeType === 1 ? node : node?.parentElement)?.closest('.paged-block[data-block]')?.dataset.block ?? -1) }
+        const pages = () => window.__fastDocViewTest.pagesState().estimatedTotalPages
+        window.__heldMeter.caret = () => caret() - at
+        /** The heights of the last new paragraphs shown, by their number, and how many pages there are. */
+        window.__halves = { most: 0, isOn: true, look: () => { const last = caret(); return { pages: pages(), lines: [6, 5, 4, 3].map((back) => { const box = row(last - back)?.firstElementChild?.getBoundingClientRect(); return box ? Math.round(box.height * 4) / 4 : null }) } } }
+        const frame = () => { if (!window.__halves.isOn) return; window.__halves.most = Math.max(window.__halves.most, pages()); requestAnimationFrame(frame) }
+        requestAnimationFrame(frame)
+      }, at)
+      await holdEnter(page)
+      const held = await page.evaluate(() => { window.__halves.isOn = false; return { ...window.__halves.look(), most: window.__halves.most } })
+      await waitFor('every Enter in the file', async () => { const now = await state(); return now.editorIdle === true && now.unacknowledgedDraws === 0 }, 60_000)
+      await page.waitForTimeout(1500)                          // read from the file again
+      const after = await page.evaluate(() => window.__halves.look())
+      notes.push(`${what}: held ${JSON.stringify(held)}, after ${JSON.stringify(after)}`)
+      if (held.most > after.pages + 1) problems.push(`${what}: ${held.most} pages while held, ${after.pages} in the file`)
+      if (held.lines.some((height, i) => height === null || !(height > 0) || Math.abs(height - after.lines[i]) > 0.5)) problems.push(`${what}: lines of ${held.lines} px while held, ${after.lines} after`)
+    }
+    await page.evaluate((one) => window.__khTest.tabStore.closeTab(one, false, true), id)
+    const question = page.locator('.dlg-card:visible', { has: page.locator('.confirm-desc', { hasText: 'held-enter-halves' }) })
+    const isOpen = () => page.evaluate((one) => window.__khTest.tabStore.tabs.some((tab) => tab.id === one), id)
+    await waitFor('the tab closed, or its question', async () => !(await isOpen()) || await question.count() > 0, 15_000)
+    if (await isOpen()) await question.locator('.dlg-btn[data-answer="confirm"]').click({ timeout: 15_000 })
+    log(`RESULT heldEnter.halves ${notes.join('; ')}`)
+    if (problems.length) throw new Error(`${problems.join('; ')} (${notes.join('; ')})`)
+    return notes.join('; ')
+  }, 300_000)
 
   for (const { leg, windows, inPages, what } of [
     { leg: '1windows', windows: 1, inPages: false, what: 'one window' },

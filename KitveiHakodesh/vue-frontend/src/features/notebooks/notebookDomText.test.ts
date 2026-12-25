@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, isDrawnAsFile, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -222,12 +222,48 @@ describe('a page or column break (one character of the text, as the service coun
   it('the line a page draws for the mark after a break is not text', () => {
     const root = draw('<p>ab<span class="page-break"></span><span class="paged-mark-line">\u200B</span></p>')
     expect(domText(root)).toBe('ab\n')
-    expect(splitDrawnParagraph(root, 1)).toEqual(['<p>a</p>', '<p>b<span class="page-break"></span></p>'])
+    expect(splitDrawnParagraph(root, 1)).toEqual(['<p>a</p>', '<p data-enter-read="always">b<span class="page-break"></span></p>'])
+  })
+
+  it('an Enter: what the paragraph says itself of its page stays with the first half, what its style says does not', () => {
+    const [first, second] = splitDrawnParagraph(draw('<p data-keep-next data-page-break-before data-enter-pagination="keep-next">ab</p>'), 1)!
+    expect(first).toBe('<p data-keep-next="" data-page-break-before="" data-enter-pagination="keep-next">a</p>')
+    expect(second).toBe('<p data-keep-next="">b</p>')
+    expect(isDrawnAsFile(first) && isDrawnAsFile(second)).toBe(true)
+  })
+
+  it('an Enter in a style with contextual spacing: the second half has the space the file gives it, and so has a half of that', () => {
+    const [first, second] = splitDrawnParagraph(draw('<p style="margin-top:10pt;margin-bottom:8pt" data-enter-space="-8pt">abc</p>'), 1)!
+    expect(draw(first).querySelector('p')!.style.marginTop).toBe('10pt')
+    expect(draw(second).querySelector('p')!.style.marginTop).toBe('-8pt')
+    expect(draw(splitDrawnParagraph(draw(second), 1)![1]).querySelector('p')!.style.marginTop).toBe('-8pt')
+    expect(isDrawnAsFile(second)).toBe(true)
+  })
+
+  it('an Enter only the file can draw is one to read again: a box, an empty line after a heading, a break in the paragraph', () => {
+    const isKnown = (html: string, offset: number) => splitDrawnParagraph(draw(html), offset)!.every(isDrawnAsFile)
+    expect(isKnown('<p>ab</p>', 1)).toBe(true)
+    expect(isKnown('<p data-enter-read="always">ab</p>', 1)).toBe(false)
+    expect(isKnown('<h1 data-enter-read="end">ab</h1>', 1)).toBe(true)
+    expect(isKnown('<h1 data-enter-read="end">ab</h1>', 2)).toBe(false)
+    expect(isKnown('<p>ab<span class="page-break"></span>c</p>', 1)).toBe(false)
+  })
+
+  it('an empty half has the line of the run it was cut in: the paragraph has none where its runs carry the heights', () => {
+    const html = '<p style="line-height:0"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
+    for (const [offset, empty] of [[2, 1], [0, 0]] as const) {
+      const halves = splitDrawnParagraph(draw(html), offset)!, line = draw(halves[empty]!).querySelector('p')!
+      expect(line.textContent).toBe('')
+      expect([line.style.lineHeight, line.style.fontSize]).toEqual(['1.2', '20pt'])
+      expect(draw(halves[1 - empty]!).querySelector('p')!.style.lineHeight).toBe('0')
+      expect(halves.every(isDrawnAsFile)).toBe(true)
+    }
+    expect(splitDrawnParagraph(draw('<p style="line-height:0">ab</p>'), 2)!.every(isDrawnAsFile)).toBe(false)
   })
 
   it('a break a page before had is one that breaks again in a new drawing', () => {
     const root = draw('<p>ab<span class="page-break paged-break-done"></span>cd</p>')
-    expect(splitDrawnParagraph(root, 4)).toEqual(['<p>ab<span class="page-break"></span>c</p>', '<p>d</p>'])
+    expect(splitDrawnParagraph(root, 4)).toEqual(['<p>ab<span class="page-break"></span>c</p>', '<p data-enter-read="always">d</p>'])
   })
 
   it('a caret after a break that ends the paragraph has a line of its own, counted as nothing', () => {

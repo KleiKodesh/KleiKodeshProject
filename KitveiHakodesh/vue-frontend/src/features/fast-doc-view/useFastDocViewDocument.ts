@@ -15,7 +15,7 @@ import {
 } from '@/webview-host/fastDocViewApi'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { isNoReach, movedPairs, movedReach } from './fastDocViewEditReach'
-import { UNLABELLED_ITEM_ATTRIBUTE } from '@/features/notebooks/notebookDomText'
+import { isDrawnAsFile } from '@/features/notebooks/notebookDomText'
 import { logged } from '@/utils/errorLog'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 
@@ -641,8 +641,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     blockCount.value += newLast - oldLast
     localDelta += newLast - oldLast
     if (draws.length === 0) drawsInFile = signal()
-    // a note's text and a new list item's label come only from the file
-    draws.push({ first, oldLast, newLast, isWhole: !drawn.some(({ html }) => html.includes('note-reference') || html.includes(UNLABELLED_ITEM_ATTRIBUTE)) })
+    draws.push({ first, oldLast, newLast, isWhole: drawn.every(({ html }) => isDrawnAsFile(html)) })
     findDrawnFrom()
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
