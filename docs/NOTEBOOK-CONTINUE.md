@@ -140,3 +140,18 @@ For the user alone: deleting the old temp branches: app
 
 ## Known to the user already
 Page numbers carry on across a new section break, unlike Word. The usage limit stopped all agents on 2026-12-24.
+
+## Found on 2026-12-25 (after the steps they belong to)
+
+- Joined landing (5), golden run 51692350357: its 24 changed page starts were explained one by one (8 are older, FDV 92af0de7:
+  the golden file was never recorded again). Record the golden file AND test-data/paged-golden/letters.txt (missing at 26938b3a, so
+  the head side checks no letters). Known faults that go in with it: 176 (161 letters lost, 88 twice; master never ends),
+  557 (1234 twice: block 5 drawn from its top on two pages). NOTES.md:6554 says 627's block 210 goes to page 24; the layout says 211.
+- Body height falls to 48 px where a header or footer holds a wrapped object or table: 60316.docx (LibreOffice 1 page, ours 16)
+  and tdf135595_HFtableWrap_c12.docx (LibreOffice 1, ours 2). Not new. Needs LibreOffice's rule (hffrm.cxx FormatSize) read in full.
+- Undo next (9) is written fresh on FDV undo-next-2, not merged: far-apart pages in the Pages view, a letter in a table (bytes per
+  key), notes and headers already drawn, .odt start values, Save As keeps undo, a file changed outside. The heading list and
+  paragraph lengths, read whole again after an Enter, are their own step after the Layout tab (10).
+- List items inside table cells: no count is kept, so an item after the table may show another number than Word. Word's and
+  LibreOffice's rule not looked up yet.
+- FDV and app `wip/train` hold steps 5-8 and 12 together.
