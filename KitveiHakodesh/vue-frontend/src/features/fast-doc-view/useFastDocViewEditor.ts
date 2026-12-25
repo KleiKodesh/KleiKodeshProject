@@ -1443,6 +1443,7 @@ export function useFastDocViewEditor(options: {
     awaitingCaret++
     selectionMade.value = null
     isUsersSelection = false
+    typedCaret = null      // where the typing left it is not where it is now (lostTypingCaret)
     lastCaret = placeOnly(place)      // keys flushed while it lands are typed here
     const changes = caretChanges
     const landing = landingCaret = { place, moves: caretMoves }
@@ -4092,7 +4093,7 @@ export function useFastDocViewEditor(options: {
     if (isBrowsersToCopy(cut)) return
     event.preventDefault()
     event.stopPropagation()
-    const captured = captureSelection()
+    const captured = captureSelection(cut)
     if (captured) (cut ? cutCaptured(captured) : copyCaptured(captured)).catch((error) => console.error('[FastDocView] copying the selection failed', error))
   }
 
@@ -4660,7 +4661,7 @@ export function useFastDocViewEditor(options: {
     closingInputs += batches.length
     letCaretsGo()
     caretsLetGo = new Promise((resolve) => { letCaretsGo = resolve })
-    const lost: Promise<number>[] = []
+    let lost = 0
     batches.forEach(({ moves, keys }, index) => {
       const isLast = index === batches.length - 1
       const asked: [Place, Place] | null = leftPlaces(moves) ?? selectedNow() ?? (lastCaret && [{ ...lastCaret }, { ...lastCaret }])
@@ -4674,13 +4675,8 @@ export function useFastDocViewEditor(options: {
         const left = leftAt.get(moves)
         const places = modelRangeFor(moves) ?? (left && !isLostRange(left) ? left.places : asked)
         const typed = await typeClosingKeys(keys.filter((input) => !isLost(input)), places, keys.filter((input) => isLost(input) && !input.isRepeat).length)
-        lost.push(typed.lost)
-        // one total (not awaited: the close goes on once they are queued)
-        if (isLast) void Promise.all(lost).then((counts) => {
-          const count = counts.reduce((sum, one) => sum + one, 0)
-          if (count) tellKeysDropped(count)
-        })
-        else await typed.lost      // (the places after them are moved by then)
+        lost += typed.lost
+        if (isLast && lost) tellKeysDropped(lost)      // one total
         const at = typed.caret
         if (!composing || !isLast) return at && { ...at, inModel: true }
         if (at && caretMoves === moves) lastCaret = { ...placeOnly(at), inModel: true }
@@ -4707,33 +4703,44 @@ export function useFastDocViewEditor(options: {
   /**
    * Types keys left at close, in order, from `places`, a selection there replaced by the first (null: not known, they are dropped). A cut reads its range (documentEnd: a couple
    * of blocks) and writes the clipboard first: the keys after it are typed once that is done, so none overtakes it. A composed word the same.
-   * Resolves with where they all left the caret (null: none was made), and, once their edits are made, how many were not.
+   * Resolves once their edits are made, as every input does (told before that, the caret would go through them again: onSpliced); the edits a
+   * close queues after it wait for these in the owner's queue anyway. Where they all left the caret (null: none was made), and how many were not made.
    */
-  async function typeClosingKeys(keys: FastDocViewReplayedInput[], places: readonly [Place, Place] | null, dropped: number): Promise<{ caret: Place | null; lost: Promise<number> }> {
+  async function typeClosingKeys(keys: FastDocViewReplayedInput[], places: readonly [Place, Place] | null, dropped: number): Promise<{ caret: Place | null; lost: number }> {
     const sent: Promise<boolean>[] = []
     const ends = places && !places[0].isLost && !places[1].isLost ? places.map((place) => closingCaret(place)) : [null, null]
     let at = ends[0] ? ends[1]! : null, hasTyped = false
     let over = ends[0] && at && !samePlace(ends[0], at) ? ends[0] : null, isEmptied = !!places && isEmptiedAt(places[0])
+    // the caret is told from where the first of them went in, which another view's edits move till they are made
+    let base = (over ?? at) && { was: placeOnly((over ?? at)!), now: follow({ ...(over ?? at)! })[0] }
+    const isMade = async () => {
+      await Promise.all(sent)
+      if (!at || !base) return
+      const { was, now } = base
+      at = { ...at, block: at.block + now.block - was.block, offset: at.block === was.block ? at.offset + now.offset - was.offset : at.offset, ...(now.isLost && { isLost: now.isLost }) }
+    }
+    const goesOnFrom = (place: Place | null) => { at = place; base = place && { was: placeOnly(place), now: follow({ ...place })[0] } }
     for (const input of keys) {
       const from = over, isNothingLeft = isEmptied
       over = null
       isEmptied = false
       if (input.cut) {
         // not made (refused, its text changed, the clipboard or the service failed): the text is still there, and no key is typed before it
-        at = await closingCut(input.cut)
+        goesOnFrom(await closingCut(input.cut))
         hasTyped = !!at
         if (!at) dropped++
         continue
       }
       if (input.word) {
+        await isMade()
         const [before] = at ? follow({ ...at }) : [null]
         try {
           const after = await putWord(input.word, input.data ?? '', !!input.action, hasTyped ? before : null, closingReplace(input))
-          at = after ?? before
+          goesOnFrom(after ?? before)
           hasTyped ||= !!after
         } catch (error) {
           console.warn('[FastDocView] a word composed while closing was not put in', { length: input.data?.length, error })
-          at = before
+          goesOnFrom(before)
           dropped++
         } finally { input.onTaken?.() }
         continue
@@ -4776,8 +4783,9 @@ export function useFastDocViewEditor(options: {
     if (dropped) {
       console.warn(`[FastDocView] ${dropped} key(s) typed while closing were dropped`)
     }
+    await isMade()
     // with those the service refused
-    return { caret: hasTyped ? at : null, lost: Promise.all(sent).then((made) => dropped + made.filter((one) => !one).length) }
+    return { caret: hasTyped ? at : null, lost: dropped + (await Promise.all(sent)).filter((one) => !one).length }
   }
 
   /** putWord's edit at a close: no frames are awaited, as for the cut below. */
