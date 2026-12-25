@@ -99,10 +99,27 @@ function isWhitespace(ch: string | undefined): boolean {
   return code === CODE_SPACE || code === CODE_TAB || code === CODE_LF || code === CODE_CR
 }
 
-// Shared by both quote-boundary checks except for the '>' / '<' asymmetry.
-function isCommonQuoteBoundary(ch: string | undefined): boolean {
-  if (ch === undefined) return false
-  return ch === ',' || ch === '.' || ch === '"' || ch === '\u05F4' || isWhitespace(ch)
+/** Tags that end a word: blocks, and a footnote mark set right against one. */
+const WORD_END_TAG = /^<\/?(?:div|p|br|li|tr|td|th|h[1-6]|section|article|blockquote|sup|sub|img)\b/i
+
+/**
+ * Index of the nearest character from `index` (inclusive) going `step`, past marks and inline
+ * formatting tags. Stops on the tag's bracket at a tag that ends a word; -1 or the length at
+ * the edge of the string.
+ */
+function indexInWord(source: string, index: number, step: 1 | -1): number {
+  let i = index
+  while (i >= 0 && i < source.length) {
+    const ch = source[i]
+    if (ch === (step === 1 ? '<' : '>')) {
+      const other = step === 1 ? source.indexOf('>', i) : source.lastIndexOf('<', i)
+      if (other === -1) return i
+      if (WORD_END_TAG.test(source.slice(Math.min(i, other), Math.max(i, other) + 1))) return i
+      i = other + step
+    } else if (isTransparent(ch)) i += step
+    else break
+  }
+  return i
 }
 
 /**
@@ -118,14 +135,13 @@ function isCommonQuoteBoundary(ch: string | undefined): boolean {
  * Hebrew letter follows before the word ends.
  */
 function isAbbreviationQuote(source: string, quoteIndex: number, length: number, quoteLength = 1): boolean {
-  // Vowel points and direction marks (U+200E after the gershayim) are not letters but
-  // do not end the word either, so the neighbours are looked for past them.
-  if (!isHebrewLetter(visibleBefore(source, quoteIndex))) return false
-  const after = visibleIndexFrom(source, quoteIndex + quoteLength, length)
-  if (!isHebrewLetter(after < length ? source[after] : undefined)) return false
+  // Looked for past vowel points, direction marks and formatting tags: Word splits one word
+  // into several runs, so a tag around the mark does not end the word.
+  if (!isHebrewLetter(source[indexInWord(source, quoteIndex - 1, -1)])) return false
+  const after = indexInWord(source, quoteIndex + quoteLength, 1)
+  if (!isHebrewLetter(source[after])) return false
   // Exactly one trailing letter => the next visible position must end the word.
-  const next = visibleIndexFrom(source, after + 1, length)
-  return !isHebrewLetter(next < length ? source[next] : undefined)
+  return !isHebrewLetter(source[indexInWord(source, after + 1, 1)])
 }
 
 const BLOCK_TAG = /^<\/?(?:div|p|br|li|tr|td|th|h[1-6]|section|article|blockquote)\b/i
@@ -310,18 +326,6 @@ export function cleanHebrewText(html: string, flags: number = CLEAN_TEXT_LEGACY)
     if (character === '&') {
       if (source.startsWith('&quot;', specialIndex)) {
         const quoteEnd = specialIndex + 6
-        const previousCharacter = specialIndex > 0 ? source[specialIndex - 1] : undefined
-        const nextCharacter = quoteEnd < length ? source[quoteEnd] : undefined
-
-        const precededByBoundary =
-          previousCharacter === undefined ||
-          previousCharacter === '>' ||
-          isCommonQuoteBoundary(previousCharacter)
-        const followedByBoundary =
-          nextCharacter === undefined ||
-          nextCharacter === '<' ||
-          isCommonQuoteBoundary(nextCharacter)
-
         // The entity spans 6 chars, so its neighbours are not adjacent in
         // `source` the way a literal quote's are — check them directly.
         const isAbbreviation = isAbbreviationQuote(source, specialIndex, length, 6)
@@ -329,7 +333,7 @@ export function cleanHebrewText(html: string, flags: number = CLEAN_TEXT_LEGACY)
         if (keepQuotes) {
           output.push('&quot;')
           lastOutputChar = ';'
-        } else if (!(precededByBoundary || followedByBoundary) && isAbbreviation) {
+        } else if (isAbbreviation) {
           output.push('"')
           lastOutputChar = '"'
         }
@@ -348,21 +352,9 @@ export function cleanHebrewText(html: string, flags: number = CLEAN_TEXT_LEGACY)
     // ── Literal double-quote ─────────────────────────────────────────────
     if (character === '"' || character === '\u05F4') {
       const quoteEnd = specialIndex + 1
-      const previousCharacter = specialIndex > 0 ? source[specialIndex - 1] : undefined
-      const nextCharacter = quoteEnd < length ? source[quoteEnd] : undefined
-
-      const precededByBoundary =
-        previousCharacter === undefined ||
-        previousCharacter === '>' ||
-        isCommonQuoteBoundary(previousCharacter)
-      const followedByBoundary =
-        nextCharacter === undefined ||
-        nextCharacter === '<' ||
-        isCommonQuoteBoundary(nextCharacter)
-
       if (
         keepQuotes ||
-        (!(precededByBoundary || followedByBoundary) && isAbbreviationQuote(source, specialIndex, length))
+        (isAbbreviationQuote(source, specialIndex, length))
       ) {
         output.push(character)
         lastOutputChar = character

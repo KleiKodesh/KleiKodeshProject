@@ -183,3 +183,24 @@ describe('cleanHebrewText - separate options', () => {
     expect(cleanHebrewText(`${ALEF}${PATAH}, ${BET}`, 0)).toBe(`${ALEF}${PATAH}, ${BET}`)
   })
 })
+
+describe('gershayim in a word split into runs', () => {
+  const remove = MARK_MODE.REMOVE << MARK_QUOTES.shift
+  const runs = (...parts: string[]) => parts.map((p) => `<span>${p}</span>`).join('')
+  const text = (html: string) => cleanHebrewText(html, remove).replace(/<[^>]+>/g, '')
+
+  it('keeps the gershayim of an acronym', () => {
+    expect(text(runs('בדיק', '"', 'ה'))).toBe('בדיק"ה')
+    expect(text(runs('בדיק', '&quot;', 'ה'))).toBe('בדיק"ה')
+    expect(text(runs('רשב"', 'א'))).toBe('רשב"א')
+  })
+
+  it('still drops quotation marks', () => {
+    expect(text(runs('אמר ', '"', 'שלום', '"', ' רב'))).toBe('אמר שלום רב')
+    expect(text(runs('ו', '"', 'א', 'ין'))).toBe('ואין')
+    expect(text(runs('בדיק', '"', ' ה'))).toBe('בדיק ה')
+    expect(text(runs('בדיק ', '"', 'ה'))).toBe('בדיק ה')
+    expect(text('<p>אב</p><p>"ג</p>')).toBe('אבג')
+    expect(text('אמר "שלום"<sup>א</sup> רב')).toBe('אמר שלוםא רב')
+  })
+})
