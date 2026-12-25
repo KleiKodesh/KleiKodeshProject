@@ -89,6 +89,8 @@ export interface FastDocViewReplayedInput {
   action?: () => void
   /** A cut queued with its range taken at the key press (run at close too, as one copy + replace). */
   cut?: CapturedCut
+  /** Called when the input is taken out of the queue unmade (its keys dropped, or typed another way at close). */
+  onTaken?: () => void
   /** The refusals told when the key was pressed; `isRepeat`: a held key's. */
   refusals?: number
   isRepeat?: boolean
@@ -1069,7 +1071,7 @@ export function useFastDocViewEditor(options: {
     }
     if (!places) {
       const taken = replay.takeAll()
-      for (const left of [input, ...taken]) if (left.cut) cuts.delete(left.cut)
+      for (const left of [input, ...taken]) { if (left.cut) cuts.delete(left.cut); left.onTaken?.() }
       const dropped = taken.length + 1
       console.warn(`[FastDocView] ${dropped} typed key(s) dropped: the caret did not land in the text`)
       tellKeysDropped(dropped)
@@ -2867,9 +2869,9 @@ export function useFastDocViewEditor(options: {
     }))
   }
 
-  /** `isForSelection`: it takes what is selected - not carried out when an edit asked for before it is refused meanwhile. */
-  function inTurn(action: () => void, isForSelection = false): void {
-    if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action, ...(isForSelection ? { refusals, isRepeat: isKeyRepeat } : {}) })
+  /** `isForSelection`: it takes what is selected - not carried out when an edit asked for before it is refused meanwhile. `onTaken`: as FastDocViewReplayedInput's. */
+  function inTurn(action: () => void, isForSelection = false, onTaken?: () => void): void {
+    if (awaitingCaret > 0 || replay.pending) replay.push({ type: 'action', data: null, action, onTaken, ...(isForSelection ? { refusals, isRepeat: isKeyRepeat } : {}) })
     else action()
   }
 
@@ -3267,6 +3269,7 @@ export function useFastDocViewEditor(options: {
   function flushWaitingKeys(): Promise<void> {
     const waiting = replay.takeAll()
     if (waiting.length === 0) return Promise.resolve()
+    for (const input of waiting) input.onTaken?.()
     // after the edit running now has reached the session (the keys were typed after it), from where it left the caret
     return editsDone.then(() => {
       const isLost = (input: FastDocViewReplayedInput) => input.refusals !== undefined && input.refusals !== refusals
@@ -3716,7 +3719,7 @@ export function useFastDocViewEditor(options: {
           else sent?.done()
         }
       }, false, opens)
-    })
+    }, false, sent?.done)
   }
 
   /** Run formatting over the selection (a caret alone: nothing to format, told so). */
@@ -3776,7 +3779,7 @@ export function useFastDocViewEditor(options: {
             console.error('[FastDocView] setting the caret format after the queued keys failed', error)
           }
         }).finally(() => { pendingInputs--; isSet() })
-      })
+      }, false, isSet)
       return true
     }
     placeCaretFormat(caret[0], format, clear)

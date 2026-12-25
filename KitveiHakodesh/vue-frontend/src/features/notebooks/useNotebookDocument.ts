@@ -572,7 +572,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           view.failed = true
           paragraphTexts.clear()
         }
-        // skipped, or its text changed before its turn: never sent
+        // skipped, or its text changed before its turn: the file is as it was (not sent, or refused and, the file opened again, not sent once more)
         if (!(error instanceof NotebookTypingSkipped || error instanceof FastDocViewTextChanged)) await tellIfChanged()
         throw error
       } finally {
