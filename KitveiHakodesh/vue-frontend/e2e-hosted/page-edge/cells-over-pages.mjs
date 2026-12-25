@@ -1,4 +1,4 @@
-// Tab / Shift+Tab over a page's edge inside a table, in real Chromium: the real Pages view (PagedViewHost, its scroller, the paginator), the real
+// Tab / Shift+Tab over a page's edge inside a table, and the caret an undo leaves in a paragraph cut over pages, in real Chromium: the real Pages view (PagedViewHost, its scroller, the paginator), the real
 // useFastDocViewPagedEditing and useFastDocViewEditor, over a document made here. The cell selected is always one a page shows, inside the window.
 //   node e2e-hosted/page-edge/cells-over-pages.mjs        (as edge.mjs)
 import { serve, load, app } from './vite.mjs'
@@ -26,7 +26,7 @@ async function open(before, tableHtml) {
     const kindOf = (block) => block === table ? 'table' : 'paragraph', nothing = () => {}
     const source = { knownBlockCount: () => html.length, isIndexComplete: () => true, scan: async () => html.length, stylesheet: '', isRightToLeft: false, sections: [{ ...DEFAULT_SECTION }],
       weights: Int32Array.from(html, () => 1), renderBlocks: async (first, count) => html.slice(first, first + count).map((one, i) => ({ index: first + i, html: one })) }
-    const session = { filePath: 'x.docx', edit: async () => { throw new Error('no edit is made here') }, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {},
+    const session = { filePath: 'x.docx', edit: async (request) => { if (request.action !== 'undo') throw new Error('no edit is made here'); return window.undone }, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {},
       selectionText: async () => '', noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
     const fastDocument = { blockAt: (block) => block < html.length ? { kind: kindOf(block), html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: nothing,
       refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
@@ -36,8 +36,9 @@ async function open(before, tableHtml) {
       let editor = null
       const paged = useFastDocViewPagedEditing({ host, editor: () => editor, pages: () => pages.value, onBlocksChanged: () => nothing, isFileBehind: () => false, blockHtml: (block) => html[block] })
       editor = useFastDocViewEditor({ session, fastDocument, host, blockElement: paged.blockElement, copyShowing: paged.copyShowing, renumbered: paged.renumbered, isShownAt: paged.isShownAt,
-        revealIndex: (block, offset) => { void pages.value?.revealBlock(block, offset && paged.pageOffset(block, offset), offset === undefined ? undefined : (page) => paged.sideOf(page, block, offset)) }, scrollToIndex: (block) => { void pages.value?.jumpToBlock(block) } })
+        revealIndex: (block, offset) => { return pages.value?.revealBlock(block, offset && paged.pageOffset(block, offset), offset === undefined ? undefined : (page) => paged.sideOf(page, block, offset)) }, scrollToIndex: (block) => { void pages.value?.jumpToBlock(block) } })
       window.pages = () => pages.value
+      window.undo = (undone) => { window.undone = undone; editor.undo() }
       window.pageOffset = paged.pageOffset
       return () => h('div', { style: 'position:fixed;inset:0;display:flex;flex-direction:column' }, [h(PagedViewHost, { ref: pages, openSource: async () => source, zoom: 100, initialBlock: 0, editable: true, pageFilled: paged.pageFilled })])
     } })
@@ -59,6 +60,19 @@ async function open(before, tableHtml) {
       return cell ? { row: cell.parentElement.rowIndex, cell: cell.cellIndex, selected: getSelection().toString().trim(), onPage: r.top >= body.top - 2 && r.bottom <= body.bottom + 2 && r.left >= body.left - 2 && r.left <= body.right + 400,
         inView: r.bottom > view.top && r.top < view.bottom, page: cell.closest('.paged-page').dataset.offset, scroll: document.querySelector('.windowed-scroller-viewport').scrollTop,
         pages: [...document.querySelectorAll('.paged-page')].map((one) => `${one.dataset.block}:${one.dataset.offset}`).join(' ') } : null
+    }
+    /** The ends of the selection: their place, and whether the page they are on shows it, in the window. */
+    window.ends = () => {
+      const selection = getSelection(), view = document.querySelector('.windowed-scroller-viewport').getBoundingClientRect()
+      return [[selection.anchorNode, selection.anchorOffset], [selection.focusNode, selection.focusOffset]].map(([node, offset]) => {
+        const block = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.paged-block')
+        if (!block) return null
+        const range = document.createRange()
+        range.setStart(node, offset)
+        const box = range.getClientRects()[0], body = block.closest('.paged-page-body').getBoundingClientRect()
+        return { block: Number(block.dataset.block), offset: dom.domOffset(block, node, offset), page: block.closest('.paged-page').dataset.offset,
+          onPage: !!box && box.top >= body.top - 2 && box.bottom <= body.bottom + 2 && box.left >= body.left - 2 && box.left <= body.right + 2, inView: !!box && box.top >= view.top - 1 && box.bottom <= view.bottom + 1 }
+      })
     }
     const vueApp = createApp(App)
     vueApp.config.globalProperties.$t = (key) => key
@@ -118,6 +132,29 @@ async function steps(page, key, want) {
   await page.waitForFunction((block) => window.select(block, 0), 20, { timeout: 10_000 })
   const began = Date.now(), failed = await steps(page, 'Tab', Array.from({ length: 40 }, (_, i) => [(i + 1) >> 1, (i + 1) % 2])), took = Date.now() - began
   check('Tab through a table wider than the text area: each cell in the window, none waited for', !failed && took < 6000, failed ?? `${took} ms for 40 cells`)
+  await page.close()
+}
+// an undo's caret, and its selection, in a paragraph cut over pages: on the page that shows the place, brought into the window
+{
+  const text = Array.from({ length: 4000 }, (_, i) => `w${i}`).join(' '), block = 30
+  const page = await open(block, `<p>${text}</p>`)
+  const offsets = await page.evaluate(() => [...document.querySelectorAll('.paged-page')].length)
+  const go = async (name, start, end) => {
+    await page.evaluate(([block, start, end]) => window.undo({ blockCount: 0, caretBlock: block, caretOffset: end, ...(start === end ? {} : { selectionStartBlock: block, selectionStartOffset: start }) }), [block, start, end])
+    const isThere = await page.waitForFunction(([block, start, end]) => {
+      const ends = window.ends()
+      return ends[0]?.block === block && ends[0].offset === start && ends[1].block === block && ends[1].offset === end && ends[1].onPage && ends[1].inView
+    }, [block, start, end], { timeout: 5000 }).catch(() => null)
+    check(`an undo's ${name}`, !!isThere, JSON.stringify([start, end, offsets, await page.evaluate(() => window.ends())]))
+  }
+  await page.evaluate(() => window.pages().revealBlock(0, 0))
+  await page.waitForFunction(() => window.select(0, 0), null, { timeout: 10_000 })
+  const at = (word) => text.indexOf(`w${word} `)
+  await go('caret three pages down', at(3700), at(3700))
+  await go('caret back up on the paragraph\'s first page', at(5), at(5))
+  await go('caret a page on', at(1500), at(1500))
+  await go('selection on another page', at(3000), at(3010))
+  await go('selection over a page\'s edge', at(100), at(1500))
   await page.close()
 }
 await browser.close(); await server.close()

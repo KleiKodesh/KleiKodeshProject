@@ -162,7 +162,7 @@ export function useFastDocViewEditor(options: {
    * Brings a row into view (the caret's after an edit). The Pages view: the page showing the text at `offset`; one the scroller has already
    * stays where it is (it may be just beside the view), the caret's own line is shown once drawn (revealCaretLine).
    */
-  revealIndex: (index: number, offset?: number) => void
+  revealIndex: (index: number, offset?: number) => Promise<unknown> | void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
   scrollToIndex: (index: number, align: 'start' | 'end') => void
   /** How often the view was sent elsewhere (a jump asked for, the wheel): an edit made before that does not bring its caret into view. */
@@ -787,7 +787,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; tries < 300 && userActs === acts; tries++) {
       await nextFrame()
       if (blocks.every(isDrawn) && (tries >= 60 || drawingsOf(blocks).some((html, index) => html !== null && html !== before[index]))) return
-      if (tries === 0 && !target.selected && viewSent() === sent && !blockElement(blocks[0]!)) options.revealIndex(blocks[0]!)
+      if (tries === 0 && !target.selected && viewSent() === sent && !blockElement(blocks[0]!)) bringIn(blocks[0]!)
     }
   }
   /**
@@ -1498,7 +1498,7 @@ export function useFastDocViewEditor(options: {
           const isSentElsewhere = viewSent() !== sent
           // a key typed after the view went elsewhere: it waits for no row that is not there, it brings its own caret back (typeReplayed)
           if (isSentElsewhere && !isShown && replay.pending) { leaveCaretUndrawn(place); return false }
-          if (tries === 0 && !isSentElsewhere && !place.isKept) options.revealIndex(place.block, place.offset)
+          if (tries === 0 && !isSentElsewhere && !place.isKept) bringIn(place.block, place.offset)
           await nextFrame()
         }
         const element = blockElement(place.block)
@@ -1562,12 +1562,31 @@ export function useFastDocViewEditor(options: {
     const selection = hostWindow.getSelection()!, node = selection.focusNode!, at = selection.focusOffset
     if (options.isShownAt?.(node, at, true) === false) {
       const place = placeOf(node, at)
-      if (place) { caretUndrawn = viewSent(); options.revealIndex(place.block, place.offset) }
+      if (place) { caretUndrawn = viewSent(); bringIn(place.block, place.offset) }
       return
     }
+    lineShownAt = bringsRunning > 0 ? viewSent() : null
     const view = root.getBoundingClientRect()
     if (rect.bottom > view.bottom) root.scrollTop += rect.bottom - view.bottom + 8
     else if (rect.top < view.top) root.scrollTop -= view.top - rect.top + 8
+  }
+
+  /** Rows or pages on their way into view (bringIn), and `viewSent` when the caret's line was brought into view meanwhile, or null. */
+  let bringsRunning = 0, lineShownAt: number | null = null
+  /**
+   * revealIndex. The Pages view goes to the page's start and ends there after the page is drawn: a caret's line brought into view meanwhile is
+   * looked at again then. (VS Code moves the view once, to the cursor's own line: viewLines.ts _computeScrollTopToRevealRange; ours is not known before its page is drawn.)
+   */
+  function bringIn(index: number, offset?: number): void {
+    const moving = options.revealIndex(index, offset)
+    if (!moving) return
+    bringsRunning++
+    void moving.then(() => {
+      bringsRunning--
+      if (lineShownAt === null || lineShownAt !== viewSent()) return
+      lineShownAt = null
+      revealCaretLine()
+    })
   }
 
   /** The caret is to be brought into view once a page shows its line (revealCaretLine): `viewSent` then, or null. */
@@ -3102,7 +3121,7 @@ export function useFastDocViewEditor(options: {
     const last = { block, offset: domOffset(root, to, to.childNodes.length) }
     // Pages: the cell is on a page not drawn now (the table goes on there): brought in, by where the pages start
     for (let frame = 0; frame < 40 && options.copyShowing?.(block, last.offset) === null && host.value; frame++) {
-      if (frame === 0) options.revealIndex(block, first.offset)
+      if (frame === 0) bringIn(block, first.offset)
       await nextFrame()
     }
     if (!selectPlaces(first, last)) return null
@@ -3270,7 +3289,7 @@ export function useFastDocViewEditor(options: {
       return { block: target ? at.block : beside, offset: put }
     }
     return landWhenDrawn(land, (frame) => {
-      if (!target) { if (frame === 0) options.revealIndex(beside) }
+      if (!target) { if (frame === 0) bringIn(beside) }
       else host.value!.scrollTop += (down ? 1 : -1) * host.value!.clientHeight / 2
     }, extend)
   }
@@ -3528,7 +3547,7 @@ export function useFastDocViewEditor(options: {
    * row brought into view and waited for (a row mounts a frame later). False when it has none or was not drawn in 60 frames.
    */
   async function caretToNoteReference(block: number, kind: FastDocViewNoteKind, forward: boolean): Promise<boolean> {
-    options.revealIndex(block)
+    bringIn(block)
     for (let tries = 0; tries < 60; tries++) {
       const row = blockElement(block)?.closest(BLOCK_ROW)
       if (row) {
@@ -4562,7 +4581,7 @@ export function useFastDocViewEditor(options: {
       revealCaretLine()
       return to
     }
-    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) options.revealIndex(to.block, to.offset) }, extend)
+    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) bringIn(to.block, to.offset) }, extend)
     return true
   }
 
@@ -4994,7 +5013,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; before && ends.length && tries < 60 && userActs === actsBefore && host.value?.isConnected; tries++) {
       const now = drawingsOf(ends)
       if (now.every((html) => html !== null) && now.some((html, index) => html !== before[blocks.indexOf(ends[index]!)])) break
-      if (tries === 0 && !target.selected && viewSent() === sent) options.revealIndex(range[0].block, range[0].offset)
+      if (tries === 0 && !target.selected && viewSent() === sent) bringIn(range[0].block, range[0].offset)
       await nextFrame()
     }
     // the document closed meanwhile: the selection is someone else's
