@@ -126,10 +126,22 @@ static class CompletionCluesBench
             else if (line.StartsWith("@@")) prevPara = line[2..];
             else if (docs.Count > 0) docs[^1].Paras.Add((prevPara.Length > 400 ? prevPara[^400..] : prevPara, line));
         }
+        static string Loose(string w) => new string(w.Where(c => c != 'י' && c != 'ו').Select(c => c switch { 'ך' => 'כ', 'ם' => 'מ', 'ן' => 'נ', 'ף' => 'פ', 'ץ' => 'צ', _ => c }).ToArray());
+        static bool SamePassage(List<string> got, List<string> expect)
+        {
+            int n = Math.Min(got.Count, expect.Count); if (n == 0) return false;
+            if (Loose(got[0]) != Loose(expect[0])) return false;
+            var e = expect.Take(n + 2).Select(Loose).ToHashSet();
+            return got.Take(n).Count(g => e.Contains(Loose(g))) * 2 >= n + 1;
+        }
+        long passageShown = 0, passageQuotes = 0, keysToPassage = 0, quoteKeys = 0;
         static string Norm(string w) => new string(w.Where(char.IsLetter).ToArray());
         var lines = new string[docs.Count];
+        long[] okAt = new long[9];   // [n]: shown keystrokes whose first n offered words are all right (offer cut to n words)
         long[] byR = new long[7], byW = new long[7], fR = new long[7], fW = new long[7];   // by quote words already typed (6 = 6+): every shown keystroke, and the first one
         long keys = 0, shown = 0, right = 0, wrong = 0, firstRight = 0, firstWrong = 0, firstWord = 0, none = 0, withBook = 0;
+        bool anchorQuote = Environment.GetEnvironmentVariable("BENCH_ANCHOR_QUOTE") == "1";
+        Console.WriteLine($"MODE anchor at quote start: {anchorQuote}");
         var sw = Stopwatch.StartNew();
         Parallel.For(0, docs.Count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, d =>
         {
@@ -151,7 +163,7 @@ static class CompletionCluesBench
                     if (body.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 4) { open = close; continue; }
                     string ctx = para[..(open + 1)];
                     var words = body.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Norm).ToList();
-                    string first = "-", detail = ""; int qr = 0, qw = 0; LibraryCompletion session = null; string key = "";
+                    bool passageSeen = false; Interlocked.Add(ref quoteKeys, body.Length); string first = "-", detail = ""; int qr = 0, qw = 0; LibraryCompletion session = null; string key = "";
                     for (int pos = 1; pos <= body.Length; pos++)
                     {
                         string text = ctx + body[..pos]; Interlocked.Increment(ref keys);
@@ -159,7 +171,11 @@ static class CompletionCluesBench
                         var (earlier, window) = Clues.ContextOf(full);
                         var clue = Clues.Read(window, earlier, catalog, CommentariesOf, baseSet.Contains, default);
                         if (clue.Books.Count == 0 && Clues.CommentatorNamed(full, nbComm, catalog, default) is long named) clue = clue with { Books = new[] { named } };
-                        if (session == null || key != clue.Key) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases) }); key = clue.Key; }
+                        // BENCH_ANCHOR_QUOTE=1: the phrase must start at the quote's start (min words = the quote's finished words)
+                        int typedWords = body[..pos].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length - (char.IsWhiteSpace(body[pos - 1]) ? 0 : 1);
+                        int minWords = anchorQuote ? Math.Max(2, typedWords) : 2;
+                        string want = clue.Key + "#" + minWords;
+                        if (session == null || key != want) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases), MinWords = minWords }); key = want; }
                         if (session == null) break;   // no index
                         var r = session.Complete(text);
                         if (r == null || r.Words.Count == 0) continue;
@@ -169,6 +185,8 @@ static class CompletionCluesBench
                         var got = r.Words.Select(Norm).ToList();
                         int k = 0; while (k < got.Count && k < expect.Count && got[k] == expect[k]) k++;
                         bool ok = k == got.Count || k == expect.Count;
+                        if (SamePassage(got, expect)) { Interlocked.Increment(ref passageShown); if (!passageSeen) { passageSeen = true; Interlocked.Increment(ref passageQuotes); Interlocked.Add(ref keysToPassage, pos); } }
+                        for (int n = 1; n <= 8; n++) if (k >= Math.Min(n, Math.Min(got.Count, expect.Count))) Interlocked.Increment(ref okAt[n]);
                         int b = Math.Min(done, 6);
                         Interlocked.Increment(ref (ok ? byR : byW)[b]);
                         if (first == "-") Interlocked.Increment(ref (ok ? fR : fW)[b]);
@@ -193,6 +211,8 @@ static class CompletionCluesBench
         Console.WriteLine();
         Console.WriteLine($"TOTAL sample | documents {docs.Count} (book from path {withBook}) | quotes {firstRight + firstWrong + none}: first suggestion right {firstRight}, wrong {firstWrong} (first word right {firstWord}), none {none} | keystrokes {keys} shown {shown} right {right} wrong {wrong}");
         for (int b = 0; b < 7; b++) Console.WriteLine($"TOTAL words typed {b}{(b == 6 ? "+" : "")}: first suggestion right {fR[b]} wrong {fW[b]} | keystrokes right {byR[b]} wrong {byW[b]}");
+        Console.WriteLine($"TOTAL passage | shown keystrokes offering the quoted passage {passageShown} of {shown} | quotes where it was offered {passageQuotes} of {firstRight + firstWrong + none}, after {(passageQuotes > 0 ? (double)keysToPassage / passageQuotes : 0):F1} letters on average | quote letters {quoteKeys}");
+        for (int n = 1; n <= 8; n++) Console.WriteLine($"TOTAL offer cut to {n} words: keystrokes right {okAt[n]} of {shown}");
         Console.WriteLine($"TIME typing {sw.Elapsed.TotalMinutes:F1} min");
         return 0;
     }

@@ -38,8 +38,9 @@ Issue #385 is closed and answered.
 ## Next steps, in landing order
 Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished work saved at the pause (next section).
 1. FONTS: DONE, landed 2026-12-25 (FDV c08470fe, app 8a8fc1911; the check of the next master commit, 51686357591, is green).
-2. UNDONE LETTER: app wip/undo-redraw-3 (on top of 3 + 4); QA of 2026-12-25 found places wrong with two views in one paragraph, being
-   fixed. On top of it, local only until pushed: undo-caret (the undo step keeps the caret; an undone deleted selection is selected again).
+2. UNDONE LETTER: LANDED 2026-12-25 (app 612d4e487). UNDO CARET on top of it (an undone deletion, replacement or format of a selection
+   selects it again): app wip/undo-caret-app-2 9660e29f3, FDV wip/undo-caret-2 679789dd; local checks green, live 51713183753 /
+   51713185930, branch check 51713188244 and QA running; land when green (FDV first).
 3. ONE FETCH and 4. SECTION MARK NUMBER: LANDED 2026-12-25 (app 3cb07b9e7, FDV 608eeabd); full live 51694199001 154 of 154.
    Left open: with a second window, held Enter makes that window ask 519 times and the presses reach the file only after 6.4 s
    (51693720889; one window: 4 asks, 0.6 s), being looked into; Pages view: steps 8 and 12.
@@ -140,3 +141,40 @@ For the user alone: deleting the old temp branches: app
 
 ## Known to the user already
 Page numbers carry on across a new section break, unlike Word. The usage limit stopped all agents on 2026-12-24.
+
+## Found on 2026-12-25 (after the steps they belong to)
+
+- Joined landing (5), golden run 51692350357: its 24 changed page starts were explained one by one (8 are older, FDV 92af0de7:
+  the golden file was never recorded again). Record the golden file AND test-data/paged-golden/letters.txt (missing at 26938b3a, so
+  the head side checks no letters). Known faults that go in with it: 176 (161 letters lost, 88 twice; master never ends),
+  557 (1234 twice: block 5 drawn from its top on two pages). NOTES.md:6554 says 627's block 210 goes to page 24; the layout says 211.
+- Body height falls to 48 px where a header or footer holds a wrapped object or table: 60316.docx (LibreOffice 1 page, ours 16)
+  and tdf135595_HFtableWrap_c12.docx (LibreOffice 1, ours 2). Not new. Needs LibreOffice's rule (hffrm.cxx FormatSize) read in full.
+- Undo next (9) is written fresh on FDV undo-next-2, not merged: far-apart pages in the Pages view, a letter in a table (bytes per
+  key), notes and headers already drawn, .odt start values, Save As keeps undo, a file changed outside. The heading list and
+  paragraph lengths, read whole again after an Enter, are their own step after the Layout tab (10).
+- List items inside table cells: no count is kept, so an item after the table may show another number than Word. Word's and
+  LibreOffice's rule not looked up yet.
+- FDV and app `wip/train` hold steps 5-8 and 12 together.
+- State 2026-12-25 05:05: `wip/train` (app 420785400, FDV aee9a50f, scroller dd60014 = wip/keep-rows-3) passed the full live 51709539659,
+  133 of 133, and its branch check; it lands once the golden run is recorded (805 documents: none loses more letters, 38 fewer).
+  Held Enter: continuous view as Monaco, one and two windows; Pages view 1.6 s a key: fix in work on FDV / app `train` (2438332b / 5a23c2513).
+- A key in a big table (24 ms in 2,000 rows) is being cut to its row: steps 1 undo step names only the changed range, 2 row index in
+  memory for the caret's table (numbers only; allowed by the consultant), 3 page and renderer by row, 4 commands in cells. FDV undo-next-2.
+- A document without a styles part (other programs; our own plain-text rescue copy) refuses Heading 1-6, Title, a new style, and a
+  table gets no Table Grid (ResolveParagraphStyleLocked, FDV bb2ad3fa): the save must add the part, as LibreOffice does
+  (docxexport.cxx DocxExport::InitStyles). Starts with a Word run: what Word writes then.
+- Table steps 1 and 2 are on FDV undo-next-2 (f3e6fb88): a key in 2,000 rows 0.3 ms (was 24, local). Entering a table reads it whole
+  once: 5.5 ms in 2,000 rows, 116 ms in 20,000 (local); if felt when measured in GitHub, the row index goes in the index file.
+- Page starts that depend on timing (found in golden 51692350357, older than the branch): document 1's tables of contents are flagged
+  dirty (0x8c), so we drop Word's saved result and build it from the headings indexed so far (WordFieldEvaluator.cs:388); the block is
+  marked provisional but the Pages view drops the mark (PagedBlock, FastDocViewPagedView.vue:177), so it is not measured again when the
+  index is complete. LibreOffice tests only 0x10 there (ww8par5.cxx:1622, 1946). Check in real Word first, then: keep the saved table or
+  not, and measure provisional blocks again. Document 2 also gives 4375 / 4376 pages: cause not looked for.
+- The Pages view may stop for good when a pass waits for the index ("try later", pagedLayout.ts:757 -> pagedView.ts:1064 isStalled, cleared only
+  by a jump or a reset): read in code, seen once in a verify warmup at page 721. Must go on by itself.
+- Letters the golden's letters check finds on no page or on two, in 76 of 931 documents (FDV test-data/paged-golden/letters.txt), older than this work:
+  look at the real books first (paged-real/hon-yosef.doc 414 lost, hon-yosef-libreoffice.docx 271), then the largest. Fault or a miscount of the check: not known.
+- Tables by rows (FDV docs/paged-view/TABLE-ROWS-DESIGN.md on undo-next-2): the consultant accepted the design with conditions (written there). First two Word runs:
+  Word's saved w:tblGrid against the widths it shows; a row added with the rows below keeping their w:cnfStyle. A big table nested in one cell
+  stays one unit until its own step (needs the user's yes to leave it longer).
