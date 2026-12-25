@@ -21,7 +21,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { rememberEditing } from '@/features/fast-doc-view/fastDocViewFileEditing'
 import { provideFileSaving } from '@/features/fast-doc-view/fastDocViewFileSaving'
-import { pickDocxSavePath } from '@/webview-host/bridge'
+import { pickDocxSavePath, revealFileInFolder } from '@/webview-host/bridge'
 import { useTabStore } from '@/stores/tabStore'
 import { provideNotebookDelete, provideRibbonTab } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
@@ -500,7 +500,8 @@ async function deleteNotebook(permanent: boolean) {
   await endDeleteQuestion()
   try {
     await flushEditor()
-    await notebook.remove(permanent)
+    const kept = await notebook.remove(permanent)
+    if (kept.length) showToast(t('notebooks.delete.keptVersions', { count: kept.length }), { duration: 10000, stays: true, onClick: () => { void revealFileInFolder(kept[0]!) } })
   } catch (error) {
     const reason = messageOf(error)
     if (error instanceof NotebookNotDeleted && reason === 'cancelled') return

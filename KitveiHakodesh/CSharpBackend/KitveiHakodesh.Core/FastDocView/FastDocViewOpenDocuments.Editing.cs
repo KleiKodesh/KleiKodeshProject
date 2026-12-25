@@ -208,6 +208,8 @@ public sealed class FastDocViewPastedRun
 public sealed class FastDocViewNoteText
 {
     public int NoteId { get; set; }
+    /// <summary>"footnote" or "endnote": each kind counts its own ids.</summary>
+    public string NoteKind { get; set; } = "";
     /// <summary>The note as it is drawn, to edit in place.</summary>
     public string Html { get; set; } = "";
     /// <summary>The note's own paragraphs' texts as the "note" edit's offsets count them; null for one that is not edited (it holds a field's code or a tracked deletion).</summary>
@@ -1189,8 +1191,8 @@ public sealed partial class FastDocViewOpenDocuments
         Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
-            (string html, string?[] paragraphs, int noteId) = docx.NoteForEditing(args.Block, args.Ordinal);
-            return new FastDocViewNoteText { NoteId = noteId, Html = html, Paragraphs = paragraphs };
+            (string html, string?[] paragraphs, int noteId, WordDocumentNoteKind kind) = docx.NoteForEditing(args.Block, args.Ordinal);
+            return new FastDocViewNoteText { NoteId = noteId, NoteKind = kind == WordDocumentNoteKind.Endnote ? "endnote" : "footnote", Html = html, Paragraphs = paragraphs };
         });
 
     /// <summary>

@@ -59,16 +59,18 @@ describe('another version kept beside the file', () => {
     expect(toast.message.value).toBe('notebooks.keptVersion')
     await first.close()
   })
-  it('a file that does not open: the failure waits behind it, and it is told only after its time', async () => {
+  it('a file that does not open: the failure is told at once, the kept version after it and only then marked told', async () => {
     openShared.mockImplementation(() => { throw new Error('no such file') })
     keptVersions.mockResolvedValue(['lost.kept'])
     const notebook = useNotebookDocument()
     useNotebookNotices(notebook)
     await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'lost.docx' }).catch(() => toast.showToast('openFileFailed', { variant: 'error' }))
+    expect(toast.message.value).toBe('openFileFailed')
+    vi.advanceTimersByTime(3500)
     expect(toast.message.value).toBe('notebooks.keptVersion')
     expect(keptVersions.mock.calls).toEqual([['lost.docx']])
     vi.advanceTimersByTime(10000)
-    expect(toast.message.value).toBe('openFileFailed')
+    expect(toast.message.value).toBe(null)
     expect(keptVersions.mock.calls).toEqual([['lost.docx'], ['lost.docx', ['lost.kept']]])
     await notebook.close()
   })
@@ -89,6 +91,15 @@ describe('another version kept beside the file', () => {
 })
 
 describe('banners beside one that stays', () => {
+  it('an error is shown at once and lost to no other: both that stay come back after it', () => {
+    toast.showToast('stays', { stays: true })
+    toast.showToast('waits')
+    toast.showToast('error', { variant: 'error' })
+    toast.showToast('stays too', { stays: true })
+    const told = []
+    for (; toast.message.value; toast.closeToast()) told.push(toast.message.value)
+    expect(told).toEqual(['error', 'stays', 'waits', 'stays too'])
+  })
   it('of another window is shown at once, the one that stays comes back after it', () => {
     toast.showToast('stays', { stays: true })
     active.window = {} as Window

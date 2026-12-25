@@ -401,9 +401,9 @@ export async function notebookFile(folder: string, categoryPath: string[], title
   return (await serviceCall<NotebookFile>('notebookFile', { folder, categoryPath, title, create }))!
 }
 
-/** The versions kept beside the document at `path` (there or missing) the user was not told of yet, newest first; `told`: the user was told of these, never again. */
-export async function fastDocViewKeptVersions(path: string, told: string[] = []): Promise<string[]> {
-  return (await serviceCall<{ paths: string[] }>('fastDocViewKeptVersions', { path, told }))!.paths
+/** The versions kept beside the document at `path` (there or missing) the user was not told of yet, newest first; `told`: the user was told of these, never again; `withTold`: all of them. */
+export async function fastDocViewKeptVersions(path: string, told: string[] = [], withTold = false): Promise<string[]> {
+  return (await serviceCall<{ paths: string[] }>('fastDocViewKeptVersions', { path, told, withTold }))!.paths
 }
 
 /** The notebooks folder changed: every notebook moves to the same place under `to`; `skipped` stayed in `from` (already there, or open). */
@@ -458,6 +458,8 @@ export async function fastDocViewFindPlaces(documentId: string, options: FastDoc
 export interface FastDocViewNoteText {
   /** The note's id: sent back with its edits (refused when the reference points at another note by then). */
   noteId: number
+  /** Each kind counts its own ids. */
+  noteKind?: FastDocViewNoteKind
   /** The note as it is drawn. */
   html: string
   /** Its own paragraphs' texts, as FastDocViewNoteEdit offsets count them; null: a paragraph that is not edited. */

@@ -12,6 +12,8 @@ public sealed class FastDocViewKeptVersionsArgs
     public string Path { get; set; } = "";
     /// <summary>Kept versions the user was just told of.</summary>
     public string[]? Told { get; set; }
+    /// <summary>All of them, also those the user was told of (the document was deleted: they stay).</summary>
+    public bool WithTold { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -40,15 +42,15 @@ public static class FastDocViewKeptVersions
     public static FastDocViewKeptVersionsResult Ask(FastDocViewKeptVersionsArgs args)
     {
         Add(args.Told ?? []);
-        return new FastDocViewKeptVersionsResult { Paths = string.IsNullOrWhiteSpace(args.Path) ? [] : Untold(args.Path) };
+        return new FastDocViewKeptVersionsResult { Paths = string.IsNullOrWhiteSpace(args.Path) ? [] : Untold(args.Path, args.WithTold) };
     }
 
-    internal static string[] Untold(string documentPath)
+    internal static string[] Untold(string documentPath, bool withTold = false)
     {
         try
         {
             string[] kept = DocxSetAside.KeptFilesOf(documentPath);
-            if (kept.Length == 0) return kept;
+            if (kept.Length == 0 || withTold) return kept;
             HashSet<string> told = new(Read(), StringComparer.OrdinalIgnoreCase);
             return kept.Where(path => !told.Contains(Path.GetFileName(path))).ToArray();
         }

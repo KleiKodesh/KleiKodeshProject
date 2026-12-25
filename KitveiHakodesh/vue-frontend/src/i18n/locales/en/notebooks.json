@@ -8,7 +8,8 @@
     "permanent": "Delete permanently",
     "busy": "The notebook was not deleted: it is open in another program (Word). Close it there and try again.",
     "noRecycleBin": "The notebook was not deleted: this drive has no Recycle Bin. It can only be deleted permanently.",
-    "failed": "Deleting the notebook failed: {message}"
+    "failed": "Deleting the notebook failed: {message}",
+    "keptVersions": "The notebook was deleted. Another version of it, kept beside it earlier, is still in the folder. Click to show it. | The notebook was deleted. {count} other versions of it, kept beside it earlier, are still in the folder. Click to show the newest."
   },
   "tabTitle": "Notebook - {title}",
   "firstRunTitle": "Where should your notes be kept?",

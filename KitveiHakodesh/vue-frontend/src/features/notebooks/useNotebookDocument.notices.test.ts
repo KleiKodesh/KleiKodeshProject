@@ -13,10 +13,51 @@ vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: vi.fn(async (...args: unknown[]) => openShared(...args) ?? ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
 }))
 
+import { createPinia, setActivePinia } from 'pinia'
+import { useBookViewStore } from '@/stores/bookViewStore'
 import { useNotebookDocument } from './useNotebookDocument'
 
 const STARTED = { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
 afterEach(() => { edit.mockReset(); keptVersions.mockReset(); keptVersions.mockResolvedValue([]); openShared.mockReset() })
+
+describe('a notebook closed after its save failed', () => {
+  const where = { folder: 'n', categoryPath: [], title: 'held' }
+  let journalFails = false
+  async function closed() {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    notebookFile.mockResolvedValue({ path: 'n/held.docx', exists: true })
+    const release = vi.fn(async () => {})
+    openShared.mockImplementation(() => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release, retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() }))
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'flush' && journalFails) throw new Error('the disk refuses')
+      return { ...STARTED, hasEdits: action.action === 'split' }
+    })
+    saveEdits.mockRejectedValue(new Error('the disk is full'))
+    const one = view()
+    await one.notebook.load(where)
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    await one.notebook.close()
+    return release
+  }
+  afterEach(() => { vi.useRealTimers(); saveEdits.mockReset(); notebookFile.mockReset() })
+  it('is let go when its journal is on the disk: the next opening has the text', async () => {
+    journalFails = false
+    expect(await closed()).toHaveBeenCalledTimes(1)
+    expect(useBookViewStore().unsavedTabIds()).toEqual([])
+  })
+  it('is held when the journal failed too, asked about at the app\'s close, and let go once a save goes through', async () => {
+    journalFails = true
+    const release = await closed()
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(release).not.toHaveBeenCalled()
+    expect(useBookViewStore().unsavedTabIds().flatMap((id) => useBookViewStore().unsavedTitles(id))).toEqual(['held'])
+    saveEdits.mockResolvedValue({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(useBookViewStore().unsavedTabIds()).toEqual([])
+  })
+})
 
 /** A view of `filePath` and the notices it got. */
 function view() {

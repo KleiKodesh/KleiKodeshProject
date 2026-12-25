@@ -70,6 +70,7 @@ public static class NotebookSetAsideCheck
         Expect(!isThere && untold is [{ } keptOne] && Path.GetExtension(keptOne) == ".docx" && Holds(keptOne, "swept"), "missing for good: the version kept of it is named for the user: " + string.Join(", ", untold.Select(Path.GetFileName)));
         Expect(Told().Length == 1, "until the user was told");
         Expect(Told(untold).Length == 0 && Told().Length == 0, "then never again");
+        Expect(FastDocViewKeptVersions.Ask(new FastDocViewKeptVersionsArgs { Path = swept, WithTold = true }).Paths.SequenceEqual(untold), "asked for all of them it is named still");
         // the notebook is there again, and the folder moves: the kept version goes along with it, not as a notebook of its own
         File.WriteAllText(swept, "the words of swept");
 

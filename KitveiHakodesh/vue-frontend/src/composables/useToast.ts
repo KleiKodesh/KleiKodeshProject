@@ -12,7 +12,7 @@ export type ToastOptions = {
   progress?: number
   /** What a click on the banner does (it closes too). Such a banner has its own close button. */
   onClick?: () => void
-  /** What must not be missed: no later banner takes its place, they wait until it was closed or had its time. */
+  /** What must not be missed: a later banner waits until it was closed or had its time; an error is shown at once and this one comes back after it. */
   stays?: boolean
   /** The banner is over: closed by the user or shown its whole time (`isTold`), or gone before that (its window closed). */
   onEnd?: (isTold: boolean) => void
@@ -31,7 +31,7 @@ const targetWindow = shallowRef<Window>(window)
 
 /** The banner on screen; one that was closed or replaced is never updated or closed by its old owner. */
 let shown: Banner | null = null
-/** Behind a banner that stays: others that stay, and the last of the rest (one replaces another, as on the screen). */
+/** Behind the banner on screen: those that stay, and the last of the rest (one replaces another, as on the screen) - no error, which is shown at once. */
 let waiting: Banner[] = []
 let lastId = 0
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -65,6 +65,8 @@ function end(isTold: boolean) {
   if (next) show(next)
 }
 
+const isPassingError = (banner: Banner) => banner.options.variant === 'error' && !banner.options.stays
+
 /** Show the global bottom banner. Replaces the one currently visible, unless that one stays. Returns its id, for updateToast / dismissToast. */
 export function showToast(text: string, options: ToastOptions = {}): number {
   const banner: Banner = { id: ++lastId, text, options, window: activeHostWindow() }
@@ -72,12 +74,15 @@ export function showToast(text: string, options: ToastOptions = {}): number {
     // told already, or about to be
     const same = options.stays && !options.onEnd ? [shown, ...waiting].find((other) => other.options.stays && other.text === text && other.window === banner.window) : undefined
     if (same) return same.id
-    if (shown.window === banner.window) {
+    if (shown.window === banner.window && !isPassingError(banner)) {
       if (!options.stays) waiting = waiting.filter((other) => other.options.stays)
       waiting.push(banner)
       return banner.id
     }
-    waiting.unshift(shown)      // another window's holds nothing up here; it comes back after this one
+    waiting.unshift(shown)      // an error does not wait, nor what another window's would hold up; it comes back after this one
+  } else if (shown && isPassingError(shown) && options.stays && shown.window === banner.window) {
+    waiting.push(banner)      // the error was not read yet
+    return banner.id
   }
   show(banner)
   return banner.id
