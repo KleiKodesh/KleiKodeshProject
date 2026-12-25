@@ -897,22 +897,16 @@ export function useFastDocViewEditor(options: {
   /** A marker the page's last key completed, made a list once the browser drew the key (onInput). */
   let typedMarkerAt: Place | null = null
 
-  /** How many code units the character before (`backward`) or after `offset` has: a pair of surrogates is one. */
-  function characterLength(text: string, offset: number, backward: boolean): number {
-    const first = backward ? offset - 2 : offset
-    return first >= 0 && /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(first, first + 2)) ? 2 : 1
-  }
-
   /**
-   * Backspace or Delete with nothing selected, within a paragraph (`text`: its text): right after a field that is a range of text, or right before one, the field goes and its text stays
-   * (LibreOffice delete.cxx SwWrtShell::DelLeft / DelRight: the character there is the field mark's own), else one character. The service tells which: a key typed ahead has no drawing to ask.
+   * Backspace or Delete with nothing selected, within a paragraph: right after a field that is a range of text, or right before one, the field goes and its text stays
+   * (LibreOffice delete.cxx SwWrtShell::DelLeft / DelRight: the character there is the field mark's own), else one character. The service tells which, and how long the character is: a key typed ahead has no drawing to ask, nor its paragraph's text.
    */
-  async function deleteCharacter(at: Place, backward: boolean, text: string): Promise<Place> {
-    if (text[backward ? at.offset - 1 : at.offset] === CELL_MARK) return at       // a cell's edge: cells are never joined
-    const length = characterLength(text, at.offset, backward)
-    const [start, end] = follow({ ...at, offset: backward ? at.offset - length : at.offset }, { ...at, offset: backward ? at.offset : at.offset + length })
-    const { fieldRemoved } = await editHere({ action: 'deleteBeside', block: at.block, offset: at.offset, length, backward })
-    return fieldRemoved && backward ? end : start
+  async function deleteCharacter(at: Place, backward: boolean): Promise<Place> {
+    const [caret, last] = follow({ ...at }, { ...at, offset: backward ? at.offset - 1 : at.offset })
+    const { deletedLength = 0 } = await editHere({ action: 'deleteBeside', block: at.block, offset: at.offset, backward })
+    if (!backward || !deletedLength) return caret
+    last.offset -= deletedLength - 1      // the letter's last unit, the ones before it gone with it
+    return last
   }
 
   /**
@@ -950,7 +944,7 @@ export function useFastDocViewEditor(options: {
         if (change.length > 0 || change.offset !== offset) return at      // it took the letter out
         at.offset = offset      // it typed right after the letter
       }
-      return deleteCharacter(at, true, text)
+      return deleteCharacter(at, true)
     }
     // at a list item's start the marker goes first (LibreOffice edtwin.cxx KEY_BACKSPACE), the next Backspace joins
     if (await isListItem(at.block)) return leaveList(at.block)
@@ -969,7 +963,7 @@ export function useFastDocViewEditor(options: {
     const text = await textAt(at)
     if (shown !== undefined && text[at.offset] !== shown) return at      // (as in deleteBefore)
     if (at.offset < length) {
-      return deleteCharacter(at, false, text)
+      return deleteCharacter(at, false)
     }
     const next = nextParagraph(at.block)
     if (next <= at.block || kindAt(next) === 'other' || kindAt(next) === 'table' || kindAt(at.block) === 'table') return at
@@ -4818,15 +4812,11 @@ export function useFastDocViewEditor(options: {
         sent.push(sendClosing({ action: 'split', block: place.block, offset: place.offset }, input.type))
         at = { block: place.block + 1, offset: 0 }
       } else if (input.type === 'deleteContentBackward' && place.offset > 0) {
-        // within the paragraph (the char before; a surrogate pair is one); a join at its start is dropped
-        const known = session.knownText(place.block)
-        if (known?.[place.offset - 1] === CELL_MARK) continue       // a cell's start: nothing to delete
-        // where the caret is after it only the service knows (a field, or a character); refused: no key is typed after it
-        const length = characterLength(known ?? '', place.offset, true)
-        const made = sendClosing({ action: 'deleteBeside', block: place.block, offset: place.offset, length, backward: true }, input.type)
+        // within the paragraph; a join at its start is dropped. Where the caret is after it only the service knows (a field, a character of one unit or two); refused: no key is typed after it
+        const made = sendClosing({ action: 'deleteBeside', block: place.block, offset: place.offset, backward: true }, input.type)
         sent.push(made)
         const after = await made
-        at = after && { block: place.block, offset: after.fieldRemoved ? place.offset : place.offset - length }
+        at = after && { block: place.block, offset: place.offset - (after.deletedLength ?? 0) }
         // the keys after it are sent now, so at its place as it is now
         await isMade()
         goesOnFrom(at?.isLost ? null : at)
@@ -5459,7 +5449,7 @@ export function useFastDocViewEditor(options: {
     if (type === 'deleteContentBackward' || type === 'deleteWordBackward') {
       if (at.offset > 0) {
         const known = await session.paragraphText(at.block)
-        if (type === 'deleteContentBackward') return deleteCharacter(at, true, known)
+        if (type === 'deleteContentBackward') return deleteCharacter(at, true)
         const from = wordEdge(known, at.offset, true)
         await editHere({ action: 'text', block: at.block, offset: from, length: at.offset - from, text: '' })
         return { block: at.block, offset: from }
@@ -5477,7 +5467,7 @@ export function useFastDocViewEditor(options: {
     if (type === 'deleteContentForward' || type === 'deleteWordForward') {
       const known = await session.paragraphText(at.block)
       if (at.offset < known.length) {
-        if (type === 'deleteContentForward') return deleteCharacter(at, false, known)
+        if (type === 'deleteContentForward') return deleteCharacter(at, false)
         const to = wordEdge(known, at.offset, false)
         await editHere({ action: 'text', block: at.block, offset: at.offset, length: to - at.offset, text: '' })
         return at

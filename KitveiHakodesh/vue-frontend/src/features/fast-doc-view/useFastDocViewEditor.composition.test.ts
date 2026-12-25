@@ -96,9 +96,14 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       await mine
       if (turn === mine) turn = null
     }
-    const fieldRemoved = state.takesField && asked.action === 'deleteBeside'
-    if (fieldRemoved) state.takesField = false
-    const action = madeAs((inTurn?.(asked) ?? asked) as never, { fieldRemoved }) as unknown as Edit
+    const given = inTurn?.(asked) ?? asked
+    let deletedLength = 0
+    if (given.action === 'deleteBeside') {      // the service tells what the key took: a field, or the letter there, of one unit or two
+      const text = file[given.block]!, { offset, backward } = given as unknown as { offset: number; backward: boolean }
+      if (state.takesField) state.takesField = false
+      else deletedLength = (backward ? [...text.slice(0, offset)].at(-1)! : [...text.slice(offset)][0]!).length
+    }
+    const action = madeAs(given as never, { deletedLength }) as unknown as Edit
     if (state.refuses && drawn) {      // the first; the drawn ones behind it are skipped (useNotebookDocument.ts edit, view.failed)
       const isFirst = !hasFailed
       hasFailed = true
@@ -159,7 +164,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     }
     known.clear()
     queueMicrotask(() => { if (state.mountsRows) draw() })      // read from the file again
-    return { caretBlock: action.block, noteOrdinal: 0, fieldRemoved }
+    return { caretBlock: action.block, noteOrdinal: 0, deletedLength }
   })
   const session = {
     filePath: 'x.docx', edit,
@@ -2291,8 +2296,10 @@ describe('keys that wait at a save', () => {
   })
 
   it('a Backspace among them, that takes a letter or a field: the keys after it, and the next one, go where it left the caret, another view typing before it too', async () => {
-    for (const takesField of [false, true]) for (const others of [false, true]) for (const [keys, made] of [['xz<', takesField ? '12pxz|34' : '12px|34'], ['xz<q', takesField ? '12pxzq|34' : '12pxq|34'], ['<<', '1|34']] as const) {
-      if (takesField && keys === '<<') continue
+    for (const takesField of [false, true]) for (const others of [false, true]) for (const [keys, made] of [['xz<', takesField ? '12pxz|34' : '12px|34'], ['xz<q', takesField ? '12pxzq|34' : '12pxq|34'], ['<<', '1|34'],
+      // a letter of two units is one
+      ['q😀<', takesField ? '12pq😀|34' : '12pq|34'], ['😀<x', takesField ? '12p😀x|34' : '12px|34'], ['😀😀<<x', '12px|34']] as const) {
+      if (takesField && keys.includes('<<')) continue
       const t = await waiting('paste', '')
       for (const key of keys) { if (key === '<') t.send('deleteContentBackward'); else t.send('insertText', key) }
       await soon(30)
@@ -2309,6 +2316,29 @@ describe('keys that wait at a save', () => {
       await t.editor.flush()
       await t.idle()
       expect(t.file().slice(1, -1).join('/'), `${keys} ${takesField} ${others}`).toBe(`${others ? 'ZZ' : ''}${made.replace('|', 'y')}`)
+      running.pop()!()
+    }
+  })
+
+  it.each(['Enter', 'paste'] as const)('%s, an emoji and a Backspace, saved before the caret lands: no half of it is left', async (first) => {
+    const t = await waiting(first, '😀')
+    t.send('deleteContentBackward')
+    await t.editor.flush()
+    expect(t.file().slice(1, -1).join('/')).toBe(first === 'Enter' ? '12/34' : '12p34')
+    await drawn(t)
+  })
+
+  it('Backspace and Delete beside a drawn emoji take the whole of it, the caret where it was', async () => {
+    for (const [type, offset] of [['deleteContentBackward', 3], ['deleteContentForward', 1]] as const) {
+      const t = setUp(['a😀b', 'zz'])
+      t.caretAt(0, offset)
+      t.send(type)
+      await t.editor.flush()
+      await t.idle()
+      expect(t.file()[0]).toBe('ab')
+      typeAtCaret(t, 'y')
+      await t.editor.flush()
+      expect(t.file()[0]).toBe('ayb')
       running.pop()!()
     }
   })

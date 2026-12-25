@@ -319,7 +319,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       letters.forEach((line, index) => { shown[first + index] = page[first + index] = line; redraw(first + index) })
     }
     return enqueue(() => {
-      const action = madeAs((inTurn?.(asked) ?? asked) as never, {}) as unknown as Edit, { block } = action      // (no field in these texts)
+      const action = madeAs((inTurn?.(asked) ?? asked) as never, { deletedLength: 1 }) as unknown as Edit, { block } = action      // (no field in these texts, and no letter of two units)
       if (action.action === 'undo') return undoLast()
       if (action.action === 'format') {
         const { endBlock, endOffset, offset } = action
@@ -351,7 +351,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       const lines = action.action === 'split' ? 2 : action.action === 'replace' ? action.lines.length : 1
       const change = textChangeOf(action as never)
       spliced(block, last, block + lines - 1, () => change ?? null, change ? undefined : replacedBy(action as never, joinedAt))
-      return { caretBlock: block }
+      return { caretBlock: block, ...(asked.action === 'deleteBeside' && { deletedLength: 1 }) }
     })
   })
   const session = {

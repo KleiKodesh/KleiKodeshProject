@@ -214,7 +214,7 @@ describe('changes one after the other, as one', () => {
 })
 
 describe('a Backspace or a Delete with nothing selected (deleteBeside)', () => {
-  const key = (backward: boolean) => ({ action: 'deleteBeside', block: 1, offset: 3, length: 1, backward }) as const
+  const key = (backward: boolean) => ({ action: 'deleteBeside', block: 1, offset: 3, backward }) as const
   const others = (offset: number, length: number, text: string): FastDocViewSplice => ({ first: 1, oldLast: 1, newLast: 1, textIn: () => ({ offset, length, text }) })
   it("goes with its letter, not with what another view typed right at the caret; none when that view took the letter", () => {
     expect(movedAction(others(0, 0, 'xy'), key(true))).toEqual({ ...key(true), offset: 5 })
@@ -225,9 +225,10 @@ describe('a Backspace or a Delete with nothing selected (deleteBeside)', () => {
     expect(movedAction({ first: 0, oldLast: 0, newLast: 1, textIn: () => null, replaced: { offset: 0, endBlock: 0, endOffset: 0, lines: ['', ''] } }, key(true))).toEqual({ ...key(true), block: 2 })
   })
   it('did what its answer says: the letter gone, or a field alone and no text', () => {
-    expect(textChangeOf(madeAs(key(true), {}))).toEqual({ offset: 2, length: 1, text: '' })
-    expect(textChangeOf(madeAs(key(false), {}))).toEqual({ offset: 3, length: 1, text: '' })
-    expect(textChangeOf(madeAs(key(true), { fieldRemoved: true }))).toEqual({ offset: 3, length: 0, text: '' })
+    expect(textChangeOf(madeAs(key(true), { deletedLength: 1 }))).toEqual({ offset: 2, length: 1, text: '' })
+    expect(textChangeOf(madeAs(key(false), { deletedLength: 1 }))).toEqual({ offset: 3, length: 1, text: '' })
+    expect(textChangeOf(madeAs(key(true), { deletedLength: 2 }))).toEqual({ offset: 1, length: 2, text: '' })
+    expect(textChangeOf(madeAs(key(true), { deletedLength: 0 }))).toEqual({ offset: 3, length: 0, text: '' })
   })
 })
 

@@ -9,7 +9,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// fastDocViewEdit: one edit of an open .docx (FastDocView docs/EDITING-PLAN.md). <see cref="Action"/>:
 /// "start" (attach the crash journal; unsaved edits from a crash are replayed), "text" (replace <see cref="Length"/>
 /// characters from <see cref="Offset"/> of paragraph <see cref="Block"/> with <see cref="Text"/>), "split" (Enter at
-/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "deleteBeside" (Backspace or Delete with nothing selected: right after, or right before, a field that is a range of text the field goes and its text stays, else the <see cref="Length"/> characters there), "replace" (paste / typing over a selection: from
+/// <see cref="Offset"/>), "join" (the paragraph and the next become one), "deleteBeside" (Backspace or Delete with nothing selected: right after, or right before, a field that is a range of text the field goes and its text stays, else the character there, whose length the document tells), "replace" (paste / typing over a selection: from
 /// <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> becomes <see cref="Lines"/>,
 /// one paragraph per line, as one undo step; both offsets may be <see cref="DocxParagraphReplaceRange.DocumentEdge"/>), "revert" (the unsaved edits are dropped and the document closed: the user
 /// took the file's version after it changed outside; the page opens it again), "deleted" (the same once
@@ -458,8 +458,8 @@ public sealed class FastDocViewEditResult
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
-    /// <summary>"deleteBeside": the key took a field that is a range of text, and no character: the paragraph's text is as it was.</summary>
-    public bool FieldRemoved { get; set; }
+    /// <summary>"deleteBeside": how much of the paragraph's text the key took: a character's length; 0: a field that is a range of text went and its text stayed, or the place is a cell's edge.</summary>
+    public int DeletedLength { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
     /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
@@ -819,7 +819,8 @@ public sealed partial class FastDocViewOpenDocuments
             if (args.Action is not ("start" or "flush" or "revert")) docx.ThrowIfChangedOutsideUnedited();
             int caret = -1;
             DocxUndoneChange? undone = null;      // an undo / redo: what its steps changed, together where they touch
-            bool recovered = false, dropped = false, outlineKept = false, fieldRemoved = false;
+            bool recovered = false, dropped = false, outlineKept = false;
+            int deletedLength = 0;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
@@ -1026,11 +1027,14 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = args.Block;
                     break;
                 case "deleteBeside":
-                    int deletedFrom = args.Backward ? args.Offset - args.Length : args.Offset;
                     outlineKept = !docx.IsHeadingBlock(args.Block);
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
-                    fieldRemoved = outcome.Changed;
-                    if (!fieldRemoved) outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, args.Length, "")) with { CaretOffset = deletedFrom };
+                    if (!outcome.Changed) deletedLength = docx.CharacterLengthBeside(args.Block, args.Offset, args.Backward);
+                    if (deletedLength > 0)
+                    {
+                        int deletedFrom = args.Backward ? args.Offset - deletedLength : args.Offset;
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "")) with { CaretOffset = deletedFrom };
+                    }
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
@@ -1050,7 +1054,7 @@ public sealed partial class FastDocViewOpenDocuments
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
-                HasListItem = outcome.HasListItem, FieldRemoved = fieldRemoved,
+                HasListItem = outcome.HasListItem, DeletedLength = deletedLength,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };

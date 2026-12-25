@@ -44,8 +44,8 @@ export interface FastDocViewEditResult {
   blocksChanged?: FastDocViewBlocksChange[]
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
-  /** 'deleteBeside': the key took a field that is a range of text, and no character */
-  fieldRemoved?: boolean
+  /** 'deleteBeside': how much text the key took, a character's length; 0: a field that is a range of text alone, or nothing (a cell's edge) */
+  deletedLength?: number
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
@@ -118,7 +118,7 @@ export type FastDocViewEditAction =
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the `length` characters there. `fieldRemoved` tells which. */
-  | { action: 'deleteBeside'; block: number; offset: number; length: number; backward: boolean }
+  | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean }

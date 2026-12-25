@@ -46,6 +46,7 @@ with their letters over it too (`caretAfterReplaced`, `followedRange`). Where th
 - a place read from a row not drawn again yet (`Place.shown`): moved by what the text was changed by since; a selection only if its letters are the same.
 - a Backspace or Delete that waits: the letter beside the caret is followed as text from the key on (`deleteBeside`; VS Code takes it at the key,
   cursorDeleteOperations.ts `deleteLeft` / `deleteRight`). The other view took that letter out itself: nothing is deleted, and nothing told.
+  The service tells how long the letter is (`deletedLength`; FastDocView `CharacterLengthBeside`: a surrogate pair is one letter): a key given before the row is read knows no text.
   Ctrl+Backspace / Ctrl+Delete take the word as the file has it when their turn comes, the other view's letters in it too.
 - paragraphs added or taken away above the caret: the drawn caret is put back in its own (`keepRenumberedCaret`): the rows are drawn by number.
 Work: the paragraphs of the places that wait, never the document.

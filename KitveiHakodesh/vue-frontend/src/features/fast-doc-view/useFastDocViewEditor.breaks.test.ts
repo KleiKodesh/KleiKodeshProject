@@ -181,13 +181,13 @@ describe('Backspace and Delete where the browser gives no true range', () => {
     const p = t.host.querySelector('p')!
     getSelection()!.collapse(t.text('cd'), 0)
     t.input('deleteContentBackward', [p, 2, t.text('cd'), 0])
-    expect(await edited(t)).toEqual({ action: 'deleteBeside', block: 0, offset: 3, length: 1, backward: true })
+    expect(await edited(t)).toEqual({ action: 'deleteBeside', block: 0, offset: 3, backward: true })
   })
   it('Delete before a break: the one character', async () => {
     const t = setUp([`<p>ab${BREAK}cd</p>`])
     getSelection()!.collapse(t.text('ab'), 2)
     t.input('deleteContentForward', [t.text('ab'), 2, t.host.querySelector('p')!, 1])
-    expect(await edited(t)).toEqual({ action: 'deleteBeside', block: 0, offset: 2, length: 1, backward: false })
+    expect(await edited(t)).toEqual({ action: 'deleteBeside', block: 0, offset: 2, backward: false })
   })
   it('a picture before the caret: its range is no break, nothing of the text goes', async () => {
     const t = setUp([`<p>ab${BREAK}<img contenteditable="false">cd</p>`])
@@ -288,7 +288,7 @@ describe('a field that is one character', () => {
       t.input(type, [t.text('ab'), 0, t.text('cd'), 0])
       await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalled())
       const backward = type === 'deleteContentBackward'
-      expect((t.session.edit.mock.calls as unknown[][])[0]![0]).toEqual({ action: 'deleteBeside', block: 0, offset: backward ? 3 : 2, length: 1, backward })
+      expect((t.session.edit.mock.calls as unknown[][])[0]![0]).toEqual({ action: 'deleteBeside', block: 0, offset: backward ? 3 : 2, backward })
       stop()
     }
   })
@@ -317,7 +317,7 @@ describe('a field that is a range of text', () => {
     return calls[0]?.[0]
   }
   it('Backspace right after it and Delete right before it take the field, its text stays', async () => {
-    const taken = (offset: number, backward: boolean) => ({ action: 'deleteBeside', block: 0, offset, length: 1, backward })
+    const taken = (offset: number, backward: boolean) => ({ action: 'deleteBeside', block: 0, offset, backward })
     expect(await edited(`ab${RANGE}gh`, 'deleteContentBackward', 'cdef', 4)).toEqual(taken(6, true))
     expect(await edited(`ab${RANGE}gh`, 'deleteContentBackward', 'gh', 0)).toEqual(taken(6, true))
     expect(await edited(`ab${RANGE}gh`, 'deleteContentForward', 'ab', 2)).toEqual(taken(2, false))
@@ -329,12 +329,12 @@ describe('a field that is a range of text', () => {
     const after = t.text('gh') as Text
     t.session.paragraphText.mockImplementation(async () => text)
     t.session.edit.mockImplementation((async (action: { action: string; offset: number; length: number; text?: string }) => {
-      const fieldRemoved = action.action === 'deleteBeside' && hasField && action.offset === 6
+      const deletesField = action.action === 'deleteBeside' && hasField && action.offset === 6
       if (action.action === 'text') text = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
-      else if (fieldRemoved) hasField = false
-      else text = text.slice(0, action.offset - action.length) + text.slice(action.offset)
+      else if (deletesField) hasField = false
+      else text = text.slice(0, action.offset - 1) + text.slice(action.offset)
       after.data = text.slice(6)      // drawn
-      return { canUndo: true, canRedo: false, fieldRemoved, blocksChanged: [] }
+      return { canUndo: true, canRedo: false, deletedLength: action.action === 'deleteBeside' && !deletesField ? 1 : 0, blocksChanged: [] }
     }) as never)
     getSelection()!.collapse(t.text('cdef'), 4)
     for (const [inputType, data] of [['insertText', 'x'], ['deleteContentBackward', null], ['deleteContentBackward', null]] as const) {
@@ -345,14 +345,14 @@ describe('a field that is a range of text', () => {
     await vi.waitFor(() => expect(t.session.edit).toHaveBeenCalledTimes(3), 3000)
     expect((t.session.edit.mock.calls as unknown[][]).map(([action]) => action)).toEqual([
       expect.objectContaining({ action: 'text', offset: 6, length: 0, text: 'x' }),
-      { action: 'deleteBeside', block: 0, offset: 7, length: 1, backward: true },
-      { action: 'deleteBeside', block: 0, offset: 6, length: 1, backward: true },
+      { action: 'deleteBeside', block: 0, offset: 7, backward: true },
+      { action: 'deleteBeside', block: 0, offset: 6, backward: true },
     ])
     expect([text, hasField]).toEqual(['abcdefgh', false])
   })
   it('elsewhere the service is asked at the place of the key', async () => {
     for (const [type, node, offset, at] of [['deleteContentBackward', 'cdef', 2, 4], ['deleteContentBackward', 'ab', 2, 2], ['deleteContentForward', 'gh', 0, 6]] as const)
-      expect(await edited(`ab${RANGE}gh`, type, node, offset)).toEqual({ action: 'deleteBeside', block: 0, offset: at, length: 1, backward: type === 'deleteContentBackward' })
+      expect(await edited(`ab${RANGE}gh`, type, node, offset)).toEqual({ action: 'deleteBeside', block: 0, offset: at, backward: type === 'deleteContentBackward' })
   })
   it('text typed at its end goes through the service, outside it', async () => {
     expect(await edited(`ab${RANGE}gh`, 'insertText', 'cdef', 4, 'x')).toMatchObject({ block: 0, offset: 6 })
