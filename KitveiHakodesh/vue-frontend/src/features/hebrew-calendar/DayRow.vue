@@ -8,7 +8,7 @@ import RoundingMark from './RoundingMark.vue'
 import { usePrimaryZmanNames } from './zmanimCommunity'
 import { isCandleLine, useShownZmanNames } from './zmanimShown'
 import { OPTIONAL_ZMANIM, zmanLabelKey, type CalendarDay } from './calendarTypes'
-import { specialZmanLabelKey } from './specialDayZmanim'
+import { inTimeSlots, type DayEventTime } from './timeSlots'
 import type { DailyLearning } from '@/features/hebrew-calendar/hebrewCalendarLearning'
 import type { HomeDailyLearningItem } from '@/features/home/homeDailyLearningTypes'
 import { useDailyLearningOpener } from '@/features/home/useHomeDailyLearning'
@@ -37,13 +37,23 @@ const DAY_ABBR = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const ZMANIM_ROWS = ZMAN_NAMES.map((key) => ({ key, label: t(zmanLabelKey(key)) }))
 const primaryZmanNames = usePrimaryZmanNames()
 const shownNames = useShownZmanNames()
-/** The chosen lines (default: the common ones + the community's), in the library's chronological order. */
-const zmanRows = computed(() =>
-  ZMANIM_ROWS.filter((r) => shownNames.value.has(r.key)
-    && !(OPTIONAL_ZMANIM.has(r.key) && props.day.zmanim[r.key] == null)
-    // Candle lighting only on days that have it (Friday, eve of Yom Tov).
-    && !(isCandleLine(r.key) && !props.day.candleLighting))
-    .map((r) => ({ ...r, primary: primaryZmanNames.value.includes(r.key) })))
+interface PanelRow extends DayEventTime { primary?: boolean; special?: boolean }
+/** The chosen lines (default: the common ones + the community's) in the library's order, the day's special times among them. */
+const zmanRows = computed<PanelRow[]>(() => {
+  const { zmanim, events, hasCandles } = props.day
+  const lines = ZMANIM_ROWS.filter((r) => shownNames.value.has(r.key)
+    && !(OPTIONAL_ZMANIM.has(r.key) && zmanim[r.key] == null)
+    // Candle lighting only on days that have it (Friday, eve of Yom Tov), and once: as the special time.
+    && !(isCandleLine(r.key) && (!hasCandles || events.some((e) => e.zman === r.key))))
+    .map(({ key, label }): PanelRow => {
+      const z = zmanim[key]
+      return { key, label, time: z?.printed ?? null, sign: z?.sign ?? null, ms: z?.time.getTime() ?? null, primary: primaryZmanNames.value.includes(key) }
+    })
+  return inTimeSlots(lines, events.map((e): PanelRow => ({ ...e, special: true })))
+})
+
+/** The main special times (candle lighting, end of Shabbat, a fast), in the day's own row. */
+const mainTimes = computed(() => props.day.events.filter((e) => e.main && e.time !== null).sort((a, b) => (a.ms ?? 0) - (b.ms ?? 0)))
 
 // `homeKey` is the same cycle in the home date-bar dropdown, which knows how to open it.
 const LEARNING_ROWS: Array<{ key: keyof DailyLearning; homeKey: HomeDailyLearningItem['key']; label: string }> = [
@@ -99,6 +109,7 @@ const hasLearning = LEARNING_ROWS.some((r) => props.day.learning[r.key])
           <span class="chip holiday">{{ h }}</span>
         </template>
         <span v-if="day.chanukahCandles" class="chip chanukah">{{ day.chanukahCandles }}</span>
+        <span v-for="e in mainTimes" :key="e.key" class="chip time">{{ e.label }}: <RoundingMark :sign="e.sign">{{ e.time }}</RoundingMark></span>
         <button v-if="!selectable" class="chip pill" :class="{ on: zmanimOpen }" @click="$emit('toggle-zmanim')">
           {{ $t('hebrewCalendar.day.zmanim') }}
         </button>
@@ -125,41 +136,23 @@ const hasLearning = LEARNING_ROWS.some((r) => props.day.learning[r.key])
     <div v-if="zmanimOpen" class="panel">
       <div
         v-if="
-          day.havdalah ||
-          day.candleLighting ||
           day.omer ||
           day.shabbatMevarchim ||
           day.molad ||
-          day.yomKippurKatan ||
-          day.fastStart ||
-          day.fastEnd ||
-          day.fastStartAlt ||
-          day.fastEndAlt
+          day.yomKippurKatan
         "
         class="extras"
       >
-        <span v-if="day.havdalah" class="ev havdalah"><RoundingMark :sign="day.havdalahSign">{{ $t('hebrewCalendar.day.havdalah', { time: day.havdalah }) }}</RoundingMark></span>
-        <span v-if="day.candleLighting" class="ev candle"
-          ><RoundingMark :sign="day.candleSign">{{ $t('hebrewCalendar.day.candleLighting', { time: day.candleLighting }) }}</RoundingMark></span
-        >
         <span v-if="day.omer" class="ev muted">{{ day.omer }}</span>
         <span v-if="day.yomKippurKatan" class="ev holiday">{{ day.yomKippurKatan }}</span>
-        <span v-if="day.fastStart" class="ev muted"><RoundingMark :sign="day.fastStartSign">{{ day.fastStart }}</RoundingMark></span>
-        <span v-if="day.fastEnd" class="ev muted"><RoundingMark :sign="day.fastEndSign">{{ day.fastEnd }}</RoundingMark></span>
-        <span v-if="day.fastStartAlt" class="ev muted">{{ t(zmanLabelKey(day.fastStartAlt.name)) }}: <RoundingMark :sign="day.fastStartAlt.sign">{{ day.fastStartAlt.time }}</RoundingMark></span>
-        <span v-if="day.fastEndAlt" class="ev muted">{{ t(zmanLabelKey(day.fastEndAlt.name)) }}: <RoundingMark :sign="day.fastEndAlt.sign">{{ day.fastEndAlt.time }}</RoundingMark></span>
         <span v-if="day.shabbatMevarchim" class="ev muted italic">{{ day.shabbatMevarchim }}</span>
         <span v-if="day.molad" class="ev muted">{{ day.molad }}</span>
       </div>
       <div class="zmanim-grid">
-        <template v-for="z in day.specialZmanim" :key="z.key">
-          <span class="zg-label" data-special-zman>{{ $t(specialZmanLabelKey(z.key)) }}</span>
-          <span class="zg-value"><RoundingMark :sign="z.sign">{{ z.value ?? '—' }}</RoundingMark></span>
-        </template>
         <template v-for="z in zmanRows" :key="z.key">
-          <span class="zg-label" :class="{ primary: z.primary }" :data-primary-zman="z.primary || undefined">{{ z.label }}</span>
-          <span v-if="day.zmanim[z.key] != null" class="zg-value" :class="{ primary: z.primary }"><RoundingMark :sign="day.zmanimSigns[z.key]">{{ day.zmanim[z.key] }}</RoundingMark></span>
-          <span v-else class="zg-value" :class="{ primary: z.primary }" :title="$t('hebrewCalendar.zmanimNotReached')">—</span>
+          <span class="zg-label" :class="{ primary: z.primary, special: z.special }" :data-primary-zman="z.primary || undefined" :data-special-zman="z.special || undefined">{{ z.label }}</span>
+          <span v-if="z.time != null" class="zg-value" :class="{ primary: z.primary, special: z.special }"><RoundingMark :sign="z.sign">{{ z.time }}</RoundingMark></span>
+          <span v-else class="zg-value" :class="{ primary: z.primary, special: z.special }" :title="$t('hebrewCalendar.zmanimNotReached')">—</span>
         </template>
       </div>
       <ZmanimDisclaimer />
@@ -288,14 +281,6 @@ const hasLearning = LEARNING_ROWS.some((r) => props.day.learning[r.key])
   font-weight: 600;
   color: var(--status-warning);
 }
-.havdalah {
-  font-weight: 600;
-  color: #9c6fde;
-}
-.candle {
-  font-weight: 600;
-  color: var(--accent-color, #0078d4);
-}
 .muted {
   color: var(--text-secondary);
 }
@@ -320,6 +305,9 @@ button.chip {
 }
 
 /* colour variants */
+.chip.time {
+  color: var(--text-primary);
+}
 .chip.parasha {
   color: var(--text-secondary);
 }
@@ -382,6 +370,12 @@ button.chip {
   padding: 3px 0 3px 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--border-color) 20%, transparent);
   text-align: start;
+}
+
+/* A special time of this day (candle lighting, end of Shabbat, a fast...) among the regular lines. */
+.zg-label.special, .zg-value.special {
+  color: var(--status-warning);
+  font-weight: 700;
 }
 
 .data-grid {

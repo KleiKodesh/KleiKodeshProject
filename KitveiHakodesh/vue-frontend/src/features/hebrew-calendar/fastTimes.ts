@@ -1,30 +1,59 @@
 // Fast start / end times. hebcal only says WHICH days are fasts; the times come from our library,
 // on the chosen preset's lines: a minor fast runs from alot to tzeit; Tisha B'Av and Yom Kippur start
-// at sunset the evening before (Yom Kippur ends with havdalah, shown on its own row).
+// at the visible sunset the evening before, whatever the preset's own sunset line (Yom Kippur ends with havdalah, shown on its own row).
 // Each edge is printed with its own rounding, the stringent side for its use: a start is the end of the
 // eating time (alot as the end of the night, or sunset), so it rounds DOWN (earlier) even though the alot
 // line of the day rounds up; the end is a nightfall, so it rounds UP (later).
+import { months, type HDate } from '@hebcal/hdate'
+import { HebrewCalendar } from '@hebcal/core/dist/esm/hebcal'
+import { flags } from '@hebcal/core/dist/esm/event'
 import { formatTime, type Rounding, type ZmanGroup, type ZmanName } from 'kleikodesh-zmanim'
 import type { DayTimedZmanim } from './zmanimPlaces'
+import { alwaysShownEnds, notBeforeFirst, SHABBAT_END } from './shabbatEnd'
 import { roundSign, type RoundSign } from './zmanRounding'
 
 type PrimaryGroups = Partial<Record<ZmanGroup, ZmanName>>
 
-/** The lines used when the preset names none: the default list's alot / sunset / tzeit lines. */
-export const DEFAULT_FAST_LINES = { alot: 'alot90', sunset: 'sunset', tzeit: 'tzeit18Sun' } as const satisfies Record<string, ZmanName>
+/**
+ * The lines used when the preset names none. The end of a fast waits for three medium stars (Mishnah Berurah 562:3),
+ * R. Tucazinsky's 6.45 deg line, not for the weekday nightfall by minutes.
+ */
+export const DEFAULT_FAST_LINES = { alot: 'alot90', sunset: 'sunset', tzeit: 'tzeit645' } as const satisfies Record<string, ZmanName>
 
-/** The other common opinion, shown as a second line: alot at 16.05 deg, tzeit at 7.083 deg (three medium stars). */
-export const ALT_FAST_LINES = { minorStart: 'alot', end: 'tzeit7083' } as const satisfies Partial<Record<FastEdge, ZmanName>>
-
-/** The second opinion's line and time for a fast edge; null for the sunset start, or when it is the preset's own line. */
-export function altFastTime(edge: FastEdge, zmanim: DayTimedZmanim, primary: PrimaryGroups | null, tzid: string): { name: ZmanName, time: string, sign: RoundSign } | null {
-  if (!primary || edge === 'majorStart') return null
-  const name = ALT_FAST_LINES[edge]
-  const time = printEdge(edge, zmanim, name, tzid)
-  return name === fastLine(edge, primary) || !time ? null : { name, time, sign: edgeSign(edge, zmanim, name) }
+/** The further lines of a fast's end: three small stars (8.5 deg), and the Chazon Ish and Rabbeinu Tam, whose
+ *  followers keep them here as at the end of Shabbat (main). The start's other opinions are the fast day's own
+ *  special lines (specialDayZmanim.ts). */
+export function moreFastEnds(zmanim: DayTimedZmanim, primary: PrimaryGroups, tzid: string): { name: ZmanName, time: string, sign: RoundSign, main: boolean }[] {
+  const always = alwaysShownEnds(primary)
+  const own = fastLine('end', primary)
+  return notBeforeFirst([own, SHABBAT_END, ...always], zmanim).slice(1).flatMap((name) => {
+    const time = printEdge('end', zmanim, name, tzid)
+    return name === own || !time ? [] : [{ name, time, sign: edgeSign('end', zmanim, name), main: always.includes(name) }]
+  })
 }
 
+/** Weekday nightfalls of 3/4 mil: before the medium stars are seen, so a fast does not end by them. */
+const BY_MINUTES: ReadonlySet<ZmanName> = new Set(['tzeit13p5z', 'tzeit18Sun'])
+
 export type FastEdge = 'minorStart' | 'majorStart' | 'end'
+
+/**
+ * The fast edges of a day, by its date alone: hebcal's timed events leave out the end of a Friday fast, and the
+ * start where the sun does not reach hebcal's own dawn. Yom Kippur's end is the end of its holiness (shabbatEnd.ts).
+ */
+export function fastEdges(hd: HDate): FastEdge[] {
+  const has = (day: HDate, flag: number) => (HebrewCalendar.getHolidaysOnDate(day) ?? [])
+    .some((e) => e.getFlags() & flag && !(e.getFlags() & flags.YOM_KIPPUR_KATAN) && !e.getDesc().startsWith('Erev'))
+  const edges: FastEdge[] = []
+  if (has(hd, flags.MINOR_FAST)) {
+    edges.push('minorStart')
+    // The firstborn's fast on the eve of Pesach ends with the seder.
+    if (!(hd.getMonth() === months.NISAN && hd.getDate() === 14)) edges.push('end')
+  }
+  if (has(hd, flags.MAJOR_FAST) && hd.getMonth() === months.AV) edges.push('end')
+  if (has(hd.next(), flags.MAJOR_FAST)) edges.push('majorStart')
+  return edges
+}
 
 /** Rounding of each fast edge: the starts are deadlines (round down, earlier), the end a nightfall (round up, later). */
 export const FAST_EDGE_ROUNDING: Readonly<Record<FastEdge, Rounding>> = { minorStart: 'down', majorStart: 'down', end: 'up' }
@@ -47,8 +76,8 @@ export function fastSign(edge: FastEdge, zmanim: DayTimedZmanim, primary: Primar
 /** The line a fast edge follows under a preset. */
 export function fastLine(edge: FastEdge, primary: PrimaryGroups): ZmanName {
   if (edge === 'minorStart') return primary.alot ?? DEFAULT_FAST_LINES.alot
-  if (edge === 'majorStart') return primary.sunset ?? DEFAULT_FAST_LINES.sunset
-  return primary.tzeit ?? DEFAULT_FAST_LINES.tzeit
+  if (edge === 'majorStart') return DEFAULT_FAST_LINES.sunset
+  return primary.tzeit && !BY_MINUTES.has(primary.tzeit) ? primary.tzeit : DEFAULT_FAST_LINES.tzeit
 }
 
 /** The printed time of a fast edge on this day (null until the preset is loaded, or where there is no such time). */

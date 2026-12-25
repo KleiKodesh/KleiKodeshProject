@@ -9,7 +9,7 @@ import type { Place } from './zmanimPlaces'
 import { roundSign, type RoundSign } from './zmanRounding'
 
 /** One special-day line: its library name and its printed time (with the date when it falls on another day). */
-export interface SpecialZmanRow { key: SpecialZmanName, value: string | null, sign: RoundSign }
+export interface SpecialZmanRow { key: SpecialZmanName, value: string | null, sign: RoundSign, ms: number | null }
 
 /** i18n key of a special zman's label (both locales; zmanLabels.test.ts checks every name). */
 export const specialZmanLabelKey = (name: SpecialZmanName): string => `hebrewCalendar.specialZmanim.${name}`
@@ -22,7 +22,7 @@ export function specialKindsFor(date: Date, il: boolean): SpecialKind[] {
   const kinds: SpecialKind[] = []
   if (hd.getMonth() === months.NISAN && hd.getDate() === 14) kinds.push('erevPesach')
   const events = HebrewCalendar.getHolidaysOnDate(hd, il) ?? []
-  if (events.some((e) => e.getFlags() & flags.MINOR_FAST)) kinds.push('fastDay')
+  if (events.some((e) => e.getFlags() & flags.MINOR_FAST && !(e.getFlags() & flags.YOM_KIPPUR_KATAN))) kinds.push('fastDay')
   // Days (local midnight to midnight) that overlap molad + 3 days .. molad + 15 days.
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
   const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime()
@@ -41,13 +41,13 @@ export function specialDayRows(place: Place, date: Date): SpecialZmanRow[] {
     const instants = specialZmanInstants(place, civil, kind)
     for (const key of SPECIAL_KINDS[kind]) {
       const ns = instants[key]
-      if (ns == null) { if (kind !== 'kiddushLevana') rows.push({ key, value: null, sign: null }); continue }
+      if (ns == null) { if (kind !== 'kiddushLevana') rows.push({ key, value: null, sign: null, ms: null }); continue }
       const ms = epochMs(ns)
       const time = formatTime(ms, SPECIAL_ROUNDING[key], place.tzid)
       const sameDay = new Intl.DateTimeFormat('en-CA', { timeZone: place.tzid }).format(ms) === dayKey
       // Kiddush levana: each start/end line only on the day it falls.
       if (kind === 'kiddushLevana' && !sameDay) continue
-      rows.push({ key, value: sameDay ? time : `${dm.format(ms)} ${time}`, sign: roundSign(ms, SPECIAL_ROUNDING[key]) })
+      rows.push({ key, value: sameDay ? time : `${dm.format(ms)} ${time}`, sign: roundSign(ms, SPECIAL_ROUNDING[key]), ms })
     }
   }
   return rows
