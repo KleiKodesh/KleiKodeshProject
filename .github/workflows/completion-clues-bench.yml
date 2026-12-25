@@ -11,6 +11,9 @@ on:
       docx:
         description: "The .docx whose quotes are typed, or a library sample .txt (.github/parity/CompletionCluesBench/library-sample.txt)"
         default: "KitveiHakodesh/FastDocView/test-data/paged-real/hon-yosef-libreoffice.docx"
+      rank_order:
+        description: "Library sample: default, nocomm (no notebook-commentaries rank) or commlast (it after the base groups)"
+        default: "default"
       anchor_quote:
         description: "Library sample: the matched phrase must start at the quote's start"
         type: boolean
@@ -48,7 +51,7 @@ jobs:
           echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
       - name: Build the indexes and type the quotes
         timeout-minutes: 200
-        env: { BENCH_ANCHOR_QUOTE: "${{ inputs.anchor_quote && '1' || '0' }}" }
+        env: { BENCH_ANCHOR_QUOTE: "${{ inputs.anchor_quote && '1' || '0' }}", BENCH_RANK_ORDER: "${{ inputs.rank_order || 'default' }}" }
         run: |
           set -o pipefail
           rig/CompletionCluesBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/work' "${{ inputs.docx || 'KitveiHakodesh/FastDocView/test-data/paged-real/hon-yosef-libreoffice.docx' }}" | tee bench.txt
