@@ -7,10 +7,11 @@ import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { useTabStore } from '@/stores/tabStore'
 import { useCatalogFilter } from './useCatalogFilter'
 import { searchBookTitleIds } from '../book-catalog/bookTitleSearch'
-import { snippetMarkRanges, type FullTextSearchResult } from './fullTextSearchTypes'
+import type { FullTextSearchResult } from './fullTextSearchTypes'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { bookTitleOf } from './fullTextSearchReferences'
-import { noteIndexOf, sourceBookOf, sourceLineOf } from './noteIds'
+import { hitPlaceOf } from './hitPlace'
+import { sourceBookOf, sourceLineOf } from './noteIds'
 import type { CategoryNode } from '../book-catalog/bookCatalogTree'
 
 // ── Query parsing ─────────────────────────────────────────────────────────────
@@ -467,7 +468,7 @@ export function useFullTextSearchFilters(
       const tabIdAtClick = paneNavigation.openTargetTabId
 
       // A footnote hit (issue #13) opens its SOURCE line, where the viewer shows the note.
-      const position = await getLinePosition(sourceLineOf(result.lineId))
+      const [position, place] = await Promise.all([getLinePosition(sourceLineOf(result.lineId)), hitPlaceOf(result)])
       const lineIndex = position?.lineIndex
       const bookId = position?.bookId
       // Nothing opens for a hit whose line cannot be found (a stale index entry).
@@ -478,7 +479,7 @@ export function useFullTextSearchFilters(
         route: '/book-view' as const,
         bookId,
         openTocLineIndex: lineIndex,
-        openNoteIndex: noteIndexOf(result.lineId) ?? undefined,  // a footnote hit pops its note open
+        openNoteIndex: place.noteIndex ?? undefined,  // a match in a footnote pops its note open
         searchHighlightLineIndex: lineIndex,
         // The book view's search bar opens with the words this hit actually matched (a
         // spelling variant or expansion, in mark order), not the typed query, which may not
@@ -491,10 +492,9 @@ export function useFullTextSearchFilters(
         searchHighlightRequireOrdered: settings.searchRequireOrdered,
         searchHighlightKeepFocus: inSidePanel || undefined,
         // The snippet's first marked word, in the line's raw text: the view lands there.
-        // A footnote hit's offsets count in the note, not the line it opens.
-        searchHighlightOffset: noteIndexOf(result.lineId) == null ? result.snippetMarks?.[0] : undefined,
+        searchHighlightOffset: place.marks?.[0],
         // The snippet's marked words: the opened line marks just these, as the snippet did.
-        searchHighlightMarks: noteIndexOf(result.lineId) == null ? snippetMarkRanges(result) : undefined,
+        searchHighlightMarks: place.marks,
         // Use the concrete matched terms from FtsLib (includes fuzzy/wildcard expansions)
         // rather than splitting the raw query, so the book view highlights the actual
         // words that appeared in the line.

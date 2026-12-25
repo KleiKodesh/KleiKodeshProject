@@ -79,7 +79,15 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     host.focus()
     getSelection()!.setBaseAndExtent(from[0], from[1], to[0], to[1])
   }
-  return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  /** Another window adds a paragraph after `block`: in the file, in what is drawn, and told. */
+  const addParagraph = (block: number) => {
+    html.splice(block + 1, 0, '<p>new</p>')
+    texts.splice(block + 1, 0, 'new')
+    row(block).insertAdjacentHTML('afterend', '<div><div data-fast-doc-view-text-root><p>new</p></div></div>')
+    ;[...host.children].forEach((one, index) => one.setAttribute('data-index', String(index)))
+    spliced(block, block, block + 1, false)
+  }
+  return { others, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -250,7 +258,7 @@ describe('a cut while another window edits', () => {
     it(`a paragraph added above while ${when}: the selected text is what goes`, async () => {
       const t = four()
       start(t)
-      during(t, at, () => t.spliced(0, 0, 1, false))
+      during(t, at, () => t.addParagraph(0))
       t.editor.cutSelection()
       await vi.waitFor(() => expect(t.edits.length).toBe(1), 3000)
       expect([t.written, t.edits]).toEqual([['copied'], [expect.objectContaining({ action: 'replace', block: 2, offset: 1, endBlock: 3, endOffset: 2 })]])

@@ -47,7 +47,9 @@ static class CompletionCluesBench
             return 0;
         }
         string db = args[0], work = args[1], docx = args[2];
-        var quotes = ReadQuotes(docx);
+        // a library sample (library-sample.txt: "##<path>" per document, "@@<paragraph before>", then the paragraph)
+        bool sample = docx.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+        var quotes = sample ? new List<Quote>() : ReadQuotes(docx);
         Console.WriteLine($"QUOTES {quotes.Count} quoted passages of 4+ words in {Path.GetFileName(docx)}");
 
         var queries = new SeforimDbQueries(db);
@@ -84,6 +86,7 @@ static class CompletionCluesBench
         using var con = new SqliteConnection($"Data Source={db};Mode=ReadOnly");
         con.Open();
 
+        if (sample) return LibrarySample(index, catalog, queries, bases, docx);
         var none = new Stats(); var withClue = new Stats();
         // warm-up: first open/search pays file loads
         using (var warm = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(Clues.Clue.None, null, bases) }))
@@ -103,6 +106,132 @@ static class CompletionCluesBench
         Console.WriteLine($"BOOK clue | suggestions shown while the clue named a book: {withClue.ClueBookShown}, line in a clue book: {withClue.InClueBook}");
         foreach (var (name, s) in new[] { ("none", none), ("clue", withClue) })
             foreach (var w in s.WrongExamples.Take(30)) Console.WriteLine($"WRONG {name} | {w}");
+        return 0;
+    }
+
+    /// <summary>
+    /// Every quote of the sample typed letter by letter as the app does: the document's book from its
+    /// path, the paragraph before as context, the clue read before each quote. Documents run in parallel.
+    /// Prints per quote whether the first suggestion was right (F+), wrong (F-) or none came (-).
+    /// </summary>
+    static int LibrarySample(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, SeforimDbQueries queries, List<List<long>> bases, string file)
+    {
+        var baseSet = new HashSet<long>(bases.SelectMany(b => b));
+        List<long> CommentariesOf(long b) { lock (queries) return queries.ReadCompletionCommentaries(b); }   // one reader for all threads
+        var docs = new List<(string Path, List<(string Prev, string Para)> Paras)>();
+        string prevPara = "";
+        foreach (var line in File.ReadAllLines(file))
+        {
+            if (line.StartsWith("##")) docs.Add((line[2..], new()));
+            else if (line.StartsWith("@@")) prevPara = line[2..];
+            else if (docs.Count > 0) docs[^1].Paras.Add((prevPara.Length > 400 ? prevPara[^400..] : prevPara, line));
+        }
+        static string Loose(string w) => new string(w.Where(c => c != 'י' && c != 'ו').Select(c => c switch { 'ך' => 'כ', 'ם' => 'מ', 'ן' => 'נ', 'ף' => 'פ', 'ץ' => 'צ', _ => c }).ToArray());
+        static bool SamePassage(List<string> got, List<string> expect)
+        {
+            int n = Math.Min(got.Count, expect.Count); if (n == 0) return false;
+            if (Loose(got[0]) != Loose(expect[0])) return false;
+            var e = expect.Take(n + 2).Select(Loose).ToHashSet();
+            return got.Take(n).Count(g => e.Contains(Loose(g))) * 2 >= n + 1;
+        }
+        // what kind of rank offered it: right / wrong passage per kind (clue, clue group, notebook, its commentaries, base group, library)
+        var byKind = new System.Collections.Concurrent.ConcurrentDictionary<string, long[]>();
+        static List<string> KindsOf(Clues.Clue clue, List<long> nb, List<List<long>> bases)
+        {
+            var k = new List<string>();
+            if (clue.Books.Count > 0) k.Add("clue books");
+            foreach (int g in clue.Groups) if (g < bases.Count && bases[g].Count > 0) k.Add($"clue group {g}");
+            if (nb is { Count: > 0 }) { k.Add("notebook book"); if (nb.Count > 1) k.Add("notebook commentaries"); }
+            for (int g = 0; g < bases.Count; g++) if (bases[g].Count > 0) k.Add($"base group {g}");
+            k.Add("library");
+            return k;
+        }
+        long passageShown = 0, passageQuotes = 0, keysToPassage = 0, quoteKeys = 0;
+        static string Norm(string w) => new string(w.Where(char.IsLetter).ToArray());
+        var lines = new string[docs.Count];
+        long[] okAt = new long[9];   // [n]: shown keystrokes whose first n offered words are all right (offer cut to n words)
+        long[] byR = new long[7], byW = new long[7], fR = new long[7], fW = new long[7];   // by quote words already typed (6 = 6+): every shown keystroke, and the first one
+        long keys = 0, shown = 0, right = 0, wrong = 0, firstRight = 0, firstWrong = 0, firstWord = 0, none = 0, withBook = 0;
+        bool anchorQuote = Environment.GetEnvironmentVariable("BENCH_ANCHOR_QUOTE") == "1";
+        Console.WriteLine($"MODE anchor at quote start: {anchorQuote}");
+        var sw = Stopwatch.StartNew();
+        Parallel.For(0, docs.Count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, d =>
+        {
+            var (path, paras) = docs[d];
+            var outText = new StringBuilder();
+            long bk = Clues.BookOfDocumentPath(path, catalog, bases, default) ?? 0;
+            if (bk > 0) Interlocked.Increment(ref withBook);
+            List<long> nb; lock (queries) nb = bk > 0 ? queries.ReadCompletionNotebookRank((int)bk) : null;
+            IReadOnlyCollection<long> nbComm = bk > 0 ? CommentariesOf(bk) : new List<long>();
+            outText.AppendLine($"DOC {bk} {path}");
+            foreach (var (prev, para) in paras)
+                for (int open = para.IndexOf('"'); open >= 0; open = para.IndexOf('"', open + 1))
+                {
+                    if (open > 0 && !char.IsWhiteSpace(para[open - 1])) continue;
+                    int close = para.IndexOf('"', open + 1);
+                    while (close > 0 && close + 1 < para.Length && char.IsLetter(para[close + 1])) close = para.IndexOf('"', close + 1);
+                    if (close < 0) break;
+                    string body = string.Join(" ", para[(open + 1)..close].Split(' ', StringSplitOptions.RemoveEmptyEntries));   // one space between words: the advance counts them so
+                    if (body.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length < 4) { open = close; continue; }
+                    string ctx = para[..(open + 1)];
+                    var words = body.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Norm).ToList();
+                    bool passageSeen = false; Interlocked.Add(ref quoteKeys, body.Length); string first = "-", detail = ""; int qr = 0, qw = 0; LibraryCompletion session = null; string key = "";
+                    for (int pos = 1; pos <= body.Length; pos++)
+                    {
+                        string text = ctx + body[..pos]; Interlocked.Increment(ref keys);
+                        string full = (prev + " " + text).Trim();
+                        var (earlier, window) = Clues.ContextOf(full);
+                        var clue = Clues.Read(window, earlier, catalog, CommentariesOf, baseSet.Contains, default);
+                        if (clue.Books.Count == 0 && Clues.CommentatorNamed(full, nbComm, catalog, default) is long named) clue = clue with { Books = new[] { named } };
+                        // BENCH_ANCHOR_QUOTE=1: the phrase must start at the quote's start (min words = the quote's finished words)
+                        int typedWords = body[..pos].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length - (char.IsWhiteSpace(body[pos - 1]) ? 0 : 1);
+                        int minWords = anchorQuote ? Math.Max(2, typedWords) : 2;
+                        string want = clue.Key + "#" + minWords;
+                        if (session == null || key != want) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases), MinWords = minWords }); key = want; }
+                        if (session == null) break;   // no index
+                        var r = session.Complete(text);
+                        if (r == null || r.Words.Count == 0) continue;
+                        Interlocked.Increment(ref shown);
+                        int done = body[..pos].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length - (char.IsWhiteSpace(body[pos - 1]) ? 0 : 1);
+                        var expect = words.Skip(done).ToList();
+                        var got = r.Words.Select(Norm).ToList();
+                        int k = 0; while (k < got.Count && k < expect.Count && got[k] == expect[k]) k++;
+                        bool ok = k == got.Count || k == expect.Count;
+                        var kinds = KindsOf(clue, nb, bases);
+                        string kind = r.Rank >= 0 && r.Rank < kinds.Count ? kinds[r.Rank] : "rank " + r.Rank;
+                        bool samePassage = SamePassage(got, expect);
+                        var tally = byKind.GetOrAdd((passageSeen ? "later " : "before right ") + kind, _ => new long[2]);
+                        Interlocked.Increment(ref tally[samePassage ? 0 : 1]);
+                        if (samePassage) { Interlocked.Increment(ref passageShown); if (!passageSeen) { passageSeen = true; Interlocked.Increment(ref passageQuotes); Interlocked.Add(ref keysToPassage, pos); } }
+                        for (int n = 1; n <= 8; n++) if (k >= Math.Min(n, Math.Min(got.Count, expect.Count))) Interlocked.Increment(ref okAt[n]);
+                        int b = Math.Min(done, 6);
+                        Interlocked.Increment(ref (ok ? byR : byW)[b]);
+                        if (first == "-") Interlocked.Increment(ref (ok ? fR : fW)[b]);
+                        if (first == "-")
+                        {
+                            first = ok ? "F+" : "F-";
+                            if (!ok && k > 0) Interlocked.Increment(ref firstWord);
+                            if (!ok) detail = $" | offered: {string.Join(" ", r.Words.Take(8))} | quote: {string.Join(" ", expect.Take(8))}";
+                        }
+                        if (ok) { qr++; int adv = string.Join(" ", body.Split(' ').Skip(done).Take(k)).Length; pos = Math.Min(body.Length, pos + Math.Max(0, adv - (pos - string.Join(" ", body.Split(' ').Take(done)).Length - (done > 0 ? 1 : 0)))); }
+                        else qw++;
+                    }
+                    session?.Dispose();
+                    Interlocked.Add(ref right, qr); Interlocked.Add(ref wrong, qw);
+                    if (first == "F+") Interlocked.Increment(ref firstRight); else if (first == "F-") Interlocked.Increment(ref firstWrong); else Interlocked.Increment(ref none);
+                    outText.AppendLine($"QUOTE {first} r{qr} w{qw} | clue {key} | ctx {ctx[Math.Max(0, ctx.Length - 50)..]} | {body[..Math.Min(60, body.Length)]}{detail}");
+                    open = close;
+                }
+            lines[d] = outText.ToString();
+        });
+        foreach (var l in lines) Console.Write(l);
+        Console.WriteLine();
+        Console.WriteLine($"TOTAL sample | documents {docs.Count} (book from path {withBook}) | quotes {firstRight + firstWrong + none}: first suggestion right {firstRight}, wrong {firstWrong} (first word right {firstWord}), none {none} | keystrokes {keys} shown {shown} right {right} wrong {wrong}");
+        for (int b = 0; b < 7; b++) Console.WriteLine($"TOTAL words typed {b}{(b == 6 ? "+" : "")}: first suggestion right {fR[b]} wrong {fW[b]} | keystrokes right {byR[b]} wrong {byW[b]}");
+        Console.WriteLine($"TOTAL passage | shown keystrokes offering the quoted passage {passageShown} of {shown} | quotes where it was offered {passageQuotes} of {firstRight + firstWrong + none}, after {(passageQuotes > 0 ? (double)keysToPassage / passageQuotes : 0):F1} letters on average | quote letters {quoteKeys}");
+        foreach (var kv in byKind.OrderBy(x => x.Key, StringComparer.Ordinal)) Console.WriteLine($"TOTAL rank {kv.Key}: right passage {kv.Value[0]} wrong {kv.Value[1]}");
+        for (int n = 1; n <= 8; n++) Console.WriteLine($"TOTAL offer cut to {n} words: keystrokes right {okAt[n]} of {shown}");
+        Console.WriteLine($"TIME typing {sw.Elapsed.TotalMinutes:F1} min");
         return 0;
     }
 

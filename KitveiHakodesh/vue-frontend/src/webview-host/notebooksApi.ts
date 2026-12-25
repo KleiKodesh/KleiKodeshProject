@@ -16,8 +16,11 @@ export interface FastDocViewEditResult {
   /** The copy's version with this edit in it (FastDocViewBlocks.version) */
   version: number
   caretBlock: number
-  /** 'insertTable' / 'table' / 'splitCell': the caret's place in `caretBlock` */
+  /** 'insertTable' / 'table' / 'splitCell' / 'undo' / 'redo': the caret's place in `caretBlock`; 'join': where the two paragraphs met */
   caretOffset?: number
+  /** 'undo' of an edit `ofSelection`, 'redo' of a format of one: the selection put back starts here and ends at the caret; none: a bare caret */
+  selectionStartBlock?: number | null
+  selectionStartOffset?: number | null
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -98,14 +101,15 @@ export type FastDocViewEditAction =
   /** steps: how many at once (a step picked in the undo list), one without it */
   | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
+  /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
   /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
-  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[] }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean }
   /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
   | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
@@ -114,20 +118,20 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
    * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**

@@ -33,6 +33,17 @@ namespace KitveiHakodeshLib
         // ── Startup errors (AppViewer) ──
         public static string ErrorBoxTitle => AppTitle;
         public static string InitFailed => T("שגיאה באתחול האפליקציה:", "Error starting the app:");
+        public static string WebView2TooOld(string installed, int minimum) => installed == null
+            ? T("במחשב הזה לא מותקן הרכיב WebView2 של מיקרוסופט, שהתוכנה צריכה כדי לפעול.",
+                "Microsoft WebView2, which this program needs, is not installed on this computer.")
+            : T("הרכיב WebView2 של מיקרוסופט במחשב הזה ישן מדי (גרסה " + installed + "). התוכנה צריכה גרסה " + minimum + " ומעלה.",
+                "Microsoft WebView2 on this computer is too old (version " + installed + "). This program needs version " + minimum + " or newer.");
+        public static string WebView2Download => T(
+            "לחצו כאן להורדת העדכון, הריצו אותו ופתחו שוב את התוכנה",
+            "Click here to download the update, run it, then open the program again");
+        public static string WebView2Offline => T(
+            "אין אינטרנט במחשב הזה? הורידו במחשב אחר את הקובץ מהכתובת הזו, העתיקו אותו לכאן והריצו:",
+            "No internet on this computer? On another one, download the file from this address, copy it here and run it:");
         public static string EnvironmentDetails => T("── פרטי סביבה ──", "── Environment details ──");
         public static string OtherWordDifferentElevation => T(
             "לא ניתן לפתוח את כתבי הקודש כאן, כי הוא כבר פתוח בתוכנה אחרת (וורד או התוכנה עצמה) בהגדרות שונות, למשל אחד מהם רץ כמנהל.\n" +

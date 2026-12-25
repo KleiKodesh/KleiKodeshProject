@@ -173,6 +173,8 @@ public sealed class WritePdfTailArgs
     public byte[]? Anchor { get; set; }
     /// <summary>The file length the viewer loaded; the write is refused when the file is not that long now.</summary>
     public long? Length { get; set; }
+    /// <summary>The reader agreed to take the file's read-only mark off (PdfReadOnlyMark).</summary>
+    public bool ClearReadOnly { get; set; }
 }
 
 /// <summary>Args for <c>writePdfFile</c> - the PDF viewer's Save: the whole new file for
@@ -182,6 +184,8 @@ public sealed class WritePdfFileArgs
 {
     public string? Path { get; set; }
     public byte[]? Bytes { get; set; }
+    /// <summary>The reader agreed to take the file's read-only mark off (PdfReadOnlyMark).</summary>
+    public bool ClearReadOnly { get; set; }
 }
 
 /// <summary>Args for <c>exportToWord</c> — the assembled document HTML and the book title used
@@ -688,6 +692,13 @@ public sealed class UserSpaceFolderTextSearchPollArgs
     public int FromFile { get; set; }
 }
 
+/// <summary>Args for <c>userSpaceFolderIndexUpdateFile</c>: a file of an indexed folder, by its path.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexFileArgs
+{
+    public string? Path { get; set; }
+}
+
 /// <summary>Args for <c>userSpaceFolderIndexAdd</c> / <c>userSpaceFolderIndexRemove</c> / <c>userSpaceFolderIndexUnsearchableFiles</c>: a computer folder.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexFolderArgs
@@ -699,7 +710,7 @@ public sealed class UserSpaceFolderIndexFolderArgs
     public bool Paused { get; set; }
 }
 
-/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together.</summary>
+/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together; <c>userSpaceFolderIndexStamp</c>: the folders only.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexSearchArgs
 {

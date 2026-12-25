@@ -78,7 +78,8 @@ fn candle_event(ev: Option<&Event>, hd: HDate, is_friday: bool, is_saturday: boo
     })
 }
 
-/// hebcal `makeFastStartEnd` without the times: the "Fast begins" / "Fast ends" events of a fast day.
+/// hebcal `makeFastStartEnd` without the times: the "Fast begins" / "Fast ends" events of a fast day; unlike
+/// hebcal, a fast on a Friday has its end too (the app's fastTimes.ts fastEdges).
 /// Yom Kippur Katan is skipped: the widget shows that day's name, not its edges.
 fn fast_edges(ev: &Event) -> (Option<Event>, Option<Event>) {
     if ev.flags & YOM_KIPPUR_KATAN != 0 {
@@ -90,9 +91,8 @@ fn fast_edges(ev: &Event) -> (Option<Event>, Option<Event>) {
     } else if ev.desc.starts_with("Tish'a B'Av") {
         (None, edge("Fast ends"))
     } else {
-        let friday = ev.date.day_of_week() == 5;
         let erev_pesach = ev.date.day == 14 && ev.date.month == NISAN;
-        (edge("Fast begins"), if friday || erev_pesach { None } else { edge("Fast ends") })
+        (edge("Fast begins"), if erev_pesach { None } else { edge("Fast ends") })
     }
 }
 

@@ -18,6 +18,7 @@
   "chooseFolderTitle": "Folder for your notes",
   "backToCatalog": "Back to notebooks",
   "editorPlaceholder": "Write your notes here...",
+  "nothingLeftToCut": "The selected text was already gone, so nothing was cut.",
   "cannotEditHere": "This paragraph can't be edited here (it has a list number, a field or other special content). Open the notebook in Word to change it.",
   "keysDropped": "One of your last actions was not carried out. | {count} of your last actions were not carried out.",
   "textChanged": "The text may have changed elsewhere in the meantime, so nothing was done to it. Select it again.",

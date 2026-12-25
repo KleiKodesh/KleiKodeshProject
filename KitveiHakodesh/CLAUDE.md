@@ -41,6 +41,13 @@ or nav rail: give it the global class `app-overlay-area` (main.css; area publish
 `layout/useAppOverlayArea.ts`), never `position: fixed; inset: 0`. An overlay over one view uses
 `ModalBackdrop` with that view's element.
 
+# Zmanim presets follow the actual custom (CANON, user 2026-12-25)
+
+- A community preset shows what that community actually does, not the bare halachic calculation: above all the end of
+  Shabbat, and likewise every other line. Where custom and ruling differ, the custom is the main line and the ruling an extra opinion.
+- Evidence for a line is a source that reports the custom. None found: say so, never derive it.
+- The end of Shabbat never falls back to a weekday nightfall.
+
 # Dropdowns follow their button (user, 2026-12-13)
 
 A dropdown or popup opened by a button stays attached to that button: when the window resizes or

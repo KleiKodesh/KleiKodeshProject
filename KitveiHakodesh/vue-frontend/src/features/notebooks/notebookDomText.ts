@@ -149,6 +149,10 @@ export const alignDrawing = (root: Element, text: string): DrawingInFile => alig
 export interface DrawingInFile {
   /** The drawn place in `text`; `fields`: fieldPartsBefore. Null: inside a link, or not known for certain. */
   placeAt(offset: number, fields?: number): number | null
+  /** The other way: the place `offset` of `text` in the drawing; one in a field's result is before the field. Null: not known for certain. */
+  drawnAt(offset: number): number | null
+  /** The last drawn place known for certain up to `offset` of `text`, else the start; null: no field and no link is drawn, so the drawing is of another text. */
+  nearestBefore(offset: number): number | null
   /** A link whose text the file's does not count is drawn in from..to (with the fields in it: one piece). */
   hasLinkIn(from: number, to: number): boolean
   /**
@@ -234,6 +238,16 @@ export function alignDrawn(drawn: DrawnText, text: string): DrawingInFile {
     placeAt(offset, before) {
       const piece = pieces.find((one) => !one.part && offset >= one.start && offset <= one.start + one.text.length && (before === undefined || one.fields === Math.min(before, fields)))
       return piece?.inFile ? piece.inFile.start + offset - piece.start : null
+    },
+    drawnAt(offset) {
+      const holds = (one: DrawnPiece) => !!one.inFile && offset >= one.inFile.start && offset <= one.inFile.end
+      const piece = pieces.find((one) => !one.part && holds(one)) ?? pieces.find((one) => one.part === 'field' && holds(one))
+      return piece ? piece.start + (piece.part ? 0 : offset - piece.inFile!.start) : null
+    },
+    nearestBefore(offset) {
+      if (!pieces.some((one) => one.part)) return null
+      const before = pieces.filter((one) => !one.part && one.inFile && one.inFile.end <= offset).at(-1)
+      return before ? before.start + before.text.length : 0
     },
     hasLinkIn: (from, to) => from < to && left.some((one) => one.isLink && one.start >= from && one.end <= to),
     copyEnd(offset, before, isEnd) {

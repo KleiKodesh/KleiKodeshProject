@@ -64,6 +64,9 @@ public sealed class UserSpaceFolderTextSearchChunk
     /// <summary>An indexed-search hit sent without its text, place or note (path and relevance only): the page asks for them
     /// when the row comes into view (<see cref="UserSpaceFolderIndexSnippetsRequest"/>).</summary>
     public const byte FlagPending = 8;
+    /// <summary>An indexed-search hit whose file changed (or was deleted) since the search read its index: no text is sent, the page
+    /// says so in the row.</summary>
+    public const byte FlagFileChanged = 16;
     public const char LabelSeparator = (char)1;
 
     /// <summary>Most pending hits in one chunk: they carry no text, so a large chunk costs a window nothing to decode.</summary>
@@ -126,7 +129,7 @@ public sealed class UserSpaceFolderTextSearchChunk
             if (!pathIndex.TryGetValue(path, out int at)) { at = paths.Count; pathIndex[path] = at; paths.Add(path); }
             chunk.PathOfHit[i] = at;
             chunk.Blocks[i] = hit.BlockIndex;
-            chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0) | (hit.IsPending ? FlagPending : 0));
+            chunk.Flags[i] = (byte)((hit.IsNote ? FlagNote : 0) | (hit.IsNote && hit.IsEndnote ? FlagEndnote : 0) | (hit.IsPdfPage ? FlagPdfPage : 0) | (hit.IsPending ? FlagPending : 0) | (hit.IsFileChanged ? FlagFileChanged : 0));
             if (withIndexColumns) { chunk.NoteIndexes[i] = hit.NoteIndex; chunk.Scores[i] = hit.Score; chunk.WordDistances[i] = hit.WordDistance; chunk.Relevances[i] = hit.Relevance ?? float.NaN; chunk.LineIdHighs[i] = (int)(hit.LineId >> 32); chunk.LineIdLows[i] = (int)hit.LineId; }
             if (withIndexColumns) chunk.PdfCenters[i] = hit.PdfCenter;
             text.Append(hit.NoteLabel).Append(LabelSeparator).Append(hit.Text);

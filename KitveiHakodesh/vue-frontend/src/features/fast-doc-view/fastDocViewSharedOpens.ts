@@ -1,5 +1,6 @@
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import type { FastDocViewApi, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
 import { logged } from '@/utils/errorLog'
 
@@ -50,7 +51,9 @@ export type FastDocViewContentChange =
   /** `outlineKept`: typing in a paragraph that is no heading and was none: the headings hold, and the lengths but for its own */
   /** `reach`: what else reads otherwise, by the numbering after the edit (a list's numbers after it, a note's, a field): every other block is kept */
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
-  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean }
+  /** `replaced`: the one change over paragraphs the edit made (an Enter, a join, a replace), from `first` on: places in them go with their letters */
+  /** `textChange`: the edit changed no block's text ('none'), or that of the one block `first` alone, there (another view's typing and carets in it move with it). */
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none'; replaced?: FastDocViewReplacedRange }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number }
 

@@ -460,12 +460,12 @@ namespace KitveiHakodeshLib.LocalFile
                 string filePath = root.GetProperty("filePath").GetString();
                 // Only a PDF a tab has open may be written (as HandleWritePdfFile).
                 if (!IsOpenedPdf(filePath)) { _bridge.Reply(id, new { error = "file is not open" }); return; }
-                string error = PdfIncrementalSaveWriter.WriteTail(
-                    filePath,
-                    root.GetProperty("offset").GetInt64(),
-                    Convert.FromBase64String(root.GetProperty("tail").GetString() ?? ""),
-                    Convert.FromBase64String(root.GetProperty("anchor").GetString() ?? ""),
-                    root.TryGetProperty("length", out var len) && len.ValueKind == JsonValueKind.Number ? len.GetInt64() : (long?)null);
+                long offset = root.GetProperty("offset").GetInt64();
+                byte[] tail = Convert.FromBase64String(root.GetProperty("tail").GetString() ?? "");
+                byte[] anchor = Convert.FromBase64String(root.GetProperty("anchor").GetString() ?? "");
+                long? length = root.TryGetProperty("length", out var len) && len.ValueKind == JsonValueKind.Number ? len.GetInt64() : (long?)null;
+                string error = PdfReadOnlyMark.Write(filePath, ClearReadOnly(root),
+                    () => PdfIncrementalSaveWriter.WriteTail(filePath, offset, tail, anchor, length));
                 _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
             }
             catch (Exception ex) { _bridge.ReplyError(id, ex); }
@@ -479,14 +479,17 @@ namespace KitveiHakodeshLib.LocalFile
             {
                 string filePath = root.GetProperty("filePath").GetString();
                 if (!IsOpenedPdf(filePath)) { _bridge.Reply(id, new { error = "file is not open" }); return; }
-                string error = PdfFileWriter.Write(
-                    filePath,
-                    Convert.FromBase64String(root.GetProperty("bytes").GetString() ?? ""),
-                    mustExist: true);
+                byte[] bytes = Convert.FromBase64String(root.GetProperty("bytes").GetString() ?? "");
+                string error = PdfReadOnlyMark.Write(filePath, ClearReadOnly(root),
+                    () => PdfFileWriter.Write(filePath, bytes, mustExist: true));
                 _bridge.Reply(id, error == null ? (object)new { ok = true } : new { error });
             }
             catch (Exception ex) { _bridge.ReplyError(id, ex); }
         }
+
+        /// <summary>The reader agreed to take the file's read-only mark off (PdfReadOnlyMark).</summary>
+        private static bool ClearReadOnly(JsonElement root) =>
+            root.TryGetProperty("clearReadOnly", out var clear) && clear.ValueKind == JsonValueKind.True;
 
         /// <summary>PDF viewer Save As: the user picks the place in the save dialog, then the PDF is
         /// written there: the open file copied on disk plus its update section, or whole bytes (Core PdfFileWriter). Replies { filePath, fileName } | { cancelled } | { error }.</summary>
@@ -531,7 +534,7 @@ namespace KitveiHakodeshLib.LocalFile
                         dlg.DefaultExt = "pdf";
                         dlg.AddExtension = true;
                         dlg.OverwritePrompt = true;
-                        if (!string.IsNullOrEmpty(suggested)) dlg.FileName = suggested;
+                        if (!string.IsNullOrEmpty(suggested)) dlg.FileName = PdfReadOnlyMark.SuggestName(initialDir, suggested);
                         if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir)) dlg.InitialDirectory = initialDir;
                         if (dlg.ShowDialog(owner) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
                         filePath = dlg.FileName;

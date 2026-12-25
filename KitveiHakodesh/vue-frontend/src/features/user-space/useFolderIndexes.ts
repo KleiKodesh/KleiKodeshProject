@@ -1,4 +1,4 @@
-import { onScopeDispose, shallowRef } from 'vue'
+import { onScopeDispose, shallowRef, watch } from 'vue'
 import {
   folderIndexAdd, folderIndexRemove, folderIndexStatus, folderIndexStatusStream, type FolderIndexLocationKind, type FolderIndexState,
 } from '@/webview-host/bridge'
@@ -70,6 +70,21 @@ export async function splitByIndex(folders: string[]): Promise<{ indexed: string
   const notIndexed: string[] = []
   for (const folder of folders) (covering.some((root) => isSameOrUnder(folder, root)) ? indexed : notIndexed).push(folder)
   return { indexed, notIndexed }
+}
+
+/** Resolves once no index over `folders` is being brought up to date (its queued or running pass ended); at once when none is. */
+export async function folderIndexesSettled(folders: string[]): Promise<void> {
+  await (statusLoaded ??= refreshStatus())
+  const settled = () => !indexes.value.some((s) => isBuilding(s)
+    && folders.some((folder) => isSameOrUnder(folder, s.folder) || isSameOrUnder(s.folder, folder)))
+  if (settled()) return
+  await new Promise<void>((resolve) => {
+    const stop = watch(indexes, () => {
+      if (!settled()) return
+      stop()
+      resolve()
+    })
+  })
 }
 
 export function useFolderIndexes() {

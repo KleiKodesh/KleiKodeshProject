@@ -41,20 +41,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>Otzaria's layout (<see cref="SeforimDbFtsCorpus"/> <c>otzariaLayout</c>) in every source: Otzaria's
         /// index with the extra libraries' peer index (<see cref="OtzariaExtrasIndex"/>), whose texts are laid out so.</summary>
         private readonly bool _otzariaLayout;
-        /// <summary>With Otzaria's layout: the extra libraries' first position (1-based), the main library's
-        /// positions being Otzaria's own from 1.</summary>
-        private readonly long _otzariaExtrasFirst;
 
         /// <param name="libraries">The extra libraries, ascending by slot, files present.</param>
-        /// <param name="otzariaExtrasBase">Otzaria's index with the extra libraries' peer index built from this
-        /// engine position on (<see cref="OtzariaExtrasIndex.BaseFor"/>): every source's texts laid out as
-        /// Otzaria's index holds them (its footnotes after each line, no notes books), the main library at
-        /// Otzaria's positions, then each extra library in slot order, its books in its catalog order.</param>
+        /// <param name="otzariaLayout">Otzaria's index with the extra libraries' peer index
+        /// (<see cref="OtzariaExtrasIndex"/>): every source's texts laid out as Otzaria's index holds them (its
+        /// footnotes after each line, no notes books).</param>
         public SeforimDbFtsCompositeCorpus(string mainPath, string? bookOrder, IReadOnlyList<SeforimDbAdditionalLibrary> libraries,
-                                           long? otzariaExtrasBase = null)
+                                           bool otzariaLayout = false)
         {
-            _otzariaLayout = otzariaExtrasBase != null;
-            _otzariaExtrasFirst = (otzariaExtrasBase ?? 0) + 1;
+            _otzariaLayout = otzariaLayout;
             _mainPath = mainPath;
             // The set was taken when the service started; a file may have gone or been locked since. A library
             // that does not open is served as absent (its hits are missing), never as a failure of all search.
@@ -76,13 +71,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             if (SeforimDbNoteIds.IsVirtual(globalId)) return -1;
             int slot = SeforimDbLibraryId.ResolveLarge(globalId).Slot;
             return slot == 0 ? -1 : IndexOfSlot(slot);
-        }
-
-        /// <summary>The source index of a global book (block) id; -1 = main.</summary>
-        private int SourceOfBook(long globalBookId)
-        {
-            if (SeforimDbNoteIds.IsVirtual(globalBookId) || globalBookId < SeforimDbLibraryId.SmallIdBand) return -1;
-            return IndexOfSlot((int)(globalBookId / SeforimDbLibraryId.SmallIdBand));
         }
 
         /// <summary>Index into _libraries of a slot; -2 for a slot not served (its ids match nothing).</summary>
@@ -116,9 +104,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private long LocalLine(int index, long globalId) =>
             index == -1 ? globalId : SeforimDbLibraryId.ResolveLarge(globalId).LocalId;
-
-        private long LocalBook(int index, long globalId) =>
-            index == -1 ? globalId : SeforimDbLibraryId.ResolveSmall(checked((int)globalId)).LocalId;
 
         /// <summary>The ids grouped by source in source order (main first), each as LOCAL ids in the
         /// order given. Main footnotes are a group of their own at the very end, so a fetch that
@@ -158,7 +143,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public IReadOnlyList<(long BlockId, long Count)> BlocksInResultOrder()
         {
             var all = new List<(long BlockId, long Count)>();
-            if (_catalogOrder && !_otzariaLayout)
+            if (_catalogOrder)
             {
                 foreach (var block in MergedBlocks()) all.Add((block.GlobalId, block.Count));
                 return all;
@@ -211,19 +196,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             var ranges = new Dictionary<long, (long First, long Count)>();
             long next = 1;
-            if (_otzariaLayout)
-            {
-                // Otzaria's positions, then the extra libraries' index from its base (OtzariaExtrasIndex.Build)
-                foreach (var entry in _main.BookPositionRanges()) ranges[entry.Key] = entry.Value;
-                next = _otzariaExtrasFirst;
-                for (int i = 0; i < _libraries.Count; i++)
-                    foreach (var (blockId, count) in Extra(i).BlocksInResultOrder())
-                    {
-                        ranges[LiftBook(i, blockId)] = (next, count);
-                        next += count;
-                    }
-                return ranges;
-            }
             foreach (var (blockId, count) in BlocksInResultOrder())
             {
                 ranges[blockId] = (next, count);
@@ -272,9 +244,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             foreach (var entry in _main.BlockScopeKeys()) keys[entry.Key] = entry.Value;
 
             var globalBooks = new List<int>();
-            foreach (var (source, blocks) in BlocksBySource())
-                if (source >= 0)
-                    foreach (var (blockId, _) in blocks) globalBooks.Add(checked((int)LiftBook(source, blockId)));
+            for (int i = 0; i < _libraries.Count; i++)
+                foreach (long blockId in Extra(i).BlockIds())
+                {
+                    long global = LiftBook(i, blockId);
+                    globalBooks.Add(checked((int)global));
+                    keys[global] = Array.Empty<string>();
+                }
             if (globalBooks.Count == 0) return keys;
 
             foreach (var chain in SeforimDbQueries.ForIndexBuild(_mainPath).GetBookCategoryChains(globalBooks))
@@ -376,16 +352,10 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private FtsDocumentPlacement LiftPlacement(int source, FtsDocumentPlacement at) =>
             source == -1 ? at : new FtsDocumentPlacement(LiftBook(source, at.BookId), at.LineIndex);
 
-        public long? PositionOfLine(long lineId, Dictionary<long, (long First, long Count)> books)
+        public FtsHitPlace HitPlace(long lineId, IReadOnlyList<int> marks)
         {
             int source = SourceOfLine(lineId);
-            if (source == -1) return _main.PositionOfLine(lineId, books);
-            if (source < -1) return null;
-            // The source's books under their LOCAL ids, with their global positions.
-            var local = new Dictionary<long, (long First, long Count)>();
-            foreach (var entry in books)
-                if (SourceOfBook(entry.Key) == source) local[LocalBook(source, entry.Key)] = entry.Value;
-            return Extra(source).PositionOfLine(LocalLine(source, lineId), local);
+            return source < -1 ? new FtsHitPlace() : Source(source).HitPlace(LocalLine(source, lineId), marks);
         }
 
         public List<FtsSnippetText> FetchSnippetTexts(IReadOnlyList<long> lineIds, IReadOnlyCollection<long> shortLineIds)

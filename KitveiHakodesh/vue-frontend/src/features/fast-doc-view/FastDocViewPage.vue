@@ -56,6 +56,7 @@ import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewInlineNoteEditor from './FastDocViewInlineNoteEditor.vue'
 import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
 import type { NoteContent } from './useFastDocViewNoteField'
+import { moveNotes } from './fastDocViewEditReach'
 import type { FastDocViewNoteEdit, FastDocViewNoteKind } from '@/webview-host/notebooksApi'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -1552,6 +1553,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       if (!documentId) return { error: 'no document' }
       try { fastDocument.noteUntoldChange((await fastDocViewEdit(documentId, edit)).version); return {} } catch (error) { return { error: String(error) } }
     },
+    /** Editing: one edit as another view of the document makes it: through the session, told to this view as not its own. */
+    editAsAnotherView: async (edit: FastDocViewEditAction) => { await props.editing?.edit(edit, undefined, {}) },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
     /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
@@ -1765,8 +1768,7 @@ watch(pagesView, () => { if (noteEditing.value) closeNoteEditor() })
 watch(notesVisible, (visible) => { if (!visible && !pagesView.value && noteEditing.value) closeNoteEditor() })
 // the paragraph holding the reference moves with the edits before it
 if (editor) onScopeDispose(fastDocument.onSpliced((_first, oldLast, newLast) => {
-  for (const note of new Set([...notesSending.keys(), ...(noteEditing.value ? [noteEditing.value] : [])]))
-    if (note.block > oldLast) note.block += newLast - oldLast
+  moveNotes(new Set([...notesSending.keys(), ...(noteEditing.value ? [noteEditing.value] : [])]), oldLast, newLast)
 }))
 /** A click in a note's text while editing (a page's foot, the endnotes after the text): typed there. False: no note there. */
 function editClickedNote(event: MouseEvent): boolean {
@@ -2371,6 +2373,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :editable="isEditable"
           :is-edited-elsewhere="isEditedElsewhere"
           :page-filled="pagedEditing?.pageFilled"
+          :row-drawn="pagedEditing?.rowDrawn"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
@@ -2424,6 +2427,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :column-style="blockColumnStyle(index)"
                     :text-style="blockTextStyle"
                     :html="blockHtml(index)"
+                    :block="fastDocument.isBlockFresh(index) ? fastDocument.blockAt(index) : undefined"
                     :editable="isEditable"
                   />
                 </template>

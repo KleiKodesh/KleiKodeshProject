@@ -1,7 +1,7 @@
-import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbUpdate } from '@/utils/persistence'
+import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbListEntriesWithPrefix, idbUpdate } from '@/utils/persistence'
 import { withSharedLock } from '@/webview-host/sharedData'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import type { FolderSearchChunk } from './folderSearchResults'
+import type { FolderSearchChunk, FolderSnippetAnswer } from './folderSearchResults'
 import type { FolderChangeMarker, FolderTextSearchScope, HebrewBooksDtSearchConfig } from '@/webview-host/bridge'
 
 /**
@@ -14,6 +14,7 @@ import type { FolderChangeMarker, FolderTextSearchScope, HebrewBooksDtSearchConf
  * block of UTF-8 text, see folderSearchResults.ts) - are addressed by the small numeric id the meta carries:
  *   `folder:meta:<key>`        - FolderSearchCacheMeta
  *   `folder:c:<id>:<i>`        - chunk i of the results
+ *   `folder:s:<id>:<row>`      - the snippets of an indexed search's rows that were shown (its chunks hold no text), by their first row
  *   `folder:files:<id>`        - the files that have hits (a finished search's): a stricter query reads only these
  *   `folder:tab:<storageId>:<tab>` - the key of the search a tab shows
  *   `folder:lru`               - the keys, most recently used first
@@ -61,6 +62,10 @@ export interface FolderSearchCacheMeta {
   focused: boolean
   /** When the files were read (the change scan's starting point). Null until the search has started. */
   marker: FolderChangeMarker | null
+  /** The part of the search the folder indexes answered: its folders, and what their indexes held then (`folderIndexStamp`; '' = not
+   *  known, the search was cut short before it said). Those hits stay as they are while the stamp is the same, and are searched again when
+   *  it is not. Null when no index took part. */
+  indexed: { folders: string[]; stamp: string } | null
   /** Files read again since (changed or removed): from which chunk on their hits are current (see FolderSearchResults). */
   superseded: { paths: string[]; from: number[] }
   search: FolderSearchDescription
@@ -84,6 +89,7 @@ function hashOf(key: string): string {
 const metaKey = (hash: string) => `folder:meta:${hash}`
 const chunkKey = (id: number, index: number) => `folder:c:${id}:${index}`
 const chunkPrefix = (id: number) => `folder:c:${id}:`
+const snippetPrefix = (id: number) => `folder:s:${id}:`
 const filesKey = (id: number) => `folder:files:${id}`
 // Tab ids restart at 1 in every workspace: the key carries the workspace's storage id
 // (workspaceStore.deleteStorageIdData removes `folder:tab:<storageId>:`).
@@ -115,6 +121,13 @@ async function nextId(): Promise<number> {
   return id
 }
 
+/** Everything stored under an entry's id (its meta is the caller's). */
+async function deleteEntryData(id: number): Promise<void> {
+  await idbDeleteByPrefix(chunkPrefix(id))
+  await idbDeleteByPrefix(snippetPrefix(id))
+  await idbDelete(filesKey(id))
+}
+
 /** The search was used: first in the list; the ones beyond MAX_SEARCHES are deleted with their chunks. */
 function touch(key: string): void {
   const hash = hashOf(key)
@@ -126,7 +139,7 @@ function touch(key: string): void {
       // a search some tab still writes to stays (the list is over its limit by that much until the next use)
       if (inUse.has(dropped)) { list.push(dropped); continue }
       const meta = await idbGet<FolderSearchCacheMeta>(metaKey(dropped))
-      if (meta) { await idbDeleteByPrefix(chunkPrefix(meta.id)); await idbDelete(filesKey(meta.id)) }
+      if (meta) await deleteEntryData(meta.id)
       await idbDelete(metaKey(dropped))
     }
     await idbSet(LRU_KEY, list)
@@ -139,15 +152,16 @@ function writeMeta(meta: FolderSearchCacheMeta): void {
   enqueue(() => idbSet(metaKey(hashOf(meta.key)), snapshot))
 }
 
-/** A NEW search for the tab: a stored search of the same key goes (its chunks too), the new entry starts empty. */
-export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null): Promise<void> {
+/** A NEW search for the tab: a stored search of the same key goes (its chunks too), the new entry starts empty. `indexedFolders`: the ones
+ *  the folder indexes answer (their stamp comes with the first hits). */
+export async function beginFolderSearchCache(tabId: string, search: FolderSearchDescription, marker: FolderChangeMarker | null, indexedFolders: string[] = []): Promise<void> {
   const key = folderSearchKey(search.sent, search.maxWordDistance, search.requireOrdered, search.ocrVariants, search.dt)
   const old = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
-  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, superseded: { paths: [], from: [] }, search }
+  const meta: FolderSearchCacheMeta = { id: await nextId(), key, rev: 0, chunks: 0, complete: false, donePrefix: 0, donePrefixPath: '', filesFailed: false, focused: false, marker, indexed: indexedFolders.length ? { folders: [...indexedFolders], stamp: '' } : null, superseded: { paths: [], from: [] }, search }
   active.set(tabId, meta)
   const tabPointer = tabKey(tabId)
   enqueue(async () => {
-    if (old) { await idbDeleteByPrefix(chunkPrefix(old.id)); await idbDelete(filesKey(old.id)) }
+    if (old) await deleteEntryData(old.id)
     await idbSet(metaKey(hashOf(key)), meta)
     await idbSet(tabPointer, hashOf(key))
   })
@@ -190,13 +204,34 @@ export function appendFolderSearchChunk(tabId: string, chunk: FolderSearchChunk)
 const latestMeta = new Map<string, FolderSearchCacheMeta>()
 
 /** What the page knows beyond the chunks (how far the listing was read, which files were read again): written with the next meta. */
-export function updateFolderSearchState(tabId: string, change: Partial<Pick<FolderSearchCacheMeta, 'donePrefix' | 'donePrefixPath' | 'filesFailed' | 'focused' | 'marker' | 'superseded' | 'complete'>> & { searched?: FolderTextSearchScope[] }): void {
+export function updateFolderSearchState(tabId: string, change: Partial<Pick<FolderSearchCacheMeta, 'donePrefix' | 'donePrefixPath' | 'filesFailed' | 'focused' | 'marker' | 'indexed' | 'superseded' | 'complete'>> & { searched?: FolderTextSearchScope[] }): void {
   const meta = active.get(tabId)
   if (!meta) return
   const { searched, ...rest } = change
   Object.assign(meta, rest)
   if (searched) meta.search = { ...meta.search, searched }
   writeMeta(meta)
+}
+
+/** Snippets an indexed search's rows got when they were shown, kept with the tab's entry of `key` (not when the entry was replaced meanwhile:
+ *  its rows are other hits then). The rest of the entry - and its `rev` - stays as it is. */
+export function appendFolderSearchSnippets(tabId: string, key: string, answer: FolderSnippetAnswer): void {
+  const meta = active.get(tabId)
+  const first = answer.rows.find((row) => row >= 0)
+  if (!meta || meta.key !== key || first === undefined) return
+  const id = meta.id
+  enqueue(async () => {
+    if ((await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key))))?.id !== id) return
+    await idbSet(`${snippetPrefix(id)}${first}`, answer)
+  })
+}
+
+/** The kept snippets of the tab's entry (see `appendFolderSearchSnippets`). */
+export async function loadFolderSearchSnippets(tabId: string): Promise<FolderSnippetAnswer[]> {
+  const meta = active.get(tabId)
+  if (!meta) return []
+  await chain
+  return (await idbListEntriesWithPrefix<FolderSnippetAnswer>(snippetPrefix(meta.id))).map(([, answer]) => answer)
 }
 
 async function readEntry(hash: string): Promise<{ meta: FolderSearchCacheMeta; chunks: FolderSearchChunk[] } | null> {
@@ -208,6 +243,11 @@ async function readEntry(hash: string): Promise<{ meta: FolderSearchCacheMeta; c
     const chunk = await idbGet<FolderSearchChunk>(chunkKey(meta.id, i))
     if (!chunk) return null
     chunks.push(chunk)
+  }
+  // stored before the index stamp was: an indexed search's entry (its hits name where their snippets come from) has an unknown one
+  if (meta.indexed === undefined) {
+    const source = chunks.find((c) => c.snippetSource)?.snippetSource
+    meta.indexed = source ? { folders: [...source.folders], stamp: '' } : null
   }
   // entries of an older shape have none of these
   meta.superseded ??= { paths: [], from: [] }
@@ -252,6 +292,7 @@ export async function adoptFolderSearchCache(tabId: string, key: string): Promis
   await chain
   const meta = await idbGet<FolderSearchCacheMeta>(metaKey(hashOf(key)))
   if (!meta || meta.key !== key) return null
+  meta.indexed ??= null
   meta.superseded ??= { paths: [], from: [] }
   meta.marker ??= null
   meta.donePrefix ??= 0
@@ -288,7 +329,8 @@ export async function findFolderFocusSource(isBroader: (search: FolderSearchDesc
   let best: FolderFocusSource | null = null
   for (const hash of (await idbGet<string[]>(LRU_KEY)) ?? []) {
     const meta = await idbGet<FolderSearchCacheMeta>(metaKey(hash))
-    if (!meta || !meta.complete || !meta.marker || meta.filesFailed || !isBroader(meta.search)) continue
+    // (not one an index took part in: a restored tab moves its moment of reading for the folders without an index alone)
+    if (!meta || !meta.complete || !meta.marker || meta.indexed || meta.filesFailed || !isBroader(meta.search)) continue
     const files = await idbGet<string[]>(filesKey(meta.id))
     if (!files) continue
     // another tab brought the entry up to date between the two reads: its list and its moment of reading no longer belong together

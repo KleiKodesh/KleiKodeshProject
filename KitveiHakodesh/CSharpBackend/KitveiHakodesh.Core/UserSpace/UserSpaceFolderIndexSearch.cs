@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using KitveiHakodesh.Core.Common;
 using KitveiHakodesh.Core.PdfText;
 using global::FastDocView;
@@ -32,7 +34,9 @@ internal static class UserSpaceFolderIndexSearch
     /// (<see cref="OpenDocuments"/> locks per file), so one request's file reads never hold up another's.</summary>
     internal sealed class Live : IDisposable
     {
-        private static long _nextId;
+        // ids start from the clock, so a restored tab's id from an earlier run of the service never names another search of this one
+        // (milliseconds x 1000 stay under 2^53, a JS number's exact range)
+        private static long _nextId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000;
         public long Id { get; } = Interlocked.Increment(ref _nextId);
         public object Lock { get; } = new();
         public required UserSpaceIndexSet Set { get; init; }
@@ -40,6 +44,8 @@ internal static class UserSpaceFolderIndexSearch
         public required OpenDocuments Documents { get; init; }
         /// <summary>Each document's path by its book id, over every index of the set (read once).</summary>
         public required Dictionary<long, string> PathOfBook { get; init; }
+        /// <summary>What the searched folders' indexes held when the search opened (<see cref="ContentStamp"/>).</summary>
+        public required string IndexStamp { get; init; }
         /// <summary>Read under <see cref="Lock"/>.</summary>
         public bool Disposed { get; private set; }
 
@@ -55,21 +61,25 @@ internal static class UserSpaceFolderIndexSearch
         {
             var terms = FtsLib.Index.FtsQuerySyntax.Terms(request.Query ?? "");
             if (request.OcrVariants) AddOcrVariants(terms);
+            List<long> books = set.BooksUnder(pathPrefixes);
+            IReadOnlyList<UserDocumentInfo> held = set.Documents();
+            // taken before the search opens: a commit in between makes the stamp older than the hits, never newer
+            string stamp = ContentStamp(held, books);
             var options = new SearchOptions(terms)
             {
-                Books = set.BooksUnder(pathPrefixes),
+                Books = books,
                 MaxWordDistance = request.MaxWordDistance,
                 RequireOrdered = request.RequireOrdered,
                 ContextWords = request.ContextWords ?? 8,
                 WithScores = true,   // each hit's global BM25: the page's "best match" order
             };
             var pathOfBook = new Dictionary<long, string>();
-            foreach (UserDocumentInfo document in set.Documents()) pathOfBook[document.BookId] = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
+            foreach (UserDocumentInfo document in held) pathOfBook[document.BookId] = UserSpaceFolderIndexPaths.WindowsForm(document.Path);
             var documents = new OpenDocuments(entries);
             SearchSession session;
             try { session = set.Index.SearchStreaming(options, token); }
             catch { documents.Dispose(); throw; }
-            return new Live { Set = set, Session = session, Documents = documents, PathOfBook = pathOfBook };
+            return new Live { Set = set, Session = session, Documents = documents, PathOfBook = pathOfBook, IndexStamp = stamp };
         }
 
         public void Dispose()
@@ -82,6 +92,18 @@ internal static class UserSpaceFolderIndexSearch
                 Documents.Dispose();
             }
         }
+    }
+
+    /// <summary>One text for what the indexes hold under a search's folders: every document's number, path and file stamp. It changes when a
+    /// file there was indexed, indexed again or removed, and stays the same over restarts, merges and passes that found nothing.</summary>
+    internal static string ContentStamp(IReadOnlyList<UserDocumentInfo> documents, IEnumerable<long> books)
+    {
+        var wanted = new HashSet<long>(books);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (UserDocumentInfo document in documents)   // in book id order
+            if (wanted.Contains(document.BookId))
+                hash.AppendData(Encoding.UTF8.GetBytes(FormattableString.Invariant($"{document.BookId}|{document.Path}|{document.Stamp}\n")));
+        return Convert.ToHexString(hash.GetHashAndReset(), 0, 16);
     }
 
     /// <summary>Adds each plain word's common Hebrew OCR misreadings (FtsLib's <c>HebrewOcrConfusions</c>) to its alternatives, so
@@ -154,11 +176,11 @@ internal static class UserSpaceFolderIndexSearch
                 HitCount = offset,
                 UnreadableHits = unreadable,
             };
-            if (firstFrame) { frame.NotIndexedFolders = notIndexedFolders; frame.Notices = notices; frame.SearchId = live.Id; firstFrame = false; }
+            if (firstFrame) { frame.NotIndexedFolders = notIndexedFolders; frame.Notices = notices; frame.SearchId = live.Id; frame.IndexStamp = live.IndexStamp; firstFrame = false; }
             await emit(frame).ConfigureAwait(false);
         }
         var last = new UserSpaceFolderIndexSearchFrame { HitsDelivered = offset, HitCount = offset, UnreadableHits = unreadable, Done = true };
-        if (firstFrame) { last.NotIndexedFolders = notIndexedFolders; last.Notices = notices; last.SearchId = live.Id; }
+        if (firstFrame) { last.NotIndexedFolders = notIndexedFolders; last.Notices = notices; last.SearchId = live.Id; last.IndexStamp = live.IndexStamp; }
         await emit(last).ConfigureAwait(false);
     }
 
@@ -184,8 +206,9 @@ internal static class UserSpaceFolderIndexSearch
         return located.Count == 0 ? new UserSpaceFolderTextSearchChunk() : UserSpaceFolderTextSearchChunk.PackAll(located, withIndexColumns: true)[0];
     }
 
-    /// <summary>The snippets of hits, one entry per hit in order. A hit whose text cannot be read now (file gone, changed since its last
-    /// pass, unreadable) keeps an empty text. The texts are read outside <see cref="Live.Lock"/>; only locating them takes it. Null
+    /// <summary>The snippets of hits, one entry per hit in order. A hit whose file changed (or was deleted) since the search read its
+    /// index is marked so (<see cref="UserSpaceFolderTextSearchPreview.IsFileChanged"/>) and gets no text, so never a snippet of another
+    /// text; one whose text cannot be read now for another reason keeps an empty text. The texts are read outside <see cref="Live.Lock"/>; only locating them takes it. Null
     /// when the search was closed meanwhile.</summary>
     private static List<(string, UserSpaceFolderTextSearchPreview)>? Locate(Live live, PlacedHit[] hits, long[] hitIndexes)
     {
@@ -205,7 +228,13 @@ internal static class UserSpaceFolderIndexSearch
             var hit = new UserSpaceFolderTextSearchPreview { Relevance = hits[i].Score, LineId = hits[i].LineId };
             string path = source is null ? "" : UserSpaceFolderIndexPaths.WindowsForm(source.Path);
             result.Add((path, hit));
-            if (source is null) continue;
+            if (source is null)
+            {
+                // its document was replaced or deleted in the index after the search ran
+                hit.IsFileChanged = true;
+                hit.BlockIndex = -1;
+                continue;
+            }
             if (source.Stored)
             {
                 texts[i] = storedTexts[i];
@@ -237,10 +266,22 @@ internal static class UserSpaceFolderIndexSearch
             }
         });
         live.Documents.Trim();
+        // a changed FastDocView file was not read (OpenDocuments.Get)
+        foreach (var file in reads.Where(r => texts[r.Slot] is null).GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            if (!live.Documents.IsFileChanged(file.Key)) continue;
+            foreach ((int slot, _, _, _) in file) result[slot].Hit.IsFileChanged = true;
+        }
         // PDF pages: each file read once, its pages asked together (PDFium runs one document at a time)
         foreach (var file in pdfReads.GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase))
         {
             var asked = file.ToList();
+            // changed since it was indexed: its pages now are not the ones the hits were found in
+            if (live.Documents.IsFileChanged(file.Key))
+            {
+                foreach ((int slot, _, _) in asked) result[slot].Hit.IsFileChanged = true;
+                continue;
+            }
             try
             {
                 // FAST: read from the file only where PDFium needs it (a scanned book can be a hundred MB; reading it whole cost ~4 s
@@ -269,7 +310,7 @@ internal static class UserSpaceFolderIndexSearch
         }
         for (int k = 0; k < slots.Count; k++)
         {
-            // no snippet: the text read back no longer holds the hit (the file changed since its last pass) or does not pass the snippet rules
+            // no snippet: the text read back does not pass the snippet rules
             if (snippets[k] is not { } snippet) continue;
             int i = slots[k];
             string text = texts[i]!;
@@ -477,6 +518,14 @@ internal static class UserSpaceFolderIndexSearch
         {
             UserSpaceFolderIndexEntry? owner = entries.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).MaxBy(e => e.Folder.Length);
             return owner is not null && IsAsIndexed(owner, path);
+        }
+
+        /// <summary>True when the file is another one than its folder index read, or was deleted. False when that cannot be told: no
+        /// index holds it, or its folder cannot be reached (a drive that is not connected).</summary>
+        public bool IsFileChanged(string path)
+        {
+            UserSpaceFolderIndexEntry? owner = entries.Where(e => UserSpaceFolderIndexPaths.IsSameOrUnder(path, e.Folder)).MaxBy(e => e.Folder.Length);
+            return owner is not null && !IsAsIndexed(owner, path) && (File.Exists(path) || Directory.Exists(owner.Folder));
         }
 
         /// <summary>True when the file on disk is the one the index read (same stamp as its last pass).</summary>

@@ -6,12 +6,18 @@ import type { FastDocViewBlocksChange } from '@/webview-host/notebooksApi'
  * the blocks do. The rule itself is one, in the paged view (isReached, after FastDocView.Docx.DocxBlocksChange.Reaches).
  */
 
-type Splice = { first: number; oldLast: number; newLast: number }
+export type Splice = { first: number; oldLast: number; newLast: number }
 
 /** Where the first block of a range is after `splice` (DocxBlocksChange.Moved). */
 const movedStart = (block: number, { first, oldLast, newLast }: Splice) => block > oldLast ? block + newLast - oldLast : Math.min(block, first)
-/** The same for the block after its last: a range that ends inside the edit's takes all of what those blocks became (DocxBlocksChange.MovedEnd). */
-const movedEnd = (end: number, { first, oldLast, newLast }: Splice) => end > oldLast ? end + newLast - oldLast : end > first ? Math.max(end, newLast + 1) : end
+/** The same for the block after its last: a range that ends inside the edit's takes all of what those blocks became, no more (DocxBlocksChange.MovedEnd may take more: it only reads again). */
+const movedEnd = (end: number, { first, oldLast, newLast }: Splice) => end > oldLast ? end + newLast - oldLast : end > first ? newLast + 1 : end
+
+/** `splice` as it is once `other`, made on the same blocks, is in: the same count of blocks more or fewer; over the same paragraph, all of what that became. */
+export function splicedAfter(splice: Splice, other: Splice): Splice {
+  const first = movedStart(splice.first, other), oldLast = Math.max(movedEnd(splice.oldLast + 1, other), first) - 1
+  return { first, oldLast, newLast: oldLast + splice.newLast - splice.oldLast }
+}
 
 /** [first, last] pairs after `splice`; one it removed whole goes. */
 export function movedPairs(pairs: readonly number[], splice: Splice): number[] {
@@ -34,6 +40,11 @@ export function movedReach(reach: PagedEditReach, splice: Splice): PagedEditReac
     isReadElsewhere: reach.isReadElsewhere,
     beside: reach.beside && movedPairs(reach.beside, splice),
   }
+}
+
+/** The open notes, each by the block its reference is in, moved with an edit above them (oldLast became newLast, by the view's numbers). */
+export function moveNotes(notes: Iterable<{ block: number }>, oldLast: number, newLast: number): void {
+  for (const note of notes) if (note.block > oldLast) note.block += newLast - oldLast
 }
 
 /** Nothing outside the edit's own blocks. */
