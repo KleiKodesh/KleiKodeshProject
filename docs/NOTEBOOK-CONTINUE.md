@@ -161,3 +161,8 @@ Page numbers carry on across a new section break, unlike Word. The usage limit s
   Held Enter: continuous view as Monaco, one and two windows; Pages view 1.6 s a key: fix in work on FDV / app `train` (2438332b / 5a23c2513).
 - A key in a big table (24 ms in 2,000 rows) is being cut to its row: steps 1 undo step names only the changed range, 2 row index in
   memory for the caret's table (numbers only; allowed by the consultant), 3 page and renderer by row, 4 commands in cells. FDV undo-next-2.
+- A document without a styles part (other programs; our own plain-text rescue copy) refuses Heading 1-6, Title, a new style, and a
+  table gets no Table Grid (ResolveParagraphStyleLocked, FDV bb2ad3fa): the save must add the part, as LibreOffice does
+  (docxexport.cxx DocxExport::InitStyles). Starts with a Word run: what Word writes then.
+- Table steps 1 and 2 are on FDV undo-next-2 (f3e6fb88): a key in 2,000 rows 0.3 ms (was 24, local). Entering a table reads it whole
+  once: 5.5 ms in 2,000 rows, 116 ms in 20,000 (local); if felt when measured in GitHub, the row index goes in the index file.
