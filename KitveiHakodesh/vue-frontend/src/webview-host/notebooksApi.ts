@@ -29,6 +29,8 @@ export interface FastDocViewEditResult {
   rescuedPath?: string | null
   /** `start`: the file the copy reads (FastDocViewSummary.fileStamp) */
   fileStamp?: string | null
+  /** `start`: other versions of the document kept beside it (a save cut short, or another program saving just then), newest first, until `fastDocViewKeptVersions` is told the user knows. */
+  keptVersionPaths?: string[]
   /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */
@@ -91,7 +93,8 @@ export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 
 export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
-  | { action: 'start' | 'flush' | 'revert' }
+  /** deleted: as revert, once the user deleted the file (edits of other app versions go too) */
+  | { action: 'start' | 'flush' | 'revert' | 'deleted' }
   /** steps: how many at once (a step picked in the undo list), one without it */
   | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
@@ -396,6 +399,11 @@ export type FastDocViewCaseChange = 'sentence' | 'lower' | 'upper' | 'title' | '
 /** The book's notebook under `folder` (the catalog's folders, the book's title); `create` makes it (folders + empty notebook). */
 export async function notebookFile(folder: string, categoryPath: string[], title: string, create: boolean): Promise<NotebookFile> {
   return (await serviceCall<NotebookFile>('notebookFile', { folder, categoryPath, title, create }))!
+}
+
+/** The versions kept beside the document at `path` (there or missing) the user was not told of yet, newest first; `told`: the user was told of these, never again. */
+export async function fastDocViewKeptVersions(path: string, told: string[] = []): Promise<string[]> {
+  return (await serviceCall<{ paths: string[] }>('fastDocViewKeptVersions', { path, told }))!.paths
 }
 
 /** The notebooks folder changed: every notebook moves to the same place under `to`; `skipped` stayed in `from` (already there, or open). */

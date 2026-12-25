@@ -1,3 +1,4 @@
+using FastDocView.Docx;
 using MessagePack;
 
 namespace KitveiHakodesh.Core.Notebooks;
@@ -57,12 +58,17 @@ public static class NotebookFiles
         // Word opens no file whose full path is MAX_PATH (260) or longer.
         if (path.Length >= MaxPathForWord)
             throw new PathTooLongException($"The notebook's path is {path.Length} characters long; Word opens only paths shorter than {MaxPathForWord}. Choose a notebooks folder closer to the drive's root.");
-        if (args.Create && !File.Exists(path))
+        // a notebook missing because a save was cut short comes back first, and one that a save of another window is just swapping is
+        // waited for: an empty one made in its place would keep it away for good
+        return DocxSetAside.InPlace(path, () =>
         {
-            Directory.CreateDirectory(directory);
-            NotebookTemplate.Write(path);
-        }
-        return new NotebookFileResult { Path = path, Exists = File.Exists(path) };
+            if (args.Create && !File.Exists(path))
+            {
+                Directory.CreateDirectory(directory);
+                NotebookTemplate.Write(path);
+            }
+            return new NotebookFileResult { Path = path, Exists = File.Exists(path) };
+        });
     }
 
     /// <summary>
@@ -79,12 +85,13 @@ public static class NotebookFiles
             throw new ArgumentException("The new notebooks folder is inside the old one.", nameof(args));
         foreach (string file in Directory.EnumerateFiles(from, "*.docx", SearchOption.AllDirectories))
         {
+            if (DocxSetAside.IsKept(file)) continue;      // goes with its notebook, or stays with it, below
             string target = Path.Combine(to, Path.GetRelativePath(from, file));
             try
             {
                 if (File.Exists(target)) { result.Skipped++; continue; }
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Move(file, target);
+                DocxSetAside.InPlace(file, () => { File.Move(file, target); return true; });      // not between the two moves of a save
                 result.Moved++;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -92,6 +99,12 @@ public static class NotebookFiles
                 Console.Error.WriteLine($"[Notebooks] move failed: {file} -> {target}: {e}");
                 result.Skipped++;
             }
+        }
+        // a notebook missing because a save was cut short: what stands for it goes along, and is put back at its next opening there
+        foreach (string left in DocxSetAside.MoveAll(from, to))
+        {
+            Console.Error.WriteLine($"[Notebooks] move failed: {left}");
+            result.Skipped++;
         }
         foreach (string dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
             try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); }

@@ -4,16 +4,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const edit = vi.hoisted(() => vi.fn())
 const saveEdits = vi.hoisted(() => vi.fn())
 const saveCopy = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewSaveEditsAsCopy: saveCopy }))
+const keptVersions = vi.hoisted(() => vi.fn(async (_path: string, _told?: string[]): Promise<string[]> => []))
+const notebookFile = vi.hoisted(() => vi.fn())
+const openShared = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewSaveEditsAsCopy: saveCopy, fastDocViewKeptVersions: keptVersions, notebookFile }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
+  acquireSharedOpen: vi.fn(async (...args: unknown[]) => openShared(...args) ?? ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
 }))
 
 import { useNotebookDocument } from './useNotebookDocument'
 
 const STARTED = { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
-afterEach(() => edit.mockReset())
+afterEach(() => { edit.mockReset(); keptVersions.mockReset(); keptVersions.mockResolvedValue([]); openShared.mockReset() })
 
 /** A view of `filePath` and the notices it got. */
 function view() {
@@ -50,6 +53,56 @@ describe('edits of another version, dropped when the file is opened', () => {
     await second.show('late.docx')
     expect(second.notices).toEqual(['droppedEdits'])
     await second.notebook.close()
+  })
+})
+
+describe('versions kept beside the file', () => {
+  const saved = { summary: { documentId: 'two', blockCount: 1 }, changedOutside: false }
+  /** "start" tells of them only after a save (that save kept one). */
+  function keptAtSave() {
+    let starts = 0
+    edit.mockImplementation(async (_id: string, action: { action: string }) =>
+      ({ ...STARTED, hasEdits: action.action === 'split', keptVersionPaths: action.action === 'start' && starts++ ? ['a (kept 2)', 'a (kept 1)'] : [] }))
+  }
+  it('are told when a save kept them, and marked told', async () => {
+    keptAtSave()
+    saveEdits.mockImplementation(async () => saved)
+    const one = view()
+    await one.show('kept-at-save.docx')
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    expect(one.notices).toEqual([])
+    await one.notebook.save()
+    expect(one.notices).toEqual(['keptVersion'])
+    expect(keptVersions).toHaveBeenCalledWith('kept-at-save.docx', ['a (kept 2)', 'a (kept 1)'])
+    await one.notebook.close()
+  })
+  it('are told when the save went over a version another program wrote', async () => {
+    keptAtSave()
+    saveEdits.mockImplementation(async (_id: string, overwrite?: boolean) => overwrite ? saved : { changedOutside: true })
+    const one = view()
+    one.notebook.onChangedOutside(() => true, () => {})
+    await one.show('kept-over.docx')
+    await one.notebook.edit({ action: 'split', block: 0, offset: 0 })
+    await one.notebook.save()
+    expect(one.notices).toEqual(['keptVersion'])
+    await one.notebook.close()
+  })
+  it('are told when the notebook itself is missing', async () => {
+    notebookFile.mockResolvedValue({ path: 'n/gone.docx', exists: false })
+    keptVersions.mockResolvedValue(['n/gone (kept 1).docx'])
+    const one = view()
+    await one.notebook.load({ folder: 'n', categoryPath: [], title: 'gone' })
+    expect(one.notices).toEqual(['keptVersion'])
+    expect(keptVersions.mock.calls).toEqual([['n/gone.docx'], ['n/gone.docx', ['n/gone (kept 1).docx']]])
+    await one.notebook.close()
+  })
+  it('are told when a file of the user\'s does not open', async () => {
+    openShared.mockImplementation(() => { throw new Error('no such file') })
+    keptVersions.mockResolvedValue(['lost (kept 1).docx'])
+    const one = view()
+    await one.show('lost.docx').catch(() => {})
+    expect(one.notices).toEqual(['keptVersion'])
+    await one.notebook.close()
   })
 })
 
