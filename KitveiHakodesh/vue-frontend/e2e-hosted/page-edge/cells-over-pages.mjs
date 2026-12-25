@@ -26,7 +26,7 @@ async function open(before, tableHtml) {
     const kindOf = (block) => block === table ? 'table' : 'paragraph', nothing = () => {}
     const source = { knownBlockCount: () => html.length, isIndexComplete: () => true, scan: async () => html.length, stylesheet: '', isRightToLeft: false, sections: [{ ...DEFAULT_SECTION }],
       weights: Int32Array.from(html, () => 1), renderBlocks: async (first, count) => html.slice(first, first + count).map((one, i) => ({ index: first + i, html: one })) }
-    const session = { filePath: 'x.docx', edit: async (request) => { if (request.action !== 'undo') throw new Error('no edit is made here'); return window.undone }, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {},
+    const session = { filePath: 'x.docx', edit: async (request) => { if (request.action === 'undo') return window.undone; (window.edits ??= []).push(request); return { blockCount: html.length, caretBlock: 0 } }, drawLocally: nothing, paragraphText: async (block) => texts[block], knownText: (block) => texts[block], save: nothing, reloadAll: async () => {},
       selectionText: async () => '', noteText: nothing, settled: async () => {}, recoverCopy: nothing, attachEditor: nothing }
     const fastDocument = { blockAt: (block) => block < html.length ? { kind: kindOf(block), html: html[block] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length), drawLocally: nothing, redrawFromFile: nothing, refetchBlocks: nothing,
       refetchRange: nothing, onSpliced: () => nothing, onWholeChange: () => nothing, readBlocks: nothing, origin: {}, summary: ref(null) }
@@ -40,6 +40,8 @@ async function open(before, tableHtml) {
       window.pages = () => pages.value
       window.undo = (undone) => { window.undone = undone; editor.undo() }
       window.pageOffset = paged.pageOffset
+      /** Block `block` is drawn from the file again, in bold (its pages alone, as their blocks come in). */
+      window.drawBold = (block) => { html[block] = `<p><b>${texts[block]}</b></p>`; return pages.value.blocksChanged(block, block, block) }
       return () => h('div', { style: 'position:fixed;inset:0;display:flex;flex-direction:column' }, [h(PagedViewHost, { ref: pages, openSource: async () => source, zoom: 100, initialBlock: 0, editable: true, pageFilled: paged.pageFilled })])
     } })
     window.select = (block, offset) => {
@@ -170,6 +172,24 @@ async function undoing(html) {
   await undo('caret in the next row', at('c'), at('c'))
   await undo('selection in the long cell on another page', at('a60'), at('a62'))
   await undo('selection in the long cell over a page\'s edge', at('a10'), at('a90'))
+  await page.close()
+}
+// a selection from inside a line to the document's end stands when its pages are drawn again, the last first, then the first (as a format's blocks came in, live run 51776920836)
+for (const isAway of [false, true]) {
+  const page = await open(120, '<p>last</p>')
+  await page.waitForFunction(() => window.select(12, 1), null, { timeout: 10_000 })
+  await page.keyboard.press('Control+Shift+End')
+  if (isAway) await page.evaluate(() => window.pages().revealBlock(121, 0))
+  for (const block of [120, 12, 13, 12]) {
+    await page.evaluate((block) => window.drawBold(block), block)
+    await page.waitForTimeout(150)
+  }
+  const shown = await page.evaluate(() => { const range = getSelection().getRangeAt(0); return [range.startContainer.textContent.slice(0, 5), range.startOffset, range.collapsed] })
+  await page.keyboard.press('Delete')
+  await page.waitForFunction(() => window.edits?.length, null, { timeout: 3000 }).catch(() => null)
+  const edits = await page.evaluate(() => window.edits ?? [])
+  check(`a selection to the document's end, its pages drawn again${isAway ? ', scrolled to that end' : ''}`, edits.length === 1 && edits[0].action === 'replace' && edits[0].block === 12 && edits[0].offset === 1 && edits[0].endBlock === 121 && shown[1] === 1 && !shown[2],
+    JSON.stringify([shown, edits]))
   await page.close()
 }
 await browser.close(); await server.close()

@@ -389,14 +389,36 @@ export function useFastDocViewEditor(options: {
   function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens = opensOfPlaces([start, end])): void {
     sendTyping()
     modelCaret = null      // a selection made now (by the user or put back by code) is where the next key goes
+    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens }
+    virtualEnds.value = [start, end].filter((edge): edge is Place => typeof edge !== 'string')
+    showVirtual(virtual, draw)
+  }
+  function showVirtual(made: VirtualSelection, draw: (selection: Selection, root: HTMLElement) => void): void {
     const root = host.value
     const selection = hostWindow.getSelection()
-    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens }
     if (!root || !selection) return
     draw(selection, root)
     if (selection.rangeCount === 0) return
     const range = selection.getRangeAt(0)
-    virtual.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset] }
+    made.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset] }
+  }
+  /** Draws a virtual selection from its ends, as far as their rows are drawn. */
+  function drawVirtual(start: Edge, end: Edge, selection: Selection, root: HTMLElement): void {
+    const drawnEnd = [start, end].find((edge): edge is Place => typeof edge !== 'string' && !!blockElement(edge.block))
+    if (!drawnEnd) { selection.selectAllChildren(root); return }
+    if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
+    placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
+    selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
+  }
+  /** The places a virtual selection ends at: their rows drawn again, it is shown again (keepVirtual). */
+  const virtualEnds = shallowRef<Place[]>([])
+  /**
+   * The row or page a virtual selection was drawn in was drawn again, which takes the DOM's selection out of it: shown again before the selectionchange
+   * comes, which would take it for the user's own (VS Code: the selection is the model's, the view only draws it: cursor.ts CursorsController.getSelections).
+   */
+  function keepVirtual(kept: VirtualSelection): void {
+    if (isSelecting || !kept.shown || (kept.shown.start[0].isConnected && kept.shown.end[0].isConnected)) return
+    showVirtual(kept, (selection, root) => drawVirtual(kept.start, kept.end, selection, root))
   }
 
   function selectAll(): void {
@@ -1945,14 +1967,15 @@ export function useFastDocViewEditor(options: {
   })
   const keptPlace = () => landingPlace() ?? caretPlace.value ?? selectionMade.value?.[1] ?? null
   const blockOf = (place: Place | null | undefined) => place && fastDocument.blockAt(place.block)
-  watch([() => blockOf(keptPlace()), () => blockOf(selectionMade.value?.[0])], () => keepCaret(keptPlace()), { flush: 'post' })
+  watch([() => blockOf(keptPlace()), () => blockOf(selectionMade.value?.[0]), ...[0, 1].map((end) => () => blockOf(virtualEnds.value[end]))], () => keepCaret(keptPlace()), { flush: 'post' })
   /** The caret put back at `place` when its drawing went away (its row or page drawn again) while the host has the focus. */
   function keepCaret(place: Place | null): void {
     const root = host.value
-    if (!place || !root || hostWindow.document.activeElement !== root) return
+    if (!root || hostWindow.document.activeElement !== root) return
     if (composeBox) return      // (the IME's caret: taken out of the box, Chromium ends the composition and tells nothing; tried in Chrome, 2026-12-25)
     if (selectionMade.value && !compositionStart) { keepSelectionMade(...selectionMade.value); return }
-    if (virtual) return      // (select all: no caret to keep)
+    if (virtual) { keepVirtual(virtual); return }
+    if (!place) return
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     const anchorElement = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
@@ -2632,7 +2655,12 @@ export function useFastDocViewEditor(options: {
       if (!at.isLoose && !at.selected?.fate?.isReplaced && isLostRange(at)) throw new RefusedEdit()
       if (now.isUndo && ([...waiting].some((one) => one.moves !== undefined && one.moves > moves) || caretMoves > moves)) await readBesideLater(now)
       const caret = await work()
-      if (now.changes.length > 0) await settleChanges(now)
+      if (now.changes.length > 0) {
+        // the caret moves with what other views do while the texts are read
+        const landing: WaitingRange = { places: caret && [caret.from ?? caret, caret], isLoose: true }
+        waiting.add(landing)
+        try { await settleChanges(now) } finally { waiting.delete(landing) }
+      }
       return caret
     }
     inputs = inputs.then(() => {
@@ -5085,13 +5113,7 @@ export function useFastDocViewEditor(options: {
     if (target.selected) {
       const { start, end } = target.selected
       if (start === 'documentStart' && end === 'documentEnd') { selectAll(); return }
-      const drawnEnd = [start, end].find((edge): edge is Place => typeof edge !== 'string' && !!blockElement(edge.block))
-      selectVirtual(start, end, (selection, root) => {
-        if (!drawnEnd) { selection.selectAllChildren(root); return }
-        if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
-        placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
-        selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
-      }, target.selected.opens)
+      selectVirtual(start, end, (selection, root) => drawVirtual(start, end, selection, root), target.selected.opens)
       return
     }
     const places = target.places

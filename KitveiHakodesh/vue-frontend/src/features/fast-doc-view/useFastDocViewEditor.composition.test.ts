@@ -624,6 +624,25 @@ describe("another view's edit while an IME composes behind an undo", () => {
     expect(t.rootOf(1)!.textContent).toBe('אחרגד')
   })
 
+  it("before the undo's caret, while the undo's texts are read: the word goes where that caret was moved to (live run 51776923175)", async () => {
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
+    t.caretAt(1, 3)
+    t.editor.undo()
+    t.ime.start()
+    t.ime.draws('נ')
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1))
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    await t.answer()
+    t.othersEdit(1, { offset: 0, length: 0, text: 'אחר ' })
+    t.state.gate = null
+    open()
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר גדנס'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
   it('in another paragraph: the word goes in', async () => {
     const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, 3)
@@ -1094,6 +1113,35 @@ describe("another view's edit in the paragraph typed in here", () => {
     open()
     await t.idle()
     expect(t.file()).toEqual(['אב', 'אחר12קר34'])
+  })
+})
+
+describe('a selection to the document\'s end, its first row drawn again (live run 51776920836)', () => {
+  const selectedToEnd = () => {
+    const t = setUp(['אב', '1234', '5678'])
+    t.caretAt(1, 2)
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    document.dispatchEvent(new Event('selectionchange'))
+    return t
+  }
+  it('is still all selected: Delete takes all of it', async () => {
+    const t = selectedToEnd()
+    t.drawRow(1)
+    t.editor.keepCaret()      // (as the page does when it has drawn the row again)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(getSelection()!.toString()).toContain('34')
+    expect(getSelection()!.toString()).toContain('5678')
+    expect(getSelection()!.toString()).not.toContain('12')
+    t.send('deleteContentForward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12'])
+  })
+  it('the user\'s own selection made since is left', async () => {
+    const t = selectedToEnd()
+    t.caretAt(0, 1)
+    t.drawRow(1)
+    t.editor.keepCaret()
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
   })
 })
 
