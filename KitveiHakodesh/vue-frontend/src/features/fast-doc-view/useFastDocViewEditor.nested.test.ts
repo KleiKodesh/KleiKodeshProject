@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
 const showToast = vi.hoisted(() => vi.fn())
@@ -19,7 +19,10 @@ import { useFastDocViewEditor } from './useFastDocViewEditor'
  */
 type Texts = (string | undefined)[]
 let stop: (() => void) | null = null
-afterEach(() => { stop?.(); stop = null; showToast.mockClear() })
+/** The editor waits up to 60 frames for a drawing to be as the file (drawnWith): on a clock of the test's own, since a timer of 1 ms takes up to 16 on Windows. */
+const LONGEST_WAIT_MS = 2000
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] }) })
+afterEach(() => { stop?.(); stop = null; showToast.mockClear(); vi.useRealTimers() })
 
 /** The editor over drawn paragraphs (`html`, as the service draws them) whose text in the file is `texts`. */
 function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragraph') {
@@ -74,7 +77,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     getSelection()!.setBaseAndExtent(from[0], from[1], to[0], to[1])
   }
   return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
-    settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
+    settled: async () => { await vi.advanceTimersByTimeAsync(40) } }
 }
 
 
@@ -123,13 +126,17 @@ const PLACES: Record<string, { offset: number; endOffset: number }[]> = {
   'an insertion before': [{ offset: 4, endOffset: 4 }, { offset: 4, endOffset: 5 }], 'a control before': [{ offset: 4, endOffset: 4 }, { offset: 4, endOffset: 5 }],
   'inside an insertion': [{ offset: 3, endOffset: 3 }, { offset: 3, endOffset: 3 }], 'inside one at the end': [{ offset: 5, endOffset: 5 }, { offset: 5, endOffset: 5 }],
 }
+/** The command, to its end: what it waits for runs on the test's clock. */
+const done = async (t: Editor, command: string) => {
+  const ended = Promise.resolve().then(() => COMMANDS[command]!(t)).catch(() => { /* refused */ })
+  await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+  await ended
+}
 const run = async (html: string[], texts: string[], select: (t: Editor) => void, command: string) => {
   const t = setUp(html, texts)
   select(t)
   await t.settled()
-  try { await COMMANDS[command]!(t) } catch { /* refused */ }
-  for (let i = 0; i < 8; i++) await t.settled()
-  await new Promise((resolve) => setTimeout(resolve, 1300))
+  await done(t, command)
   return t.edits
 }
 
@@ -164,13 +171,11 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
       const t = setUp([table], ['ab\x07second\x07third'], 'table')
       t.select(t.at(0, 'second', 1), t.at(0, 'second', 1))
       await t.settled()
-      try { await COMMANDS[command]!(t) } catch { /* refused */ }
-      for (let i = 0; i < 8; i++) await t.settled()
-      await new Promise((resolve) => setTimeout(resolve, 1300))
+      await done(t, command)
       expect(t.edits).toMatchObject([{ block: 0, endBlock: 0, offset: 4, endOffset: 4 }])
       stop?.()
     }
-  }, 20000)
+  })
   // drawn without its saved text, which the file counts; a note's mark: drawn, and no text in either
   for (const [name, html, file, places] of [
     ['a field', '<p>ab<span class="field-page" contenteditable="false" data-field="PAGE">7</span> cd</p>', 'ab12 cd', [6, 7]],
