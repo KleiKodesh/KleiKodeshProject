@@ -20,7 +20,10 @@ const KEYS = ['X', 'Backspace', 'Delete', 'Control+Backspace', 'Enter']
 
 /** Drives the keys; `savedXml` reads the saved document.xml. The notebook is shown, its text as written. */
 export async function checkNestedKeys(page, waitFor, savedXml) {
+  // the body's own w:sectPr is a row too, the last one, drawn empty (DocxBodyBlockScanner.OnBodyChildStarted: kind Other): it holds no
+  // paragraph, which is how the editor tells it (useFastDocViewEditor.ts kindDrawn). A paragraph a key adds is read, an empty one too
   const rows = () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
+    .filter((root) => root.querySelector('p, h1, h2, h3, h4, h5, h6, .word-paragraph-block, td'))
     .map((root) => [root, root.closest('[data-index], .paged-block[data-block]')]).filter(([, row]) => row?.offsetParent)
     .map(([root, row]) => [Number(row.dataset.index ?? row.dataset.block), root.textContent.replace(/\u200b/g, '')]))
   const idle = () => waitFor('the editor idle', () => page.evaluate(() => window.__fastDocViewTest.state().editorIdle === true), 15_000)
@@ -59,6 +62,9 @@ export async function checkNestedKeys(page, waitFor, savedXml) {
   }
 
   const written = ['first', SHOWN, SHOWN, LAST]
+  await idle()
+  const opened = savedXml()
+  if (opened !== NESTED_NOTEBOOK['word/document.xml']) throw new Error(`the file changed by being opened: ${opened}`)
   for (const pages of [false, true]) {
     const view = pages ? 'Pages view' : 'continuous view'
     await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
@@ -84,5 +90,6 @@ export async function checkNestedKeys(page, waitFor, savedXml) {
   let saved = ''
   await waitFor('saved', async () => { try { saved = savedXml() } catch { return false } return saved.includes('Y</w:t>') }, 20_000, 500)
   if (!saved.includes(INSERTION + CONTROL)) throw new Error(`the paragraphs are not as written: ${saved}`)
+  if (saved.match(/<w:p[ >]/g).length !== written.length) throw new Error(`not ${written.length} paragraphs: ${saved}`)
   return `${2 * 2 * PLACES.length * KEYS.length} keys beside and in an insertion and a control: nothing changed, drawn or saved`
 }
