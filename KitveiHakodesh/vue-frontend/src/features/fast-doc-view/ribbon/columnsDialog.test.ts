@@ -110,6 +110,17 @@ describe('Layout > Columns > More Columns', () => {
 })
 
 describe('Layout > Size', () => {
+  it('turns the paper as the section says it is, where the file has other sides', async () => {
+    const sizes: [Partial<FastDocViewPageSetup>, Partial<FastDocViewPageSetup>][] = [
+      [{ pageWidth: 12240, pageHeight: 15840, isLandscape: true }, { pageWidth: 16839, pageHeight: 11907, isLandscape: true }],
+      [{ pageWidth: 15840, pageHeight: 12240, isLandscape: false }, { pageWidth: 11907, pageHeight: 16839, isLandscape: false }]]
+    for (const [file, a4] of sizes) {
+      const at = await open(columnsOf({}), file)
+      await at.choose('ribbon-size', 'fastDocView.pageSetupGroup.sizes.a4')
+      expect(at.applied[0]!.setup).toEqual({ ...DEFAULT_PAGE_SETUP, ...a4 })
+    }
+  })
+
   it('leaves an A4 page of 11906 twips as it is', async () => {
     const at = await open(columnsOf({}), { pageWidth: 11906, pageHeight: 16838 })
     await at.choose('ribbon-size', 'fastDocView.pageSetupGroup.sizes.a4')
