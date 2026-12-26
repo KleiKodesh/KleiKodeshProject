@@ -1,4 +1,5 @@
 {
   "fileOpenFailed": "Opening the file failed",
-  "taskbarJumpListCategory": "Recently opened"
+  "taskbarJumpListCategory": "Recently opened",
+  "taskbarJumpListWorkspace": "Workspace: {name}"
 }
