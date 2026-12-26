@@ -35,7 +35,7 @@ import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
@@ -74,6 +74,8 @@ type VirtualSelection = {
   fate?: { isReplaced: boolean }
   /** session.opens when it was made. */
   opens?: number
+  /** Its caret is its start; else its end. (VS Code keeps where it was begun: cursorCommon.ts SingleCursorState.selectionStart.) */
+  isBackward?: boolean
 }
 /** A selection taken at a key press or a click. */
 type CapturedSelection = { selected: VirtualSelection | null; places: [Place, Place] | null
@@ -375,12 +377,12 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Selects from `start` to `end`; the DOM shows the mounted part (`draw` selects it). */
-  function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens = opensOfPlaces([start, end])): void {
+  function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens = opensOfPlaces([start, end]), isBackward = false): void {
     sendTyping()
     modelCaret = null      // a selection made now (by the user or put back by code) is where the next key goes
     const root = host.value
     const selection = hostWindow.getSelection()
-    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens }
+    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens, isBackward }
     if (!root || !selection) return
     draw(selection, root)
     if (selection.rangeCount === 0) return
@@ -399,12 +401,17 @@ export function useFastDocViewEditor(options: {
     const anchorNode = selection?.anchorNode
     if (!selection || !anchorNode) return
     const anchorOffset = selection.anchorOffset
-    // the selection's anchor stays; a virtual selection's own anchor is the end that does not move; the model's caret
+    // the selection's anchor stays; a virtual selection's own is the end it was begun at; the model's caret
     // when the queued inputs set one, or where the model's selection was begun (cursorCommon.ts SingleCursorState.move: selectionStart stays; run in turn after them, inTurn)
-    const anchor: Edge | null = virtual ? (toEnd ? virtual.start : virtual.end) : modelSelectionFor(movesBefore)?.from ?? modelCaretFor(movesBefore) ?? placeOf(anchorNode, anchorOffset, true)
+    const anchor: Edge | null = virtual ? (virtual.isBackward ? virtual.end : virtual.start) : modelSelectionFor(movesBefore)?.from ?? modelCaretFor(movesBefore) ?? placeOf(anchorNode, anchorOffset, true)
     if (!anchor) return
+    // (back to where Select All begins: nothing is selected, the caret there; cursorMoveCommands.ts selectAll)
+    if (!toEnd && anchor === 'documentStart') {
+      caretToDocumentEdge(false, caretMoves).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error))
+      return
+    }
     selectVirtual(toEnd ? anchor : 'documentStart', toEnd ? 'documentEnd' : anchor, (shown, root) =>
-      shown.setBaseAndExtent(anchorNode, anchorOffset, root, toEnd ? root.childNodes.length : 0))
+      shown.setBaseAndExtent(anchorNode, anchorOffset, root, toEnd ? root.childNodes.length : 0), undefined, !toEnd)
   }
 
   /** The document's last paragraph and its end (the blocks there read when not cached: a couple of blocks, never the document). */
@@ -552,7 +559,7 @@ export function useFastDocViewEditor(options: {
     }
     if (isIn(element, text) !== null) return text.length
     // read from the drawing, and never drawn from the file before this edit
-    if (place.shown !== undefined && !place.inModel && isBlockHeld(place.block)) throw new RefusedEdit()
+    if (place.shown !== undefined && !place.inModel && isBlockHeld(place.block)) throw new RefusedAsNotDrawn()
     fastDocument.refetchBlocks([place.block])
     // the edit's offsets come from the drawing: never send them against different text (refused, even while hidden)
     const drawn = await whenDrawn(place, text, isIn)
@@ -729,7 +736,7 @@ export function useFastDocViewEditor(options: {
     const selected = shownBetween(start, end)
     if (end !== start) await checkEditable(end, !samePlace(start, end))
     await checkEditable(start)
-    if (shownBetween(start, end) !== selected) throw new RefusedEdit()      // another view changed what was selected, not drawn here yet
+    if (shownBetween(start, end) !== selected) throw new RefusedAsNotDrawn()      // what was selected is another text in the file
     if (end.isLost) throw new RefusedEdit()
     return [start, end]
   }
@@ -5179,7 +5186,7 @@ export function useFastDocViewEditor(options: {
       selectVirtual(start, end, (selection, root) => {
         placeCaret(blockElement(anchor.block)!, anchor.offset)
         selection.extend(root, toEnd ? root.childNodes.length : 0)
-      }, target.selected.opens)      // chosen when it was: put back over a file opened again, an edit over it is refused still
+      }, target.selected.opens, target.selected.isBackward)      // chosen when it was: put back over a file opened again, an edit over it is refused still
       return
     }
     if (range && !selectPlaces(range[0], range[1]))
@@ -5222,7 +5229,7 @@ export function useFastDocViewEditor(options: {
         if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
         placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
         selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
-      }, target.selected.opens)
+      }, target.selected.opens, target.selected.isBackward)
       return
     }
     const places = target.places
@@ -5233,15 +5240,16 @@ export function useFastDocViewEditor(options: {
     if (samePlace(start, end) || !isOfThisFile(target) || selectPlaces(start, end)) return
     selectFromUndrawn(start, end)
   }
-  /** Selects from `from`, whose row is not drawn (scrolled away), to `caret`: the whole range, its drawn part shown from the caret on to that side. */
+  /** Selects from `from`, whose row is not drawn (scrolled away), to `caret`: the whole range, its drawn part shown from that side to the caret. */
   function selectFromUndrawn(from: Place, caret: Place): void {
     const [start, end] = inOrder(from, caret)
     selectVirtual(start, end, (selection, root) => {
       const caretElement = blockElement(caret.block)
       if (!caretElement) { selection.selectAllChildren(root); return }
       placeCaret(caretElement, caret.offset)
-      selection.extend(root, caret === start ? root.childNodes.length : 0)
-    })
+      const { focusNode, focusOffset } = selection
+      if (focusNode) selection.setBaseAndExtent(root, caret === start ? root.childNodes.length : 0, focusNode, focusOffset)
+    }, undefined, caret === start)
   }
 
   /** restoreSelection, not awaited: a failure logged. */
@@ -5738,7 +5746,7 @@ export function useFastDocViewEditor(options: {
     caretTo: (place: Place) => caretSoon(place),
     /** The selection (select all and Ctrl+Shift+Home / End included; else the caret) to put back later with selectionTo. */
     selectionOrCaret: (): CapturedSelection | null => {
-      if (virtual) return { selected: { start: virtual.start, end: virtual.end, shown: null, opens: virtual.opens }, places: null, opens: isWholeDocument(virtual) ? undefined : opensOf(virtual) }
+      if (virtual) return { selected: { start: virtual.start, end: virtual.end, shown: null, opens: virtual.opens, isBackward: virtual.isBackward }, places: null, opens: isWholeDocument(virtual) ? undefined : opensOf(virtual) }
       const places = placesNow() ?? (caretPlace.value ?? lastCaret ? [caretPlace.value ?? lastCaret!, caretPlace.value ?? lastCaret!] as [Place, Place] : null)
       return places ? { selected: null, places, opens: opensOfPlaces(places) } : null
     },

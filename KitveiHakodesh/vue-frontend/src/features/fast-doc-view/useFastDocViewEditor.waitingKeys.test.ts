@@ -869,6 +869,56 @@ describe('the row does not show an edit yet', () => {
     expect(getSelection()!.toString()).toBe('abe')
   })
 
+  it.each([
+    ['End', 'up', [2, 2], [1, 0], ['z', 'z', 'abY']],
+    ['Home', 'up', [2, 2], [1, 0], ['Yef']],
+    ['End', 'down', [1, 0], [2, 2], ['z', 'Y']],
+    ['Home', 'down', [1, 0], [2, 2], ['Yz', 'abef']],
+  ] as const)('Ctrl+Shift+%s on a selection made %s whose first row has left the window: from where it was begun', async (key, _way, [begun, from], [ended, to], file) => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await tick(30)
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    getSelection()!.setBaseAndExtent(t.rootOf(begun)!.firstChild!, from, t.rootOf(ended)!.firstChild!, to)
+    document.dispatchEvent(new Event('selectionchange'))
+    window.dispatchEvent(new Event('pointerup'))
+    await tick(30)
+    t.rootOf(begun)!.closest('[data-index]')!.remove()
+    t.editor.keepCaret()
+    await tick(10)
+    const focus = t.rootOf(ended)!
+    expect([focus.contains(getSelection()!.focusNode), getSelection()!.focusOffset]).toEqual([true, to])
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(file)
+  })
+
+  it('Ctrl+Shift+Home after Select All: the caret at the start, nothing selected', async () => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await idle(t)
+    t.editor.selectAll()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', code: 'Home', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    await tick(30)
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(['Yz', 'z', 'abef'])
+  })
+
+  it('it never shows it: the next key is refused, and told why', async () => {
+    const t = await deleted()
+    getSelection()!.setBaseAndExtent(t.rootOf(2)!.firstChild!, 0, t.rootOf(2)!.firstChild!, 5)
+    document.dispatchEvent(new Event('selectionchange'))
+    await tick(1500)
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(['z', 'z', 'abef'])
+    expect(vi.mocked(showToast).mock.calls.map(([text]) => text)).toEqual([i18n('notebooks.notDrawnYet')])
+  })
+
   it('a drag whose row is drawn again on the way: put back, and it goes on from there', async () => {
     const t = await deleted()
     const old = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
