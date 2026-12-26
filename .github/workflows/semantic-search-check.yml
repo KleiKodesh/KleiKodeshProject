@@ -24,6 +24,8 @@ on:
   schedule:
     - cron: "41 1 * * 0"
   push:
+    # the first push of a new branch has nothing to compare its paths with and would start every job: other branches run it by hand
+    branches: [master, 'wip/semantic*']
     paths:
       - KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/**
