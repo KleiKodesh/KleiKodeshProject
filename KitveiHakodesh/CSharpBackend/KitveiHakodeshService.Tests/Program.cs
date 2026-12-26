@@ -131,6 +131,7 @@ for (int i = 0; i < args.Length; i++)
         case "--fastdocview-replace-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunReplaceUndoSelftest();
         case "--fastdocview-save-as-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunSaveAsUndoSelftest();
         case "--fastdocview-refusal-selftest": return KitveiHakodeshService.Tests.FastDocViewRefusalCheck.Run();
+        case "--fastdocview-stop-selftest": return KitveiHakodeshService.Tests.FastDocViewStopCheck.Run();
         case "--fastdocview-renumber-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunRenumberSelftest();
         case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;

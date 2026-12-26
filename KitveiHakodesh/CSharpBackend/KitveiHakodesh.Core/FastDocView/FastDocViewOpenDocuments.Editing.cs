@@ -396,6 +396,8 @@ public sealed class FastDocViewFindPlainArgs
     /// <summary>What each match would become is told too (<see cref="FastDocViewPlainMatches.Texts"/>), when it depends on the match.</summary>
     public string? ReplaceText { get; set; }
     public bool PreserveCase { get; set; }
+    /// <summary>The page's id for this step: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it ends the step, which answers with what it found up to there (an expression's one match may take any time).</summary>
+    public string? StopId { get; set; }
     public int FromBlock { get; set; }
     public int FromOffset { get; set; }
     public int EndBlock { get; set; }
@@ -408,12 +410,13 @@ public sealed class FastDocViewFindPlainArgs
 public sealed class FastDocViewPlainMatches
 {
     public int[] Places { get; set; } = [];
+    /// <summary>Where the next step begins, -1: the end is reached; the step's own first block when it was ended before it got past it.</summary>
     public int NextBlock { get; set; }
     /// <summary>Each match's length; null: all as long as the plain text.</summary>
     public int[]? Lengths { get; set; }
     /// <summary>What each match becomes; null: not asked, or one text for all.</summary>
     public string[]? Texts { get; set; }
-    /// <summary>Nothing was searched: "FindNotRead" (the page searches this expression itself) or "FindTooSlow" (given up, the user is told).</summary>
+    /// <summary>Nothing was searched: "FindNotRead" (the page searches this expression itself).</summary>
     public string? Refused { get; set; }
 }
 
@@ -1218,20 +1221,23 @@ public sealed partial class FastDocViewOpenDocuments
         isRegex ? new DocxExpressionFind(query, matchCase, wholeWord) : new DocxPlainFind(query, matchCase, wholeWord);
 
     /// <summary>One bounded step of the page's own find for a plain text or an expression: the places only (and the new texts asked for), no text sent.</summary>
-    public FastDocViewPlainMatches FindPlain(FastDocViewFindPlainArgs args) =>
-        Use(args.DocumentId, document =>
+    public FastDocViewPlainMatches FindPlain(FastDocViewFindPlainArgs args)
+    {
+        using var stop = new CancellationTokenSource();
+        return Cancellable(args.StopId, stop, () => Use(args.DocumentId, document =>
         {
             try
             {
                 DocxPlainMatches found = Editable(document).FindPlain(TextFind(args.Query, args.IsRegex, args.MatchCase, args.WholeWord), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit,
-                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines);
+                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines, stop.Token);
                 return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock, Lengths = found.Lengths, Texts = found.Texts };
             }
-            catch (DocxEditRefusedException exception) when (exception.Reason is DocxEditRefusal.FindNotRead or DocxEditRefusal.FindTooSlow)
+            catch (DocxEditRefusedException exception) when (exception.Reason is DocxEditRefusal.FindNotRead)
             {
                 return new FastDocViewPlainMatches { NextBlock = -1, Refused = exception.Reason.ToString() };
             }
-        });
+        }));
+    }
 
     /// <summary>Paragraphs one <see cref="FindPlaces"/> call takes at most: the rows a page shows.</summary>
     public const int MaxBlocksPerFindPlaces = 500;

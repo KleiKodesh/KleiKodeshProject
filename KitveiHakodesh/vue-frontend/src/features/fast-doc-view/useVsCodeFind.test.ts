@@ -13,14 +13,17 @@ let scope: EffectScope | null = null
 afterEach(() => { scope?.stop(); scope = null })
 
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
-function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead' | 'FindTooSlow' } = {}) {
+function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead'; endless?: { query: string; block: number } } = {}) {
   const query = ref('')
   const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, onSettled: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null, stopped: [] as string[], onReplace: (_stopId?: string): Promise<void> | void => {} }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
+  const isActive = ref(true)
+  /** A step at the match without an end: what ends it. */
+  let endStep: (() => void) | null = null
   const find = scope.run(() => useVsCodeFind({
-    query, isActive: () => true, documentId: () => 'd', blockCount: () => doc.blocks.length, host: ref(null),
+    query, isActive: () => isActive.value, documentId: () => 'd', blockCount: () => doc.blocks.length, host: ref(null),
     texts: async (from, max, containing) => {
       if (doc.isOpenFailing) doc.opens++      // counted too
       if (doc.isFailing || doc.isOpenFailing) throw new Error('no answer')
@@ -39,6 +42,8 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       const pattern = more?.replaceText === undefined ? null : asked.isRegex ? ReplacePattern.parse(more.replaceText) : ReplacePattern.fromStaticValue(more.replaceText)
       const places: number[] = [], lengths: number[] = [], texts: string[] = []
       let block = from
+      const endless = options.endless?.query === asked.query && options.endless.block >= from && options.endless.block <= end ? options.endless.block : null
+      if (endless !== null) end = endless - 1
       for (; block <= end && block < from + (options.step ?? Infinity) && places.length / 2 < limit; block++) {
         const content = { text: doc.blocks[block] ?? null, marks: options.marks?.[block] ?? null }
         const first = block === from ? fromOffset : 0, last = block === end ? endOffset : Infinity
@@ -49,12 +54,17 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
           if (pattern) texts.push(pattern.build(match.groups, more?.preserveCase))
         }
       }
-      return { places, lengths, texts: pattern ? texts : null, nextBlock: block <= end ? block : -1 }
+      if (endless !== null && block === endless && places.length / 2 < limit) {
+        await new Promise<void>((resolve) => { endStep = resolve })
+        return { places, lengths, texts: pattern ? texts : null, nextBlock: endless }
+      }
+      return { places, lengths, texts: pattern ? texts : null, nextBlock: endless !== null || block <= end ? block : -1 }
     },
     selection: async () => { doc.onSelectionRead(); await Promise.resolve(); return doc.selection },
     select: async (to) => { doc.selection = to; doc.isFound = true },
     isSelectionFound: () => doc.isFound,
     settled: async () => { doc.onSettled() },
+    endFindStep: () => { endStep?.(); endStep = null },
     stopReplace: async (stopId) => { doc.stopped.push(stopId) },
     isStopped: (error) => error === stoppedError,
     refusedBlock: (error) => error === doc.refusal ? 2 : null,
@@ -100,7 +110,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
     for (const listener of listeners) listener(first, oldLast, first + texts.length - 1)
   }
   const count = () => `${find.position.value || '?'}/${find.matchCount.value}`
-  return { find, query, doc, errors, idle, type, caret, edit, change, count }
+  return { find, query, doc, errors, idle, type, caret, edit, change, count, isActive, isHeld: () => endStep !== null, endStep: () => { endStep?.(); endStep = null } }
 }
 
 describe('useVsCodeFind', () => {
@@ -610,25 +620,67 @@ describe('useVsCodeFind', () => {
     expect([errors, doc.blocks]).toEqual([[], ['a a', 'a']])
   })
 
-  it('an expression the service does not read is searched here, all of it; one it gives up is told and changes nothing', async () => {
+  it('an expression the service does not read is searched here, all of it', async () => {
     const here = setup(['ab ab', 'ab'], { plain: true, refuses: 'FindNotRead' })
     here.find.isRegex.value = true
     await here.type('(a)(b)')
     here.find.replaceText.value = '$2$1'
     await here.find.replaceAll()
     await here.idle()
-    expect([here.errors, here.doc.actions, here.doc.blocks, here.find.isTooSlow.value]).toEqual([[], ['replaceEach'], ['ba ba', 'ba'], false])
-    scope?.stop()
-    const slow = setup(['ab ab', 'ab'], { plain: true, refuses: 'FindTooSlow' })
-    slow.find.isRegex.value = true
-    await slow.type('(a)(b)')
-    expect([slow.find.isTooSlow.value, slow.find.matchCount.value]).toEqual([true, 0])
-    await slow.find.replaceAll()
-    await slow.idle()
-    expect([slow.errors, slow.doc.actions, slow.doc.blocks]).toEqual([[], [], ['ab ab', 'ab']])
-    slow.find.isRegex.value = false
-    await slow.type('ab')
-    expect([slow.find.isTooSlow.value, slow.find.matchCount.value]).toEqual([false, 3])
+    expect([here.errors, here.doc.actions, here.doc.blocks]).toEqual([[], ['replaceEach'], ['ba ba', 'ba']])
+  })
+
+  it('an expression without an end: the next one typed is found at once, and what was asked of the first one is dropped', async () => {
+    const { find, doc, type, idle, errors, isHeld } = setup(['ab ab', 'ab', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
+    find.isRegex.value = true
+    await type('(a+)+b')
+    expect([isHeld(), find.isSearching.value]).toEqual([true, true])
+    const next = find.step('forward'), all = find.replaceAll()      // both wait for it
+    await idle()
+    expect(isHeld()).toBe(true)
+    find.replaceText.value = 'x'
+    await type('a')
+    await Promise.all([next, all])
+    await idle()
+    expect([errors, doc.actions, doc.blocks, find.matchCount.value, find.isSearching.value]).toEqual([[], [], ['ab ab', 'ab', 'ab'], 4, false])
+  })
+
+  it('an expression without an end: closing the bar ends it, and a Replace All that waits for it, nothing changed or told', async () => {
+    const { find, doc, type, idle, errors, isActive, isHeld } = setup(['ab ab', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
+    find.isRegex.value = true
+    await type('(a+)+b')
+    const all = find.replaceAll()
+    await idle()
+    expect([isHeld(), find.stopReplace()]).toEqual([true, false])      // the find itself: Escape closes the bar too
+    isActive.value = false
+    find.close()
+    await all
+    await idle()
+    expect([errors, doc.actions, isHeld(), find.isSearching.value, find.isReplacing.value]).toEqual([[], [], false, false, false])
+  })
+
+  it('a step ended for an edit: searched again with the edit in, no place told twice', async () => {
+    vi.useFakeTimers()
+    try {
+      const endless = { query: 'a+b', block: 1 }
+      const { find, type, idle, errors, edit, isHeld, endStep } = setup(['ab ab', 'ab', 'ab'], { plain: true, endless })
+      find.isRegex.value = true
+      await type('a+b')
+      expect(isHeld()).toBe(true)
+      // ended for something else that waited: asked for again from the block it was at
+      endStep()
+      await idle()
+      expect([isHeld(), find.isSearching.value, find.isSlow.value]).toEqual([true, true, false])
+      vi.advanceTimersByTime(1000)
+      expect(find.isSlow.value).toBe(true)
+      endless.block = 9
+      edit(2, 'ab ab')
+      endStep()
+      await idle()
+      vi.advanceTimersByTime(200)
+      await idle()
+      expect([errors, find.matchCount.value, find.isSearching.value, find.isSlow.value]).toEqual([[], 5, false, false])
+    } finally { vi.useRealTimers() }
   })
 
   it('a soft hyphen is passed over and goes with its match, an empty paragraph found by ^, $ and ^$ only', async () => {

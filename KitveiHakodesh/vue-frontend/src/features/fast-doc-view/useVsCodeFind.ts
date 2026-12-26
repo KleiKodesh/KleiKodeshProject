@@ -13,8 +13,9 @@
  *   `replaceEach`, the places and texts from here, for the listed ones, for what only the page reads, and for a text with a line end.
  * - Which of the two engines reads an expression is decided by the expression alone, before any text is read (DocxExpressionFind's constructor).
  *   JavaScript's cannot be stopped inside a match, as in VS Code, whose find runs on the window's own thread too (findModel.ts research -> textModel.ts
- *   findMatches): an expression that never ends holds the page up. The service's gives up one match after 2 s and the user is told (FindTooSlow). A search
- *   as a whole has no limit: Replace All is stopped by Escape or by closing the bar (stopReplace).
+ *   findMatches): an expression that never ends holds the page up. In the service neither a match nor a search has a limit, and nothing waits for one that is
+ *   not wanted any more: a find ends when the bar is closed (Escape), when something else is looked for, and gives way to an edit; a Replace All by Escape or by
+ *   closing the bar (stopReplace), a new expression typed meanwhile being looked for after it, as in VS Code.
  * - Not VS Code's: find in selection has no button, it is Word's way (user): text the user selected is what is searched,
  *   exactly as selected; nothing selected, the whole document. A match the find selected is no selection of the user's.
  */
@@ -42,6 +43,8 @@ const RESEARCH_AFTER_EDIT_MS = 100
 /** findController.ts _updateHistoryDelayer. */
 const HISTORY_DELAY_MS = 500
 const HISTORY_LIMIT = 100
+/** A search longer than this is told as under way: what is shown until it ends is of the search before. */
+const SLOW_AFTER_MS = 1000
 /** Blocks asked of the service per step (its own cap). */
 const BLOCKS_PER_STEP = 2000
 /** "To the end" for the service (its int.MaxValue). */
@@ -69,10 +72,8 @@ function remember(history: string[], text: string) {
 type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
 /** The find text or the document changed while something ran on it: what was begun is dropped. */
 class Superseded extends Error {}
-/** The user stopped the Replace All: nothing is changed, nothing told. */
+/** The user stopped the Replace All, or looks for something else than what the command was given for: nothing is changed, nothing told. */
 class Stopped extends Error {}
-/** The service gave the expression up (its limit for one match): nothing is listed, and the bar says so. */
-class TooSlow extends Error {}
 
 export function useVsCodeFind(options: {
   /** The find box's text (shared with the app's own search, which reads it when a notebook was opened from a search result). */
@@ -96,6 +97,8 @@ export function useVsCodeFind(options: {
   replace: (action: ReplaceAction, opens?: number) => Promise<FastDocViewEditResult>
   /** Stops the Replace All sent (or about to be) with this `stopId`, while it still searches. */
   stopReplace?: (stopId: string) => Promise<void>
+  /** The step of plainMatches under way ends now, with what it has. */
+  endFindStep?: () => void
   /** That a replace was refused because it was stopped. */
   isStopped?: (error: unknown) => boolean
   /** The block for which a replace was refused; null: another error, or not told. */
@@ -127,7 +130,10 @@ export function useVsCodeFind(options: {
 
   const optionsNow = () => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
   const error = computed(() => regexError(optionsNow()))
-  const isTooSlow = ref(false)
+  /** The search takes long. */
+  const isSlow = ref(false)
+  let slowTimer: ReturnType<typeof setTimeout> | undefined
+  onScopeDispose(() => clearTimeout(slowTimer))
 
   // ── reading ──
   let generation = 0
@@ -170,7 +176,6 @@ export function useVsCodeFind(options: {
     for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
       const step = await options.plainMatches!(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END), more)
       if (!isCurrent()) throw new Superseded()
-      if (step.refused === 'FindTooSlow') throw new TooSlow()
       if (step.refused) {
         readHere = keyOf(find)
         return null
@@ -180,7 +185,7 @@ export function useVsCodeFind(options: {
         matches.push({ start: { block, offset }, end: { block, offset: offset + (step.lengths?.[i / 2] ?? find.query.length) }, groups: null })
         if (step.texts) texts.push(step.texts[i / 2]!)
       }
-      from = { block: step.nextBlock, offset: 0 }
+      from = { block: step.nextBlock, offset: step.nextBlock === from.block ? from.offset : 0 }      // the same block: ended before it got past it
     }
     return { matches, texts }
   }
@@ -331,25 +336,31 @@ export function useVsCodeFind(options: {
    */
   function research(moveCursor: boolean, isKnownEmpty = false): Promise<void> {
     const mine = ++generation
+    options.endFindStep?.()      // the search before may be at one match without an end
+    clearTimeout(slowTimer)
+    isSlow.value = false
+    slowTimer = setTimeout(() => { isSlow.value = isSearching.value }, SLOW_AFTER_MS)
     isStale = false
     hasFailed = false
-    isTooSlow.value = false
     owesMove = moveCursor
     const work = run(mine, isKnownEmpty).catch((caught: unknown) => {
       if (!(caught instanceof Superseded)) {
-        if (caught instanceof TooSlow) { if (mine === generation) isTooSlow.value = true }
-        else {
-          options.onError('search', caught)
-          if (mine === generation) hasFailed = true
+        options.onError('search', caught)
+        if (mine === generation) {
+          hasFailed = true
+          publish(FoundPlaces.EMPTY, '')      // what is listed is of another search
         }
-        if (mine === generation) publish(FoundPlaces.EMPTY, '')      // what is listed is of another search
         return
       }
       if (mine !== generation || !options.isActive()) return
       // the document changed under it (typing sent meanwhile)
       isStale = true
       void researchSoon()
-    }).finally(() => { if (mine === generation) isSearching.value = false })
+    }).finally(() => {
+      if (mine !== generation) return
+      clearTimeout(slowTimer)
+      isSearching.value = isSlow.value = false
+    })
     return (running = work)
   }
   async function run(mine: number, isKnownEmpty: boolean): Promise<void> {
@@ -455,7 +466,7 @@ export function useVsCodeFind(options: {
     const attempt = async () => {
       for (let tries = 1; ; tries++) {
         try { return await work() } catch (caught) {
-          if (caught instanceof TooSlow) { isTooSlow.value = true; return }
+          if (caught instanceof Stopped) return
           if (!(caught instanceof Superseded)) throw caught
           if (!options.isActive()) return
           if (tries === COMMAND_TRIES) throw caught
@@ -465,6 +476,15 @@ export function useVsCodeFind(options: {
     const done = commands.then(attempt).catch((caught: unknown) => options.onError(what, caught))
     commands = done
     return done
+  }
+  /** textUnchanged for a command's own search: once something else is looked for the command ends (Stopped), it was given for what was. */
+  const commandUnchanged = () => {
+    const isSameText = textUnchanged(), asked = generation
+    return () => {
+      if (!isSameText()) return false
+      if (asked !== generation) throw new Stopped()
+      return true
+    }
   }
   /** The results are those of the box and of the text as they are now. */
   async function upToDate(): Promise<void> {
@@ -486,8 +506,8 @@ export function useVsCodeFind(options: {
     else if (inSelection) await readScope()
     await upToDate()
     const selection = await selectionNow()
-    if (direction === 'forward') await moveToNext(selection.end, textUnchanged())
-    else await moveToPrevious(selection.start, textUnchanged())
+    if (direction === 'forward') await moveToNext(selection.end, commandUnchanged())
+    else await moveToPrevious(selection.start, commandUnchanged())
   })
   /** moveToMatch (a side bar row). */
   const goTo = (index: number) => command('find', async () => {
@@ -545,7 +565,7 @@ export function useVsCodeFind(options: {
     isReplacing.value = true
     const mine = (underWay = { stopId: `replace-${crypto.randomUUID()}`, isStopped: false })
     try { await work() } catch (caught) {
-      if (!mine.isStopped || !(caught instanceof Stopped || caught instanceof Superseded || options.isStopped?.(caught))) throw caught
+      if (!mine.isStopped || !(caught instanceof Superseded || options.isStopped?.(caught))) throw caught
     } finally {
       underWay = null
       isReplacing.value = false
@@ -553,13 +573,14 @@ export function useVsCodeFind(options: {
   })
   /** The replace at work. */
   let underWay: { stopId: string; isStopped: boolean } | null = null
-  /** The way out of a long Replace All, which has no time limit: what still searches ends with nothing changed; false: none is at work. */
+  /** The way out of a long Replace All, which has no time limit: what still searches ends with nothing changed; false: none is at work, or it waits for the find itself, which goes with the bar. */
   function stopReplace(): boolean {
     if (!underWay) return false
-    if (underWay.isStopped) return true
+    if (underWay.isStopped) return !isSearching.value
     underWay.isStopped = true
+    options.endFindStep?.()
     options.stopReplace?.(underWay.stopId).catch((caught: unknown) => console.error('[FastDocView] stopping a Replace All failed', caught))
-    return true
+    return !isSearching.value
   }
 
   /** The groups of a match the service found (vsCodeFindWords.ts, DocxScriptExpression.cs: both sides find the same). */
@@ -579,7 +600,7 @@ export function useVsCodeFind(options: {
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
     const selection = await selectionNow()
-    const match = await searchNext(search, selection.start, textUnchanged())
+    const match = await searchNext(search, selection.start, commandUnchanged())
     if (!match) return
     if (!sameRange(match, selection)) {
       startPosition = selection.active ?? selection.end
@@ -639,10 +660,16 @@ export function useVsCodeFind(options: {
   }
 
   /** replaceAll: every match in the scope (also past the limit), one edit; the selection stays on its text. */
-  const replaceAll = () => replacing('replace all', async () => {
+  const replaceAll = () => {
+    const asked = JSON.stringify(plainFind())
+    return replacing('replace all', () => replaceAllOf(asked))
+  }
+  async function replaceAllOf(asked: string): Promise<void> {
     const began = performance.now()
     await readScope()
     await upToDate()
+    // it waited for a long search, and something else was typed meanwhile: that is not what was to be replaced
+    if (JSON.stringify(plainFind()) !== asked) throw new Stopped()
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
     // all taken now, before anything is waited for: the box, its toggles and the text may change meanwhile
@@ -688,7 +715,7 @@ export function useVsCodeFind(options: {
     const after = (place: FindPlace) => placeAfterChanges(place, changes, (block) => tables.has(block))
     await apply(changes, selection && { start: after(selection.start), end: after(selection.end) })
     await research(false)
-  })
+  }
 
   // ── find in selection ──
   /** The scope kept on its text as the text changes (research). */
@@ -926,7 +953,7 @@ export function useVsCodeFind(options: {
   }
 
   return {
-    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error, isTooSlow,
+    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, isSlow, error,
     matchCount, isLimited, found: readonly(found), position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
     findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close, stopReplace,
   }

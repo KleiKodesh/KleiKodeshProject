@@ -45,3 +45,12 @@ Opened: findModel.ts _largeReplaceAll, _findMatches; textModelSearch.ts _doFindM
 - At a merge of notebook-live.yml with `wip/ci-speed`: take ci-speed's file; add to SCENARIOS in e2e-hosted/notebook-live-plan.mjs `'find-expression': { rig: '--find-expression', minutes: 12 }`
   and carry `replace_cases` / `--cases` and the 40-minute limit. The coordinator says when to merge.
 - `wip/text-direction` also changes DocxWindowedDocument.FindReplace.cs (its Replace All splits text by direction) and lands on FastDocView master before this; journal version 13 is yours then.
+
+## State after the first piece of the next session (2026-12-27)
+- The 2 s limit is gone (FastDocView NOTES.md, "How a match without an end is stopped"): a match is looked for again for twice as long until a stop is asked, and who asked
+  does not wait for it. A find step ends for whatever is queued behind it (useNotebookDocument.ts endFindStep). `FindTooSlow` and `tooSlow` are deleted; the bar says "Searching..." after 1 s.
+- Passed here: --undo-range, --sidecar-edits, --find-replace; net48 builds; vitest useVsCodeFind, notebooks, refusals; type-check; the service built for real
+  (EnableWindowsTargeting) and `--fastdocview-stop-selftest` run on Linux. In GitHub on 33c732c8e: branch check, find-expression.
+- Not run: the two new live checks of find-expression-scenario.mjs (a match without an end).
+- Replace All beside Monaco, run 52013261308, ms shown (ours / Monaco): plain 400-485 / 591-661, keepCase 432-506 / 526-543, regex 433-504 / 575-598, groups 478-513 / 539-564,
+  words 534-550 / 764-772. SLOWER: pageOnly 3487-3828 / 858-888, lineEnd 2779-3240 / 581-627. Undo and redo are faster in every case.

@@ -2,6 +2,8 @@
  * `--find-expression` scenario of the hosted rig: Replace All in the real desktop host by an expression with groups, with the case kept, and over a
  * paragraph with a field and one with a note's mark: a match runs over them and takes them, one undo brings all back. An expression only the page's
  * engine reads finds and replaces the same way. Continuous and Pages view; the saved file keeps the field and the note that stayed.
+ * Then an expression whose one match never ends: a Replace All is stopped by Escape with nothing changed, a find by a new expression, by an edit for as
+ * long as the edit takes, and by closing the bar.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -32,6 +34,21 @@ function writeDocument(file, scratch) {
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/footnotes" Target="footnotes.xml"/></Relationships>`,
     'word/footnotes.xml': `${head}<w:footnotes ${main}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r>${text(' הערה')}</w:p></w:footnote></w:footnotes>`,
     'word/document.xml': `${head}<w:document ${main}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  }, scratch)
+}
+
+/** Its one match never ends in the paragraph ENDLESS, and is told by nothing beforehand (a reference, a digit that is no fixed text). */
+const ENDLESS_MATCH = '(a+)+\\d\\1'
+/** Before that paragraph more matches of "ab" than the page lists (19,999): the find ends before it, a Replace All does not. */
+const LISTED = 10, ENDLESS = LISTED + 1, AFTER = ENDLESS + 1
+
+function writeEndlessDocument(file, scratch) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const texts = ['ab first', ...Array.from({ length: LISTED }, () => 'ab '.repeat(2100).trim()), `${'a'.repeat(60)}!`, 'last cd', ...Array.from({ length: 60 }, (_, i) => `line ${i}`)]
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   }, scratch)
 }
 
@@ -144,6 +161,91 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     if (saved.documentXml.split('SEQ Figure').length !== 2 || saved.documentXml.split('<w:footnoteReference ').length !== 2 || !saved.footnotesXml.includes('הערה')) throw new Error('the field or the note is not in the file')
     return 'both there'
   }, 60_000)
+
+  // ── a match without an end ──
+  const typeFind = (query) => page.locator(FIND_INPUT).first().fill(query)
+  const searchState = async () => (await state()).search
+  const pause = (ms) => page.waitForTimeout(ms)
+  const replaceAllButton = page.locator('.fast-doc-view-main [data-test="replace-all"]').first()
+  const isReplacing = async () => await replaceAllButton.getAttribute('aria-disabled') === 'true'
+  /** The ms until `done`, 1 s at most: what is stopped goes at once. */
+  async function atOnce(what, done) {
+    const began = Date.now()
+    await waitFor(what, done, 5_000, 20)
+    const ms = Date.now() - began
+    if (ms > 1000) throw new Error(`${what}: after ${ms} ms`)
+    return ms
+  }
+
+  await check('find by an expression without an end: Escape stops a Replace All at work, nothing changed', async () => {
+    const endless = path.join(root, 'find-endless.docx')
+    writeEndlessDocument(endless, scratch)
+    await page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+    }, endless)
+    await waitFor('the document', async () => { const s = await state(); return s?.isIndexComplete && s.blockCount === AFTER + 62 }, 90_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await waitFor('editing', async () => await page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root]):visible').count() > 0, 30_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await shows(0, 'ab first')
+    await idle()
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.press('Control+h')
+    await page.locator(FIND_INPUT).first().waitFor({ timeout: 5_000 })
+    // (with the case aside the page's own engine reads a reference: it cannot be stopped)
+    await setToggle('find-match-case', true)
+    await setToggle('find-regex', true)
+    await setToggle('replace-preserve-case', false)
+    const query = `${ENDLESS_MATCH}|ab`
+    await typeFind(query)
+    await waitFor('as many matches as are listed', async () => { const s = await searchState(); return s.resultsQuery === query && !s.isSearching && s.matchCount === 19_999 }, 15_000)
+    await page.locator(REPLACE_INPUT).first().fill('x')
+    await replaceAllButton.click()
+    await pause(3000)      // past the first look of the service's engine (2 s)
+    if (!await isReplacing()) throw new Error('the Replace All is over: nothing to stop')
+    await page.keyboard.press('Escape')
+    const ms = await atOnce('the Replace All stopped', async () => !await isReplacing())
+    if (await page.locator(FIND_INPUT).first().isHidden()) throw new Error('the find bar closed')
+    await pause(500)
+    await shows(0, 'ab first')
+    if ((await searchState()).matchCount !== 19_999) throw new Error(`the matches are gone: ${JSON.stringify(await searchState())}`)
+    // the document is as free as before: another one is made, and taken back by one undo
+    await find('first', 1)
+    await replacedAndBack(0, 'second', 'ab second')
+    return `stopped after ${ms} ms`
+  }, 180_000)
+
+  await check('find by an expression without an end: a new expression, an edit and closing the bar do not wait for it', async () => {
+    const endless = async () => {
+      await typeFind(ENDLESS_MATCH)
+      await pause(1500)
+      if (!(await searchState()).isSearching) throw new Error('the endless search is over')
+      const told = await page.locator('.fast-doc-view-main [data-test="find-count"]').first().textContent()
+      if (!/\.\.\./.test(told)) throw new Error(`the bar does not tell that it searches: "${told}"`)
+    }
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.press('Control+h')
+    await page.locator(FIND_INPUT).first().waitFor({ timeout: 5_000 })
+    await endless()
+    await typeFind('la(st) cd')
+    const next = await atOnce('the next expression found', async () => { const s = await searchState(); return !s.isSearching && s.resultsQuery === 'la(st) cd' && s.matchCount === 1 })
+    await shows(AFTER, 'last cd')
+    await endless()
+    await page.locator(`[data-index="${AFTER}"] [data-fast-doc-view-text-root], [data-index="${AFTER}"][data-fast-doc-view-text-root]`).first().click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('q')
+    await shows(AFTER, 'last cdq')
+    const edited = await atOnce('the letter taken in', async () => (await state())?.editorIdle !== false)
+    await pause(500)
+    if (!(await searchState()).isSearching) throw new Error('not searched on after the edit')
+    await page.keyboard.press('Escape')
+    const closed = await atOnce('the find over', async () => !(await searchState()).isSearching && await page.locator(FIND_INPUT).first().isHidden())
+    await page.keyboard.press('Control+z')
+    await shows(AFTER, 'last cd')
+    await idle()
+    return `the next one found after ${next} ms, the edit in after ${edited} ms, closed after ${closed} ms`
+  }, 120_000)
 
   await check('find by an expression: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary/.test(e))

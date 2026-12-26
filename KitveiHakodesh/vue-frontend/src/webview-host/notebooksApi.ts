@@ -164,7 +164,7 @@ export type FastDocViewEditAction =
   /**
    * the editor's own Replace All (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from `offset` of paragraph
    * `block` to `endOffset` of `endBlock` becomes `text` (no line end in it; with `isRegex` its $1, \u and the like are read, as in VS Code); one undo step.
-   * `stopId`: fastDocViewStopReplace with it stops the search, nothing changed (refused, 'Stopped')
+   * `stopId`: fastDocViewStop with it stops the search, nothing changed (refused, 'Stopped')
    */
   | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; stopId?: string } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
@@ -433,8 +433,8 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved: 
   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
 }
 
-/** Stops the Replace All sent, or about to be, with this `stopId`; past its search it is made all the same. */
-export async function fastDocViewStopReplace(stopId: string): Promise<void> {
+/** Stops what was sent, or is about to be, with this `stopId`: a Replace All (past its search it is made all the same), a find step (it answers with what it has). */
+export async function fastDocViewStop(stopId: string): Promise<void> {
   await serviceCall('fastDocViewCancelOpen', { openId: stopId })
 }
 export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
@@ -469,14 +469,16 @@ export interface FastDocViewPlainFind { query: string; matchCase: boolean; whole
 /**
  * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
  * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
+ * `stopId`: fastDocViewStop with it ends the step.
  */
-export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean }
+export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean; stopId?: string }
 
 /**
- * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached. `lengths` null: all as long as the text.
- * `refused`: nothing was searched, for the service does not read this expression (the page does), or it takes too long.
+ * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when it was ended before it
+ * got past it (one match may take any time). `lengths` null: all as long as the text.
+ * `refused`: nothing was searched, for the service does not read this expression (the page does).
  */
-export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; lengths?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | 'FindTooSlow' | null }
+export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; lengths?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | null }
 
 /** One short step of the page's own find, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all). */
 export async function fastDocViewFindPlain(documentId: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches> {
