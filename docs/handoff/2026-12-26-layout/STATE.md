@@ -21,4 +21,4 @@ Open, found but not done:
 - strip-landing-3 is about to get, from me: contextual spacing at a page's top (pagedFlow.ts spaceTakenBack), lastLineGap in page list and codec (this branch has its own: keep one),
   break-inside for .word-shape, drawnEnd (this branch has endPageAt instead: keep endPageAt), repeated header rows left out of the letter check.
 - Known difference: soffice moves two lines of the merged cell of row-height-beside-merged-cell to page 3, ours keeps them on page 2 where there is room.
-Tools (throwaway, not in git), /tmp/claude-0/s/644687074087/scratchpad/lt2: zzreduce.mjs <in.json> '<problem regexp>' <out.json> [seconds]; zzdump.mjs <file.json> <pages per pass>. Copy into playwright/ to use.
+Tools (throwaway), beside this file: zzreduce.mjs <in.json> '<problem regexp>' <out.json> [seconds]; zzdump.mjs <file.json> <pages per pass>. Copy into playwright/ to use.
