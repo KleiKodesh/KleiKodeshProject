@@ -44,6 +44,13 @@ describe('PagedSectionChanges', () => {
     expect(said).toEqual([[0, 49]])
   })
 
+  it('lays out the section before a turned one, whose last page is not balanced any more', async () => {
+    const { said, state, changes } = open()
+    state.served = [{ ...section(0, 2), isColumnBalanceOff: false }, section(50)]; changes.follow(); await settle()
+    state.served = [{ ...section(0, 2), isColumnBalanceOff: true }, section(50)]; changes.follow(); await settle()
+    expect(said).toEqual([[0, 49], [0, 49]])
+  })
+
   it('says nothing where only the numbers moved, and nothing twice', async () => {
     const { said, state, changes } = open()
     changes.renumber(10, 12, 10)

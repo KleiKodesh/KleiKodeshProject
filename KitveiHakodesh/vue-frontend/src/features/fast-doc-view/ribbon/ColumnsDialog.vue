@@ -16,23 +16,21 @@ const { t, locale } = useI18n()
 /** Word's Columns dialog allows 45 (FastDocView DocxSetColumns.MaxColumns); LibreOffice's least column width MINLAY is 23 twips. */
 const MAX_COLUMNS = 45
 const MIN_WIDTH = 23
+const MAX_SPACE = 31680
 const perUnit = computed(() => (locale.value === 'he' ? 1440 / 2.54 : 1440))
 const unit = computed(() => t(locale.value === 'he' ? 'fastDocView.columnsGroup.cm' : 'fastDocView.columnsGroup.inch'))
 const shown = (twips: number) => Math.round((twips / perUnit.value) * 100) / 100
-/** A typed length in twips; an empty or unreadable field (NaN, '') counts as 0. */
-const twips = (value: number | string) => {
-  const n = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(n) ? Math.round(n * perUnit.value) : 0
-}
-/** A field's length: the file's own twips `kept` while the field shows them (a hundredth of a unit is up to 14 twips). */
-const lengthOf = (value: number | string, kept: number) => (value === shown(kept) ? kept : twips(value))
+/** A field's length: the twips `kept` while the field shows them (a hundredth of a unit is up to 14 twips), or is empty or unreadable. */
+const lengthOf = (value: number | string, kept: number) => (typeof value !== 'number' || !Number.isFinite(value) || value === shown(kept) ? kept : Math.round(value * perUnit.value))
 
 /** What the count field holds, half typed or empty too; the columns follow the last number that can be a count. */
 const typedCount = ref<number | ''>(props.current.count)
 const count = ref(props.current.count)
 const separator = ref(props.current.hasSeparator)
 const equal = ref(props.current.widths.length === 0)
-const space = ref(shown(props.current.space))
+/** What the spacing field holds, and the spacing: the last length typed, as the count. */
+const typedSpace = ref<number | ''>(shown(props.current.space))
+const space = ref(props.current.space)
 /** Columns of their own widths, in the unit shown: width and space after (the last one's space unused). */
 const columns = ref(props.current.widths.length > 0
   ? props.current.widths.map((width, i) => columnOf(width, props.current.spaces[i] ?? 0))
@@ -46,14 +44,20 @@ function evenColumns(n: number, spaceTwips: number) {
 function columnOf(width: number, spaceTwips: number) {
   return { width: shown(width), space: shown(spaceTwips), kept: { width, space: spaceTwips } }
 }
-const spaceTwips = computed(() => Math.max(0, lengthOf(space.value, props.current.space)))
+watch(typedSpace, (typed) => { space.value = Math.max(0, lengthOf(typed, space.value)) }, { flush: 'sync' })
+const showSpace = () => { typedSpace.value = shown(space.value) }
 
 const countOf = (typed: number) => Math.min(MAX_COLUMNS, Math.max(1, Math.round(typed)))
 watch(typedCount, (typed) => { if (typeof typed === 'number' && typed >= 1) count.value = countOf(typed) })
 /** Left: the field shows the count the columns have (LibreOffice's spin field formats what was typed when the focus leaves it). */
 const showCount = () => { typedCount.value = count.value }
 // a new count: the columns laid out evenly again (Word's dialog does the same)
-watch(count, (n) => { columns.value = evenColumns(n, spaceTwips.value) })
+watch(count, (n) => { columns.value = evenColumns(n, space.value) })
+/** Equal width on or off: every gap is the first one's now, and the columns are even, to be typed over when it is off (LibreOffice column.cxx SwColumnPage::AutoWidthHdl). */
+watch(equal, (isEqual) => {
+  if (isEqual) { space.value = spaceOf(columns.value[0]!); showSpace() }
+  columns.value = evenColumns(count.value, space.value)
+})
 
 const countField = ref<HTMLInputElement | null>(null)
 onMounted(() => { countField.value?.focus(); countField.value?.select() })
@@ -102,7 +106,7 @@ function settle() {
 const result = computed<FastDocViewColumns>(() => {
   const n = count.value, { current } = props
   const hasSeparator = separator.value === current.hasSeparator ? current.hasSeparator : n > 1 && separator.value
-  if (n <= 1 || equal.value) return { count: n, space: spaceTwips.value, hasSeparator, widths: [], spaces: [] }
+  if (n <= 1 || equal.value) return { count: n, space: space.value, hasSeparator, widths: [], spaces: [] }
   const list = columns.value
   // the widths the file has, none typed over: as they are, the last one too
   if (n === current.widths.length && list.every((column, i) => widthOf(column) === current.widths[i] && spaceOf(column) === (current.spaces[i] ?? 0))) return { ...current, hasSeparator }
@@ -117,6 +121,8 @@ const fits = computed(() => {
   const r = result.value
   if (r.widths === props.current.widths) return true      // the file's own
   if (r.count < 1 || r.count > MAX_COLUMNS) return false
+  // no more than a paper side Word writes (FastDocView DocxSetPageSetup.MaxPageSide), but for the file's own
+  if (r.widths.length === 0 && r.space !== props.current.space && r.space > MAX_SPACE) return false
   if (r.widths.length === 0) return r.count === 1 || (props.textWidth - r.space * (r.count - 1)) / r.count >= MIN_WIDTH
   if (!r.widths.every((width) => width >= MIN_WIDTH) || !r.spaces.every((s) => s >= 0)) return false
   // the widths and spaces fill the text width (FastDocView DocxSetColumns.ThrowIfInvalid refuses more, WidthTolerance aside)
@@ -148,7 +154,7 @@ function ok() {
       </label>
       <label v-if="equal || count < 2" class="columns-row">
         <span>{{ t('fastDocView.columnsGroup.spacing') }} ({{ unit }})</span>
-        <input v-model.number="space" type="number" min="0" step="0.01" data-test="columns-spacing" />
+        <input v-model.number="typedSpace" type="number" min="0" step="0.01" data-test="columns-spacing" @change="showSpace" @blur="showSpace" />
       </label>
       <table v-else class="columns-table">
         <thead><tr><th>#</th><th>{{ t('fastDocView.columnsGroup.width') }} ({{ unit }})</th><th>{{ t('fastDocView.columnsGroup.spacing') }} ({{ unit }})</th></tr></thead>

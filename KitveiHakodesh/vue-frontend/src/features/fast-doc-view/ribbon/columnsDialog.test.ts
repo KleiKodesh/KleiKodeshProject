@@ -121,6 +121,37 @@ describe('Layout > Columns > More Columns', () => {
     }
   })
 
+  it('takes the first gap for equal columns, and leaves them even, as LibreOffice (column.cxx AutoWidthHdl)', async () => {
+    const at = await open(columnsOf({ count: 2, space: 720, widths: [6000, 3000], spaces: [360, 0] }))
+    const tick = async () => { at.find<HTMLInputElement>('columns-equal').click(); await settle() }
+    await at.more()
+    await tick()
+    expect(at.find<HTMLInputElement>('columns-spacing').value).toBe('0.25')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 2, space: 360 }))
+    await at.more()
+    await tick()
+    await tick()
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 2, space: 360, widths: [4500, 4500], spaces: [360, 0] }))
+  })
+
+  it('keeps the last spacing typed while the field is empty, and refuses one wider than any paper', async () => {
+    const at = await open(columnsOf({ count: 1, space: 700 }))
+    await at.more()
+    const field = at.find<HTMLInputElement>('columns-spacing')
+    await at.type(field, '')
+    expect(field.value).toBe('')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied.pop()!.columns!.space).toBe(700)
+    await at.more()
+    await at.type(at.find<HTMLInputElement>('columns-spacing'), '99')
+    expect(at.find<HTMLButtonElement>('columns-ok').disabled).toBe(true)
+  })
+
   it('counts a gutter at the top out of the text width', async () => {
     const columns = columnsOf({ count: 2, space: 720, widths: [4320, 4319], spaces: [720, 0] })
     const at = await open(columns, { gutter: 3000, isGutterAtTop: true })
@@ -142,6 +173,12 @@ describe('Layout > Size', () => {
       await at.choose('ribbon-size', 'fastDocView.pageSetupGroup.sizes.a4')
       expect(at.applied[0]!.setup).toEqual({ ...DEFAULT_PAGE_SETUP, ...a4 })
     }
+  })
+
+  it('turns an A4 page whose sides are not as the section says', async () => {
+    const at = await open(columnsOf({}), { pageWidth: 11906, pageHeight: 16838, isLandscape: true })
+    await at.choose('ribbon-size', 'fastDocView.pageSetupGroup.sizes.a4')
+    expect(at.applied[0]!.setup).toEqual({ ...DEFAULT_PAGE_SETUP, pageWidth: 16839, pageHeight: 11907, isLandscape: true })
   })
 
   it('leaves an A4 page of 11906 twips as it is', async () => {

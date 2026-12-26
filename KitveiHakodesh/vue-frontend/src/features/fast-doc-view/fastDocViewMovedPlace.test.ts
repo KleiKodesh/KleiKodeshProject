@@ -1,0 +1,17 @@
+import { describe, expect, it } from 'vitest'
+import { placeMovedWithBlocks } from './fastDocViewMovedPlace'
+
+describe('placeMovedWithBlocks', () => {
+  it('keeps the place on its blocks while another window adds and deletes blocks', () => {
+    let spliced!: (first: number, oldLast: number, newLast: number) => void
+    const place = placeMovedWithBlocks(() => [7, 9], (listener) => { spliced = listener })()
+    spliced(2, 2, 5)
+    expect(place).toEqual([10, 12])
+    spliced(0, 4, 0)
+    expect(place).toEqual([6, 8])
+    spliced(20, 20, 25)
+    expect(place).toEqual([6, 8])
+    spliced(5, 7, 5)            // its first block deleted: the one left there
+    expect(place).toEqual([5, 6])
+  })
+})

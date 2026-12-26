@@ -5,6 +5,7 @@ import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { applyRevealScroll, futureScrollTop, lineHeightOf, revealScroll } from './fastDocViewReveal'
+import { placeMovedWithBlocks } from './fastDocViewMovedPlace'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
@@ -1190,7 +1191,7 @@ const notebookDelete = useNotebookDelete()
 const fileSaving = useFileSaving()
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
 /** Layout > Page Setup (Margins, Orientation, Size, Columns): the selection's sections. */
-const ribbonLayout = typing ? { place: typing.selectedBlocks, current: typing.pageSetupHere, apply: typing.setPageSetup, columns: { current: typing.columnsHere, apply: typing.setColumns } } : null
+const ribbonLayout = typing ? { place: placeMovedWithBlocks(typing.selectedBlocks, fastDocument.onSpliced), current: typing.pageSetupHere, apply: typing.setPageSetup, columns: { current: typing.columnsHere, apply: typing.setColumns } } : null
 if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable, layout: ribbonLayout })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }

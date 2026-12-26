@@ -107,8 +107,8 @@ async function open(event: MouseEvent, kind: 'margins' | 'orientation' | 'size')
   } else {
     const short = Math.min(current.pageWidth, current.pageHeight), long = Math.max(current.pageWidth, current.pageHeight)
     items = SIZES.map(size => item(t(`fastDocView.pageSetupGroup.sizes.${size.id}`), Math.abs(short - size.width) <= SIZE_SLACK && Math.abs(long - size.height) <= SIZE_SLACK, (setup) => {
-      // the size it has already, by a twip less or more: the file's own numbers stay
-      if (Math.abs(Math.min(setup.pageWidth, setup.pageHeight) - size.width) <= SIZE_SLACK && Math.abs(Math.max(setup.pageWidth, setup.pageHeight) - size.height) <= SIZE_SLACK) return setup
+      // the size it has already, by a twip less or more, and lying or standing as the section says: the file's own numbers stay
+      if ((setup.pageWidth > setup.pageHeight) === setup.isLandscape && Math.abs(Math.min(setup.pageWidth, setup.pageHeight) - size.width) <= SIZE_SLACK && Math.abs(Math.max(setup.pageWidth, setup.pageHeight) - size.height) <= SIZE_SLACK) return setup
       // turned as the section says it is (LibreOffice PageSizeControl::ExecuteSizeChange: SvxPageItem::IsLandscape), also where a file's sides say otherwise;
       // Word goes by the sides there (FastDocView word-layout-probe.ps1, "orient: paper A4")
       const landscape = setup.isLandscape

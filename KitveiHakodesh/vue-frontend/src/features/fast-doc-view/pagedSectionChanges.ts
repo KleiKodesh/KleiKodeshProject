@@ -1,9 +1,9 @@
 import type { PagedSection } from '@fast-doc-view-paged'
 
-/** What places a section's pages: the blocks of a section whose page setup differs from the one they were laid out with are laid out again. */
+/** What places a section's pages, its last one's columns balanced or not with it (a turn of the section after it changes that: PropertyMap.cxx DontBalanceTextColumns): the blocks of a section whose page setup differs from the one they were laid out with are laid out again. */
 const pageSetupKey = (section: PagedSection) => [section.pageWidthTwips, section.pageHeightTwips, section.textWidthTwips, section.columnLeftTwips,
   section.topMarginTwips, section.bottomMarginTwips, section.headerDistanceTwips, section.footerDistanceTwips, section.columnCount,
-  section.columnSpacingTwips, section.hasColumnSeparator, section.start, section.isRightToLeft, section.hasTitlePage].join(',')
+  section.columnSpacingTwips, section.hasColumnSeparator, section.isColumnBalanceOff, section.start, section.isRightToLeft, section.hasTitlePage].join(',')
 
 interface SectionsSource {
   sections: readonly PagedSection[]
