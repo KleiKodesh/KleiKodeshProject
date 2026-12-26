@@ -100,8 +100,11 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
 - How to ask real Word (user, 2026-12-26): through its API (COM, the object model VSTO uses). A question about what Word
   does is answered by a script that drives Word, never from memory. Word needs Windows, so in the cloud it runs in GitHub
-  Actions, in FastDocView: `word-automation-probe.yml` (runs one `scripts/*.ps1`; examples: `scripts/word-*-probe.ps1`) and
-  `docx-package-save.yml`. The API types (`Selection.TypeText`), switches the keyboard (`KeyboardBidi`, `KeyboardLatin`),
+  Actions, and ONE run with Word stays open for all sessions (FastDocView `word-open.yml`): do not install Word per question.
+  Ask from a FastDocView checkout: `scripts/ask-word.sh scripts/<probe>.ps1 [-Name value] [--file doc] [--harness '<mode>']`
+  (exit 69 = none is open: it prints the command that opens one; it closes itself after 40 idle minutes). About the
+  script's own time plus seconds. Asks and answers are PUBLIC: only test texts. The check of our saved files before a
+  landing stays `docx-package-save.yml`. The API types (`Selection.TypeText`), switches the keyboard (`KeyboardBidi`, `KeyboardLatin`),
   edits, formats, reads and saves. `TypeText` is not a real key press; say so when it matters. Keep Word's answers as test
   cases, so that they are checked again on Linux without Word.
 - Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
