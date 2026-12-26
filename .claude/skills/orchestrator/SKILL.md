@@ -39,7 +39,7 @@ large, risky or touches core behaviour. In doubt, use one.
 7. **Do not strain the system.** Mind the limits of the machine (memory, CPU, disk) and of GitHub Actions. Run as few
    agents at once as the work needs, one heavy job at a time, no duplicate runs; stop what you started and no longer
    need, and delete your large temporary files.
-   When this machine is full, use more cloud sessions (rule 10), not more agents.
+   In Claude cloud, when this machine is full, use more cloud sessions (rule 10), not more agents.
 8. **Choose where each test runs.** The orchestrator picks the smallest test that proves the point.
    - Locally: quick, targeted checks that this machine can run.
    - GitHub Actions, where the repo has it: full builds, full suites, long runs, speed numbers, and what needs another
@@ -54,7 +54,8 @@ large, risky or touches core behaviour. In doubt, use one.
    - Skip: docs, wording, comments, or a small edit that clearly cannot break the build. Several small edits: one check
      at the end.
    - While a build runs, go on with other work. Say in the reply what was not built.
-10. **Use cloud sessions as subagents (user, 2026-12-26).** Subagents share this machine's processors and memory; each cloud
+10. **Only when working in Claude cloud: use cloud sessions as subagents (user, 2026-12-26).** A local session skips this
+    rule and works as before. Subagents share this machine's processors and memory; each cloud
     session has a machine of its own. The orchestrator may give a large, separate piece of work to a session of its own
     (`create_session`) and coordinates it like an agent. Small or closely tied work stays with subagents here.
     - Before: the work so far is committed and pushed to its own `wip/<topic>` branch, with a short handoff (state, open
