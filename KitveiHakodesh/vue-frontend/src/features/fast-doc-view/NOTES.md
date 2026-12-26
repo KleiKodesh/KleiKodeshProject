@@ -53,6 +53,10 @@ with their letters over it too (`caretAfterReplaced`, `followedRange`). Where th
   cursorDeleteOperations.ts `deleteLeft` / `deleteRight`). The other view took that letter out itself: nothing is deleted, and nothing told.
   The service tells how long the letter is (`deletedLength`; FastDocView `CharacterLengthBeside`: a surrogate pair is one letter): a key given before the row is read knows no text.
   Ctrl+Backspace / Ctrl+Delete take the word as the file has it when their turn comes, the other view's letters in it too.
+- a click behind a word that waits is read in a row that shows the word: another view's edit is taken through the word before it moves what was pressed or put after it
+  (`behindWords`, by the caret moves of each), and the word's own edit does not move it, also when an Enter before it took the paragraph's text to the next one
+  (`isDrawnThere`; VS Code composes in the model itself: nativeEditContext.ts `_onType`).
+- Ctrl+A, Ctrl+Shift+Home / End pressed one after another while an edit lands: each goes from where the one before began (`anchorLeftAt`; cursorCommon.ts `SingleCursorState.move`).
 - paragraphs added or taken away above the caret: the drawn caret is put back in its own (`keepRenumberedCaret`): the rows are drawn by number.
 Work: the paragraphs of the places that wait, never the document.
 

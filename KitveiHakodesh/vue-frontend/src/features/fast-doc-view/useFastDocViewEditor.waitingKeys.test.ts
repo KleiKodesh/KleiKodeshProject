@@ -895,6 +895,44 @@ describe('the row does not show an edit yet', () => {
     expect(t.file()).toEqual(file)
   })
 
+  it.each([
+    [['a', 'Home'], ['Yz', 'z', 'abef']],
+    [['a', 'End'], ['Y']],
+    [['a', 'End', 'Home'], ['Yz', 'z', 'abef']],
+    [['End', 'Home'], ['Yef']],
+    [['Home', 'End'], ['z', 'z', 'abY']],
+  ] as const)('Ctrl+%j while the edit lands (Shift with Home and End): from where the selection was begun', async (keys, file) => {
+    const t = await deleted()
+    for (const key of keys) {
+      t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key === 'a' ? 'KeyA' : key, ctrlKey: true, shiftKey: key !== 'a', bubbles: true, cancelable: true }))
+      await tick()
+    }
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(file)
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it.each([['End', 2, 1], ['Home', 1, 2]] as const)('Ctrl+Shift+%s on a selection begun in a row past that side of the window: not a collapsed selection', async (key, begun, ended) => {
+    const t = await deleted()
+    t.state.mountsRows = true
+    t.refresh()
+    await idle(t)
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    getSelection()!.setBaseAndExtent(t.rootOf(begun)!.firstChild!, 1, t.rootOf(ended)!.firstChild!, 0)
+    document.dispatchEvent(new Event('selectionchange'))
+    window.dispatchEvent(new Event('pointerup'))
+    await tick(30)
+    for (const row of [...t.host.children]) if (Number(row.getAttribute('data-index')) !== ended) row.remove()
+    t.editor.keepCaret()
+    await tick(10)
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    expect([getSelection()!.isCollapsed, getSelection()!.toString()]).toEqual([false, ''])
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()).toEqual(key === 'End' ? ['z', 'z', 'aY'] : ['Y', 'abef'])
+  })
+
   it('Ctrl+Shift+Home after Select All: the caret at the start, nothing selected', async () => {
     const t = await deleted()
     t.state.mountsRows = true
