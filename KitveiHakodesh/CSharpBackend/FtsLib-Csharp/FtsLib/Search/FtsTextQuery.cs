@@ -130,14 +130,113 @@ namespace FtsLib.Search
                 bool matched = false;
                 for (int s = 0; s < _slots.Length && !matched; s++) matched = _slots[s].Matches(tokens[t].NormSpan);
                 if (!matched) continue;
-                int start = tokens[t].RawStart, end = start;
-                while (end < text.Length && (char.IsLetterOrDigit(text[end]) || (text[end] >= (char)0x0591 && text[end] <= (char)0x05C7)
-                       || text[end] == (char)34 || text[end] == (char)39 || text[end] == (char)0x05F3 || text[end] == (char)0x05F4)) end++;
-                // a quote that closes the word is not part of it
-                while (end > start + 1 && (text[end - 1] == (char)34 || text[end - 1] == (char)39) && !char.IsLetter(text[end - 1])) end--;
-                ranges.Add(start); ranges.Add(end - start);
+                int start = tokens[t].RawStart;
+                ranges.Add(start); ranges.Add(WordEnd(text, start) - start);
             }
             return ranges.ToArray();
+        }
+
+        /// <summary>Where the word starting at <paramref name="start"/> ends in the text as written.</summary>
+        private static int WordEnd(string text, int start)
+        {
+            int end = start;
+            while (end < text.Length && (char.IsLetterOrDigit(text[end]) || (text[end] >= (char)0x0591 && text[end] <= (char)0x05C7)
+                   || text[end] == (char)34 || text[end] == (char)39 || text[end] == (char)0x05F3 || text[end] == (char)0x05F4)) end++;
+            // a quote that closes the word is not part of it
+            while (end > start + 1 && (text[end - 1] == (char)34 || text[end - 1] == (char)39) && !char.IsLetter(text[end - 1])) end--;
+            return end;
+        }
+
+        /// <summary>
+        /// The text's matches, each counted once: the closest words that cover every group within the word distance (in query order when
+        /// asked), left to right, no word in two matches. Per match its words as (start, length, word position) triples, ascending.
+        /// A word of the query that stands alone, outside any match, is in none. Not empty exactly when <see cref="Matches"/> is true.
+        /// </summary>
+        public List<int[]> MatchWindows(string text)
+        {
+            var matches = new List<int[]>();
+            if (!Matches(text)) return matches;
+            var tokens = (_tokenStream ??= new TokenStream()).Tokenize(text);
+            int slots = _slots.Length;
+            var at = new List<int>[slots];              // per group: the tokens that match it, ascending
+            for (int s = 0; s < slots; s++)
+            {
+                at[s] = new List<int>();
+                for (int t = 0; t < tokens.Count; t++) if (_slots[s].Matches(tokens[t].NormSpan)) at[s].Add(t);
+            }
+            long maxSpan = _maxWordDistance == int.MaxValue ? long.MaxValue : (long)_maxWordDistance + (_denominator - 1);
+            // a quoted phrase's words count where the phrase stands
+            var inPhrase = new List<int>[slots];
+            foreach (int[] phrase in _phrases)
+                for (int i = 0; i < phrase.Length; i++) inPhrase[phrase[i]] = new List<int>();
+            foreach (int[] phrase in _phrases)
+                foreach (int first in at[phrase[0]])
+                {
+                    var members = new int[phrase.Length];
+                    members[0] = first;
+                    bool all = true;
+                    for (int i = 1; i < phrase.Length && all; i++)
+                    {
+                        members[i] = at[phrase[i]].Find(t => tokens[t].Position == tokens[first].Position + i);
+                        all = members[i] > first;
+                    }
+                    if (all) for (int i = 0; i < phrase.Length; i++) inPhrase[phrase[i]].Add(members[i]);
+                }
+            var strict = new List<int>[slots];
+            for (int s = 0; s < slots; s++) strict[s] = inPhrase[s] ?? at[s];
+            CollectWindows(strict);
+            // Matches asks for the phrase and the distance separately: a text that holds each, but not together, still matches
+            if (matches.Count == 0 && _phrases.Length > 0) CollectWindows(at);
+            return matches;
+
+            void CollectWindows(List<int>[] places)
+            {
+                var chosen = new int[slots];
+                int after = -1;                         // the last token of the match before
+                while (true)
+                {
+                    // the first place each group can have after the last match; the window then slides until it is close enough
+                    int last = after;
+                    for (int s = 0; s < slots; s++)
+                    {
+                        int from = _ordered && s > 0 ? chosen[s - 1] : after;
+                        chosen[s] = Next(places[s], from);
+                        if (chosen[s] < 0) return;
+                        last = Math.Max(last, chosen[s]);
+                    }
+                    // everything up to `last` is covered: each group's nearest place before the end
+                    int limit = last;
+                    for (int s = slots - 1; s >= 0; s--)
+                    {
+                        chosen[s] = _ordered && s < slots - 1 ? Previous(places[s], chosen[s + 1] - 1) : Previous(places[s], limit);
+                    }
+                    int start = int.MaxValue;
+                    foreach (int t in chosen) start = Math.Min(start, t);
+                    if (tokens[last].Position - tokens[start].Position > maxSpan) { after = start; continue; }
+                    var words = new SortedSet<int>(chosen);
+                    var match = new List<int>(words.Count * 3);
+                    foreach (int t in words)
+                    {
+                        int raw = tokens[t].RawStart;
+                        match.Add(raw); match.Add(WordEnd(text, raw) - raw); match.Add(tokens[t].Position);
+                    }
+                    matches.Add(match.ToArray());
+                    after = last;
+                }
+            }
+
+            static int Next(List<int> places, int after)
+            {
+                int i = places.BinarySearch(after + 1);
+                if (i < 0) i = ~i;
+                return i < places.Count ? places[i] : -1;
+            }
+            static int Previous(List<int> places, int upTo)
+            {
+                int i = places.BinarySearch(upTo);
+                if (i < 0) i = ~i - 1;
+                return places[i];
+            }
         }
 
         /// <summary>

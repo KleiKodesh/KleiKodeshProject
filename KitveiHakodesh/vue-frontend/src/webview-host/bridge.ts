@@ -1096,6 +1096,22 @@ export function folderIndexSearchStream(options: FolderIndexSearchOptions, folde
 
 /** The user's DT search (hbsearch.exe, Core HebrewBooksDtSearchHost): exe ("" = the installed service's) and library ("" = found by hbsearch). */
 export type HebrewBooksDtSearchConfig = { exePath: string; dataRoot: string }
+/** hbsearch's switches, each for the whole query (Core HebrewBooksDtSearchSwitches). */
+export type HebrewBooksDtSearchSwitches = {
+  spelling: boolean
+  gematria: boolean
+  numberGender: boolean
+  aramaic: boolean
+  abbreviations: boolean
+  skipPersonal: boolean
+  sort: 'hitcount' | 'bookname' | 'author' | 'place' | 'year' | 'id'
+}
+/** A DT search: where, its switches, and the same search in our own query language (for the opened book). */
+export type HebrewBooksDtSearchRequest = HebrewBooksDtSearchConfig & {
+  switches: HebrewBooksDtSearchSwitches
+  bookQuery: string
+  bookDistance: number
+}
 export type HebrewBooksDtSearchStatus = {
   installedExePath: string
   exePath: string
@@ -1118,9 +1134,17 @@ export async function hebrewBooksDtSearchStop(): Promise<void> {
   await serviceCall('hebrewBooksDtSearchStop', {})
 }
 
-/** The HebrewBooks search through the DT search: frames shaped as `folderIndexSearchStream`'s (a PDF page hit per book). */
-export function hebrewBooksDtSearchStream(config: HebrewBooksDtSearchConfig, options: FolderIndexSearchOptions, signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
-  return serviceStream<FolderIndexSearchFrame>('hebrewBooksDtSearchStream', { config, options }, signal)
+/** The HebrewBooks search through the DT search: frames shaped as `folderIndexSearchStream`'s (a PDF page hit per book, its page 0:
+ *  `hebrewBooksDtSearchHitPage` tells it). */
+export function hebrewBooksDtSearchStream(request: HebrewBooksDtSearchRequest, options: FolderIndexSearchOptions, signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
+  return serviceStream<FolderIndexSearchFrame>('hebrewBooksDtSearchStream', dtSearchArgs(request, options), signal)
+}
+const dtSearchArgs = ({ exePath, dataRoot, switches }: HebrewBooksDtSearchRequest, options: FolderIndexSearchOptions) =>
+  ({ config: { exePath, dataRoot }, switches, options })
+
+/** The page of a found book's first hit (1-based; 0 = not known) and the hit's word positions on it. hbsearch answers one book at a time. */
+export async function hebrewBooksDtSearchHitPage(request: HebrewBooksDtSearchRequest, options: FolderIndexSearchOptions, path: string, signal?: AbortSignal): Promise<{ page: number; positions: number[] }> {
+  return serviceCall('hebrewBooksDtSearchHitPage', { search: dtSearchArgs(request, options), path, bookQuery: request.bookQuery, bookDistance: request.bookDistance }, signal)
 }
 
 /** The user picks hbsearch.exe (only picks: the page saves it); null = cancelled. */

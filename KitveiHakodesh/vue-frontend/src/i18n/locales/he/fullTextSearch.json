@@ -99,6 +99,7 @@
     "grammarPrefix": "תחיליות דקדוקיות",
     "grammarSuffix": "סופיות דקדוקיות",
     "fuzzy": "חיפוש מטושטש",
+    "fuzzyLevel": "כמה אותיות יכולות להיות שונות",
     "spellingVariants": "הרחב כתיב חסר/מלא",
     "inflections": "נטיות",
     "synonyms": "מילים נרדפות",
