@@ -1,6 +1,6 @@
 // The user's community custom (minhag): which opinion line is primary for each zman group.
 // Unset = the custom of the zmanim place's city (e.g. Jerusalem), else none (general).
-import { ref, watch } from 'vue'
+import { computed, shallowRef, ref, watch } from 'vue'
 import { listCommunities, primaryZmanim, ZMAN_GROUPS, type ZmanGroup, type ZmanName } from 'kleikodesh-zmanim'
 import { uiLanguage } from '@/i18n'
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
@@ -16,9 +16,10 @@ const NONE = 'none'
 const savedRaw = lsGet<unknown>(KEY)
 /** The chosen community id, 'none', or '' = follow the place's custom. */
 export const chosenCommunity = ref<string>(typeof savedRaw === 'string' ? savedRaw : '')
-/** The place the zmanim are for (useZmanim keeps it current). */
+/** The place the zmanim are for (useZmanim and useNextZman keep it current). */
 export const communityPlaceId = ref<number>(JERUSALEM_ID)
-const primaryNames = ref<readonly ZmanName[]>([])
+const primaryGroups = shallowRef<Partial<Record<ZmanGroup, ZmanName>> | null>(null)
+const primaryNames = computed<readonly ZmanName[]>(() => ZMAN_GROUPS.map((g) => primaryGroups.value?.[g]).filter((n): n is ZmanName => !!n))
 
 export function setCommunity(id: string) {
   chosenCommunity.value = id
@@ -52,15 +53,21 @@ export function usePrimaryZmanNames() {
   return primaryNames
 }
 
+/** The same lines by their group (null until loaded). */
+export function usePrimaryZmanGroups() {
+  usePrimaryZmanNames()
+  return primaryGroups
+}
+
 function startWatching() {
   watch([chosenCommunity, communityPlaceId], async ([chosen, placeId]) => {
     const mine = ++generation
     try {
       const groups = await primaryGroupsFor(chosen, placeId)
       if (mine !== generation) return
-      primaryNames.value = ZMAN_GROUPS.map((g) => groups[g]).filter((n): n is ZmanName => !!n)
+      primaryGroups.value = groups
     } catch {
-      if (mine === generation) primaryNames.value = []
+      if (mine === generation) primaryGroups.value = {}
     }
   }, { immediate: true })
 }

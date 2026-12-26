@@ -1,6 +1,6 @@
-# Notebook editor: continue here (state of Friday 2026-12-25, 15:15 Jerusalem)
+# Notebook editor: continue here (state of Sunday 2026-12-27, 00:45 Jerusalem)
 
-Work goes on in one cloud session. This file replaces the
+One cloud session coordinates; since 2026-12-26 it gives large pieces to cloud sessions of their own (orchestrator skill, rule 10). This file replaces the
 "State" and task 1-2 parts of docs/NOTEBOOK-CLOUD-HANDOFF.md; the rules there, in the root CLAUDE.md and in
 KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (dogma 10-14) stand.
 
@@ -32,34 +32,25 @@ KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (dogma 10-14) stand.
 - Replies: English, short, plain words, answer first.
 
 ## On master
-App 14b37e08f, FastDocView f3bbd9d5, scroller dd60014 (landed 2026-12-25, each with full live, undo-redraw, branch check, Word run and QA).
-In: steps 1-9 and 12 (fonts, undone letter, undo caret, one fetch, section mark number, joined landing, cut speed, gap fix, list numbers,
-undo next, Enter), 13-15 (styles / fidelity 2, delete content, save aside).
+App 017a285b1, FastDocView ff670e1f, scroller dd60014.
+In: steps 1-9, 12-15, 16 (field typing and counters, half an emoji), after-landing and after-drag fixes; one open Word run for all sessions
+(FastDocView word-open.yml, scripts/ask-word.sh); the live test in parts side by side with the kept service (e2e-hosted/notebook-live-plan.mjs).
 
 ## Next steps, in landing order
 Repo of a branch: FDV = FastDocView, app = this repo. Every line: merge the newest master first, then its runs, then land FDV and scroller, then the app.
-A. STEP 16, FIELD TYPING + COUNTERS: FDV wip/field-typing-2 b60da1ab, app wip/field-typing-2 1b05320ad. It holds 00069f2cb (the key after a save goes where
-   the caret is). Green on bd7f23df1 (same product but for the last commit): Word 51781852956, undo-redraw, field typing, counters, branch check; full live
-   51781841086 133 pass, 1 red = the test's old expectation (a cut after a link with a page number is now made), corrected in 504cb14af. Then 51784919339: a
-   selection made with no mouse or key event after an undo was lost in the Pages view (isMovedUntold, 1b05320ad), and a refused cut logged as an error
-   (Refusable in the service). On 1b05320ad: file editing 51787593394 (69), undo-redraw 51787595480 (86), branch check 51787600174 green; full live 51787597668: 135 pass, green. Its review found two Mediums to fix first (M1, M2): docs/notebook-designs/after-shabbat-2026-12-27.md.
-   Merge master, land FDV first, then the app; branch check on master.
-A2. AFTER 16: app wip/after-16 1ba90e111, FDV wip/after-16 c88d6757: half an emoji deleted (the service decides the letter's length, deletedLength; a place
-   inside a surrogate pair is refused; journal 11). Local tests green. Reviewed: may land after A.
-B. PAGES VIEW SPEED: `strip-landing-3`: app 150e6f7a2, FDV 6edf2350, scroller d9910f2 = the kept pages + FDV wip/table-faults 978156dd + step 16 up to 504cb14af (merge
-   1b05320ad into it before landing). Its review: may land. Full live 51786077003: 151 pass, 5 red, three of them its own: docs/notebook-designs/after-shabbat-2026-12-27.md.
-   Golden: 54 documents differ from the old file by page NAMES only (169 names, compared page by page, run 51781273158); recorded in 6edf2350. Still to run on this
-   tip: paged-layout-golden.yml (layout version 46 also holds master's theme font rule; 2 hours). In the older run 51769022956 (7ecc60e8) shard 22 was stopped unfinished.
-   Named: held Enter in the Pages view, median 14 / 16, p95 22 / 33 ms (ours / Monaco), but the slowest press 59 / 41 and the longest frame 65 / 41: must go.
-C. AFTER-LANDING, second part: app wip/after-landing 969c61258 (on 00069f2cb): a selection put back is the model's; keys that wait beside a composed word; the word /
-   click / save mix 27 of 700 wrong to 0 (partly harness corrections). Open: seed 2110 (waitingKeys saves, 16 acts): right result not known; 3071: harness at
-   fault by reading; 4: wrong but told; 214: failed once, told, not looked into. Reviewed: one High (a composed word lost, told), fix known: docs/notebook-designs/after-shabbat-2026-12-27.md.
-D. LAYOUT TAB (10): layout-tab-2: scroller fd37b133, FDV 28659ee2, app 1caf02208, on strip-local 7ecc60e8. Merge B onto it. Local: page setup, columns, table,
-   note, editing, tableKeepCheck and the page checks pass. Open: randomPagesCheck `mixed` seed 6: one word on two pages. Tests to run and what is open: docs/notebook-designs/after-shabbat-2026-12-27.md. Branch check on 6efb4a5ca green.
-   It cures a picture of a cut table row that is mostly on no page (master has it: a picture beside a cell longer than the page). Layout version 46.
-   Not run: vitest, golden, live (full and only_page_layout), package save, wordPagesCheck, stableViewCheck.
-E. REPLACE ALL (11): first the Pages view's speed (FDV wip/replace-pages-2 b12ea2f5, app f883497dc), then expressions and preserve case (wip/regex-replace): design and
-   rulings in docs/notebook-designs/replace-all-expressions.md. Done = edit, undo, redo and longest frame at or under Monaco in one run (scenario replace-speed).
+A. SUPERSCRIPT / SUBSCRIPT IN A PARAGRAPH STYLE (lines were drawn on each other; released code): FDV wip/raised-styles 70c5c5c8, layout version 46.
+   Golden (short corpus) and docx-package-save run on it. A line of only DIRECTLY superscripted text is a fix of its own, later (Layout session).
+B. WORD ORDER OF TWO DIRECTIONS as Word saves it: FDV wip/text-direction d203c7b9 (journal takes 12). Word answered every case (docs/EDIT-FIDELITY.md).
+   Replace All Hebrew to Latin 59 -> 74 ms. Fourth review and docx-package-save run. Then app pin, full live, branch check.
+C. LIVE TESTS WITHOUT WINDOWS: app wip/linux-live (session of its own): `node e2e-hosted/run-linux-rig.mjs <scenario>`. It lands when saveAndRead waits for the
+   save's answer (the checks read an older file) and Windows is green. With it, as a commit of its own: closing a tab during its save asks though nothing is lost.
+D. REPLACE ALL WITH EXPRESSIONS: app and FDV wip/replace-all-1 (session of its own). NEVER land FDV 506c8ca3 or 3b3f701b: two searches could read into one
+   array (fixed in e1396564). Left: Unicode properties in service and page, what holds up the drawing, QA on the whole diff; then line ends as its own piece.
+E. PAGES VIEW: `strip-landing-3` app e39faa0f9, FDV 84135d74, scroller d9910f2b (merging today's masters), with FDV wip/golden-current 842c4fb1 and the golden commit
+   b6071456; letters lost on pages: FDV local branch golden-read; then the golden files are recorded. Held Enter: 59 ms against Monaco's 41, must go. Layout version 47.
+F. LAYOUT TAB (10): wip/layout-tab-2 in app, FDV and scroller (session of its own): Margins, Orientation, Size, Columns land first, right after E;
+   then designs for line numbers, hyphenation, unequal columns.
+G. FASTER BUILD CHECK: app wip/ci-speed ed4b4e32e: page tests on Linux, selftests side by side, the completion bench in parts, Monaco at a fixed version. Proof runs going.
 17. HEADERS / FOOTERS: FDV wip/headers 81f919e3 (package save green), wip/header-heights 571e46ee (page checks red: jump in
    a 2000-row table 72 against 53 ms), app: snapshot app-headers. Must support page breaks and odd / even headers.
 18. INTERFACE, next pieces: app wip/paste-permission; FDV wip/format-toggle with snapshots ui-app2 and
@@ -91,14 +82,14 @@ Read the diff against its parent before use; never merge one into master.
   local-undo-redraw, local-field-counters and local-format-service are current; the others older, probably superseded.
 
 ## Versions (each landing takes master + 1)
-- On master: DocxEditJournal.FormatVersion 9, PAGED_LAYOUT_VERSION 45, index .docx 35, .doc 19, .rtf 36, .odt 33. Waiting: journal 10 (A), 11 (A2); page layout 46 (B; the
-  Layout tab has a 46 of its own: it takes 47 or more); index .docx 36 (A; the Layout tab has a 36 of its own: it takes 37).
+- On master: DocxEditJournal.FormatVersion 11, PAGED_LAYOUT_VERSION 45, index .docx 36, .doc 19, .rtf 36, .odt 33. Waiting: journal 12 (B), 13 (D); page layout 46 (A), 47 (E),
+  48 (F); index .docx 37 (F).
 - Journal bytes and kinds given out: docs/notebook-designs/RULINGS.md.
 
 ## Runs
 - `gh api -X POST repos/KleiKodesh/<repo>/actions/workflows/<file>/dispatches -f ref=<branch> -f 'inputs[x]=y'`.
 - FastDocView: harness.yml (modes separated by ";", fonts, baseline), docx-package-save.yml (only_fidelity,
-  fidelity_cases), word-automation-probe.yml (script), page-checks.yml, random-pages.yml, word-page-compare.yml,
+  fidelity_cases), word-open.yml (the open Word: root CLAUDE.md), page-checks.yml, random-pages.yml, word-page-compare.yml,
   paged-layout-golden.yml (sides, base, corpus, shards; the "base" side only when asked for), quick-build.yml
   (page-checks and random-pages only on the Layout and random-check branches: dispatch with that ref). App: branch-check.yml, notebook-live.yml (scenarios, by name: all wanted of one commit in one run), speed-audit.yml.
 - Speed is compared only inside one run. LibreOffice's install fails now and then: re-run the failed job.

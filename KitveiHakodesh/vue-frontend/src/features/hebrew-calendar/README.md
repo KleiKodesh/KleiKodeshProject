@@ -12,6 +12,8 @@ Hebrew calendar widget (features/widgets): opens in a floating window, not a tab
 
 **CalendarHeader.vue** — navigation header shared by both views: prev/next buttons, today button, and the Hebrew + Gregorian period label.
 
+**dayEvents.ts** — a day's special times (candle lighting, end of Shabbat / Yom Tov, fasts, erev Pesach, kiddush levana) and the zmanim list they stand in; shared by the weekly view, the zmanim widget and the home popup.
+
 **calendarTypes.ts** — TypeScript types for `CalendarDay`, `CalendarWeek` and `CalendarZmanim`. Import types from here.
 
 **useMonthlyView.ts** — month navigation state. Keeps Gregorian and Hebrew month/year in sync. Use `jumpToHebrew(year, month)` to navigate to a specific Hebrew month.

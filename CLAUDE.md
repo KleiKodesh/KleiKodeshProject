@@ -85,6 +85,22 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff: as in the orchestrator skill.
 
+# GitHub Actions: shared by all sessions (user, 2026-12-26)
+
+All sessions use the same account, about 20 jobs at once. For every session, in every repo:
+- While working on one thing run only its own test (a workflow's inputs choose it); the full set once, before landing.
+- First look at what runs (`gh api ".../actions/runs?status=in_progress"`, `queued`). Never start a second run of the same
+  commit and inputs. Cancel your own run when a newer commit replaces it; never another session's: write to that session.
+- Group changes so that one run covers them. Read a red log before running again; re-run only failed jobs.
+- A workflow you write or change: build once and share the result with jobs side by side; keep what a build or a download
+  needs in a cache whose key follows its content; long installs beside the build, not before it; a time limit on every
+  job; `concurrency` that cancels what a newer push replaces; push triggers with `branches`, not only `paths` (the first
+  push of a new branch starts every job). Splitting stops paying where the setup (1-2 min) is as long as the test.
+- A speed comparison keeps both sides in one job on one runner. Every check still runs: faster never means fewer.
+- Questions to real Word: the one open run (`scripts/ask-word.sh`, below), never an installation of your own.
+- In Claude cloud the session "notebook editor" coordinates the runs: tell it (`send_message`) before a run of over
+  30 minutes or more than 5 jobs, and ask it for help with a slow workflow. If it is archived, these rules are enough.
+
 # Lazy loading / windowed = all the way down (VITAL, user 2026-12-11)
 
 "Lazy loading" and "windowed" mean every layer: UI, service AND the database read. The service
@@ -98,6 +114,15 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
 - That is a rule about DATA: what Word wrote in the .docx is kept, and what we write is what Word writes and
   expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
+- How to ask real Word (user, 2026-12-26): through its API (COM, the object model VSTO uses). A question about what Word
+  does is answered by a script that drives Word, never from memory. Word needs Windows, so in the cloud it runs in GitHub
+  Actions, and ONE run with Word stays open for all sessions (FastDocView `word-open.yml`): do not install Word per question.
+  Ask from a FastDocView checkout: `scripts/ask-word.sh scripts/<probe>.ps1 [-Name value] [--file doc] [--harness '<mode>']`
+  (exit 69 = none is open: it prints the command that opens one; it closes itself after 40 idle minutes). About the
+  script's own time plus seconds. Asks and answers are PUBLIC: only test texts. The check of our saved files before a
+  landing stays `docx-package-save.yml`. The API types (`Selection.TypeText`), switches the keyboard (`KeyboardBidi`, `KeyboardLatin`),
+  edits, formats, reads and saves. `TypeText` is not a real key press; say so when it matters. Keep Word's answers as test
+  cases, so that they are checked again on Linux without Word.
 - Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
   LibreOffice's actual code, read, never remembered (below).
 - VS Code / Monaco stays the model for instant windowed rendering, editing and speed (below).
