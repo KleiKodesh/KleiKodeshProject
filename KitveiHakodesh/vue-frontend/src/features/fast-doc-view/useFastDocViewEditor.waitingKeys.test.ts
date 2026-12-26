@@ -734,6 +734,49 @@ describe('the row does not show an edit yet', () => {
     expect(getSelection()!.toString()).toBe('abe')
   })
 
+  // what the drag had when the editor read it is being put back from then on, till the row is drawn: a drag goes on over it
+  for (const begun of [0, 1]) for (const gap of [0, 1, 5, 30]) for (const isToldLast of [true, false])
+    it(`a drag from ${begun ? 'a letter' : 'its press'} that goes on ${gap} ms later, the last of it told ${isToldLast ? 'after' : 'before'} it ends: all of it is selected, and a letter goes over it`, async () => {
+      const t = await deleted()
+      const text = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
+      t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      getSelection()!.setBaseAndExtent(text, 0, text, begun)
+      told()
+      await tick(gap)
+      for (const to of [2, 5]) {
+        getSelection()!.setBaseAndExtent(text, 0, text, to)
+        if (to === 2 || !isToldLast) { told(); await tick(gap) }
+      }
+      window.dispatchEvent(new Event('pointerup'))
+      if (isToldLast) told()
+      await idle(t)
+      expect(getSelection()!.toString()).toBe('abe')
+      t.send('insertText', { char: 'Y', isDeleted: false })
+      await idle(t)
+      expect(t.file()[2]).toBe('Yf')
+      expect(showToast).not.toHaveBeenCalled()
+    })
+
+  it('a drag whose row is drawn again on the way: put back, and it goes on from there', async () => {
+    const t = await deleted()
+    const old = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    getSelection()!.setBaseAndExtent(old, 0, old, 2)
+    told()
+    await idle(t)
+    const text = t.rootOf(2)!.firstChild!
+    expect(text).not.toBe(old)
+    expect(getSelection()!.toString()).toBe('ab')
+    told()
+    getSelection()!.extend(text, 3)
+    told()
+    window.dispatchEvent(new Event('pointerup'))
+    expect(getSelection()!.toString()).toBe('abe')
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()[2]).toBe('Yf')
+  })
+
   it.each([false, true])('a paragraph selected whole, a letter of it replaced by one other (told before: %s): a letter over it replaces all', async (isTold) => {
     vi.mocked(showToast).mockClear()
     const t = setUp([items('zz'), items('abcd')], () => tick(4))

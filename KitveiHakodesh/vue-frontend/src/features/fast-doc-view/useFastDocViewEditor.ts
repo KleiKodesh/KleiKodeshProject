@@ -2230,7 +2230,7 @@ export function useFastDocViewEditor(options: {
   /** What was selected when it was pressed: a click inside that gives it up only after pointerup (Chromium), so till then it says nothing new. */
   let selectedAtPress: [Place, Place] | null = null
   /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
-  let keptSelection: { places: [Place, Place]; drawn: [Place, Place]; moves: number; isBackward: boolean; caret: Place | null } | null = null
+  let keptSelection: { places: [Place, Place]; drawn: [Place, Place]; range: StaticRange; moves: number; isBackward: boolean; caret: Place | null } | null = null
   const sameRange = (a: readonly [Place, Place], b: readonly [Place, Place]) => samePlace(a[0], b[0]) && samePlace(a[1], b[1])
   /** An own edit changes or moves the paragraph the user's selection is in: it is put back where the edit moves it, once its rows are drawn (its places move in `waiting`). */
   function keepUsersSelection(splice: FastDocViewSplice): void {
@@ -2241,13 +2241,14 @@ export function useFastDocViewEditor(options: {
   }
   function putBackSoon(places: readonly [Place, Place], drawn: readonly [Place, Place]): void {
     const moves = caretMoves, own = places.map((place) => ({ ...place })) as [Place, Place]
-    const kept = keptSelection = { places: own, drawn: [{ ...drawn[0] }, { ...drawn[1] }], moves, isBackward: isSelectedBackward(), caret: null as Place | null }
+    const kept = keptSelection = { places: own, drawn: [{ ...drawn[0] }, { ...drawn[1] }], range: new StaticRange(rangeNow()!), moves, isBackward: isSelectedBackward(), caret: null as Place | null }
     const shown = own.map((place) => place.shown)
     run(async () => {
       const model = modelRangeFor(moves)      // an input before it left it there
       if (model) return { ...model[1], ...(!samePlace(...model) && { from: model[0] }), isKept: true }
       if (keptSelection !== kept || caretMoves !== moves) return null
       const inFile = await Promise.all(own.map(placeNow))
+      if (keptSelection !== kept) return null      // (dragged on while they were read)
       if (inFile.includes(null)) { noCaret(); return null }
       const [from, caret] = kept.isBackward ? [inFile[1]!, inFile[0]!] : [inFile[0]!, inFile[1]!]
       return kept.caret = { ...caret, isKept: true, ...(!samePlace(from, caret) && { from }) }
@@ -2257,7 +2258,10 @@ export function useFastDocViewEditor(options: {
   }
   /** Not put back any more: the user has selected otherwise. */
   function letSelectionBe(): void {
-    if (keptSelection?.caret) keptSelection.caret.isLost = true
+    if (keptSelection?.caret) {
+      keptSelection.caret.isLost = true
+      if (modelCaretMoves === keptSelection.moves) modelCaret = null
+    }
     keptSelection = null
   }
   /** Where a kept place is now, its change found from the texts when it was not told (another view's undo); null: not known. */
@@ -2344,15 +2348,28 @@ export function useFastDocViewEditor(options: {
     notRenumbered.push(splice)
     void nextTick(() => { notRenumbered = [] })
   }
+  /**
+   * The mouse is down and what it had selected is being put back (from its landing on the selection is the editor's, placeCaretWhenDrawn), but the rows it was read in are still there and
+   * something else is selected: the drag goes on. VS Code: each move of the mouse is the cursor's state at once (mouseHandler.ts _onMouseDownThenMove -> viewController.ts
+   * dispatchMouse, _moveToSelect).
+   */
+  function isDraggedOn(): boolean {
+    if (!isSelecting || keptSelection?.moves !== caretMoves) return false
+    const { range, drawn, places } = keptSelection, root = host.value
+    if (!root?.contains(range.startContainer) || !root.contains(range.endContainer)) return false
+    const now = selectionPlaces()
+    return !!now && !sameRange(now, drawn) && !sameRange(now, places)
+  }
   /** The user's selection in the file's places, an end in a row not drawn yet through the edits it does not show: put there once drawn. Null: nothing to follow. */
   function usersSelection(): [Place, Place] | null {
     if (compositionStart || virtual) return null
+    const isDragged = isDraggedOn()
+    if (isDragged) isUsersSelection = true
     const drawn = isUsersSelection ? selectionPlaces() : null
     if (!drawn) return null
     if (keptSelection?.moves === caretMoves) {
-      if (sameRange(drawn, keptSelection.drawn)) return keptSelection.places
-      if (!isSelecting) return keptSelection.places      // (its row drawn again took it, till it is put back)
-      if (!sameRange(drawn, keptSelection.places)) letSelectionBe()      // (dragged on)
+      if (!isDragged) return keptSelection.places      // (as it was, or its row drawn again took it, till it is put back)
+      letSelectionBe()
     }
     const range = rangeNow()!
     const rows = [undrawnIn(range.startContainer), undrawnIn(range.endContainer)] as const
