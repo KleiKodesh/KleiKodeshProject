@@ -3,7 +3,7 @@ using System.Text;
 using KitveiHakodesh.Semantic.Otzaria;
 
 /// <summary>Part 3(a) of the C# port: Otzaria's vector set read and scanned by the C# port
-/// (KitveiHakodesh.Semantic\Otzaria) against the engine's Rust reader and scan (oxv-ref, built from the engine pin)
+/// (KitveiHakodesh.Semantic\Otzaria) against the engine's Rust reader and scan (oxv-ref, built from a fixed engine commit, see its Cargo.toml)
 /// in the same run: the same text dump (set and segment info, every book's records and lines, sampled decoded
 /// vectors as float bits, every scan's hits with keys, slots, windows, score bits and records, slot scores and the
 /// weighed-beside path) must be identical byte for byte. Timings side by side. Temporary: goes with the Rust path.</summary>

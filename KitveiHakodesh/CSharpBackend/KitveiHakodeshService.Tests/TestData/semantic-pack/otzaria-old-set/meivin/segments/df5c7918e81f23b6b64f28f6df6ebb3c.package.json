@@ -1,0 +1,21 @@
+{"format":"otzaria-vectors-release","formatVersion":1,"kind":"base","identity":{"text":{"line_text_version":1,"key_version":1},"model":{
+  "family_id": "otzaria/Meivin-Embed-QA491-native256",
+  "tokenizer_checksum": "0664287976ecb078bdfd8f5e5515dc87d8cb7f985a79a481aa1cdf7a7321c0e9",
+  "embedding_dim": 256,
+  "pooling": "in-graph",
+  "max_tokens": 256,
+  "query_max_tokens": 128,
+  "embedding_text_version": 2,
+  "normalization_version": 1,
+  "chunking_identity": 320260894818558297,
+  "query_packages": [
+    {
+      "checksum": "e90a67be02c077990c7bc2a6485f6872769ac2a71eb9779d25ceb1fcd97ac9b3",
+      "quantization": "int8"
+    },
+    {
+      "checksum": "5f80c47d3310a21fcc0c2f541fbb5732ba254555ef45afc2712cab63c8a33059",
+      "quantization": "fp32"
+    }
+  ]
+},"store":{"backend_id":"otzaria-oxv","store_format_version":3,"vector_precision":"f32"}},"identityDigest":"2aeb1fa6915cbcea7fb98ebc8e28081c924cb9a274ea845d0aeeb11ce61c8834","codecParamsSha256":"242045e2f1bb37769b514f182fd91b3d215324cb57f187cced1e9c62921dbac3","fromLibraryVersion":0,"toLibraryVersion":12,"libraryReleaseTag":"v12-20260101000000","segmentId":"df5c7918e81f23b6b64f28f6df6ebb3c","counts":{"books":2,"slots":9,"extras":0,"foreign":0,"tombstones":0},"segment":{"sha256":"eea04a11537541508ac2fb1ebbc18ce27b6598eb110ddb09b2b1e64a88e9af6e","size":17408},"packageDigest":"8c624159f0b88049c00f37c0f6112be690dc1bcefd4a4ae6de973b5bf070657b","createdAt":"","files":[],"provenance":{"passage_package":{"checksum":"c","quantization":"fp32"},"worker":{"backend":"test","device":"cpu"}}}

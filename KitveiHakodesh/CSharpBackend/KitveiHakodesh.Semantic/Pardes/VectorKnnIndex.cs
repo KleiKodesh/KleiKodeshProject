@@ -171,6 +171,34 @@ public sealed unsafe class VectorKnnIndex : IDisposable
         return new VectorKnnIndex(docsPerGroup, dims, fields.ToArray(), documents, commit.UserData, used);
     }
 
+    /// <summary>Reads every file of the index and compares it with the checksum Lucene ends each file with. Opening the
+    /// index checks the small files alone: this is for once, after an install. Throws <see cref="LuceneFormatException"/>.</summary>
+    public static void VerifyFiles(string directory, CancellationToken cancel = default)
+    {
+        var buffer = new byte[1 << 20];
+        foreach (string path in Directory.EnumerateFiles(directory))
+        {
+            string name = Path.GetFileName(path);
+            if (name == "write.lock") continue;
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            long left = file.Length - 8; // the footer's last 8 bytes are the checksum of all before them
+            if (left < LuceneIn.FooterLen - 8) throw new LuceneFormatException(name + ": file too short");
+            var crc = new System.IO.Hashing.Crc32();
+            while (left > 0)
+            {
+                cancel.ThrowIfCancellationRequested();
+                int n = file.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
+                if (n == 0) throw new LuceneFormatException(name + ": file too short");
+                crc.Append(buffer.AsSpan(0, n));
+                left -= n;
+            }
+            var want = new byte[8];
+            file.ReadExactly(want);
+            if (System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(want) != crc.GetCurrentHashAsUInt32())
+                throw new LuceneFormatException(name + ": checksum mismatch");
+        }
+    }
+
     /// <summary>The set's facts as JSON, the same text as the Rust binding's:
     /// <c>{"dims","fields":[[name,count]...],"vectors","documents","user_data":[[k,v]...]}</c>.</summary>
     public string InfoJson()

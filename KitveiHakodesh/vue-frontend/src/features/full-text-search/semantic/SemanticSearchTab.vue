@@ -35,7 +35,10 @@ function mb(bytes: number): string {
 const checking = ref(false)
 async function refresh(check = false) {
   if (check) checking.value = true
-  try { status.value = check ? await semanticCheckUpdates() : await semanticStatus() }
+  try {
+    status.value = check ? await semanticCheckUpdates() : await semanticStatus()
+    if (check && status.value.checkErrorCode) console.warn('[SemanticSearchTab] check failed:', status.value.checkErrorCode, status.value.checkError)
+  }
   catch (err) { console.error('[SemanticSearchTab] status failed:', err) }
   finally { if (check) checking.value = false }
 }
@@ -47,7 +50,8 @@ async function watchProgress() {
     for await (const p of semanticProgressStream(abort.signal)) {
       const was = progress.value?.phase
       progress.value = p
-      if (was !== p.phase && ['installed', 'staged', 'failed', 'uptodate', 'none', 'cancelled'].includes(p.phase)) await refresh()
+      if (p.phase === 'failed' && was !== p.phase) console.error('[SemanticSearchTab] install failed:', p.errorCode, p.error)
+      if (was !== p.phase && ['installed', 'staged', 'failed', 'uptodate', 'none', 'cancelled', 'damaged'].includes(p.phase)) await refresh()
     }
   } catch { /* stream closed */ }
 }
@@ -68,12 +72,18 @@ onMounted(() => {
 
 const offerDownload = computed(() => !!status.value && !status.value.unsupported && !busy.value
   && !!status.value.availableTag && status.value.updateAvailable)
+/** A damaged pack: "download it again here" only when a download is there to press. */
+const problemText = computed(() => {
+  const code = status.value?.pack.problemCode
+  if (!status.value?.pack.problem || !code) return ''
+  return t(`fullTextSearch.semantic.problem.${code === 'packDamaged' && offerDownload.value ? 'packDamagedOffer' : code}`)
+})
 const downloadBytes = computed(() => status.value?.updateBytes || status.value?.availableBytes || 0)
 const phaseText = computed(() => {
   const p = progress.value
   if (!p || !p.phase || p.phase === 'idle') return ''
-  if (p.phase === 'failed' && p.errorCode) return t(`fullTextSearch.semantic.folder.error.${p.errorCode}`, { error: p.error ?? '' })
-  return t(`fullTextSearch.semantic.phase.${p.phase}`, { error: p.error ?? '' })
+  if (p.phase === 'failed') return t(`fullTextSearch.semantic.folder.error.${p.errorCode || 'failed'}`)
+  return t(`fullTextSearch.semantic.phase.${p.phase}`)
 })
 /** While downloading: "45% · 120 MB / 900 MB"; verifying / unpacking: the phase. */
 const progressText = computed(() => {
@@ -86,13 +96,14 @@ const percent = computed(() => progress.value && progress.value.total > 0 ? Math
 async function download() { progress.value = await semanticInstall() }
 async function cancel() { progress.value = await semanticCancelInstall() }
 
-/** Install from a folder (Otzaria's mirror tool): pick, show the engine's plan, then install with the same progress. */
+/** Install from a folder (Otzaria's mirror tool, or Pardes's pack for a Pardes / Zayit library): pick, show the engine's plan, then install with the same progress. */
 const folderPlan = ref<SemanticFolderPlan | null>(null)
 const folderChecking = ref(false)
 async function pickFolder() {
   folderChecking.value = true
   try {
-    const plan = await semanticFolderCheck()
+    const plan = await semanticFolderCheck(t(`fullTextSearch.semantic.folder.pickTitle.${status.value?.folderInstall}`))
+    if (plan.error) console.error('[SemanticSearchTab] folder check:', plan.errorCode, plan.error)
     folderPlan.value = plan.mirrorDir ? plan : null
   } catch (err) { console.error('[SemanticSearchTab] folder check failed:', err) }
   finally { folderChecking.value = false }
@@ -100,8 +111,9 @@ async function pickFolder() {
 const folderPlanText = computed(() => {
   const p = folderPlan.value
   if (!p) return ''
-  if (p.errorCode) return t(`fullTextSearch.semantic.folder.error.${p.errorCode}`, { error: p.error ?? '' })
+  if (p.errorCode) return t(p.errorCode === 'failed' ? 'fullTextSearch.semantic.folder.unreadable' : `fullTextSearch.semantic.folder.error.${p.errorCode}`)
   if (p.upToDate) return t('fullTextSearch.semantic.folder.upToDate')
+  if (p.pack) return t('fullTextSearch.semantic.folder.planPack', { n: p.pack, size: mb(p.bytes) })
   return t('fullTextSearch.semantic.folder.plan', { n: p.releases.length, size: mb(p.bytes), model: p.modelLabel })
 })
 async function installFromFolder() {
@@ -113,11 +125,11 @@ async function installFromFolder() {
 
 async function remove() {
   if (!status.value) return
-  if (!hostWindow.confirm(t('fullTextSearch.semantic.removeConfirm', { size: mb(status.value.pack.bytes) }))) return
+  if (!hostWindow.confirm(t('fullTextSearch.semantic.removeConfirm', { size: mb(status.value.removableBytes) }))) return
   const r = await semanticRemove()
-  if (r.error) console.error('[SemanticSearchTab] remove failed:', r.error)
+  if (r.errorCode) console.error('[SemanticSearchTab] remove failed:', r.errorCode, r.error)
   else emit('removed')
-  removeMessage.value = r.error || t('fullTextSearch.semantic.removed', { size: mb(r.freed) })
+  removeMessage.value = r.errorCode ? t(`fullTextSearch.semantic.removeError.${r.errorCode}`) : t('fullTextSearch.semantic.removed', { size: mb(r.freed) })
   await refresh()
 }
 
@@ -127,12 +139,14 @@ async function setConsent(consent: boolean) {
 }
 async function send() {
   const r = await semanticSendFeedback()
-  message.value = r.error || t('fullTextSearch.semantic.sent', { n: r.sent })
+  if (r.errorCode) console.error('[SemanticSearchTab] sending failed:', r.error)
+  message.value = r.errorCode ? t(`fullTextSearch.semantic.feedbackError.${r.errorCode}`) : t('fullTextSearch.semantic.sent', { n: r.sent })
   await refresh()
 }
 async function deleteSent() {
   const r = await semanticDeleteFeedback()
-  message.value = r.error
+  if (r.errorCode) console.error('[SemanticSearchTab] deleting what was sent failed:', r.error)
+  message.value = r.errorCode ? t(`fullTextSearch.semantic.feedbackError.${r.errorCode}`) : ''
   await refresh()
 }
 </script>
@@ -146,7 +160,9 @@ async function deleteSent() {
     <div v-if="checking && !busy" class="dim">{{ t('fullTextSearch.semantic.checking') }}</div>
     <template v-if="status">
       <div v-if="status.unsupported" class="warn">{{ t(`fullTextSearch.semantic.unsupported.${status.unsupported}`) }}</div>
-      <div v-else-if="status.pack.problem" class="warn">{{ status.pack.problemCode ? t(`fullTextSearch.semantic.problem.${status.pack.problemCode}`) : status.pack.problem }}</div>
+      <div v-else-if="problemText" class="warn">{{ problemText }}</div>
+      <div v-if="status.vectorsBehind" class="warn">{{ t('fullTextSearch.semantic.vectorsBehind', { vectors: status.pack.packLibrary, library: status.pack.dbLibrary }) }}</div>
+      <div v-if="status.checkErrorCode && !busy && !checking" class="dim">{{ t(`fullTextSearch.semantic.checkError.${status.checkErrorCode}`) }}</div>
       <div v-if="hasExtraLibraries && !status.unsupported" class="warn">{{ t('fullTextSearch.semantic.extraLibrariesNote') }}</div>
 
       <!-- Downloading: centered like the HebrewBooks download (PdfReaderPage): status, bar, cancel. -->
@@ -160,14 +176,14 @@ async function deleteSent() {
           <button v-if="offerDownload" class="primary" @click="download">
             {{ t(status.pack.fits ? 'fullTextSearch.semantic.update' : 'fullTextSearch.semantic.download', { size: mb(downloadBytes) }) }}
           </button>
-          <button v-if="status.canRemove" @click="remove">{{ t('fullTextSearch.semantic.remove', { size: mb(status.pack.bytes) }) }}</button>
+          <button v-if="status.canRemove" @click="remove">{{ t('fullTextSearch.semantic.remove', { size: mb(status.removableBytes) }) }}</button>
         </div>
         <div v-if="phaseText" class="progress">{{ phaseText }}</div>
       </template>
       <div v-if="removeMessage" class="dim">{{ removeMessage }}</div>
 
-      <div v-if="!busy && status.libraryKind !== 'zayit' && status.libraryKind !== 'pardes'" class="section">
-        <div class="dim">{{ t('fullTextSearch.semantic.folder.help') }}</div>
+      <div v-if="!busy && status.folderInstall" class="section">
+        <div class="dim">{{ t(status.folderInstall === 'pardes' ? 'fullTextSearch.semantic.folder.helpPack' : 'fullTextSearch.semantic.folder.help') }}</div>
         <div class="buttons">
           <button :disabled="folderChecking" @click="pickFolder">{{ t('fullTextSearch.semantic.folder.button') }}</button>
           <button v-if="folderPlan?.ok" class="primary" @click="installFromFolder">

@@ -142,5 +142,5 @@ internal static class PardesPackCheck
     }
 
     private static SemanticPackRelease Release(int pack, string library) =>
-        new($"semantic-{pack}-{library}", pack, library, new("x", 1, "", null), new Dictionary<int, KitveiHakodesh.Core.SeforimLibraryDownload.SeforimLibraryReleaseAsset>());
+        new($"semantic-{pack}-{library}", pack, library, [new("x", 1, "", null)], new Dictionary<int, KitveiHakodesh.Core.SeforimLibraryDownload.SeforimLibraryReleaseAsset>());
 }

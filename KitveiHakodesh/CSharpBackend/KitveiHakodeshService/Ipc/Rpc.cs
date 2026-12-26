@@ -1070,7 +1070,13 @@ public sealed class SemanticConsentArgs
 public sealed class SemanticFeedbackSendResult
 {
     public int Sent { get; set; }
+    /// <summary>"" = done; else why not, worded by the page (fullTextSearch.semantic.feedbackError.*): network, failed.</summary>
+    public string ErrorCode { get; set; } = "";
+    /// <summary>For the log.</summary>
     public string Error { get; set; } = "";
+
+    /// <summary>No answer at all (offline, a timeout) is the network; an answer that refuses is not.</summary>
+    internal static string CodeOf(Exception e) => e is HttpRequestException { StatusCode: null } or TaskCanceledException ? "network" : "failed";
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -1093,5 +1099,8 @@ public sealed class ErrorReportPostResult
 public sealed class SemanticRemoveResult
 {
     public long Freed { get; set; }
+    /// <summary>"" = done; else why not, worded by the page (fullTextSearch.semantic.removeError.*): inUse, busy, notOurs, noLibrary.</summary>
+    public string ErrorCode { get; set; } = "";
+    /// <summary>For the log.</summary>
     public string Error { get; set; } = "";
 }

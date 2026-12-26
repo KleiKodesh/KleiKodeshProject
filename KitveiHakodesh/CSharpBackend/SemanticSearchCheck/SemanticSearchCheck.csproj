@@ -16,4 +16,10 @@
   <ItemGroup>
     <ProjectReference Include="..\KitveiHakodesh.Core\KitveiHakodesh.Core.csproj" />
   </ItemGroup>
+  <!-- Otzaria's vector sets of the earlier format, made tiny, with their library (the app only reads such sets). -->
+  <ItemGroup>
+    <Compile Include="..\KitveiHakodeshService.Tests\OtzariaOldSet.cs" Link="OtzariaOldSet.cs" />
+    <None Include="..\KitveiHakodeshService.Tests\TestData\semantic-pack\otzaria-old-set\**" LinkBase="TestData\semantic-pack\otzaria-old-set" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\KitveiHakodeshService.Tests\TestData\semantic-pack\pardes-model\tokenizer.json" LinkBase="TestData\semantic-pack\pardes-model" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

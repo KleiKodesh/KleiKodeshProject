@@ -25,4 +25,9 @@
     <ProjectReference Include="..\KitveiHakodeshService\KitveiHakodeshService.csproj" />
   </ItemGroup>
 
+  <!-- A real Pardes pack made tiny, for the semantic pack checks. -->
+  <ItemGroup>
+    <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

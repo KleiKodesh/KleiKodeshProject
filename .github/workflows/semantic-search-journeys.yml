@@ -20,6 +20,8 @@ on:
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Semantic/**
       - KitveiHakodesh/CSharpBackend/SemanticSearchCheck/JourneyCheck.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/OtzariaOldSet.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/TestData/semantic-pack/**
       - .github/scripts/zayit_library_db.py
       - .github/workflows/semantic-search-journeys.yml
 
@@ -58,49 +60,9 @@ jobs:
         shell: pwsh
         run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
 
-      # Otzaria's library (the mirror of Otzaria/SeforimLibrary): the otzaria leg's Otzaria install.
-      - name: Library key
-        if: steps.on.outputs.run == 'true' && matrix.leg == 'otzaria'
-        id: lib
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ids = gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | map(.id|tostring) | join("-")'
-          "key=$ids" >> $env:GITHUB_OUTPUT
-
-      - name: Library cache
-        if: steps.on.outputs.run == 'true' && matrix.leg == 'otzaria'
-        id: libcache
-        uses: actions/cache@v4
-        with:
-          path: C:\journeys-lib\seforim.db
-          key: journeys-seforim-db-${{ steps.lib.outputs.key }}
-
-      - name: Library
-        if: steps.on.outputs.run == 'true' && matrix.leg == 'otzaria' && steps.libcache.outputs.cache-hit != 'true'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $dir = 'C:\journeys-lib'  # on the drive of %AppData%: the journeys hard-link it there
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
-          $out = [IO.File]::Create($zst)
-          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
-            $part = Join-Path $env:RUNNER_TEMP "part-$id"
-            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
-            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
-            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
-          }
-          $out.Dispose()
-          python -m pip install --quiet zstandard
-          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $dir 'seforim.db')
-          Remove-Item $zst
-
       # Zayit's library of the release Pardes's pack is built on (ZAYIT_RELEASE): the pack's line ids are this library's;
-      # Otzaria's library has other ids, so its lines would not match the hits. Not cached: 7.5 GB beside Otzaria's library
-      # in the cache would go over the repository's cache quota; the stream takes about 2 minutes.
+      # Otzaria's library has other ids, so its lines would not match the hits. Not cached: 7.5 GB would take most of the
+      # repository's cache quota; the stream takes about 2 minutes. On the drive of %AppData%: the journeys hard-link it there.
       - name: Zayit's library (release ${{ env.ZAYIT_RELEASE }})
         if: steps.on.outputs.run == 'true'
         shell: pwsh
@@ -136,7 +98,7 @@ jobs:
           switch ('${{ matrix.leg }}') {
             'new-user' { & $exe journey new-user $he $db $env:ZAYIT_RELEASE $q }
             'apps'     { & $exe journey apps $he $db $env:ZAYIT_RELEASE (Join-Path $env:RUNNER_TEMP 'pack7') $q }
-            'otzaria'  { & $exe journey otzaria $he 'C:\journeys-lib\seforim.db' $db $env:ZAYIT_RELEASE $q }
+            'otzaria'  { & $exe journey otzaria $he $db $env:ZAYIT_RELEASE $q }
           }
           exit $LASTEXITCODE
 

@@ -1,4 +1,3 @@
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,36 +8,28 @@ using KitveiHakodesh.Core.Common;
 namespace KitveiHakodesh.Core.SemanticSearch;
 
 /// <summary>
-/// Otzaria's model catalog (its <c>assets/semantic/catalog.json</c>): which model Otzaria searches with now, so the
-/// Otzaria developers can switch models without an app update. Read from GitHub, checked exactly as Otzaria checks it
-/// (<c>semantic_model_catalog.dart</c>), kept beside the app with every profile ever seen (a profile id never changes
-/// meaning, so an installed set of a profile dropped later still has its model), never taken back to an older
-/// revision. Without a copy the one this app shipped with (revision 2) is used.
+/// The models of Otzaria's catalog (its <c>assets/semantic/catalog.json</c>) that a set of the earlier format may be of
+/// (<see cref="OtzariaSemanticModel.All"/>): the catalog this app shipped with (revision 2), and the copy an earlier version
+/// of the app kept beside it, with every profile it had seen (a profile id never changes meaning), checked exactly as
+/// Otzaria checks it (<c>semantic_model_catalog.dart</c>). Which model and vectors are current is the engine's to ask
+/// (<see cref="SemanticVectorsInstall"/>); nothing is downloaded or written here.
 /// </summary>
 public static class OtzariaSemanticCatalog
 {
     public const string CatalogUrl = "https://raw.githubusercontent.com/Otzaria/otzaria/dev/assets/semantic/catalog.json";
     public const string FolderPrefix = "semantic-catalog-";
     private const string FileName = "otzaria-catalog.json";
-    private const int MaxHistory = 64;
 
     /// <summary>One catalog profile: its model files, identity and vectors release prefix.</summary>
     public sealed record Profile(string Id, string Label, string IdentityJson, string FamilyId, string VectorsTagPrefix, string BaseUrl,
         (string Name, long Size, string Sha256) Graph, (string Name, long Size, string Sha256)[] Files, int NormalizationVersion, int TextVersion);
 
-    public sealed record Catalog(int Revision, string? Recommended, bool ReplaceLegacySelection, IReadOnlyDictionary<string, Profile> Profiles, string RawJson)
-    {
-        public Profile? Preferred => Recommended != null && Profiles.TryGetValue(Recommended, out var p) ? p : null;
-    }
+    public sealed record Catalog(int Revision, string? Recommended, bool ReplaceLegacySelection, IReadOnlyDictionary<string, Profile> Profiles, string RawJson);
 
     private static readonly object Gate = new();
-    private static Catalog? _current;
     private static Dictionary<string, (Profile Profile, string Raw)>? _history;
 
-    /// <summary>The catalog in use: the last good copy beside the app, else the bundled one.</summary>
-    public static Catalog Current { get { lock (Gate) { EnsureLoaded(); return _current!; } } }
-
-    /// <summary>Every profile ever seen (the current catalog's included), by id.</summary>
+    /// <summary>Every profile ever seen: the shipped catalog's, and those of the copy beside the app.</summary>
     public static IReadOnlyList<Profile> Known
     {
         get { lock (Gate) { EnsureLoaded(); return _history!.Values.Select(h => h.Profile).ToList(); } }
@@ -48,10 +39,10 @@ public static class OtzariaSemanticCatalog
 
     private static void EnsureLoaded()
     {
-        if (_current != null) return;
-        _history = new Dictionary<string, (Profile, string)>(StringComparer.Ordinal);
-        Catalog bundled = Parse(Bundled);
-        _current = bundled;
+        if (_history != null) return;
+        var bundled = new Dictionary<string, (Profile, string)>(StringComparer.Ordinal);
+        AddProfiles(Parse(Bundled), bundled);
+        _history = bundled;
         try
         {
             if (File.Exists(StorePath))
@@ -65,57 +56,19 @@ public static class OtzariaSemanticCatalog
                     var p = ParseProfile(JsonDocument.Parse(text).RootElement);
                     if (!history.TryAdd(p.Id, (p, text))) throw new FormatException("duplicate history");
                 }
-                CheckHistory(catalog, history);
-                if (catalog.Revision >= bundled.Revision) _current = catalog;
-                foreach (var (id, h) in history) _history[id] = h;
+                AddProfiles(catalog, history);
+                AddProfiles(Parse(Bundled), history);
+                _history = history;
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidOperationException)
         {
-            // A broken copy: the bundled catalog stands, and the next good download replaces the copy.
+            // A broken copy: the bundled catalog stands.
         }
-        CheckHistory(_current, _history);
-    }
-
-    /// <summary>Downloads the catalog and keeps it when it is valid and not older than the one in use (network).
-    /// Returns false when GitHub gave none (offline); throws on a catalog that fails the checks.</summary>
-    public static async Task<bool> RefreshAsync(HttpClient http, CancellationToken ct)
-    {
-        string raw;
-        using (var response = await http.GetAsync(CatalogUrl, ct).ConfigureAwait(false))
-        {
-            if (!response.IsSuccessStatusCode) return false;
-            if (response.Content.Headers.ContentLength > 262144) throw new FormatException("Catalogue too large");
-            raw = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        }
-        var catalog = Parse(raw);
-        lock (Gate)
-        {
-            EnsureLoaded();
-            var previous = _current!;
-            if (catalog.Revision < previous.Revision
-                || (catalog.Revision == previous.Revision && !JsonNode.DeepEquals(JsonNode.Parse(raw), JsonNode.Parse(previous.RawJson))))
-                throw new FormatException("Catalogue revision rollback or reuse");
-            var history = new Dictionary<string, (Profile, string)>(_history!, StringComparer.Ordinal);
-            CheckHistory(catalog, history);
-            if (history.Count > MaxHistory) throw new FormatException("Catalogue history capacity exceeded");
-            var store = new JsonObject
-            {
-                ["catalog"] = raw,
-                ["history"] = new JsonArray(history.Values.Select(h => (JsonNode?)JsonValue.Create(h.Item2)).ToArray()),
-            };
-            Directory.CreateDirectory(Path.GetDirectoryName(StorePath)!);
-            string temp = StorePath + ".tmp";
-            File.WriteAllText(temp, store.ToJsonString(), new UTF8Encoding(false));
-            File.Move(temp, StorePath, overwrite: true);
-            _current = catalog;
-            _history = history;
-        }
-        return true;
     }
 
     /// <summary>Adds the catalog's profiles to the history; a profile id already there must be byte-for-byte the same.</summary>
-    private static void CheckHistory(Catalog catalog, Dictionary<string, (Profile Profile, string Raw)> history)
+    private static void AddProfiles(Catalog catalog, Dictionary<string, (Profile Profile, string Raw)> history)
     {
         using var doc = JsonDocument.Parse(catalog.RawJson);
         foreach (var item in doc.RootElement.GetProperty("profiles").EnumerateArray())

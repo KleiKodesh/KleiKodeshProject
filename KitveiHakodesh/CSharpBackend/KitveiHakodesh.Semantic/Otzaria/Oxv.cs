@@ -369,7 +369,6 @@ public sealed unsafe class Oxv : IDisposable
     internal void Release() => _map.Release();
 
     internal ReadOnlySpan<byte> CodecParams => Span(_params);
-    internal ReadOnlySpan<byte> Bytes => Span(0, _map.Length);
     /// <summary>The mapped file's first byte (Size bytes; a set's segment may pass 2 GiB, past a span).</summary>
     internal byte* Base => _p;
 
@@ -399,7 +398,6 @@ public sealed unsafe class Oxv : IDisposable
 
     internal byte* VectorBase => _p + _vectors.Start;
     /// <summary>Whether each vector has its own scale (oxv.rs codec_layout's second half).</summary>
-    internal bool HasVectorScales => Codec.Id is OxvCodec.I8SymVec or OxvCodec.RotI8I4;
     internal byte* ScaleBase => _scales is { } s ? _p + s.Start : null;
 
     /// <summary>Extra record index: (slot, hint).</summary>
@@ -431,9 +429,6 @@ public sealed unsafe class Oxv : IDisposable
         return output;
     }
 
-    /// <summary>Tombstone index: the key a delta retires.</summary>
-    internal OxvKey Tombstone(uint index) => KeyAt(_tombstones.Start + (long)index * KeyLen);
-
     /// <summary>Foreign record index: (key, book, hint).</summary>
     internal (OxvKey Key, uint Book, uint Hint) ForeignRecord(uint index)
     {
@@ -445,15 +440,6 @@ public sealed unsafe class Oxv : IDisposable
     private int OccRowLen => 2 * KeyLen + 12;
     private long OccCount => _occurrences is { } o ? o.Len / OccRowLen : 0;
     internal bool HasOccurrences => OccCount > 0;
-
-    internal long OccurrenceRowCount => OccCount;
-
-    /// <summary>reader.rs occurrences(): row i as stored, (key, is alias, anchor).</summary>
-    internal (OxvKey Key, bool Alias, OxvKey Anchor) OccurrenceRow(long i)
-    {
-        long at = _occurrences!.Value.Start + i * OccRowLen;
-        return (KeyAt(at), _p[at + 2 * KeyLen + 9] == RoleAlias, KeyAt(at + KeyLen + 8));
-    }
 
     /// <summary>reader.rs key_occurrences: the complete snapshot for key (rows in key order, then as stored), or
     /// null when this segment does not update it.</summary>
@@ -517,30 +503,6 @@ public sealed unsafe class Oxv : IDisposable
         for (uint i = book.ForeignStart; i < book.ForeignEnd; i++) output.Add((ForeignRecord(i).Hint, 0));
         return output;
     }
-
-    /// <summary>reader.rs book_source_hash: the book's source text hash, or null (no such book, no BOOK_HASHES, 0).</summary>
-    internal ulong? BookSourceHash(string name)
-    {
-        int lo = 0, hi = Books.Length - 1;
-        while (lo <= hi)
-        {
-            int m = (lo + hi) >>> 1;
-            int c = CompareOrdinalUtf8(Books[m].Name, name);
-            if (c == 0)
-            {
-                if (_bookHashes is not { } r) return null;
-                ulong v = U64(Span(r.Start + (long)m * 8, 8), 0);
-                return v != 0 ? v : null;
-            }
-            if (c < 0) lo = m + 1; else hi = m - 1;
-        }
-        return null;
-    }
-
-    /// <summary>The header's identity digest (bytes 48..80).</summary>
-    internal ReadOnlySpan<byte> IdentityDigest => Span(48, 32);
-    /// <summary>The header's codec id and codec epoch (CODEC_PARAMS SHA-256).</summary>
-    internal (ushort Id, ReadOnlyMemory<byte> Epoch) CodecHeader => (U16(Span(22, 2), 0), Span(80, 32).ToArray());
 
     /// <summary>Slot's encoded vector bytes and its own scale (codecs with one).</summary>
     internal ReadOnlySpan<byte> EncodedVector(uint slot, out float? scale)

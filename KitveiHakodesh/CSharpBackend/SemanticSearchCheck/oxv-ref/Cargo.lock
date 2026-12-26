@@ -176,8 +176,6 @@ name = "oxv-ref"
 version = "0.1.0"
 dependencies = [
  "seforim-vectors",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

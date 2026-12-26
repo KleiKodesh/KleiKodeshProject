@@ -46,16 +46,20 @@ static class JourneyCheck
     {
         var p = progress ?? s.Progress;
         bool busy = p.Phase is "listing" or SemanticSearchLibrary.BusyElsewherePhase or "downloading" or "verifying" or "unpacking";
+        bool offer = s.Unsupported == null && !busy && s.AvailableTag.Length > 0 && s.UpdateAvailable;
         var lines = new List<string>();
         if (s.Unsupported != null) lines.Add(He("unsupported." + s.Unsupported));
-        else if (s.Pack.Problem != null) lines.Add(s.Pack.ProblemCode != null ? He("problem." + s.Pack.ProblemCode) : s.Pack.Problem);
+        else if (s.Pack.Problem != null) lines.Add(He("problem." + (s.Pack.ProblemCode == SemanticPackLocation.DamagedCode && offer ? "packDamagedOffer" : s.Pack.ProblemCode)));
+        if (s.VectorsBehind) lines.Add(He("vectorsBehind", ("vectors", s.Pack.PackLibrary), ("library", s.Pack.DbLibrary)));
+        if (s.CheckErrorCode != null && !busy) lines.Add(He("checkError." + s.CheckErrorCode));
         if (busy) lines.Add(p.Phase == "downloading" && p.Total > 0 ? $"{100 * p.Done / p.Total}% · {Mb(p.Done)} / {Mb(p.Total)}" : He("phase." + p.Phase));
         else
         {
-            if (s.Unsupported == null && s.AvailableTag.Length > 0 && s.UpdateAvailable)
+            if (offer)
                 lines.Add(He(s.Pack.Fits ? "update" : "download", ("size", Mb(s.UpdateBytes > 0 ? s.UpdateBytes : s.AvailableBytes))));
-            if (s.CanRemove) lines.Add(He("remove", ("size", Mb(s.Pack.Bytes))));
-            if (p.Phase.Length > 0 && p.Phase != "idle") lines.Add(He("phase." + p.Phase, ("error", p.Error ?? "")));
+            if (s.CanRemove) lines.Add(He("remove", ("size", Mb(s.RemovableBytes))));
+            if (p.Phase == "failed") lines.Add(He("folder.error." + (p.ErrorCode ?? "failed")));
+            else if (p.Phase.Length > 0 && p.Phase is not ("idle" or "damaged")) lines.Add(He("phase." + p.Phase));
         }
         return lines;
     }
@@ -166,7 +170,7 @@ static class JourneyCheck
         {
             case "new-user": await NewUser(a[1], a[2], a[3]); break;
             case "apps": await Apps(a[1], a[2], a[3], a[4]); break;
-            case "otzaria": await Otzaria(a[1], a[2], a[3], a[4]); break;
+            case "otzaria": await Otzaria(a[1], a[2], a[3]); break;
             default: throw new ArgumentException("leg: new-user | apps | otzaria");
         }
         Console.WriteLine(_failures == 0 ? "ALL OK" : $"{_failures} FAILED");
@@ -286,9 +290,9 @@ static class JourneyCheck
         {
             var off = new SemanticSearchLibrary(offline);
             Check(Show(lib: off, db, "offline start").Count >= 1 && off.Status(db).Pack.Fits, "offline start: the pack is there");
-            bool threw = false;
-            try { await off.CheckForUpdatesAsync(default, db); } catch (Exception e) { threw = true; Log($"offline check: {e.GetType().Name} (the service logs it and goes on)"); }
-            Check(threw || off.Status(db).Pack.Fits, "offline update check fails without harm");
+            await off.CheckForUpdatesAsync(default, db);
+            tab = Show(off, db, "offline, after the update check");
+            Check(off.Status(db) is { CheckErrorCode: "network", Pack.Fits: true } && tab.Contains(He("checkError.network")), "offline update check: the tab says there is no connection, the pack stays");
             Check(GoodHits(Search(off, db, query, "offline")), "offline: searches work");
             off.Dispose();
         }
@@ -413,84 +417,79 @@ static class JourneyCheck
         s = lib.Status(zayitDb);
         Check(s.Pack is { Fits: true, SameRelease: false } && GoodHits(Search(lib, zayitDb, query, "library newer than the vectors")),
             "library updated after the vectors were made: still searches");
-        // A damaged pack: a vectors file cut short.
+        // A damaged pack of Pardes's: a vectors file cut short. Nothing was checked for yet, so no download is offered with it.
         var biggest = new DirectoryInfo(Path.Combine(PardesDir, SemanticPackLocation.IndexDirName)).EnumerateFiles("*", SearchOption.AllDirectories).OrderByDescending(f => f.Length).First();
         lib.Dispose();
         using (var f = biggest.Open(FileMode.Open)) f.SetLength(f.Length / 2);
         lib = new SemanticSearchLibrary(http);
         var r = Search(lib, pardesDb, query, "damaged pack");
-        Show(lib, pardesDb, "damaged pack");
-        Check(!r.Ready || r.Error != null || lib.Status(pardesDb).Pack.Problem != null, "a damaged pack: reported (not ready, or a problem shown), no crash");
+        var tab = Show(lib, pardesDb, "damaged pack");
+        Check(!r.Ready && lib.Status(pardesDb).Pack.ProblemCode == SemanticPackLocation.DamagedCode && tab.Contains(He("problem.packDamaged")), "a damaged pack: the search is not ready, the tab says a file is damaged");
+        await lib.CheckForUpdatesAsync(default, pardesDb);
+        tab = Show(lib, pardesDb, "damaged pack, after the check");
+        Check(Offers(tab) && tab.Contains(He("problem.packDamagedOffer")), "a damaged pack: once a download is there, the tab says to download it here");
+        Check(biggest.Exists && Directory.Exists(Path.Combine(PardesDir, SemanticPackLocation.ModelDirName)), "Pardes's files are left as they are");
         lib.Dispose();
     }
 
     /// <summary>
-    /// Otzaria installed: its Meivin set as Otzaria leaves it, searches; Otzaria switches to Daas while the app is open;
-    /// install over Otzaria's set refused with the tab's text; the library updated; Zayit -> Otzaria -> Zayit.
+    /// Otzaria installed, with a set of its earlier format as Otzaria left it (<see cref="OtzariaOldSet"/>: small, with its own
+    /// small library): Meivin's searches; Otzaria switches to Daas while the app is open; an install over Otzaria's set is
+    /// refused with the tab's text; the library updated; Zayit -> Otzaria -> Zayit. The vectors of the engine's format, real
+    /// ones, are the by-hand job otzaria-vectors of semantic-search-check.yml.
     /// </summary>
-    /// <param name="otzariaDb">Otzaria's library; <paramref name="zayitDb"/> Zayit's of <paramref name="zayitRelease"/>, the release
-    /// the Pardes pack is built on (its line ids).</param>
-    static async Task Otzaria(string otzariaDb, string zayitDb, string zayitRelease, string queries)
+    /// <param name="zayitDb">Zayit's library of <paramref name="zayitRelease"/>, the release the Pardes pack is built on (its line ids).</param>
+    static async Task Otzaria(string zayitDb, string zayitRelease, string queries)
     {
         string query = File.ReadLines(queries).First(q => q.Trim().Length > 0);
-        string db = Library(OtzariaBooks, otzariaDb, null);
-        // No full-text index: Otzaria's semantic search keys the library itself (its own chunk-key store).
+        string db = OtzariaOldSet.PutLibrary(OtzariaBooks);
+        var line = OtzariaOldSet.Lines(db)[0]; // a line of that library, asked for by its own words
+        // No full-text index: Otzaria's earlier sets are searched by the library's lines themselves (the app's chunk-key store).
         using var http = Online();
         var lib = new SemanticSearchLibrary(http);
         Check(SemanticSearchLibrary.IsOtzariaLibrary(db) && lib.Status(db).LibraryKind == "otzaria", "Otzaria's library is seen as Otzaria's");
+        bool Finds(SemanticSearchResult found) => GoodHits(found) && found.Results[0].LineId == line.Id;
 
-        async Task OtzariaInstalls(OtzariaSemanticModel model)
-        {
-            var release = await OtzariaSemanticPack.FindAsync(http, OtzariaSemanticPack.LibraryVersion(db), [model], default)
-                ?? throw new InvalidOperationException("no release of " + model.Name);
-            // Otzaria's own install, done here with the app's installer: it installs over its own set (our mark lets the
-            // installer through), and leaves no mark of ours beside its CURRENT.
-            string mark = Path.Combine(OtzariaSemanticPack.VectorsDir(db), "installed-by-kitvei-hakodesh.txt");
-            if (OtzariaSemanticPack.SetStamp(db) is { Length: > 0 } stamp) File.WriteAllText(mark, stamp, new System.Text.UTF8Encoding(false));
-            await OtzariaSemanticPack.InstallAsync(http, db, release, () => { }, _ => { }, default); // Otzaria cannot close the app's set
-            File.Delete(mark);
-            Log($"Otzaria installed {model.Name} ({release.Tag})");
-        }
-
-        await OtzariaInstalls(OtzariaSemanticModel.Meivin);
+        OtzariaOldSet.Put(db, OtzariaSemanticModel.Meivin);
         var s = lib.Status(db);
         var tab = Show(lib, db, "Otzaria's Meivin set");
         Check(s.Pack is { Fits: true, InstalledByApp: false } && !s.CanRemove && s.Pack.ModelId == OtzariaSemanticModel.Meivin.FamilyId, "Otzaria's set used in place, not ours to remove");
-        Check(GoodHits(Search(lib, db, query, "Otzaria Meivin")), "Otzaria Meivin: search");
+        Check(Finds(Search(lib, db, line.Text, "Otzaria Meivin")), "Otzaria Meivin: a line's words find that line");
         // Install over Otzaria's set: refused, the tab says why.
         var end = await Install(lib, db, TimeSpan.FromMinutes(2));
         tab = Tab(lib.Status(db), end);
         Log($"tab after install over Otzaria's set: [{string.Join(" | ", tab)}]");
-        Check(end.Phase == "failed" && lib.Status(db).Pack.Fits, "install over Otzaria's set is refused, its set stays");
+        Check(end.Phase == "failed" && lib.Status(db).Pack.Fits && tab.Contains(He("folder.error.otzariasOwn")), "install over Otzaria's set is refused, the tab says Otzaria keeps it, its set stays");
         // Otzaria switches to Daas while the app is open.
-        await OtzariaInstalls(OtzariaSemanticModel.Daas);
+        OtzariaOldSet.Put(db, OtzariaSemanticModel.Daas);
         s = lib.Status(db);
         Show(lib, db, "Otzaria switched to Daas");
         Check(s.Pack.ModelId == OtzariaSemanticModel.Daas.FamilyId && s.Pack.Fits, "Otzaria switched to Daas: the tab shows Daas");
-        Check(GoodHits(Search(lib, db, query, "Otzaria Daas")), "after Otzaria's switch the open app searches with Daas, no restart");
+        Check(Finds(Search(lib, db, line.Text, "Otzaria Daas")), "after Otzaria's switch the open app searches with Daas, no restart");
         // The library updated by Otzaria (a newer version) while the set stays: still searches, no download offered.
         SetDbVersion(db, OtzariaSemanticPack.LibraryVersion(db) + 1);
         s = lib.Status(db);
-        Show(lib, db, "library updated");
-        Check(s.Pack is { Fits: true, SameRelease: false } && !s.UpdateAvailable && GoodHits(Search(lib, db, query, "library updated")),
+        tab = Show(lib, db, "library updated");
+        Check(s is { VectorsBehind: true, UpdateAvailable: false, Pack: { Fits: true, SameRelease: false } } && Finds(Search(lib, db, line.Text, "library updated")),
             "library updated after the vectors: still searches, nothing offered over Otzaria's set");
+        Check(tab.Contains(He("vectorsBehind", ("vectors", s.Pack.PackLibrary), ("library", s.Pack.DbLibrary))), "the tab says the vectors are of an older library");
         SetDbVersion(db, OtzariaSemanticPack.LibraryVersion(db) - 1);
         // Otzaria's set half-written (CURRENT points at a set that is not there).
         string cur = Path.Combine(OtzariaSemanticPack.VectorsDir(db), "CURRENT");
         string saved = File.ReadAllText(cur);
         File.WriteAllText(cur, "{\"set\":\"missing-set.json\"}");
-        var r = Search(lib, db, query, "Otzaria's set half-written");
+        Search(lib, db, line.Text, "Otzaria's set half-written");
         Show(lib, db, "Otzaria's set half-written");
         Check(!lib.Status(db).Pack.Fits, "Otzaria's set half-written: not shown as usable, no crash");
         File.WriteAllText(cur, saved);
-        Check(GoodHits(Search(lib, db, query, "Otzaria's set whole again")), "Otzaria's set whole again: searches");
+        Check(Finds(Search(lib, db, line.Text, "Otzaria's set whole again")), "Otzaria's set whole again: searches");
         // Zayit -> Otzaria -> Zayit (Zayit's library beside, searched with the Pardes pack we download).
         string zayit = Library(ZayitDir, zayitDb, zayitRelease);
         await lib.CheckForUpdatesAsync(default, zayit);
         end = await Install(lib, zayit, TimeSpan.FromMinutes(40));
         Check(end.Phase == "installed", "Zayit's pack downloaded");
         Check(GoodHits(Search(lib, zayit, query, "Zayit")), "Zayit: search");
-        Check(GoodHits(Search(lib, db, query, "Otzaria")), "switch to Otzaria: search");
+        Check(Finds(Search(lib, db, line.Text, "Otzaria")), "switch to Otzaria: search");
         Check(GoodHits(Search(lib, zayit, query, "Zayit again")), "back to Zayit: search");
         // Otzaria uninstalled while open.
         lib.Dispose();

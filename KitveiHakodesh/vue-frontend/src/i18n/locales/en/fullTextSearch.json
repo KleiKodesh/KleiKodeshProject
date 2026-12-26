@@ -109,7 +109,11 @@
     "tab": "Search by meaning",
     "problem": {
       "otzariaOtherModel": "Otzaria has a model for search by meaning that this app does not support yet. Otzaria's files are left as they are.",
-      "otzariaNeedsAppUpdate": "Otzaria now searches by meaning with a newer model. Update this app to use it."
+      "otzariaNeedsAppUpdate": "Otzaria now searches by meaning with a newer model. Update this app to use it.",
+      "packDamaged": "A file of search by meaning is damaged or missing, so it does not work.",
+      "packDamagedOffer": "A file of search by meaning is damaged or missing, so it does not work. Download it again here.",
+      "packInUse": "The files of search by meaning cannot be read right now; another program may be using them. Try again in a moment.",
+      "packNeedsAppUpdate": "The search-by-meaning pack that is installed is in a newer format than this app reads. Update the app."
     },
     "unsupported": {
       "otzariaLibrary": "The version of this Otzaria library cannot be read. If Otzaria is updating it now, try again in a moment; otherwise update the library in Otzaria.",
@@ -120,17 +124,27 @@
     "cancel": "Cancel",
     "remove": "Remove ({size})",
     "extraLibrariesNote": "Search by meaning covers the main library only. Books from added libraries are not searched here.",
+    "vectorsBehind": "The vectors are of library version {vectors}, and the library is {library}: lines changed since then are not found until the vectors are updated.",
     "checking": "Checking for a download...",
     "removeConfirm": "Remove semantic search? This deletes its files ({size}). You can download it again later.",
     "removed": "Removed, {size} freed",
     "folder": {
       "button": "Install from a folder…",
       "help": "No internet? Prepare a folder on another computer with Otzaria's mirror tool, bring it on a drive, and install the vectors from it here.",
+      "helpPack": "No internet? On another computer open Pardes's downloads page, github.com/efrul/Pardes/releases, and from the newest release whose name starts with semantic download into one folder pardes-semantic.tar.zst (or all its parts) and pardes-semantic.tar.zst.manifest.json. Bring the folder on a drive, and install search by meaning from it here.",
+      "planPack": "This folder has Pardes's pack {n}, {size}.",
       "plan": "This folder has {n} release(s) for this library, {size} in all (model {model}).",
       "upToDate": "The vectors from this folder are already installed.",
       "install": "Install ({size})",
+      "pickTitle": {
+        "otzaria": "The folder prepared with Otzaria's mirror tool",
+        "pardes": "The folder with the files downloaded from Pardes"
+      },
+      "unreadable": "This folder cannot be read.",
       "error": {
         "noMirror": "This folder is not an Otzaria mirror (no otzaria-mirror-api.json at its root). Prepare it with Otzaria's mirror tool.",
+        "noBundle": "This folder is missing files of Pardes's search-by-meaning pack: pardes-semantic.tar.zst (or all its parts) and pardes-semantic.tar.zst.manifest.json are needed.",
+        "damaged": "A file of the pack is damaged, and nothing was installed. Try again.",
         "noVectorsForVersion": "This folder has no vectors for this library's version. Prepare it again with Otzaria's mirror tool.",
         "needsAppUpdate": "These vectors are in a newer format than this app reads. Update the app.",
         "olderFormat": "These vectors are in Otzaria's earlier format (OXV), not the current keyed format. Prepare the folder again with a current Otzaria mirror tool.",
@@ -138,19 +152,22 @@
         "busy": "Another install of these vectors is running. Try again when it ends.",
         "notOtzariaLibrary": "Installing vectors from a folder needs an Otzaria library.",
         "noLibrary": "No library is installed.",
+        "network": "No connection to GitHub, so the vectors could not be checked or downloaded. What was downloaded is kept.",
+        "rateLimited": "GitHub is limiting downloads from this network right now. Try again in an hour.",
         "tandem": "Not installed: the target is a folder another app (Otzaria, Pardes or Zayit) keeps its own files in.",
-        "failed": "The install failed: {error}"
+        "failed": "The install failed. Try again.",
+        "otzariasOwn": "Otzaria installed these vectors and keeps them up to date, so they are not replaced here."
       }
     },
     "phase": {
       "idle": "",
+      "damaged": "",
       "listing": "Checking…",
       "downloading": "Downloading…",
       "verifying": "Verifying…",
       "unpacking": "Unpacking…",
       "staged": "Ready — restart the app to use the new pack",
       "installed": "Installed",
-      "failed": "Failed: {error}",
       "cancelled": "Cancelled",
       "uptodate": "Up to date",
       "removed": "Removed",
@@ -168,7 +185,23 @@
     },
     "consentAsk": "Help improve semantic search: send the grades you give results to Pardes's feedback service? (You can change this in the search options.)",
     "consentYes": "Yes, send",
-    "consentNo": "No"
+    "consentNo": "No",
+    "checkError": {
+      "network": "No connection, so it could not be checked whether there is a new download. What is installed goes on working.",
+      "rateLimited": "GitHub is refusing requests from this network right now, so it could not be checked whether there is a new download. Try again in an hour.",
+      "needsAppUpdate": "The newest vectors are in a newer format than this app reads. Update the app.",
+      "failed": "It could not be checked whether there is a new download. Try again later."
+    },
+    "removeError": {
+      "inUse": "Not removed: a file is in use. Close other windows and programs that search the library, and try again.",
+      "busy": "Not removed: a download or an install is running. Try again when it ends.",
+      "notOurs": "Not removed: these files belong to another app.",
+      "noLibrary": "No library is installed."
+    },
+    "feedbackError": {
+      "network": "No connection to the feedback service. Try again later.",
+      "failed": "The feedback service did not accept the request. Try again later."
+    }
   },
   "combined": {
     "mode": "Words and meaning together (one list)",

@@ -83,6 +83,7 @@ for (int i = 0; i < args.Length; i++)
         case "--semantic-pack-selftest": return KitveiHakodeshService.Tests.SemanticPackCheck.Run() == 0 ? 0 : 1;
         case "--combined-search-selftest": return KitveiHakodeshService.Tests.CombinedSearchCheck.Run() == 0 ? 0 : 1;
         case "--combined-search-live": return KitveiHakodeshService.Tests.CombinedSearchCheck.Live(args[++i], args[++i]) == 0 ? 0 : 1;
+        case "--semantic-vectors-live": return KitveiHakodeshService.Tests.SemanticVectorsCheck.Live(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--exact-check": return KitveiHakodeshService.Tests.ExactMatchCheck.Run(args[++i], args[++i], args.Skip(i + 1).ToArray());

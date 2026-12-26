@@ -2,15 +2,25 @@
 # pack the way the app does, compares token ids, query vectors and k-NN hits with the Linux reference that
 # matched Pardes, and runs the Nakdan model on the same ONNX Runtime.
 # Live end to end (real downloads, models, vectors, searches) in both modes: standalone (the app downloads and
-# installs itself: Pardes's pack beside the app in `check`, Otzaria's catalog choice in `otzaria` model app) and
-# tandem (files another app left: Pardes's own folder in `pardes-pack`, Otzaria's sets in `otzaria` meivin / daas).
+# installs itself: Pardes's pack beside the app in `check`, Otzaria's vectors in `otzaria-vectors`, by hand only) and
+# tandem (Pardes's own folder in `pardes-pack`). Otzaria's sets of the earlier format, which the app only reads, are small
+# prepared ones: read against the Rust in `oxv-parity`, searched by the app in `combined` (--semantic-pack-selftest).
 # Weekly, on semantic code or engine pin changes, and by hand.
-#   gh workflow run semantic-search-check.yml --ref <branch>
+#   gh workflow run semantic-search-check.yml --ref <branch> [-f otzaria_vectors=true | -f library_releases=true]
 
 name: Semantic search check
 
 on:
   workflow_dispatch:
+    inputs:
+      otzaria_vectors:
+        description: "Only Otzaria's real vectors (a 3 GB set and its library), installed and searched by the app"
+        type: boolean
+        default: false
+      library_releases:
+        description: "Only: are line ids kept between the two newest library releases Pardes has packs for (two 7.5 GB libraries)"
+        type: boolean
+        default: false
   schedule:
     - cron: "41 1 * * 0"
   push:
@@ -20,6 +30,10 @@ on:
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodesh.Semantic/**
       - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/CombinedSearchCheck.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/SemanticVectorsCheck.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/OtzariaOldSet.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/SemanticPack*Check.cs
+      - KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/TestData/semantic-pack/**
       - .github/workflows/semantic-search-check.yml
 
 permissions:
@@ -31,7 +45,10 @@ jobs:
   # pinned engine commit: a keyed vector set, a mirror folder of what it published, mock embedding, on the native library
   # built with the semantic-test feature), a seforim.db of its lines indexed by the app's coordinator, Otzaria's keyed
   # set used in place and left unchanged, combined search over the full-text stream, an install from the folder followed.
+  # Then Otzaria's vectors over the network (--semantic-vectors-live) with a stand-in for GitHub: install, cancel and
+  # resume, update by delta, repair, no space, offline, catalog changes, another library version, other apps' libraries.
   combined:
+    if: ${{ !inputs.otzaria_vectors && !inputs.library_releases }}
     runs-on: windows-latest
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
@@ -54,60 +71,107 @@ jobs:
         working-directory: ${{ env.ENGINE }}
         run: |
           set -o pipefail
-          cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test --target-dir target/sss-test 2>&1 | tail -3
+          cargo build --release --locked -p seforim-engine --no-default-features --features semantic-test,faiss --target-dir target/sss-test 2>&1 | tail -3
           cargo build --release --locked -p semantic-test-library --target-dir target/sss-test 2>&1 | tail -3
           target/sss-test/release/semantic-test-library.exe "$RUNNER_TEMP/semantic-test-library" > "$RUNNER_TEMP/semantic-test-library.json"
           test -s "$RUNNER_TEMP/semantic-test-library.json"
           echo "SSS_NATIVE=$(pwd -W)/target/sss-test/release/seforim_search_native.dll" >> "$GITHUB_ENV"
       - name: Build the app's tests
         run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo
+      # Pardes's pack and Otzaria's sets of the earlier format, both made tiny (TestData/semantic-pack), on Windows's file rules.
+      - name: Packs and Otzaria's earlier sets
+        run: dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-pack-selftest
       - name: Combined search, live
         run: |
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --combined-search-live "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE"
+      - name: Otzaria's vectors over the network, live
+        run: dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --semantic-vectors-live "$RUNNER_TEMP/semantic-test-library.json" "$SSS_NATIVE"
 
-  # Otzaria vectors release lookup: the feed path (no API rate limit) must give the same release as the API.
-  find:
+  # By hand only (-f otzaria_vectors=true, which runs this job alone): the newest set of Otzaria's keyed releases and the
+  # library it was made for, installed the way the app does (into the app's own folder), then searched: every query finds
+  # hits, a line's own text finds that line. The set's files are kept between runs by the release's tag. Room: the release's
+  # files 2.85 GB, the library 7.5 GB, the installed set and the engine's copies while it installs; so the library and the
+  # app's own folder (KHS_APP_ROOT) stand on the drive with the most free space, and what was used is deleted at once.
+  otzaria-vectors:
+    if: github.event_name == 'workflow_dispatch' && inputs.otzaria_vectors
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PREFIX: vectors-daas-p256-keyed-
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-
-      - name: Build
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: The drive with room
         shell: pwsh
-        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
+        run: |
+          $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 } | Sort-Object Free -Descending
+          $drives | ForEach-Object { "$($_.Root) $([math]::Round($_.Free / 1GB, 1)) GB free" }
+          "WORK=$((Join-Path $drives[0].Root 'otzaria-vectors').Replace('\', '/'))" >> $env:GITHUB_ENV
+          if ($drives[0].Free -lt 25GB) { throw 'less than 25 GB free' }
+      - name: The release and its library
+        id: release
+        run: |
+          set -euo pipefail
+          # The vectors' releases stand in the repository the engine asks (SemanticVectorsSource.ApiBase).
+          repo=$(sed -nE 's/.*ApiBase .*"https:\/\/api\.github\.com\/repos\/([^"]+)".*/\1/p' KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/SemanticSearch/SemanticVectorsInstall.cs | head -1)
+          test -n "$repo"
+          tag=$(gh api "repos/$repo/releases?per_page=100" --jq "[.[].tag_name | select(startswith(\"$PREFIX\")) | select(contains(\"delta-\") | not)][0] // empty")
+          test -n "$tag"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"; echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "library=${tag#"$PREFIX"}" >> "$GITHUB_OUTPUT"
+          echo "$repo: $tag"
+      - name: The set's files, kept by tag
+        id: files
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/release-files
+          key: otzaria-vectors-${{ steps.release.outputs.tag }}
+      - name: Download the set's files
+        if: steps.files.outputs.cache-hit != 'true'
+        run: gh release download "${{ steps.release.outputs.tag }}" -R "${{ steps.release.outputs.repo }}" -D "$RUNNER_TEMP/release-files"
+      - name: Library
+        run: |
+          set -euo pipefail
+          books="$WORK/otzaria/books"; mkdir -p "$books" "$WORK/parts"
+          gh release download "${{ steps.release.outputs.library }}" -R Otzaria/SeforimLibrary -D "$WORK/parts" -p 'seforim-schema7.db.zst*'
+          ls -l "$WORK/parts"
+          python -m pip install --quiet zstandard
+          cat "$WORK"/parts/seforim-schema7.db.zst* | python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(sys.stdin.buffer, open(sys.argv[1],'wb'))" "$books/seforim.db"
+          rm -r "$WORK/parts"; ls -l "$books"; df -h
+      - name: Install and search
+        run: |
+          dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo -v q
+          mkdir -p "$WORK/app"; export KHS_APP_ROOT="$(cygpath -w "$WORK/app")"
+          dotnet run -c Release --no-build --project KitveiHakodesh/CSharpBackend/SemanticSearchCheck -- otzaria-vectors "$WORK/otzaria/books/seforim.db" KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt "$RUNNER_TEMP/release-files" "$PREFIX"
+      - name: Free space at the end
+        if: always()
+        run: df -h
 
-      - name: Find
-        shell: pwsh
+  # By hand only (-f library_releases=true, which runs this job alone): a pack of another release than the library's is
+  # searched with, by line ids; this says whether they mean the same lines (compare_library_releases.py).
+  library-releases:
+    if: github.event_name == 'workflow_dispatch' && inputs.library_releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          $tags = gh api "repos/Otzaria/SeforimLibrary/releases?per_page=100" --jq '.[].tag_name'
-          # Each model Otzaria publishes vectors for: the two newest library versions that have them.
-          foreach ($m in @(@('meivin', '^vectors-qa491-windows-v(\d+)-\d{14}$'), @('daas', '^vectors-daas-p256-windows-v(\d+)-\d{14}$'))) {
-            $versions = $tags | Where-Object { $_ -match $m[1] } | ForEach-Object { [int]([regex]::Match($_, $m[1]).Groups[1].Value) } |
-              Sort-Object -Unique -Descending | Select-Object -First 2
-            "$($m[0]) versions: $versions"
-            if (-not $versions) { throw "no $($m[0]) vectors release found" }
-            & $exe.FullName otzaria-find $m[0] @versions
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            if ($m[0] -eq 'meivin') { $newest = @($versions)[0]; $older = @($versions)[1] }
-          }
-          # Otzaria's model catalog (GitHub and the bundled copy), checked as Otzaria checks it.
-          & $exe.FullName otzaria-catalog
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The app's update: the older version's base, then the newest through the feed path alone (no API), by
-          # Otzaria's delta chain when Otzaria published the deltas (else the base), then compacted.
-          $chain = if ($tags | Where-Object { $_ -match "^vectors-qa491-windows-delta-v$newest-\d{14}$" }) { 'chain' } else { 'base' }
-          "update v$older -> v$newest expects: $chain"
-          & $exe.FullName otzaria-feed-install $newest (Join-Path $env:RUNNER_TEMP 'feed-install') $older $chain
-          exit $LASTEXITCODE
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet numpy zstandard
+          sudo mkdir -p /mnt/libraries && sudo chown "$USER" /mnt/libraries
+          "$RUNNER_TEMP/venv/bin/python" .github/scripts/compare_library_releases.py /mnt/libraries
 
   # The Daas query model: token ids and vectors against the encoder Otzaria publishes with it (query_encoder.py).
   daas-embed:
+    if: ${{ !inputs.otzaria_vectors && !inputs.library_releases }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -137,6 +201,7 @@ jobs:
           exit $LASTEXITCODE
 
   check:
+    if: ${{ !inputs.otzaria_vectors && !inputs.library_releases }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -158,6 +223,7 @@ jobs:
   # A pack Pardes installed itself (pack 7, a model of two parts), in Pardes's own folder: the query vectors against
   # the reference, then another library open beside it - search, our own download, and Pardes's files left alone.
   pardes-pack:
+    if: ${{ !inputs.otzaria_vectors && !inputs.library_releases }}
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -229,8 +295,10 @@ jobs:
   # C# port, part 3(a): Otzaria's vector set reader and exact scan, C# (KitveiHakodesh.Semantic\Otzaria) against the
   # engine's Rust (oxv-ref, built from a fixed engine commit, see its Cargo.toml), same run: identical dumps (info, records, decoded vectors,
   # every scan's hits / scores / records). Synthetic sets of the three codecs here (base + delta, foreign records,
-  # links, snapshots, aliases, dead slots); Otzaria's real Meivin and Daas sets in the otzaria job.
+  # links, snapshots, aliases, dead slots), and the small Meivin and Daas sets as Otzaria's install leaves them
+  # (KitveiHakodeshService.Tests/TestData/semantic-pack/otzaria-old-set).
   oxv-parity:
+    if: ${{ !inputs.otzaria_vectors && !inputs.library_releases }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -267,135 +335,24 @@ jobs:
           & $exe oxv-parity $set $q $dump | Select-String -NotMatch 'time query'
             if ($LASTEXITCODE -ne 0) { $bad++ }
           }
-          exit $bad
-
-  # C# port, part 4: Otzaria's vector set install, compaction, verify / retire / info (KitveiHakodesh.Semantic\Otzaria)
-  # against the engine's Rust (oxv-ref install_parity.rs, a fixed engine commit), same run: every step's report or
-  # error kind tag, then the set's files (set.json's created_at masked) byte for byte. Synthetic base + two deltas per
-  # codec; Otzaria's real v43 base + v43->v44 delta; the set lock across processes both ways; a full disk.
-  oxv-install-parity:
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Build
-        shell: pwsh
-        run: |
-          dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'dotnet build failed' }
-          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-          $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
-          "EXE=$exe" >> $env:GITHUB_ENV
-          "REF=$((Resolve-Path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/target/release/oxv-ref.exe).Path)" >> $env:GITHUB_ENV
-
-      - name: Synthetic chains (f32, i8vec, rot)
-        shell: pwsh
-        run: |
-          $bad = 0
-          foreach ($codec in 'f32', 'i8vec', 'rot') {
-            "== $codec"
-            $rel = Join-Path $env:RUNNER_TEMP "release-$codec"
-            & $env:REF gen-release $rel $codec
-            if ($LASTEXITCODE -ne 0) { throw "gen-release $codec failed" }
-            & $env:EXE oxv-release $rel
-            if ($LASTEXITCODE -ne 0) { throw "oxv-release $codec failed" }
-            $out = Join-Path $env:RUNNER_TEMP "install-rust-$codec.txt"
-            & $env:REF steps synthetic $rel (Join-Path $env:RUNNER_TEMP "set-rust-$codec") $out
-            if ($LASTEXITCODE -ne 0) { throw "rust steps $codec failed" }
-            & $env:EXE oxv-install-parity synthetic $rel (Join-Path $env:RUNNER_TEMP "set-cs-$codec") $out | Select-String -NotMatch '^time step'
+          $q = Join-Path $env:RUNNER_TEMP 'q256.f32'
+          & $exe oxv-queries - - - 256 $q
+          foreach ($model in 'meivin', 'daas') {
+            $set = "KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/TestData/semantic-pack/otzaria-old-set/$model"
+            $dump = Join-Path $env:RUNNER_TEMP "rust-$model.txt"
+            & $ref $set $q $dump 2>&1 | Select-String -NotMatch 'time query'
+            if ($LASTEXITCODE -ne 0) { throw "oxv-ref $model failed" }
+            "== $model"
+            & $exe oxv-parity $set $q $dump | Select-String -NotMatch 'time query'
             if ($LASTEXITCODE -ne 0) { $bad++ }
           }
           exit $bad
-
-      - name: Set lock across processes; a pointer replaced while read
-        shell: pwsh
-        run: |
-          $set = Join-Path $env:RUNNER_TEMP 'set-rust-f32'
-          $bad = 0
-          foreach ($pair in @(@($env:REF, @('lock-hold', $set, '20'), $env:EXE, @('oxv-lock-try', $set)), @($env:EXE, @('oxv-lock-hold', $set, '20'), $env:REF, @('lock-try', $set)))) {
-            $log = Join-Path $env:RUNNER_TEMP "lock-hold-$(Split-Path $pair[0] -Leaf).txt"
-            $holder = Start-Process -FilePath $pair[0] -ArgumentList $pair[1] -RedirectStandardOutput $log -PassThru -NoNewWindow
-            $deadline = (Get-Date).AddSeconds(15)
-            while (-not ((Test-Path $log) -and (Get-Content $log -Raw -ErrorAction SilentlyContinue) -match 'held') -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
-            $got = (& $pair[2] @($pair[3])) -join ' '
-            "$(Split-Path $pair[0] -Leaf) holds, $(Split-Path $pair[2] -Leaf) tries: $got"
-            if ($got -ne 'lock-try busy') { $bad++ }
-            $holder.WaitForExit()
-          }
-          foreach ($t in @(@($env:REF, 'lock-try'), @($env:EXE, 'oxv-lock-try'))) {
-            $got = (& $t[0] $t[1] $set) -join ' '
-            "nobody holds, $(Split-Path $t[0] -Leaf) tries: $got"
-            if ($got -ne 'lock-try taken') { $bad++ }
-          }
-          & $env:EXE oxv-rename-open (Join-Path $env:RUNNER_TEMP 'rename-open')
-          if ($LASTEXITCODE -ne 0) { $bad++ }
-          exit $bad
-
-      - name: Full disk (a small VHD)
-        shell: pwsh
-        run: |
-          $vhd = Join-Path $env:RUNNER_TEMP 'small.vhdx'
-          "create vdisk file=`"$vhd`" maximum=64 type=fixed`nselect vdisk file=`"$vhd`"`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick label=small`nassign letter=S" | Set-Content (Join-Path $env:RUNNER_TEMP 'vhd.txt')
-          diskpart /s (Join-Path $env:RUNNER_TEMP 'vhd.txt')
-          if ($LASTEXITCODE -ne 0) { throw 'diskpart failed' }
-          # leave about 1 MiB free: smaller than the synthetic base (5 MiB), so every install runs out of room
-          $free = [IO.DriveInfo]::new('S').AvailableFreeSpace
-          fsutil file createnew S:\filler ($free - (1 -shl 20))
-          if ($LASTEXITCODE -ne 0) { throw 'fsutil failed' }
-          "S: free: $([IO.DriveInfo]::new('S').AvailableFreeSpace) bytes"
-          $rel = Join-Path $env:RUNNER_TEMP 'release-f32'
-          $out = Join-Path $env:RUNNER_TEMP 'disk-full-rust.txt'
-          & $env:REF steps disk-full $rel S:\set $out
-          if ($LASTEXITCODE -ne 0) { throw 'rust steps disk-full failed' }
-          Get-Content $out | Select-String '^error'
-          if (-not (Get-Content $out | Select-String '^error no_space')) { throw 'the Rust install did not run out of room' }
-          Remove-Item -Recurse -Force S:\set
-          & $env:EXE oxv-install-parity disk-full $rel S:\set $out | Select-String -NotMatch '^time step'
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Remove-Item -Recurse -Force S:\set
-          & $env:EXE oxv-disk-full S:\
-          exit $LASTEXITCODE
-
-      - name: Otzaria's real chain (v43 base, v43 -> v44 delta)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $rel = Join-Path $env:RUNNER_TEMP 'release-real'
-          # each release holds one segment and its manifest; their names are taken from the release, not assumed
-          foreach ($r in @(@('base', 'vectors-qa491-windows-v43-20261212161059'), @('delta', 'vectors-qa491-windows-delta-v44-20261218123905'))) {
-            $names = gh api "repos/Otzaria/SeforimLibrary/releases/tags/$($r[1])" --jq '.assets[].name'
-            if ($LASTEXITCODE -ne 0) { throw "release $($r[1]) not found" }
-            "$($r[1]): $($names -join ', ')"
-            foreach ($ext in '.oxv.zst', '.manifest.json') {
-              $name = @($names | Where-Object { $_.EndsWith($ext) })
-              if ($name.Count -ne 1) { throw "release $($r[1]): expected one *$ext, found $($name.Count)" }
-              gh release download $r[1] -R Otzaria/SeforimLibrary -D $rel -p $name[0]
-              if ($LASTEXITCODE -ne 0) { throw "download $($name[0]) failed" }
-              Move-Item (Join-Path $rel $name[0]) (Join-Path $rel "$($r[0])$ext")
-            }
-          }
-          Get-ChildItem $rel | ForEach-Object { "$($_.Name) $($_.Length)" }
-          python -m pip install --quiet zstandard
-          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" (Join-Path $rel 'delta.oxv.zst') (Join-Path $rel 'delta.oxv')
-          $out = Join-Path $env:RUNNER_TEMP 'chain-rust.txt'
-          $t = [Diagnostics.Stopwatch]::StartNew()
-          & $env:REF steps chain $rel (Join-Path $env:RUNNER_TEMP 'chain-rust') $out
-          if ($LASTEXITCODE -ne 0) { throw 'rust steps chain failed' }
-          "time all steps rust $($t.ElapsedMilliseconds) ms"
-          Get-Content $out | Select-String '^(verify|install|compact|scrub|retire|info|error) '
-          Remove-Item -Recurse -Force (Join-Path $env:RUNNER_TEMP 'chain-rust')
-          & $env:EXE oxv-install-parity chain $rel (Join-Path $env:RUNNER_TEMP 'chain-cs') $out
-          exit $LASTEXITCODE
 
   # The C# Otzaria chunker and chunk-key store (KitveiHakodesh.Semantic/ChunkKeys), C# alone: generated books
   # whose columns' digest equals the one checked equal to the engine's Rust (run 50894979920), then the store built
   # from the real seforim.db, read back equal to the chunker for every book, with build, compute and read timings.
   chunk-keys:
+    if: ${{ !inputs.otzaria_vectors && !inputs.library_releases }}
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -439,116 +396,4 @@ jobs:
         run: |
           $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
           & $exe.FullName chunkkey-library (Join-Path $env:RUNNER_TEMP 'seforim.db') (Join-Path $env:RUNNER_TEMP 'semantic/chunk-keys.bin')
-          exit $LASTEXITCODE
-
-  # End to end on an Otzaria library (the KHS seforim-db mirror): Otzaria's model and vectors installed the way
-  # the app does, then searches (no full-text index: the search keys the library itself, on the first search).
-  # merged: also attaches a small extra library (books cut from the same DB), as users with added libraries have.
-  # Otzaria's vectors cover only the main library: hits come from it alone.
-  otzaria:
-    runs-on: windows-latest
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { model: meivin, merged: false }
-          - { model: meivin, merged: true }
-          # Otzaria's newer model: its vectors (in two parts) put where Otzaria keeps them, searched by the app.
-          - { model: daas, merged: false }
-          # Standalone: the app's own choice from Otzaria's catalog, downloaded and installed by the app.
-          - { model: app, merged: false }
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Build
-        shell: pwsh
-        run: dotnet build KitveiHakodesh/CSharpBackend/SemanticSearchCheck -c Release --nologo
-
-      - name: Library
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $books = Join-Path $env:RUNNER_TEMP 'otzaria/books'
-          New-Item -ItemType Directory -Force $books | Out-Null
-          $zst = Join-Path $env:RUNNER_TEMP 'seforim.db.zst'
-          $out = [IO.File]::Create($zst)
-          foreach ($id in (gh api repos/${{ github.repository }}/releases/tags/seforim-db-mirror --jq '[.assets[] | select(.name | startswith("seforim-schema7.db.zst.part-"))] | sort_by(.name) | .[].id')) {
-            $part = Join-Path $env:RUNNER_TEMP "part-$id"
-            curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $part "https://api.github.com/repos/${{ github.repository }}/releases/assets/$id"
-            if ($LASTEXITCODE -ne 0) { throw "download failed: $id" }
-            $in = [IO.File]::OpenRead($part); $in.CopyTo($out); $in.Dispose(); Remove-Item $part
-          }
-          $out.Dispose()
-          python -m pip install --quiet zstandard
-          python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(open(sys.argv[1],'rb'), open(sys.argv[2],'wb'))" $zst (Join-Path $books 'seforim.db')
-          Remove-Item $zst
-          Get-Item (Join-Path $books 'seforim.db') | ForEach-Object { "seforim.db: $([math]::Round($_.Length / 1GB, 2)) GB" }
-
-      - name: Extra library
-        if: matrix.merged
-        shell: pwsh
-        run: |
-          $src = Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db'
-          $dst = Join-Path $env:RUNNER_TEMP 'extra/extra-books.db'
-          New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
-          python -c @'
-          import sqlite3, sys
-          src, dst = sys.argv[1], sys.argv[2]
-          s = sqlite3.connect(src); s.execute("VACUUM INTO ?", (dst,)); s.close()
-          c = sqlite3.connect(dst)
-          keep = [r[0] for r in c.execute("SELECT id FROM book ORDER BY id LIMIT 20")]
-          ks = ",".join(map(str, keep))
-          tables = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-          for t in tables:
-              cols = [r[1] for r in c.execute(f'PRAGMA table_info("{t}")')]
-              for col in cols:
-                  if t == "book" and col == "id" or col == "bookId" or col.endswith("BookId"):
-                      c.execute(f'DELETE FROM "{t}" WHERE "{col}" NOT IN ({ks})')
-          for t in tables:
-              if t == "line": continue
-              for col in [r[1] for r in c.execute(f'PRAGMA table_info("{t}")')]:
-                  if col == "lineId" or col.endswith("LineId"):
-                      c.execute(f'DELETE FROM "{t}" WHERE "{col}" NOT IN (SELECT id FROM line)')
-          c.commit()
-          c.execute("VACUUM")
-          print("extra library books:", c.execute("SELECT COUNT(*) FROM book").fetchone()[0])
-          '@ $src $dst
-          if ($LASTEXITCODE -ne 0) { throw 'extra library failed' }
-          "EXTRA_LIB=$dst" >> $env:GITHUB_ENV
-
-      - name: Check
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1
-          $extra = @(); if ($env:EXTRA_LIB) { $extra = @($env:EXTRA_LIB) }
-          & $exe.FullName otzaria ${{ matrix.model }} (Join-Path $env:RUNNER_TEMP 'otzaria/books/seforim.db') KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt @extra
-          exit $LASTEXITCODE
-
-      # C# port, part 3(a), on Otzaria's real set as the app installed it: the C# reader and scan against the
-      # engine's Rust (oxv-ref), queries embedded by the set's own model plus random ones.
-      - name: Vector set parity (C# vs Rust)
-        if: ${{ !matrix.merged && matrix.model != 'app' }}
-        shell: pwsh
-        run: |
-          cargo build --release --manifest-path KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-          $exe = (Get-ChildItem KitveiHakodesh/CSharpBackend/SemanticSearchCheck/bin/Release -Recurse -Filter SemanticSearchCheck.exe | Select-Object -First 1).FullName
-          $ref = 'KitveiHakodesh/CSharpBackend/SemanticSearchCheck/oxv-ref/target/release/oxv-ref.exe'
-          $set = Join-Path $env:RUNNER_TEMP 'otzaria/vectors'
-          $model = (Get-ChildItem (Join-Path $env:RUNNER_TEMP 'otzaria/books') -Recurse -Filter model.json | Select-Object -First 1).DirectoryName
-          $graph = (Get-ChildItem $model -Filter *.onnx | Select-Object -First 1).Name
-          "set $set, model $model ($graph)"
-          $q = Join-Path $env:RUNNER_TEMP 'oxv-q.f32'
-          & $exe oxv-queries $model $graph KitveiHakodesh/CSharpBackend/SemanticSearchCheck/testdata/queries.txt 0 $q
-          if ($LASTEXITCODE -ne 0) { throw 'query vectors failed' }
-          $dump = Join-Path $env:RUNNER_TEMP 'oxv-rust.txt'
-          & $ref $set $q $dump 2>&1 | Select-String -NotMatch 'time query'
-          if ($LASTEXITCODE -ne 0) { throw 'oxv-ref failed' }
-          # full JIT optimization from the start: the app's service runs AOT-compiled code
-          $env:DOTNET_TieredCompilation = "0"
-          & $exe oxv-parity $set $q $dump | Select-String -NotMatch 'time query'
           exit $LASTEXITCODE

@@ -1,0 +1,22 @@
+{"format":"otzaria-vectors-release","formatVersion":1,"kind":"base","identity":{"text":{"line_text_version":1,"key_version":1},"model":{
+  "family_id": "otzaria/Daas-P256-v1",
+  "tokenizer_checksum": "ad4573ad3076ecb58509d044a79578d05fa695f7ef32fcb287327e3586bff94b",
+  "embedding_dim": 256,
+  "pooling": "in-graph",
+  "max_tokens": 512,
+  "query_max_tokens": 128,
+  "embedding_text_version": 3,
+  "normalization_version": 4,
+  "chunking_identity": 5649720201833056504,
+  "query_packages": [
+    {
+      "checksum": "01fe459ce37d169522ac1d0eeee5f17b4e8c8fa199cf671607fa4730e58ba4a3",
+      "quantization": "int8"
+    },
+    {
+      "checksum": "42ef8fd6b4c75d5fae2831c7b685113809f660d33aba8be1326e0ed674864842",
+      "quantization": "fp32"
+    }
+  ]
+}
+,"store":{"backend_id":"otzaria-oxv","store_format_version":3,"vector_precision":"f32"}},"identityDigest":"2498bcabf0ce7efdf5ac8c2166f24c9892258612401c807e63ccfa52b846be20","codecParamsSha256":"242045e2f1bb37769b514f182fd91b3d215324cb57f187cced1e9c62921dbac3","fromLibraryVersion":0,"toLibraryVersion":12,"libraryReleaseTag":"v12-20260101000000","segmentId":"801d3d02240e916066387ddcf85856f0","counts":{"books":2,"slots":9,"extras":0,"foreign":0,"tombstones":0},"segment":{"sha256":"c4c589a9482f3f188e0fec1ddc017a001cd81e7e19d4eb43bcecb03b7a487e96","size":17408},"packageDigest":"4534163a596fa516878607fb2a9dfc8662b0878d637d382ddff3cc25d90145bb","createdAt":"","files":[],"provenance":{"passage_package":{"checksum":"c","quantization":"fp32"},"worker":{"backend":"test","device":"cpu"}}}

@@ -39,6 +39,16 @@ public sealed class SemanticSearchResult
     public string? Diagnostics { get; set; }
 }
 
+/// <summary>A file of the pack is damaged or missing.</summary>
+public sealed class SemanticPackDamagedException(Exception inner) : Exception(inner.Message, inner);
+
+/// <summary>An open pack failed with an error that does not tell whether its files are damaged
+/// (<see cref="SemanticPackLocation.IsInDoubt"/>): the library reads them in the background.</summary>
+internal sealed class SemanticPackInDoubtException(SemanticPackStatus pack, Exception inner) : Exception(inner.Message, inner)
+{
+    public SemanticPackStatus Pack { get; } = pack;
+}
+
 /// <summary>
 /// Semantic search over one library: Pardes's model embeds the query, KitveiHakodesh.Semantic walks Pardes's Lucene
 /// vector index exactly as Lucene does (same hits as Pardes), the texts come from seforim.db.
@@ -127,20 +137,34 @@ public sealed class SemanticSearcher : IDisposable
         if (!pack.Installed || !pack.Fits)
             throw new InvalidOperationException(pack.Problem ?? "Otzaria's vectors for this library are not installed");
         var model = OtzariaSemanticModel.All.First(m => m.FamilyId == pack.ModelId);
-        VectorSet set;
-        try { set = VectorSet.Open(OtzariaSemanticPack.VectorsDir(dbPath)); }
-        catch (VectorSetException e) { throw new InvalidDataException(e.Message, e); }
+        VectorSet? set = null;
         try
         {
+            set = VectorSet.Open(OtzariaSemanticPack.VectorsDir(dbPath));
             return new SemanticSearcher(pack, dbPath, SemanticQueryModel.Open(pack.ModelDir, model.GraphFileName), OtzariaSemanticPack.Attribution,
                 null, set, chunkKeys, stale);
         }
-        catch
+        catch (Exception e)
         {
-            set.Dispose();
-            throw;
+            set?.Dispose();
+            throw Damaged(pack, e, opening: true);
         }
     }
+
+    /// <summary>The error to throw for <paramref name="e"/>: one that names a damaged file is a
+    /// <see cref="SemanticPackDamagedException"/>, with the pack marked so (<see cref="SemanticPackLocation.MarkDamaged"/>); one
+    /// that may mean damage a <see cref="SemanticPackInDoubtException"/>; else <paramref name="e"/> itself. <paramref name="opening"/>: also a model of a kind this version does not read (while
+    /// searching, <see cref="NotSupportedException"/> is about the query's text).</summary>
+    private static Exception Damaged(SemanticPackStatus pack, Exception e, bool opening = false)
+    {
+        if (SemanticPackLocation.IsInDoubt(pack, e)) return new SemanticPackInDoubtException(pack, e);
+        if (!SemanticPackLocation.IsFormatError(e) && !(opening && e is NotSupportedException)) return e;
+        SemanticPackLocation.MarkDamaged(pack, e);
+        return new SemanticPackDamagedException(e);
+    }
+
+    /// <summary>Called before a query is embedded (a test fails it there).</summary>
+    internal static Action? EmbedStep;
 
     /// <summary>The line search, once the library's chunk keys are built; else null and why (null: being built).</summary>
     private OtzariaLines? Lines(out string? notReady)
@@ -171,28 +195,30 @@ public sealed class SemanticSearcher : IDisposable
     {
         if (!pack.Installed || !pack.Fits)
             throw new InvalidOperationException(pack.Problem ?? "No semantic pack fits this library");
-        var index = VectorKnnIndex.Open(pack.IndexDir, SemanticPackLocation.VectorFields,
-            SemanticPackLocation.IdField, SemanticPackLocation.GroupField);
+        VectorKnnIndex? index = null;
         try
         {
+            index = VectorKnnIndex.Open(pack.IndexDir, SemanticPackLocation.VectorFields, SemanticPackLocation.IdField, SemanticPackLocation.GroupField);
             return new SemanticSearcher(pack, dbPath, SemanticQueryModel.Open(pack.ModelDir, null), SemanticQueryModel.ReadAttribution(pack.ModelDir), index, null);
         }
-        catch
+        catch (Exception e)
         {
-            index.Dispose();
-            throw;
+            index?.Dispose();
+            throw Damaged(pack, e, opening: true);
         }
     }
 
     /// <summary>Reads the index files once so the first search is instant (minutes on a cold disk; call in the background).</summary>
     public void Warm()
     {
-        _index?.Prefetch();
+        try { _index?.Prefetch(); }
+        catch (Exception e) { throw Damaged(Pack, e); }
         // Otzaria: the library's chunk keys are built now (in the background) if they are not there yet
         if (_otzariaSet != null && !_otzariaStale!())
             try { Lines(out _); }
             catch (Exception e) when (IsOtzariaFailure(e)) { } // the search reports it
-        _model.Embed("warm");
+        try { _model.Embed("warm"); }
+        catch (Exception e) { throw Damaged(Pack, e); }
     }
 
     public SemanticSearchResult Search(SemanticSearchRequest request)
@@ -202,8 +228,9 @@ public sealed class SemanticSearcher : IDisposable
         if (query.Length == 0) return result;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         float[] vector;
-        try { vector = _model.Embed(query); }
+        try { EmbedStep?.Invoke(); vector = _model.Embed(query); }
         catch (EmptyQueryException) { return result; } // nothing is left of the query once cleaned (a lone maqaf)
+        catch (Exception e) { throw Damaged(Pack, e); }
         result.EmbedMs = sw.Elapsed.TotalMilliseconds;
         sw.Restart();
         int k = request.Count > 0 ? request.Count : 150;
@@ -218,6 +245,7 @@ public sealed class SemanticSearcher : IDisposable
                 if (lines == null) return new SemanticSearchResult { Ready = false, Error = notReady ?? IndexBuilding };
                 lineResult = lines.Searcher.Search(vector, new OtzariaLineSearch { K = k, Books = request.BookIds });
             }
+            catch (Exception e) when (e is VectorSetException or OxvFormatException) { throw Damaged(Pack, e); }
             catch (Exception e) when (IsOtzariaFailure(e)) { return new SemanticSearchResult { Ready = false, Error = e.Message }; }
             result.SearchMs = sw.Elapsed.TotalMilliseconds;
             result.Diagnostics = $"vectors {lineResult.Vectors}, records {lineResult.Records}, unmapped {lineResult.Unmapped}, scanned {lineResult.Scanned}, threads {lineResult.Threads}";
@@ -231,26 +259,34 @@ public sealed class SemanticSearcher : IDisposable
         }
         var options = new KnnOptions { K = k };
         if (request.BookIds is { Length: > 0 } books) options.Groups = books;
-        KnnResult found = _index!.Search(vector, options);
+        KnnResult found;
+        try { found = _index!.Search(vector, options); }
+        catch (Exception e) { throw Damaged(Pack, e); }
         result.SearchMs = sw.Elapsed.TotalMilliseconds;
 
         foreach (var hit in found.Hits)
         {
-            ids.Add(hit.Id);
             result.Results.Add(new FtsHit { LineId = hit.Id, BookId = hit.Group, Score = (int)(hit.Score * 1_000_000) });
             result.Scores.Add(hit.Score);
         }
-        WithTexts(result, ids);
-        return Pack.SameRelease ? result : WithoutMissingLines(result);
+        KeepLinesInTheirBook(_dbPath, result);
+        return WithTexts(result, result.Results.ConvertAll(h => h.LineId));
     }
 
-    /// <summary>Vectors of another library release: lines this library no longer has are left out.</summary>
-    private static SemanticSearchResult WithoutMissingLines(SemanticSearchResult result)
+    /// <summary>A pack names a line by its id alone, and its library may be another release than this one: a hit is kept
+    /// only when the library has that line, in the very book the pack has it in.</summary>
+    internal static void KeepLinesInTheirBook(string dbPath, SemanticSearchResult result)
     {
-        var there = new HashSet<long>(result.SnippetTexts.Select(t => t.LineId));
+        if (result.Results.Count == 0) return;
+        var bookOf = new Dictionary<long, long>(result.Results.Count);
+        foreach (var (line, book, _) in new KitveiHakodesh.Core.SeforimDb.SeforimDbQueries(dbPath).ReadLineAnchors(result.Results.ConvertAll(h => h.LineId)))
+            bookOf[line] = book;
         for (int i = result.Results.Count - 1; i >= 0; i--)
-            if (!there.Contains(result.Results[i].LineId)) { result.Results.RemoveAt(i); result.Scores.RemoveAt(i); }
-        return result;
+            if (!bookOf.TryGetValue(result.Results[i].LineId, out long book) || book != result.Results[i].BookId)
+            {
+                result.Results.RemoveAt(i);
+                result.Scores.RemoveAt(i);
+            }
     }
 
     private SemanticSearchResult WithTexts(SemanticSearchResult result, List<long> ids)
@@ -267,7 +303,7 @@ public sealed class SemanticSearcher : IDisposable
     /// or unreadable, a recipe this build does not implement.</summary>
     private static bool IsOtzariaFailure(Exception e) =>
         e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or NotSupportedException
-            or VectorSetException or Microsoft.Data.Sqlite.SqliteException;
+            or Microsoft.Data.Sqlite.SqliteException;
 
     /// <summary>The error of a search that waits for its index (the page says the index is being built).</summary>
     public const string IndexBuilding = "indexBuilding";

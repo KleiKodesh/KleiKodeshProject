@@ -1,4 +1,4 @@
-//! oxv-ref <set dir> <queries.f32> <out.txt>: (and the install parity's commands, install_parity.rs) the set's info, sampled decoded vectors, and scans of every query
+//! oxv-ref <set dir> <queries.f32> <out.txt>: the set's info, sampled decoded vectors, and scans of every query
 //! (all books, k 1 / 150 / 2000, two book filters, one thread) in the text form OxvParityCheck.cs writes too.
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -8,8 +8,6 @@ use std::time::Instant;
 use seforim_vectors::oxv::OxvFile;
 use seforim_vectors::scan::{ScanPenalties, ScanRequest, SlotRef, VectorHit};
 use seforim_vectors::set::SegmentSet;
-
-mod install_parity;
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -84,14 +82,6 @@ fn gen(dir: &Path, codec: &str) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    match args[1].as_str() {
-        // the install / compact / verify parity (OxvInstallParityCheck.cs)
-        "gen-release" => return install_parity::gen_release(Path::new(&args[2]), &args[3]),
-        "steps" => return install_parity::run(&args[2], Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5])),
-        "lock-hold" => return install_parity::lock_hold(Path::new(&args[2]), args[3].parse().expect("seconds")),
-        "lock-try" => return install_parity::lock_try(Path::new(&args[2])),
-        _ => {}
-    }
     if args[1] == "gen" {
         gen(Path::new(&args[2]), &args[3]);
         return;

@@ -8,23 +8,25 @@ import type { BookSelectionRule, FtsSnippetText } from './seforimApi'
 import type { FullTextSearchResult } from '@/features/full-text-search/fullTextSearchTypes'
 
 export interface SemanticPackProgress {
-  /** idle, listing, downloading, verifying, unpacking, staged, installed, failed, cancelled, uptodate, none, busyElsewhere */
+  /** idle, listing, downloading, verifying, unpacking, staged, installed, failed, cancelled, uptodate, none, busyElsewhere, removed, damaged */
   phase: string
   done: number
   total: number
   tag: string
   error?: string | null
-  /** A failed install from a folder: fullTextSearch.semantic.folder.error.* */
+  /** Why an install failed: fullTextSearch.semantic.folder.error.* */
   errorCode?: string | null
   needsRestart: boolean
 }
 
-/** The engine's check-only plan of a mirror folder (Otzaria's mirror tool), shown before installing from it. */
+/** What a folder would install (Otzaria's mirror, or Pardes's pack), shown before installing from it. */
 export interface SemanticFolderPlan {
   /** '' when the picker was closed */
   mirrorDir: string
   ok: boolean
   upToDate: boolean
+  /** Pardes's pack number; 0 for Otzaria's vectors */
+  pack: number
   releases: { tag: string, from?: number | null, to: number, bytes: number }[]
   bytes: number
   modelBytes: number
@@ -79,6 +81,16 @@ export interface SemanticSearchStatus {
   ready: boolean
   /** The pack is this app's to delete (never another app's own copy). */
   canRemove: boolean
+  /** What removing would free. */
+  removableBytes: number
+  /** The vectors are of another version of Otzaria's library than the open one: lines changed since are not found. */
+  vectorsBehind: boolean
+  /** Why the last check for a download failed: fullTextSearch.semantic.checkError.*; null when it did not. */
+  checkErrorCode?: string | null
+  /** For the log. */
+  checkError?: string | null
+  /** What a folder to install from holds for this library: otzaria (its mirror), pardes (its bundle); '' = nothing can be installed. */
+  folderInstall: string
   modelAttribution: string
   progress: SemanticPackProgress
   feedback: SemanticFeedbackState
@@ -98,12 +110,12 @@ export const semanticStatus = () => serviceCall<SemanticSearchStatus>('semanticS
 export const semanticCheckUpdates = () => serviceCall<SemanticSearchStatus>('semanticCheckUpdates')
 export const semanticInstall = () => serviceCall<SemanticPackProgress>('semanticInstall')
 export const semanticCancelInstall = () => serviceCall<SemanticPackProgress>('semanticCancelInstall')
-/** Opens the folder picker, then reads the folder's plan; nothing is written. */
-export const semanticFolderCheck = () => serviceCall<SemanticFolderPlan>('semanticFolderCheck', { mirrorDir: '' })
+/** Opens the folder picker (its title: `title`), then reads the folder's plan; nothing is written. */
+export const semanticFolderCheck = (title: string) => serviceCall<SemanticFolderPlan>('semanticFolderCheck', { mirrorDir: '', title })
 /** Installs from the folder whose plan was shown; progress arrives on semanticProgressStream. */
 export const semanticFolderInstall = (mirrorDir: string) => serviceCall<SemanticPackProgress>('semanticFolderInstall', { mirrorDir })
-/** Deletes the pack to free the disk; it can be downloaded again. */
-export const semanticRemove = () => serviceCall<{ freed: number, error: string }>('semanticRemove')
+/** Deletes the pack to free the disk; it can be downloaded again. errorCode: '' = done, else fullTextSearch.semantic.removeError.*; error is for the log. */
+export const semanticRemove = () => serviceCall<{ freed: number, errorCode: string, error: string }>('semanticRemove')
 
 export function semanticSearch(query: string, selection: BookSelectionRule[], atBookIds: number[] | null) {
   return serviceCall<SemanticSearchResult>('semanticSearch', {
@@ -125,8 +137,9 @@ export async function semanticGrades(query: string): Promise<Map<number, number>
 
 export const semanticSetConsent = (consent: boolean, publish: boolean) =>
   serviceCall<SemanticFeedbackState>('semanticFeedbackConsent', { consent, publish })
-export const semanticSendFeedback = () => serviceCall<{ sent: number, error: string }>('semanticFeedbackSend')
-export const semanticDeleteFeedback = () => serviceCall<{ sent: number, error: string }>('semanticFeedbackDelete')
+/** errorCode: '' = done, else fullTextSearch.semantic.feedbackError.*; error is for the log. */
+export const semanticSendFeedback = () => serviceCall<{ sent: number, errorCode: string, error: string }>('semanticFeedbackSend')
+export const semanticDeleteFeedback = () => serviceCall<{ sent: number, errorCode: string, error: string }>('semanticFeedbackDelete')
 
 export function semanticProgressStream(signal?: AbortSignal) {
   return serviceStream<SemanticPackProgress>('semanticProgressStream', {}, signal)
