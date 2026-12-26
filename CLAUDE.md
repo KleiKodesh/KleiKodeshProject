@@ -85,6 +85,22 @@ portable, dev). Registry settings and file associations are outside this rule; a
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff: as in the orchestrator skill.
 
+# GitHub Actions: shared by all sessions (user, 2026-12-26)
+
+All sessions use the same account, about 20 jobs at once. For every session, in every repo:
+- While working on one thing run only its own test (a workflow's inputs choose it); the full set once, before landing.
+- First look at what runs (`gh api ".../actions/runs?status=in_progress"`, `queued`). Never start a second run of the same
+  commit and inputs. Cancel your own run when a newer commit replaces it; never another session's: write to that session.
+- Group changes so that one run covers them. Read a red log before running again; re-run only failed jobs.
+- A workflow you write or change: build once and share the result with jobs side by side; keep what a build or a download
+  needs in a cache whose key follows its content; long installs beside the build, not before it; a time limit on every
+  job; `concurrency` that cancels what a newer push replaces; push triggers with `branches`, not only `paths` (the first
+  push of a new branch starts every job). Splitting stops paying where the setup (1-2 min) is as long as the test.
+- A speed comparison keeps both sides in one job on one runner. Every check still runs: faster never means fewer.
+- Questions to real Word: the one open run (`scripts/ask-word.sh`, below), never an installation of your own.
+- In Claude cloud the session "notebook editor" coordinates the runs: tell it (`send_message`) before a run of over
+  30 minutes or more than 5 jobs, and ask it for help with a slow workflow. If it is archived, these rules are enough.
+
 # Lazy loading / windowed = all the way down (VITAL, user 2026-12-11)
 
 "Lazy loading" and "windowed" mean every layer: UI, service AND the database read. The service
