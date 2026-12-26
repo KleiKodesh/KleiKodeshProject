@@ -485,7 +485,7 @@ async function main() {
       consoleErrors.length = 0                           // the notebook's were judged by its own check
       await ownFiles.beforeCrash(page, consoleErrors)
     }
-    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
+    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, hostPid: started.find((s) => s.name === 'host').child.pid, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
     if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
   })
 

@@ -3,6 +3,7 @@
  *   #388 Ctrl+W on the last tab leaves the app open with a home tab.
  *   #389 the home page's search box holds the focus (caret ready to type).
  *   #467 the taskbar menu holds the workspaces beside all ten recent items (jump-list-check.ps1).
+ *   #462 a workspace switch leaves the window at its place, size and maximized state (window-place.ps1).
  */
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -34,7 +35,16 @@ const homeSearchFocus = (page) => page.evaluate(() => {
   return { found: false, focused: false }
 })
 
-export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir }) {
+/** The app's windows on screen, [{ handle, maximized, left, top, width, height }] (the free place of a maximized one); `set` first places the only one. */
+function appWindows(hostPid, set = '') {
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'window-place.ps1')
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-HostPid', String(hostPid), ...(set ? ['-Set', set] : [])],
+    { encoding: 'utf8', timeout: 60_000 })
+  if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
+  return JSON.parse(r.stdout)
+}
+
+export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir, hostPid }) {
   await check('#388 Ctrl+W on every tab leaves the app open with a home tab', async () => {
     let presses = 0
     for (let { count } = await tabsNow(page); count > 0 && presses < 20; presses++) {
@@ -71,5 +81,33 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir 
       { encoding: 'utf8', timeout: 60_000 })
     if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
     return r.stdout.trim()
+  })
+
+  await check('#462 a workspace switch keeps the window at its place, size and maximized', async () => {
+    const placeText = (w) => `${w.maximized ? 'maximized, free place ' : ''}${w.left},${w.top} ${w.width}x${w.height}`
+    /** Switches the workspace as the menu does; the one window the page opened again. */
+    const switchTo = async (id) => {
+      const before = appWindows(hostPid).map((w) => w.handle)
+      await page.evaluate((wanted) => { setTimeout(() => void window.__khTest.switchWorkspaceAndReload(wanted), 0) }, id)
+      await waitFor(`workspace ${id} loaded`, () => page.evaluate((wanted) => window.__khTest?.workspaceStore.activeId === wanted && document.readyState === 'complete', id))
+      return waitFor('the window opened again', () => {
+        const now = appWindows(hostPid)
+        return now.length === 1 && !before.includes(now[0].handle) ? now[0] : false
+      }, 60_000, 500)
+    }
+    const { first, second } = await page.evaluate(async () => {
+      const store = window.__khTest.workspaceStore
+      return { first: store.activeId, second: (await store.createWorkspace('issue 462')).id }
+    })
+    const told = []
+    // not the default 1000x750, and inside the runner's 1024x768 screen
+    for (const [set, to] of [['normal', second], ['maximized', first]]) {
+      const [left] = appWindows(hostPid, set)
+      const back = await switchTo(to)
+      if (placeText(back) !== placeText(left)) throw new Error(`${set}: was ${placeText(left)}, came back ${placeText(back)}`)
+      if (back.maximized !== (set === 'maximized')) throw new Error(`${set}: the window was not set (${placeText(back)})`)
+      told.push(placeText(back))
+    }
+    return told.join('; ')
   })
 }
