@@ -5,8 +5,9 @@ on:
   push:
     branches: ['check/**']
   workflow_dispatch:
+# Two jobs side by side: neither needs anything of the other's.
 jobs:
-  check:
+  service:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -48,6 +49,13 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --notesbook-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fts-shared-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --otzaria-index-selftest
+
+  frontend:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - name: Type check the frontend
@@ -56,6 +64,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run type-check
       - name: Unit tests of the frontend (vitest)
+        if: ${{ !cancelled() }}   # a type error must not hide a failing test
         working-directory: KitveiHakodesh/vue-frontend
         run: npm test
       # The word-delete Unicode tables are generated from ICU's data at a pinned revision: regenerated, they must match.
