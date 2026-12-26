@@ -640,6 +640,22 @@ describe('a selection put back, its rows not drawn yet, then Ctrl+Shift+End or H
     expect(t.file()).toEqual(file)
     expect(showToast).not.toHaveBeenCalled()
   })
+
+  it.each([['End', ['z', 'Y']], ['Home', ['Yz', 'mnop']]] as const)('an Enter, then Ctrl+Shift+%s before its new row is drawn: from the new paragraph', async (key, file) => {
+    vi.mocked(showToast).mockClear()
+    const t = setUp([items('zz'), items('mnop')], () => wait(4))
+    t.click(0, 1)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await wait(5)
+    t.state.mountsRows = true
+    t.refresh()
+    await vi.waitFor(() => expect(t.isIdle()).toBe(true), { timeout: 3000 })
+    expect(t.file()).toEqual(file)
+    expect(showToast).not.toHaveBeenCalled()
+  })
 })
 
 it('what the rows do not show yet is kept for each paragraph once, however many keys are typed in it', async () => {
