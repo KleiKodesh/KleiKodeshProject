@@ -257,8 +257,14 @@ export function useFastDocViewPagedEditing(options: {
     layerOf.set(page, page.parentElement)
     adoptTypedCopy(page)
     options.editor()?.keepCaret()
-    // the page of a caret whose line no page showed
-    showCaret()
+    // the page of a caret whose line no page showed. One without the caret's block shows no line of it: its place is not measured then, which lays out all
+    // that was drawn so far (a third of the frame that brings pages in below the caret; VS Code reads the caret's place once a frame: viewCursor.ts _prepareRender)
+    const selection = hostWindow.getSelection()
+    const holds = (node: Node | null | undefined) => {
+      const block = elementOf(node)?.closest<HTMLElement>(PAGE_BLOCK)
+      return !!block && !!page.querySelector(`.paged-block[data-block="${block.dataset.block}"]`)
+    }
+    if (holds(selection?.focusNode) || (!selection?.isCollapsed && holds(selection?.anchorNode))) showCaret()
   }
 
   /**
