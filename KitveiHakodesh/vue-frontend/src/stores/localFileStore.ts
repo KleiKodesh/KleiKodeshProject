@@ -269,6 +269,13 @@ export const useLocalFileStore = defineStore('localFile', () => {
     },
   )
 
+  /** Another document takes this tab over: the download or conversion it waited for no longer reports to it, nor does its failure. */
+  function releaseTabFile(tabId: string) {
+    _converting.delete(tabId)
+    stopHbProgressPoll(tabId)
+    clearDownloadFailure(tabId)
+  }
+
   /** Navigate the active tab to /pdf-view immediately, showing the converting placeholder. */
   function startLocalFileConversion(fileName: string, filePath: string, openInNewTab = false) {
     const route: TabRoute = '/pdf-view'
@@ -815,6 +822,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
     startHbDownload,
     finishHbDownload,
     cancelHbDownload,
+    releaseTabFile,
     openHbBook,
     restoreTab,
     openFromHistory,

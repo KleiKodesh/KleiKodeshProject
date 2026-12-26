@@ -156,8 +156,7 @@ async function onBookClick(book: RelatedBook, event?: MouseEvent) {
 /** In the other pane of this tab; a PDF there with unsaved edits asks first. */
 function openBeside(partial: Parameters<typeof tabStore.showBeside>[1]) {
   const tabId = paneNavigation.activeTabId
-  const tab = tabStore.tabs.find((t) => t.id === tabId)
-  const otherId = tab?.splitOf ?? (tab ? tabStore.splitPaneOf(tab.id)?.id : undefined)
+  const otherId = tabStore.otherPaneOf(tabId)
   const show = () => tabStore.showBeside(tabId, partial)
   if (otherId && tabStore.guardPdfLeave(otherId, show)) return
   show()

@@ -2,7 +2,12 @@
  * `--issue-checks` of the hosted rig: live checks for closed GitHub issues, in the real desktop host.
  *   #388 Ctrl+W on the last tab leaves the app open with a home tab.
  *   #389 the home page's search box holds the focus (caret ready to type).
+ *   #467 the taskbar menu holds the workspaces beside all ten recent items (jump-list-check.ps1).
  */
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 /** Ctrl+W as the reader presses it: a real keydown in the window the active tab is drawn in (every window is drawn by the page). */
 const pressCtrlW = (page) => page.evaluate(() => {
   const wins = window.__khTest.allHostWindows?.() ?? [window]
@@ -29,7 +34,7 @@ const homeSearchFocus = (page) => page.evaluate(() => {
   return { found: false, focused: false }
 })
 
-export async function runIssueChecks({ page, check, waitFor, hostAlive }) {
+export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir }) {
   await check('#388 Ctrl+W on every tab leaves the app open with a home tab', async () => {
     let presses = 0
     for (let { count } = await tabsNow(page); count > 0 && presses < 20; presses++) {
@@ -58,5 +63,13 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive }) {
       return s.found && s.focused ? s : false
     }, 15_000)
     return f ? 'focused' : ''
+  })
+
+  await check('#467 the taskbar menu holds the workspaces beside ten recent items', async () => {
+    const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'jump-list-check.ps1')
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, '-HostDir', hostDir],
+      { encoding: 'utf8', timeout: 60_000 })
+    if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
+    return r.stdout.trim()
   })
 }

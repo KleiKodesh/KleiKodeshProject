@@ -469,7 +469,7 @@ namespace KitveiHakodeshDesktopApp
             string candidate = args[1];
             // Order matters only for clarity: a URL can never be an existing file path.
             if (HostLink.TryParse(candidate) != null || DailyLearningLink.TryParse(candidate) != null
-                || RecentLocationLink.TryParse(candidate) != null) return candidate;
+                || RecentLocationLink.TryParse(candidate) != null || WorkspaceLink.TryParse(candidate) != null) return candidate;
             return File.Exists(candidate) ? candidate : null;
         }
 
