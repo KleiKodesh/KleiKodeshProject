@@ -24,6 +24,7 @@ import {
   FAST_DOC_VIEW_DOCUMENT_EDGE, isEditRefused, NO_EDIT_HISTORY,
   type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
+import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { pastedTextLines } from './fastDocViewPasteText'
 import { afterEmptyDrawnPart, alignDrawing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER } from '@/features/notebooks/notebookDomText'
@@ -33,7 +34,6 @@ import { caretAfterTextChange, followedPlace, followedRange, followedSelection, 
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
-import { typedServiceError } from '@/webview-host/serviceClient'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
@@ -133,12 +133,6 @@ export interface FastDocViewReplayedInput {
   opens?: number
   /** `viewSent` when the key was pressed: its caret comes into view unless the view was sent elsewhere after that. */
   sent?: number
-}
-
-/** The refusal reasons the page names (DocxEditRefusal); any other is 'Other'. ChangedOutside: a big file changed on disk during edits. */
-const EDIT_REFUSAL_REASONS = ['Field', 'TrackedChange', 'Style', 'StyleName', 'ChangedOutside', 'NotRectangle', 'TooManyColumns'] as const
-export function editRefusalReason(told: unknown): (typeof EDIT_REFUSAL_REASONS)[number] | 'Other' {
-  return (EDIT_REFUSAL_REASONS as readonly unknown[]).includes(told) ? told as (typeof EDIT_REFUSAL_REASONS)[number] : 'Other'
 }
 
 export function useFastDocViewEditor(options: {
@@ -1087,18 +1081,26 @@ export function useFastDocViewEditor(options: {
     }).finally(() => { drawingAgain = null })
   }
 
+  /** An edit was not made because it is not to be: an answer, no failure. */
+  const isAnswer = (error: unknown) => error instanceof RefusedEdit || isEditRefused(error)
+  /** What the user is told when an edit was not made. */
+  function failureText(error: unknown): string {
+    if (error instanceof FastDocViewTextChanged) return t('notebooks.textChanged')
+    const isPlace = isAnswer(error) || error instanceof FastDocViewPlaceOutsideParagraph
+    return documentRefusal(error, t) ?? (isPlace ? t('notebooks.cannotEditHere') : messageOf(error))
+  }
+
   /** A drawn edit failed: the page shows what the file does not hold; drawn from the file again. */
   function drawnEditFailed(error: unknown): void {
     // after a failed one the owner skips the rest until the page is drawn from the file: that runs, or it failed and is tried again
     if (error instanceof FastDocViewEditSkipped) return drawAgain()
-    const isChanged = error instanceof FastDocViewTextChanged
     noteRefused()      // the keys that wait behind it were typed in what it drew
-    console.error('[FastDocView] an edit could not be saved', error)
+    console[isAnswer(error) ? 'warn' : 'error']('[FastDocView] an edit could not be saved', error)
     typing = null
     typedRootDirty()
     sentInFlight.allUnknown()        // drawn from the file again: the flights still out land later (and go then)
     lastTyping = null
-    showToast(error instanceof RefusedEdit ? t('notebooks.cannotEditHere') : isChanged ? t('notebooks.textChanged') : messageOf(error), { variant: 'error', duration: 6000 })
+    showToast(failureText(error), { variant: 'error', duration: 6000 })
     drawAgain()
   }
   const sendTypingSoon = useDebounceFn(() => sendTyping(), 100, { maxWait: 500 })
@@ -1944,7 +1946,8 @@ export function useFastDocViewEditor(options: {
   /**
    * The editor's own selection is still drawn, and something else is selected: the user moved it with nothing said before (the handles of a touch screen, a screen reader; a press and a key
    * say so, userMovedCaret). An end whose drawing is gone (its row drawn again) is no move: it is selected again (keepCaret). VS Code takes a selection its text area reports, when no
-   * mouse or key made it, as the cursor's own too (textAreaEditContext.ts onSelectionChangeRequest: viewController.setSelection).
+   * mouse or key made it (a Braille display), as the cursor's own too: textAreaEditContextInput.ts _installSelectionChangeListener (Chrome; not while composing, nor
+   * within 100 ms of its own change), textAreaEditContext.ts onSelectionChangeRequest -> viewController.setSelection.
    */
   function isMovedUntold(): boolean {
     const root = host.value, was = drawnSelection
@@ -1953,7 +1956,13 @@ export function useFastDocViewEditor(options: {
     const isInRow = (node: Node) => root.contains(node) && !!elementOfNode(node)?.closest(BLOCK_ROW)
     if (!now || !isInRow(now.startContainer) || !isInRow(now.endContainer)) return false
     // (an end in no row, its own is not drawn: the rows beside it come and go)
-    const isMoved = (node: Node, offset: number, nowNode: Node, nowOffset: number) => isInRow(node) ? node !== nowNode || offset !== nowOffset : node === root
+    // the same place in another drawing of its block is no move (a block cut between two pages is drawn on both, useFastDocViewPagedEditing.ts showCaret)
+    const isSameText = (node: Node, offset: number, nowNode: Node, nowOffset: number) => {
+      const from = placeOf(node, offset), to = placeOf(nowNode, nowOffset)
+      return !!from && !!to && samePlace(from, to)
+    }
+    const isMoved = (node: Node, offset: number, nowNode: Node, nowOffset: number) => !isInRow(node) ? node === root
+      : (node !== nowNode || offset !== nowOffset) && !isSameText(node, offset, nowNode, nowOffset)
     return isMoved(was.startContainer, was.startOffset, now.startContainer, now.startOffset) || isMoved(was.endContainer, was.endOffset, now.endContainer, now.endOffset)
   }
   const keptPlace = () => landingPlace() ?? caretPlace.value ?? selectionMade.value?.[1] ?? null
@@ -1964,6 +1973,7 @@ export function useFastDocViewEditor(options: {
     const root = host.value
     if (!place || !root || hostWindow.document.activeElement !== root) return
     if (composeBox) return      // (the IME's caret: taken out of the box, Chromium ends the composition and tells nothing; tried in Chrome, 2026-12-25)
+    if (isMovedUntold()) return      // (its selectionchange, a task of its own, is still to come)
     if (selectionMade.value && !compositionStart) { keepSelectionMade(...selectionMade.value); return }
     if (virtual) return      // (select all: no caret to keep)
     const selection = hostWindow.getSelection()
@@ -2761,18 +2771,18 @@ export function useFastDocViewEditor(options: {
         editTrail('place outside the paragraph', () => ({ first: error.first, last: error.last, detail: error.detail }))
         if (import.meta.env.DEV) console.warn('[FastDocView] an edit place was past the paragraph\'s text: drawn from the file again', { first: error.first, last: error.last, detail: error.detail })
         fastDocument.refetchRange(error.first, error.last)
-        showToast(t('notebooks.cannotEditHere'))      // what was typed or pasted is not in the text: told, never silently lost
+        showToast(failureText(error))      // what was typed or pasted is not in the text: told, never silently lost
         return
       }
-      if (error instanceof RefusedEdit || isEditRefused(error)) showToast(t('notebooks.cannotEditHere'))
+      if (isAnswer(error)) showToast(failureText(error), documentRefusal(error, t) === null ? undefined : { variant: 'error', duration: 6000 })
       else if (error instanceof FastDocViewTextChanged) {
         noteRefused()
         if (caretMoves === moves) deselect()      // else the user chose another place since
-        showToast(t('notebooks.textChanged'), { variant: 'error', duration: 6000 })
+        showToast(failureText(error), { variant: 'error', duration: 6000 })
       }
       else {
         console.error('[FastDocView] edit failed', error)
-        showToast(messageOf(error), { variant: 'error', duration: 6000 })
+        showToast(failureText(error), { variant: 'error', duration: 6000 })
       }
     }
   }
@@ -4965,8 +4975,8 @@ export function useFastDocViewEditor(options: {
   /** The service refused a format / style / table edit: its reason shown; other errors go on to the usual message. */
   function formatRefusal(error: unknown, message: 'refused' | 'refusedTable' | 'refusedInsertTable' = 'refused'): string | null {
     if (!isEditRefused(error)) return null
-    const reason = editRefusalReason(typedServiceError(error)!.data.reason)
-    return t(`fastDocView.formatBar.${message}`, { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
+    const reason = editRefusalReason(error)
+    return documentRefusal(error, t) ?? t(`fastDocView.formatBar.${message}`, { reason: t(`fastDocView.formatBar.refusedReason.${reason}`) })
   }
 
   /** Counts the user's edits, caret moves and clicks in the text: a selection put back after formatting never overrides one. */
@@ -5402,10 +5412,9 @@ export function useFastDocViewEditor(options: {
             await editHere(styleName === null ? { action: 'deleteStyle', block, styleId } : { action: 'renameStyle', block, styleId, styleName })
             if (styleName === null) before = drawnBefore      // a new name draws nothing otherwise
           } catch (error) {
-            const typed = typedServiceError(error)
-            if (typed === null || !isEditRefused(error)) throw error
-            const isName = editRefusalReason(typed.data.reason) === 'StyleName'
-            showToast(t(`fastDocView.stylesGroup.${isName ? 'renameRefused' : 'notChanged'}`), { variant: 'error', duration: 6000 })
+            if (!isEditRefused(error)) throw error
+            const isName = editRefusalReason(error) === 'StyleName'
+            showToast(documentRefusal(error, t) ?? t(`fastDocView.stylesGroup.${isName ? 'renameRefused' : 'notChanged'}`), { variant: 'error', duration: 6000 })
           }
           return null
         } finally {

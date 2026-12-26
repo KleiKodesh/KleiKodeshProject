@@ -88,9 +88,10 @@ export interface FastDocViewSaveResult {
 /** The service's error when the file changed on disk while unsaved edits are held (the copy stays open). */
 export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
 /**
- * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
- * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), ChangedOutside (a big
- * file changed on disk during edits), Other.
+ * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`. The reason (data `reason`, FastDocView's DocxEditRefusal)
+ * is the place's: Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), StyleName (a name taken, or no style's name),
+ * NotRectangle and TooManyColumns (table cells), Lists (a damaged numbering part), Other; or the document's, which takes no edit anywhere: ChangedOutside (a big file changed
+ * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB). Data `block`: refusedBlock.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
@@ -117,7 +118,7 @@ export type FastDocViewEditAction =
   | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
-  /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the `length` characters there. `fieldRemoved` tells which. */
+  /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the character there, as long as the document says it is. `fieldRemoved` tells which, `deletedLength` the length. */
   | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
@@ -494,8 +495,8 @@ export async function fastDocViewNoteText(documentId: string, block: number, ord
  * the edit itself would (FAST_DOC_VIEW_EDIT_REFUSED): the service only answers so, the call did not fail.
  */
 export async function fastDocViewParagraphText(documentId: string, block: number, keepsCodes = false): Promise<string> {
-  const read = await serviceCall<{ text: string; refusedReason?: string | null; refusedMessage?: string | null }>('fastDocViewParagraphText', { documentId, block, keepsCodes })
-  if (read?.refusedReason) throw new ServiceError(read.refusedMessage ?? '', FAST_DOC_VIEW_EDIT_REFUSED, { reason: read.refusedReason })
+  const read = await serviceCall<{ text: string; refusedReason?: string | null; refusedMessage?: string | null; refusedKeptAt?: string | null }>('fastDocViewParagraphText', { documentId, block, keepsCodes })
+  if (read?.refusedReason) throw new ServiceError(read.refusedMessage ?? '', FAST_DOC_VIEW_EDIT_REFUSED, { reason: read.refusedReason, ...(read.refusedKeptAt && { keptAt: read.refusedKeptAt }) })
   return read?.text ?? ''
 }
 

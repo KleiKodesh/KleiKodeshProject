@@ -5,6 +5,7 @@ import { effectScope, ref } from 'vue'
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE, FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
@@ -2150,6 +2151,43 @@ describe('a save with nothing new to put in, a save that cannot read', () => {
   })
 })
 
+describe('an edit not made is told by its kind, drawn already or not', () => {
+  const refused = (reason: string, data = {}) => new ServiceError(`FastDocViewEditRefused:${reason}: detail`, FAST_DOC_VIEW_EDIT_REFUSED, { reason, block: '-1', ...data })
+  const kept = 'C:\\books\\journal'
+  const kinds: [string, () => Error, string, 'warn' | 'error'][] = [
+    ['a field', () => refused('Field'), t('notebooks.cannotEditHere'), 'warn'],
+    ['a place of no named reason', () => refused('Other'), t('notebooks.cannotEditHere'), 'warn'],
+    ['the file changed on disk, the edits kept', () => refused('ChangedOutside', { keptAt: kept }), t('fastDocView.notEdited.changedOutsideKept', { path: kept }), 'warn'],
+    ['the file changed on disk', () => refused('ChangedOutside'), t('fastDocView.notEdited.changedOutside'), 'warn'],
+    ['still indexed', () => refused('Indexing'), t('fastDocView.notEdited.indexing'), 'warn'],
+    ['another version\'s edits wait', () => refused('WaitingEdits'), t('fastDocView.notEdited.waitingEdits'), 'warn'],
+    ['too big', () => refused('TooBig'), t('fastDocView.notEdited.tooBig'), 'warn'],
+    ['a fault of ours', () => new Error('The edited block could not be read.'), 'The edited block could not be read.', 'error'],
+  ]
+  for (const [what, error, text, level] of kinds) {
+    it(`${what}: an edit asked`, async () => {
+      const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const doc = setUp(['אב', 'גד'])
+      doc.caretAt(1, 2)
+      doc.session.edit.mockImplementationOnce(async () => { throw error() })
+      await doc.editor.pasteContent(['קר'])
+      await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(showToast).mock.calls[0]![0]).toBe(text)
+      expect(failed.mock.calls.some(([told]) => told === '[FastDocView] edit failed')).toBe(level === 'error')
+      failed.mockRestore()
+    })
+    it(`${what}: an edit drawn already`, () => {
+      const failed = vi.spyOn(console, 'error').mockImplementation(() => {}), warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      setUp(['אב', 'גד']).editor.forTests.drawnEditFailed(error())
+      expect(vi.mocked(showToast).mock.calls.map(([told]) => told)).toEqual([text])
+      const isTold = (spy: typeof failed) => spy.mock.calls.some(([told]) => told === '[FastDocView] an edit could not be saved')
+      expect([isTold(failed), isTold(warned)]).toEqual([level === 'error', level === 'warn'])
+      failed.mockRestore()
+      warned.mockRestore()
+    })
+  }
+})
+
 describe('an Enter the page drew, refused', () => {
   it('a key that waits behind it is not typed, and is told; the next one goes where the Enter was', async () => {
     const t = setUp(['אב', '1234'])
@@ -2673,6 +2711,43 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
       await t.idle()
       expect(t.edits.at(-1)).toMatchObject({ block: from[0], offset: from[1], lines: ['x'] })
     })
+
+  it('moved, the Pages view keeping the caret before the move is told (selectionchange is a task of its own): the user\'s stays', async () => {
+    const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+    const text = t.rootOf(0)!.firstChild!
+    getSelection()!.setBaseAndExtent(text, 1, text, 3)
+    t.editor.keepCaret()
+    expect(getSelection()!.toString()).toBe('בג')
+    document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('בג')
+  })
+
+  it('an end the Pages view moved to its block\'s drawing on the next page is no move of the user\'s: selected again', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    const other = t.rootOf(1)!.closest('[data-index]')!.cloneNode(true) as HTMLElement
+    t.host.append(other)
+    getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 1, other.querySelector('p')!.firstChild!, 4)      // (showCaret)
+    document.dispatchEvent(new Event('selectionchange'))
+    other.remove()
+    t.drawRow(1)
+    document.dispatchEvent(new Event('selectionchange'))      // (before the page keeps the caret: what the drawing left of it is not the selection)
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+  })
 
   it('its rows drawn again, no one having moved it: selected again', async () => {
     const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
