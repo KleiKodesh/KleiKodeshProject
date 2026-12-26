@@ -219,6 +219,10 @@ Kitvei HaKodesh - never just "the update" or "the code" (user, 2026-12-24).
 "Take care of issue #N" means the whole loop, no further asking: fix, test (targeted check that
 reproduces the issue, then passes), commit + push, then close the issue with a Hebrew comment that
 says what was fixed, links the fix commit, and asks the user to tell us if it is fixed in the next version.
+Every comment Claude posts on GitHub (issue or PR) says that Claude wrote it, since it goes up under the user's account
+(user, 2026-12-27). Last lines of the body, before posting:
+`---`
+`<sub>תגובה זו נכתבה על ידי Claude (בינה מלאכותית), ולא על ידי המפתח עצמו.</sub>`
 Session title: the issue's own title (in its language), never "issue #N" or "Fix #N".
 
 # Notebook editor (FastDocView editing)
