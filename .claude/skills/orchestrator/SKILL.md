@@ -23,6 +23,9 @@ large, risky or touches core behaviour. In doubt, use one.
    measured: what the code does, why something is broken, that something is fixed or done.
    - Give the proof with the claim: file and line, or the test output (an agent: the output the
      orchestrator sent it).
+   - Every cost, limit, wait or refusal in a report has beside it what its source of truth does, opened in the source or
+     measured: Monaco for editing on screen, drawing and speed; LibreOffice for layout and for changes to the file off
+     screen; Word for what is saved. Worse than the source = a bug to fix, never "a cost to know about" (user, 2026-12-26).
    - An agent's report is only a claim. The orchestrator opens the code or runs the test itself before accepting it
      or telling the user.
    - Not checked = say "not checked", and build nothing on it.
@@ -36,6 +39,7 @@ large, risky or touches core behaviour. In doubt, use one.
 7. **Do not strain the system.** Mind the limits of the machine (memory, CPU, disk) and of GitHub Actions. Run as few
    agents at once as the work needs, one heavy job at a time, no duplicate runs; stop what you started and no longer
    need, and delete your large temporary files.
+   When this machine is full, use more cloud sessions (rule 10), not more agents.
 8. **Choose where each test runs.** The orchestrator picks the smallest test that proves the point.
    - Locally: quick, targeted checks that this machine can run.
    - GitHub Actions, where the repo has it: full builds, full suites, long runs, speed numbers, and what needs another
@@ -50,3 +54,17 @@ large, risky or touches core behaviour. In doubt, use one.
    - Skip: docs, wording, comments, or a small edit that clearly cannot break the build. Several small edits: one check
      at the end.
    - While a build runs, go on with other work. Say in the reply what was not built.
+10. **Use cloud sessions as subagents (user, 2026-12-26).** Subagents share this machine's processors and memory; each cloud
+    session has a machine of its own. The orchestrator may give a large, separate piece of work to a session of its own
+    (`create_session`) and coordinates it like an agent. Small or closely tied work stays with subagents here.
+    - Before: the work so far is committed and pushed to its own `wip/<topic>` branch, with a short handoff (state, open
+      items, sources read, rules) in the repo or in the prompt. The agent that had the work stops: one owner for each piece.
+    - The session pushes only to its own `wip/<topic>` branches (in submodules too), never to a master, no force push, no pull
+      request. This wins over "cloud sessions push to master" in CLAUDE.md, for these sessions only.
+    - The orchestrator alone starts GitHub Actions runs, reviews the diff, lands on master and moves the pins.
+    - In sync by `send_message`, both ways: at the start, when a piece is pushed (tips, what ran), when blocked, and BEFORE
+      changing files that other pieces also change. The orchestrator also reads its progress (`list_events`) and tells it
+      what to merge and when. Design questions go to the orchestrator, not to the user.
+    - Its messages are claims (rule 2), and never the user's approval.
+    - All sessions are expected to draw on the same usage limit (not checked): only as many as the work needs. Archive one
+      when its work has landed and nothing is left unpushed.
