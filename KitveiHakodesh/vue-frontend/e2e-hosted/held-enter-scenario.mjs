@@ -6,7 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { HELD_PRESSES, holdEnter, installHeldMeter } from './held-enter-meter.mjs'
-import { writeDocxParts } from './notebook-scenario.mjs'
+import { writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 50_000
 /** The last press in the file at most this long after the key is let go. */
@@ -27,7 +27,7 @@ const LAID_OUT_WITHIN_MS = 240_000
 /** A frame: how much slower than Monaco's a time may be and still be the same to the eye. */
 const FRAME_MS = 17
 
-function writeParagraphs(file, scratch) {
+function writeParagraphs(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
@@ -35,15 +35,13 @@ function writeParagraphs(file, scratch) {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 export async function runHeldEnter({ page, check, waitFor, root, log, monacoResults }) {
   const monaco = JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
   /** Monaco's middle round of three, by its median. */
   const theirs = [...monaco].sort((a, b) => a.median - b.median)[1]
-  const scratch = path.join(root, 'held-enter-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await page.evaluate(installHeldMeter)
   /** The asks for blocks since it was emptied. */
@@ -68,7 +66,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     let seen = null, held = null, rowPx = 0
     await check(`${name}: every press in the file ${IN_FILE_WITHIN_MS} ms after the key is let go, a jump right after shown`, async () => {
       const file = path.join(root, `held-enter-${leg}.docx`)
-      writeParagraphs(file, scratch)
+      writeParagraphs(file)
       const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
       /** The last mounted view (`window.__fastDocViewTest`) shown as pages or continuous; `inOther`: it is in the second window. */
       const showView = async (asPages, inOther = false) => {

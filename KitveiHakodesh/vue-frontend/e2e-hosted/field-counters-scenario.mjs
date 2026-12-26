@@ -3,9 +3,8 @@
  * back and made above captions: the ones shown below get their new number at once, in the continuous and the Pages view;
  * captions far below have it when scrolled to. A reference (REF) above the edit to a caption below it follows once the page is idle.
  */
-import fs from 'node:fs'
 import path from 'node:path'
-import { writeDocxParts } from './notebook-scenario.mjs'
+import { writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 3000
 /** Every tenth paragraph from 5 on is a caption, counted anew after a heading (\s 1). */
@@ -17,7 +16,7 @@ const REFERENCE = 2, REFERRED = 25
 /** The document's heading: the captions below it are counted from it. */
 const HEADING = 8
 
-function writeDocument(file, scratch) {
+function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const main = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -35,15 +34,13 @@ function writeDocument(file, scratch) {
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     'word/styles.xml': `${head}<w:styles xmlns:w="${main}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/></w:rPr></w:style></w:styles>`,
     'word/document.xml': `${head}<w:document xmlns:w="${main}"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 export async function runFieldCounters({ page, check, waitFor, root, consoleErrors }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const file = path.join(root, 'field-counters.docx')
-  const scratch = path.join(root, 'field-counters-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
-  writeDocument(file, scratch)
+  writeDocument(file)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
 
   /** The blocks drawn now, by their index: their text. */
