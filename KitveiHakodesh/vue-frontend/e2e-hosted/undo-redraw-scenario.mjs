@@ -49,6 +49,21 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
     before.setEnd(selection.anchorNode, selection.anchorOffset)
     return before.toString().replace(/[\u200b\u200e\u200f]/g, '').length
   })
+  /** Where the mouse is between letters `offset` - 1 and `offset` of a right-to-left line. */
+  const edgeOf = (root, offset) => {
+    const letters = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let left = offset
+    for (let node = letters.nextNode(); node; node = letters.nextNode()) {
+      const text = [...node.data].flatMap((letter, at) => /[\u200b\u200e\u200f]/.test(letter) ? [] : [at])
+      if (left >= text.length) { left -= text.length; continue }
+      const range = document.createRange()
+      range.setStart(node, text[left])
+      range.setEnd(node, text[left] + 1)
+      const box = range.getBoundingClientRect()
+      return { x: box.right - 0.5, y: box.top + box.height / 2 }
+    }
+    return null
+  }
   const settled = async () => {
     await waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000)
     await page.waitForTimeout(400)      // the paragraph read back and drawn: what stays wrong now stays
@@ -351,6 +366,58 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
         await holdsFormat('after the second undo', false)
         return `"${chosen}"`
       }, 60_000)
+    }
+
+    // A real mouse: pressed, moved in steps and let go right after an undo, its paragraph held as it was drawn before it (the last word comes back at the line's
+    // end, so the letters dragged over stay where they are). VS Code: every move of the mouse is the cursor's at once (mouseHandler.ts _onMouseDownThenMove).
+    const holdRows = (on) => page.evaluate((held) => window.__fastDocViewTest.holdRows(held), on)
+    const wordBack = async (index) => {
+      await caretInWord(index)
+      // away from the view's edge: there Chromium scrolls on under a drag, and the mouse comes to stand lines further on (run 51991346514)
+      await inBlock(index, (root) => { root.scrollIntoView({ block: 'center' }) })
+      await page.keyboard.press('End')
+      for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Backspace')
+      await settled()
+      must(await textOf(index) === lineText(index).slice(0, -4), `the last word taken out: "${await textOf(index)}"`)
+    }
+    for (const [way, from, stops] of [['along its line', [1, 1], [[1, 3], [1, 4]]], ['up into the line above', [1, 4], [[1, 1], [0, 2]]]]) {
+      await check(`undo redraw: ${view}, a mouse drag ${way} right after an undo`, async () => {
+        const above = lineText(reselected), below = lineText(reselected + 1), [last] = stops.slice(-1)
+        const over = last[0] === 1 ? [above, below.slice(0, 1) + 'ש' + below.slice(4)] : [above.slice(0, 2) + 'ש' + below.slice(4)]
+        const wrong = []
+        for (const [pause, isHeld] of [[0, false], [0, true], [15, true], [40, true]]) {
+          await wordBack(reselected + 1)
+          const [start, ...points] = await Promise.all([from, ...stops].map(([line, offset]) => inBlock(reselected + line, edgeOf, offset)))
+          if (isHeld) await holdRows(true)
+          await page.keyboard.press('Control+z')
+          if (isHeld) await waitFor('the undo told', () => page.evaluate(() => window.__fastDocViewTest.heldRowAsks() > 0), 10_000, 5)
+          await page.mouse.move(start.x, start.y)
+          await page.mouse.down()
+          for (const { x, y } of points) {
+            await page.mouse.move(x, y, { steps: 3 })
+            if (pause) await page.waitForTimeout(pause)
+          }
+          await page.mouse.up()
+          if (pause) await page.waitForTimeout(pause)
+          const stale = await textOf(reselected + 1)
+          await page.keyboard.type('ש')
+          if (isHeld) {
+            must(stale === below.slice(0, -4), `the paragraph was drawn again before the drag ended: "${stale}"`)
+            await holdRows(false)
+          }
+          await settled()
+          const shown = await Promise.all(over.map((_, line) => textOf(reselected + line)))
+          if (shown.join('|') !== over.join('|')) wrong.push(`${pause} ms${isHeld ? '' : ', not held'}: "${shown.join('|')}", not "${over.join('|')}"`)
+          await page.keyboard.press('Control+z')
+          await settled()
+          const back = [await textOf(reselected), await textOf(reselected + 1)]
+          must(back[0] === above && back[1] === below, `${pause} ms, the letter undone: "${back.join('|')}" (${wrong.join('; ')})`)
+        }
+        must(wrong.length === 0, wrong.join('; '))
+        return '4 times'
+      }, 120_000)
+      await holdRows(false)
     }
   }
 

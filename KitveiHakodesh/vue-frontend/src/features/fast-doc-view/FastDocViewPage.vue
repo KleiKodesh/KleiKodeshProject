@@ -1481,6 +1481,7 @@ async function openInDefaultApp() {
 // Playwright checks, and the two actions they drive. The last mounted page owns it.
 // VITE_KH_TEST_HOOKS=1: the hosted e2e rig's private build (e2e-hosted/).
 if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
+  let heldRows: { asks: number; letGo: () => void } | null = null
   const hook = {
     state: () => {
       const summary = fastDocument.summary.value
@@ -1548,6 +1549,19 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     pictureSourceCount: () => pictures.sourceCount(),
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
+    /** Rows stay as they are drawn: every reading of blocks waits till false. */
+    holdRows: (on: boolean) => {
+      heldRows?.letGo()
+      heldRows = null
+      if (!on) return
+      const { blocks } = fastDocViewApi
+      let release!: () => void
+      const released = new Promise<void>((resolve) => { release = resolve })
+      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; release() } }
+      fastDocViewApi.blocks = async (...asked) => { held.asks++; await released; return blocks(...asked) }
+    },
+    /** The readings that wait so. */
+    heldRowAsks: () => heldRows?.asks ?? 0,
     reopen: () => fastDocument.reopen(),
     /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
     refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
