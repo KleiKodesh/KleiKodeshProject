@@ -10,13 +10,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checksOf, notebookChecks, PARTS } from './notebook-parts.mjs'
 
 // rig: the flags of run-hosted-rig.mjs. before / after: Monaco's side of a timing, on the same runner (its files in $monaco). alone: a check without the app.
 // names: the frontend with its function names (a run with --profile). minutes: a hang ends there. The strings are read by PowerShell.
 const sample = '../FastDocView/samples/dor-hamelaktim-shabbat.docx'
 const SCENARIOS = {
   // typing, Enter, Backspace, paste, undo, formatting, find & replace, notes, tables, the Pages view, 50,000 paragraphs
-  notebook: { rig: '--notebook', minutes: 20 },
+  // in parts side by side (PARTS in notebook-parts.mjs), each by its own name too; notebook = all of them
+  ...Object.fromEntries(Object.keys(PARTS).map((part) => [`notebook-${part}`, { rig: `--notebook --notebook-part ${part}`, minutes: 12 }])),
   // the user's own files: edit toggle, Save, AutoSave, close prompts, crash recovery
   'file-editing': { rig: '--file-editing', minutes: 12 },
   // selections over a page's edge, in Chromium alone: the edits, drags and copies of exactly the text selected
@@ -40,12 +42,21 @@ const SCENARIOS = {
   }])),
 }
 const WHOLE = ['notebook', 'file-editing', 'page-edge']
+const SETS = { notebook: Object.keys(PARTS).map((part) => `notebook-${part}`) }
 
 const asked = (process.argv[2] ?? '').split(/[\s,]+/).filter(Boolean)
-const names = [...new Set(asked.length > 0 ? asked : WHOLE)]
+const names = [...new Set((asked.length > 0 ? asked : WHOLE).flatMap((name) => Object.hasOwn(SETS, name) ? SETS[name] : name))]
 const unknown = names.filter((name) => !Object.hasOwn(SCENARIOS, name))
 if (unknown.length > 0) {
-  console.log(`::error::no such scenario: ${unknown.join(' ')}. There are: ${Object.keys(SCENARIOS).join(' ')}`)
+  console.log(`::error::no such scenario: ${unknown.join(' ')}. There are: ${[...Object.keys(SETS), ...Object.keys(SCENARIOS)].join(' ')}`)
+  process.exit(1)
+}
+// before anything is built: every check of the notebook scenario in exactly one part (or in every one)
+try {
+  const checks = notebookChecks()
+  for (const part of Object.keys(PARTS)) console.log([`notebook-${part}:`, ...checksOf(checks, part)].join('\n  '))
+} catch (error) {
+  console.log(`::error::${error.message}`)
   process.exit(1)
 }
 

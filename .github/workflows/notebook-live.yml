@@ -1,7 +1,8 @@
 # Notebook editor, live: the real desktop app with a notebook in editing mode, driven with real keys (KitveiHakodesh/vue-frontend/e2e-hosted).
 # Built once, then a job for each scenario asked for, side by side: which there are and what each checks is in e2e-hosted/notebook-live-plan.mjs.
 #   notebook      typing, Enter, Backspace, paste, undo/redo, B/I/U + styles, find & replace, footnotes, spelling, Pages-view editing; text checked
-#                 in the page and the saved docx (notebook-scenario.mjs)
+#                 in the page and the saved docx (notebook-scenario.mjs); a job for each of its parts (notebook-parts.mjs):
+#                 notebook-text notebook-format notebook-notes notebook-breaks, each by its own name too
 #   file-editing  the user's own .docx: edit toggle, Save / Save As, AutoSave, close prompts, crash recovery, conversion (file-editing-scenario.mjs)
 #   page-edge     selections over a page's edge, in Chromium alone (page-edge/edge.mjs)
 # RESULT lines (timings) and the page console in the log; screenshots + the saved docx as artifacts.
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       scenarios:
-        description: 'By name, a job each: notebook file-editing page-edge (these three when empty) undo-redraw view-switch field-typing field-counters; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
+        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing field-counters; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
         type: string
         default: ''
       command_speed_filter:
@@ -160,7 +161,7 @@ jobs:
         # a command of Monaco's that failed to measure fails the run, but ours are still measured
         if: ${{ matrix.scenario.rig && (success() || (startsWith(matrix.scenario.name, 'command-speed') && !cancelled())) }}
         # a hang (runs 49294997937 etc. sat 58 min) fails fast and still uploads the log
-        timeout-minutes: ${{ inputs.repeat_check && matrix.scenario.name == 'notebook' && 40 || matrix.scenario.minutes }}
+        timeout-minutes: ${{ inputs.repeat_check && startsWith(matrix.scenario.name, 'notebook-') && 40 || matrix.scenario.minutes }}
         env:
           NOTEBOOK_ARTIFACTS: ${{ github.workspace }}\notebook-artifacts
           NB_NO_MARK_STOP: ${{ inputs.no_mark_stop && '1' || '' }}

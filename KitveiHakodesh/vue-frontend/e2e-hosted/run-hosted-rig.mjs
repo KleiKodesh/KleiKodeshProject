@@ -74,6 +74,7 @@ const issueChecks = flag('--issue-checks')
 const twoHosts = flag('--two-hosts')
 // --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
 const notebook = flag('--notebook')
+const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
 const fileEditing = flag('--file-editing')
 // --userspace: user space with a removable drive (FAT32 VHD) + the Settings "open setup" row (userspace-scenario.mjs)
@@ -475,7 +476,7 @@ async function main() {
     else if (fieldCounters) await runFieldCounters({ page, check, waitFor, root, consoleErrors })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '' })
+    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
