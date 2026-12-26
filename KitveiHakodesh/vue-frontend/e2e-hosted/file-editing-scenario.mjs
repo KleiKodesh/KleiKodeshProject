@@ -431,6 +431,25 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         return savedText(held)
       } finally { await page.evaluate(() => { window.fetch = window.__rigRealFetch; window.__rigSaveAnswer?.() }) }
     })
+    await d.checkAlone('own file: a cut from a file with nothing unsaved, closed in the same moment: asked', async () => {
+      const cut = makeDocx('גזור.docx')
+      const tab = await d.open(cut)
+      await d.drawn(false, 'opened')
+      await d.startEditing()
+      await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+      await d.idle()
+      await page.keyboard.press('Control+a')
+      await d.idle()
+      must((await d.unsaved()).length === 0, 'unsaved before the cut')
+      // the cut reads its text first: no edit is given yet when the tab closes
+      await page.evaluate((i) => { window.__rigClosedAtCut = null; window.addEventListener('keydown', function closeAt(event) { if (event.code !== 'KeyX') return; window.removeEventListener('keydown', closeAt, true); setTimeout(() => { window.__rigClosedAtCut = window.__khTest.bookViewStore.unsavedTabIds().length; window.__khTest.tabStore.closeTab(i, false, true) }) }, true) }, tab)
+      await page.keyboard.press('Control+x')
+      await d.answer('confirm')
+      must(await page.evaluate(() => window.__rigClosedAtCut) === 0, 'the cut had given its edit before the tab closed: nothing was tried')
+      await d.closed(tab)
+      must(savedText(cut) === BASE, `the file holds "${savedText(cut)}"`)
+      return 'asked, the file as it was'
+    })
     await d.checkAlone('own file: opened again while its close still drops the edits: the file as it is on the disk', async () => {
       const dropped = makeDocx('נסגר ונפתח.docx')
       const first = await d.open(dropped)
