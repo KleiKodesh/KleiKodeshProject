@@ -98,6 +98,12 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - The goal: the user edits a document in MS Word and in our app, back and forth, and feels no real difference.
 - That is a rule about DATA: what Word wrote in the .docx is kept, and what we write is what Word writes and
   expects, saved in the .docx itself (track changes included). Checked in real Word in CI, both ways.
+- How to ask real Word (user, 2026-12-26): through its API (COM, the object model VSTO uses). A question about what Word
+  does is answered by a script that drives Word, never from memory. Word needs Windows, so in the cloud it runs in GitHub
+  Actions, in FastDocView: `word-automation-probe.yml` (runs one `scripts/*.ps1`; examples: `scripts/word-*-probe.ps1`) and
+  `docx-package-save.yml`. The API types (`Selection.TypeText`), switches the keyboard (`KeyboardBidi`, `KeyboardLatin`),
+  edits, formats, reads and saves. `TypeText` is not a real key press; say so when it matters. Keep Word's answers as test
+  cases, so that they are checked again on Linux without Word.
 - Everything else (what a formatting or document command does, layout, lists, tables, views) goes by
   LibreOffice's actual code, read, never remembered (below).
 - VS Code / Monaco stays the model for instant windowed rendering, editing and speed (below).
