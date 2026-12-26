@@ -97,6 +97,7 @@ const EMPTY_PARAGRAPH_PARTS = `.list-marker, .te-label, .${PAGE_MARK_LINE_CLASS}
 
 const elementOfNode = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta'])
 
 /** An input the editor replays once the caret is where it belongs (keys typed while a new row was still mounting). */
 /** A format set at a caret, for the text typed there next; `moves`: caretMoves then. */
@@ -1501,7 +1502,8 @@ export function useFastDocViewEditor(options: {
           const isShown = !!element && !isKeptOutOfWindow(element)
           // put back in a row the reader scrolled away from: it comes with the next key (onBeforeInput)
           if (element && !isShown && offset !== null && place.isKept) { leaveCaretUndrawn(place); return false }
-          if (isShown && offset !== null) {
+          // (the row the selection was begun in shows its text later: one more frame, not a bare caret; gone from the window meanwhile, it is selected without it, above)
+          if (isShown && offset !== null && fromOffset !== null) {
             placeCaret(element, offset)
             // told at once, not by the selectionchange (a task of its own): a page drawn again before that puts it back here (keepCaret)
             caretPlace.value = lastCaret = { block: place.block, offset }
@@ -1982,11 +1984,11 @@ export function useFastDocViewEditor(options: {
     const shown = virtual ? null : selectionPlaces()
     // (one put back backward stands from its end)
     const isShown = virtual ? virtualShown() : !!shown && [[start, end], [end, start]].some(([from, to]) => samePlace(shown[0], from!) && samePlace(shown[1], to!))
-    if (isShown || isSelecting || !elementShowing(end)) return
+    if (isShown || dragPointer || !elementShowing(end)) return
     const isUsers = isUsersSelection
     if (selectPlaces(start, end)) { isUsersSelection = isUsers; return }
     // keys on their way take the model's selection, which a selection made now would drop (selectVirtual)
-    if (pendingInputs === 0 && awaitingCaret === 0 && start.block < end.block) selectFromUndrawn(start, end)
+    if (pendingInputs === 0 && awaitingCaret === 0 && start.block !== end.block) selectFromUndrawn(start, end)
   }
 
   // The document drawn anew shorter (an "all" change): the caret's places stay inside it.
@@ -2209,8 +2211,8 @@ export function useFastDocViewEditor(options: {
   // ---- The user's caret or selection while keys pressed before it are made ----
   /** The user made the selection (a click, a key of the browser's), in the rows as they are drawn; false: the program put it, by the file's text. */
   let isUsersSelection = false
-  /** The mouse is down in the text: a selection may be being dragged. */
-  let isSelecting = false
+  /** The pointer that is down in the text, with the buttons it was pressed with: a selection may be being dragged. */
+  let dragPointer: { id: number; buttons: number } | null = null
   /** What was selected when it was pressed: a click inside that gives it up only after pointerup (Chromium), so till then it says nothing new. */
   let selectedAtPress: [Place, Place] | null = null
   /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
@@ -2338,7 +2340,7 @@ export function useFastDocViewEditor(options: {
    * dispatchMouse, _moveToSelect).
    */
   function isDraggedOn(): boolean {
-    if (!isSelecting || keptSelection?.moves !== caretMoves) return false
+    if (!dragPointer || keptSelection?.moves !== caretMoves) return false
     const { range, drawn, places } = keptSelection, root = host.value
     if (!root?.contains(range.startContainer) || !root.contains(range.endContainer)) return false
     const now = selectionPlaces()
@@ -4462,6 +4464,8 @@ export function useFastDocViewEditor(options: {
   }
 
   function onKeyDown(event: KeyboardEvent) {
+    // any key but a modifier ends a drag: it takes what was dragged till then (editorDom.ts GlobalEditorPointerMoveMonitor.startMonitoring)
+    if (!MODIFIER_KEYS.has(event.key)) endDrag()
     isKeyRepeat = event.repeat
     keyLetter = event.isComposing || event.keyCode === 229 ? null : event.key
     if (!event.repeat) isHeldOff = false
@@ -4721,14 +4725,23 @@ export function useFastDocViewEditor(options: {
   useEventListener(host, 'dblclick', (event: MouseEvent) => { if (selectClickedField(event, hostWindow.getSelection())) userActs++ })
   useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
-  useEventListener(host, 'pointerdown', () => { selectionActs++; userMovedCaret(); isSelecting = true; selectedAtPress = selectionPlaces() })
-  useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => {
-    if (isSelecting) {      // where the drag ended: its selectionchange comes after this
-      const drawn = selectionPlaces()
-      if (drawn && !(selectedAtPress && sameRange(drawn, selectedAtPress))) usersSelection()
-    }
-    isSelecting = false
-  }, { capture: true })
+  useEventListener(host, 'pointerdown', ({ pointerId: id, isPrimary, buttons }: PointerEvent) => {
+    selectionActs++
+    userMovedCaret()
+    if (dragPointer && dragPointer.id !== id && !isPrimary) return      // (a second finger)
+    dragPointer = { id, buttons }
+    selectedAtPress = selectionPlaces()
+  })
+  // A drag ends as VS Code's (globalPointerMoveMonitor.ts startMonitoring): its pointer is up, or moves with other buttons (it went up where nothing told of it). And at a key, onKeyDown.
+  useEventListener(hostWindow, ['pointerup', 'pointercancel'], (event: PointerEvent) => { if (event.pointerId === dragPointer?.id) endDrag() }, { capture: true })
+  useEventListener(hostWindow, 'pointermove', (event: PointerEvent) => { if (dragPointer && event.pointerId === dragPointer.id && event.buttons !== dragPointer.buttons) endDrag() }, { capture: true, passive: true })
+  function endDrag(): void {
+    if (!dragPointer) return
+    // where it ended: its selectionchange comes after this
+    const drawn = selectionPlaces()
+    if (drawn && !(selectedAtPress && sameRange(drawn, selectedAtPress))) usersSelection()
+    dragPointer = null
+  }
   useEventListener(host, 'beforeinput', onBeforeInput as (event: Event) => void)
   useEventListener(host, 'input', onInput)
   useEventListener(host, 'compositionstart', onCompositionStart)
@@ -5197,13 +5210,14 @@ export function useFastDocViewEditor(options: {
     if (samePlace(start, end) || !isOfThisFile(target) || selectPlaces(start, end)) return
     selectFromUndrawn(start, end)
   }
-  /** Selects [start, end) whose start's row is not drawn (scrolled away): the whole range, its drawn part shown from the end back. */
-  function selectFromUndrawn(start: Place, end: Place): void {
+  /** Selects from `from`, whose row is not drawn (scrolled away), to `caret`: the whole range, its drawn part shown from the caret on to that side. */
+  function selectFromUndrawn(from: Place, caret: Place): void {
+    const [start, end] = inOrder(from, caret)
     selectVirtual(start, end, (selection, root) => {
-      const endElement = blockElement(end.block)
-      if (!endElement) { selection.selectAllChildren(root); return }
-      placeCaret(endElement, end.offset)
-      selection.extend(root, 0)
+      const caretElement = blockElement(caret.block)
+      if (!caretElement) { selection.selectAllChildren(root); return }
+      placeCaret(caretElement, caret.offset)
+      selection.extend(root, caret === start ? root.childNodes.length : 0)
     })
   }
 

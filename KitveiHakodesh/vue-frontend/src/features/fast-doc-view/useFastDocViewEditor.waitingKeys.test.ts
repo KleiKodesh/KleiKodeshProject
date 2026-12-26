@@ -806,6 +806,69 @@ describe('the row does not show an edit yet', () => {
       expect(showToast).not.toHaveBeenCalled()
     })
 
+  for (const [from, to, isLost] of [[3, 1, false], [4, 0, false], [4, 0, true]] as const)
+    it(`a drag up from it into the row above${isLost ? ', which is then scrolled away' : ''}: all of it is selected, and a letter goes over it (${from} to ${to})`, async () => {
+      const t = await deleted()
+      const above = t.rootOf(1)!.firstChild!, below = t.rootOf(2)!.firstChild!      // 'z', 'abcdef'
+      t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      getSelection()!.setBaseAndExtent(below, from, above, to)
+      document.dispatchEvent(new Event('selectionchange'))
+      window.dispatchEvent(new Event('pointerup'))
+      await tick(30)
+      if (isLost) t.rootOf(2)!.closest('[data-index]')!.remove()
+      await tick(60)
+      if (isLost) t.send('insertText', { char: 'Y', isDeleted: false })
+      await idle(t)
+      if (!isLost) {
+        expect(getSelection()!.toString()).toBe('z'.slice(to) + 'ab')
+        expect([getSelection()!.focusNode === t.rootOf(1)!.firstChild, getSelection()!.focusOffset]).toEqual([true, to])
+        t.send('insertText', { char: 'Y', isDeleted: false })
+        await idle(t)
+      }
+      expect(t.file()).toEqual(['z', 'z'.slice(0, to) + 'Yef'])
+      expect(showToast).not.toHaveBeenCalled()
+    })
+
+  const pointer = (type: string, init: PointerEventInit = {}) => Object.assign(new Event(type, { bubbles: true }), { pointerId: 1, isPrimary: true, buttons: 1, ...init })
+  for (const [how, ends] of [
+    ['a key', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', bubbles: true })) }],
+    ['a move with another button', () => { window.dispatchEvent(pointer('pointermove', { buttons: 3 })) }],
+  ] as const)
+    it(`${how} ends a drag: what is dragged after it is not what a key takes`, async () => {
+      const t = await deleted()
+      const text = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
+      t.host.dispatchEvent(pointer('pointerdown'))
+      getSelection()!.setBaseAndExtent(text, 0, text, 1)
+      told()
+      await tick()
+      ends(t)
+      t.send('insertText', { char: 'Y', isDeleted: false })
+      getSelection()!.setBaseAndExtent(text, 0, text, 5)
+      told()
+      window.dispatchEvent(pointer('pointerup', { buttons: 0 }))
+      await idle(t)
+      expect(t.file()[2]).toBe('Ybef')
+      expect(showToast).not.toHaveBeenCalled()
+    })
+
+  it.each([
+    ['Shift', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true })) }],
+    ['a second finger, lifted', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(pointer('pointermove', { pointerId: 2, isPrimary: false, buttons: 0 })); window.dispatchEvent(pointer('pointerup', { pointerId: 2, isPrimary: false, buttons: 0 })) }],
+  ] as const)('%s does not end a drag', async (_how, act) => {
+    const t = await deleted()
+    const text = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(pointer('pointerdown'))
+    getSelection()!.setBaseAndExtent(text, 0, text, 1)
+    told()
+    await tick(30)
+    act(t)
+    getSelection()!.setBaseAndExtent(text, 0, text, 5)
+    told()
+    window.dispatchEvent(pointer('pointerup', { buttons: 0 }))
+    await idle(t)
+    expect(getSelection()!.toString()).toBe('abe')
+  })
+
   it('a drag whose row is drawn again on the way: put back, and it goes on from there', async () => {
     const t = await deleted()
     const old = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
