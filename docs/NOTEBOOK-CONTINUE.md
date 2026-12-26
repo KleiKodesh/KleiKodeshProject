@@ -1,4 +1,4 @@
-# Notebook editor: continue here (state of 2026-12-25, 01:40 Jerusalem)
+# Notebook editor: continue here (state of Friday 2026-12-25, 15:15 Jerusalem)
 
 Work goes on in one cloud session. This file replaces the
 "State" and task 1-2 parts of docs/NOTEBOOK-CLOUD-HANDOFF.md; the rules there, in the root CLAUDE.md and in
@@ -32,58 +32,34 @@ KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (dogma 10-14) stand.
 - Replies: English, short, plain words, answer first.
 
 ## On master
-App 8a8fc1911 (fonts, 2026-12-25), FastDocView c08470fe, scroller 83f4591.
-Issue #385 is closed and answered.
+App 14b37e08f, FastDocView f3bbd9d5, scroller dd60014 (landed 2026-12-25, each with full live, undo-redraw, branch check, Word run and QA).
+In: steps 1-9 and 12 (fonts, undone letter, undo caret, one fetch, section mark number, joined landing, cut speed, gap fix, list numbers,
+undo next, Enter), 13-15 (styles / fidelity 2, delete content, save aside).
 
 ## Next steps, in landing order
-Repo of a branch: FDV = FastDocView, app = this repo. "Snapshot" = unfinished work saved at the pause (next section).
-1. FONTS: DONE, landed 2026-12-25 (FDV c08470fe, app 8a8fc1911; the check of the next master commit, 51686357591, is green).
-2. UNDONE LETTER: LANDED 2026-12-25 (app 612d4e487). UNDO CARET on top of it (an undone deletion, replacement or format of a selection
-   selects it again): app wip/undo-caret-app-2 9660e29f3, FDV wip/undo-caret-2 679789dd; local checks green, live 51713183753 /
-   51713185930, branch check 51713188244 and QA running; land when green (FDV first).
-3. ONE FETCH and 4. SECTION MARK NUMBER: LANDED 2026-12-25 (app 3cb07b9e7, FDV 608eeabd); full live 51694199001 154 of 154.
-   Left open: with a second window, held Enter makes that window ask 519 times and the presses reach the file only after 6.4 s
-   (51693720889; one window: 4 asks, 0.6 s), being looked into; Pages view: steps 8 and 12.
-5. JOINED LANDING: FDV wip/land-fidelity-3 26938b3a, app wip/land-fidelity-app-3 dee6df46d (on top of 3 + 4; layout version 42, journal
-   version 5). Harness 51692288260 green, QA of the merges: nothing that blocks. Running: package save 51692290976, golden 51692350357 (base
-   = master c08470fe: compare head / verify / tiny and lost letters with base), branch check 51693095814, live 51693098415. Then record
-   golden, land. Then "top of a page" (snapshot fdv-top) and the line of a section-ending paragraph (snapshot fdv-line).
-6. CUT SPEED: FDV wip/cut-speed-2 6a1ed1e0 (merged onto the joined landing, local tests green; EditSpeed bench on GitHub still to run).
-7. THE GAP FIX: rows after a hole in the page layout vanish (27 s) after an Enter near the top. One fix for list numbers,
-   Enter and Layout: FDV wip/gap-fix-2 4712aef0 (rowsAfterEditCheck.mjs red before, green after; in QA).
-8. LIST NUMBERS: FDV wip/list-numbers-2 (rewritten 2026-12-25 on cut speed + gap fix; the older list-numbers, fold and foldapp are
-   superseded). An anchor keeps what its span does to the counters, so an Enter reads two spans at most and names exactly the lists and
-   levels that moved; index version 35. Commit 1 green; commit 2 (what is told, the paged cache) has reds being fixed; commit 3 (the app)
-   next: held Enter in the Pages view must then ask few times.
-9. UNDO NEXT: FDV wip/undo-follow-up f5a1675b (undo-next merged in); harness 51553950491 (8d1fca77) and branch
-   check 51554908870 (app ecba8b78) were green; full live not run.
-10. LAYOUT TAB: FDV pages-layout-rebased-4 (newest tip), app c1ede08d, scroller pages-layout-rebased 71a5452. Harness and
-   Word comparison green on d4cc0bb7. Red: live 51556576433 (Enter right after a turn, both undone: pages stay landscape;
-   the reader's place over five turns; margins.narrow frame 104 ms), page checks 51556562200 (nested table 552 against
-   512 ms, jump in a 2000-row table 55 against 34 ms). Open: an idle re-read of a whole document took 17 s against 0.85
-   on master (local); the base step of random-pages is broken; golden tables-notes 51556569922 unread; seven random
-   documents with cut or missing text come first after the merge. User approved merging once checks pass. Version 43.
-11. REPLACE ALL in Pages view: FDV wip/replace-pages-2 b12ea2f5, app f883497dc, on top of the Layout tab.
-   Done = Replace All, undo, redo and the longest frame at or under Monaco in every round of one notebook-live run
-   (only_replace_speed=true).
-12. ENTER, state 2026-12-25: wip/keep-rows-3 in all three repos replaces the older keep-rows branches named below (merged with the gap
-   fix, step 7). Second window, held Enter: key to paint 28 ms (Monaco 20), 61 asks, in the file after 1.3 s (goal 1 s). Red in the full
-   live run 51701709303 (keep-rows-2): the reader's place on a scroll in the turn of an Enter, and on the Pages view switched to there.
-   Older notes: app wip/keep-rows a10fb4cf (FDV wip/keep-rows-pages ebaea56c, scroller wip/keep-rows 42bc93b2): branch check
-   green, live 51558446655 red in its two new checks. wip/instant-enter must NOT land (Enter 186 to 75 ms, but joins and
-   letters over a selection far slower). Order of the work: only rows in reach mounted (snapshot t1-scr-rows), rows 11
-   and 6 of the audit, join and replaced selection drawn in the key's turn, undo / redo, then 10, 9, 12, 7.
-13. STYLES / FIDELITY 2: FDV wip/docx-fidelity-2 a4b51004, app c9228e82; snapshot fdv-fidelity. Harness green; package
-   save red with about 35 differences to read ONE BY ONE and record; live red: keys inside a tracked insertion; branch check
-   51557486956 red in useFastDocViewEditor.nested.test.ts.
-14. DELETE CONTENT: FDV wip/delete-content 65683e6d. Harness green; cutting 50,000 plain paragraphs 22.5 to 6.5 ms,
-   formatted 25 to 28 (a little slower: look). Real Word answered 167 cases; the watcher works (51559688673: 3 of 5 and
-   red, as wanted). Package save 51559685099 red: read the bookmark, anchored-object, picture and text-direction cases. Prove from the source
-   that LibreOffice deletes a LOCKED content control without asking. Snapshot qe-fdv (probe of fields, comment marks).
-15. SAVE ASIDE: FDV wip/save-aside 1ccb1156, app 3e332187; QA round 2's fixes in snapshots fdv-save-aside and
-   app-save-aside; then short QA. Must: the kept-version notice was swallowed in useNotebookDocument.ts.
-16. FIELD TYPING (snapshots fdv-typing, app-typing; --link-edit fails locally: CountsNothing is per thread), then FIELD
-   COUNTERS (app wip/paused-1224-local-field-counters, same commit as app-counters; FDV wip/field-counters), after list numbers.
+Repo of a branch: FDV = FastDocView, app = this repo. Every line: merge the newest master first, then its runs, then land FDV and scroller, then the app.
+A. STEP 16, FIELD TYPING + COUNTERS: FDV wip/field-typing-2 b60da1ab, app wip/field-typing-2 1b05320ad. It holds 00069f2cb (the key after a save goes where
+   the caret is). Green on bd7f23df1 (same product but for the last commit): Word 51781852956, undo-redraw, field typing, counters, branch check; full live
+   51781841086 133 pass, 1 red = the test's old expectation (a cut after a link with a page number is now made), corrected in 504cb14af. Then 51784919339: a
+   selection made with no mouse or key event after an undo was lost in the Pages view (isMovedUntold, 1b05320ad), and a refused cut logged as an error
+   (Refusable in the service). On 1b05320ad: file editing 51787593394 (69), undo-redraw 51787595480 (86), branch check 51787600174 green; full live 51787597668: 135 pass, green. Its review found two Mediums to fix first (M1, M2): docs/notebook-designs/after-shabbat-2026-12-27.md.
+   Merge master, land FDV first, then the app; branch check on master.
+A2. AFTER 16: app wip/after-16 1ba90e111, FDV wip/after-16 c88d6757: half an emoji deleted (the service decides the letter's length, deletedLength; a place
+   inside a surrogate pair is refused; journal 11). Local tests green. Reviewed: may land after A.
+B. PAGES VIEW SPEED: `strip-landing-3`: app 150e6f7a2, FDV 6edf2350, scroller d9910f2 = the kept pages + FDV wip/table-faults 978156dd + step 16 up to 504cb14af (merge
+   1b05320ad into it before landing). Its review: may land. Full live 51786077003: 151 pass, 5 red, three of them its own: docs/notebook-designs/after-shabbat-2026-12-27.md.
+   Golden: 54 documents differ from the old file by page NAMES only (169 names, compared page by page, run 51781273158); recorded in 6edf2350. Still to run on this
+   tip: paged-layout-golden.yml (layout version 46 also holds master's theme font rule; 2 hours). In the older run 51769022956 (7ecc60e8) shard 22 was stopped unfinished.
+   Named: held Enter in the Pages view, median 14 / 16, p95 22 / 33 ms (ours / Monaco), but the slowest press 59 / 41 and the longest frame 65 / 41: must go.
+C. AFTER-LANDING, second part: app wip/after-landing 969c61258 (on 00069f2cb): a selection put back is the model's; keys that wait beside a composed word; the word /
+   click / save mix 27 of 700 wrong to 0 (partly harness corrections). Open: seed 2110 (waitingKeys saves, 16 acts): right result not known; 3071: harness at
+   fault by reading; 4: wrong but told; 214: failed once, told, not looked into. Reviewed: one High (a composed word lost, told), fix known: docs/notebook-designs/after-shabbat-2026-12-27.md.
+D. LAYOUT TAB (10): layout-tab-2: scroller fd37b133, FDV 28659ee2, app 1caf02208, on strip-local 7ecc60e8. Merge B onto it. Local: page setup, columns, table,
+   note, editing, tableKeepCheck and the page checks pass. Open: randomPagesCheck `mixed` seed 6: one word on two pages. Tests to run and what is open: docs/notebook-designs/after-shabbat-2026-12-27.md. Branch check on 6efb4a5ca green.
+   It cures a picture of a cut table row that is mostly on no page (master has it: a picture beside a cell longer than the page). Layout version 46.
+   Not run: vitest, golden, live (full and only_page_layout), package save, wordPagesCheck, stableViewCheck.
+E. REPLACE ALL (11): first the Pages view's speed (FDV wip/replace-pages-2 b12ea2f5, app f883497dc), then expressions and preserve case (wip/regex-replace): design and
+   rulings in docs/notebook-designs/replace-all-expressions.md. Done = edit, undo, redo and longest frame at or under Monaco in one run (only_replace_speed).
 17. HEADERS / FOOTERS: FDV wip/headers 81f919e3 (package save green), wip/header-heights 571e46ee (page checks red: jump in
    a 2000-row table 72 against 53 ms), app: snapshot app-headers. Must support page breaks and odd / even headers.
 18. INTERFACE, next pieces: app wip/paste-permission; FDV wip/format-toggle with snapshots ui-app2 and
@@ -115,8 +91,8 @@ Read the diff against its parent before use; never merge one into master.
   local-undo-redraw, local-field-counters and local-format-service are current; the others older, probably superseded.
 
 ## Versions (each landing takes master + 1)
-- DocxEditJournal.FormatVersion: master 3, joined 5. PAGED_LAYOUT_VERSION: master 41 (fonts), joined 42, Layout 43, top
-  of a page 44, section-ending line 45. Index: .docx 33, .doc 18, .rtf 35 on master; section mark number raises all three.
+- On master: DocxEditJournal.FormatVersion 9, PAGED_LAYOUT_VERSION 45, index .docx 35, .doc 19, .rtf 36, .odt 33. Waiting: journal 10 (A), 11 (A2); page layout 46 (B; the
+  Layout tab has a 46 of its own: it takes 47 or more); index .docx 36 (A; the Layout tab has a 36 of its own: it takes 37).
 - Journal bytes and kinds given out: docs/notebook-designs/RULINGS.md.
 
 ## Runs
@@ -142,7 +118,20 @@ For the user alone: deleting the old temp branches: app
 ## Known to the user already
 Page numbers carry on across a new section break, unlike Word. The usage limit stopped all agents on 2026-12-24.
 
-## Found on 2026-12-25 (after the steps they belong to)
+## Open, found on 2026-12-25 (newest first)
+- After a cut that begins right after a link with a page number: the joined paragraph in real Word is not checked (FastDocView run and XML: right).
+- Half an emoji can be deleted by a Backspace among keys waiting at a save (in master): fixed on `after-16` (A2).
+- Emoji joined of several characters, and variation selectors, are deleted one part at a time; LibreOffice and VS Code take them whole. No surrogate-pair test for note text.
+- After an undo, a selection moved by touch handles or a screen reader may be replaced by the undone one: by reading, in master too; cured in A.
+- Two views, both carets right after one field that is text, both press Backspace within one edit's time: the second takes a letter (read in code only).
+- Undo caret: one Backspace swallowed in a rare order; a click and a key while an Enter is being undone is refused.
+- Pages view, held Enter: slowest press 59 ms against Monaco's 41, longest frame 65 against 41 (B).
+- Cutting 50,000 formatted paragraphs 28 ms against 25 before. DocxBlocksChange.cs MovedEnd reaches too far.
+- A figure number (REF) in a header or footer, or in a note open for typing, keeps the old number until it is read again.
+- A find landing on a hidden copy of a line; a line clipped behind repeated header rows counts as shown; replacing an empty range makes an empty undo step.
+- The branch check downloads Unicode's word-break file at each run (gen-unicode-word-break.py): red when that site answers 503. It should not depend on another site.
+
+## Found earlier on 2026-12-25 (written before the landings above: check against master first)
 
 - Joined landing (5), golden run 51692350357: its 24 changed page starts were explained one by one (8 are older, FDV 92af0de7:
   the golden file was never recorded again). Record the golden file AND test-data/paged-golden/letters.txt (missing at 26938b3a, so
