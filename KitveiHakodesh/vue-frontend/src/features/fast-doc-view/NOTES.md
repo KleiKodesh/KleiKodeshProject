@@ -260,7 +260,7 @@ later. Different odd and even is a command (`w:evenAndOddHeaders`), together wit
 |---|---|---|
 | One editor closed, its save running | `handleCloseConfirmation`: awaits `joinPendingSave()`, no limit of time, nothing drawn; asks then only if still dirty | `tabStore.ts` `waitsForSave`, then `guardPdfClose`; a split tab waits for both panes' saves |
 | The editor left the group meanwhile | `contains(editor, strictEquals)`: nothing more | the tab gone, in another window, or showing something else: nothing more |
-| Closed again meanwhile | each call awaits, one question (`mapEditorToPendingConfirmation`) | the second joins the first; a question that is up is the answer to a later close too (`askedAbout`) |
+| Closed again meanwhile | each call awaits, one question (`mapEditorToPendingConfirmation`) | the second joins the first; a later close, also of more tabs, waits for the question that is up and goes on after its answer (`askedAbout`) |
 | "Save" answered | `doHandleCloseConfirmation`: `return editor.isDirty()`, not closed while dirty | closed as any other: what was typed while it saved is asked about |
 | A save that takes long | `doSave` shows its progress after 3 s | nothing shows it |
 | A short auto-save delay | `isSaving`: neither waits nor asks | AutoSave on: waits for the save that runs, and asks about what is in none |

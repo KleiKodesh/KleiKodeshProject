@@ -114,6 +114,8 @@ interface NotebookView {
   stale: boolean
   /** A drawn edit of this view failed: its next ones are skipped until it is drawn from the file again. */
   failed: boolean
+  /** The edits were given up while this view was closing: what it still sends is dropped with them, also when another view has the file open by then. */
+  discarded: boolean
   /** A view that draws no blocks here (FastDocViewPage) counts an edit's shape itself: its block count and the edit's last block. */
   shapeOf?: (action: FastDocViewEditAction) => { before: number; last: number }
   /** A view drawing no blocks here: told when it is to be drawn from the file again (it fetches what it shows). */
@@ -193,8 +195,6 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   let lastView: NotebookView | undefined
   /** Saved under another name: this file keeps what it had, the edits are dropped once its last view leaves. */
   let savedElsewhere = false
-  /** The edits were given up: what a closing view still sends is dropped with them. */
-  let discarded = false
   /** A notebook no view shows whose edits are neither in its file nor safe in the journal: held and saved again until they are; the app's close asks about it. */
   const isHeldUnsaved = ref(false)
   /** The file was deleted: an edit still queued never makes it again. */
@@ -222,7 +222,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => {
       if (!views.has(view)) return
       endHold()
-      discarded = false
+      view.discarded = false
       savedElsewhere = false               // shown again before its edits were dropped: they are this file's
       if (!located) {
         isLoading.value = true
@@ -329,7 +329,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   function saveHeld(ready?: Promise<unknown>): Promise<'written' | 'notWritten' | false> {
     askingRecovered = false
-    return whilePending(Promise.all([ready, sendTyped()]).then(() => enqueue<'written' | 'notWritten' | false>(async () => {
+    return whilePending((ready ? ready.then(sendTyped) : sendTyped()).then(() => enqueue<'written' | 'notWritten' | false>(async () => {
       let isWritten: boolean
       try {
         isWritten = await saveNow()
@@ -374,13 +374,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The unsaved edits given up, the file left as it is on the disk. */
   function discard(): Promise<void> {
+    for (const view of views) view.discarded = true      // now: a view that closes may be gone when its turn comes, what it sent still waiting
     return enqueue(drop)
   }
   async function drop(): Promise<void> {
     await journalWritten()
     endHold()
     if (!summary.value) return
-    discarded = true
     hasUnsavedEdits.value = false
     sentUpTo(typed.value)
     // the journal goes with the edits (this closes the service's copy too)
@@ -876,7 +876,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       return { blockCount: view.blocks.value.length, version: 0, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
                recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
-    if (discarded) {
+    if (view.discarded) {
       return { blockCount: before, version: 0, caretBlock: -1, hasEdits: false, canUndo: false, canRedo: false,
                recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }
@@ -1272,6 +1272,7 @@ export function useNotebookDocument() {
     ahead: 0,
     stale: false,
     failed: false,
+    discarded: false,
   }
   const shared = shallowRef<SharedNotebook | null>(null)
   let sharedKey: string | null = null
