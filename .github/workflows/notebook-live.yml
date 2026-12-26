@@ -141,9 +141,10 @@ jobs:
       - uses: actions/cache/restore@v4
         if: ${{ matrix.scenario.rig && needs.service.result == 'skipped' }}
         with: { path: built/service, key: '${{ needs.plan.outputs.service-key }}', fail-on-cache-miss: true, enableCrossOsArchive: true }
+      # a fixed version: what our times stand beside does not change between two runs
       - name: Monaco
         if: ${{ matrix.scenario.before || matrix.scenario.after }}
-        run: npm install --prefix (Join-Path $env:RUNNER_TEMP 'monaco') monaco-editor --no-audit --no-fund --no-save | Out-Null; exit $LASTEXITCODE
+        run: npm install --prefix (Join-Path $env:RUNNER_TEMP 'monaco') monaco-editor@0.58.0 --no-audit --no-fund --no-save | Out-Null; exit $LASTEXITCODE
       - name: Chromium
         if: ${{ matrix.scenario.chromium }}
         run: npx playwright install chromium | Out-Null; exit $LASTEXITCODE
