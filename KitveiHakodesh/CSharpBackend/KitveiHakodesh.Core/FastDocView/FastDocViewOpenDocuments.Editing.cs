@@ -597,6 +597,8 @@ public sealed class FastDocViewParagraphText
     public string Text { get; set; } = "";
     /// <summary>Why an edit of its text is refused (<see cref="global::FastDocView.Docx.DocxEditRefusal"/>), as the edit itself would be; null: it is edited.</summary>
     public string? RefusedReason { get; set; }
+    /// <summary>ChangedOutside: the journal the unsaved edits are kept in (<see cref="DocxEditRefusedException.KeptAt"/>).</summary>
+    public string? RefusedKeptAt { get; set; }
     public string? RefusedMessage { get; set; }
 }
 
@@ -625,11 +627,12 @@ public sealed partial class FastDocViewOpenDocuments
         string.Equals(Notebooks.NotebookTemplate.StyleName(args.StyleName), args.StyleName, StringComparison.Ordinal) ? args.StyleName!
             : throw new DocxEditRefusedException($"\"{args.StyleName}\" names a style of the notebook.", DocxEditRefusal.StyleName);
 
-    /// <summary>What FastDocView refuses goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable): an answer to what was asked, not a failure.</summary>
+    /// <summary>What FastDocView refuses goes to the page as <see cref="FastDocViewEditRefusedException"/> (its reason readable): an answer to what was asked, not a failure.
+    /// What FastDocView itself got wrong (<see cref="DocxEditRefusal.Inconsistent"/>) is a failure, and goes as one.</summary>
     private static T Refusable<T>(Func<T> asked)
     {
         try { return asked(); }
-        catch (DocxEditRefusedException exception) { throw new FastDocViewEditRefusedException(exception); }
+        catch (DocxEditRefusedException exception) when (exception.Reason != DocxEditRefusal.Inconsistent) { throw new FastDocViewEditRefusedException(exception); }
     }
 
     /// <summary>
@@ -1309,10 +1312,10 @@ public sealed partial class FastDocViewOpenDocuments
         Use(documentId, document =>
         {
             try { return new FastDocViewParagraphText { Text = Editable(document).ParagraphText(block, keepsCodes) }; }
-            catch (DocxEditRefusedException exception)
+            catch (DocxEditRefusedException exception) when (exception.Reason != DocxEditRefusal.Inconsistent)
             {
                 var refused = new FastDocViewEditRefusedException(exception);
-                return new FastDocViewParagraphText { RefusedReason = refused.ErrorData["reason"], RefusedMessage = refused.Message };
+                return new FastDocViewParagraphText { RefusedReason = refused.ErrorData["reason"], RefusedMessage = refused.Message, RefusedKeptAt = exception.KeptAt };
             }
         });
 
