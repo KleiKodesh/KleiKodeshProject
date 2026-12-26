@@ -20,6 +20,7 @@ import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { rememberEditing } from '@/features/fast-doc-view/fastDocViewFileEditing'
+import { failureText, isRefusal } from '@/features/fast-doc-view/fastDocViewRefusals'
 import { provideFileSaving } from '@/features/fast-doc-view/fastDocViewFileSaving'
 import { pickDocxSavePath, revealFileInFolder } from '@/webview-host/bridge'
 import { useTabStore } from '@/stores/tabStore'
@@ -365,8 +366,8 @@ function onDraftCompositionEnd(event: CompositionEvent) {
 function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
   pendingDraftEdits++
   draftEdits = draftEdits.then(() => notebook.edit(action)).catch((error) => {
-    console.error('[notebooks] typing in a new notebook failed', error)
-    showToast(messageOf(error), { variant: 'error', duration: 6000 })
+    console[isRefusal(error) ? 'warn' : 'error']('[notebooks] typing in a new notebook failed', error)
+    showToast(failureText(error, t), { variant: 'error', duration: 6000 })
     // the notebook was not made: the ribbon presses waiting for it go (never run long after, on a later key)
     if (!notebook.summary.value) pressedMeanwhile.length = 0
   }).finally(() => {

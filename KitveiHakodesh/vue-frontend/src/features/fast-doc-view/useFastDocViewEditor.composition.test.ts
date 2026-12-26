@@ -2730,6 +2730,25 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     expect(getSelection()!.toString()).toBe('בג')
   })
 
+  for (const [what, from, to] of [['a selection', 1, 3], ['one made backward', 3, 1], ['a caret', 2, 2]] as const)
+    it(`moved to ${what} whose own row is drawn again before the move is told: the user\'s stays`, async () => {
+      const t = setUp(['אבגד', '156'], [{ file: ['אבגד', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+      t.caretAt(1, 1)
+      t.editor.undo()
+      await t.answer()
+      await t.idle()
+      await landed()
+      const text = t.rootOf(0)!.firstChild!
+      getSelection()!.setBaseAndExtent(text, from, text, to)
+      t.editor.keepCaret()
+      t.drawRow(0)
+      t.editor.keepCaret()
+      document.dispatchEvent(new Event('selectionchange'))
+      await landed()
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!, now = t.rootOf(0)!.firstChild
+      expect([anchorNode === now, anchorOffset, focusNode === now, focusOffset]).toEqual([true, from, true, to])
+    })
+
   it('an end the Pages view moved to its block\'s drawing on the next page is no move of the user\'s: selected again', async () => {
     const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
     t.caretAt(1, 1)
