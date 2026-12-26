@@ -28,9 +28,10 @@ const typedCount = ref<number | ''>(props.current.count)
 const count = ref(props.current.count)
 const separator = ref(props.current.hasSeparator)
 const equal = ref(props.current.widths.length === 0)
-/** What the spacing field holds, and the spacing: the last length typed, as the count. */
+/** What the spacing field holds, and the spacing: what is typed, counted from the spacing the field had when it was last left (`keptSpace`), which an empty field gives back. */
 const typedSpace = ref<number | ''>(shown(props.current.space))
 const space = ref(props.current.space)
+let keptSpace = props.current.space
 /** Columns of their own widths, in the unit shown: width and space after (the last one's space unused). */
 const columns = ref(props.current.widths.length > 0
   ? props.current.widths.map((width, i) => columnOf(width, props.current.spaces[i] ?? 0))
@@ -44,18 +45,21 @@ function evenColumns(n: number, spaceTwips: number) {
 function columnOf(width: number, spaceTwips: number) {
   return { width: shown(width), space: shown(spaceTwips), kept: { width, space: spaceTwips } }
 }
-watch(typedSpace, (typed) => { space.value = Math.max(0, lengthOf(typed, space.value)) }, { flush: 'sync' })
-const showSpace = () => { typedSpace.value = shown(space.value) }
+watch(typedSpace, (typed) => { space.value = Math.max(0, lengthOf(typed, keptSpace)) }, { flush: 'sync' })
+const setSpace = (twips: number) => { keptSpace = space.value = twips; typedSpace.value = shown(twips) }
+const showSpace = () => { setSpace(space.value) }
+/** The gap shown first in columns of their own widths: the spacing of what is made of them. */
+const takeFirstGap = () => { setSpace(spaceOf(columns.value[0]!)) }
 
 const countOf = (typed: number) => Math.min(MAX_COLUMNS, Math.max(1, Math.round(typed)))
 watch(typedCount, (typed) => { if (typeof typed === 'number' && typed >= 1) count.value = countOf(typed) })
 /** Left: the field shows the count the columns have (LibreOffice's spin field formats what was typed when the focus leaves it). */
 const showCount = () => { typedCount.value = count.value }
-// a new count: the columns laid out evenly again (Word's dialog does the same)
-watch(count, (n) => { columns.value = evenColumns(n, space.value) })
+// a new count: the columns laid out evenly again, as far apart as the first two shown (LibreOffice column.cxx SwColumnPage::ColModify)
+watch(count, (n) => { if (!equal.value) takeFirstGap(); columns.value = evenColumns(n, space.value) })
 /** Equal width on or off: every gap is the first one's now, and the columns are even, to be typed over when it is off (LibreOffice column.cxx SwColumnPage::AutoWidthHdl). */
 watch(equal, (isEqual) => {
-  if (isEqual) { space.value = spaceOf(columns.value[0]!); showSpace() }
+  if (isEqual) takeFirstGap()
   columns.value = evenColumns(count.value, space.value)
 })
 
@@ -119,7 +123,8 @@ const result = computed<FastDocViewColumns>(() => {
 
 const fits = computed(() => {
   const r = result.value
-  if (r.widths === props.current.widths) return true      // the file's own
+  const { current } = props
+  if (r.widths === current.widths || (r.count === current.count && r.space === current.space && r.widths.length + current.widths.length === 0)) return true      // the file's own
   if (r.count < 1 || r.count > MAX_COLUMNS) return false
   // no more than a paper side Word writes (FastDocView DocxSetPageSetup.MaxPageSide), but for the file's own
   if (r.widths.length === 0 && r.space !== props.current.space && r.space > MAX_SPACE) return false

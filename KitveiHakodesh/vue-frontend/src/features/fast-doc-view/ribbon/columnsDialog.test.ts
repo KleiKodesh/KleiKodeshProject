@@ -152,6 +152,36 @@ describe('Layout > Columns > More Columns', () => {
     expect(at.find<HTMLButtonElement>('columns-ok').disabled).toBe(true)
   })
 
+  it('gives the spacing back when it is deleted a letter at a time, or typed again as it was', async () => {
+    for (const typed of [['0.4', '', '0', ''], ['0.5', '0.49']]) {
+      const at = await open(columnsOf({ count: 2, space: 700 }))
+      await at.more()
+      for (const text of typed) await at.type(at.find<HTMLInputElement>('columns-spacing'), text)
+      at.find('columns-ok').click()
+      await settle()
+      expect(at.applied.pop()!.columns!.space).toBe(700)
+    }
+  })
+
+  it('puts another number of columns as far apart as the first two shown, as LibreOffice (column.cxx ColModify)', async () => {
+    const at = await open(columnsOf({ count: 2, space: 720, widths: [6000, 3000], spaces: [360, 0] }))
+    await at.more()
+    await at.type(at.find<HTMLInputElement>('columns-count'), '3')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 3, space: 360, widths: [2880, 2880, 2880], spaces: [360, 360, 0] }))
+  })
+
+  it.each([[4, 2400], [60, 10]])('takes a line between %i columns the file has %i twips apart, though they do not fit', async (count, space) => {
+    const at = await open(columnsOf({ count, space }), { left: 2880, right: 2880 })
+    await at.more()
+    at.find<HTMLInputElement>('columns-separator').click()
+    await settle()
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied.pop()?.columns).toEqual(columnsOf({ count, space, hasSeparator: true }))
+  })
+
   it('counts a gutter at the top out of the text width', async () => {
     const columns = columnsOf({ count: 2, space: 720, widths: [4320, 4319], spaces: [720, 0] })
     const at = await open(columns, { gutter: 3000, isGutterAtTop: true })

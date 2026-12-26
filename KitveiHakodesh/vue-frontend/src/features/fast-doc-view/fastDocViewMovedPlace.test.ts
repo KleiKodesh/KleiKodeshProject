@@ -14,4 +14,11 @@ describe('placeMovedWithBlocks', () => {
     spliced(5, 7, 5)            // its first block deleted: the one left there
     expect(place).toEqual([5, 6])
   })
+
+  it('keeps a place a command still waits with after another menu was opened', () => {
+    let spliced!: (first: number, oldLast: number, newLast: number) => void
+    const read = placeMovedWithBlocks(() => [100, 100], (listener) => { spliced = listener }), waiting = read(), open = read()
+    spliced(0, 0, 50)
+    expect([waiting, open]).toEqual([[150, 150], [150, 150]])
+  })
 })
