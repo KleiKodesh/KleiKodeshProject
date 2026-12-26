@@ -13,7 +13,8 @@
  *   `replaceEach`, the places and texts from here, for the listed ones, for what only the page reads, and for a text with a line end.
  * - Which of the two engines reads an expression is decided by the expression alone, before any text is read (DocxExpressionFind's constructor).
  *   JavaScript's cannot be stopped inside a match, as in VS Code, whose find runs on the window's own thread too (findModel.ts research -> textModel.ts
- *   findMatches): an expression that never ends holds the page up. The service's gives up and the user is told (FindTooSlow).
+ *   findMatches): an expression that never ends holds the page up. The service's gives up one match after 2 s and the user is told (FindTooSlow). A search
+ *   as a whole has no limit: Replace All is stopped by Escape or by closing the bar (stopReplace).
  * - Not VS Code's: find in selection has no button, it is Word's way (user): text the user selected is what is searched,
  *   exactly as selected; nothing selected, the whole document. A match the find selected is no selection of the user's.
  */
@@ -68,7 +69,9 @@ function remember(history: string[], text: string) {
 type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
 /** The find text or the document changed while something ran on it: what was begun is dropped. */
 class Superseded extends Error {}
-/** The service gave the expression up (its limit): nothing is listed, and the bar says so. */
+/** The user stopped the Replace All: nothing is changed, nothing told. */
+class Stopped extends Error {}
+/** The service gave the expression up (its limit for one match): nothing is listed, and the bar says so. */
 class TooSlow extends Error {}
 
 export function useVsCodeFind(options: {
@@ -91,6 +94,10 @@ export function useVsCodeFind(options: {
   isSelectionFound: () => boolean
   /** `opens`: the opens of the file the matches were found in. */
   replace: (action: ReplaceAction, opens?: number) => Promise<FastDocViewEditResult>
+  /** Stops the Replace All sent (or about to be) with this `stopId`, while it still searches. */
+  stopReplace?: (stopId: string) => Promise<void>
+  /** That a replace was refused because it was stopped. */
+  isStopped?: (error: unknown) => boolean
   /** The block for which a replace was refused; null: another error, or not told. */
   refusedBlock: (error: unknown) => number | null
   /** How often the file was opened again: the places read before are not known to be the same text's after. */
@@ -536,8 +543,24 @@ export function useVsCodeFind(options: {
   }
   const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {
     isReplacing.value = true
-    try { await work() } finally { isReplacing.value = false }
+    const mine = (underWay = { stopId: `replace-${crypto.randomUUID()}`, isStopped: false })
+    try { await work() } catch (caught) {
+      if (!mine.isStopped || !(caught instanceof Stopped || caught instanceof Superseded || options.isStopped?.(caught))) throw caught
+    } finally {
+      underWay = null
+      isReplacing.value = false
+    }
   })
+  /** The replace at work. */
+  let underWay: { stopId: string; isStopped: boolean } | null = null
+  /** The way out of a long Replace All, which has no time limit: what still searches ends with nothing changed; false: none is at work. */
+  function stopReplace(): boolean {
+    if (!underWay) return false
+    if (underWay.isStopped) return true
+    underWay.isStopped = true
+    options.stopReplace?.(underWay.stopId).catch((caught: unknown) => console.error('[FastDocView] stopping a Replace All failed', caught))
+    return true
+  }
 
   /** The groups of a match the service found (vsCodeFindWords.ts, DocxScriptExpression.cs: both sides find the same). */
   async function groupsOf(search: VsCodeSearch, match: FindMatch): Promise<string[]> {
@@ -581,7 +604,7 @@ export function useVsCodeFind(options: {
    * same ones (no line end comes in), so the selection moves only by the matches in its own two. Two things of VS Code's are not taken over: it forgets the
    * whole word box there, and hands String.replace's own arguments on as groups ($2 of an expression with one group becomes the match's place in the text).
    */
-  async function replaceAllPlain(search: VsCodeSearch, pattern: ReplacePattern, replacement: { text: string; preserveCase: boolean }, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<boolean> {
+  async function replaceAllPlain(search: VsCodeSearch, pattern: ReplacePattern, replacement: { text: string; preserveCase: boolean }, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, firstBlock: number, find: FastDocViewPlainFind, list: typeof found.value, stopId: string): Promise<boolean> {
     if (!isCurrent()) throw new Superseded()
     // where the selection goes (VS Code's _largeReplaceAll keeps it by the matches in its own lines): from the listed matches when
     // they hold all of its blocks' matches, as the list is the first MATCHES_LIMIT in order and is up to date (upToDate, isCurrent);
@@ -609,7 +632,9 @@ export function useVsCodeFind(options: {
       })
     // a failed edit never awaits it: its failure is the edit's, not an unhandled one
     if (selectionAfter instanceof Promise) selectionAfter.catch(() => undefined)
-    return applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), ...replacement, ...find },
+    // from where the list was made, not from its first match: what stands before that on its line is seen by \b, ^ and a lookbehind. In a selection the
+    // text before it is not, in the list neither (VS Code: textModelSearch.ts _doFindMatchesLineByLine matches the line's part in the range alone)
+    return applyAs({ action: 'replacePlain', stopId, block: firstBlock, offset: firstBlock === start.block ? start.offset : 0, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), ...replacement, ...find },
       selectionAfter)
   }
 
@@ -621,7 +646,11 @@ export function useVsCodeFind(options: {
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
     // all taken now, before anything is waited for: the box, its toggles and the text may change meanwhile
-    const isSameText = textUnchanged()
+    const { stopId } = underWay!, isUnchanged = textUnchanged()
+    const isSameText = () => {
+      if (underWay?.stopId === stopId && underWay.isStopped) throw new Stopped()
+      return isUnchanged()
+    }
     const pattern = replacePattern()
     const keepsCase = preserveCase.value
     const needsGroups = pattern.hasReplacementPatterns || keepsCase
@@ -636,7 +665,7 @@ export function useVsCodeFind(options: {
       editTiming('replace all before the edit', began)
       const editing = performance.now()
       const isWholeText = !scope.value
-      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed.at(0)!.start, find, listed)
+      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed.at(0)!.start.block, find, listed, stopId)
       editTiming('replace all edit', editing)
       const counting = performance.now()
       // asked of the same text as what was replaced: the box, its toggles and the scope may have changed meanwhile
@@ -802,6 +831,7 @@ export function useVsCodeFind(options: {
   }
 
   function close() {
+    stopReplace()
     scope.value = null
     scopeNumber++
     isReplaceVisible.value = false
@@ -898,7 +928,7 @@ export function useVsCodeFind(options: {
   return {
     matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error, isTooSlow,
     matchCount, isLimited, found: readonly(found), position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
-    findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close,
+    findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close, stopReplace,
   }
 }
 

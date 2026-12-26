@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
-import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
+import { documentRefusal, editRefusalReason, failureText, isRefusal, isStopped } from './fastDocViewRefusals'
 import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedEdit } from './fastDocViewEditing'
 import he from '@/i18n/locales/he/fastDocView.json'
 import en from '@/i18n/locales/en/fastDocView.json'
@@ -20,6 +20,7 @@ describe('an edit refusal names its reason', () => {
     expect(documentRefusal(refused('Indexing'), key)).toBe('fastDocView.notEdited.indexing')
     expect(documentRefusal(refused('ChangedOutside', { keptAt: 'C:\\j' }), key)).toBe('fastDocView.notEdited.changedOutsideKept{"path":"C:\\\\j"}')
     expect(documentRefusal(refused('FindTooSlow'), key)).toBe('fastDocView.notEdited.findTooSlow')
+    expect([isStopped(refused('Stopped')), isStopped(refused('Field')), isStopped(new Error('x'))]).toEqual([true, false, false])
     expect(documentRefusal(refused('FindNotRead'), key)).toBe('fastDocView.notEdited.findNotRead')
     for (const error of [refused('Field'), refused('Other'), refused('toString'), new ServiceError('x', 'FastDocViewChangedOutside', { reason: 'ChangedOutside' }), new Error('x')])
       expect(documentRefusal(error, key)).toBeNull()

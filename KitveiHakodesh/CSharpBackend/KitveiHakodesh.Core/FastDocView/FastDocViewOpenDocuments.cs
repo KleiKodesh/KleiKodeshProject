@@ -51,10 +51,8 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public FastDocViewSummary Open(string validatedPath, string? openId = null, CancellationToken cancellation = default)
     {
         using var source = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        bool isRegistered = !string.IsNullOrEmpty(openId) && _pendingOpens.TryAdd(openId!, source);
-        if (isRegistered && WasCancelledEarly(openId!)) source.Cancel();   // the cancel arrived before this open registered
         string id;
-        try { id = _documents.Open(validatedPath, cancellation: source.Token); }
+        try { id = Cancellable(openId, source, () => _documents.Open(validatedPath, cancellation: source.Token)); }
         // CancelOpen stopped it (the page left; not the caller's own token): an answer, not a failure - the page asked for it
         catch (OperationCanceledException) when (source.IsCancellationRequested && !cancellation.IsCancellationRequested)
         {
@@ -63,10 +61,6 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         catch (Exception exception) when (exception is not OperationCanceledException && FastDocViewOpenFailedException.CodeOf(exception) is { } code)
         {
             throw new FastDocViewOpenFailedException(code, exception.Message, exception);
-        }
-        finally
-        {
-            if (isRegistered) _pendingOpens.TryRemove(openId!, out _);
         }
         return Use(id, document =>
         {
@@ -488,7 +482,16 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         _documents.Close(documentId);
     }
 
-    /// <summary>Stops the open the page started with <paramref name="openId"/>, if it is still running. False when none is.</summary>
+    /// <summary>Runs work the page can stop by <paramref name="id"/> (<see cref="CancelOpen"/>): an open, a Replace All.</summary>
+    private T Cancellable<T>(string? id, CancellationTokenSource source, Func<T> work)
+    {
+        bool isRegistered = !string.IsNullOrEmpty(id) && _pendingOpens.TryAdd(id!, source);
+        if (isRegistered && WasCancelledEarly(id!)) source.Cancel();   // the cancel arrived before this registered
+        try { return work(); }
+        finally { if (isRegistered) _pendingOpens.TryRemove(id!, out _); }
+    }
+
+    /// <summary>Stops the open, or the Replace All, the page started with <paramref name="openId"/>, if it is still running. False when none is.</summary>
     public bool CancelOpen(string openId)
     {
         if (string.IsNullOrEmpty(openId)) return false;

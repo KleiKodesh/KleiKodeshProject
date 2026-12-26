@@ -137,6 +137,8 @@ public sealed class FastDocViewEditArgs
     public bool IsRegex { get; set; }
     /// <summary>"replacePlain": the new text takes the letter case of what it replaces (VS Code's "preserve case").</summary>
     public bool PreserveCase { get; set; }
+    /// <summary>"replacePlain": the page's id for this Replace All: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it stops it while it searches, nothing changed (refused, "Stopped").</summary>
+    public string? StopId { get; set; }
     /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
     /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>), its <see cref="NoteKind"/> with it (each kind counts its own ids); refused when the
@@ -965,8 +967,10 @@ public sealed partial class FastDocViewOpenDocuments
                 }
                 case "replacePlain":
                 {
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset,
-                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)));
+                    using var stop = new CancellationTokenSource();
+                    var replaceAll = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset,
+                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token };
+                    outcome = Cancellable(args.StopId, stop, () => docx.ApplyParagraphEdit(args.Block, replaceAll));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }

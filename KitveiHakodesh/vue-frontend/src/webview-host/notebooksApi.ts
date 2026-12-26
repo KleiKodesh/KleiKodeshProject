@@ -163,9 +163,10 @@ export type FastDocViewEditAction =
   | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
   /**
    * the editor's own Replace All (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from `offset` of paragraph
-   * `block` to `endOffset` of `endBlock` becomes `text` (no line end in it; with `isRegex` its $1, \u and the like are read, as in VS Code); one undo step
+   * `block` to `endOffset` of `endBlock` becomes `text` (no line end in it; with `isRegex` its $1, \u and the like are read, as in VS Code); one undo step.
+   * `stopId`: fastDocViewStopReplace with it stops the search, nothing changed (refused, 'Stopped')
    */
-  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean } & FastDocViewPlainFind)
+  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; stopId?: string } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
@@ -432,6 +433,10 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved: 
   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
 }
 
+/** Stops the Replace All sent, or about to be, with this `stopId`; past its search it is made all the same. */
+export async function fastDocViewStopReplace(stopId: string): Promise<void> {
+  await serviceCall('fastDocViewCancelOpen', { openId: stopId })
+}
 export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
   return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
 }

@@ -144,7 +144,8 @@
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
-    "leftOut": "Not replaced: {count} in locked content controls",
+    "leftOut": "Not replaced: {count} in content controls that cannot be edited",
+    "tooSlow": "This expression takes too long to search.",
     "notTogether": "The words are not next to each other: not replaced",
     "refused": "Nothing was replaced: the match now selected can't be, {reason}",
     "failed": "Replace failed"

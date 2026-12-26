@@ -12,6 +12,9 @@ const DOCUMENT_REASONS = new Map<unknown, string>([['ChangedOutside', 'changedOu
 
 const reasonOf = (error: unknown): unknown => isEditRefused(error) ? typedServiceError(error)!.data.reason : undefined
 
+/** A Replace All the user stopped: nothing to tell. */
+export const isStopped = (error: unknown) => reasonOf(error) === 'Stopped'
+
 /** The place's reason of a refusal. */
 export function editRefusalReason(error: unknown): (typeof PLACE_REASONS)[number] | 'Other' {
   return PLACE_REASONS.find((reason) => reason === reasonOf(error)) ?? 'Other'

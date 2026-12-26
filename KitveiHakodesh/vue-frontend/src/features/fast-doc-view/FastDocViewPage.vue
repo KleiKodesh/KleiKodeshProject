@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, fastDocViewStopReplace, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -100,7 +100,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
-import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
+import { documentRefusal, editRefusalReason, isStopped } from './fastDocViewRefusals'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1061,6 +1061,8 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
     if (result.leftOutMatches) showToast(t('fastDocView.findReplace.leftOut', { count: result.leftOutMatches }), { duration: 6000 })
     return result
   },
+  stopReplace: fastDocViewStopReplace,
+  isStopped,
   refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
@@ -1350,6 +1352,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const focused = hostWindow.document.activeElement
   if (!vsCodeFindBar.value?.contains(focused) && !editingHost.value?.contains(focused)) return
   event.preventDefault()
+  if (vsCodeFind!.stopReplace()) return      // a Replace All at work: stopped first, the bar stays
   closeSearch()
 })
 // Ctrl+Arrow, as in the book view (RTL: Ctrl+Left = next). On the text, outside inputs.

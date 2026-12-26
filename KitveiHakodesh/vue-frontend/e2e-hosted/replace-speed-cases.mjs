@@ -14,6 +14,10 @@ export const REPLACE_CASES = {
   groups: { find: 'ש(בת)', replace: 'קק$1', isRegex: true, gone: 'שבת', come: 'קקבת' },
   // one that begins at every letter, whole words around the one looked for, both turned about it
   words: { find: `(${LETTERS}*)שבת(${LETTERS}*)`, replace: '$2קקק$1', isRegex: true, gone: 'שבת', come: 'קקק' },
+  // what only the page's own engine reads: the texts are handed over and matched there
+  pageOnly: { find: '(\\p{Script=Hebrew}*)שבת', replace: '$1קקק', isRegex: true, gone: 'שבת', come: 'קקק' },
+  // one that names a line end (its second part matches nowhere): matched in the page on the whole text at once
+  lineEnd: { find: 'שבת|\\nקקקקק', replace: 'קקק', isRegex: true, gone: 'שבת', come: 'קקק' },
 }
 
 /** The cases named in `names` ("plain,groups"); "all": every one. */

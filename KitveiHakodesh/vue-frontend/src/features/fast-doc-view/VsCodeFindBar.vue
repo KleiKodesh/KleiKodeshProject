@@ -189,7 +189,7 @@ defineExpose({
               :title="titled('regex', 'doc.find.regex')" @click="find.toggle('isRegex', true)" @keydown="onRegexKeydown"
             >.*</button>
             <div v-if="find.error.value" class="find-error" role="alert" dir="ltr">{{ find.error.value }}</div>
-            <div v-else-if="find.isTooSlow.value" class="find-error" role="alert" data-test="find-too-slow">{{ $t('fastDocView.notEdited.findTooSlow') }}</div>
+            <div v-else-if="find.isTooSlow.value" class="find-error" role="alert" data-test="find-too-slow">{{ $t('fastDocView.findReplace.tooSlow') }}</div>
           </div>
           <span class="find-count" :class="{ 'nothing-found': isNothingFound() }" role="status" data-test="find-count">{{ countText() }}</span>
           <button class="find-button" :aria-disabled="!hasMatches || undefined" :tabindex="hasMatches ? 0 : -1" :title="titled('previous', 'doc.find.previous')" data-test="find-previous" @click="hasMatches && find.step('backward')"><IconArrowUp16Regular /></button>

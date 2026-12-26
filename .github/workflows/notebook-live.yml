@@ -29,7 +29,7 @@ on:
         type: string
         default: ''
       replace_cases:
-        description: 'With only_replace_speed: what is replaced (e2e-hosted/replace-speed-cases.mjs): plain, keepCase, regex, groups, words, several with commas, or all'
+        description: 'With only_replace_speed: what is replaced (e2e-hosted/replace-speed-cases.mjs): plain, keepCase, regex, groups, words, pageOnly, lineEnd, several with commas, or all'
         type: string
         default: 'plain'
       only_view_switch:
