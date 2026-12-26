@@ -2,12 +2,11 @@ using KitveiHakodesh.Core.SemanticSearch;
 using KitveiHakodesh.Semantic.Pardes;
 
 // Usage: SemanticSearchCheck <work folder> <testdata folder>
-//        SemanticSearchCheck otzaria <model | app> <seforim.db> <queries.txt> [extra library db]
+//        SemanticSearchCheck otzaria-vectors <seforim.db> <queries.txt> <folder of the release's files> <releases' tag prefix> (the app's own install of Otzaria's vectors)
 //        SemanticSearchCheck otzaria-embed <model folder> <ref.json> (Daas: token ids and vectors of Otzaria's own query_encoder.py)
 //        SemanticSearchCheck embed-dump <model folder> <graph or -> <queries.txt> <out.jsonl> (the app's query embedders, to compare with another implementation)
 //        SemanticSearchCheck pardes-joint <folder with pardes-model and pardes.vec.lucene> <ref.json of joint_reference.py>
 //        SemanticSearchCheck pardes-beside <Pardes's databases folder> <seforim.db of another library> <queries.txt> (CI only: deletes lines of that db)
-//        SemanticSearchCheck otzaria-find <model> <version>... (GH_TOKEN for the API reference)
 //        SemanticSearchCheck chunkkey-fuzz <books> <seed> (the C# Otzaria chunker on generated books; 100000 1: its digest equals the Rust-checked one)
 //        SemanticSearchCheck chunkkey-library <seforim.db> <store file> (the C# chunk-key store built from a real library, read back, every book)
 //        SemanticSearchCheck journey <new-user | apps | otzaria> <he fullTextSearch.json> ... (CI only: writes the other apps' folders in %AppData%)
@@ -16,27 +15,15 @@ if (args.Length > 0 && args[0] == "chunkkey-library") return ChunkKeyLibraryChec
 //        SemanticSearchCheck oxv-queries <model folder or -> <graph or -> <queries.txt> <dims> <out.f32> (query vectors for oxv-parity)
 //        SemanticSearchCheck oxv-parity <vector set folder> <queries.f32> <oxv-ref dump> (the C# Otzaria set reader and scan against the Rust one)
 if (args.Length > 0 && args[0] == "oxv-queries") return OxvParityCheck.Queries(args[1], args[2], args[3], int.Parse(args[4]), args[5]);
-if (args.Length > 0 && args[0] == "oxv-release") return OxvInstallParityCheck.Release(Path.GetFullPath(args[1]));
-if (args.Length > 0 && args[0] == "oxv-install-parity") return OxvInstallParityCheck.Run(args[1], Path.GetFullPath(args[2]), Path.GetFullPath(args[3]), args[4]);
-if (args.Length > 0 && args[0] == "oxv-lock-hold") return OxvInstallParityCheck.LockHold(Path.GetFullPath(args[1]), int.Parse(args[2]));
-if (args.Length > 0 && args[0] == "oxv-lock-try") return OxvInstallParityCheck.LockTry(Path.GetFullPath(args[1]));
-if (args.Length > 0 && args[0] == "oxv-rename-open") return OxvInstallParityCheck.RenameOpen(Path.GetFullPath(args[1]));
-if (args.Length > 0 && args[0] == "oxv-disk-full") return OxvInstallParityCheck.DiskFull(Path.GetFullPath(args[1]));
 if (args.Length > 0 && args[0] == "oxv-parity") return OxvParityCheck.Run(Path.GetFullPath(args[1]), args[2], args[3]);
 if (args.Length > 0 && args[0] == "journey") return await JourneyCheck.Run(args[1], args[2..]);
 if (args.Length > 0 && args[0] == "journey-child") return await JourneyCheck.Child(args[1], long.Parse(args[2]));
 if (args.Length > 0 && args[0] == "embed-dump") return EmbedDump(args[1], args[2], args[3], args[4]);
 if (args.Length > 0 && args[0] == "pardes-beside") return await PardesPackCheck.RunBeside(args[1], Path.GetFullPath(args[2]), args[3]);
 if (args.Length > 0 && args[0] == "pardes-joint") return PardesPackCheck.Run(Path.GetFullPath(args[1]), args[2]);
-if (args.Length > 0 && args[0] == "otzaria-find")
-    return await OtzariaFindCheck.Run(args.Skip(2).Select(int.Parse), Environment.GetEnvironmentVariable("GH_TOKEN"), OtzariaCheck.Model(args[1]));
 if (args.Length > 0 && args[0] == "otzaria-embed") return OtzariaCheck.Embed(args[1], args[2]);
-if (args.Length > 0 && args[0] == "otzaria-feed-install")
-    return await OtzariaFindCheck.Install(int.Parse(args[1]), Path.GetFullPath(args[2]), int.Parse(args[3]), args[4] == "chain",
-        Environment.GetEnvironmentVariable("GH_TOKEN"));
-if (args.Length > 0 && args[0] == "otzaria-catalog")
-    return await OtzariaFindCheck.Catalog();
-if (args.Length > 0 && args[0] == "otzaria") return await OtzariaCheck.Run(args[1] == "app" ? null : OtzariaCheck.Model(args[1]), args[2], args[3], args.Length > 4 ? args[4] : null);
+if (args.Length > 0 && args[0] == "otzaria-vectors")
+    return await OtzariaCheck.Run(args[1], args[2], new OtzariaReleaseFiles(Path.GetFullPath(args[3]), args[4], Environment.GetEnvironmentVariable("GH_TOKEN")));
 string work = Path.GetFullPath(args[0]);
 string data = Path.GetFullPath(args[1]);
 const string Library = "v3-20261012193827";
@@ -52,7 +39,7 @@ using var http = new HttpClient();
 var sw = System.Diagnostics.Stopwatch.StartNew();
 var releases = await SemanticPackReleases.ListAsync(http, default);
 var newest = SemanticPackReleases.NewestFor(releases, Library) ?? throw new InvalidOperationException("no pack for " + Library);
-Console.WriteLine($"pack {newest.Tag}, {newest.Bundle.Size >> 20} MB");
+Console.WriteLine($"pack {newest.Tag}, {newest.BundleBytes >> 20} MB");
 var before = SemanticPackLocation.Find(db, work);
 if (!before.Fits)
 {
@@ -118,7 +105,7 @@ Console.WriteLine($"hits: {same}/{queries.Length} lists identical, {top10}/{quer
 if (top10 < queries.Length - (exactCpu ? 2 : 4)) Fail("k-NN hits differ");
 
 // 5. Nakdan on the same ONNX Runtime.
-string plain = "בראשית ברא אלהים";
+string plain = "בראשית ברא את השמים";
 if (KitveiHakodesh.Core.Nakdan.NakdimonNakdan.IsInstalled)
 {
     string voweled = KitveiHakodesh.Core.Nakdan.NakdimonNakdan.Vowelize(plain, default);
