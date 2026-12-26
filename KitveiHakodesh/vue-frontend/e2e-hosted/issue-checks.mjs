@@ -35,7 +35,7 @@ const homeSearchFocus = (page) => page.evaluate(() => {
   return { found: false, focused: false }
 })
 
-/** The app's windows on screen, [{ handle, maximized, left, top, width, height }] (the free place of a maximized one); `set` first places the only one. */
+/** The app's windows on screen, [{ handle, title, maximized, left, top, width, height }] (the free place of a maximized one); `set` first places the only one. */
 function appWindows(hostPid, set = '') {
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'window-place.ps1')
   const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-HostPid', String(hostPid), ...(set ? ['-Set', set] : [])],
@@ -90,10 +90,11 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
       const before = appWindows(hostPid).map((w) => w.handle)
       await page.evaluate((wanted) => { setTimeout(() => void window.__khTest.switchWorkspaceAndReload(wanted), 0) }, id)
       await waitFor(`workspace ${id} loaded`, () => page.evaluate((wanted) => window.__khTest?.workspaceStore.activeId === wanted && document.readyState === 'complete', id))
+      let now = []
       return waitFor('the window opened again', () => {
-        const now = appWindows(hostPid)
+        now = appWindows(hostPid)
         return now.length === 1 && !before.includes(now[0].handle) ? now[0] : false
-      }, 60_000, 500)
+      }, 60_000, 500).catch((e) => { throw new Error(`${e.message}; before ${before}, on screen now ${JSON.stringify(now)}`) })
     }
     const { first, second } = await page.evaluate(async () => {
       const store = window.__khTest.workspaceStore
