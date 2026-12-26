@@ -151,6 +151,22 @@ function runPropertiesOf(documentXml, text) {
   }
   return null
 }
+/**
+ * Every run with text in the first paragraph that reads `line`: { text, rPr }. Text looked for with runPropertiesOf must stand in one run, and a line of two directions, or typed in parts, is in several.
+ * No such paragraph: an error with what the file has.
+ */
+export function runsOfLine(documentXml, line) {
+  const textOf = (xml) => [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
+  const paragraphs = (documentXml.split(/<w:body>/)[1] ?? '').split('</w:p>').slice(0, -1)
+  const paragraph = paragraphs.find((p) => textOf(p) === line)
+  if (paragraph === undefined) throw new Error(`no paragraph of the file reads "${line}": ${JSON.stringify(paragraphs.map(textOf))}`)
+  return [...paragraph.matchAll(/<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g)]
+    .map((m) => ({ text: textOf(m[1]), rPr: m[1].match(/^<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? '' }))
+    .filter((run) => run.text !== '')
+}
+/** Of `wanted` ([name, pattern]), what a run lacks, with that run: '' when every run has all of it. */
+export const lacking = (runs, wanted) => runs.map(({ text, rPr }) => [text, rPr, wanted.filter(([, re]) => !re.test(rPr)).map(([name]) => name)])
+  .filter(([, , names]) => names.length).map(([text, rPr, names]) => `the run "${text}" lacks ${names.join(', ')}: <w:rPr>${rPr}</w:rPr>`).join('; ')
 /** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
@@ -1043,20 +1059,20 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
       await ribbon('group-text').waitFor({ timeout: 10_000 })
       const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
-      const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
-      const want = [
+      const runs = runsOfLine(d.documentXml, 'גופן ABC DEF')
+      const lacks = lacking(runs, [
         ['strike', /<w:strike\/>/], ['subscript', /<w:vertAlign w:val="subscript"\/>/], ['grown size', /<w:sz w:val="\d+"\/>/],
         ['highlight', /<w:highlight w:val="yellow"\/>/], ['color', /<w:color w:val="C00000"\/>/], ['font', /<w:rFonts w:ascii="Arial"[^>]*w:cs="Arial"/],
         ['double underline', /<w:u w:val="double"\/>/],
-      ].filter(([, re]) => !re.test(rPr)).map(([n]) => n)
-      if (want.length) throw new Error(`the run lacks ${want.join(', ')}: <w:rPr>${rPr}</w:rPr>`)
-      const sizes = [...rPr.matchAll(/<w:sz w:val="(\d+)"\/>/g)].map((m) => Number(m[1]))
+      ])
+      if (lacks) throw new Error(lacks)
+      const sizes = [...new Set(runs.map(({ rPr }) => Number(rPr.match(/<w:sz w:val="(\d+)"\/>/)[1])))]
       await idle()
       await selectLine()
       await step('clear all formatting', () => pressRibbon('clear-formatting'))
-      const c = await saveAndRead((x) => !/<w:strike\/>[\s\S]{0,400}ABC DEF/.test(x.documentXml), 'cleared')
-      const cleared = runPropertiesOf(c.documentXml, 'ABC DEF') ?? ''
-      if (/strike|vertAlign|highlight|rFonts|<w:u /.test(cleared)) throw new Error(`clear all formatting left <w:rPr>${cleared}</w:rPr>`)
+      const c = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && !runsOfLine(x.documentXml, 'גופן ABC DEF').some(({ rPr }) => rPr.includes('<w:strike/>')), 'cleared')
+      const left = runsOfLine(c.documentXml, 'גופן ABC DEF').filter(({ rPr }) => /strike|vertAlign|highlight|rFonts|<w:u /.test(rPr))
+      if (left.length) throw new Error(`clear all formatting left ${left.map(({ text, rPr }) => `"${text}" <w:rPr>${rPr}</w:rPr>`).join('; ')}`)
       // a font set at a caret (nothing selected): back in the text at once, the next key typed there in that font
       await page.keyboard.press('End')
       await sleep(200)
