@@ -61,4 +61,43 @@ describe('what was typed and not sent', () => {
     await Promise.all([saved, settled])
     expect([file.hasUnsavedChanges(), file.pendingSave()]).toEqual([true, null])
   })
+  it('an Enter, a paste or bold is unsaved from the moment it is made, not once the service answers', async () => {
+    await notebook.save()
+    let answer = (_result: object) => {}
+    edit.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const made = notebook.edit({ action: 'split', block: 0, offset: 0 })
+    expect(file.hasUnsavedChanges()).toBe(true)
+    answer({ blockCount: 1, version: 1, hasEdits: true })
+    await made
+    expect(file.hasUnsavedChanges()).toBe(true)
+  })
+  it('a letter whose edit fails after the save: the close is told, and the tab stays', async () => {
+    edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
+    await notebook.edit({ action: 'split', block: 0, offset: 0 })
+    let answer = (_saved: object) => {}
+    saveEdits.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    edit.mockImplementation(async (_id: string, action: { action: string }) => {
+      if (action.action === 'text') throw new Error('refused')
+      return { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
+    })
+    const saved = notebook.save()
+    await vi.waitFor(() => expect(saveEdits).toHaveBeenCalled())
+    notebook.noteTyped(false)
+    flush = async () => { notebook.edit({ action: 'text', block: 0, offset: 0, length: 0, text: 'a' }, { text: 'a' }).catch(() => {}) }
+    const settled = file.pendingSave()
+    answer({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true })
+    await saved
+    await expect(settled).rejects.toThrow('could not be put')
+  })
+  it('given up and shown again at once: the file as it is on the disk, not an empty page', async () => {
+    edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
+    await notebook.edit({ action: 'split', block: 0, offset: 0 })
+    edit.mockResolvedValue({ blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false })
+    const given = file.discard()
+    const closed = notebook.close()
+    const again = useNotebookDocument()
+    await again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
+    await Promise.all([given, closed])
+    expect([again.summary.value?.documentId, file.hasUnsavedChanges()]).toEqual(['one', false])
+  })
 })

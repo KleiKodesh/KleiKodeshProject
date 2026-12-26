@@ -78,7 +78,9 @@ async function pdfCloseSave() {
   if (!pending?.tabId) return
   pdfSaveBusy.value = true
   try {
-    if (await bookViewStore.saveUnsaved(pending.tabId)) pending.proceed()
+    const isSaved = await bookViewStore.saveUnsaved(pending.tabId)
+    const next = isSaved ? pending.saved ?? pending.proceed : pending.cancelled
+    next?.()
   } finally {
     pdfSaveBusy.value = false
   }

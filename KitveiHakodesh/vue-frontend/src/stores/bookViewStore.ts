@@ -77,7 +77,10 @@ export interface DocumentGuard {
   key: string
   title: string
   hasUnsavedChanges: () => boolean
-  /** The save asked for and not over yet, or null; settled when it is, however it ends, and what was typed meanwhile counts in `hasUnsavedChanges`. */
+  /**
+   * The save asked for and not over yet, or null; resolved when it is, however it ends, and what was typed meanwhile counts in `hasUnsavedChanges`.
+   * Rejected when something typed meanwhile was lost (the user was told): its tab stays.
+   */
   pendingSave: () => Promise<void> | null
   /** True once the file was written. */
   save: () => Promise<boolean>
@@ -574,15 +577,16 @@ export const useBookViewStore = defineStore('bookView', () => {
    * the first.
    */
   const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void }[]
+    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void }[]
   >([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
 
   /** `tabId` - set when the request is about exactly ONE dirty tab, enabling
-   *  the dialog's Save action (save that tab, then proceed). */
-  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void) {
-    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled })
+   *  the dialog's Save action (save that tab, then `saved`: the close once more, which asks about what came after the save;
+   *  without it, `proceed`). `cancelled`: also when that save did not go through. */
+  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void, saved?: () => void) {
+    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled, saved })
   }
 
   function resolvePdfCloseConfirm(confirmed: boolean) {

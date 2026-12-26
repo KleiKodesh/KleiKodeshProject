@@ -405,9 +405,29 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         await page.evaluate(() => { window.__rigSaveAnswer(); window.__rigSaveAnswer = null })
         await d.answer('extra')                          // it asks: save
         await d.onDisk(held, 'שלוש', 'saved from the question')
-        await waitFor('the second save answered', () => page.evaluate(() => { const go = window.__rigSaveAnswer; window.__rigSaveAnswer = null; go?.(); return !!go }), 10_000)
+        const release = () => waitFor('the save answered', () => page.evaluate(() => { const go = window.__rigSaveAnswer; window.__rigSaveAnswer = null; go?.(); return !!go }), 10_000)
+        await waitFor('the text has the focus again', () => page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]')), 5_000, 20)
+        await page.keyboard.type('ארבע', { delay: 20 })      // typed while it saves
+        await release()
+        await d.answer('extra')                          // asked again: these are in no file
+        await d.onDisk(held, 'ארבע', 'what was typed after the answer')
+        await release()
         await d.closed(second)
         await d.noDialog('after both')
+
+        // an Enter the service has not answered yet is unsaved already
+        const third = await d.open(held)
+        await d.drawn(true, 'opened as it was left')
+        await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+        await page.keyboard.press('Control+End')
+        await d.idle()
+        await page.evaluate(() => { window.__fdvEditGate = new Promise((go) => { window.__rigEditAnswer = go }) })
+        await page.keyboard.press('Enter')
+        await sleep(200)
+        await d.closeTab(third)
+        await page.evaluate(() => { window.__fdvEditGate = undefined; window.__rigEditAnswer() })
+        await d.answer('confirm')                        // without saving
+        await d.closed(third)
         return savedText(held)
       } finally { await page.evaluate(() => { window.fetch = window.__rigRealFetch; window.__rigSaveAnswer?.() }) }
     })

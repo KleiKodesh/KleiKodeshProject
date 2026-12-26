@@ -1679,6 +1679,8 @@ export const useTabStore = defineStore('tabs', () => {
       (t) => !approvedPdfClose.has(t.id) && (bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0),
     )
     if (dirty.length === 0) return false
+    // the question about them is up already: it is the answer to this close too (editorGroupView.ts mapEditorToPendingConfirmation)
+    if (dirty.every((t) => askedAbout.has(t.id))) return true
     // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
     const named = new Set<string>()
     const toSave = dirty.map((t) => {
@@ -1686,9 +1688,12 @@ export const useTabStore = defineStore('tabs', () => {
       for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
       return { id: t.id, titles }
     }).filter(({ titles }) => titles.length > 0)
+    for (const t of dirty) askedAbout.add(t.id)
+    const answered = () => { for (const t of dirty) askedAbout.delete(t.id) }
     bookViewStore.requestPdfCloseConfirm(
       toSave.flatMap(({ titles }) => titles),
       () => {
+        answered()
         for (const t of dirty) approvedPdfClose.add(t.id)
         try {
           retry()
@@ -1702,31 +1707,37 @@ export const useTabStore = defineStore('tabs', () => {
         }
       },
       toSave.length === 1 ? toSave[0]!.id : null,
+      answered,
+      // saved: closed as any other, never "without saving" - a letter typed while it was saved is asked about (doHandleCloseConfirmation: SAVE is a veto while dirty)
+      () => { answered(); retry() },
     )
     return true
   }
+  /** The tabs a question about their unsaved edits is up for. */
+  const askedAbout = new Set<string>()
 
   /** The tabs whose close waits for a running save. */
   const waitingToClose = new Set<string>()
   /**
    * True when the close of one tab (with its second pane) waits for its files' running saves: `retry` closes it once they are over, and asks only
    * if something is unsaved still (a failed save, a letter typed meanwhile). VS Code's editorGroupView.ts handleCloseConfirmation: a single
-   * editor's joinPendingSave is awaited, with no limit of time, before the question, and nothing more is done when the editor left the group meanwhile.
+   * editor's joinPendingSave is awaited, with no limit of time, before the question, and nothing more is done when the editor left the group meanwhile
+   * (here: the tab closed, moved to another window, or shows something else).
    * Closing several at once asks without waiting, as there (closeEditors). Nothing shows the wait; a second close meanwhile joins this one.
    */
   function waitsForSave(closing: Tab[], retry: () => void): boolean {
-    const ids = closing.map((t) => t.id)
-    if (ids.some((id) => waitingToClose.has(id))) return true
+    const ids = closing.map((t) => t.id), id = ids[0]!
+    if (waitingToClose.has(id)) return true
     if (ids.some((id) => approvedPdfClose.has(id))) return false      // answered already
     const saves = useBookViewStore().pendingSaves(ids)
     if (saves.length === 0) return false
-    const windowKey = closing[0]!.windowKey
-    for (const id of ids) waitingToClose.add(id)
-    void Promise.all(saves).then(() => {
-      for (const id of ids) waitingToClose.delete(id)
-      const tab = tabs.value.find((t) => t.id === ids[0])
-      if (tab && tab.windowKey === windowKey) retry()
-    })
+    const shown = (tab: Tab | undefined) => tab && JSON.stringify([tab.windowKey, tab.route, tab.localFilePath, tab.bookId])
+    const wasShown = shown(closing[0])
+    waitingToClose.add(id)
+    void Promise.all(saves)
+      .finally(() => waitingToClose.delete(id))
+      .then(() => { if (shown(tabs.value.find((t) => t.id === id)) === wasShown) retry() })
+      .catch((error) => console.error('[tabs] the tab stays open', error))
     return true
   }
 
