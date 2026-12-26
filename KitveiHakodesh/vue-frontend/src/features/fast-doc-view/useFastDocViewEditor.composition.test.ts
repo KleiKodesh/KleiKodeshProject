@@ -5,12 +5,13 @@ import { effectScope, nextTick, ref } from 'vue'
 vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { showToast } from '@/composables/useToast'
+import { t } from '@/i18n'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE, FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
-import { replacedBy, textChangeBetween, withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
+import { madeAs, replacedBy, textChangeBetween, withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
@@ -37,9 +38,10 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   let hooks: FastDocViewEditorHooks | null = null
   const count = ref(file.length)
   /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one, and the reads too; `editGate`: the edits alone; `refuses`: what the page drew already. */
+  /** `takesField`: the next Backspace takes a field, no letter (the texts here show none). */
   /** `scrolledAway`: rows not drawn; `drawnAs`: a paragraph's HTML, where it reads otherwise than its text (a field), which the service refuses for typing. */
   const scrolledAway = new Set<number>(), drawnAs = new Map<number, string>()
-  const state = { refuses: false, renumbers: false, mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null }
+  const state = { refuses: false, renumbers: false, mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null, takesField: false }
   const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
   const drawRow = (block: number) => {
     if (scrolledAway.has(block)) return
@@ -89,7 +91,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   const drawn0: { first: number; was: string[]; now: number }[] = []
   let turn: Promise<void> | null = null, hasFailed = false
   const edit = vi.fn(async (asked: Edit, drawn?: object, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
-    if (asked.action === 'text') {      // (useNotebookDocument.ts edit: known as drawn, else asked again after it)
+    if (asked.action === 'text' || asked.action === 'deleteBeside') {      // (useNotebookDocument.ts edit: known as drawn, else asked again after it)
       const text = (drawn as { text?: string } | undefined)?.text
       if (text === undefined) known.delete(asked.block)
       else known.set(asked.block, text)
@@ -99,7 +101,14 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       await mine
       if (turn === mine) turn = null
     }
-    const action = inTurn?.(asked) ?? asked
+    const given = inTurn?.(asked) ?? asked
+    let deletedLength = 0
+    if (given.action === 'deleteBeside') {      // the service tells what the key took: a field, or the letter there, of one unit or two
+      const text = file[given.block]!, { offset, backward } = given as unknown as { offset: number; backward: boolean }
+      if (state.takesField) state.takesField = false
+      else deletedLength = (backward ? [...text.slice(0, offset)].at(-1)! : [...text.slice(offset)][0]!).length
+    }
+    const action = madeAs(given as never, { deletedLength }) as unknown as Edit
     if (state.refuses && drawn) {      // the first; the drawn ones behind it are skipped (useNotebookDocument.ts edit, view.failed)
       const isFirst = !hasFailed
       hasFailed = true
@@ -162,7 +171,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     }
     known.clear()
     queueMicrotask(() => { if (state.mountsRows) draw() })      // read from the file again
-    return { caretBlock: action.block, noteOrdinal: 0 }
+    return { caretBlock: action.block, noteOrdinal: 0, deletedLength }
   })
   const session = {
     filePath: 'x.docx', edit,
@@ -1335,6 +1344,46 @@ describe('an IME that runs while something else is done', () => {
   const type = typeKey, before = { offset: 0, length: 0, text: 'אחר' }
   const enterAt = (block: number, offset: number): FastDocViewReplacedRange => ({ offset, endBlock: block, endOffset: offset, lines: ['', ''] })
 
+  for (const [what, others, at, file] of [
+    ['typed before it in its paragraph', (t: ReturnType<typeof setUp>) => t.othersEdit(1, before), { block: 1, offset: 5 }, ['אב', 'אחר12', '34']],
+    ['typed right at it', (t: ReturnType<typeof setUp>) => t.othersEdit(1, { offset: 2, length: 0, text: 'אחר' }), { block: 1, offset: 5 }, ['אב', '12אחר', '34']],
+    ['pressed Enter above it', (t: ReturnType<typeof setUp>) => t.othersReplace(0, enterAt(0, 1)), { block: 2, offset: 2 }, ['א', 'ב', '12', '34']],
+  ] as const) it(`Bold at a caret, then Enter, another view ${what} meanwhile: one Enter with the look, at its letters, the caret in the new paragraph`, async () => {
+    const t = setUp(['אב', '1234'])
+    t.caretAt(1, 2)
+    t.forget(1)
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    t.send('insertParagraph')
+    others(t)
+    open()
+    t.state.gate = null
+    await t.idle()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(t.edits).toEqual([{ action: 'replace', ...at, endBlock: at.block, endOffset: at.offset, lines: ['', ''], bold: true }])
+    expect(t.file()).toEqual(file)
+    expect(t.caret()).toEqual({ block: at.block + 1, offset: 0 })
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('Bold in an empty document, then Ctrl+A and Enter while a save is on its way: the Enter with the look at a place, not at the document\'s edges', async () => {
+    const t = setUp([''])
+    t.caretAt(0, 0)
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    t.editor.selectAll()
+    getSelection()!.removeAllRanges()
+    t.send('insertParagraph')
+    open()
+    t.state.gate = null
+    await t.idle()
+    expect(t.edits).toEqual([{ action: 'replace', block: 0, offset: 0, endBlock: 0, endOffset: 0, lines: ['', ''], bold: true }])
+    expect(t.file()).toEqual(['', ''])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
   it('an Enter before the place a caret rests at: the caret goes with its letters, and the next key there', async () => {
     const t = setUp(['אב', '123456'])
     t.caretAt(1, 4)
@@ -2117,6 +2166,43 @@ describe('a save with nothing new to put in, a save that cannot read', () => {
   })
 })
 
+describe('an edit not made is told by its kind, drawn already or not', () => {
+  const refused = (reason: string, data = {}) => new ServiceError(`FastDocViewEditRefused:${reason}: detail`, FAST_DOC_VIEW_EDIT_REFUSED, { reason, block: '-1', ...data })
+  const kept = 'C:\\books\\journal'
+  const kinds: [string, () => Error, string, 'warn' | 'error'][] = [
+    ['a field', () => refused('Field'), t('notebooks.cannotEditHere'), 'warn'],
+    ['a place of no named reason', () => refused('Other'), t('notebooks.cannotEditHere'), 'warn'],
+    ['the file changed on disk, the edits kept', () => refused('ChangedOutside', { keptAt: kept }), t('fastDocView.notEdited.changedOutsideKept', { path: kept }), 'warn'],
+    ['the file changed on disk', () => refused('ChangedOutside'), t('fastDocView.notEdited.changedOutside'), 'warn'],
+    ['still indexed', () => refused('Indexing'), t('fastDocView.notEdited.indexing'), 'warn'],
+    ['another version\'s edits wait', () => refused('WaitingEdits'), t('fastDocView.notEdited.waitingEdits'), 'warn'],
+    ['too big', () => refused('TooBig'), t('fastDocView.notEdited.tooBig'), 'warn'],
+    ['a fault of ours', () => new Error('The edited block could not be read.'), 'The edited block could not be read.', 'error'],
+  ]
+  for (const [what, error, text, level] of kinds) {
+    it(`${what}: an edit asked`, async () => {
+      const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const doc = setUp(['אב', 'גד'])
+      doc.caretAt(1, 2)
+      doc.session.edit.mockImplementationOnce(async () => { throw error() })
+      await doc.editor.pasteContent(['קר'])
+      await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(showToast).mock.calls[0]![0]).toBe(text)
+      expect(failed.mock.calls.some(([told]) => told === '[FastDocView] edit failed')).toBe(level === 'error')
+      failed.mockRestore()
+    })
+    it(`${what}: an edit drawn already`, () => {
+      const failed = vi.spyOn(console, 'error').mockImplementation(() => {}), warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      setUp(['אב', 'גד']).editor.forTests.drawnEditFailed(error())
+      expect(vi.mocked(showToast).mock.calls.map(([told]) => told)).toEqual([text])
+      const isTold = (spy: typeof failed) => spy.mock.calls.some(([told]) => told === '[FastDocView] an edit could not be saved')
+      expect([isTold(failed), isTold(warned)]).toEqual([level === 'error', level === 'warn'])
+      failed.mockRestore()
+      warned.mockRestore()
+    })
+  }
+})
+
 describe('an Enter the page drew, refused', () => {
   it('a key that waits behind it is not typed, and is told; the next one goes where the Enter was', async () => {
     const t = setUp(['אב', '1234'])
@@ -2258,6 +2344,54 @@ describe('keys that wait at a save', () => {
       await t.editor.flush()
       await t.idle()
       expect(t.file().slice(1, -1).join('/')).toBe(`ZZ${made.replace('34', 'y34')}`)
+      running.pop()!()
+    }
+  })
+
+  it('a Backspace among them, that takes a letter or a field: the keys after it, and the next one, go where it left the caret, another view typing before it too', async () => {
+    for (const takesField of [false, true]) for (const others of [false, true]) for (const [keys, made] of [['xz<', takesField ? '12pxz|34' : '12px|34'], ['xz<q', takesField ? '12pxzq|34' : '12pxq|34'], ['<<', '1|34'],
+      // a letter of two units is one
+      ['q😀<', takesField ? '12pq😀|34' : '12pq|34'], ['😀<x', takesField ? '12p😀x|34' : '12px|34'], ['😀😀<<x', '12px|34']] as const) {
+      if (takesField && keys.includes('<<')) continue
+      const t = await waiting('paste', '')
+      for (const key of keys) { if (key === '<') t.send('deleteContentBackward'); else t.send('insertText', key) }
+      await soon(30)
+      t.state.takesField = takesField
+      let open = () => {}
+      t.state.editGate = new Promise((resolve) => { open = resolve })
+      void t.editor.flush()
+      await soon(10)
+      if (others) t.othersEdit(1, { offset: 0, length: 0, text: 'ZZ' })
+      open()
+      t.state.editGate = null
+      await drawn(t)
+      typeAtCaret(t, 'y')
+      await t.editor.flush()
+      await t.idle()
+      expect(t.file().slice(1, -1).join('/'), `${keys} ${takesField} ${others}`).toBe(`${others ? 'ZZ' : ''}${made.replace('|', 'y')}`)
+      running.pop()!()
+    }
+  })
+
+  it.each(['Enter', 'paste'] as const)('%s, an emoji and a Backspace, saved before the caret lands: no half of it is left', async (first) => {
+    const t = await waiting(first, '😀')
+    t.send('deleteContentBackward')
+    await t.editor.flush()
+    expect(t.file().slice(1, -1).join('/')).toBe(first === 'Enter' ? '12/34' : '12p34')
+    await drawn(t)
+  })
+
+  it('Backspace and Delete beside a drawn emoji take the whole of it, the caret where it was', async () => {
+    for (const [type, offset] of [['deleteContentBackward', 3], ['deleteContentForward', 1]] as const) {
+      const t = setUp(['a😀b', 'zz'])
+      t.caretAt(0, offset)
+      t.send(type)
+      await t.editor.flush()
+      await t.idle()
+      expect(t.file()[0]).toBe('ab')
+      typeAtCaret(t, 'y')
+      await t.editor.flush()
+      expect(t.file()[0]).toBe('ayb')
       running.pop()!()
     }
   })
@@ -2895,6 +3029,123 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     t.editor.sendPendingTyping()
     await t.idle()
     expect(t.edits.at(-1)).toMatchObject({ action: 'text', offset: 1, length: 3, text: 'x', ofSelection: true })
+  })
+
+  // a click, a drag and an arrow say so before the selection moves; a touch screen's handles and a screen reader move it and tell nothing else
+  for (const [how, act] of [
+    ['nothing told (a touch handle, a screen reader)', () => {}],
+    ['a press', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(new Event('pointerdown', { bubbles: true })) }],
+    ['Shift and an arrow', (t: ReturnType<typeof setUp>) => { t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true })) }],
+  ] as const) for (const [what, from, to] of [['a caret', [0, 1], [0, 1]], ['a selection', [0, 1], [1, 2]], ['a selection beside it', [1, 2], [1, 5]]] as const)
+    it(`${how}: ${what} put after the undo stays when the rows are drawn again, and is what the next key acts on`, async () => {
+      const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+      t.caretAt(1, 1)
+      t.editor.undo()
+      await t.answer()
+      await t.idle()
+      await landed()
+      expect(getSelection()!.toString()).toBe('234')
+      act(t)
+      select(t, [...from], [...to])
+      window.dispatchEvent(new Event('pointerup'))
+      await landed()
+      const places = () => { const range = getSelection()!.getRangeAt(0); return [range.startContainer, range.endContainer].map((node, end) => [Number(node.parentElement!.closest<HTMLElement>('[data-index]')!.dataset.index), end ? range.endOffset : range.startOffset]) }
+      expect(places()).toEqual([from, to])
+      t.drawRow(from[0])
+      t.editor.keepCaret()
+      await landed()
+      expect(places()).toEqual([from, to])
+      t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+      t.send('insertText', 'x')
+      t.editor.sendPendingTyping()
+      await t.idle()
+      expect(t.edits.at(-1)).toMatchObject({ block: from[0], offset: from[1], lines: ['x'] })
+    })
+
+  it('moved, the Pages view keeping the caret before the move is told (selectionchange is a task of its own): the user\'s stays', async () => {
+    const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+    const text = t.rootOf(0)!.firstChild!
+    getSelection()!.setBaseAndExtent(text, 1, text, 3)
+    t.editor.keepCaret()
+    expect(getSelection()!.toString()).toBe('בג')
+    document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('בג')
+  })
+
+  for (const [what, from, to] of [['a selection', 1, 3], ['one made backward', 3, 1], ['a caret', 2, 2]] as const)
+    it(`moved to ${what} whose own row is drawn again before the move is told: the user\'s stays`, async () => {
+      const t = setUp(['אבגד', '156'], [{ file: ['אבגד', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+      t.caretAt(1, 1)
+      t.editor.undo()
+      await t.answer()
+      await t.idle()
+      await landed()
+      const text = t.rootOf(0)!.firstChild!
+      getSelection()!.setBaseAndExtent(text, from, text, to)
+      t.editor.keepCaret()
+      t.drawRow(0)
+      t.editor.keepCaret()
+      document.dispatchEvent(new Event('selectionchange'))
+      await landed()
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!, now = t.rootOf(0)!.firstChild
+      expect([anchorNode === now, anchorOffset, focusNode === now, focusOffset]).toEqual([true, from, true, to])
+    })
+
+  it('an end the Pages view moved to its block\'s drawing on the next page is no move of the user\'s: selected again', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    const other = t.rootOf(1)!.closest('[data-index]')!.cloneNode(true) as HTMLElement
+    t.host.append(other)
+    getSelection()!.setBaseAndExtent(t.rootOf(1)!.firstChild!, 1, other.querySelector('p')!.firstChild!, 4)      // (showCaret)
+    document.dispatchEvent(new Event('selectionchange'))
+    other.remove()
+    t.drawRow(1)
+    document.dispatchEvent(new Event('selectionchange'))      // (before the page keeps the caret: what the drawing left of it is not the selection)
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+  })
+
+  it.each([['End', { block: 1, offset: 1, endBlock: 1 }], ['Home', { block: 0, endBlock: 1, endOffset: 1 }]] as const)('its rows not drawn yet, Ctrl+Shift+%s: selected from its start on', async (key, range) => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.state.mountsRows = false
+    t.host.querySelector('[data-index="1"]')!.remove()
+    t.scrolledAway.add(1)
+    t.editor.undo()
+    await t.answer()
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', 'x')
+    t.scrolledAway.clear()
+    t.state.mountsRows = true
+    t.draw()
+    await vi.waitFor(() => expect(t.edits.at(-1)).toMatchObject({ lines: ['x'], ...range }))
+  })
+
+  it('its rows drawn again, no one having moved it: selected again', async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    t.drawRow(1)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
   })
 
   it('a key pressed before the undo is answered replaces the selection it puts back', async () => {

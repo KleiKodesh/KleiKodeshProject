@@ -31,16 +31,12 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pasteParagraphLines, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
+import { pastedTextLines } from './fastDocViewPasteText'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
 type Editor = Pick<ReturnType<typeof useFastDocViewEditor>, 'pasteContent' | 'undo' | 'captureFormatTarget' | 'selectionLooks' | 'applyRunFormat' | 'applyParagraphStyle' | 'cutSelection' | 'copySelection'>
 type Place = { block: number; offset: number }
-
-/** Line breaks / control characters in pasted plain text, as the editor's own plain paste (useFastDocViewEditor insertLines). */
-const PASTED_LINE_BREAK = new RegExp('\\r\\n?|[\\v\\f' + String.fromCharCode(0x2028, 0x2029) + ']', 'g')
-// the C0 controls but tab / line feed / CR, and DEL (built from char codes: no control characters in the source)
-const PASTED_CONTROL = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']', 'g')
 
 export const CLIPBOARD_SHORTCUT_IDS = ['doc.pasteOptions', 'doc.copyFormat', 'doc.pasteFormat'] as const
 
@@ -94,15 +90,11 @@ export function useFastDocViewClipboard(options: {
   /** Counts dismissals (a key, a click): a paste that finishes after one shows no options (its undo would take back that key). */
   let dismissals = 0
 
-  function plainLines(text: string): string[] {
-    return text.replace(PASTED_LINE_BREAK, '\n').replace(PASTED_CONTROL, '').split('\n')
-  }
-
   /** What a paste of `content` sends as `option`: its lines, and for a rich paste the paragraphs' runs and styles. */
   function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[] } {
-    if (option === 'textOnly' || !content.html) return { lines: plainLines(content.text) }
+    if (option === 'textOnly' || !content.html) return { lines: pastedTextLines(content.text) }
     const parsed = htmlToPasteParagraphs(new hostWindow.DOMParser().parseFromString(content.html, 'text/html'))
-    if (parsed.length === 0) return { lines: plainLines(content.text) }
+    if (parsed.length === 0) return { lines: pastedTextLines(content.text) }
     return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option) }
   }
 

@@ -6,9 +6,10 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
+import { FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
-import { replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
+import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
@@ -291,6 +292,8 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     return was
   }
   const replace = (block: number, offset: number, endBlock: number, endOffset: number, now: Item[][]) => {
+    if (endOffset === FAST_DOC_VIEW_DOCUMENT_EDGE) endOffset = file[endBlock]!.length
+    if (offset === FAST_DOC_VIEW_DOCUMENT_EDGE) offset = 0
     const was = put(file, block, offset, endBlock, endOffset, now)
     const taken = was.flatMap((line, index) => line.slice(index === 0 ? offset : 0, index === was.length - 1 ? endOffset : undefined))
     undos.push({
@@ -306,7 +309,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const edit = vi.fn((asked: Edit, drawn?: { text?: string }, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
     // (useNotebookDocument.ts edit: what the page drew is known at once)
     if (drawn?.text !== undefined && asked.action === 'text') known.set(asked.block, drawn.text)
-    else if (!drawn && asked.action === 'text') known.delete(asked.block)
+    else if (!drawn && (asked.action === 'text' || asked.action === 'deleteBeside')) known.delete(asked.block)
     editsGiven++
     // the letters it puts in: the row's own, or those that waited
     const row = drawn && asked.action === 'text' ? rowLetters.get(rowAt(asked.block)!) : undefined
@@ -319,7 +322,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       letters.forEach((line, index) => { shown[first + index] = page[first + index] = line; redraw(first + index) })
     }
     return enqueue(() => {
-      const action = inTurn?.(asked) ?? asked, { block } = action
+      const action = madeAs((inTurn?.(asked) ?? asked) as never, { deletedLength: 1 }) as unknown as Edit, { block } = action      // (no field in these texts, and no letter of two units)
       if (action.action === 'undo') return undoLast()
       if (action.action === 'format') {
         const { endBlock, endOffset, offset } = action
@@ -351,7 +354,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       const lines = action.action === 'split' ? 2 : action.action === 'replace' ? action.lines.length : 1
       const change = textChangeOf(action as never)
       spliced(block, last, block + lines - 1, () => change ?? null, change ? undefined : replacedBy(action as never, joinedAt))
-      return { caretBlock: block }
+      return { caretBlock: block, ...(asked.action === 'deleteBeside' && { deletedLength: 1 }) }
     })
   })
   const session = {
@@ -609,6 +612,36 @@ describe('a selection over two paragraphs, their text what it was before an undo
   })
 })
 
+describe('a selection put back, its rows not drawn yet, then Ctrl+Shift+End or Home: from where it was begun', () => {
+  const items = (text: string) => [...text].map((char): Item => ({ char, isDeleted: false }))
+  const wait = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  it.each([
+    ['End', 'forward', 1, 5, ['z', 'z', 'aY']],
+    ['End', 'backward', 5, 1, ['z', 'z', 'abeY']],
+    ['Home', 'forward', 1, 5, ['Ybef', 'mnop']],
+    ['Home', 'backward', 5, 1, ['Yf', 'mnop']],
+  ] as const)('%s, selected %s', async (key, _way, from, to, file) => {
+    const t = setUp([items('zz'), items('abcdef'), items('mnop')], () => wait(4))
+    t.click(0, 1)
+    t.send('insertParagraph')
+    await wait()
+    t.select(2, 4, [...t.host.children].findIndex((one) => one.textContent === 'abcdef'))
+    t.send('deleteContentBackward')
+    t.state.mountsRows = false
+    await vi.waitFor(() => expect(t.file()[2]).toBe('abef'), { interval: 1 })
+    await wait(5)
+    t.select(from, to, 2)
+    await wait(30)
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    t.state.mountsRows = true
+    t.refresh()
+    await vi.waitFor(() => expect(t.isIdle()).toBe(true), { timeout: 3000 })
+    expect(t.file()).toEqual(file)
+    expect(showToast).not.toHaveBeenCalled()
+  })
+})
+
 it('what the rows do not show yet is kept for each paragraph once, however many keys are typed in it', async () => {
   const t = setUp(['אבגד', 'הוזח', 'טיכל'].map((text) => [...text].map((char): Item => ({ char, isDeleted: false }))), async () => {})
   t.state.mountsRows = false
@@ -748,6 +781,49 @@ describe('the row does not show an edit yet', () => {
     document.dispatchEvent(new Event('selectionchange'))
     await idle(t)
     expect(getSelection()!.toString()).toBe('abe')
+  })
+
+  // what the drag had when the editor read it is being put back from then on, till the row is drawn: a drag goes on over it
+  for (const begun of [0, 1]) for (const gap of [0, 1, 5, 30]) for (const isToldLast of [true, false])
+    it(`a drag from ${begun ? 'a letter' : 'its press'} that goes on ${gap} ms later, the last of it told ${isToldLast ? 'after' : 'before'} it ends: all of it is selected, and a letter goes over it`, async () => {
+      const t = await deleted()
+      const text = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
+      t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      getSelection()!.setBaseAndExtent(text, 0, text, begun)
+      told()
+      await tick(gap)
+      for (const to of [2, 5]) {
+        getSelection()!.setBaseAndExtent(text, 0, text, to)
+        if (to === 2 || !isToldLast) { told(); await tick(gap) }
+      }
+      window.dispatchEvent(new Event('pointerup'))
+      if (isToldLast) told()
+      await idle(t)
+      expect(getSelection()!.toString()).toBe('abe')
+      t.send('insertText', { char: 'Y', isDeleted: false })
+      await idle(t)
+      expect(t.file()[2]).toBe('Yf')
+      expect(showToast).not.toHaveBeenCalled()
+    })
+
+  it('a drag whose row is drawn again on the way: put back, and it goes on from there', async () => {
+    const t = await deleted()
+    const old = t.rootOf(2)!.firstChild!, told = () => document.dispatchEvent(new Event('selectionchange'))
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    getSelection()!.setBaseAndExtent(old, 0, old, 2)
+    told()
+    await idle(t)
+    const text = t.rootOf(2)!.firstChild!
+    expect(text).not.toBe(old)
+    expect(getSelection()!.toString()).toBe('ab')
+    told()
+    getSelection()!.extend(text, 3)
+    told()
+    window.dispatchEvent(new Event('pointerup'))
+    expect(getSelection()!.toString()).toBe('abe')
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    await idle(t)
+    expect(t.file()[2]).toBe('Yf')
   })
 
   it.each([false, true])('a paragraph selected whole, a letter of it replaced by one other (told before: %s): a letter over it replaces all', async (isTold) => {

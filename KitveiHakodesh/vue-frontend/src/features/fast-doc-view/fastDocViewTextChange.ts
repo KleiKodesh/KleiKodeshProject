@@ -27,6 +27,10 @@ export function replacedBy(action: FastDocViewEditAction, joinedAt?: FastDocView
   }
 }
 
+/** `action` as its answer says it was made: how much text a key with nothing selected took (none: a field that is a range of text). */
+export const madeAs = (action: FastDocViewEditAction, { deletedLength = 0 }: { deletedLength?: number }): FastDocViewEditAction => action.action !== 'deleteBeside' ? action
+  : { action: 'text', block: action.block, offset: action.backward ? action.offset - deletedLength : action.offset, length: deletedLength, text: '' }
+
 /** The edits that leave the paragraphs' text as it is (a note's mark is no text of it). */
 const KEEPS_TEXT = new Set<string>(['format', 'style', 'createStyle', 'updateStyle', 'paragraph', 'note', 'insertNote', 'deleteNote'])
 
@@ -157,7 +161,7 @@ export function followedSelection(splice: FastDocViewSplice, start: FastDocViewT
 }
 
 /** The edits made at places in the text, not on whole paragraphs. */
-const AT_PLACES = new Set<string>(['text', 'replace', 'split', 'join', 'insertTable', 'insertNote', 'format', 'table', 'splitCell'])
+const AT_PLACES = new Set<string>(['text', 'deleteBeside', 'replace', 'split', 'join', 'insertTable', 'insertNote', 'format', 'table', 'splitCell'])
 
 /** `action` as it is made after the edit (the same object when nothing in it moves); null: its place is not known, or both take the same letters. */
 export function movedAction(splice: FastDocViewSplice, action: FastDocViewEditAction): FastDocViewEditAction | null {
@@ -186,6 +190,15 @@ export function movedAction(splice: FastDocViewSplice, action: FastDocViewEditAc
         edits.push(range[0].block, range[0].offset, range[1].block, range[1].offset)
       }
       places = [{ ...start, block: movedBlock(splice, start.block) }, { ...end, block: movedBlock(splice, end.block) }]
+      break
+    }
+    case 'deleteBeside': {
+      // the letter beside the key, whatever was typed right there since: its unit nearest the key (no edit stands inside a letter of two)
+      const letter = [action.offset - (action.backward ? 1 : 0), action.offset + (action.backward ? 0 : 1)].map((offset) => ({ block: action.block, offset })) as [FastDocViewTextPlace, FastDocViewTextPlace]
+      const range = followedRange(splice, ...letter)
+      if (!range || range[0].block !== range[1].block || range[1].offset - range[0].offset !== 1) return null
+      const at = range[action.backward ? 1 : 0]
+      places = [at, at]
       break
     }
     case 'join': {

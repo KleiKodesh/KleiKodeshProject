@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, breakBeside, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -99,6 +99,15 @@ describe('a table block', () => {
     expect(sameCellParagraph(drawn, file, 10)).toBe(6)
     expect(sameCellParagraph(file, drawn, 8)).toBe(12)
     expect(sameCellParagraph(drawn, 'a\x07b\x07c', 2)).toBeNull()
+    // text in the cell the file does not count: a place after it is as far from the end
+    expect(sameCellParagraph('x\x07ab new cd\x07y', 'x\x07ab cd\x07y', 10)).toBe(6)
+  })
+  it('finds a place in a paragraph the file counts without a part of it', () => {
+    const at = (offset: number) => placeInOther('ab new cd', 'ab cd', offset)
+    expect([0, 2, 3, 5, 7, 8, 9].map(at)).toEqual([0, 2, 3, 3, 3, 4, 5])
+    expect(placeInOther('same', 'same', 3)).toBe(3)
+    expect(placeInOther('all new', '', 4)).toBe(0)
+    expect(placeInOther('aa', 'a', 2)).toBe(1)
   })
   it('does not take a drawn part at the end of one cell for one before the next cell\'s start', () => {
     const block = root('<table><tbody><tr><td><p>א<sup class="note-reference">1</sup></p></td><td><p>ב</p></td></tr></tbody></table>')
@@ -219,12 +228,12 @@ describe('a page or column break (one character of the text, as the service coun
     it(`${kind}: beside the caret only with nothing between`, () => {
       const root = draw(`<p><b>ab</b>${mark}<i>cd</i><img>${mark}</p>`)
       const [ab, cd] = [root.querySelector('b')!.firstChild!, root.querySelector('i')!.firstChild!]
-      expect(breakBeside(root, ab, 2, true)).toBe(true)
-      expect(breakBeside(root, cd, 0, false)).toBe(true)
-      expect(breakBeside(root, root.firstChild!, 1, true)).toBe(true)
-      expect(breakBeside(root, ab, 1, true)).toBe(false)
-      expect(breakBeside(root, ab, 0, false)).toBe(false)
-      expect(breakBeside(root, cd, 2, true)).toBe(false)      // a picture between
+      expect(drawnCharacterBeside(root, ab, 2, true)).toBe(true)
+      expect(drawnCharacterBeside(root, cd, 0, false)).toBe(true)
+      expect(drawnCharacterBeside(root, root.firstChild!, 1, true)).toBe(true)
+      expect(drawnCharacterBeside(root, ab, 1, true)).toBe(false)
+      expect(drawnCharacterBeside(root, ab, 0, false)).toBe(false)
+      expect(drawnCharacterBeside(root, cd, 2, true)).toBe(false)      // a picture between
     })
   }
 
@@ -247,7 +256,7 @@ describe('a page or column break (one character of the text, as the service coun
     expect(domOffset(root, focusNode!, focusOffset)).toBe(3)
     expect(root.querySelectorAll('.paged-mark-line').length).toBe(1)
     expect(domText(root)).toBe('ab\n')
-    expect(breakBeside(root, focusNode!, focusOffset, false)).toBe(true)
+    expect(drawnCharacterBeside(root, focusNode!, focusOffset, false)).toBe(true)
   })
 })
 

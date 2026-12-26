@@ -146,6 +146,16 @@ static class CompletionCluesBench
             k.Add("library");
             return k;
         }
+        string order = Environment.GetEnvironmentVariable("BENCH_RANK_ORDER") ?? "default";
+        Console.WriteLine($"MODE rank order: {order}");
+        List<T> Reorder<T>(List<T> items, List<string> kinds)
+        {
+            int c = kinds.IndexOf("notebook commentaries");
+            if (c < 0 || order == "default") return items;
+            var list = items.ToList(); var item = list[c]; list.RemoveAt(c);
+            if (order == "commlast") list.Insert(list.Count - 1, item);   // after the base groups, before the library
+            return list;                                                   // "nocomm": left to the library rank
+        }
         long passageShown = 0, passageQuotes = 0, keysToPassage = 0, quoteKeys = 0;
         static string Norm(string w) => new string(w.Where(char.IsLetter).ToArray());
         var lines = new string[docs.Count];
@@ -187,7 +197,7 @@ static class CompletionCluesBench
                         int typedWords = body[..pos].Split(' ', StringSplitOptions.RemoveEmptyEntries).Length - (char.IsWhiteSpace(body[pos - 1]) ? 0 : 1);
                         int minWords = anchorQuote ? Math.Max(2, typedWords) : 2;
                         string want = clue.Key + "#" + minWords;
-                        if (session == null || key != want) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases), MinWords = minWords }); key = want; }
+                        if (session == null || key != want) { session?.Dispose(); session = index.OpenCompletion(new CompletionOptions { Ranks = Reorder(SeforimDbFtsIndexCoordinator.BuildCompletionRanks(clue, nb, bases), KindsOf(clue, nb, bases)), MinWords = minWords }); key = want; }
                         if (session == null) break;   // no index
                         var r = session.Complete(text);
                         if (r == null || r.Words.Count == 0) continue;
@@ -197,7 +207,7 @@ static class CompletionCluesBench
                         var got = r.Words.Select(Norm).ToList();
                         int k = 0; while (k < got.Count && k < expect.Count && got[k] == expect[k]) k++;
                         bool ok = k == got.Count || k == expect.Count;
-                        var kinds = KindsOf(clue, nb, bases);
+                        var kinds = Reorder(KindsOf(clue, nb, bases), KindsOf(clue, nb, bases));
                         string kind = r.Rank >= 0 && r.Rank < kinds.Count ? kinds[r.Rank] : "rank " + r.Rank;
                         bool samePassage = SamePassage(got, expect);
                         var tally = byKind.GetOrAdd((passageSeen ? "later " : "before right ") + kind, _ => new long[2]);

@@ -40,10 +40,15 @@ const EDGE_LINK_PARTS = {
   ...PARTS,
   'word/document.xml': PARTS['word/document.xml'].replace(/<w:body>.*<\/w:body>/s, `<w:body><w:p>${CODED_LINK}</w:p>${['השורה הראשונה', 'השורה השנייה', 'השורה האחרונה'].map((line) => `<w:p><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')}<w:p>${CODED_LINK}</w:p></w:body>`),
 }
+/** A contents field over two paragraphs, among the lines: no cut or delete runs over it (its code runs on past its first paragraph). */
+const CONTENTS_AT = 200
+const CONTENTS_LINES = ['פרק ראשון', 'פרק שני']
+const CODED_LINES = [...FILLER.slice(0, CONTENTS_AT), ...CONTENTS_LINES, ...FILLER.slice(CONTENTS_AT)]
+const CONTENTS_CODE = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \\o </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
 const CODED_LINK_PARTS = {
   ...PARTS,
-  'word/document.xml': PARTS['word/document.xml'].replace('</w:t></w:r></w:p>', `</w:t></w:r>${CODED_LINK}<w:r><w:t xml:space="preserve"> עכשיו ועוד מילים</w:t></w:r></w:p>`
-    + FILLER.map((line) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')),
+  'word/document.xml': PARTS['word/document.xml'].replace('</w:t></w:r></w:p>', () => `</w:t></w:r>${CODED_LINK}<w:r><w:t xml:space="preserve"> עכשיו ועוד מילים</w:t></w:r></w:p>`
+    + CODED_LINES.map((line) => `<w:p><w:pPr><w:bidi/></w:pPr>${line === CONTENTS_LINES[0] ? CONTENTS_CODE : ''}<w:r><w:t>${line}</w:t></w:r>${line === CONTENTS_LINES[1] ? '<w:r><w:fldChar w:fldCharType="end"/></w:r>' : ''}</w:p>`).join('')),
 }
 
 /** The scenario in parts, each on the page of one start of the app: the rig kills and starts it again between them. */
@@ -531,7 +536,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.closed(linkTab)
       return paragraphs[0]
     })
-    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a selection begun after a link that holds a page number: copied and formatted at its place, scrolled away too; a cut that is refused leaves the clipboard`, async () => {
+    for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a selection begun after a link that holds a page number: copied, cut and formatted at its place, scrolled away too; a cut that is refused leaves the clipboard`, async () => {
       const coded = makeDocx(pages ? 'קישור לעמוד בעמודים.docx' : 'קישור לעמוד.docx', CODED_LINK_PARTS)
       const codedTab = await d.open(coded)
       await d.drawn(false, 'opened')
@@ -546,16 +551,30 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+c')
       const copied = await d.copied('the copy written')
       must(copied === ` עכשיו ועוד מילים\n${FILLER[0]}`, `copied "${copied}"`)
+      // the cut takes that text alone: the link before it is as it was in the file, and the undo gives both paragraphs back
+      const original = CODED_LINK_PARTS['word/document.xml'].split('</w:p>')
       await page.keyboard.press('Control+x')
-      await sleep(1500)
+      const cut = await d.copied('the cut written')
+      must(cut === copied, `cut "${cut}"`)
+      await waitFor('the cut drawn', async () => !(await d.shownText()).includes('עכשיו'), 15_000)
       await d.idle()
-      must(await page.evaluate(() => window.__copiedText) === null, `a refused cut wrote "${await page.evaluate(() => window.__copiedText)}"`)
-      await d.shows('עכשיו ועוד מילים', 'nothing was cut')
+      await page.keyboard.press('Control+s')
+      await waitFor('the cut in the file', () => { try { return !readDocx(coded, scratch).documentXml.includes('עכשיו') } catch { return false } }, 20_000, 400)
+      const afterCut = readDocx(coded, scratch).documentXml.split('</w:p>')
+      const linkEnd = original[0].indexOf(CODED_LINK) + CODED_LINK.length
+      must(afterCut[0].startsWith(original[0].slice(0, linkEnd)) && !/<w:t[ >]|fldChar|instrText/.test(afterCut[0].slice(linkEnd)), `the line cut: ${afterCut[0]}`)
+      must(afterCut.length === original.length - 1 && afterCut.slice(1).join('</w:p>') === original.slice(2).join('</w:p>'), 'the cut changed the lines after it')
+      await page.keyboard.press('Control+z')
+      await d.shows('עכשיו ועוד מילים', 'the cut taken back')
+      await d.idle()
+      await page.keyboard.press('Control+s')
+      await waitFor('the undo in the file', () => { try { return readDocx(coded, scratch).documentXml.includes('עכשיו') } catch { return false } }, 20_000, 400)
+      must(readDocx(coded, scratch).documentXml === CODED_LINK_PARTS['word/document.xml'], 'the undo did not give the text back as it was')
       // from inside the last word to the document's end, its row scrolled away
       await d.selectDrawn('מילים', 2, null)
       await page.keyboard.press('Control+Shift+End')
       await sleep(300)
-      await page.evaluate((last) => window.__fastDocViewTest.scrollToBlock(last), FILLER.length)
+      await page.evaluate((last) => window.__fastDocViewTest.scrollToBlock(last), CODED_LINES.length)
       await d.shows(FILLER.at(-1), 'the end scrolled to')
       // both views keep the rows of a selection's ends mounted (useVirtualizedTextSelection, PagedViewHost pinSelectionRows), the lines between go; a row gone is useFastDocViewEditor.links.test.ts's
       const shown = await d.shownText()
@@ -564,6 +583,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+b')
       await sleep(1500)
       await d.idle()
+      // the contents field is in it: neither a cut nor a Delete takes it out, and the clipboard stays what it was
+      await page.keyboard.press('Control+x')
+      await sleep(1500)
+      await d.idle()
+      must(await page.evaluate(() => window.__copiedText) === null, `a refused cut wrote "${await page.evaluate(() => window.__copiedText)}"`)
       await page.keyboard.press('Delete')
       await sleep(1500)
       await d.idle()
@@ -574,17 +598,17 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       const written = documentXml.split('</w:p>').slice(0, -1)
       // the text's own bold: the paragraph's properties, where its mark's bold is, stand before its first run
       const bold = (xml) => xml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/, '').split('</w:r>').filter((run) => /<w:b\/>/.test(run)).map(text).join('')
-      must(written.length === FILLER.length + 1, `${written.length} paragraphs: the refused Delete changed the file`)
+      must(written.length === CODED_LINES.length + 1, `${written.length} paragraphs: the refused cut or Delete changed the file`)
       must(documentXml.includes(CODED_LINK), 'the link is not as it was')
       must(text(written[0]) === `${BASE}כותרת 7 עכשיו ועוד מילים` && bold(written[0]) === 'לים', `bold in the first line: "${bold(written[0])}" of "${text(written[0])}"`)
-      must(written.slice(1).every((one, index) => bold(one) === FILLER[index]), 'a line after it is not bold whole')
+      must(written.slice(1).every((one, index) => bold(one) === CODED_LINES[index]), 'a line after it is not bold whole')
       // selected on to the document's end: every paragraph's mark is in it, as in Word
       must(written.every((one) => /<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*<w:rPr><w:b\/>/.test(one)), 'a paragraph\'s mark is not bold')
       await page.evaluate(() => { Object.assign(navigator.clipboard, window.__rigRealClipboard) })
       if (pages) await d.leavePagesView()
       await d.closeTab(codedTab)
       await d.closed(codedTab)
-      return `copied after the link; bold and Delete from the end of the document`
+      return 'copied and cut after the link, taken back; bold to the end of the document, a cut and a Delete over a contents field refused'
     })
     for (const pages of [false, true]) await d.checkAlone(`own file (${pages ? 'Pages' : 'continuous'} view): a cut over paragraphs; select all, then Delete and a cut, with contents links at the document's edges`, async () => {
       const file = makeDocx(pages ? 'גזירה בעמודים.docx' : 'גזירה.docx', EDGE_LINK_PARTS)

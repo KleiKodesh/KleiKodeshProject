@@ -6,17 +6,17 @@
  * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself, and a page or
  * column break, which is one '\n' as a <br> is (every w:br is one character of the service's text, DocxRunEditor.Segments).
- * A field of an edited note is one character too, U+FFFC, whatever it shows (the service's DocxNoteFields.FieldCharacter).
+ * A field is one character too, U+FFFC, whatever it shows (the service's DocxNoteFields.FieldCharacter).
  *
  * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
  * PARAGRAPH_MARK inside one cell, CELL_MARK from a cell to the next (the service's DocxTableText counts the same).
  */
 
-import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, FAST_DOC_VIEW_RANGE_FIELD_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS } from '@/features/fast-doc-view/fastDocViewEditableParts'
 import { nextCharLength, prevCharLength } from '@/features/fast-doc-view/fastDocViewGraphemes'
 import { removePageDrawing } from '@fast-doc-view-paged'
 
-/** A field of an edited note, in the service's text (LibreOffice's CH_TXTATR_BREAKWORD). */
+/** A field, in the service's text (LibreOffice's CH_TXTATR_BREAKWORD). */
 export const FIELD_CHARACTER = '\uFFFC'
 /** Between two paragraphs of one table cell. */
 export const PARAGRAPH_MARK = '\r'
@@ -52,7 +52,7 @@ function cellParagraphs(node: Node): Element[] {
 }
 
 /**
- * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab, a page or column break its '\n', a note's field its one character),
+ * A locked (drawn-only) element's share of the text ('' for most; a tab span is its tab, a page or column break its '\n', a field its one character),
  * or null for any other node.
  * A drawn-only part counts as locked by what it is, not only by its contenteditable="false": a copy drawn without the
  * lock (a Pages-view block drawn from the typed HTML, a paragraph half split by an Enter) must not count a note mark's
@@ -87,7 +87,23 @@ export function cellParagraphIn(from: string, to: string, offset: number): { sta
 }
 /** The place of {@link cellParagraphIn} alone. */
 export function sameCellParagraph(from: string, to: string, offset: number): number | null {
-  return cellParagraphIn(from, to, offset)?.offset ?? null
+  const at = cellParagraphIn(from, to, offset)
+  if (!at) return null
+  const own = lineAround(from, offset)
+  return at.start + placeInOther(from.slice(own.start, own.end), to.slice(at.start, at.end), offset - own.start)
+}
+
+/**
+ * The place of `offset` of a paragraph's text `from` in `to`, the same text with one part more or less (a tracked insertion the file does not count): the
+ * same distance from the start before that part, from the end after it; in it, where it starts. Always inside `to`.
+ */
+export function placeInOther(from: string, to: string, offset: number): number {
+  const shorter = Math.min(from.length, to.length)
+  let before = 0
+  while (before < shorter && from[before] === to[before]) before++
+  let after = 0
+  while (after < shorter - before && from[from.length - 1 - after] === to[to.length - 1 - after]) after++
+  return offset <= before ? offset : offset >= from.length - after ? to.length - (from.length - offset) : before
 }
 
 /** A field's drawing (a page number, a date): no text in the drawing, its saved result in the file's. */
@@ -104,8 +120,8 @@ export function fieldPartsBefore(root: Element, node: Node, offset: number): num
   return parts.filter((part) => part === locked ? offset > 0 : at.comparePoint(part.parentNode!, indexOf(part) + 1) <= 0).length
 }
 
-function linkOf(root: Node, node: Node): Element | null {
-  const link = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest('a') ?? null
+function linkOf(root: Node, node: Node, selector = 'a'): Element | null {
+  const link = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(selector) ?? null
   return link && link !== root && root.contains(link) ? link : null
 }
 
@@ -521,15 +537,15 @@ export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boo
 }
 
 /**
- * True when text typed over [from, to) of `root`'s text (from === to: at the caret (node, offset)) meets the edge of a link. The
- * model types outside a link before its first character and after its last (the service's DocxLinks.OutsideAt, as LibreOffice),
+ * True when text typed over [from, to) of `root`'s text (from === to: at the caret (node, offset)) meets the edge of a link, or of a field
+ * that is a range of text. The model types outside one before its first character and after its last (the service's DocxLinks.OutsideAt, as LibreOffice),
  * where the browser types into the link's element: the key is the model's to type there, not the page's.
  */
 export function meetsLinkEdge(root: Element, node: Node, offset: number, from: number, to: number): boolean {
-  if (root.getElementsByTagName('a').length === 0) return false
+  if (root.getElementsByTagName('a').length === 0 && root.getElementsByClassName(FAST_DOC_VIEW_RANGE_FIELD_CLASS).length === 0) return false
   if (from === to) {
     // a caret (every key typed): its own link's text alone, or the text just before it
-    const own = linkOf(root, node)
+    const own = linkOf(root, node, LINK_OR_RANGE_FIELD)
     if (!own) return linkEndsBefore(root, node, offset)
     const at = domOffset(own, node, offset)
     return at === 0 || at === domText(own).length
@@ -540,7 +556,7 @@ export function meetsLinkEdge(root: Element, node: Node, offset: number, from: n
   walk(root, (one) => {
     const own = isOwnTextNode(one) ? (one as Text).data : one.nodeName === 'BR' ? '\n' : lockedText(one)
     if (!own) return false
-    const inLink = linkOf(root, one)
+    const inLink = linkOf(root, one, LINK_OR_RANGE_FIELD)
     if (inLink !== link) { close(); link = inLink; start = length }
     length += own.length
     return meets
@@ -549,7 +565,9 @@ export function meetsLinkEdge(root: Element, node: Node, offset: number, from: n
   return meets
 }
 
-/** The last text before (node, offset), in its own cell paragraph, is a link's. */
+const LINK_OR_RANGE_FIELD = `a, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}`
+
+/** The last text before (node, offset), in its own cell paragraph, is a link's or a range field's. */
 function linkEndsBefore(root: Element, node: Node, offset: number): boolean {
   if (node.nodeType === Node.TEXT_NODE && offset > 0) return false
   const isText = node.nodeType === Node.TEXT_NODE
@@ -572,7 +590,16 @@ function linkEndsBefore(root: Element, node: Node, offset: number): boolean {
     while (domText(child) === '' && child.previousSibling) child = child.previousSibling
     last = child
   }
-  return linkOf(root, last) !== null
+  return linkOf(root, last, LINK_OR_RANGE_FIELD) !== null
+}
+
+/** Whether a field that is a range of text begins (`forward`) or ends at `offset` of `root`'s text: the caret there stands outside it. */
+export function rangeFieldBeside(root: Element, offset: number, forward: boolean): boolean {
+  for (const field of root.getElementsByClassName(FAST_DOC_VIEW_RANGE_FIELD_CLASS)) {
+    const length = domText(field).length
+    if (length > 0 && textBefore(root, field) + (forward ? 0 : length) === offset) return true
+  }
+  return false
 }
 
 /** The drawn-only part with no text right before (node, offset) - no text between - or null. */
@@ -616,10 +643,11 @@ export function stepOverBreak(root: Element, offset: number, forward: boolean): 
 }
 
 /**
- * Whether a page or column break is the next thing after (`forward`) or before the DOM position (node, offset) in `root`:
- * no text and no other drawn part between. The browser has no caret stop of its own for it and no range that deletes it.
+ * Whether a drawn part that is one character of the text - a page or column break, a field - is the next thing after (`forward`) or before the
+ * DOM position (node, offset) in `root`: no text and no other drawn part between. The browser has no caret stop of its own for it and no range
+ * that deletes it alone.
  */
-export function breakBeside(root: Node, node: Node, offset: number, forward: boolean): boolean {
+export function drawnCharacterBeside(root: Node, node: Node, offset: number, forward: boolean): boolean {
   if (node.nodeType === Node.TEXT_NODE && (forward ? offset < (node as Text).data.length : offset > 0)) return false
   let at = node
   let next: Node | null = node.nodeType === Node.TEXT_NODE ? null : node.childNodes[forward ? offset : offset - 1] ?? null
@@ -630,7 +658,7 @@ export function breakBeside(root: Node, node: Node, offset: number, forward: boo
       if (!next) at = at.parentNode!
     }
     if (lockedText(next) !== null) {
-      if ((next as Element).matches(FAST_DOC_VIEW_BREAK_SELECTOR)) return true
+      if ((next as Element).matches(`${FAST_DOC_VIEW_BREAK_SELECTOR}, .${FAST_DOC_VIEW_FIELD_CLASS}`)) return true
       if (!(next as Element).classList.contains(PAGE_MARK_LINE_CLASS)) return false
     } else if (next.nodeType === Node.TEXT_NODE) {
       if ((next as Text).data.length > 0) return false

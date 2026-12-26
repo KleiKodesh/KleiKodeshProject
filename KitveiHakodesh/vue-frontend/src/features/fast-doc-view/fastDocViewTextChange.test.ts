@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
-import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -210,6 +210,25 @@ describe('changes one after the other, as one', () => {
         else expect(withTextChange(was, joined!)).toBe(withTextChange(between, next))
       }
     }
+  })
+})
+
+describe('a Backspace or a Delete with nothing selected (deleteBeside)', () => {
+  const key = (backward: boolean) => ({ action: 'deleteBeside', block: 1, offset: 3, backward }) as const
+  const others = (offset: number, length: number, text: string): FastDocViewSplice => ({ first: 1, oldLast: 1, newLast: 1, textIn: () => ({ offset, length, text }) })
+  it("goes with its letter, not with what another view typed right at the caret; none when that view took the letter", () => {
+    expect(movedAction(others(0, 0, 'xy'), key(true))).toEqual({ ...key(true), offset: 5 })
+    expect(movedAction(others(3, 0, 'xy'), key(true))).toEqual(key(true))
+    expect(movedAction(others(3, 0, 'xy'), key(false))).toEqual({ ...key(false), offset: 5 })
+    expect(movedAction(others(2, 1, ''), key(true))).toBeNull()
+    expect(movedAction(others(3, 1, ''), key(false))).toBeNull()
+    expect(movedAction({ first: 0, oldLast: 0, newLast: 1, textIn: () => null, replaced: { offset: 0, endBlock: 0, endOffset: 0, lines: ['', ''] } }, key(true))).toEqual({ ...key(true), block: 2 })
+  })
+  it('did what its answer says: the letter gone, or a field alone and no text', () => {
+    expect(textChangeOf(madeAs(key(true), { deletedLength: 1 }))).toEqual({ offset: 2, length: 1, text: '' })
+    expect(textChangeOf(madeAs(key(false), { deletedLength: 1 }))).toEqual({ offset: 3, length: 1, text: '' })
+    expect(textChangeOf(madeAs(key(true), { deletedLength: 2 }))).toEqual({ offset: 1, length: 2, text: '' })
+    expect(textChangeOf(madeAs(key(true), { deletedLength: 0 }))).toEqual({ offset: 3, length: 0, text: '' })
   })
 })
 

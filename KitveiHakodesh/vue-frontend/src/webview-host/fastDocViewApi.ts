@@ -83,6 +83,8 @@ export interface FastDocViewNote {
   /** Drawn before the index was final with something only the final index knows (a field, a numbering
    * format): fetched again (and searched again by the notes search) once the index is complete. */
   provisional?: boolean
+  /** A field in its text read the body (REF ...). Told with the text (`notes`), never with a block's note keys. */
+  readsOtherBlocks?: boolean
 }
 
 export interface FastDocViewBlock {
@@ -100,6 +102,8 @@ export interface FastDocViewBlock {
   levels?: number
   /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
   readsOtherBlocks?: boolean
+  /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
+  showsCounter?: boolean
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */
