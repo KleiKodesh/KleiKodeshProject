@@ -1,5 +1,6 @@
 import { isEditRefused } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
+import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedEdit } from './fastDocViewEditing'
 
 type Translate = (key: string, named?: Record<string, unknown>) => string
 
@@ -21,4 +22,14 @@ export function documentRefusal(error: unknown, t: Translate): string | null {
   if (!key) return null
   const path = key === 'changedOutside' ? typedServiceError(error)!.data.keptAt : undefined
   return path ? t('fastDocView.notEdited.changedOutsideKept', { path }) : t(`fastDocView.notEdited.${key}`)
+}
+
+/** An edit was not made because it is not to be: an answer, no failure. */
+export const isRefusal = (error: unknown) => error instanceof RefusedEdit || isEditRefused(error)
+
+/** What the user is told when an edit was not made. */
+export function failureText(error: unknown, t: Translate): string {
+  if (error instanceof FastDocViewTextChanged) return t('notebooks.textChanged')
+  const isPlace = isRefusal(error) || error instanceof FastDocViewPlaceOutsideParagraph
+  return documentRefusal(error, t) ?? (isPlace ? t('notebooks.cannotEditHere') : error instanceof Error ? error.message : String(error))
 }

@@ -87,6 +87,9 @@ export interface FastDocViewEditorHooks {
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */
 export class FastDocViewTextChanged extends Error {}
 
+/** The page refuses an edit itself: its place is not edited, or is not known any more. */
+export class RefusedEdit extends Error {}
+
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}
 

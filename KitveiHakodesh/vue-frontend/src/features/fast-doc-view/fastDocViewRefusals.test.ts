@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
-import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
+import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
+import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedEdit } from './fastDocViewEditing'
 import he from '@/i18n/locales/he/fastDocView.json'
 import en from '@/i18n/locales/en/fastDocView.json'
 
@@ -20,6 +21,15 @@ describe('an edit refusal names its reason', () => {
     expect(documentRefusal(refused('ChangedOutside', { keptAt: 'C:\\j' }), key)).toBe('fastDocView.notEdited.changedOutsideKept{"path":"C:\\\\j"}')
     for (const error of [refused('Field'), refused('Other'), refused('toString'), new ServiceError('x', 'FastDocViewChangedOutside', { reason: 'ChangedOutside' }), new Error('x')])
       expect(documentRefusal(error, key)).toBeNull()
+  })
+  it('what is told never shows the marker, and only an error of ours is told by its message', () => {
+    const told = (error: unknown) => [failureText(error, key), isRefusal(error)]
+    expect(told(refused('Field'))).toEqual(['notebooks.cannotEditHere', true])
+    expect(told(new RefusedEdit())).toEqual(['notebooks.cannotEditHere', true])
+    expect(told(refused('Indexing'))).toEqual(['fastDocView.notEdited.indexing', true])
+    expect(told(new FastDocViewPlaceOutsideParagraph(1, 1, 'past', new Error('past')))).toEqual(['notebooks.cannotEditHere', false])
+    expect(told(new FastDocViewTextChanged())).toEqual(['notebooks.textChanged', false])
+    expect(told(new Error('the disk is full'))).toEqual(['the disk is full', false])
   })
   it('every one has its he and en text', () => {
     for (const texts of [he, en]) {
