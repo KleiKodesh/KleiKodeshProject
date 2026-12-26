@@ -15,4 +15,7 @@ Record kept for license / copyright questions. Do not delete.
 
 ## Evidence
 
-The text of the written permission is not in this folder yet; add it here (a screenshot or a link) when at hand.
+- The app already credits Otzaria's materials, models and vectors as "Used with permission"
+  (`KitveiHakodesh/vue-frontend/src/features/about/credits.ts`, `KleiKodeshVsto/Resources/About.en.html`).
+- The permission came by email (user, 2026-12-26). Its transcript is not in this repository (searched, with its history,
+  on that day). This repository is public: ask the user before adding the email's text here.
