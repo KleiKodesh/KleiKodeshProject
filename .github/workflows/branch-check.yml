@@ -38,8 +38,10 @@ jobs:
         timeout-minutes: 40
         run: python -I -X utf8 .github/scripts/run_service_selftests.py KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/bin/Debug/net10.0-windows10.0.19041.0 ${{ inputs.selftest_rounds || '1' }}
 
+  # On Linux: no test of it asks the system (paths in them are text, no process, no platform), and its runner is there and done sooner.
+  # The page is built and run on Windows by the live tests and the release.
   frontend:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +59,6 @@ jobs:
         run: npm test
       # The word-delete Unicode tables are generated from ICU's data at a pinned revision: regenerated, they must match.
       - name: Unicode word-break tables match their generator
-        shell: bash
         run: |
-          python KitveiHakodesh/vue-frontend/scripts/gen-unicode-word-break.py
+          python3 KitveiHakodesh/vue-frontend/scripts/gen-unicode-word-break.py
           git diff --exit-code -- KitveiHakodesh/vue-frontend/src/features/fast-doc-view/unicodeWordBreak.ts
