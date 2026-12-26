@@ -25,7 +25,7 @@ namespace KitveiHakodesh.Core.BookView
             if (bookId < SeforimDbLibraryId.SmallIdBand)
             {
                 result.HasVersions = library.HasBookVersions(bookId);
-                // Only a Talmud Bavli book can have the tractate scan: the rest skip its reads and file probes.
+                // Only a Talmud Bavli book (a tractate, Rashi, Tosafot) can have the tractate scan: the rest skip its reads and file probes.
                 if (TalmudBavliPdfLocator.IsUnderTalmudBavli(book.CategoryPath))
                 {
                     var tractate = TalmudBavliPdfLocator.Describe(bookId);
@@ -47,7 +47,7 @@ namespace KitveiHakodesh.Core.BookView
         public BookInfo? Book { get; set; }
         /// <summary>The book has an alternate version with text: the toolbar shows the version control.</summary>
         public bool HasVersions { get; set; }
-        /// <summary>Otzaria's scan of this tractate on disk, or null.</summary>
+        /// <summary>Otzaria's scan of this tractate (or of the one this Rashi or Tosafot is on) on disk, or null.</summary>
         public string? TalmudPdfPath { get; set; }
         /// <summary>No scan on disk, but the scans can be downloaded beside the app.</summary>
         public bool TalmudPdfDownloadable { get; set; }

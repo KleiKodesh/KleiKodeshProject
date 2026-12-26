@@ -610,7 +610,9 @@ export const useLocalFileStore = defineStore('localFile', () => {
       return
     }
     _converting.delete(tabId)
-    tabStore.stampPlaceholderFile(tabId, { localFilePath: path, localFileConverting: false, localFileLoadingType: undefined, localFileDownloadProgress: undefined })
+    // Named after the scan, the tractate: the book may be Rashi or Tosafot on it.
+    const title = path.slice(path.lastIndexOf('\\') + 1).replace(/\.pdf$/i, '')
+    tabStore.stampPlaceholderFile(tabId, { title, localFileName: title, localFilePath: path, localFileConverting: false, localFileLoadingType: undefined, localFileDownloadProgress: undefined })
     void restoreTab(tabId, true)
   }
 
