@@ -38,9 +38,8 @@ release readiness) are DONE; this file lists what is left.
 - Chunk keys: their own store file beside the app (AppFileLocator), never inside the full-text index; no forced
   full-text rebuild.
 - Never copy Otzaria's code: read it only to verify behaviour. `otzariaCompat` stays off.
-- SeforimSemanticSearch's LICENSE is personal-use ("All rights reserved"; no use in distributed libraries/apps
-  without written permission). It stays OFF by default and never in a release until the user confirms
-  permission (question asked, not yet answered).
+- SeforimSemanticSearch may ship in public releases of Kitvei HaKodesh: we have the permission its license asks for
+  (user, 2026-12-26; `docs/permissions/seforim-semantic-search/README.md`). Don't ask again.
 - Zayit pack location stays in the library's own folder (user's 2026-12-08 decision); offer "beside the app"
   to the user as an option in the final report.
 

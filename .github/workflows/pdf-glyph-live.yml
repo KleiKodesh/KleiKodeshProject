@@ -179,9 +179,6 @@ jobs:
       - name: npm ci
         working-directory: KitveiHakodesh/vue-frontend
         run: npm ci --no-audit --no-fund
-      - name: Frontend build
-        working-directory: KitveiHakodesh/vue-frontend
-        run: npx vite build
       - name: Fork test files + test PDFs
         env:
           GH_TOKEN: ${{ github.token }}

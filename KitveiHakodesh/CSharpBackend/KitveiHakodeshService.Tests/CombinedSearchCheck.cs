@@ -18,7 +18,7 @@ namespace KitveiHakodeshService.Tests;
 /// library built with the semantic-test feature) through the app's own code: a seforim.db of its lines (an Otzaria
 /// library) indexed by the app's coordinator; Otzaria's keyed set used in place by the app's search by meaning with no
 /// step of the user's; combined search over the app's full-text stream and that search; then the install from a folder
-/// (master's SemanticFolderInstall) into our folder, which the next search follows. Returns the failure count.
+/// (SemanticVectorsInstall) into our folder, which the next search follows. Returns the failure count.
 /// </summary>
 internal static class CombinedSearchCheck
 {
@@ -93,9 +93,9 @@ internal static class CombinedSearchCheck
 
             Console.WriteLine("== The semantic source");
             using var source = new SemanticEngineSource();
-            Check(source.Find(Path.Combine(root, "none", "seforim.db")) == null, "no keyed set anywhere: none found (the pack serves)");
-            Directory.CreateDirectory(SemanticFolderInstall.TargetDir);
-            Check(source.Find(Path.Combine(root, "none", "seforim.db")) == null, "an empty folder of ours: none found");
+            Check(source.Find(Path.Combine(root, "none", "seforim.db")).Length == 0, "no keyed set anywhere: none found (the pack serves)");
+            Directory.CreateDirectory(SemanticVectorsInstall.TargetDir);
+            Check(source.Find(Path.Combine(root, "none", "seforim.db")).Length == 0, "an empty folder of ours: none found");
         }
         finally
         {
@@ -127,7 +127,7 @@ internal static class CombinedSearchCheck
         string fixtureVectors = fx.GetProperty("vectors_dir").GetString()!;
         string mirror = fx.GetProperty("mirror_dir").GetString()!;
         long version = fx.GetProperty("library_version").GetInt64();
-        var folderSource = new SemanticFolderSource
+        var folderSource = new SemanticVectorsSource
         {
             CatalogUrl = fx.GetProperty("catalog_url").GetString()!, ApiBase = fx.GetProperty("api_base").GetString()!,
         };
@@ -173,15 +173,14 @@ internal static class CombinedSearchCheck
             Check(filtered.Count > 0 && filtered.All(id => bookOf[id] == 3), $"the '@' filter keeps book 3 only ({filtered.Count} lines)");
 
             Console.WriteLine("== Install from a folder into ours: the next search follows it");
-            library.KeyedVectorsInstalling = true;
             string phase = "";
-            SemanticFolderInstall.Install(db, mirror, p => phase = p.Phase, default, source: folderSource);
-            library.KeyedVectorsInstalling = false;
+            SemanticVectorsInstall.Install(db, mirror, p => phase = p.Phase, default, source: folderSource);
+            library.VectorsInstalled(db);
             Check(phase == "installed", "installed: " + phase);
-            Check(SemanticFolderInstall.SafeFormat(SemanticFolderInstall.TargetDir) == "keyed", "our folder holds a keyed set");
+            Check(SemanticVectorsInstall.SafeFormat(SemanticVectorsInstall.TargetDir) == "keyed", "our folder holds a keyed set");
             Check(SameSnapshot(before, Snapshot(tandem)), "Otzaria's folder unchanged");
             using (var probe = new SemanticEngineSource())
-                Check(probe.Find(db) is { } dir && Path.GetFullPath(dir) == Path.GetFullPath(SemanticFolderInstall.TargetDir), "ours is picked first");
+                Check(probe.Find(db) is [var dir, ..] && Path.GetFullPath(dir) == Path.GetFullPath(SemanticVectorsInstall.TargetDir), "ours is picked first");
             var after = library.Search(db, new SemanticSearchRequest { Query = query, Count = 10 });
             Check(after.Ready && after.Results.Count > 0 && after.Results[0].LineId == ids[0], "search by meaning on our set");
         }
@@ -207,7 +206,7 @@ internal static class CombinedSearchCheck
 
     /// <summary>A seforim.db of <paramref name="lines"/> (one category, a book per book id, lineIndex from 0 in each);
     /// <paramref name="version"/>: Otzaria's library version stamp (null: none). Returns the line ids in order.</summary>
-    private static List<long> CreateDb(string dir, long? version, IReadOnlyList<(long Book, string Text)> lines)
+    internal static List<long> CreateDb(string dir, long? version, IReadOnlyList<(long Book, string Text)> lines)
     {
         Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, "seforim.db");
@@ -270,7 +269,7 @@ internal static class CombinedSearchCheck
         return false;
     }
 
-    private static void CopyDir(string from, string to)
+    internal static void CopyDir(string from, string to)
     {
         foreach (string dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))
             Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
@@ -280,11 +279,11 @@ internal static class CombinedSearchCheck
     }
 
     /// <summary>Every file under a folder with its size and write time.</summary>
-    private static Dictionary<string, (long, DateTime)> Snapshot(string dir) =>
+    internal static Dictionary<string, (long, DateTime)> Snapshot(string dir) =>
         Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
             .ToDictionary(f => Path.GetRelativePath(dir, f), f => (new FileInfo(f).Length, File.GetLastWriteTimeUtc(f)));
 
-    private static bool SameSnapshot(Dictionary<string, (long, DateTime)> a, Dictionary<string, (long, DateTime)> b)
+    internal static bool SameSnapshot(Dictionary<string, (long, DateTime)> a, Dictionary<string, (long, DateTime)> b)
     {
         bool same = a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value);
         if (!same)

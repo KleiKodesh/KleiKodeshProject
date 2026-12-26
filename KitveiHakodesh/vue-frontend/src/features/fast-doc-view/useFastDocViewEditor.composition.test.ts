@@ -2669,6 +2669,124 @@ describe('a word composed where the user has put the caret, inputs from before s
     expect(showToast).not.toHaveBeenCalled()
   })
 
+  const slow = (t: ReturnType<typeof setUp>) => {
+    let open = () => {}
+    t.state.editGate = new Promise((resolve) => { open = resolve })
+    return () => { open(); t.state.editGate = null }
+  }
+
+  it.each([0, 2])('another view edits another paragraph (%i) before a letter typed is sent: the next letter behind it', async (other) => {
+    const t = opened()
+    click(t, 1, 3)
+    typeAtCaret(t, '1')
+    t.othersEdit(other, { offset: 3, length: 0, text: 'Z' })
+    await soon()
+    typeAtCaret(t, '2')
+    await settled(t)
+    expect(t.file()[1]).toBe('EFG12H')
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('the same with an Enter of the other view above, before the letter is in the file', async () => {
+    const t = opened()
+    const open = slow(t)
+    click(t, 2, 3)
+    typeAtCaret(t, '1')
+    t.othersEdit(0, { offset: 3, length: 0, text: 'Z' })
+    t.othersReplace(1, { offset: 2, endBlock: 1, endOffset: 2, lines: ['', ''] })
+    await soon()
+    open()
+    await soon(5)
+    click(t, 3, 4)
+    typeAtCaret(t, '2')
+    await settled(t)
+    expect(t.file()).toEqual(['ABCZD', 'EF', 'GH', 'IJK12L'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a key that waits and a word, a click behind them, a save, then a word: where the click was', async () => {
+    const t = opened()
+    t.caretAt(1, 4)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    await soon()
+    const open = slow(t)
+    click(t, 1, 2)
+    t.send('insertText', '1')
+    await soon()
+    compose(t, '2')
+    await soon()
+    click(t, 1, 4)
+    await soon()
+    void t.editor.flush()
+    await soon()
+    compose(t, '3')
+    await soon()
+    open()
+    await settled(t)
+    expect(t.file()).toEqual(['ABCD', 'EF12G3H', '', 'IJKL'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a key that waits at a save and a word behind it, then a click elsewhere: the word after the key', async () => {
+    const t = opened()
+    t.caretAt(1, 2)
+    const open = slow(t)
+    t.send('insertText', '0')
+    compose(t, '1')
+    await soon()
+    click(t, 2, 0)
+    void t.editor.flush()
+    await soon()
+    t.send('insertText', '2')
+    void t.editor.flush()
+    await soon()
+    compose(t, '3')
+    await soon()
+    click(t, 0, 1)
+    await soon()
+    open()
+    await settled(t)
+    expect(t.file()[2]).toBe('23IJKL')
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a click before letters typed that another view\'s edit in their paragraph sent, then a word: where the click was', async () => {
+    const t = opened()
+    const open = slow(t)
+    click(t, 1, 0)
+    typeAtCaret(t, '1')
+    typeAtCaret(t, '2')
+    t.othersEdit(1, { offset: 3, length: 0, text: 'Z' })
+    await soon()
+    click(t, 1, 1)
+    await soon()
+    compose(t, '3')
+    await soon()
+    open()
+    await settled(t)
+    expect(t.file()[1]).toBe('132EFGZH')
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a click behind a word that waits, and another view\'s letter put in behind both: where the click was', async () => {
+    const t = opened()
+    const open = slow(t)
+    click(t, 1, 1)
+    compose(t, '1')
+    await soon()
+    t.othersEdit(1, { offset: 2, length: 0, text: 'Z' })
+    await soon()
+    click(t, 1, 2)
+    await soon()
+    compose(t, '2')
+    await soon()
+    open()
+    await settled(t)
+    expect(t.file()[1]).toBe('E12FZGH')
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
   it.each([46, 53, 61, 110, 121, 160, 201, 352, 364, 389, 396, 546, 20416, ...Array.from({ length: 50 }, (_, index) => index + 1)])('words, clicks, keys and saves, rows drawn or not: each at its own caret (%i)', async (seed) => {
     let state = seed * 2654435761 >>> 0
     const below = (n: number) => {      // mulberry32
@@ -3480,4 +3598,148 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     expect(t.edits).toHaveLength(1)
     expect(t.edits[0]).toMatchObject({ action: 'text', offset: 1, length: 3, text: '2x', ofSelection: true })
   })
+})
+
+describe('a click behind a word the file does not have yet', () => {
+  const wait = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  type Page = ReturnType<typeof setUp>
+  const click = (t: Page, block: number, offset: number) => {
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    t.caretAt(block, offset)
+    window.dispatchEvent(new Event('pointerup'))
+  }
+  const held = (t: Page) => {
+    let open!: () => void
+    t.state.editGate = new Promise<void>((resolve) => { open = resolve })
+    return async () => {
+      open()
+      t.state.editGate = null
+      await t.idle()
+      await t.editor.flush()
+      await t.idle()
+    }
+  }
+  const compose = async (t: Page, word: string) => {
+    t.ime.start()
+    t.ime.draws(word)
+    await wait()
+    t.ime.end(word)
+    await wait(5)
+  }
+
+  for (const word of ['1', '123']) for (const letters of [1, 2, 3, 4])
+    it(`another view's letter ${letters} behind the click, the word ${word}: the next key goes where the click was`, async () => {
+      const t = setUp(['ABCD', 'EFabcdefgh'])
+      t.caretAt(1, 2)
+      const letGo = held(t)
+      await compose(t, word)
+      click(t, 1, 2 + word.length)
+      await wait(5)
+      t.othersEdit(1, { offset: 2 + letters, length: 0, text: 'Z' })
+      await wait(5)
+      typeAtCaret(t, '9')
+      await letGo()
+      expect(t.file()[1]).toBe(`EF${word}9${'abcdefgh'.slice(0, letters)}Z${'abcdefgh'.slice(letters)}`)
+    })
+
+  for (const how of ['a word', 'keys']) for (const [first, second] of [[1, 1], [3, 1], [5, 2], [-1, 1]] as const)
+    it(`${how}, a click, then two letters of another view ${first} and ${second} behind the click: the next key goes where the click was`, async () => {
+      const t = setUp(['ABCD', 'EFabcdefgh'])
+      t.caretAt(1, 2)
+      const letGo = held(t)
+      if (how === 'keys') for (const key of '123') typeAtCaret(t, key)
+      else await compose(t, '123')
+      await wait(5)
+      click(t, 1, 7)
+      await wait(5)
+      let want = 'EF123ab9cdefgh'
+      for (const [at, letter] of [[first, 'Y'], [second, 'Z']] as const) {
+        const behind = 'abcdefgh'[2 + at]!
+        t.othersEdit(1, { offset: t.file()[1]!.indexOf(behind), length: 0, text: letter })
+        want = want.replace(behind, letter + behind)
+        await wait(5)
+      }
+      typeAtCaret(t, '9')
+      await letGo()
+      expect(t.file()[1]).toBe(want)
+    })
+
+  it('after an Enter at the paragraph\'s start that waits too: the next key goes where the click was', async () => {
+    const t = setUp(['ABCD', 'EFGH'])
+    t.state.renumbers = true
+    const letGo = held(t)
+    t.caretAt(1, 2)
+    t.send('insertParagraph')
+    await wait(20)
+    click(t, 0, 0)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    await wait(20)
+    click(t, 0, 1)
+    await compose(t, '1')
+    click(t, 0, 3)
+    await wait(20)
+    const isOver = letGo()
+    await vi.waitFor(() => expect(t.file()).toContain('A1BCD'))
+    typeAtCaret(t, '2')
+    t.state.mountsRows = true
+    t.draw()
+    await isOver
+    await t.editor.flush()
+    await t.idle()
+    expect(vi.mocked(showToast).mock.calls).toEqual([])
+    expect(t.file()).toEqual(['', 'A1B2CD', 'EF', 'GH'])
+  })
+
+  it('the same, the paragraph drawn in a new row without the word: a click there is moved by the word', async () => {
+    const t = setUp(['ABCD', 'EFGH'])
+    t.state.renumbers = true
+    const letEditGo: (() => void)[] = []      // (one edit at a time)
+    Object.defineProperty(t.state, 'editGate', { configurable: true, get: () => new Promise<void>((resolve) => { letEditGo.push(resolve) }) })
+    t.caretAt(1, 2)
+    t.send('insertParagraph')
+    await wait(20)
+    click(t, 0, 0)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    await wait(20)
+    click(t, 0, 1)
+    await compose(t, '1')
+    while (!t.file().includes('')) {
+      letEditGo.shift()?.()
+      await wait(1)
+    }
+    t.state.mountsRows = true
+    t.draw()
+    click(t, Number([...t.host.querySelectorAll<HTMLElement>('[data-index]')].find((row) => row.textContent === 'ABCD')!.dataset.index), 2)
+    await wait(20)
+    await compose(t, '2')
+    Object.defineProperty(t.state, 'editGate', { value: null, writable: true })
+    for (const letGo of letEditGo) letGo()
+    await t.idle()
+    await t.editor.flush()
+    await t.idle()
+    expect(vi.mocked(showToast).mock.calls).toEqual([])
+    expect(t.file()).toEqual(['', 'A1B2CD', 'EF', 'GH'])
+  })
+
+  for (const [second, clicked, taken] of [[2, 1, 'b'], [6, 5, 'f']] as const)
+    it(`another view deletes the one letter between a click and the keys that wait behind it (${taken}): the next key goes before those keys`, async () => {
+      const t = setUp(['ABCD', 'EFabcdefgh'])
+      t.caretAt(1, 6)
+      const letGo = held(t)
+      await compose(t, '123')
+      const at = (letter: string) => t.rootOf(1)!.textContent!.indexOf(letter)
+      click(t, 1, at('abcdefgh'[second]!))
+      for (const key of '45') typeAtCaret(t, key)
+      await wait(5)
+      click(t, 1, at('abcdefgh'[clicked]!))
+      await wait(5)
+      t.othersEdit(1, { offset: t.file()[1]!.indexOf(taken), length: 1, text: '' })
+      await wait(5)
+      typeAtCaret(t, '9')
+      await letGo()
+      const [before, behind] = 'abcdefgh'.split(taken) as [string, string], word = (text: string) => text.replace('d', 'd123')
+      expect(t.file()[1]).toBe(`EF${word(before)}945${word(behind)}`)
+    })
 })

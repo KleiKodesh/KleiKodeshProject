@@ -986,7 +986,7 @@ public sealed class Dispatcher(
                     // The folder picker, then the engine's check-only plan of the folder (the page shows it before installing).
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderArgs>(req.Args);
                     string? folder = string.IsNullOrEmpty(a?.MirrorDir)
-                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync("Semantic vectors folder (Otzaria mirror)")
+                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync(a?.Title ?? "")
                         : a!.MirrorDir;
                     if (folder == null) return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderPlan()));
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => semantic.CheckFolder(folder, ct), ct)));
@@ -1000,7 +1000,8 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticRemoveResult();
                     try { r.Freed = await Task.Run(semantic.Remove, ct); }
-                    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { r.Error = ex.Message; }
+                    catch (global::KitveiHakodesh.Core.SemanticSearch.SemanticRefusedException ex) { r.ErrorCode = ex.Code; r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { r.ErrorCode = "inUse"; r.Error = ex.Message; }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
                 case "semanticResetFolder":
@@ -1031,7 +1032,7 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticFeedbackSendResult();
                     try { r.Sent = await semantic.SendFeedbackAsync(); }
-                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { (r.ErrorCode, r.Error) = (SemanticFeedbackSendResult.CodeOf(ex), ex.Message); }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
                 // "Report a mistake": posted by the service, the collector has no CORS headers.
@@ -1045,7 +1046,7 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticFeedbackSendResult();
                     try { await semantic.DeleteFeedbackAsync(); }
-                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { (r.ErrorCode, r.Error) = (SemanticFeedbackSendResult.CodeOf(ex), ex.Message); }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
 

@@ -332,9 +332,6 @@ jobs:
       - name: npm ci
         working-directory: KitveiHakodesh/vue-frontend
         run: npm ci --no-audit --no-fund
-      - name: Frontend build
-        working-directory: KitveiHakodesh/vue-frontend
-        run: npx vite build
       - name: Live UI checks (user space removable drive, service banner, Settings row)
         working-directory: KitveiHakodesh/vue-frontend
         shell: pwsh
