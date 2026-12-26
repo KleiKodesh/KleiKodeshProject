@@ -7,6 +7,7 @@ import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
 import { IconDismiss20Regular, IconInfo20Regular } from '@iconify-prerendered/vue-fluent'
 import { WORD_OPTIONS, WRAP_OPTIONS, isWrapOption, optionsConflict, parseQueryWord, splitQuery } from './queryWordSyntax'
 import type { AllWords, PerWord, QueryWord, WordOption } from './queryWordSyntax'
+import AppPill from '@/components/AppPill.vue'
 import type { OptionsDialect, PageToggle } from './useOptionsPanelBinding'
 
 const props = defineProps<{
@@ -288,8 +289,8 @@ function onContextWordsInput(event: Event) {
         </div>
       </div>
 
-      <!-- The page's own yes/no options -->
-      <div v-for="toggle in props.pageToggles ?? []" :key="toggle.id" class="page-toggle">
+      <!-- The page's own yes/no options (another engine has many: pills, at the end) -->
+      <div v-for="toggle in props.dialect ? [] : props.pageToggles ?? []" :key="toggle.id" class="page-toggle">
         <div class="option-row">
           <span class="option-label">{{ toggle.label }}</span>
           <div class="toggle-group">
@@ -339,6 +340,21 @@ function onContextWordsInput(event: Event) {
           <input id="fuzzy-level-input" type="number" class="distance-input" :value="props.dialect.fuzzyLevel" min="1" :max="MAX_FUZZY_LEVEL" @input="onFuzzyLevelInput" />
         </div>
       </div>
+
+      <template v-if="props.dialect">
+        <div class="option-separator" />
+        <div class="toggle-pills">
+          <!-- The space between two pills is what justifying stretches. -->
+          <template v-for="toggle in props.pageToggles ?? []" :key="toggle.id">
+            <AppPill
+              size="large"
+              :active="toggle.on"
+              :aria-pressed="toggle.on"
+              @click="emit('setPageToggle', toggle.id, !toggle.on)"
+            >{{ toggle.label }}</AppPill>{{ ' ' }}
+          </template>
+        </div>
+      </template>
     </div>
 
     <div v-else-if="activeTab === 'extra'" class="extra-tab">
@@ -348,6 +364,16 @@ function onContextWordsInput(event: Event) {
 </template>
 
 <style scoped>
+/* Lines of pills spread to both edges, the last one not: justified text, which flex cannot do. */
+.toggle-pills {
+  text-align: justify;
+  line-height: 34px;
+  word-spacing: 3px;
+}
+.toggle-pills > * {
+  vertical-align: middle;
+  word-spacing: normal;
+}
 .options-panel {
   display: flex;
   flex-direction: column;
