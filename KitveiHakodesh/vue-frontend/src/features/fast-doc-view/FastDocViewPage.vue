@@ -99,7 +99,8 @@ import { useReadAloud } from '@/composables/readAloud/useReadAloud'
 import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighlight'
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
-import { editRefusalReason, useFastDocViewEditor } from './useFastDocViewEditor'
+import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1066,9 +1067,9 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(refusedBlock(error) !== null
-      ? t('fastDocView.findReplace.refused', { reason: t(`fastDocView.formatBar.refusedReason.${editRefusalReason(typedServiceError(error)!.data.reason)}`) })
-      : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    showToast(documentRefusal(error, t) ?? (refusedBlock(error) !== null
+      ? t('fastDocView.findReplace.refused', { reason: t(`fastDocView.formatBar.refusedReason.${editRefusalReason(error)}`) })
+      : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed')), { variant: 'error', duration: 6000 })
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
