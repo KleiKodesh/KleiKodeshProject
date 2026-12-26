@@ -62,6 +62,7 @@ public sealed class SemanticSearchLibrary : IDisposable
     private readonly object _lock = new();
     private SemanticSearcher? _searcher;
     private string _searcherDb = "";
+    private string _readDb = ""; // the library the last search read (its pooled connections hold it), with or without a searcher
     private string _searcherSet = ""; // what the open searcher was opened on (SourceStamp): the library's and the pack's files
     private volatile string? _packCheckErrorCode, _packCheckError; // the last check of Pardes's pack list
     private volatile bool _cancelledByUser;
@@ -404,13 +405,14 @@ public sealed class SemanticSearchLibrary : IDisposable
         lock (_lock)
         {
             // No library file (none chosen, or its app uninstalled): not ready, never a pack opened over a missing library.
-            // A searcher left open (no library now, or its library gone) is let go at this search, with the pooled reads its
-            // searches left: the files it held are no longer open, so an uninstaller can delete them.
+            // What is left open (no library now, or its library gone) is let go at this search: the searcher, and the pooled
+            // reads the searches left, also when an earlier search let the searcher go. So an uninstaller can delete the files.
             if (dbPath.Length == 0 || !File.Exists(dbPath))
             {
-                if (_searcher != null && (dbPath.Length == 0 || !File.Exists(_searcherDb)))
+                if (_readDb.Length > 0 && (dbPath.Length == 0 || !File.Exists(_readDb)))
                 {
                     CloseSearcher();
+                    _readDb = "";
                     KitveiHakodesh.Core.SeforimDb.SeforimDbQueries.ReleaseAllConnections();
                 }
                 throw new InvalidOperationException("The library is not there");
@@ -437,8 +439,9 @@ public sealed class SemanticSearchLibrary : IDisposable
             _searcher = null;
             // Another library is open now: the pooled reads of the last one hold its file (and its -wal and -shm), which its
             // app may want to replace or delete.
-            if (_searcherDb.Length > 0 && !string.Equals(_searcherDb, dbPath, StringComparison.Ordinal))
+            if (_readDb.Length > 0 && !string.Equals(_readDb, dbPath, StringComparison.Ordinal))
                 KitveiHakodesh.Core.SeforimDb.SeforimDbQueries.ReleaseAllConnections();
+            _readDb = dbPath;
             // A pack staged for this library, or a swap cut short there: put in place now that nothing reads it.
             try { ApplyPendingFor(dbPath); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
