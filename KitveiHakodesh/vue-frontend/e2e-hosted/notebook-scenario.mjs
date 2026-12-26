@@ -1939,7 +1939,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       ['row-below', [r0, r1, none, r2], 2, 0],
       ['column-right', addedAt(1), 1, 1],      // right to left: the column before stands to the right
       ['column-left', addedAt(2), 1, 2],
-      ['delete-row', [r0, r2], 1, 1],
+      ['delete-row', [r0, r2], 1, 0],          // the first cell of the row after (LibreOffice's fetab.cxx SwFEShell::DeleteRow: FindNextBox from the row's last box)
       ['delete-column', filled.map((r) => [r[0], r[2]]), 1, 1],
     ]
     // Up / Down keep the column (the browser's own move goes to the next cell of the row); out of the table and back into it
@@ -1969,7 +1969,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await caretIn(row, column, '', `${view}: the caret after ${id}`)
       // a key right after it goes into that cell
       await page.keyboard.type('z')
-      const typed = want.map((r) => [...r]); typed[row][column] = row === 1 && column === 1 && id.startsWith('delete') ? `z${typed[row][column]}` : 'z'
+      const typed = want.map((r) => [...r]); typed[row][column] = id.startsWith('delete') ? `z${typed[row][column]}` : 'z'
       await tableIs(typed, `${view}: a key after ${id}`)
       await page.keyboard.press('Control+z')
       await page.keyboard.press('Control+z')
@@ -2663,7 +2663,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await page.keyboard.type('לפני', { delay: 15 })
     await settle()
     const before = (await fdv()).blockCount
-    const shownBefore = (await pageParagraphs(page)).length
+    const shownBefore = await drawnRows(page)
     const wholeBefore = (await fdv()).ownEditsCameBackWhole
     try {
       // edits held back (the test gate): the save and the Enter both wait in the queue, the Enter drawn at once
@@ -2682,15 +2682,20 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
     await settle()
     const after = (await fdv()).blockCount
-    const shownAfter = await pageParagraphs(page)
+    const shownAfter = await drawnRows(page)
     if (after !== before + 1) throw new Error(`block count ${before} -> ${after}, expected exactly ${before + 1}`)
     const wholeAfter = (await fdv()).ownEditsCameBackWhole
     if (!(wholeAfter > wholeBefore)) throw new Error(`the Enter's change did not come back whole (${wholeBefore} -> ${wholeAfter}): the path was not raced`)
-    if (shownAfter.length !== shownBefore + 1) throw new Error(`shown rows ${shownBefore} -> ${shownAfter.length}: ${JSON.stringify(shownAfter.slice(-4))}`)
-    const at = shownAfter.indexOf('לפני')
-    if (at < 0 || shownAfter[at + 1] !== 'אחרי') throw new Error(`rows ${JSON.stringify(shownAfter.slice(-4))}`)
+    // the page draws only the rows near the viewport (the scroller takes the far ones off the top as a row comes in): each drawn row is held to its block, up to the last one
+    const drawn = [...shownAfter.keys()].sort((a, b) => a - b), at = [...shownAfter].find(([, text]) => text === 'לפני')?.[0] ?? -1
+    const told = JSON.stringify([...shownAfter].slice(-4))
+    if (drawn.at(-1) !== after - 1 || drawn.length !== after - drawn[0]) throw new Error(`rows drawn ${drawn[0]}..${drawn.at(-1)}, ${drawn.length} of them, in ${after} blocks: ${told}`)
+    if (at < 0 || shownAfter.get(at + 1) !== 'אחרי') throw new Error(`rows ${told}`)
+    // no row twice, none lost: those before the Enter stand where they stood, those after it one further
+    const moved = [...shownBefore].filter(([block, text]) => { const now = block <= at ? block : block + 1; return now >= drawn[0] && shownAfter.get(now) !== text })
+    if (moved.length > 0) throw new Error(`rows not where they were: ${JSON.stringify(moved)}; now ${told}`)
     await saveAndRead((d) => { const i = d.paragraphs.indexOf('לפני'); return i >= 0 && d.paragraphs[i + 1] === 'אחרי' }, 'Enter during a save')
-    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
+    return `${before} -> ${after} blocks, rows ${drawn[0]}..${drawn.at(-1)} drawn; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
   })
 
   await check('notebook: Ctrl+End while keys still wait in the model goes past them (no key split off)', async () => {
