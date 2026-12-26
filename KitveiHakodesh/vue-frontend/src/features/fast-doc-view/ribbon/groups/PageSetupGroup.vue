@@ -50,7 +50,8 @@ const SIZE_SLACK = 20
 /** Word's spacing between preset columns: 0.5 in. */
 const COLUMN_SPACE = 720
 const textWidth = (setup: FastDocViewPageSetup) => setup.pageWidth - setup.left - setup.right - (setup.isGutterAtTop ? 0 : setup.gutter)
-const even = (count: number): FastDocViewColumns => ({ count, space: COLUMN_SPACE, hasSeparator: false, widths: [], spaces: [] })
+/** The line between the columns stays as it is: LibreOffice's presets start from the page's own columns (viewtab.cxx SID_ATTR_PAGE_COLUMN; SwFormatCol::Init leaves the line). */
+const even = (count: number) => (now: FastDocViewColumns): FastDocViewColumns => ({ count, space: COLUMN_SPACE, hasSeparator: now.hasSeparator, widths: [], spaces: [] })
 /** The Columns dialog, open on the section's columns and text width. It takes the focus; closed, the caret or selection is put `back`. */
 const dialog = shallowRef<{ current: FastDocViewColumns; textWidth: number; place: RibbonLayoutPlace; back: (() => void) | undefined } | null>(null)
 
@@ -60,13 +61,13 @@ async function openColumns(event: MouseEvent) {
   const anchor = event.currentTarget as HTMLElement
   const place = layout.place(), back = editing?.keepCaret?.()
   const [current, setup] = await Promise.all([columns.current(place), layout.current(place)])
-  const item = (id: string, checked: boolean, next: () => FastDocViewColumns): ContextMenuItem =>
-    ({ type: 'checkbox', label: t(`fastDocView.columnsGroup.${id}`), checked, onChange: () => { hide(); columns.apply(() => next(), place) } })
+  const item = (id: string, checked: boolean, next: (now: FastDocViewColumns) => FastDocViewColumns): ContextMenuItem =>
+    ({ type: 'checkbox', label: t(`fastDocView.columnsGroup.${id}`), checked, onChange: () => { hide(); columns.apply(next, place) } })
   const isEven = current.widths.length === 0
   openMenu(anchor, [
-    item('one', current.count === 1, () => even(1)),
-    item('two', current.count === 2 && isEven, () => even(2)),
-    item('three', current.count === 3 && isEven, () => even(3)),
+    item('one', current.count === 1, even(1)),
+    item('two', current.count === 2 && isEven, even(2)),
+    item('three', current.count === 3 && isEven, even(3)),
     { type: 'separator' },
     { label: t('fastDocView.columnsGroup.more'), action: () => { hide(); dialog.value = { current, textWidth: textWidth(setup), place, back } } },
   ])

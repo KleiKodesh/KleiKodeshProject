@@ -115,4 +115,12 @@ describe('Layout > Size', () => {
     await at.choose('ribbon-size', 'fastDocView.pageSetupGroup.sizes.a4')
     expect(at.applied).toEqual([{ setup: { ...DEFAULT_PAGE_SETUP, pageWidth: 11906, pageHeight: 16838 }, place: [7, 9] }])
   })
+
+  it('a preset keeps the line between the columns, as LibreOffice (viewtab.cxx SID_ATTR_PAGE_COLUMN)', async () => {
+    for (const hasSeparator of [true, false]) for (const [id, count] of [['one', 1], ['two', 2], ['three', 3]] as const) {
+      const { applied, choose } = await open(columnsOf({ count: 2, hasSeparator, widths: [3000, 5000], spaces: [400] }))
+      await choose('ribbon-columns', `fastDocView.columnsGroup.${id}`)
+      expect(applied.map(one => one.columns)).toEqual([columnsOf({ count, hasSeparator })])
+    }
+  })
 })
