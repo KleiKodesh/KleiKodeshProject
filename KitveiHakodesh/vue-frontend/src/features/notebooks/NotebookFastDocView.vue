@@ -616,6 +616,10 @@ function saveNow(event: KeyboardEvent) {
   scrollbar-gutter: stable; /* the page's zoom follows the width: never the scrollbar's coming and going */
   background: var(--bg-secondary);
 }
+/* hidden scrollbars: centred as the Pages view that takes over is (main.css .reading-scroller) */
+:root.scrollbars-hidden .notebook-draft-pages {
+  padding-inline-start: calc(2 * var(--hidden-scrollbar-shift, 0px));
+}
 /* the template's page and text (NotebookTemplate.cs): A4, 2.54 cm margins, 14 pt, 1.25 of the font's single line (1.15) */
 .notebook-draft {
   position: relative;
