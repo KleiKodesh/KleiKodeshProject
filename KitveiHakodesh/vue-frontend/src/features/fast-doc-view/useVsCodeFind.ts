@@ -483,11 +483,14 @@ export function useVsCodeFind(options: {
   const commandUnchanged = () => {
     const isSameText = textUnchanged(), asked = generation
     return () => {
+      if (underWay?.isStopped) throw new Stopped()
       if (!isSameText()) return false
       if (asked !== generation) throw new Stopped()
       return true
     }
   }
+  /** What is looked for, to be held against what it was when a command was given: VS Code's commands run at once, here one may wait for a long search. */
+  const askedNow = () => JSON.stringify(plainFind())
   /** The results are those of the box and of the text as they are now. */
   async function upToDate(): Promise<void> {
     await options.settled()
@@ -506,7 +509,9 @@ export function useVsCodeFind(options: {
     const seeded = query.value || scope.value ? null : await selectionText(true)
     if (seeded) setQueryFromText(seeded)
     else if (inSelection) await readScope()
+    const asked = askedNow()
     await upToDate()
+    if (askedNow() !== asked) throw new Stopped()      // something else was typed meanwhile, and has its own match selected
     const selection = await selectionNow()
     if (direction === 'forward') await moveToNext(selection.end, commandUnchanged())
     else await moveToPrevious(selection.start, commandUnchanged())
@@ -578,7 +583,7 @@ export function useVsCodeFind(options: {
   /** The way out of a long Replace All, which has no time limit: what still searches ends with nothing changed; false: none is at work, or it waits for the find itself, which goes with the bar. */
   function stopReplace(): boolean {
     if (!underWay) return false
-    if (underWay.isStopped) return !isSearching.value
+    if (underWay.isStopped) return false      // pressed again: the bar goes too
     underWay.isStopped = true
     options.endFindStep?.()
     options.stopReplace?.(underWay.stopId).catch((caught: unknown) => console.error('[FastDocView] stopping a Replace All failed', caught))
@@ -596,9 +601,14 @@ export function useVsCodeFind(options: {
   }
 
   /** replace: the match the selection sits on is replaced and the next one selected; else the next match is only selected. */
-  const replaceOne = () => replacing('replace', async () => {
+  const replaceOne = () => {
+    const asked = askedNow(), pattern = replacePattern(), keepsCase = preserveCase.value
+    return replacing('replace', () => replaceOneOf(asked, pattern, keepsCase))
+  }
+  async function replaceOneOf(asked: string, pattern: ReplacePattern, keepsCase: boolean): Promise<void> {
     await readScope()
     await upToDate()
+    if (askedNow() !== asked) throw new Stopped()      // something else was typed meanwhile: that is not what was to be replaced
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
     const selection = await selectionNow()
@@ -609,10 +619,9 @@ export function useVsCodeFind(options: {
       await setCurrent(match)
       return
     }
-    const pattern = replacePattern()
     // the service tells a match's place only
-    const groups = match.groups ?? (pattern.hasReplacementPatterns || preserveCase.value ? await groupsOf(search, match) : null)
-    const change = { start: match.start, end: match.end, text: pattern.build(groups, preserveCase.value) }
+    const groups = match.groups ?? (pattern.hasReplacementPatterns || keepsCase ? await groupsOf(search, match) : null)
+    const change = { start: match.start, end: match.end, text: pattern.build(groups, keepsCase) }
     const isTable = isTableText(await textOf(match.start.block))
     const end = placeAfterChanges(match.end, [change], () => isTable)
     await apply([change], { start: end, end })
@@ -620,7 +629,7 @@ export function useVsCodeFind(options: {
     const lineEnd = change.text.search(/[\n\u2028]/)
     startPosition = { block: match.start.block, offset: match.start.offset + (lineEnd < 0 ? change.text.length : lineEnd) }
     await research(true)
-  })
+  }
 
   /**
    * _largeReplaceAll: found and replaced in one step where the text is, when more match than are listed or each match has its own text. The blocks stay the
@@ -663,15 +672,15 @@ export function useVsCodeFind(options: {
 
   /** replaceAll: every match in the scope (also past the limit), one edit; the selection stays on its text. */
   const replaceAll = () => {
-    const asked = JSON.stringify(plainFind())
-    return replacing('replace all', () => replaceAllOf(asked))
+    const asked = askedNow(), pattern = replacePattern(), replacement = { text: replaceText.value, preserveCase: preserveCase.value }
+    return replacing('replace all', () => replaceAllOf(asked, pattern, replacement))
   }
-  async function replaceAllOf(asked: string): Promise<void> {
+  async function replaceAllOf(asked: string, pattern: ReplacePattern, replacement: { text: string; preserveCase: boolean }): Promise<void> {
     const began = performance.now()
     await readScope()
     await upToDate()
     // it waited for a long search, and something else was typed meanwhile: that is not what was to be replaced
-    if (JSON.stringify(plainFind()) !== asked) throw new Stopped()
+    if (askedNow() !== asked) throw new Stopped()
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
     // all taken now, before anything is waited for: the box, its toggles and the text may change meanwhile
@@ -680,14 +689,12 @@ export function useVsCodeFind(options: {
       if (underWay?.stopId === stopId && underWay.isStopped) throw new Stopped()
       return isUnchanged()
     }
-    const pattern = replacePattern()
-    const keepsCase = preserveCase.value
+    const keepsCase = replacement.preserveCase
     const needsGroups = pattern.hasReplacementPatterns || keepsCase
     const range = searchRange()
     const find = plainFind()
     const listed = found.value
     const isWholeList = !isLimited.value
-    const replacement = { text: replaceText.value, preserveCase: keepsCase }
     const selection = await options.selection()
     if (!isSameText()) throw new Superseded()
     if ((!isWholeList || needsGroups) && isInService(search, find) && !pattern.hasLineEnd) {

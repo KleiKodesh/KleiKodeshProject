@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, fastDocViewStop, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, fastDocViewStopReplace, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -1061,7 +1061,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
     if (result.leftOutMatches) showToast(t('fastDocView.findReplace.leftOut', { count: result.leftOutMatches }), { duration: 6000 })
     return result
   },
-  stopReplace: fastDocViewStop,
+  stopReplace: fastDocViewStopReplace,
   endFindStep: () => props.editing?.endFindStep?.(),
   isStopped,
   refusedBlock,

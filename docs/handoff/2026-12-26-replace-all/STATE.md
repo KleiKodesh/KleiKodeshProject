@@ -1,4 +1,5 @@
 # Replace All by expressions: state, 2026-12-26 (nothing pushed)
+(The first sections are the state at the handoff: the 2 s limit, `tooSlow` and what is listed there as left are gone since; the last sections hold now.)
 Tips, branch replace-all-1: FastDocView (fdv-replace) 06bf686b; app (app-replace) f6808c170, pinned to it. Both build as far as listed under Tests.
 
 Done

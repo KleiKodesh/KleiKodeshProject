@@ -437,8 +437,19 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved: 
 export async function fastDocViewStop(stopId: string): Promise<void> {
   await serviceCall('fastDocViewCancelOpen', { openId: stopId })
 }
+/** The Replace Alls stopped and not over yet: one may still wait in the notebook's queue, and the service remembers a stop that comes first for a short time only. */
+const stoppedReplaces = new Set<string>()
+/** Stops a Replace All (fastDocViewStop), also one not sent yet. */
+export async function fastDocViewStopReplace(stopId: string): Promise<void> {
+  stoppedReplaces.add(stopId)
+  await fastDocViewStop(stopId)
+}
 export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
-  return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+  const stopId = edit.action === 'replacePlain' ? edit.stopId : undefined
+  try {
+    if (stopId && stoppedReplaces.has(stopId)) await fastDocViewStop(stopId)      // told again just ahead of it: refused as stopped
+    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+  } finally { if (stopId) stoppedReplaces.delete(stopId) }
 }
 
 /**

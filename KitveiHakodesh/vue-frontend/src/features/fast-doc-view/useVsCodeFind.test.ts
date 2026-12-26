@@ -659,6 +659,37 @@ describe('useVsCodeFind', () => {
     expect([errors, doc.actions, isHeld(), find.isSearching.value, find.isReplacing.value]).toEqual([[], [], false, false, false])
   })
 
+  it('a Replace that waited for a search: not made of something else typed meanwhile', async () => {
+    const { find, doc, type, idle, errors } = setup(['xy keep', 'aaaa', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
+    find.isRegex.value = true
+    await type('(a+)+b')
+    find.replaceText.value = 'NEW'
+    const one = find.replaceOne()
+    await idle()
+    await type('keep')
+    await one
+    await idle()
+    expect([errors, doc.blocks, doc.selection, find.isReplacing.value]).toEqual([[], ['xy keep', 'aaaa', 'ab'], range(0, 3, 7), false])
+    await find.replaceOne()
+    await idle()
+    expect(doc.blocks[0]).toBe('xy NEW')
+  })
+
+  it('a Replace at a match without an end past the matches listed: stopped, and the next Escape closes the bar', async () => {
+    const { find, doc, type, idle, errors, caret, isHeld } = setup(['ab '.repeat(20000), 'aaaa', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
+    find.isRegex.value = true
+    await type('(a+)+b')
+    expect([find.matchCount.value, find.isSearching.value]).toEqual([19999, false])
+    await caret(at(0, 60000))
+    const one = find.replaceOne()
+    await idle()
+    expect([isHeld(), find.isReplacing.value, find.stopReplace()]).toEqual([true, true, true])
+    expect(find.stopReplace()).toBe(false)
+    await one
+    await idle()
+    expect([errors, doc.actions, isHeld(), find.isReplacing.value]).toEqual([[], [], false, false])
+  })
+
   it('a step ended for an edit: searched again with the edit in, no place told twice', async () => {
     vi.useFakeTimers()
     try {
