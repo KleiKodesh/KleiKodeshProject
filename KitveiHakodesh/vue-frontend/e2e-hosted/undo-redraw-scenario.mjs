@@ -6,7 +6,7 @@
  * typed or composed in.
  */
 import path from 'node:path'
-import { readDocx, writeDocxParts } from './docx-files.mjs'
+import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 400
 const lineText = (i) => `שורה ${i} מן הספר`
@@ -420,12 +420,10 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
 
   await check('undo redraw: the file holds what was drawn', async () => {
     await caretInWord([...expected.keys()].at(-1))      // Ctrl+S is the document's while its text has the focus, whatever a check above left
-    await page.keyboard.press('Control+s')
-    let texts = []
-    await waitFor('the save', async () => {
-      try { texts = [...readDocx(file).documentXml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map(([p]) => [...p.matchAll(/<w:t[ >][^<]*|<w:t>[^<]*/g)].map(([t]) => t.replace(/^<w:t[^>]*>/, '')).join('')) } catch { return false }
-      return [...expected].every(([index, text]) => texts[index] === text)
-    }, 30_000, 500).catch(() => { throw new Error([...expected].filter(([index, text]) => texts[index] !== text).map(([index, text]) => `paragraph ${index}: "${texts[index]}", not "${text}"`).join('; ')) })
+    const { documentXml } = await saveAndReadDocx(page, waitFor, file)
+    const texts = [...documentXml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map(([p]) => [...p.matchAll(/<w:t[ >][^<]*|<w:t>[^<]*/g)].map(([t]) => t.replace(/^<w:t[^>]*>/, '')).join(''))
+    const wrong = [...expected].filter(([index, text]) => texts[index] !== text)
+    if (wrong.length > 0) throw new Error(wrong.map(([index, text]) => `paragraph ${index}: "${texts[index]}", not "${text}"`).join('; '))
     return `${expected.size} paragraphs`
   }, 60_000)
 }

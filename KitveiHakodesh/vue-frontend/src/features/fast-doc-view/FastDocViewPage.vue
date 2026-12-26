@@ -1523,6 +1523,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         tocState: tocState.value ?? null,
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
+        /** Every edit is in the file and no save runs (null: not editing). */
+        isSaved: props.editing?.isSaved?.() ?? null,
         /** The note typed in: all its typing in the document (null: no note is open). */
         noteEditorSettled: inlineNoteEditor.value?.model.isSettled() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,

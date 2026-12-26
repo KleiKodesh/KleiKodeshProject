@@ -181,6 +181,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),
     save: () => notebook.save().catch(reportSaveFailed),
+    isSaved: () => notebook.isSaved(),
     noteTyped: (composing) => notebook.noteTyped(composing),
     isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),

@@ -5,7 +5,7 @@
  * The saved file keeps the fields' codes.
  */
 import path from 'node:path'
-import { readDocx, writeDocxParts } from './docx-files.mjs'
+import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 400
 /** A caption with a number, a paragraph with a field that is text, the first of a contents field over two paragraphs, a left to right caption. */
@@ -235,9 +235,8 @@ export async function runFieldTyping({ page, check, waitFor, root, consoleErrors
     await page.keyboard.type('ב')
     await shows(CAPTION, 'איור 1ב סוף')
     await idle()
-    await page.keyboard.press('Control+s')
-    let saved = null
-    await waitFor('the save', async () => { try { saved = readDocx(file).documentXml } catch { return false } return saved.includes('ב סוף') || saved.includes('>ב<') }, 30_000, 500)
+    const saved = (await saveAndReadDocx(page, waitFor, file)).documentXml
+    if (!saved.includes('ב סוף') && !saved.includes('>ב<')) throw new Error(`the letter is not in the file: ${saved.slice(0, 2000)}`)
     for (const code of ['SEQ Figure \\* ARABIC', 'ADDIN Cited', 'TOC \\o', 'SEQ Latin \\* ARABIC']) if (saved.split(code).length !== 2) throw new Error(`the code "${code}" is not once in the file`)
     if (saved.split('w:fldCharType="begin"').length !== 5 || saved.split('w:fldCharType="end"').length !== 5) throw new Error('a field without its two ends')
     return 'four fields, whole'

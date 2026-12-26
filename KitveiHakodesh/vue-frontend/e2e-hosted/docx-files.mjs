@@ -42,6 +42,26 @@ export function readDocx(file) {
   return { paragraphs, documentXml, footnotesXml: part('footnotes'), stylesXml: part('styles'), numberingXml: part('numbering'), endnotesXml: part('endnotes'), settingsXml: part('settings') }
 }
 
+/**
+ * Ctrl+S, and the file once the page says that every edit is in it and no save runs: read once, never an older file that happens to fit.
+ * A save that fails is told by its message. The text has the focus (the key is the document's).
+ */
+export async function saveAndReadDocx(page, waitFor, file) {
+  const failures = []
+  const listen = (message) => { if (message.type() === 'error' && /'fastDocViewSaveEdits' failed|\bsav(e|ing)\b.*failed/i.test(message.text())) failures.push(message.text()) }
+  page.on('console', listen)
+  try {
+    await page.keyboard.press('Control+s')
+    await waitFor('everything saved', async () => {
+      if (failures.length > 0) return true
+      const state = await page.evaluate(() => window.__fastDocViewTest.state())
+      return state.editorIdle !== false && state.isSaved === true
+    }, 60_000, 50)
+  } finally { page.off('console', listen) }
+  if (failures.length > 0) throw new Error(`the save failed: ${failures.join(' | ')}`)
+  return readDocx(file)
+}
+
 /** Writes a .docx holding `files` (part name -> XML), in the place of one that is there. */
 export function writeDocxParts(target, files) {
   const locals = [], directory = []

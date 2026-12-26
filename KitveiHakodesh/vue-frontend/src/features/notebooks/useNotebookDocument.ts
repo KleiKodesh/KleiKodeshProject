@@ -1219,6 +1219,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
     afterPendingSave,
+    isSaved: () => !hasUnsaved() && !pendingSave,
     opens: () => opens,
   }
 }
@@ -1298,6 +1299,7 @@ export function useNotebookDocument() {
     edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null) => current().edit(view, action, drawn, madeBy, atTurn),
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
+    isSaved: () => shared.value?.isSaved() ?? true,
     save: (ready?: Promise<unknown>) => shared.value?.save(ready) ?? Promise.resolve(ready).then(() => {}),
     /** Whether the file holds every edit now. */
     saveHeld: async (ready?: Promise<unknown>) => await (shared.value?.saveHeld(ready) ?? ready) === 'written',

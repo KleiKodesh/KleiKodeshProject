@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
 import { checksOf, notebookChecks } from './notebook-parts.mjs'
-import { readDocx, writeDocxParts } from './docx-files.mjs'
+import { readDocx, saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -236,13 +236,11 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   // the typing run is sent (100-500 ms) and drawn back; on a busy machine the keys may still be queued after that
   const settle = async () => { await sleep(700); await waitFor('the keys typed taken in', async () => (await fdv())?.editorIdle !== false, 30_000) }
 
+  /** The notebook saved (Ctrl+S) and read: what is in the file must be as `expectFn` says. */
   async function saveAndRead(expectFn, what) {
-    await page.keyboard.press('Control+s')
-    let last = null
-    return waitFor(`saved docx: ${what}`, async () => {
-      try { last = readDocx(file) } catch (e) { last = e; return false }
-      return expectFn(last) ? last : false
-    }, 20_000, 500).catch((e) => { throw new Error(`${e.message}; docx paragraphs: ${JSON.stringify(last?.paragraphs ?? String(last))}`) })
+    const saved = await saveAndReadDocx(page, waitFor, file)
+    if (!expectFn(saved)) throw new Error(`saved docx: ${what}; docx paragraphs: ${JSON.stringify(saved.paragraphs.slice(0, 200))}`)
+    return saved
   }
 
   part('every')
@@ -3426,12 +3424,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       .catch(async () => { throw new Error(`the note's reference is still drawn after its whole mark was replaced: ${await rowOf()}`) })
     // saved: no reference and no orphan note body (the save drops a note no reference names: Word's rule)
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Control+s')
-    let savedMark = null
-    await waitFor('the custom-mark notebook saved', async () => {
-      try { savedMark = readDocx(markFile) } catch { return false }
-      return savedMark.paragraphs.includes('אבשהו')
-    }, 20_000, 500).catch(() => { throw new Error(`saved: ${JSON.stringify(savedMark?.paragraphs)}`) })
+    const savedMark = await saveAndReadDocx(page, waitFor, markFile)
+    if (!savedMark.paragraphs.includes('אבשהו')) throw new Error(`saved: ${JSON.stringify(savedMark.paragraphs)}`)
     if (/footnoteReference/.test(savedMark.documentXml) || savedMark.footnotesXml.includes('הערה בסימן'))
       throw new Error(`saved after replacing the whole mark: a reference or an orphan note body is left: ${savedMark.footnotesXml.slice(0, 600)}`)
     await page.keyboard.press('Escape')
@@ -3492,12 +3486,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await sent()
     await page.keyboard.press('Escape')
     await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
-    await page.keyboard.press('Control+s')
-    let saved = ''
-    await waitFor('saved', async () => {
-      try { saved = readDocx(path.join(folder, `${title}.docx`)).footnotesXml.replace(/ \/>/g, '/>') } catch { return false }
-      return saved.includes('Zef')
-    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const saved = (await saveAndReadDocx(page, waitFor, path.join(folder, `${title}.docx`))).footnotesXml.replace(/ \/>/g, '/>')
+    if (!saved.includes('Zef')) throw new Error(`saved: ${saved}`)
     const note = saved.slice(saved.indexOf('w:id="1"')), paragraphs = note.split('</w:p>')
     if (!paragraphs[0].includes(page1) || !/XY<\/w:t><\/w:r>$/.test(paragraphs[0])) throw new Error(`the PAGE field is not as it was, or the letters not after it: ${note}`)
     if (!paragraphs[1].endsWith(cited + run('cd')) || !paragraphs[2].includes(`Zef</w:t></w:r>${end}`) || (note.match(/"begin"/g) ?? []).length !== 2 || (note.match(/"end"/g) ?? []).length !== 2)
@@ -3585,12 +3575,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.press('Control+y')
     await want('redo', { listed: false })
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
-    await page.keyboard.press('Control+s')
-    let saved = null
-    await waitFor('saved', async () => {
-      try { saved = readDocx(path.join(folder, `${title}.docx`)).documentXml } catch { return false }
-      return (saved.match(/<w:numPr>/g) ?? []).length === 1
-    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const saved = (await saveAndReadDocx(page, waitFor, path.join(folder, `${title}.docx`))).documentXml
+    if ((saved.match(/<w:numPr>/g) ?? []).length !== 1) throw new Error(`saved: ${saved}`)
     const paragraphs = saved.split('</w:p>')
     if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
     return 'no number on the empty item, "2." with a letter in it; Enter took it out of the list in place; its section break stayed in page, undo, redo and docx'
@@ -3734,7 +3720,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
     await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
-    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`)).documentXml)
+    const nested = path.join(folder, `${title}.docx`)
+    return checkNestedKeys(page, waitFor, () => readDocx(nested).documentXml, async () => (await saveAndReadDocx(page, waitFor, nested)).documentXml)
   })
 
   part('every')
