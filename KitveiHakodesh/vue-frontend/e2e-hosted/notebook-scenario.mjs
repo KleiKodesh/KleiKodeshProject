@@ -125,8 +125,8 @@ export const pageParagraphs = (page) => page.evaluate(() => {
   return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
 })
 
-/** The drawn rows' text by block (pageParagraphs, each with its block number: the page draws only the rows near the viewport). */
-const drawnRows = (page) => page.evaluate(() => {
+/** The drawn rows, each with its block number and text (pageParagraphs; the page draws only the rows near the viewport). Two rows of one number are two here. */
+const drawnRowList = (page) => page.evaluate(() => {
   const rows = []
   for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
     const row = root.closest('[data-index], .paged-block[data-block]')
@@ -136,7 +136,10 @@ const drawnRows = (page) => page.evaluate(() => {
     rows.push([Number(row.dataset.index ?? row.dataset.block), copy.textContent.replace(/\u200b/g, '')])
   }
   return rows
-}).then((rows) => new Map(rows))
+})
+
+/** Their text by block. */
+const drawnRows = async (page) => new Map(await drawnRowList(page))
 
 /** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
 export function readDocx(file, scratch) {
@@ -2682,7 +2685,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
     await settle()
     const after = (await fdv()).blockCount
-    const shownAfter = await drawnRows(page)
+    const rowsAfter = await drawnRowList(page), shownAfter = new Map(rowsAfter)
     if (after !== before + 1) throw new Error(`block count ${before} -> ${after}, expected exactly ${before + 1}`)
     const wholeAfter = (await fdv()).ownEditsCameBackWhole
     if (!(wholeAfter > wholeBefore)) throw new Error(`the Enter's change did not come back whole (${wholeBefore} -> ${wholeAfter}): the path was not raced`)
@@ -2691,6 +2694,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const told = JSON.stringify([...shownAfter].slice(-4))
     if (drawn.at(-1) !== after - 1 || drawn.length !== after - drawn[0]) throw new Error(`rows drawn ${drawn[0]}..${drawn.at(-1)}, ${drawn.length} of them, in ${after} blocks: ${told}`)
     if (at < 0 || shownAfter.get(at + 1) !== 'אחרי') throw new Error(`rows ${told}`)
+    if (rowsAfter.length !== shownAfter.size) throw new Error(`${rowsAfter.length} rows drawn for ${shownAfter.size} blocks: ${JSON.stringify(rowsAfter.slice(-6))}`)
     // no row twice, none lost: those before the Enter stand where they stood, those after it one further
     const moved = [...shownBefore].filter(([block, text]) => { const now = block <= at ? block : block + 1; return now >= drawn[0] && shownAfter.get(now) !== text })
     if (moved.length > 0) throw new Error(`rows not where they were: ${JSON.stringify(moved)}; now ${told}`)
