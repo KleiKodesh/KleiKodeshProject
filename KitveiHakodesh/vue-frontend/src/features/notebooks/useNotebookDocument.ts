@@ -320,7 +320,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   function saveHeld(ready?: Promise<unknown>): Promise<'written' | 'notWritten' | false> {
     askingRecovered = false
-    return whilePending(Promise.all([ready, sendTyped()]).then(() => enqueue(async () => {
+    return whilePending(Promise.all([ready, sendTyped()]).then(() => enqueue<'written' | 'notWritten' | false>(async () => {
       let isWritten: boolean
       try {
         isWritten = await saveNow()
@@ -334,17 +334,21 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         await letGo()
       }
       return isWritten ? 'written' : 'notWritten'
-    })))
+    }), (error) => {
+      reportSaveError(error)          // letters are missing: nothing is written and called saved
+      return false as const
+    }))
   }
 
-  /** What the views typed and hold goes to the edit queue now; answers once it is there. */
+  /** What the views typed and hold goes to the edit queue now; answers once it is there. Throws when a view could not send its own: it all stays unsent, so unsaved. */
   async function sendTyped(): Promise<void> {
     const count = typed.value
-    await Promise.all([...views].map((view) => view.flush().catch((error) => console.error('[notebooks] sending the typing before a save failed', error))))
+    await Promise.all([...views].map(async (view) => view.flush()))
     sentUpTo(count)
   }
   /** For a close: the save running now over, and what was typed while it ran in the document too, so `hasUnsaved` is exact. Null: no save runs. */
-  const afterPendingSave = (): Promise<void> | null => pendingSave && pendingSave.then(sendTyped).then(() => enqueue(async () => {}))
+  const afterPendingSave = (): Promise<void> | null => pendingSave && pendingSave.then(sendTyped)
+    .catch((error) => console.error('[notebooks] sending the typing before a close failed', error)).then(() => enqueue(async () => {}))
 
   /** The last save asked for, until it is over, however it ends (the edit queue runs them one after the other): closing its tab waits for it before it asks. */
   let pendingSave: Promise<void> | null = null

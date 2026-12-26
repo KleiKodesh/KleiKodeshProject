@@ -1,0 +1,64 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const edit = vi.hoisted(() => vi.fn())
+const saveEdits = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewKeptVersions: async () => [] }))
+vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
+vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
+  acquireSharedOpen: async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: async () => {}, retire: () => {}, replace: () => {}, tellsChanges: () => {}, noteContentChanged: () => {} }),
+}))
+
+import { createPinia, setActivePinia } from 'pinia'
+import { heldFile, useNotebookDocument } from './useNotebookDocument'
+
+/** Letters a view typed: unsaved until they are in the file, whatever becomes of sending them. */
+describe('what was typed and not sent', () => {
+  let count = 0, notebook: ReturnType<typeof useNotebookDocument>, file: ReturnType<typeof heldFile>, told: unknown[]
+  let flush: () => Promise<void>
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    edit.mockResolvedValue({ blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false })
+    saveEdits.mockResolvedValue({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true })
+    const where = { folder: '', categoryPath: [], title: 'x', filePath: `typed-${++count}.docx` }
+    notebook = useNotebookDocument()
+    told = []
+    notebook.onSaveFailed((error) => told.push(error))
+    flush = async () => {}
+    notebook.attachDrawer({ shapeOf: () => ({ before: 1, last: 0 }), beforeRedraw: () => {}, redrawn: () => {}, flush: () => flush() })
+    await notebook.load(where)
+    file = heldFile(where)
+    notebook.noteTyped(false)
+  })
+
+  it('is unsaved at once, and no more once a save sent it', async () => {
+    expect(file.hasUnsavedChanges()).toBe(true)
+    await notebook.save()
+    expect(file.hasUnsavedChanges()).toBe(false)
+  })
+  it('stays unsaved when a save\'s `ready` fails: the save fails, a close asks', async () => {
+    await expect(notebook.save(Promise.reject(new Error('not sent')))).rejects.toThrow('not sent')
+    expect(file.hasUnsavedChanges()).toBe(true)
+  })
+  it.each([['throws', () => { throw new Error('no editor') }], ['rejects', async () => { throw new Error('no editor') }]])('stays unsaved when the view\'s flush %s: File > Save is told and says it did not save', async (_how, fails) => {
+    flush = fails
+    expect(await file.save()).toBe(false)
+    expect([file.hasUnsavedChanges(), told.length]).toEqual([true, 1])
+  })
+  it('typed during a save and not to be sent after it: the close goes on to its question', async () => {
+    let answer = (_saved: object) => {}
+    edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
+    await notebook.edit({ action: 'split', block: 0, offset: 0 })
+    edit.mockResolvedValue({ blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false })
+    saveEdits.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const saved = notebook.save()
+    await vi.waitFor(() => expect(saveEdits).toHaveBeenCalled())
+    notebook.noteTyped(false)
+    flush = async () => { throw new Error('no editor') }
+    const settled = file.pendingSave()
+    answer({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true })
+    await Promise.all([saved, settled])
+    expect([file.hasUnsavedChanges(), file.pendingSave()]).toEqual([true, null])
+  })
+})
