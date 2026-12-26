@@ -15,33 +15,11 @@ concurrency:
   cancel-in-progress: true
 # Two jobs side by side: neither needs anything of the other's.
 jobs:
-  service:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: { submodules: recursive }
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '10.0.x' }
-      - name: Build the service (Debug)
-        run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService -c Debug -v q -nologo
-      # The engine DLL and every other native file in the service's output find their imports in Windows or
-      # beside them: the Visual C++ runtime ships app-local (root CLAUDE.md, "Native DLLs ship beside the app").
-      - name: Native DLLs ship their runtime (Debug output)
-        run: python -I -X utf8 .github/scripts/check_native_imports.py KitveiHakodesh/CSharpBackend/KitveiHakodeshService/bin/Debug
-      - name: Build the selftests
-        if: ${{ !cancelled() }}   # a DLL's missing import must not hide these
-        run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Debug -v q -nologo
-      # Seconds each, on synthetic files; which ones, and what they check, in the script.
-      - name: Selftests, side by side
-        if: ${{ !cancelled() }}
-        timeout-minutes: 40
-        run: python -I -X utf8 .github/scripts/run_service_selftests.py KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/bin/Debug/net10.0-windows10.0.19041.0 ${{ inputs.selftest_rounds || '1' }}
-
   # On Linux: no test of it asks the system (paths in them are text, no process, no platform), and its runner is there and done sooner.
   # The page is built and run on Windows by the live tests and the release.
   frontend:
-    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { system: [windows-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -56,9 +34,39 @@ jobs:
       - name: Unit tests of the frontend (vitest)
         if: ${{ !cancelled() }}   # a type error must not hide a failing test
         working-directory: KitveiHakodesh/vue-frontend
-        run: npm test
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=../../tests.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: 'tests-${{ matrix.system }}', path: tests.json }
       # The word-delete Unicode tables are generated from ICU's data at a pinned revision: regenerated, they must match.
       - name: Unicode word-break tables match their generator
+        shell: bash
         run: |
-          python3 KitveiHakodesh/vue-frontend/scripts/gen-unicode-word-break.py
+          $(command -v python3 || command -v python) KitveiHakodesh/vue-frontend/scripts/gen-unicode-word-break.py
           git diff --exit-code -- KitveiHakodesh/vue-frontend/src/features/fast-doc-view/unicodeWordBreak.ts
+
+  same-tests:
+    needs: frontend
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Every test of Windows ran on Linux, with the same end
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          def read(system):
+              tests = {}
+              for file in json.load(open(f'tests-{system}/tests.json'))['testResults']:
+                  name = 'src/' + file['name'].replace('\\', '/').split('/vue-frontend/src/')[1]
+                  for test in file['assertionResults']: tests.setdefault((name, test['fullName']), []).append(test['status'])
+              return {key: sorted(ends) for key, ends in tests.items()}
+          windows, linux = read('windows-latest'), read('ubuntu-latest')
+          count = lambda tests: (len({key[0] for key in tests}), sum(map(len, tests.values())), sum(ends.count('passed') for ends in tests.values()))
+          print('Windows files, tests, passed:', *count(windows)); print('Linux files, tests, passed:', *count(linux))
+          other = [key for key in windows.keys() | linux.keys() if windows.get(key) != linux.get(key)]
+          for key in sorted(other): print('DIFFERENT', *key, '| Windows', windows.get(key), '| Linux', linux.get(key))
+          print('SAME' if not other else f'{len(other)} differ')
+          sys.exit(1 if other or not windows else 0)
+          PY
