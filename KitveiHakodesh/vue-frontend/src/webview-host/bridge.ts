@@ -1599,7 +1599,7 @@ export function notifyTabIcons(icons: { key: string; png: string }[]): void {
   action('tabIcons', { icons }).catch(logged('bridge: action'))
 }
 
-/** One item of the taskbar jump list (desktop app): a home page history entry. */
+/** One item of the taskbar jump list (desktop app): a home page history entry or a workspace. */
 export interface TaskbarJumpListItem {
   id: string
   title: string
@@ -1612,9 +1612,9 @@ export interface TaskbarJumpListItem {
  * Sends the taskbar jump list to the host. The reply names the icon keys the host has no
  * saved .ico for yet - only those need drawing (sendTaskbarJumpListIcons).
  */
-export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[]): Promise<string[]> {
+export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
   if (typeof window.__webviewAction !== 'function') return []
-  const reply = (await action('taskbarJumpList', { category, items })) as { missingIcons?: string[] } | null
+  const reply = (await action('taskbarJumpList', { category, items, workspaces })) as { missingIcons?: string[] } | null
   return reply?.missingIcons ?? []
 }
 

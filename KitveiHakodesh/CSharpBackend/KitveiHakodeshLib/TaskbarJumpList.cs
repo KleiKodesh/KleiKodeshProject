@@ -11,9 +11,15 @@ using KitveiHakodeshLib.Bridge;
 namespace KitveiHakodeshLib
 {
     /// <summary>
-    /// The taskbar jump list's own group with the home page history (the page sends the list
-    /// whenever it changes). Each item launches this exe with a <see cref="RecentLocationLink"/>,
-    /// which the running app forwards to the page like any other link.
+    /// The taskbar jump list: a group with the home page history, and the workspaces as its tasks
+    /// (the page sends both whenever they change). Each item launches this exe with a link
+    /// (<see cref="RecentLocationLink"/>, <see cref="WorkspaceLink"/>), which the running app
+    /// forwards to the page like any other link.
+    ///
+    /// The workspaces are tasks, not a second group: Windows shows a set number of items for all
+    /// groups together (10 by default), and tasks are not part of that number
+    /// (ICustomDestinationList::BeginList, pcMinSlots), so they take none of the history's places.
+    /// The tasks' heading is Windows' own and cannot be changed.
     ///
     /// Off unless the standalone app opts in (in the Word add-in the process is WINWORD.EXE, and the
     /// list would replace Word's own). The app's taskbar button has no explicit AppUserModelID, so
@@ -29,7 +35,8 @@ namespace KitveiHakodeshLib
 
         public sealed class Item
         {
-            public string Id;
+            /// <summary>The link this exe is launched with.</summary>
+            public string Arguments;
             public string Title;
             public string Description;
             /// <summary>The item's tab strip icon key; its .ico in <see cref="IconFolder"/>, else the app icon.</summary>
@@ -41,15 +48,17 @@ namespace KitveiHakodeshLib
         private static int removedCountWas;
         private static string _lastCategory;
         private static IReadOnlyList<Item> _lastItems;
+        private static IReadOnlyList<Item> _lastTasks;
         private static string _iconFolder;
 
-        /// <summary>UI thread (COM, STA). Replaces the app's group; an empty list removes it.</summary>
-        public static void Set(string category, IReadOnlyList<Item> items)
+        /// <summary>UI thread (COM, STA). Replaces the app's group and tasks; an empty list removes its part.</summary>
+        public static void Set(string category, IReadOnlyList<Item> items, IReadOnlyList<Item> tasks)
         {
             if (!Enabled) return;
             _lastCategory = category;
             _lastItems = items;
-            try { Apply(category, items); }
+            _lastTasks = tasks;
+            try { Apply(category, items, tasks); }
             catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.Set", ex); }
         }
 
@@ -87,7 +96,7 @@ namespace KitveiHakodeshLib
                 }
                 catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList.SaveIcons " + icon.Key, ex); }
             }
-            if (_lastItems != null) Set(_lastCategory, _lastItems);
+            if (_lastItems != null) Set(_lastCategory, _lastItems, _lastTasks);
         }
 
         /// <summary>
@@ -157,7 +166,7 @@ namespace KitveiHakodeshLib
             }
         }
 
-        private static void Apply(string category, IReadOnlyList<Item> items)
+        private static void Apply(string category, IReadOnlyList<Item> items, IReadOnlyList<Item> tasks)
         {
             string exe = System.Windows.Forms.Application.ExecutablePath;
             var list = (ICustomDestinationList)new DestinationList();
@@ -167,30 +176,10 @@ namespace KitveiHakodeshLib
             {
                 CollectRemoved((IObjectArray)removedObject);
 
-                var links = (IObjectCollection)new EnumerableObjectCollection();
                 var signature = new StringBuilder(category ?? "");
-                uint added = 0;
-                foreach (Item item in items ?? Array.Empty<Item>())
-                {
-                    if (added >= maxSlots) break;
-                    if (string.IsNullOrEmpty(item?.Id) || string.IsNullOrWhiteSpace(item.Title)) continue;
-                    string arguments = RecentLocationLink.For(item.Id);
-                    if (RemovedArguments.Contains(arguments)) continue;
-                    string icon = exe;
-                    if (!string.IsNullOrEmpty(item.IconKey))
-                    {
-                        // An unreadable icon folder (read-only app folder) leaves the app icon.
-                        try
-                        {
-                            string saved = IconPath(item.IconKey);
-                            if (File.Exists(saved)) icon = saved;
-                        }
-                        catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList: icon folder", ex); }
-                    }
-                    links.AddObject(MakeLink(exe, arguments, item.Title.Trim(), item.Description, icon));
-                    signature.Append('\n').Append(arguments).Append('\t').Append(item.Title).Append('\t').Append(item.Description).Append('\t').Append(icon);
-                    added++;
-                }
+                IObjectCollection links = MakeLinks(exe, items, maxSlots, signature, out uint added);
+                signature.Append("\n\ntasks");
+                IObjectCollection taskLinks = MakeLinks(exe, tasks, uint.MaxValue, signature, out uint addedTasks);
 
                 // The page resends on every history change; most leave the shown items as they were.
                 if (signature.ToString() == _lastApplied && removedCountWas == RemovedArguments.Count)
@@ -198,10 +187,17 @@ namespace KitveiHakodeshLib
                     list.AbortList();
                     return;
                 }
+                bool refused = false;
                 if (added > 0 && !string.IsNullOrWhiteSpace(category))
-                    list.AppendCategory(category, (IObjectArray)links);
+                {
+                    // Refused when Windows' own "show recently opened items" setting is off: the
+                    // tasks are still allowed then (ICustomDestinationList::AppendCategory, Remarks).
+                    try { list.AppendCategory(category, (IObjectArray)links); }
+                    catch (UnauthorizedAccessException ex) { refused = true; HostErrorLog.Report("TaskbarJumpList: history group refused", ex); }
+                }
+                if (addedTasks > 0) list.AddUserTasks((IObjectArray)taskLinks);
                 list.CommitList();
-                _lastApplied = signature.ToString();
+                _lastApplied = refused ? null : signature.ToString(); // refused: the next send tries again
                 removedCountWas = RemovedArguments.Count;
             }
             catch
@@ -209,6 +205,34 @@ namespace KitveiHakodeshLib
                 try { list.AbortList(); } catch (Exception swallowed) { HostErrorLog.Report("TaskbarJumpList.Apply", swallowed); }
                 throw;
             }
+        }
+
+        /// <summary>Up to <paramref name="max"/> shell links for the items, and what they show added to <paramref name="signature"/>.</summary>
+        private static IObjectCollection MakeLinks(string exe, IReadOnlyList<Item> items, uint max, StringBuilder signature, out uint added)
+        {
+            var links = (IObjectCollection)new EnumerableObjectCollection();
+            added = 0;
+            foreach (Item item in items ?? Array.Empty<Item>())
+            {
+                if (added >= max) break;
+                if (string.IsNullOrEmpty(item?.Arguments) || string.IsNullOrWhiteSpace(item.Title)) continue;
+                if (RemovedArguments.Contains(item.Arguments)) continue;
+                string icon = exe;
+                if (!string.IsNullOrEmpty(item.IconKey))
+                {
+                    // An unreadable icon folder (read-only app folder) leaves the app icon.
+                    try
+                    {
+                        string saved = IconPath(item.IconKey);
+                        if (File.Exists(saved)) icon = saved;
+                    }
+                    catch (Exception ex) { HostErrorLog.Report("TaskbarJumpList: icon folder", ex); }
+                }
+                links.AddObject(MakeLink(exe, item.Arguments, item.Title.Trim(), item.Description, icon));
+                signature.Append('\n').Append(item.Arguments).Append('\t').Append(item.Title).Append('\t').Append(item.Description).Append('\t').Append(icon);
+                added++;
+            }
+            return links;
         }
 
         private static void CollectRemoved(IObjectArray removed)
