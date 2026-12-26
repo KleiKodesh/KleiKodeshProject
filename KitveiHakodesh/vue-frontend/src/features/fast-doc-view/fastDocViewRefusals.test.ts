@@ -19,6 +19,8 @@ describe('an edit refusal names its reason', () => {
   it('the document\'s has a sentence of its own; a place\'s and another error have none', () => {
     expect(documentRefusal(refused('Indexing'), key)).toBe('fastDocView.notEdited.indexing')
     expect(documentRefusal(refused('ChangedOutside', { keptAt: 'C:\\j' }), key)).toBe('fastDocView.notEdited.changedOutsideKept{"path":"C:\\\\j"}')
+    expect(documentRefusal(refused('FindTooSlow'), key)).toBe('fastDocView.notEdited.findTooSlow')
+    expect(documentRefusal(refused('FindNotRead'), key)).toBe('fastDocView.notEdited.findNotRead')
     for (const error of [refused('Field'), refused('Other'), refused('toString'), new ServiceError('x', 'FastDocViewChangedOutside', { reason: 'ChangedOutside' }), new Error('x')])
       expect(documentRefusal(error, key)).toBeNull()
   })
@@ -34,7 +36,7 @@ describe('an edit refusal names its reason', () => {
   it('every one has its he and en text', () => {
     for (const texts of [he, en]) {
       for (const reason of ['Field', 'TrackedChange', 'Style', 'StyleName', 'NotRectangle', 'TooManyColumns', 'Other'] as const) expect(texts.formatBar.refusedReason[reason]).toBeTruthy()
-      for (const reason of ['changedOutside', 'changedOutsideKept', 'indexing', 'waitingEdits', 'tooBig'] as const) expect(texts.notEdited[reason]).toBeTruthy()
+      for (const reason of ['changedOutside', 'changedOutsideKept', 'indexing', 'waitingEdits', 'tooBig', 'findTooSlow', 'findNotRead'] as const) expect(texts.notEdited[reason]).toBeTruthy()
       expect(texts.notEdited.changedOutsideKept).toContain('{path}')
     }
   })

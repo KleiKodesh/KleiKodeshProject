@@ -3,20 +3,25 @@
  * src/vs/editor/contrib/find/browser/findModel.ts over findDecorations.ts, with its state (findState.ts) and what its
  * controller does (findController.ts). Matching and the replace text: vsCodeFind.ts; places and lines: vsCodeFindPlaces.ts.
  *
- * - The document stays windowed: the service hands over the paragraphs' texts in bounded steps, each matched and dropped. Only an
+ * - The document stays windowed: the service searches it in bounded steps; what only the page reads (a few kinds of expression) is matched on
+ *   the paragraphs' texts, handed over in steps too and dropped. Only an
  *   expression that can match a line end needs the whole text at once (its matches may start and end anywhere): that text is held
  *   while it is matched, then dropped.
  * - The matches are kept as places, at most MATCHES_LIMIT (VS Code's own limit); past it next / previous are searched from the
  *   selection on, and Replace All searches the document again for all of them.
- * - A replace is one service edit (`replaceEach`, or `replacePlain` past the matches listed): one undo step.
+ * - A replace is one service edit: one undo step. `replacePlain`, found where the text is, past the matches listed or when each match makes its own text;
+ *   `replaceEach`, the places and texts from here, for the listed ones, for what only the page reads, and for a text with a line end.
+ * - Which of the two engines reads an expression is decided by the expression alone, before any text is read (DocxExpressionFind's constructor).
+ *   JavaScript's cannot be stopped inside a match, as in VS Code, whose find runs on the window's own thread too (findModel.ts research -> textModel.ts
+ *   findMatches): an expression that never ends holds the page up. The service's gives up and the user is told (FindTooSlow).
  * - Not VS Code's: find in selection has no button, it is Word's way (user): text the user selected is what is searched,
  *   exactly as selected; nothing selected, the whole document. A match the find selected is no selection of the user's.
  */
-import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, readonly, ref, shallowRef, watch, type Ref } from 'vue'
 import { useDebounceFn, useMutationObserver } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
-import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches } from '@/webview-host/notebooksApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
 import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
@@ -25,8 +30,8 @@ import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
 import { editTiming } from './editTrail'
 import { escapeRegExpCharacters, parseSearch, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
 import {
-  comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, isTableText, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
-  placeAfterChanges, samePlace, sameRange, type FindBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
+  addChange, changedBlocks, comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, isTableText, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
+  firstBlockFrom, placeAfterChanges, samePlace, sameRange, type BlockChange, type FindBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
 } from './vsCodeFindPlaces'
 
 /** findModel.ts MATCHES_LIMIT. */
@@ -63,6 +68,8 @@ function remember(history: string[], text: string) {
 type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
 /** The find text or the document changed while something ran on it: what was begun is dropped. */
 class Superseded extends Error {}
+/** The service gave the expression up (its limit): nothing is listed, and the bar says so. */
+class TooSlow extends Error {}
 
 export function useVsCodeFind(options: {
   /** The find box's text (shared with the app's own search, which reads it when a notebook was opened from a search result). */
@@ -74,8 +81,8 @@ export function useVsCodeFind(options: {
   host: Ref<HTMLElement | null>
   /** The texts of up to `maxBlocks` blocks, after the edits queued before; with `containing` a block without it (case aside) may come as null. */
   texts: (fromBlock: number, maxBlocks: number, containing?: string) => Promise<FastDocViewFindTexts>
-  /** One short step of a plain text's matches, searched in the service (none: read here, as every other search). */
-  plainMatches?: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number) => Promise<FastDocViewPlainMatches>
+  /** One short step of the matches, searched in the service (none: all is read here). */
+  plainMatches?: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore) => Promise<FastDocViewPlainMatches>
   /** The editor's selection, shown active or not, `active`: the end its caret is at (none told: the end); null: none yet. */
   selection: () => Promise<(FindRange & { active?: FindPlace }) | null>
   /** The selection put on `range`, and with `reveal` brought into view. */
@@ -113,6 +120,7 @@ export function useVsCodeFind(options: {
 
   const optionsNow = () => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
   const error = computed(() => regexError(optionsNow()))
+  const isTooSlow = ref(false)
 
   // ── reading ──
   let generation = 0
@@ -143,35 +151,81 @@ export function useVsCodeFind(options: {
   const searchRange = (): FindRange =>
     scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
 
-  const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value })
+  const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
+  /** The last expression the service answered it does not read: all of it is searched here then. */
+  let readHere = ''
+  const keyOf = (find: FastDocViewPlainFind) => `${find.matchCase} ${find.query}`
+  const isInService = (search: VsCodeSearch, find: FastDocViewPlainFind) => search.inService && !!options.plainMatches && !(find.isRegex && readHere === keyOf(find))
+
+  /** The matches the service finds in `range`, at most `limit` (with `more.replaceText` what each becomes too); null: it does not read this expression. */
+  async function serviceMatches(find: FastDocViewPlainFind, { start, end }: FindRange, limit: number, isCurrent: () => boolean, more?: FastDocViewPlainFindMore): Promise<{ matches: FindMatch[]; texts: string[] } | null> {
+    const matches: FindMatch[] = [], texts: string[] = []
+    for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
+      const step = await options.plainMatches!(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END), more)
+      if (!isCurrent()) throw new Superseded()
+      if (step.refused === 'FindTooSlow') throw new TooSlow()
+      if (step.refused) {
+        readHere = keyOf(find)
+        return null
+      }
+      for (let i = 0; i < step.places.length && matches.length < limit; i += 2) {
+        const block = step.places[i]!, offset = step.places[i + 1]!
+        matches.push({ start: { block, offset }, end: { block, offset: offset + (step.lengths?.[i / 2] ?? find.query.length) }, groups: null })
+        if (step.texts) texts.push(step.texts[i / 2]!)
+      }
+      from = { block: step.nextBlock, offset: 0 }
+    }
+    return { matches, texts }
+  }
 
   /** Every match in the scope (or the document), in order, at most `limit`. */
   async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind()): Promise<FindMatch[]> {
     const { start, end } = range
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
     if (search.multiline) {
-      const joined = new JoinedBlocks(start.block, start.offset)
+      const joined = new JoinedBlocks(search, start.block, start.offset)
       await eachBlock(start.block, end.block, isCurrent, (block, content) => joined.add(content, to(block)))
-      return joined.matches(search, withGroups, limit)
+      return joined.matches(withGroups, limit)
     }
+    const inService = !withGroups && isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent) : null
+    if (inService) return inService.matches
     const matches: FindMatch[] = []
-    if (search.plain && options.plainMatches && !withGroups) {
-      for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
-        const step = await options.plainMatches(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END))
-        if (!isCurrent()) throw new Superseded()
-        for (let i = 0; i < step.places.length && matches.length < limit; i += 2) {
-          const block = step.places[i]!, offset = step.places[i + 1]!
-          matches.push({ start: { block, offset }, end: { block, offset: offset + find.query.length }, groups: null })
-        }
-        from = { block: step.nextBlock, offset: 0 }
-      }
-      return matches
-    }
     await eachBlock(start.block, end.block, isCurrent, (block, content) => {
       for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, to(block), withGroups, limit - matches.length)) matches.push(match)
       return matches.length < limit
     }, search.containing)
     return matches
+  }
+
+  /** The last whole search: what for, and the edits since. After an edit only the blocks it changed are searched again. */
+  let held: { key: string; places: FoundPlaces; changes: BlockChange[] } | null = null
+  /** Counts the searched selections: a new one is another search (its edges moving with the text are not). */
+  let scopeNumber = 0
+  const heldKey = (find: FastDocViewPlainFind) => JSON.stringify([find, scopeNumber, options.documentId(), foundOpens])
+  /** More edits apart than this between two searches: all is searched. */
+  const MOST_CHANGES = 64
+
+  /**
+   * The list as a whole search would make it, from the last one and the edits since: a cost by the blocks changed, and by the list (at most
+   * MATCHES_LIMIT), not by the document. VS Code searches everything again (findModel.ts research); its model is in the page's memory. Null: search all.
+   */
+  async function matchesAfterEdits(search: VsCodeSearch, find: FastDocViewPlainFind, isCurrent: () => boolean): Promise<FoundPlaces | null> {
+    if (!held || search.multiline || held.key !== heldKey(find) || held.changes.length > MOST_CHANGES) return null
+    const { places, changes } = held
+    const { start, end } = searchRange()
+    // a full list ends inside a block: from that block on nothing is known
+    const lastListed = places.count >= MATCHES_LIMIT ? places.at(places.count - 1)!.start.block : null
+    const dirty = changedBlocks(changes)
+    const until = lastListed === null ? Infinity : firstBlockFrom(lastListed, changes)
+    const parts = dirty.map(([from, to]) => [Math.max(from, start.block), Math.min(to, end.block, until - 1)] as const).filter(([from, to]) => to >= from)
+    if (parts.reduce((sum, [from, to]) => sum + to - from + 1, 0) > (end.block - start.block + 1) / 2) return null
+    const part = (from: number, to: number): FindRange => ({ start: { block: from, offset: from === start.block ? start.offset : 0 }, end: { block: to, offset: to === end.block ? end.offset : Infinity } })
+    const kept = places.kept(changes, until)
+    const more: FindMatch[] = []
+    for (const [from, to] of parts) more.push(...await allMatches(search, false, MATCHES_LIMIT - more.length, isCurrent, part(from, to), find))
+    const missing = MATCHES_LIMIT - kept.length / 4 - more.length
+    if (until <= end.block && missing > 0) more.push(...await allMatches(search, false, missing, isCurrent, part(Math.max(until, start.block), end.block), find))
+    return FoundPlaces.merged(kept, more, MATCHES_LIMIT)
   }
 
   /** _getNextMatch: searched from `after` on, around the end, inside the scope. */
@@ -181,14 +235,19 @@ export function useVsCodeFind(options: {
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
     if (search.multiline) {
       const nextFrom = async (place: FindPlace) => {
-        const joined = new JoinedBlocks(place.block)
+        const joined = new JoinedBlocks(search, place.block)
         await eachBlock(place.block, end.block, isCurrent, (_, content) => joined.add(content))
-        const match = joined.next(search, place.offset)
+        const match = joined.next(place.offset)
         return match && comparePlaces(match.end, end) > 0 ? null : match
       }
       return (await nextFrom(from)) ?? (samePlace(from, start) ? null : nextFrom(start))
     }
+    const find = plainFind()
     const look = async (place: FindPlace, last: number): Promise<FindMatch | null> => {
+      if (isInService(search, find)) {
+        const inService = await serviceMatches(find, { start: place, end: { block: last, offset: to(last) } }, 1, isCurrent, { seesLines: true })
+        if (inService) return inService.matches[0] ?? null
+      }
       const hit: { match: FindMatch | null } = { match: null }
       await eachBlock(place.block, last, isCurrent, (block, content) => {
         hit.match = nextInBlock(search, block, content, block === place.block ? place.offset : 0, to(block))
@@ -205,14 +264,25 @@ export function useVsCodeFind(options: {
     const from = comparePlaces(before, start) < 0 || comparePlaces(end, before) < 0 ? end : before
     if (search.multiline) {
       const lastUpTo = async (place: FindPlace) => {
-        const joined = new JoinedBlocks(start.block, start.offset)
+        const joined = new JoinedBlocks(search, start.block, start.offset)
         await eachBlock(start.block, place.block, isCurrent, (block, content) => joined.add(content, block === place.block ? place.offset : Infinity))
-        return joined.matches(search, false, Infinity).at(-1) ?? null
+        return joined.matches(false, Infinity).at(-1) ?? null
       }
       return (await lastUpTo(from)) ?? (samePlace(from, end) ? null : lastUpTo(end))
     }
+    const find = plainFind()
     const look = async (place: FindPlace, first: number): Promise<FindMatch | null> => {
       for (let last = place.block; last >= first; last -= BLOCKS_PER_STEP) {
+        if (isInService(search, find)) {
+          const from = Math.max(first, last - BLOCKS_PER_STEP + 1)
+          const range = {
+            start: { block: from, offset: from === start.block ? start.offset : 0 },
+            end: { block: last, offset: last === place.block ? place.offset : last === end.block ? end.offset : Infinity },
+          }
+          const inService = await serviceMatches(find, range, Infinity, isCurrent)
+          if (inService?.matches.length) return inService.matches.at(-1)!
+          if (inService) continue
+        }
         const hit: { match: FindMatch | null } = { match: null }
         await eachBlock(Math.max(first, last - BLOCKS_PER_STEP + 1), last, isCurrent, (block, content) => {
           const lowest = block === start.block ? start.offset : 0
@@ -248,17 +318,24 @@ export function useVsCodeFind(options: {
   /** The search now running, for what must not act on results being replaced. */
   let running: Promise<void> = Promise.resolve()
 
-  /** research: searched again, and with `moveCursor` the next match from the start position selected. */
-  function research(moveCursor: boolean): Promise<void> {
+  /**
+   * research: searched again, and with `moveCursor` the next match from the start position selected. `isKnownEmpty`: the text is known to hold no
+   * match of what is asked now (Replace All looked while it replaced), so it is not read.
+   */
+  function research(moveCursor: boolean, isKnownEmpty = false): Promise<void> {
     const mine = ++generation
     isStale = false
     hasFailed = false
+    isTooSlow.value = false
     owesMove = moveCursor
-    const work = run(mine).catch((caught: unknown) => {
+    const work = run(mine, isKnownEmpty).catch((caught: unknown) => {
       if (!(caught instanceof Superseded)) {
-        options.onError('search', caught)
-        if (mine === generation) hasFailed = true
-        if (mine === generation) publish([], '')      // what is listed is of another search
+        if (caught instanceof TooSlow) { if (mine === generation) isTooSlow.value = true }
+        else {
+          options.onError('search', caught)
+          if (mine === generation) hasFailed = true
+        }
+        if (mine === generation) publish(FoundPlaces.EMPTY, '')      // what is listed is of another search
         return
       }
       if (mine !== generation || !options.isActive()) return
@@ -268,13 +345,13 @@ export function useVsCodeFind(options: {
     }).finally(() => { if (mine === generation) isSearching.value = false })
     return (running = work)
   }
-  async function run(mine: number): Promise<void> {
+  async function run(mine: number, isKnownEmpty: boolean): Promise<void> {
     const isSameText = textUnchanged()
     foundOpens = options.opens?.()
     const isCurrent = () => mine === generation && isSameText()
     const search = options.isActive() ? parseSearch(optionsNow()) : null
     if (!search || !options.documentId()) {
-      publish([], '')
+      publish(FoundPlaces.EMPTY, '')
       owesMove = false
       return
     }
@@ -289,8 +366,10 @@ export function useVsCodeFind(options: {
         if (mine === generation) owesMove = false
       }
     }
-    const matches = await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find)
-    publish(matches, searched)
+    const places = isKnownEmpty ? FoundPlaces.EMPTY : (await matchesAfterEdits(search, find, isCurrent)) ?? FoundPlaces.of(await allMatches(search, false, MATCHES_LIMIT, isCurrent, searchRange(), find))
+    if (!isCurrent()) throw new Superseded()
+    publish(places, searched)
+    held = { key: heldKey(find), places, changes: [] }
     const selection = await options.selection()
     if (!isCurrent()) throw new Superseded()
     if (selection) {
@@ -303,8 +382,9 @@ export function useVsCodeFind(options: {
     await moveToNext(startPosition, isCurrent, () => owesMove)
     if (mine === generation) owesMove = false
   }
-  function publish(matches: readonly FindRange[], forQuery: string) {
-    found.value = FoundPlaces.of(matches)
+  function publish(places: FoundPlaces, forQuery: string) {
+    held = null
+    found.value = places
     resultsQuery.value = forQuery
     position.value = 0
     currentMatch.value = null
@@ -368,6 +448,7 @@ export function useVsCodeFind(options: {
     const attempt = async () => {
       for (let tries = 1; ; tries++) {
         try { return await work() } catch (caught) {
+          if (caught instanceof TooSlow) { isTooSlow.value = true; return }
           if (!(caught instanceof Superseded)) throw caught
           if (!options.isActive()) return
           if (tries === COMMAND_TRIES) throw caught
@@ -421,19 +502,27 @@ export function useVsCodeFind(options: {
       replacements: isOneText ? [first.text] : changes.map((change) => change.text),
     }, selectionAfter)
   }
-  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null | Promise<FindRange>): Promise<void> {
+  /** True: no match is left in the range replaced, and the text is still as the edit left it. */
+  async function applyAs(action: ReplaceAction, selectionAfter: FindRange | null | Promise<FindRange>): Promise<boolean> {
     isApplying = true
     try {
       // the replace's own stages in the timing log: the edit, the edits queued behind it, the selection put back
       let stage = performance.now()
-      await options.replace(action, foundOpens)
+      const { hasNoMatchLeft, leftOutMatches } = await options.replace(action, foundOpens)
+      const isSameText = textUnchanged()
       editTiming(`${action.action}: edit made and drawn`, stage)
       stage = performance.now()
       await options.settled()
       editTiming(`${action.action}: queued edits settled`, stage)
       stage = performance.now()
-      if (selectionAfter) await options.select(await selectionAfter, false)
+      const after = await selectionAfter
+      if (after && leftOutMatches) {
+        // reckoned with every match replaced: where some were left as they were, a place never goes past its text
+        const inText = async (place: FindPlace) => ({ ...place, offset: Math.min(place.offset, (await textOf(place.block)).length) })
+        await options.select({ start: await inText(after.start), end: await inText(after.end) }, false)
+      } else if (after) await options.select(after, false)
       editTiming(`${action.action}: selection put back`, stage)
+      return hasNoMatchLeft === true && isSameText()
     } catch (caught) {
       // refused for one place, nothing replaced: that match is shown, for the user to see which (the message says why)
       const block = options.refusedBlock(caught)
@@ -450,6 +539,16 @@ export function useVsCodeFind(options: {
     try { await work() } finally { isReplacing.value = false }
   })
 
+  /** The groups of a match the service found (vsCodeFindWords.ts, DocxScriptExpression.cs: both sides find the same). */
+  async function groupsOf(search: VsCodeSearch, match: FindMatch): Promise<string[]> {
+    const isSameText = textUnchanged()
+    const step = await options.texts(match.start.block, 1)
+    if (!isSameText()) throw new Superseded()
+    const again = nextInBlock(search, match.start.block, { text: step.texts[0] ?? null, marks: step.marks[0] ?? null }, match.start.offset, Infinity)
+    if (!again || !sameRange(again, match)) throw new Error('The match is not found again in its paragraph.')
+    return again.groups!
+  }
+
   /** replace: the match the selection sits on is replaced and the next one selected; else the next match is only selected. */
   const replaceOne = () => replacing('replace', async () => {
     await readScope()
@@ -464,7 +563,10 @@ export function useVsCodeFind(options: {
       await setCurrent(match)
       return
     }
-    const change = { start: match.start, end: match.end, text: replacePattern().build(match.groups, preserveCase.value) }
+    const pattern = replacePattern()
+    // the service tells a match's place only
+    const groups = match.groups ?? (pattern.hasReplacementPatterns || preserveCase.value ? await groupsOf(search, match) : null)
+    const change = { start: match.start, end: match.end, text: pattern.build(groups, preserveCase.value) }
     const isTable = isTableText(await textOf(match.start.block))
     const end = placeAfterChanges(match.end, [change], () => isTable)
     await apply([change], { start: end, end })
@@ -475,10 +577,11 @@ export function useVsCodeFind(options: {
   })
 
   /**
-   * _largeReplaceAll: more matches than are listed, found and replaced in one step where the text is. The blocks stay the same ones (no
-   * line end comes in), so the selection moves only by the matches in its own two.
+   * _largeReplaceAll: found and replaced in one step where the text is, when more match than are listed or each match has its own text. The blocks stay the
+   * same ones (no line end comes in), so the selection moves only by the matches in its own two. Two things of VS Code's are not taken over: it forgets the
+   * whole word box there, and hands String.replace's own arguments on as groups ($2 of an expression with one group becomes the match's place in the text).
    */
-  async function replaceAllPlain(search: VsCodeSearch, text: string, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<void> {
+  async function replaceAllPlain(search: VsCodeSearch, pattern: ReplacePattern, replacement: { text: string; preserveCase: boolean }, selection: FindRange | null, isCurrent: () => boolean, { start, end }: FindRange, first: FindPlace, find: FastDocViewPlainFind, list: typeof found.value): Promise<boolean> {
     if (!isCurrent()) throw new Superseded()
     // where the selection goes (VS Code's _largeReplaceAll keeps it by the matches in its own lines): from the listed matches when
     // they hold all of its blocks' matches, as the list is the first MATCHES_LIMIT in order and is up to date (upToDate, isCurrent);
@@ -490,21 +593,23 @@ export function useVsCodeFind(options: {
     }
     // the list as it was when Replace All began (found may be republished meanwhile); a multi-line match is placed by its start block
     // only, so it never takes this route
-    const listed = blocks.map((block) => (search.multiline ? null : list.inBlock(block)))
+    const needsGroups = pattern.hasReplacementPatterns || replacement.preserveCase
+    const text = (match: FindMatch) => pattern.build(match.groups, replacement.preserveCase)
+    const listed = blocks.map((block) => (search.multiline || needsGroups ? null : list.inBlock(block)))
     const selectionAfter = !selection ? null : listed.every((matches) => matches !== null)
-      ? placeAfter(listed.flatMap((matches) => matches!.map((match) => ({ start: match.start, end: match.end, text }))))
+      ? placeAfter(listed.flatMap((matches) => matches!.map((match) => ({ start: match.start, end: match.end, text: pattern.build(null) }))))
       : Promise.all(blocks.map((block) => options.texts(block, 1))).then((read) => {
         const changes: FindChange[] = []
         blocks.forEach((block, index) => {
           const content = { text: read[index]!.texts[0] ?? null, marks: read[index]!.marks[0] ?? null }
-          for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, false, Infinity))
-            changes.push({ start: match.start, end: match.end, text })
+          for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, block === end.block ? end.offset : Infinity, needsGroups, Infinity))
+            changes.push({ start: match.start, end: match.end, text: text(match) })
         })
         return placeAfter(changes)
       })
     // a failed edit never awaits it: its failure is the edit's, not an unhandled one
     if (selectionAfter instanceof Promise) selectionAfter.catch(() => undefined)
-    await applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), text, ...find },
+    return applyAs({ action: 'replacePlain', block: first.block, offset: first.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), ...replacement, ...find },
       selectionAfter)
   }
 
@@ -524,23 +629,27 @@ export function useVsCodeFind(options: {
     const find = plainFind()
     const listed = found.value
     const isWholeList = !isLimited.value
-    const fixedText = needsGroups ? null : pattern.build(null, false)
+    const replacement = { text: replaceText.value, preserveCase: keepsCase }
     const selection = await options.selection()
     if (!isSameText()) throw new Superseded()
-    if (!isWholeList && search.plain && options.plainMatches && fixedText !== null && !/[\r\n]/.test(fixedText)) {
+    if ((!isWholeList || needsGroups) && isInService(search, find) && !pattern.hasLineEnd) {
       editTiming('replace all before the edit', began)
       const editing = performance.now()
-      await replaceAllPlain(search, fixedText, selection, isSameText, range, listed.at(0)!.start, find, listed)
+      const isWholeText = !scope.value
+      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed.at(0)!.start, find, listed)
       editTiming('replace all edit', editing)
       const counting = performance.now()
-      await research(false)
+      // asked of the same text as what was replaced: the box, its toggles and the scope may have changed meanwhile
+      const now = plainFind(), isSameFind = now.query === find.query && now.matchCase === find.matchCase && now.wholeWord === find.wholeWord && now.isRegex === find.isRegex
+      await research(false, isNoneLeft && isSameFind && isWholeText && !scope.value && !!parseSearch(optionsNow())?.inService)
       editTiming('replace all count again', counting)
       return
     }
     // all of them are known, on this very text: not searched again
-    const matches = !needsGroups && isWholeList ? listed.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find)
+    const inService = needsGroups && isInService(search, find) ? await serviceMatches(find, range, Infinity, isSameText, { replaceText: replacement.text, preserveCase: keepsCase }) : null
+    const matches = inService?.matches ?? (!needsGroups && isWholeList ? listed.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find))
     if (matches.length === 0) return
-    const changes = matches.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, keepsCase) }))
+    const changes = matches.map((match, index) => ({ start: match.start, end: match.end, text: inService?.texts[index] ?? pattern.build(match.groups, keepsCase) }))
     // a line end put in a table's cell makes no new block
     const tables = new Set<number>()
     if (selection)
@@ -590,6 +699,7 @@ export function useVsCodeFind(options: {
     const now = scope.value
     if (next ? !now || !sameRange(now, next) : now) {
       scope.value = next
+      scopeNumber++
       void research(owesMove)
     }
     return !!next
@@ -609,6 +719,8 @@ export function useVsCodeFind(options: {
   onScopeDispose(options.onBlocksChanged((first, oldLast, newLast) => {
     textVersion++
     snippets.clear()
+    if (!options.isActive()) held = null
+    else if (held) addChange(held.changes, { first, oldLast, newLast })
     const now = scope.value
     const delta = newLast - oldLast
     if (now && delta !== 0) {
@@ -681,6 +793,7 @@ export function useVsCodeFind(options: {
       const text = await selectionText(true)
       if (scope.value) {
         scope.value = null
+        scopeNumber++
         void research(false)
       }
       if (text) setQueryFromText(text)
@@ -690,6 +803,7 @@ export function useVsCodeFind(options: {
 
   function close() {
     scope.value = null
+    scopeNumber++
     isReplaceVisible.value = false
   }
 
@@ -782,8 +896,8 @@ export function useVsCodeFind(options: {
   }
 
   return {
-    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error,
-    matchCount, isLimited, position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
+    matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, error, isTooSlow,
+    matchCount, isLimited, found: readonly(found), position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
     findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close,
   }
 }

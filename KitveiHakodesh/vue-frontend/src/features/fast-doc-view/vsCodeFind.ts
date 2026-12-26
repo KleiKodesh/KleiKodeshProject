@@ -6,9 +6,10 @@
  * - src/vs/editor/contrib/find/browser/replacePattern.ts: parseReplaceString, ReplacePattern
  * - src/vs/base/common/search.ts: buildReplaceStringWithCasePreserved
  *
- * It runs in the page, not in the service, because the expressions are JavaScript's: .NET's engine reads some of them otherwise.
+ * The service searches by the same rules (FastDocView DocxTextFind.cs) and is what a notebook's find asks; what is matched here is an expression
+ * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. Not VS Code's: what a word is (vsCodeFindWords.ts).
  */
-import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
+import { WORD_PARTS, withWordsWritten } from './vsCodeFindWords'
 
 /** What the find box holds, with its toggles. */
 export interface VsCodeFindOptions {
@@ -27,20 +28,24 @@ export interface VsCodeSearch {
   multiline: boolean
   /** A text every match has in it, case aside (texts without it need not be read); null: none known. */
   containing: string | null
-  /** The service finds it alike (DocxPlainFind.cs Reads): the texts need not be read here. */
-  plain: boolean
+  /** The service finds it alike (DocxTextFind.cs): the texts need not be read here. An expression it may still refuse. */
+  inService: boolean
+  /** The soft hyphens of a text count: the query names one. Else they are passed over (LibreOffice findtxt.cxx lcl_CleanStr). */
+  namesSoftHyphen: boolean
+  /** An empty paragraph is found by an expression that asks for one, not by \s* or a| (LibreOffice findtxt.cxx DoSearch). */
+  matchesEmptyParagraph: boolean
 }
 
 export const escapeRegExpCharacters = (value: string) => value.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&')
 
-/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r, \W in the expression. */
+/** strings.ts / textModelSearch.ts isMultilineRegexSource: a line feed, or \n, \r in the expression. Not \W as there: like \s and [^a], it stays in its line. */
 export function isMultilineRegexSource(source: string): boolean {
   for (let i = 0; i < source.length; i++) {
     if (source[i] === '\n') return true
     if (source[i] !== '\\') continue
     i++
     const next = source[i]
-    if (next === 'n' || next === 'r' || next === 'W') return true
+    if (next === 'n' || next === 'r') return true
   }
   return false
 }
@@ -52,13 +57,16 @@ export function parseSearch(options: VsCodeFindOptions): VsCodeSearch | null {
   const multiline = isRegex ? isMultilineRegexSource(query) : query.includes('\n')
   let regex: RegExp
   try {
-    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`)
+    const flags = `g${matchCase ? '' : 'i'}${multiline ? 'm' : ''}u`
+    regex = new RegExp(isRegex ? query : escapeRegExpCharacters(query), flags)      // as typed: what it does not take is an error
+    if (isRegex) regex = new RegExp(withWordsWritten(query), flags)
   } catch {
     return null
   }
   const isCaseSettled = matchCase || query.toLowerCase() === query.toUpperCase()
   const containing = isRegex || multiline ? null : isCaseSettled ? query : longestUnfolded(query)
-  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, plain: !isRegex && !multiline && isPlain(query, matchCase) }
+  return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, namesSoftHyphen: query.includes('\u00ad') || (isRegex && /\\(xAD|u00AD|u\{0*AD\})/i.test(query)),
+    matchesEmptyParagraph: ['^', '$', '^$', '$^'].includes(query), inService: !multiline && (isRegex ? !query.includes('\x07') : isPlain(query, matchCase)) }
 }
 
 /** Inside one line, no half of a surrogate pair, and with the case aside only letters of ASCII (the service knows their forms) or of one case. */
@@ -87,16 +95,17 @@ export function regexError(options: VsCodeFindOptions): string | null {
   }
 }
 
-/** The default editor.wordSeparators, the whitespace class (space, tab) and the line ends. */
-const SEPARATORS = new Set([...USUAL_WORD_SEPARATORS, ' ', '\t', '\r', '\n'])
-const isSeparatorAt = (text: string, at: number) => SEPARATORS.has(text.charAt(at))
+/**
+ * What parts words for the Whole word box: LibreOffice's rule (i18npool textsearch.cxx TextSearch::IsDelimiter, cclass_unicode.cxx getCharType),
+ * all but letters and digits, a maqaf, a curly quote and a note's mark too; but a combining mark, a Hebrew point, goes with its letter.
+ * The service's own is DocxTextFind.PartsWords. A character beyond the first plane parts words, its halves being no letters.
+ */
+const partsWords = (char: string) => !WORD_PARTS.test(char)
 
-/** textModelSearch.ts isValidMatch: the whole-word test. */
+/** The whole word test: at each end the text ends too, or a character that parts words stands there. */
 export function isWholeWordMatch(text: string, start: number, length: number): boolean {
   const end = start + length
-  const left = start === 0 || isSeparatorAt(text, start - 1) || (length > 0 && isSeparatorAt(text, start))
-  const right = end === text.length || isSeparatorAt(text, end) || (length > 0 && isSeparatorAt(text, end - 1))
-  return left && right
+  return (start === 0 || partsWords(text.charAt(start - 1))) && (end === text.length || partsWords(text.charAt(end)))
 }
 
 /** textModelSearch.ts Searcher: the matches of one text, one after the other. */
@@ -119,6 +128,11 @@ export class Searcher {
       if (!match) return null
       const start = match.index
       const length = match[0].length
+      // an engine finds an empty match between the halves of a pair too ((?!\S) after an emoji): no place of the text, nothing can be put there
+      if (length === 0 && start > 0 && (text.codePointAt(start - 1) ?? 0) > 0xffff) {
+        regex.lastIndex = start + 1
+        continue
+      }
       if (start === this.previousStart && length === this.previousLength) {
         if (length > 0) return null      // the same range twice
         // an empty match does not move lastIndex: past one character (two units for a surrogate pair)
@@ -160,6 +174,15 @@ export function matchesIn(search: VsCodeSearch, text: string, withGroups = false
 
 // ── the replace text ──
 
+/**
+ * Letters' cases, those of Unicode 16 and 17 written out as in the service (DocxReplaceText.cs NewPairs: each small letter, then its capital), so that
+ * neither side's tables decide: the page's come with its browser.
+ */
+const NEW_PAIRS = '\u019b\ua7dc\u0264\ua7cb\u1c8a\u1c89\ua7cd\ua7cc\ua7cf\ua7ce\ua7d3\ua7d2\ua7d5\ua7d4\ua7db\ua7da'
+const NEW_LETTERS = /[\u019b\u0264\u1c89\u1c8a\ua7cb-\ua7cf\ua7d2-\ua7d5\ua7da-\ua7dc]/g
+const upper = (text: string) => text.toUpperCase().replace(NEW_LETTERS, (letter) => NEW_PAIRS[NEW_PAIRS.indexOf(letter) | 1]!)
+const lower = (text: string) => text.toLowerCase().replace(NEW_LETTERS, (letter) => NEW_PAIRS[NEW_PAIRS.indexOf(letter) & ~1]!)
+
 type CaseOperation = 'u' | 'U' | 'l' | 'L'
 /** A fixed text, or a group of the match with the case operators written before it. */
 type ReplacePiece = string | { group: number; caseOperations: CaseOperation[] }
@@ -178,6 +201,8 @@ export class ReplacePattern {
   }
   /** The text depends on the match's groups. */
   get hasReplacementPatterns() { return this.staticValue === null }
+  /** It puts a line end in. */
+  get hasLineEnd() { return this.pieces.some((piece) => typeof piece === 'string' && /[\r\n]/.test(piece)) }
 
   build(groups: string[] | null, preserveCase = false): string {
     const fixed = this.staticValue
@@ -193,7 +218,7 @@ function withCaseOperations(text: string, operations: CaseOperation[]): string {
   for (let i = 0; i < text.length; i++) {
     const operation = operations[at]
     if (!operation) return result + text.slice(i)
-    result += operation === 'u' || operation === 'U' ? text.charAt(i).toUpperCase() : text.charAt(i).toLowerCase()
+    result += operation === 'u' || operation === 'U' ? upper(text.charAt(i)) : lower(text.charAt(i))
     if (operation === 'u' || operation === 'l') at++
   }
   return result
@@ -271,11 +296,11 @@ function withCasePreserved(groups: string[] | null, pattern: string): string {
     const parts = match.split(char)
     return pattern.split(char).map((part, i) => withCasePreserved([parts[i]!], part)).join(char)
   }
-  if (match.toUpperCase() === match) return pattern.toUpperCase()
-  if (match.toLowerCase() === match) return pattern.toLowerCase()
+  if (upper(match) === match) return upper(pattern)
+  if (lower(match) === match) return lower(pattern)
   const first = match.charAt(0)
   if (!pattern) return pattern
-  if (first.toLowerCase() !== first) return pattern.charAt(0).toUpperCase() + pattern.slice(1)
-  if (first.toUpperCase() !== first) return pattern.charAt(0).toLowerCase() + pattern.slice(1)
+  if (lower(first) !== first) return upper(pattern.charAt(0)) + pattern.slice(1)
+  if (upper(first) !== first) return lower(pattern.charAt(0)) + pattern.slice(1)
   return pattern
 }

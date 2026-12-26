@@ -4,8 +4,8 @@ import { FoundPlaces, spansMark } from './vsCodeFindPlaces'
 const range = (block: number, offset: number) => ({ start: { block, offset }, end: { block, offset: offset + 2 } })
 
 describe('spansMark', () => {
-  it('a field (end -1) is in no match: over it, or it alone', () => {
-    expect([[0, 2], [2, 3], [1, 4], [3, 5]].map(([start, end]) => spansMark([2, -1], start!, end!))).toEqual([false, true, true, false])
+  it('a custom mark is in a match whole or not at all', () => {
+    expect([[0, 2], [2, 3], [1, 4], [2, 4], [4, 5]].map(([start, end]) => spansMark([2, 4], start!, end!))).toEqual([false, true, false, false, false])
   })
 })
 

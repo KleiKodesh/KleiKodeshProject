@@ -1,17 +1,19 @@
 /**
  * Monaco's side of the Replace All speed test (notebook-live.yml, only_replace_speed): the same sample's paragraphs as lines in
- * Monaco (monaco-editor from npm, in Playwright's Chromium on the same runner), the same word replaced by the same text with
+ * Monaco (monaco-editor from npm, in Playwright's Chromium on the same runner), the same cases (replace-speed-cases.mjs) replaced with
  * Replace All (its find widget's action, the _largeReplaceAll path past 1,000 matches), then undo and redo - each timed from the
  * command to the frame that shows the changed text, with the longest frame. Prints MONACO RESULT lines.
- *   node e2e-hosted/monaco-replace-speed.mjs <file.docx> <monaco-editor folder> [find] [replace]
+ *   node e2e-hosted/monaco-replace-speed.mjs <file.docx> <monaco-editor folder> [cases]
  */
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { chromium } from 'playwright'
+import { replaceCases } from './replace-speed-cases.mjs'
 
-const [docx, monacoDir, find = 'שבת', replace = 'קקק'] = process.argv.slice(2)
+const [docx, monacoDir, caseNames = 'plain'] = process.argv.slice(2)
+const cases = replaceCases(caseNames)
 
 /** word/document.xml of the docx (its zip entry inflated), then each paragraph's text runs joined: one line per paragraph. */
 function paragraphsOf(file) {
@@ -37,7 +39,7 @@ function paragraphsOf(file) {
 
 const lines = paragraphsOf(docx)
 const text = lines.join('\n')
-console.log(`MONACO text: ${lines.length} lines, ${text.split(find).length - 1} matches of the word`)
+console.log(`MONACO text: ${lines.length} lines`)
 
 const vs = path.join(monacoDir, 'min', 'vs')
 const server = http.createServer((request, response) => {
@@ -63,12 +65,6 @@ try {
   await page.evaluate((value) => {
     window.editor = monaco.editor.create(document.getElementById('e'), { value, automaticLayout: false, minimap: { enabled: false } })
   }, text)
-  await page.evaluate(([from, to]) => {
-    const find = window.editor.getContribution('editor.contrib.findController')
-    find.start({ forceRevealReplace: true, seedSearchStringFromSelection: 'never', shouldFocus: 0, shouldAnimate: false, updateSearchScope: false, loop: true })
-    find.getState().change({ searchString: from, replaceString: to, isReplaceRevealed: true }, false)
-  }, [find, replace])
-  await page.waitForTimeout(2000)
   /** `run` (in the page) timed from its call to the first frame drawn after it, then frames watched for 1.5 s for the longest. */
   const timed = (name, run) => page.evaluate(async ([name, run]) => {
     const t0 = performance.now()
@@ -89,18 +85,26 @@ try {
     })
     return { name, shown: Math.round(shown), longestFrame: Math.round(longest), matches: window.editor.getContribution('editor.contrib.findController').getState().matchesCount }
   }, [name, run])
-  for (let round = 1; round <= 3; round++) {
-    const all = await timed('replaceAll', "editor.getContribution('editor.contrib.findController').replaceAll()")
-    await page.waitForTimeout(1000)
-    const undo = await timed('undo', "editor.trigger('rig', 'undo', null)")
-    await page.waitForTimeout(1000)
-    const redo = await timed('redo', "editor.trigger('rig', 'redo', null)")
-    await page.waitForTimeout(1000)
-    await timed('undo', "editor.trigger('rig', 'undo', null)")
-    await page.waitForTimeout(1000)
-    console.log(`MONACO RESULT replaceAll.${round} ${JSON.stringify(all)}`)
-    console.log(`MONACO RESULT undo.${round} ${JSON.stringify(undo)}`)
-    console.log(`MONACO RESULT redo.${round} ${JSON.stringify(redo)}`)
+  for (const { name, find, replace, isRegex = false, preserveCase = false } of cases) {
+    await page.evaluate(([searchString, replaceString, isRegex, preserveCase]) => {
+      const find = window.editor.getContribution('editor.contrib.findController')
+      find.start({ forceRevealReplace: true, seedSearchStringFromSelection: 'never', shouldFocus: 0, shouldAnimate: false, updateSearchScope: false, loop: true })
+      find.getState().change({ searchString, replaceString, isRegex, preserveCase, isReplaceRevealed: true }, false)
+    }, [find, replace, isRegex, preserveCase])
+    await page.waitForTimeout(2000)
+    for (let round = 1; round <= 3; round++) {
+      const all = await timed('replaceAll', "editor.getContribution('editor.contrib.findController').replaceAll()")
+      await page.waitForTimeout(1000)
+      const undo = await timed('undo', "editor.trigger('rig', 'undo', null)")
+      await page.waitForTimeout(1000)
+      const redo = await timed('redo', "editor.trigger('rig', 'redo', null)")
+      await page.waitForTimeout(1000)
+      await timed('undo', "editor.trigger('rig', 'undo', null)")
+      await page.waitForTimeout(1000)
+      console.log(`MONACO RESULT ${name}.replaceAll.${round} ${JSON.stringify(all)}`)
+      console.log(`MONACO RESULT ${name}.undo.${round} ${JSON.stringify(undo)}`)
+      console.log(`MONACO RESULT ${name}.redo.${round} ${JSON.stringify(redo)}`)
+    }
   }
 } finally {
   await browser.close()

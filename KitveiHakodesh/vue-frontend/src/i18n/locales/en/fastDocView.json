@@ -144,6 +144,7 @@
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
+    "leftOut": "Not replaced: {count} in locked content controls",
     "notTogether": "The words are not next to each other: not replaced",
     "refused": "Nothing was replaced: the match now selected can't be, {reason}",
     "failed": "Replace failed"
@@ -211,6 +212,8 @@
     "changedOutsideKept": "The file was changed on disk while it was being edited, so nothing more can be edited here. Your unsaved changes are kept in {path}, and their text can be saved to a new file.",
     "indexing": "The document is still being opened. Try again in a moment.",
     "waitingEdits": "Unsaved changes of another version of this file are waiting. Recover or discard them first.",
+    "findTooSlow": "The expression takes too long to search. Nothing was changed.",
+    "findNotRead": "This expression cannot be searched here. Nothing was changed.",
     "tooBig": "The document is too big for this change (over 2 GB)."
   },
   "noteEditor": {
