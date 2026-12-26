@@ -8,7 +8,7 @@ import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
-import { replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
+import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
@@ -306,7 +306,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const edit = vi.fn((asked: Edit, drawn?: { text?: string }, _madeBy?: object, inTurn?: (action: Edit) => Edit) => {
     // (useNotebookDocument.ts edit: what the page drew is known at once)
     if (drawn?.text !== undefined && asked.action === 'text') known.set(asked.block, drawn.text)
-    else if (!drawn && asked.action === 'text') known.delete(asked.block)
+    else if (!drawn && (asked.action === 'text' || asked.action === 'deleteBeside')) known.delete(asked.block)
     editsGiven++
     // the letters it puts in: the row's own, or those that waited
     const row = drawn && asked.action === 'text' ? rowLetters.get(rowAt(asked.block)!) : undefined
@@ -319,7 +319,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       letters.forEach((line, index) => { shown[first + index] = page[first + index] = line; redraw(first + index) })
     }
     return enqueue(() => {
-      const action = inTurn?.(asked) ?? asked, { block } = action
+      const action = madeAs((inTurn?.(asked) ?? asked) as never, {}) as unknown as Edit, { block } = action      // (no field in these texts)
       if (action.action === 'undo') return undoLast()
       if (action.action === 'format') {
         const { endBlock, endOffset, offset } = action
@@ -444,8 +444,11 @@ function actsOf(seed: number): Act[] {
   return Array.from({ length: 16 }, () => ({ what: below(12), at: below(1000), offset: below(1000), turnsRows: below(3) === 0, waits: below(4) === 0 ? below(12) : 0 }))
 }
 
-/** The acts in the editor and in the plain model: what they came to, and what they were. Of an odd seed, all in two letters. */
-async function play(seed: number, acts: Act[]) {
+/** What an act (`what` of 16) is when saves come among them (12: a save): no undo, which a save's own steps would part otherwise. */
+const WITH_SAVES = [0, 0, 0, 3, 5, 12, 12, 8, 8, 8, 10, 11, 12, 0, 3, 5]
+
+/** The acts in the editor and in the plain model: what they came to, and what they were. Of an odd seed, all in two letters. `withSaves`: saves among them. */
+async function play(seed: number, acts: Act[], withSaves = false) {
   vi.mocked(showToast).mockClear()
   const below = random(seed + 1000), slow = below(3), isAlike = seed % 2 === 1
   let next = 0x4E00
@@ -466,7 +469,10 @@ async function play(seed: number, acts: Act[]) {
   const idle = () => vi.waitFor(() => expect(t.isIdle(), told.join(' | ')).toBe(true), { timeout: 3000 })
   t.click(0, 1)
   model.click(start[0]![1]!)
-  for (const { what, at, offset, turnsRows, waits } of acts) {
+  for (const { what: drawn, at, offset, turnsRows, waits } of acts) {
+    const what = withSaves ? WITH_SAVES[(drawn * 1000 + at) % WITH_SAVES.length]! : drawn
+    // (a Backspace at a paragraph's start that waits is not made at a save, and told: typeClosingKeys)
+    if (withSaves && what === 5 && !model.isOverLetters && model.place().offset === 0) continue
     const rows = [...t.host.children].filter((row) => row.textContent)
     const row = rows[at % rows.length] as HTMLElement | undefined
     const letters = row ? t.letters(row) : [], block = Number(row?.dataset.index)
@@ -508,6 +514,9 @@ async function play(seed: number, acts: Act[]) {
       told.push(`click ${block}:${offset % letters.length} (${row.textContent})`)
       model.click(letters[offset % letters.length]!)
       t.click(block, offset % letters.length)
+    } else if (what === 12) {
+      told.push('save')
+      void t.editor.flush()
     } else {
       if (!row || isWhereUndone()) continue
       const from = offset % letters.length, to = from + 1 + at % (letters.length - from)
@@ -548,6 +557,20 @@ describe('keys, undos, clicks and cuts at any moment', () => {
   it.each([...Array.from({ length: 40 }, (_, index) => index + 1), 125, 1131, 1194])('end as if every key acted at once at its own caret (%i)', async (seed) => {
     const { story, editor, plain } = await play(seed, actsOf(seed))
     expect(editor, story).toEqual(plain)
+  })
+})
+
+describe('keys, clicks, cuts and saves at any moment', () => {
+  it.each([...Array.from({ length: 40 }, (_, index) => index + 1000), 1098, 1104, 1130])('the file says what every key at its own caret makes (%i)', async (seed) => {
+    const { story, editor, plain } = await play(seed, actsOf(seed).slice(0, 9), true)
+    expect(editor.file, story).toEqual(plain.file)
+  })
+
+  it('a selection whose letters are gone, cut, then Backspace: the letter before it goes', async () => {
+    const { story, editor, plain } = await play(96, actsOf(96), true)
+    expect(story).toContain('| cut | Backspace |')
+    vi.mocked(showToast).mockClear()      // (told: nothing left to cut)
+    expect(editor.file, story).toEqual(plain.file)
   })
 })
 

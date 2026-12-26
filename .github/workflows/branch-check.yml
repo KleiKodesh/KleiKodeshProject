@@ -34,6 +34,7 @@ jobs:
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-replace-undo-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-save-as-undo-selftest
           dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --notebook-set-aside-selftest
+          dotnet run -c Debug --no-build --project KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -- --fastdocview-renumber-selftest
       # The full-text index on small synthetic libraries: book order, scopes, notes books, the index folder shared
       # with a second process (the engine's update lock, a reset in place, another library's commit, read-only), and
       # Otzaria's index used for Otzaria's library (same lines as the own index, windows for shown rows only, updates).

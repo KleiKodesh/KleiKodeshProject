@@ -2,7 +2,7 @@
  * Notebooks: the book's notebook file, and editing an open .docx through FastDocView (Core
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
-import { serviceCall } from './serviceClient'
+import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
 import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
@@ -44,6 +44,8 @@ export interface FastDocViewEditResult {
   blocksChanged?: FastDocViewBlocksChange[]
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
+  /** 'deleteBeside': the key took a field that is a range of text, and no character */
+  fieldRemoved?: boolean
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
@@ -61,7 +63,9 @@ export interface FastDocViewBlocksChange {
   renumbered?: { list: number | null; levels: number; first: number; end: number }[] | null
   /** the notes of the blocks from this one on have another number; null: none */
   notesFrom?: number | null
-  /** every block from this one on may read otherwise (a counted field); null: none */
+  /** the counted fields (SEQ, AUTONUM, LISTNUM) of blocks [first, end) may show another number; null: none */
+  counted?: { first: number; end: number } | null
+  /** every block from this one on may read otherwise (a field open over the range's end); null: none */
   renumbersFrom?: number | null
   /** what a field elsewhere may read of the changed blocks is another now */
   isReadElsewhere?: boolean
@@ -84,11 +88,18 @@ export interface FastDocViewSaveResult {
 /** The service's error when the file changed on disk while unsaved edits are held (the copy stays open). */
 export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
 /**
- * The service's error when a format / style edit was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
- * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), ChangedOutside (a big
- * file changed on disk during edits), Other.
+ * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`. The reason (data `reason`, FastDocView's DocxEditRefusal)
+ * is the place's: Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), StyleName (a name taken, or no style's name),
+ * NotRectangle and TooManyColumns (table cells), Lists (a damaged numbering part), Other; or the document's, which takes no edit anywhere: ChangedOutside (a big file changed
+ * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB). Data `block`: refusedBlock.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
+export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
+/** The block that refused an edit of many (a Replace All); null: not told, or another error. */
+export const refusedBlock = (error: unknown): number | null => {
+  const block = isEditRefused(error) ? Number(typedServiceError(error)!.data.block ?? -1) : -1
+  return block >= 0 ? block : null
+}
 /** The service's error when an edit's place is past the paragraph's text or runs (the page and the file disagree). */
 export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsideParagraph'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
@@ -107,6 +118,8 @@ export type FastDocViewEditAction =
   | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
+  /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the `length` characters there. `fieldRemoved` tells which. */
+  | { action: 'deleteBeside'; block: number; offset: number; length: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean }
@@ -477,9 +490,14 @@ export async function fastDocViewNoteText(documentId: string, block: number, ord
   return (await serviceCall<FastDocViewNoteText>('fastDocViewNoteText', { documentId, block, ordinal })) ?? NO_NOTE_TEXT
 }
 
-/** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */
+/**
+ * The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). One whose text is not edited throws what
+ * the edit itself would (FAST_DOC_VIEW_EDIT_REFUSED): the service only answers so, the call did not fail.
+ */
 export async function fastDocViewParagraphText(documentId: string, block: number, keepsCodes = false): Promise<string> {
-  return (await serviceCall<string>('fastDocViewParagraphText', { documentId, block, keepsCodes })) ?? ''
+  const read = await serviceCall<{ text: string; refusedReason?: string | null; refusedMessage?: string | null; refusedKeptAt?: string | null }>('fastDocViewParagraphText', { documentId, block, keepsCodes })
+  if (read?.refusedReason) throw new ServiceError(read.refusedMessage ?? '', FAST_DOC_VIEW_EDIT_REFUSED, { reason: read.refusedReason, ...(read.refusedKeptAt && { keptAt: read.refusedKeptAt }) })
+  return read?.text ?? ''
 }
 
 /**
