@@ -2377,7 +2377,77 @@ describe('a word composed where the user has put the caret, inputs from before s
     expect(showToast).not.toHaveBeenCalled()
   })
 
-  it.each([46, 53, 61, 110, 121, 160, 201, 352, 364, 389, 396, 546, ...Array.from({ length: 50 }, (_, index) => index + 1)])('words, clicks, keys and saves, rows drawn or not: each at its own caret (%i)', async (seed) => {
+  it.each([
+    ['a word', false, 'IJ5KL'],
+    ['an arrow and a word', true, 'IJK5L'],
+  ])('behind a slow service a word, a key and a word, then a click elsewhere and %s: each at its own caret', async (_name, hasArrow, last) => {
+    const prototype = Selection.prototype as unknown as { modify?: unknown }      // (jsdom has none)
+    prototype.modify = function (this: Selection) { this.collapse(this.focusNode!, this.focusOffset + 1) }
+    try {
+      const t = opened()
+      let open = () => {}
+      t.caretAt(1, 2)
+      t.state.editGate = new Promise((resolve) => { open = resolve })
+      compose(t, '2')
+      await soon()
+      t.send('insertText', '3')
+      await soon()
+      compose(t, '4')
+      await soon()
+      click(t, 2, 2)
+      await soon()
+      if (hasArrow) t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }))
+      compose(t, '5')
+      await soon()
+      open()
+      t.state.editGate = null
+      await settled(t)
+      expect(t.file()).toEqual(['ABCD', 'EF234GH', last])
+      expect(showToast).not.toHaveBeenCalled()
+    } finally { delete prototype.modify }
+  })
+
+  it('a click behind a word its row shows, the word put in by a save: the next key where the click was', async () => {
+    const t = opened()
+    t.caretAt(1, 2)
+    t.state.mountsRows = false
+    t.send('insertParagraph')
+    await soon()
+    click(t, 3, 2)
+    compose(t, '1')
+    click(t, 3, 4)
+    void t.editor.flush()
+    await soon()
+    t.send('insertText', '2')
+    await settled(t)
+    expect(t.file()).toEqual(['ABCD', 'EF', 'GH', 'IJ1K2L'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it('a click behind a word its row shows, an Enter made above it first: the next key where the click was', async () => {
+    const t = opened()
+    let open = () => {}
+    t.caretAt(1, 2)
+    t.state.editGate = new Promise((resolve) => { open = resolve })
+    compose(t, '1')
+    await soon()
+    t.send('insertParagraph')
+    await soon()
+    click(t, 2, 2)
+    compose(t, '2')
+    await soon()
+    click(t, 2, 4)
+    await soon()
+    open()
+    t.state.editGate = null
+    await soon(11)
+    typeAtCaret(t, '3')
+    await settled(t)
+    expect(t.file()).toEqual(['ABCD', 'EF1', 'GH', 'IJ2K3L'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
+  it.each([46, 53, 61, 110, 121, 160, 201, 352, 364, 389, 396, 546, 20416, ...Array.from({ length: 50 }, (_, index) => index + 1)])('words, clicks, keys and saves, rows drawn or not: each at its own caret (%i)', async (seed) => {
     let state = seed * 2654435761 >>> 0
     const below = (n: number) => {      // mulberry32
       state = state + 0x6D2B79F5 >>> 0
