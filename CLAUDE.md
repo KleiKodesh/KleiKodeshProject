@@ -21,6 +21,11 @@ The ONE working copy of each is committed here (edit in place). Built by their o
 cloned as gitignored siblings when needed: KleiKodesh/KitveiHakodeshDictionary (public),
 KleiKodesh/SearchExpansion (private); their builds write over the copies here.
 
+# Permissions we hold - never ask again (user, 2026-12-26)
+
+Recorded in `docs/permissions/`: Otzaria's semantic library (SeforimSemanticSearch) and the Pardes semantic model may ship
+in public releases. Look there before raising a license question; a new permission is recorded there the day it is given.
+
 # Files live beside the app - never anywhere else (VITAL)
 
 The app is portable: every index, cache, download, snapshot, log and temp file goes in a
