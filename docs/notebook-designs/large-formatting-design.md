@@ -226,7 +226,7 @@ Each: NOTES.md [R][P] side-by-side table, SUPPORTED-FEATURES.md [P] where behavi
 Conflict weight: Editing.cs is the heavy one (P changes 146 lines incl. TryIndexSpliceLocked and Undo / Redo with LastUndoRedoKind; R 2 lines). On the app side the undo / redo telling (P reads the step's kind to relayout one section) must be merged with commit 3 by hand. The app's P files were listed from the first branch and pages-layout-rebased-3 (eadfb0f3f, 36 files); its hunks were not read.
 
 ## 9. Live test
-Pattern of `e2e-hosted/replace-speed-scenario.mjs` (`timed`, long-animation-frame log, CPU profile in round 3) and `monaco-replace-speed.mjs`; new input `only_format_speed` beside `only_replace_speed`, same sample book, Monaco step in the same job.
+Pattern of `e2e-hosted/replace-speed-scenario.mjs` (`timed`, long-animation-frame log, CPU profile in round 3) and `monaco-replace-speed.mjs`; new scenario `format-speed` beside `replace-speed` (e2e-hosted/notebook-live-plan.mjs), same sample book, Monaco step in the same job.
 
 - Ours, three rounds each: select all, then bold (Ctrl+B), size, centre, a plain style, clear; undo and redo after each; press Bold again; bold on a mixed selection with the view scrolled to a bold place and to a plain place (must give the same result).
 - "Shown" = first frame where every visible `[data-fast-doc-view-text-root]` row has the new COMPUTED look (weight / size / alignment); text does not change, so the present text check cannot be used. At top, middle, end; flow and Pages view.

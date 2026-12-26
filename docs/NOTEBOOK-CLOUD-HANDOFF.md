@@ -48,7 +48,7 @@ own, from this and earlier conversations; the cloud cannot read the local memory
   branch commits). The user APPROVED (2026-12-21) merging them into master once the checks pass: fast-forward each
   master (scroller and FastDocView first, then the app); if master moved, rebase onto a NEW branch name and re-pin,
   never force-push. After the merge, all further Layout/Insert work goes straight to master (no branch).
-- Merge bar: golden (keep-with-next corpus) and notebook-live only_page_layout green; branch-check green.
+- Merge bar: golden (keep-with-next corpus) and notebook-live page-layout (the Layout branch's scenario) green; branch-check green.
 - After pushing master: dispatch the build check
   `gh api -X POST repos/KleiKodesh/KleiKodeshProject/actions/workflows/branch-check.yml/dispatches -f ref=master`
   and report its result.
