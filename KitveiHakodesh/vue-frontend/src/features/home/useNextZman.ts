@@ -1,23 +1,17 @@
-import { ref, shallowRef, computed, onMounted, type Ref } from 'vue'
+import { ref, shallowRef, computed, onMounted, watch, type Ref } from 'vue'
 import { t } from '@/i18n'
 import { tryOnScopeDispose, useIntervalFn } from '@vueuse/core'
 import { ZMAN_NAMES, type ZmanName } from 'kleikodesh-zmanim'
-import { OPTIONAL_ZMANIM, zmanLabelKey, type CalendarZmanim } from '@/features/hebrew-calendar/calendarTypes'
+import { zmanLabelKey, type CalendarZmanim } from '@/features/hebrew-calendar/calendarTypes'
 import { lsSet } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
-import { isCandleLine, useShownZmanNames } from '@/features/hebrew-calendar/zmanimShown'
+import { useShownZmanNames } from '@/features/hebrew-calendar/zmanimShown'
+import { communityPlaceId, usePrimaryZmanGroups } from '@/features/hebrew-calendar/zmanimCommunity'
+import type { DayListLine } from '@/features/hebrew-calendar/dayEvents'
 import { savedPlaceId, ZMANIM_CITY_KEY } from '@/features/hebrew-calendar/useZmanim'
 import type { DayTimedZmanim, Place, RoundSign } from '@/features/hebrew-calendar/zmanimPlaces'
 
 const KEYS = { SETTINGS_ZMANIM_CITY: ZMANIM_CITY_KEY } as const
-
-/**
- * Every library zman with its label, in the library's order (chronological by opinion group,
- * each variant beside its siblings). Drives the bar and the "all times" popup.
- * chatzotNight of date D is the midpoint of the night ending at D's sunrise, so it opens the day.
- */
-export const ZMAN_ORDER: Array<{ key: keyof CalendarZmanim; label: string }> =
-  ZMAN_NAMES.map((key) => ({ key, label: shortZmanLabel(t(zmanLabelKey(key))) }))
 
 /** Home bar + popup: the opinion only (e.g. "Magen Avraham"), without its bracketed method. */
 function shortZmanLabel(label: string): string {
@@ -37,7 +31,7 @@ const IMMINENT_MIN = 8
  * get the flashing "imminent" animation; the rest still color when close but
  * don't pulse.
  */
-const CRITICAL_KEYS: ReadonlySet<keyof CalendarZmanim> = new Set([
+const CRITICAL_KEYS: ReadonlySet<string> = new Set<keyof CalendarZmanim>([
   'alot',
   'alot90',
   'sofShmaGra',
@@ -55,7 +49,8 @@ const CRITICAL_KEYS: ReadonlySet<keyof CalendarZmanim> = new Set([
 export type ZmanUrgency = 'normal' | 'soon' | 'imminent'
 
 export interface NextZman {
-  key: keyof CalendarZmanim
+  /** A library zman, or a special time of the day (dayEvents.ts). */
+  key: string
   label: string
   time: Date
   /** As the calendar prints it. */
@@ -70,8 +65,10 @@ export interface NextZman {
 }
 
 export interface ZmanRow {
-  key: keyof CalendarZmanim
+  key: string
   label: string
+  /** A special time of this day (candle lighting, end of Shabbat, a fast...). */
+  special: boolean
   time: string // as the calendar prints it, or '—'
   /** Which way the printed minute was rounded. */
   sign: RoundSign
@@ -97,82 +94,94 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
   const now = ref(new Date())
   /** The place the times are for; null until loaded. */
   const city = shallowRef<Place | null>(null)
+  // Candle lighting follows the place's custom.
+  const primary = usePrimaryZmanGroups()
+  watch(city, (place) => { if (place) communityPlaceId.value = place.id })
 
   // Lazily-loaded engine + per-day cached Date computations.
-  let calc: ((place: Place, date: Date, which: readonly ZmanName[]) => DayTimedZmanim) | null = null
+  let engine: {
+    dayTimedZmanim: (place: Place, date: Date, which: readonly ZmanName[]) => DayTimedZmanim
+  } & typeof import('@/features/hebrew-calendar/dayEvents') | null = null
   const ready = ref(false)
 
   /**
-   * Only the shown lines are computed (the bar and the popup show nothing else), plus tzeit for the
-   * date roll-over: the terrain and elevated lines cost most, and a cold start pays for each one.
+   * Only the shown lines are computed (the bar and the popup show nothing else), the day's
+   * special times, and tzeit for the date roll-over: the terrain and elevated lines cost most, and a cold start pays for each one.
    */
   const lines = computed<ZmanName[]>(() => ZMAN_NAMES.filter((n) => n === 'tzeit' || shownNames.value.has(n)))
 
+  interface DayTable { zmanim: DayTimedZmanim, lines: DayListLine[] }
+  function buildTable(place: Place, date: Date): DayTable {
+    const { dayTimedZmanim, dayEventLines, dayEvents, dayListLines } = engine!
+    const il = place.tzid === 'Asia/Jerusalem'
+    const special = primary.value ? dayEventLines(date, il, primary.value) : []
+    const zmanim = dayTimedZmanim(place, date, [...new Set([...lines.value, ...special])])
+    const events = dayEvents(place, date, il, zmanim, primary.value)
+    return { zmanim, lines: dayListLines(shownNames.value, zmanim, events, (name) => shortZmanLabel(t(zmanLabelKey(name)))) }
+  }
+  /** What a day's table depends on, beside the place. */
+  const tableKey = (date: Date) => `${date.toDateString()}|${lines.value.join()}|${JSON.stringify(primary.value)}`
+
   let cachedDayKey = ''
-  let cachedToday: DayTimedZmanim | null = null
+  let cachedToday: DayTable | null = null
   // Tomorrow is computed only when asked: once today's shown zmanim have all passed.
-  let cachedTomorrow: DayTimedZmanim | null = null
+  let cachedTomorrow: DayTable | null = null
   let cachedReference: Date | null = null
   // The one other day picked (calendar / widget day nav): one slot, replaced on each pick.
   let pickedKey = ''
-  let pickedDay: DayTimedZmanim | null = null
+  let pickedDay: DayTable | null = null
 
   function ensureDay(reference: Date) {
-    if (!calc || !city.value) return
-    const dayKey = `${reference.toDateString()}|${lines.value.join()}`
+    if (!engine || !city.value) return
+    const dayKey = tableKey(reference)
     if (dayKey === cachedDayKey && cachedToday) return
     cachedDayKey = dayKey
     cachedReference = reference
-    cachedToday = calc(city.value, reference, lines.value)
+    cachedToday = buildTable(city.value, reference)
     cachedTomorrow = null
   }
 
-  function tomorrowDay(): DayTimedZmanim | null {
-    if (!cachedTomorrow && calc && city.value && cachedReference) {
+  function tomorrowDay(): DayTable | null {
+    if (!cachedTomorrow && engine && city.value && cachedReference) {
       const tomorrow = new Date(cachedReference)
       tomorrow.setDate(tomorrow.getDate() + 1)
-      cachedTomorrow = calc(city.value, tomorrow, lines.value)
+      cachedTomorrow = buildTable(city.value, tomorrow)
     }
     return cachedTomorrow
   }
 
-  const next = computed<NextZman | null>(() => {
+  /** The nearest upcoming line, and whether it is tomorrow's. */
+  const upcoming = computed<{ line: DayListLine, ms: number, tomorrow: boolean } | null>(() => {
     if (!ready.value) return null
-    const current = now.value
-    ensureDay(current)
-    if (!cachedToday) return null
+    const current = now.value.getTime()
+    ensureDay(now.value)
 
     // Days are keyed by the actual civil date only — the post-tzeit Hebrew-date
     // advance (HomePageDateBar's dateReference) is display-only and never leaks
-    // in here. Search today's ordered zmanim, then roll into tomorrow's once all
+    // in here. Search today's zmanim, then roll into tomorrow's once all
     // passed, so the bar always has an upcoming zman to show.
     // The list keeps each variant beside its counterpart, so it is not strictly
     // chronological: take the earliest upcoming zman of the day, not the first listed.
-    for (let d = 0; d < 2; d++) {
-      const src = d === 0 ? cachedToday : tomorrowDay()
-      if (!src) break
-      let best: { key: keyof CalendarZmanim; label: string; zman: NonNullable<DayTimedZmanim[keyof DayTimedZmanim]> } | null = null
-      for (const { key, label } of ZMAN_ORDER) {
-        if (!shownNames.value.has(key)) continue
-        // Candle lighting only on Fridays here (the calendar view also covers the eve of Yom Tov).
-        if (isCandleLine(key) && src[key]?.time.getDay() !== 5) continue
-        const zman = src[key]
-        if (!zman || zman.time.getTime() <= current.getTime()) continue
-        if (!best || zman.time.getTime() < best.zman.time.getTime()) best = { key, label, zman }
+    for (const tomorrow of [false, true]) {
+      let best: { line: DayListLine, ms: number, tomorrow: boolean } | null = null
+      for (const line of (tomorrow ? tomorrowDay() : cachedToday)?.lines ?? []) {
+        // Of the special times only the main ones: not kiddush levana or a fast's further opinions.
+        if (line.ms === null || line.ms <= current || (line.special && !line.main)) continue
+        if (!best || line.ms < best.ms) best = { line, ms: line.ms, tomorrow }
       }
-      if (best) {
-        const { key, label, zman } = best
-        const t = zman.time
-        {
-          const minutesUntil = Math.max(0, Math.round((t.getTime() - current.getTime()) / 60000))
-          const urgency: ZmanUrgency =
-            minutesUntil <= IMMINENT_MIN ? 'imminent' : minutesUntil <= SOON_MIN ? 'soon' : 'normal'
-          const flash = urgency === 'imminent' && CRITICAL_KEYS.has(key)
-          return { key, label, time: t, printed: zman.printed, sign: zman.sign, minutesUntil, urgency, flash }
-        }
-      }
+      if (best) return best
     }
     return null
+  })
+
+  const next = computed<NextZman | null>(() => {
+    if (!upcoming.value) return null
+    const { line, ms } = upcoming.value
+    const minutesUntil = Math.max(0, Math.round((ms - now.value.getTime()) / 60000))
+    const urgency: ZmanUrgency =
+      minutesUntil <= IMMINENT_MIN ? 'imminent' : minutesUntil <= SOON_MIN ? 'soon' : 'normal'
+    const flash = urgency === 'imminent' && CRITICAL_KEYS.has(line.key)
+    return { key: line.key, label: shortZmanLabel(line.label), time: new Date(ms), printed: line.time ?? '', sign: line.sign, minutesUntil, urgency, flash }
   })
 
   const displayTime = computed(() => next.value?.printed ?? null)
@@ -184,64 +193,60 @@ export function useNextZman(shownDay?: Ref<Date | null>) {
   const tzeit = computed<Date | null>(() => {
     if (!ready.value) return null
     ensureDay(now.value)
-    return cachedToday?.tzeit?.time ?? null
+    return cachedToday?.zmanim.tzeit?.time ?? null
   })
 
   /** Full day table for the popup — every zman, marking the next + the passed. */
   const rows = computed<ZmanRow[]>(() => {
     if (!ready.value) return []
     // Touch `now` so the table re-marks isNext/passed as time advances, and
-    // `next` (which fills the day cache) BEFORE checking the cache — otherwise,
-    // with no other reader of `next`, the first run returns [] forever.
+    // `upcoming` (which fills the day cache) BEFORE checking the cache — otherwise,
+    // with no other reader of it, the first run returns [] forever.
     const current = now.value
     // Another day picked (the separate calendar app): that day's table, nothing marked.
     const picked = shownDay?.value
     if (picked && picked.toDateString() !== current.toDateString()) {
-      if (!calc || !city.value) return []
-      const key = `${city.value.id}|${picked.toDateString()}|${lines.value.join()}`
-      if (key !== pickedKey || !pickedDay) { pickedKey = key; pickedDay = calc(city.value, picked, lines.value) }
+      if (!engine || !city.value) return []
+      const key = `${city.value.id}|${tableKey(picked)}`
+      if (key !== pickedKey || !pickedDay) { pickedKey = key; pickedDay = buildTable(city.value, picked) }
       return dayRows(pickedDay, null, null)
     }
     pickedKey = ''
     pickedDay = null // back on today: drop the other day's times
-    const n = next.value
+    const n = upcoming.value
     if (!cachedToday) return []
-    const nextTime = n?.time.getTime()
     // Show the day the next zman belongs to: today's table normally, tomorrow's
     // once all of today's zmanim have passed (post-tzeit the date display has
     // advanced too, so the popup stays consistent with the bar and the row of
     // the next zman is actually present to highlight).
-    const fromTomorrow = !!n && cachedToday![n.key]?.time.getTime() !== nextTime
-    const day = (fromTomorrow ? tomorrowDay() : null) ?? cachedToday!
-    return dayRows(day, nextTime ?? null, current)
+    const day = (n?.tomorrow ? tomorrowDay() : null) ?? cachedToday
+    return dayRows(day, n?.ms ?? null, current)
   })
 
   /** One day's table; `nextTime`/`current` mark the next and the passed (null: mark none). */
-  function dayRows(day: DayTimedZmanim, nextTime: number | null, current: Date | null): ZmanRow[] {
-    return ZMAN_ORDER.filter(({ key }) => shownNames.value.has(key) && !(OPTIONAL_ZMANIM.has(key) && day[key] == null)
-      && !(isCandleLine(key) && day[key]?.time.getDay() !== 5)).map(({ key, label }) => {
-      const zman = day[key]
-      const t = zman?.time
-      return {
-        key,
-        label,
-        time: zman ? zman.printed : '—',
-        sign: zman?.sign ?? null,
-        missing: !zman,
-        // Match by exact instant, not key, so a rolled-over next zman can never
-        // highlight a same-named row from the wrong day.
-        isNext: !!t && t.getTime() === nextTime,
-        passed: !!t && !!current && t.getTime() <= current.getTime(),
-      }
-    })
+  function dayRows(day: DayTable, nextTime: number | null, current: Date | null): ZmanRow[] {
+    return day.lines.map(({ key, label, special, time, sign, ms }) => ({
+      key,
+      label,
+      special,
+      time: time ?? '—',
+      sign,
+      missing: time === null,
+      // Match by exact instant, not key, so a rolled-over next zman can never
+      // highlight a same-named row from the wrong day.
+      isNext: ms !== null && ms === nextTime,
+      passed: ms !== null && !!current && ms <= current.getTime(),
+    }))
   }
 
   onMounted(async () => {
     // Deferred load — keeps the zmanim engine out of the home page's critical bundle.
-    const places = await import('@/features/hebrew-calendar/zmanimPlaces')
+    const [places, events] = await Promise.all([
+      import('@/features/hebrew-calendar/zmanimPlaces'), import('@/features/hebrew-calendar/dayEvents'),
+    ])
     city.value = await places.loadPlace(savedPlaceId())
     cachedDayKey = '' // force rebuild against the resolved place
-    calc = places.dayTimedZmanim
+    engine = { ...events, dayTimedZmanim: places.dayTimedZmanim }
     now.value = new Date()
     ready.value = true
   })
