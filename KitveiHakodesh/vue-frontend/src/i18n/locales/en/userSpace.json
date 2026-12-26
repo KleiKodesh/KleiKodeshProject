@@ -37,6 +37,7 @@
   "folderSearchBusyKeep": "Keep it running",
   "folderSearchFootnote": "Footnote {label}:",
   "folderSearchEndnote": "Endnote {label}:",
+  "folderSearchFileChanged": "The file changed, search again",
   "folderSearchPdfPage": "Page {page}:",
   "folderSearchShowText": "Show the text",
   "folderSearchShowPage": "Show the page",

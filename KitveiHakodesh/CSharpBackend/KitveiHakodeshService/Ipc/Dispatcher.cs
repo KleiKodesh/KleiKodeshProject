@@ -265,6 +265,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEdits(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveEditsArgs>(req.Args))));
+                case "fastDocViewKeptVersions":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.FastDocView.FastDocViewKeptVersions.Ask(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewKeptVersionsArgs>(req.Args))));
                 // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
                 case "notebookFile":
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookFiles.Locate(MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookFileArgs>(req.Args))));
@@ -310,7 +312,7 @@ public sealed class Dispatcher(
                 case "fastDocViewBlocks":
                 {
                     var a = MsgPack.De<FastDocViewBlocksArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Blocks(a.DocumentId, a.First, a.Count)));
+                    return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.Blocks(a.DocumentId, a.First, a.Count)));
                 }
                 case "fastDocViewNotes":
                 {
@@ -390,8 +392,6 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.Sections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewPageSections":
                     return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageSections(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
-                case "fastDocViewPageAnchors":
-                    return RpcResponse.Ok(MsgPack.SerList(fastDocViewDocuments.PageAnchors(MsgPack.De<FastDocViewDocumentArgs>(req.Args).DocumentId)));
                 case "fastDocViewPagedLayoutLoad":
                 {
                     var a = MsgPack.De<FastDocViewPagedLayoutArgs>(req.Args);
@@ -986,7 +986,7 @@ public sealed class Dispatcher(
                     // The folder picker, then the engine's check-only plan of the folder (the page shows it before installing).
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderArgs>(req.Args);
                     string? folder = string.IsNullOrEmpty(a?.MirrorDir)
-                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync("Semantic vectors folder (Otzaria mirror)")
+                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync(a?.Title ?? "")
                         : a!.MirrorDir;
                     if (folder == null) return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderPlan()));
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => semantic.CheckFolder(folder, ct), ct)));
@@ -1000,7 +1000,8 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticRemoveResult();
                     try { r.Freed = await Task.Run(semantic.Remove, ct); }
-                    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { r.Error = ex.Message; }
+                    catch (global::KitveiHakodesh.Core.SemanticSearch.SemanticRefusedException ex) { r.ErrorCode = ex.Code; r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { r.ErrorCode = "inUse"; r.Error = ex.Message; }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
                 case "semanticResetFolder":
@@ -1031,7 +1032,7 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticFeedbackSendResult();
                     try { r.Sent = await semantic.SendFeedbackAsync(); }
-                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { (r.ErrorCode, r.Error) = (SemanticFeedbackSendResult.CodeOf(ex), ex.Message); }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
                 // "Report a mistake": posted by the service, the collector has no CORS headers.
@@ -1045,7 +1046,7 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticFeedbackSendResult();
                     try { await semantic.DeleteFeedbackAsync(); }
-                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { (r.ErrorCode, r.Error) = (SemanticFeedbackSendResult.CodeOf(ex), ex.Message); }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
 
@@ -1996,12 +1997,11 @@ public sealed class Dispatcher(
                         fts.Coordinator, seforim.Queries, a)));
                 }
 
-                // Held results' lines rebuilt under changed settings (context size, a smaller word
-                // distance) for the rows a page shows - no search.
-                case "ftsEvaluateLines":
+                // The rows a page shows marked with their search's saved matcher - no search, no index.
+                case "ftsMarkLines":
                 {
-                    var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions, a.IndexStamp)));
+                    var a = MsgPack.De<FtsMarkLinesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.MarkLines(a.Matcher ?? Array.Empty<byte>(), a.LineIds ?? new(), a.ContextWords)));
                 }
 
                 // A clicked or previewed hit: where its marked words stand in the stored line and its footnotes.
@@ -2237,6 +2237,24 @@ public sealed class Dispatcher(
                     var areas = (a.Areas ?? []).Select(p => new global::KitveiHakodesh.Core.Ocr.PdfPageArea(p.PageIndex, p.Left, p.Top, p.Right, p.Bottom)).ToList();
                     string text = await global::KitveiHakodesh.Core.Ocr.PdfOcr.ReadAreaAsync(a.Source ?? new(), areas, global::KitveiHakodesh.Core.Ocr.PdfOcrScripts.Parse(a.Script), ct);
                     return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.Ocr.PdfOcrAreaResult { Text = text }));
+                }
+
+                // What the indexes hold under a search's folders, as one text (a restored tab searches again only when it differs).
+                case "userSpaceFolderIndexStamp":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexStampResult
+                    {
+                        Stamp = await userSpaceFolderIndexes.StampAsync(a.Folders ?? new(), ct),
+                    }));
+                }
+
+                // The index holding a changed file takes it in; answers when that is over ("search again" waits for it).
+                case "userSpaceFolderIndexUpdateFile":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFileArgs>(req.Args);
+                    await userSpaceFolderIndexes.UpdateFileAsync(a.Path ?? "", ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
                 }
 
                 case "userSpaceFolderIndexStatus":

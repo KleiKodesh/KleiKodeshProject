@@ -82,7 +82,12 @@ export function useVsCodeFind(options: {
   select: (range: FindRange, reveal: boolean) => Promise<void>
   /** The selection is where a find put it (not moved by the user since). */
   isSelectionFound: () => boolean
-  replace: (action: ReplaceAction) => Promise<FastDocViewEditResult>
+  /** `opens`: the opens of the file the matches were found in. */
+  replace: (action: ReplaceAction, opens?: number) => Promise<FastDocViewEditResult>
+  /** The block for which a replace was refused; null: another error, or not told. */
+  refusedBlock: (error: unknown) => number | null
+  /** How often the file was opened again: the places read before are not known to be the same text's after. */
+  opens?: () => number
   /** The focus is in the text: a search made again after a change there moves nothing. */
   isTextFocused?: () => boolean
   /** The typing so far is sent, and every edit made is told (onBlocksChanged called). */
@@ -115,9 +120,13 @@ export function useVsCodeFind(options: {
   let textVersion = 0
   /** The text as it is now: false once it changes. */
   const textUnchanged = () => {
-    const version = textVersion
-    return () => version === textVersion
+    const version = textVersion, opens = options.opens?.()
+    return () => version === textVersion && opens === options.opens?.()
   }
+  /** options.opens when the listed matches were searched for. */
+  let foundOpens = options.opens?.()
+  /** The last search failed (told): nothing is listed. */
+  let hasFailed = false
 
   /** The blocks first..last in order, a step at a time; `visit` returning false ends it. */
   async function eachBlock(first: number, last: number, isCurrent: () => boolean, visit: (block: number, content: FindBlock) => boolean | void, containing: string | null = null): Promise<void> {
@@ -243,10 +252,12 @@ export function useVsCodeFind(options: {
   function research(moveCursor: boolean): Promise<void> {
     const mine = ++generation
     isStale = false
+    hasFailed = false
     owesMove = moveCursor
     const work = run(mine).catch((caught: unknown) => {
       if (!(caught instanceof Superseded)) {
         options.onError('search', caught)
+        if (mine === generation) hasFailed = true
         if (mine === generation) publish([], '')      // what is listed is of another search
         return
       }
@@ -259,6 +270,7 @@ export function useVsCodeFind(options: {
   }
   async function run(mine: number): Promise<void> {
     const isSameText = textUnchanged()
+    foundOpens = options.opens?.()
     const isCurrent = () => mine === generation && isSameText()
     const search = options.isActive() ? parseSearch(optionsNow()) : null
     if (!search || !options.documentId()) {
@@ -370,10 +382,11 @@ export function useVsCodeFind(options: {
   async function upToDate(): Promise<void> {
     await options.settled()
     for (;;) {
-      if (isStale) void research(owesMove)
+      if (isStale || foundOpens !== options.opens?.()) void research(owesMove)
       const seen = running
       await seen
-      if (!isStale && seen === running) return
+      // a search that failed is not made again here: an open that fails counts too, so it would never end
+      if (seen === running && (hasFailed || (!isStale && foundOpens === options.opens?.()))) return
     }
   }
 
@@ -413,7 +426,7 @@ export function useVsCodeFind(options: {
     try {
       // the replace's own stages in the timing log: the edit, the edits queued behind it, the selection put back
       let stage = performance.now()
-      await options.replace(action)
+      await options.replace(action, foundOpens)
       editTiming(`${action.action}: edit made and drawn`, stage)
       stage = performance.now()
       await options.settled()
@@ -421,6 +434,15 @@ export function useVsCodeFind(options: {
       stage = performance.now()
       if (selectionAfter) await options.select(await selectionAfter, false)
       editTiming(`${action.action}: selection put back`, stage)
+    } catch (caught) {
+      // refused for one place, nothing replaced: that match is shown, for the user to see which (the message says why)
+      const block = options.refusedBlock(caught)
+      if (block !== null) {
+        const match = found.value.after({ block, offset: 0 })
+        if (match?.start.block === block) await setCurrent(match)
+        else await options.select({ start: { block, offset: 0 }, end: { block, offset: 0 } }, true)
+      }
+      throw caught
     } finally { isApplying = false }
   }
   const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {

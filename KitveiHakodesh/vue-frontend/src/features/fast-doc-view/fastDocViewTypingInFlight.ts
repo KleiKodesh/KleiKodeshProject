@@ -107,10 +107,14 @@ export async function moveOverDrawnRows(steps: {
   domMove: () => void
   setModel: (place: FastDocViewPlace) => void
   caretSoon: (place: FastDocViewPlace) => void
+  /** The user moved the caret meanwhile: nothing more is done. */
+  isMoved: () => boolean
   gaveUp: () => void
 }): Promise<void> {
   if (!steps.from || steps.atModel) { steps.domMove(); return }
-  if (await steps.placeAt(steps.from)) { steps.domMove(); return }
+  const isPlaced = await steps.placeAt(steps.from)
+  if (steps.isMoved()) return
+  if (isPlaced) { steps.domMove(); return }
   steps.setModel(steps.from)
   steps.caretSoon(steps.from)
   steps.gaveUp()

@@ -1299,7 +1299,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             var unreadable = new SeforimDbFtsUnreadableRows();
             foreach (var batch in Searcher.SearchInBatches(
                          GetEngine(), query, maxWordDistance, requireOrdered, contextWords, terms, search.Token, unreadable: unreadable,
-                         hiddenBookIds: HiddenBookIds()))
+                         hiddenBookIds: HiddenBookIds(), onSnapshot: snapshot => result.Matcher = snapshot.Matcher))
             {
                 result.Results.AddRange(batch.Hits);
                 result.SnippetTexts.AddRange(batch.SnippetTexts);
@@ -1424,37 +1424,34 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     }
 
     /// <summary>
-    /// Held results' hits rebuilt under other settings (context size, word distance) without a
-    /// search: the lines are checked and their snippets located as a search would. A line that
-    /// no longer passes is absent. Errors are logged and rethrown to the caller.
-    /// <paramref name="indexStamp"/>: the <see cref="FtsStreamChunk.IndexStamp"/> <paramref name="positions"/> came
-    /// with. On an index with positions that is another one now, the lines are located on their text, by their ids, and
-    /// the answer says so (<see cref="FtsEvaluateResult.IndexChanged"/>). No index to read now:
-    /// <see cref="FtsEvaluateResult.NotReady"/>.
+    /// The given lines marked with a search's saved matcher (<see cref="FtsStreamChunk.Matcher"/>), for the rows a page
+    /// shows (ftsMarkLines): the lines' text only, no search and no index, so also while the index is built, replaced or
+    /// closed. A line that is gone or does not match is absent. Errors are logged and rethrown to the caller.
     /// </summary>
-    public FtsEvaluateResult EvaluateLines(string query, IReadOnlyList<long> lineIds,
-                                           int maxWordDistance, bool requireOrdered, int contextWords,
-                                           IReadOnlyList<long>? positions = null, string? indexStamp = null)
+    public FtsMarkedLines MarkLines(byte[] matcher, IReadOnlyList<long> lineIds, int contextWords)
     {
-        if (!HasDb || lineIds.Count == 0 || string.IsNullOrWhiteSpace(query)) return new FtsEvaluateResult();
-        if (SeforimDbFtsRelatedFormExpander.HasRelatedMarker(query)) query = RewriteRelated(query);
-        using var search = BeginSearch();
-        if (search == null) return new FtsEvaluateResult { NotReady = true };
+        if (matcher.Length == 0) return new FtsMarkedLines { Refused = true };
+        if (!HasDb || lineIds.Count == 0) return new FtsMarkedLines();
         try
         {
+            using var marker = new SeforimDbFtsMarker(matcher, contextWords);
+            using var corpus = GetEngine().OpenCorpus();
             var terms = new FtsTermTable();
-            List<FtsHit>? Located(IReadOnlyList<long>? at, string? stamp) =>
-                Searcher.EvaluateLines(GetEngine(), query, lineIds, maxWordDistance, requireOrdered, contextWords, terms,
-                                       search.Token, positions: at, heldStamp: stamp);
-            var hits = Located(positions, indexStamp);
-            bool changed = hits == null;
-            hits ??= Located(null, null);
-            return new FtsEvaluateResult { Hits = hits ?? new List<FtsHit>(), Terms = terms.TakeNewTerms(), IndexChanged = changed };
+            // an undecodable line has no text to mark: absent (its row says so, SnippetTexts)
+            using (new SeforimDbFtsUnreadableRows().Enter())
+            {
+                var (hits, texts) = marker.Mark(corpus, lineIds, terms);
+                return new FtsMarkedLines { Hits = hits, Terms = terms.All(), SnippetTexts = texts };
+            }
         }
-        catch (OperationCanceledException) when (search.Token.IsCancellationRequested) { return new FtsEvaluateResult { NotReady = true }; }
+        catch (KitveiHakodesh.Search.SeforimEngineException ex) when (ex.Kind == KitveiHakodesh.Search.EngineErrorKind.SavedMatcher)
+        {
+            _log(FtsIndexLogLevel.Information, "FTS: held results' matcher refused; the page searches again: " + ex.Message, null);
+            return new FtsMarkedLines { Refused = true };
+        }
         catch (Exception ex)
         {
-            _log(FtsIndexLogLevel.Error, "FTS evaluate lines failed", ex);
+            _log(FtsIndexLogLevel.Error, "FTS mark lines failed", ex);
             throw;
         }
     }
@@ -1647,7 +1644,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
                     heldStamp: indexStamp,
                     // queued with the stage frames, so out before the first results frame
                     onSnapshot: snapshot => pendingStages = EmitAfterAsync(pendingStages, emit,
-                        new FtsStreamChunk { IndexStamp = snapshot.Stamp, Restarted = snapshot.Restarted }));
+                        new FtsStreamChunk { IndexStamp = snapshot.Stamp, Restarted = snapshot.Restarted, Matcher = snapshot.Matcher }));
                 await pendingStages;
                 if (unreadable.Count > 0)
                     _log(FtsIndexLogLevel.Warning, "FTS search: " + unreadable.Count + " rows unreadable (" + unreadable.FirstError + ")", null);

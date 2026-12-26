@@ -118,9 +118,9 @@ public static class CombinedSearch
     private static SemanticSearchResult? SearchMeaning(Func<SemanticSearchRequest, SemanticSearchResult> search, SemanticSearchRequest request)
     {
         try { return search(request); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
-                                      or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
+            KitveiHakodesh.Core.Common.HandledErrorLog.Report("combined search: the search by meaning", e);
             return null;
         }
     }

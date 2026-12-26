@@ -692,6 +692,13 @@ public sealed class UserSpaceFolderTextSearchPollArgs
     public int FromFile { get; set; }
 }
 
+/// <summary>Args for <c>userSpaceFolderIndexUpdateFile</c>: a file of an indexed folder, by its path.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexFileArgs
+{
+    public string? Path { get; set; }
+}
+
 /// <summary>Args for <c>userSpaceFolderIndexAdd</c> / <c>userSpaceFolderIndexRemove</c> / <c>userSpaceFolderIndexUnsearchableFiles</c>: a computer folder.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexFolderArgs
@@ -703,7 +710,7 @@ public sealed class UserSpaceFolderIndexFolderArgs
     public bool Paused { get; set; }
 }
 
-/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together.</summary>
+/// <summary>Args for <c>userSpaceFolderIndexSearchStream</c>: the library full-text search's options and the folders searched together; <c>userSpaceFolderIndexStamp</c>: the folders only.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexSearchArgs
 {
@@ -1063,7 +1070,13 @@ public sealed class SemanticConsentArgs
 public sealed class SemanticFeedbackSendResult
 {
     public int Sent { get; set; }
+    /// <summary>"" = done; else why not, worded by the page (fullTextSearch.semantic.feedbackError.*): network, failed.</summary>
+    public string ErrorCode { get; set; } = "";
+    /// <summary>For the log.</summary>
     public string Error { get; set; } = "";
+
+    /// <summary>No answer at all (offline, a timeout) is the network; an answer that refuses is not.</summary>
+    internal static string CodeOf(Exception e) => e is HttpRequestException { StatusCode: null } or TaskCanceledException ? "network" : "failed";
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -1086,5 +1099,8 @@ public sealed class ErrorReportPostResult
 public sealed class SemanticRemoveResult
 {
     public long Freed { get; set; }
+    /// <summary>"" = done; else why not, worded by the page (fullTextSearch.semantic.removeError.*): inUse, busy, notOurs, noLibrary.</summary>
+    public string ErrorCode { get; set; } = "";
+    /// <summary>For the log.</summary>
     public string Error { get; set; } = "";
 }

@@ -1,20 +1,44 @@
 """
-Writes src/features/fast-doc-view/unicodeWordBreak.ts from ICU's preparsed UCD (ppucd.txt) at a pinned ICU commit.
-Run: python3 scripts/gen-unicode-word-break.py [path/to/ppucd.txt]   (no path: downloads the pinned revision)
-To move to newer Unicode data: change ICU_COMMIT, run, review the diff, run the word-operation vitest.
+Writes src/features/fast-doc-view/unicodeWordBreak.ts from unicode-word-break-data.txt beside this script, without the network (the branch check runs it).
+Run: python3 scripts/gen-unicode-word-break.py
+     python3 scripts/gen-unicode-word-break.py --update [path/to/ppucd.txt]   writes the data file anew first (no path: downloads the pinned revision)
+To move to newer Unicode data: change ICU_COMMIT, run with --update, review the diff, run the word-operation vitest.
 """
 import os, sys, urllib.request
 
 ICU_COMMIT = '664a72ac0b2d9e2b7682781d339842fce6494fe3'  # unicode-org/icu main, ppucd "ucd;18.0.0"
-URL = f'https://raw.githubusercontent.com/unicode-org/icu/{ICU_COMMIT}/icu4c/source/data/unidata/ppucd.txt'
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'features', 'fast-doc-view', 'unicodeWordBreak.ts')
+SOURCE = f'https://raw.githubusercontent.com/unicode-org/icu/{ICU_COMMIT}/'
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, '..', 'src', 'features', 'fast-doc-view', 'unicodeWordBreak.ts')
+DATA = os.path.join(HERE, 'unicode-word-break-data.txt')
+
+
+def update():
+    """The data file: ICU's preparsed UCD (ppucd.txt), of each line the two properties read here; equal neighbours are one line. 2.9 MB are 0.1 so."""
+    def download(path):
+        with urllib.request.urlopen(SOURCE + path) as response: return response.read().decode('utf-8')
+    text = open(sys.argv[2], encoding='utf-8').read() if len(sys.argv) > 2 else download('icu4c/source/data/unidata/ppucd.txt')
+    kept = []
+    for line in text.split('\n'):
+        kind, *rest = line.split(';')
+        if kind == 'ucd': kept.append([kind, rest[0], ''])
+        if kind not in ('defaults', 'block', 'cp', 'unassigned'): continue
+        lo, _, hi = rest[0].partition('..'); hi = hi or lo
+        values = ''.join(';' + part for part in rest[1:] if part.startswith(('WB=', 'sc=')))
+        last = kept[-1]
+        if kind in ('cp', 'unassigned') and last[0] == kind and last[2] == values and int(last[1].split('..')[-1], 16) + 1 == int(lo, 16): last[1] = f"{last[1].split('..')[0]}..{hi}"
+        else: kept.append([kind, rest[0], values])
+    licence = download('LICENSE').split('\n---', 1)[0].rstrip()
+    with open(DATA, 'w', encoding='utf-8', newline='\n') as file:
+        file.write(f'# Word_Break (WB) and Script (sc) of ppucd.txt, unicode-org/icu {ICU_COMMIT}: written by gen-unicode-word-break.py --update.\n#\n')
+        file.writelines(f'# {line}'.rstrip() + '\n' for line in licence.split('\n'))
+        file.writelines(f'{kind};{span}{values}\n' for kind, span, values in kept)
 
 
 def read_lines():
-    if len(sys.argv) > 1:
-        return open(sys.argv[1], encoding='utf-8').read().split('\n')
-    with urllib.request.urlopen(URL) as response:
-        return response.read().decode('utf-8').split('\n')
+    lines = open(DATA, encoding='utf-8').read().split('\n')
+    if ICU_COMMIT not in lines[0]: sys.exit(f'{DATA} is not of ICU {ICU_COMMIT}: run with --update')
+    return lines
 
 
 def load(lines, prop):
@@ -53,6 +77,7 @@ def regex(rs):
 
 
 def main():
+    if sys.argv[1:2] == ['--update']: update()
     lines = read_lines()
     ucd = next((l.split(';')[1] for l in lines if l.startswith('ucd;')), '?')
     wb = load(lines, 'WB'); sc = load(lines, 'sc')

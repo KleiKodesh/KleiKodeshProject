@@ -196,7 +196,7 @@ describe('a command pressed again before the first is drawn', () => {
 
   it('formatting cleared, then a command at once: it acts on plain text', async () => {
     const page = await opened(['<span style="vertical-align: super; font-size: 32px; background-image: linear-gradient(red, red)">אבג</span>', 'דהו'], [{}, {}], true)
-    expect(page.formatting.runLooks.value).toMatchObject({ strike: true, superscript: true, sizePt: 24 })
+    await vi.waitFor(() => expect(page.formatting.runLooks.value).toMatchObject({ strike: true, superscript: true, sizePt: 24 }), 5000)      // (its row read)
     page.formatting.clearFormatting(false)
     expect(page.formatting.runLooks.value).toMatchObject({ strike: false, superscript: false, sizePt: null })
     page.formatting.toggleStrike()

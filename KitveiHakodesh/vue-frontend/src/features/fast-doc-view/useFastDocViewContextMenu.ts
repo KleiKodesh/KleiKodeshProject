@@ -9,6 +9,7 @@ import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
 import { logged } from '@/utils/errorLog'
+import { selectedDrawing } from './fastDocViewSelectedDrawing'
 import type { FastDocViewPasteOption } from './fastDocViewPasteHtml'
 
 /**
@@ -50,9 +51,7 @@ export function useFastDocViewContextMenu(options: {
   function onSearchInRepository(): void {
     const selection = hostWindow.getSelection()
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return
-    const holder = document.createElement('div')
-    holder.appendChild(selection.getRangeAt(0).cloneContents())
-    const query = toHebrewSearchQuery(holder.innerHTML)
+    const query = toHebrewSearchQuery(selectedDrawing(selection.getRangeAt(0)).innerHTML)
     if (!query) return
     options.paneNavigation.openBookTarget({ route: '/search', title: t('bookView.copy.searchTabTitle', { query }), searchQuery: query })
   }

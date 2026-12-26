@@ -37,6 +37,7 @@
   "folderSearchBusyKeep": "השאר אותו רץ",
   "folderSearchFootnote": "הערת שוליים {label}:",
   "folderSearchEndnote": "הערת סיום {label}:",
+  "folderSearchFileChanged": "הקובץ השתנה, יש לחפש שוב",
   "folderSearchPdfPage": "עמוד {page}:",
   "folderSearchShowText": "הצג טקסט",
   "folderSearchShowPage": "הצג את הדף",

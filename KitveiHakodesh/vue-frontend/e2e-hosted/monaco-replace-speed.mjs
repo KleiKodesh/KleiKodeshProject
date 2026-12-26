@@ -1,5 +1,5 @@
 /**
- * Monaco's side of the Replace All speed test (notebook-live.yml, only_replace_speed): the same sample's paragraphs as lines in
+ * Monaco's side of the Replace All speed test (notebook-live.yml, scenario replace-speed): the same sample's paragraphs as lines in
  * Monaco (monaco-editor from npm, in Playwright's Chromium on the same runner), the same word replaced by the same text with
  * Replace All (its find widget's action, the _largeReplaceAll path past 1,000 matches), then undo and redo - each timed from the
  * command to the frame that shows the changed text, with the longest frame. Prints MONACO RESULT lines.

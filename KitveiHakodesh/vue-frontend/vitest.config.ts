@@ -13,6 +13,7 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
       'kleikodesh-zmanim': fileURLToPath(new URL('../kleikodesh-zmanim.js/src/index.ts', import.meta.url)),
       'vue-windowed-scroller': fileURLToPath(new URL('../vue-windowed-scroller/src/index.ts', import.meta.url)),
+      '@fast-doc-view-paged': fileURLToPath(new URL('../FastDocView/paged-view/src/index.ts', import.meta.url)),
     },
     dedupe: ['vue', '@vueuse/core'],
   },

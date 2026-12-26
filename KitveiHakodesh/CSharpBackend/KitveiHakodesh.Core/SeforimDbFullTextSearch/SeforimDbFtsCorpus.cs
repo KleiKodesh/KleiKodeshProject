@@ -529,7 +529,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         ? DecodeForSearch(content, id, unreadable, alwaysLenient: true)
                         : DecodeForSearch(content, -1, null, alwaysLenient: true);
                     // Otzaria's layout: the line with its footnotes, part breaks shown as spaces (offsets hold)
-                    if (delta == 0) { texts[id] = notes == null ? text : SeforimDbFtsSearcher.ShownText(LaidOut(id, text, notes)); continue; }
+                    if (delta == 0) { texts[id] = notes == null ? text : SeforimDbFtsMarker.ShownText(LaidOut(id, text, notes)); continue; }
                     if (text.Length == 0) continue;   // empty neighbours are skipped, not joined
                     var side = delta < 0 ? before : after;
                     if (!side.TryGetValue(id, out var parts)) side[id] = parts = new SortedList<int, string>();

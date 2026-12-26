@@ -131,6 +131,16 @@ public sealed class UserSpaceFolderIndexSearchFrame
     public int UnreadableHits { get; set; }
     /// <summary>The search's id (first frame): the snippets of its other hits are asked for with it (<see cref="UserSpaceFolderIndexSnippetsRequest"/>).</summary>
     public long SearchId { get; set; }
+    /// <summary>First frame: what the searched folders' indexes held (<see cref="UserSpaceFolderIndexes.StampAsync"/> gives the same text
+    /// while nothing in them changed): kept with the results, so they are searched again only once it differs.</summary>
+    public string IndexStamp { get; set; } = "";
+}
+
+/// <summary>What the indexes hold under a search's folders (<see cref="UserSpaceFolderIndexes.StampAsync"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class UserSpaceFolderIndexStampResult
+{
+    public string Stamp { get; set; } = "";
 }
 
 /// <summary>The places of an indexed search's PDF hits the page shows as page strips: page and matched word positions (no text read:
@@ -148,7 +158,8 @@ public sealed class UserSpaceFolderIndexHitPlacesRequest
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexHitPlacesResult
 {
-    /// <summary>Per hit, in order: its PDF page (1-based); -1 for a hit that is not a PDF page or whose line is gone.</summary>
+    /// <summary>Per hit, in order: its PDF page (1-based); -1 for a hit that is not a PDF page, whose line is gone or whose file changed
+    /// since it was indexed (its snippet then says so).</summary>
     public int[] Pages { get; set; } = [];
     /// <summary>Per hit, in order: where its word positions end in <see cref="Positions"/>.</summary>
     public int[] PositionEnds { get; set; } = [];
@@ -210,7 +221,8 @@ public sealed class UserSpaceFolderIndexSnippetsRequest
 }
 
 /// <summary>The snippets asked for, packed as a search frame packs its hits (same order as asked; a hit whose text cannot be read now
-/// keeps <see cref="UserSpaceFolderTextSearchChunk.FlagPending"/> off and an empty text).</summary>
+/// keeps <see cref="UserSpaceFolderTextSearchChunk.FlagPending"/> off and an empty text, with
+/// <see cref="UserSpaceFolderTextSearchChunk.FlagFileChanged"/> when its file changed since the search).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class UserSpaceFolderIndexSnippetsResult
 {

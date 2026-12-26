@@ -20,8 +20,9 @@ import FastDocViewRibbon from '@/features/fast-doc-view/ribbon/FastDocViewRibbon
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { rememberEditing } from '@/features/fast-doc-view/fastDocViewFileEditing'
+import { failureText, isRefusal } from '@/features/fast-doc-view/fastDocViewRefusals'
 import { provideFileSaving } from '@/features/fast-doc-view/fastDocViewFileSaving'
-import { pickDocxSavePath } from '@/webview-host/bridge'
+import { pickDocxSavePath, revealFileInFolder } from '@/webview-host/bridge'
 import { useTabStore } from '@/stores/tabStore'
 import { provideNotebookDelete, provideRibbonTab } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
 import type { FastDocViewRibbonContext } from '@/features/fast-doc-view/ribbon/fastDocViewRibbon'
@@ -32,7 +33,7 @@ import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useNotebookDraftRibbon, type NotebookDraftLooks, type NotebookRibbonCommand } from './useNotebookDraftRibbon'
 import type { FastDocViewEditingSession, FastDocViewEditorHooks } from '@/features/fast-doc-view/fastDocViewEditing'
 import { NotebookNotDeleted, saveHeldFiles, useNotebookDocument, type NotebookLocation } from './useNotebookDocument'
-import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import { fastDocViewKeptVersions, type FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { useNotebookNotices } from './useNotebookNotices'
 
 const props = defineProps<{ location: NotebookLocation; /** The tab of a file of the user's own: Save As moves it to the new file. */ tabId?: string }>()
@@ -174,7 +175,8 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     filePath,
     startCaret,
     startFormat,
-    edit: (action, drawn, madeBy) => notebook.edit(action, drawn, madeBy),
+    edit: (action, drawn, madeBy, atTurn) => notebook.edit(action, drawn, madeBy, atTurn),
+    opens: () => notebook.opens(),
     drawLocally: (first, removed, texts) => notebook.drawLocally(first, removed, texts),
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),
@@ -183,8 +185,8 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),
     recoverCopy: (documentId) => notebook.recover(documentId),
-    selectionText: (block, offset, endBlock, endOffset) => notebook.selectionText(block, offset, endBlock, endOffset),
-    selectionHtml: (block, offset, endBlock, endOffset) => notebook.selectionHtml(block, offset, endBlock, endOffset),
+    selectionText: (block, offset, endBlock, endOffset, sides) => notebook.selectionText(block, offset, endBlock, endOffset, sides),
+    selectionHtml: (block, offset, endBlock, endOffset, sides) => notebook.selectionHtml(block, offset, endBlock, endOffset, sides),
     noteText: (block, ordinal) => notebook.noteText(block, ordinal),
     noteProperties: () => notebook.noteProperties(),
     paragraphLooks: (block, offset, noteOrdinal) => notebook.paragraphLooks(block, offset, noteOrdinal),
@@ -364,8 +366,8 @@ function onDraftCompositionEnd(event: CompositionEvent) {
 function sendDraftEdit(action: Parameters<typeof notebook.edit>[0]) {
   pendingDraftEdits++
   draftEdits = draftEdits.then(() => notebook.edit(action)).catch((error) => {
-    console.error('[notebooks] typing in a new notebook failed', error)
-    showToast(messageOf(error), { variant: 'error', duration: 6000 })
+    console[isRefusal(error) ? 'warn' : 'error']('[notebooks] typing in a new notebook failed', error)
+    showToast(failureText(error, t), { variant: 'error', duration: 6000 })
     // the notebook was not made: the ribbon presses waiting for it go (never run long after, on a later key)
     if (!notebook.summary.value) pressedMeanwhile.length = 0
   }).finally(() => {
@@ -499,7 +501,12 @@ async function deleteNotebook(permanent: boolean) {
   await endDeleteQuestion()
   try {
     await flushEditor()
-    await notebook.remove(permanent)
+    const path = notebook.filePath()
+    const kept = await notebook.remove(permanent)
+    const onEnd = (isTold: boolean) => {
+      if (isTold) fastDocViewKeptVersions(path!, kept).catch((error) => console.error('[notebooks] the kept versions will be told again', error))
+    }
+    if (kept.length) showToast(t('notebooks.delete.keptVersions', { count: kept.length }), { duration: 10000, stays: true, onEnd, onClick: () => { void revealFileInFolder(kept[0]!) } })
   } catch (error) {
     const reason = messageOf(error)
     if (error instanceof NotebookNotDeleted && reason === 'cancelled') return

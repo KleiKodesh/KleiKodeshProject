@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+// What an edit reaches beside its own blocks (the numbers after the first letter of a list paragraph that ends a section): the page typed into is not drawn again under the caret.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, ref, type EffectScope } from 'vue'
+
+vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
+vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
+
+import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
+
+type Options = Parameters<typeof useFastDocViewPagedEditing>[0]
+type BlocksChanged = Parameters<Options['onBlocksChanged']>[0]
+
+let scope: EffectScope | null = null
+afterEach(() => { scope?.stop(); scope = null; document.body.innerHTML = '' })
+
+/** The items of list 1 in [first, end) count otherwise. */
+const numbers = (first: number, end: number) => ({ renumbered: [{ list: 1, levels: 1, first, end }] })
+const told = (reach: ReturnType<typeof numbers> | object) => 'renumbered' in reach && reach.renumbered ? ` numbers ${reach.renumbered.map(({ first, end }) => `${first}-${end}`).join()}` : ''
+
+function opened() {
+  const host = document.createElement('div')
+  host.innerHTML = '<div class="paged-page"><div class="paged-page-body"><div class="paged-block" data-block="4" data-fast-doc-view-text-root><p>x</p></div></div></div>'
+  document.body.append(host)
+  const held = new Set<number>()
+  const calls: string[] = []
+  const pages = {
+    blocksChanged: vi.fn(async (first: number, oldLast: number, newLast: number, reach: object) => { calls.push(`changed ${first} ${oldLast} ${newLast}${told(reach)}`); return null }),
+    blocksChangedInPlace: vi.fn(async (pairs: readonly number[], reach: object) => { calls.push(`in place ${pairs.join(' ')}${told(reach)}`); return null }),
+    blocksRefetched: vi.fn(async (first: number, last: number) => { calls.push(`refetched ${first} ${last}`); return null }),
+  }
+  let tell: BlocksChanged = () => {}
+  const editor = { isBlockHeld: (index: number) => held.has(index), typedText: () => null, keepCaret: () => {}, composedBlock: () => null, composedRoot: () => null }
+  scope = effectScope()
+  const editing = scope.run(() => useFastDocViewPagedEditing({
+    host: ref(host), editor: () => editor, pages: () => pages, onBlocksChanged: (listener: BlocksChanged) => { tell = listener; return () => {} },
+  } as unknown as Options))!
+  /** The browser drew a key in block 4 and the editor holds it. */
+  const type = () => {
+    held.add(4)
+    getSelection()!.collapse(host.querySelector('p')!.firstChild!, 1)
+    host.querySelector('p')!.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    calls.length = 0
+  }
+  return { held, calls, type, pages, editing, edit: (first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, blocks = undefined as number[] | undefined, reach = {} } = {}) => tell(first, oldLast, newLast, typedHere, refetchOnly, blocks, reach) }
+}
+
+describe('the pages behind an edit, in the Pages view', () => {
+  it('an Enter: the blocks from it on wait for its layout, those before it do not; two edits: for both', async () => {
+    const { pages, editing, edit } = opened()
+    const layouts: (() => void)[] = []
+    pages.blocksChanged.mockImplementation(() => new Promise((resolve) => { layouts.push(() => resolve(null)) }))
+    expect(editing.renumbered(4)).toBeNull()
+    edit(4, 4, 5)
+    expect(editing.renumbered(3)).toBeNull()
+    let isTold = false
+    void editing.renumbered(4)!.then(() => { isTold = true })
+    edit(5, 5, 6)
+    layouts[0]!()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(isTold).toBe(true)              // block 4 is before the second edit
+    expect(editing.blockElement(4)).not.toBeNull()
+    void editing.renumbered(6)!.then(() => { isTold = false })
+    layouts[1]!()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(isTold).toBe(false)
+    expect(editing.renumbered(6)).toBeNull()
+  })
+})
+
+describe('what an edit reaches, in the Pages view', () => {
+  it('a letter that changes numbers after it, the typed block held: they are read once it is let go', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    edit(4, 4, 4, { typedHere: true, reach: numbers(5, 100) })
+    expect(calls).toEqual(['changed 4 4 4'])
+    held.delete(4)
+    edit(4, 4, 4)          // the editor's release: the typed block from the file
+    edit(4, 4, 4)
+    expect(calls).toEqual(['changed 4 4 4', 'changed 4 4 4', 'in place  numbers 5-100', 'changed 4 4 4'])
+  })
+  it('the typed block not held any more: at once', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    held.delete(4)
+    edit(4, 4, 4, { typedHere: true, reach: numbers(5, 100) })
+    expect(calls).toEqual(['changed 4 4 4 numbers 5-100'])
+  })
+  it('an Enter made meanwhile moves what waits', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    edit(4, 4, 4, { typedHere: true, reach: numbers(5, 100) })
+    held.delete(4)
+    held.add(5)          // the editor moved its hold with the Enter, before the pages are told (onSpliced)
+    edit(2, 2, 3)
+    expect(calls).toEqual(['changed 4 4 4', 'changed 2 2 3'])
+    held.clear()
+    edit(5, 5, 5)
+    expect(calls).toEqual(['changed 4 4 4', 'changed 2 2 3', 'changed 5 5 5', 'in place  numbers 6-101'])
+  })
+  it('another view\'s edit in place that reaches the page typed into: its own blocks now, the others once the typed one is let go', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    edit(1, 2, 2, { blocks: [2, 2], reach: numbers(3, 100) })
+    expect(calls).toEqual(['in place 2 2'])
+    held.clear()
+    edit(4, 4, 4)
+    expect(calls).toEqual(['in place 2 2', 'changed 4 4 4', 'in place  numbers 3-100'])
+  })
+  it('an Enter in the file, its own half held: drawn from the file with what it reaches', () => {
+    const { calls, type, edit } = opened()
+    type()
+    edit(3, 4, 4, { reach: numbers(5, 100) })
+    expect(calls).toEqual(['changed 3 4 4 numbers 5-100'])
+  })
+  it('blocks only read again: after the typing too, with the typed one among them', () => {
+    const { held, calls, type, edit } = opened()
+    type()
+    edit(2, 99, 99, { refetchOnly: true })
+    expect(calls).toEqual([])
+    held.delete(4)
+    edit(4, 4, 4)
+    expect(calls).toEqual(['changed 4 4 4', 'in place 2 99'])
+  })
+  it('nothing typed: read again at once; an edit that changed no block of this view, only what it reaches', () => {
+    const { calls, edit } = opened()
+    edit(5, 99, 99, { refetchOnly: true })
+    edit(0, -1, -1)
+    edit(0, -1, -1, { reach: numbers(5, 100) })
+    expect(calls).toEqual(['refetched 5 99', 'in place  numbers 5-100'])
+  })
+})

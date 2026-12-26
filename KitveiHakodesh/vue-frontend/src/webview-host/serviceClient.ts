@@ -221,7 +221,8 @@ function printHandledErrors(env: Envelope): void {
 function throwEnvelopeError(op: string, env: Envelope, fallback: string): never {
   // A FastDocView copy replaced meanwhile (a save opens it anew under a new id): the document views reopen or drop the stale
   // reply (isFastDocViewSourceChangedError), so a call in flight across a save is expected - a warning, not an error
-  const log = (env.Error ?? '').startsWith('FastDocViewSourceChanged') ? console.warn : console.error
+  // An edit refused (FAST_DOC_VIEW_EDIT_REFUSED) is the service's answer, which the page tells the user: a warning too
+  const log = env.ErrorCode === 'FastDocViewEditRefused' || (env.Error ?? '').startsWith('FastDocViewSourceChanged') ? console.warn : console.error
   log(`[service] '${op}' failed:\n${env.Detail || env.Error || fallback}`)
   throw new ServiceError(env.Error || fallback, env.ErrorCode, env.ErrorData)
 }

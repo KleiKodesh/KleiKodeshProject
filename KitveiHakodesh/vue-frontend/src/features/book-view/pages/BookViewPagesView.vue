@@ -294,7 +294,6 @@ async function openSource(): Promise<PagedDocumentSource> {
     stylesheet: '',
     isRightToLeft: true,
     sections: bookPageSections(textLayout.value),
-    anchors: [],
     // No per-line weights (the book's whole char-count list is not read): every line weighs the average.
     weights: new Int32Array(0),
     renderBlocks: renderLines,

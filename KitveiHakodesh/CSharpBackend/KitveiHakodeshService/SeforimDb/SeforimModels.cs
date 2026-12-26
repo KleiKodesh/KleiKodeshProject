@@ -450,21 +450,14 @@ public sealed class FtsSnippetTextsArgs
     public List<long>? ShortLineIds { get; set; }
 }
 
-/// <summary>ftsEvaluateLines: held results' lines rebuilt under the given settings, no search.</summary>
+/// <summary>ftsMarkLines: held results' lines marked with their search's matcher, no search.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class FtsEvaluateLinesArgs
+public sealed class FtsMarkLinesArgs
 {
-    public string? Query { get; set; }
+    /// <summary>The matcher of the search the lines are results of (FtsStreamChunk.Matcher).</summary>
+    public byte[]? Matcher { get; set; }
     public List<long>? LineIds { get; set; }
-    /// <summary>Each line's hit index position (FtsHit.IndexPosition), in the order of LineIds: on Otzaria's
-    /// shared index it finds the hit in its search's session, whose positions decide the window. Optional.</summary>
-    public List<long>? Positions { get; set; }
-    public int MaxWordDistance { get; set; } = 10;
-    public bool RequireOrdered { get; set; }
     public int ContextWords { get; set; } = 8;
-    /// <summary>The indexStamp of the search Positions came from. The index is another one now: the lines are located
-    /// by their ids instead, and the answer says indexChanged. Null = not compared.</summary>
-    public string? IndexStamp { get; set; }
 }
 
 /// <summary>ftsHitPlace: where a hit's marks, (start, length, termId) triples, stand in its stored line.</summary>

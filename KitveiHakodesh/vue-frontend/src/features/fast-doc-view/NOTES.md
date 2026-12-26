@@ -1,0 +1,255 @@
+# FastDocView editing: notes
+
+## A letter undone at once, and an IME begun right after an edit (2026-12-25)
+
+VS Code (src/vs/editor/...) and LibreOffice (sw/source/...) read on main / master, 2026-12-25. The browser draws our typing in the
+paragraph itself; the paragraph's HTML from the file is behind it until it is read again. VS Code draws every key from its model.
+
+| Step | VS Code (file: function) | Ours | Difference and reason |
+|---|---|---|---|
+| What an undo draws again | viewLayer.ts `RenderedLinesCollection.onLinesChanged` -> viewLine.ts `ViewLine.onContentChanged` marks the changed lines alone; `renderLine` compares the new render input (text and decorations) with the drawn one and writes nothing when equal | the changed blocks are read again; `FastDocViewBlock` draws its element anew when its HTML is the one before but the element, typed in by the browser, shows something else (text or formatting) | VS Code's drawn input is always what is on screen. Ours is not after the browser typed: only then is what the element shows compared with the HTML (`fastDocViewTypedRoots`), one paragraph |
+| Letters newer than what is drawn | `renderLine` reads the model at render time: it holds every key | a block with typing buffered, in flight or being composed is not drawn from the file (`isBlockHeld`), nor from a block still to be read again; read once let go | the model is in the service, a round trip away |
+| A key right after a composed word: the undo step | cursorTypeEditOperations.ts `CompositionOperation.getEdits` and `SimpleCharacterTypeOperation.getEdits` are both `TypingOther`: `shouldPushStackElementBetween` puts no undo stop between them, nor does cursor.ts `endComposition`; an undo ends the step (`onModelContentChanged`) | the key continues the word's step (`typedInModel`, `continuesUndoStep`): one Ctrl+Z takes both | none |
+| The caret after an undo | editStack.ts `SingleModelEditStackElement.undo` -> textModel.ts `_applyUndo(..., beforeCursorState)` -> cursor.ts `CursorsController.onModelContentChanged`: the editor with the focus takes the saved selection (`_hasFocus && e.resultingSelection`), another one its markers' (`readSelectionFromMarkers`) | the place the undo step itself keeps, one for the undo and one for the redo (FastDocView `DocxStepCarets`, told as `caretBlock` / `caretOffset`); `undoOrRedo` returns it, `runNow` makes it the caret a row drawn again gets (`keepCaret`) | our places are read from the edit, as LibreOffice's are, not from the cursor before it: a Delete key's undo leaves the caret after the letter (LibreOffice's end too), VS Code before it. An undone delete or replacement of a selection selects it again, as both of them do (`ofSelection` on the edit, told by who made it; `selectionStartBlock` / `selectionStartOffset`; the model's caret keeps `from`, so a key pressed before it is drawn replaces it: `modelRangeFor`). A Backspace's or Delete's letter: a bare caret, as VS Code; LibreOffice selects it. A format, a style, a list or an alignment given on a selection selects its range again undone and redone (VS Code: `beforeCursorState` / `afterCursorState`; LibreOffice: unattr.cxx `SwUndoAttr::UndoImpl` / `RedoImpl`, unfmco.cxx `SwUndoFormatColl`, unnum.cxx `SwUndoInsNum`, `SwUndoNumUpDown`, all `AddUndoRedoPaM`); at a caret, a bare caret. No text changes then, so the rows drawn again cannot be waited for by their text: the selection is kept (`selectionMade`) and selected again by `keepCaret` whenever its drawing is replaced, until a key, an edit or any move of the caret, one made in turn behind the undo too (cursor.ts `onModelContentChanged` sets the state once, nothing brings an old one back); a click while it is being selected ends that. Its start scrolled away: selected whole all the same (`selectFromUndrawn`), and the keys that waited replace all of it. In a paragraph with a field or a link its ends are lined up with the drawing (`alignDrawing` `drawnAt`); an end right after a field is drawn before it. A Tab over list items selects to the last of them, not on to the start of the paragraph after; a sort selects nothing again (LibreOffice does: unsort.cxx `SwUndoSort`). A selection made backward comes back forward (LibreOffice too; VS Code keeps its direction). A step that names no place (Replace All, a sort, a note's own text, a change replayed from the journal as bytes): the end of what changed in its block. LibreOffice puts the caret where the change was: unins.cxx `SwUndoInsert::UndoImpl` (where the text began), unspnd.cxx `SwUndoSplitNode::UndoImpl` (where the paragraphs meet), undel.cxx `SwUndoDelete::UndoImpl` -> undobj.cxx `SwUndRng::AddUndoRedoPaM` -> `SwUndRng::SetPaM` (the restored text selected) |
+| Where an IME's text goes | nativeEditContext.ts `textupdate` -> `_emitTypeEvent` -> `_onType`: `ViewController.type` at the model's cursor; `compositionType` only when characters beside the cursor are replaced or the cursor moves (a replace count or position delta) | the typing before it is sent when it begins; the word is one edit when it ends. One function puts it in (`putWord`: its end, a save while it is composed, a close), by one rule: nothing of it in the file yet, it goes where the keys right before it or an edit since it began left the caret, else over the range it began on; once a save has put a part in, that part's range is its only place: every edit moves it (`savedWordAfter`), what the word becomes replaces it, wherever any caret is, and a range not known any more is refused and told. Dropped by Chromium after a save: the part stays (cursor.ts `endComposition` takes nothing out) and the word goes on in its place (`droppedWord`): the next composition with nothing done in between, or text no key was pressed for, Chromium's commit then | the browser composes in our drawing; VS Code's model has the text at every update. So an undo pressed during the word takes the word out of the page with it (`takeComposed`): alone when nothing right before it is of its undo step, else with that step; where another view's edit came after the word, that edit is undone and the word is gone too, one press sooner than in VS Code; the user is not told, and redo brings back the edit, not the word (it was in no undo step). **What is left:** after a drop with a part saved, a composition of another word, or text of the emoji panel (no key either), right then, takes the part's place, so the saved part is lost: Chromium tells nothing to know them by |
+| An IME over a selection | cursorTypeEditOperations.ts `CompositionOperation._compositionType`: null (nothing done) for a selection that is not empty; the first text comes by `type`, which replaces it | the word replaces it | the same result. LibreOffice too: edtwin.cxx `Command`, `StartExtTextInput`: `DelRight` when there is a selection, then `CreateExtTextInput` |
+| Keys that wait (a caret landing), then a click or another move of the user's | cursor.ts `type` -> `_executeEditOperation`: each key edits at the cursor of its moment, the click moves the cursor after it; a cursor moves with the edits (oneCursor.ts `readSelectionFromMarkers`) | one rule for every command that waits (a key, undo, redo, cut, note, paste, Tab, table command, a word composed): it takes the count of the user's caret moves when it is pressed (`queue`, `movesPressed`) and acts where the caret was at that count (`leftAt`, `leftPlaces`). What was pressed or put after it (the later counts' places, the user's caret or selection) is moved by each edit it makes in one place, once (`onSpliced`, `isLater`), and the user's is put back once its row is drawn (`keepUsersSelection`), not when nothing moved it or it is dragged on (told by the mouse being down, `isDraggedOn`, also once what the drag had is landing; mouseHandler.ts `_onMouseDownThenMove`: every move of the mouse is the cursor's at once; the drag ends as there when its own pointer is up or moves with other buttons, globalPointerMoveMonitor.ts `startMonitoring`, and at a key that is no modifier, editorDom.ts `GlobalEditorPointerMoveMonitor.startMonitoring`; a selection begun in a row that does not show its text yet waits for that row too, 60 frames at most: then the next key is refused, `RefusedAsNotDrawn`). A selection drawn in part keeps the end it was begun at (`VirtualSelection.isBackward`; cursorCommon.ts `SingleCursorState.move`: selectionStart stays). A click in a row that does not show an edit yet is read in the text it shows and taken through the edits since (`undrawnRows`, `followedSelection`: the letters that are left; none left, a caret after what replaced them that remembers it was a selection, `isEmptied`). A selection of the user's whose row is drawn again is selected again (`selectionMade`). So is one an undo put back, till the user selects otherwise: a press or a key says so, the handles of a touch screen and a screen reader do not (`isMovedUntold`, asked at `selectionchange` and before the caret is kept, which then reads the selection at once (`readSelection`), by places: the same place in a block's other drawing is no move; textAreaEditContextInput.ts `_installSelectionChangeListener`, told apart by time there). Bold and the like set at a waiting caret go to the letters typed there (`setCaretFormat`). What an undo changed is told as paragraphs alone: worked out from their texts before and after (`replacedBetween`). At close the same (`typeClosingKeys`) | after a click, a waiting move that only the drawing can make is not made, and the keys behind it are refused and told: Ctrl+A, Ctrl+Shift+Home / End, any Shift+arrow (by letter, word or line), Up / Down, Home / End, PageUp / PageDown, a Tab in a table or over several paragraphs. Letters selected in a row drawn before they were taken out: a delete key does nothing, also when an undo brought them back since (they are not followed); a cut from the menu or one that waits is told (`nothingLeftToCut`). A place inside what an undo of several ranges, or of paragraphs the page does not know, changed: refused and told. Cost: the paragraphs an undo changed that the page knows are read once more (no more than one beyond them), the rows on screen looked at once per edit; what they do not show yet is kept once a paragraph (typing in it is one change), and let go when its row shows what was read again or it leaves the cache |
+| Shift+arrow behind an undo not answered | cursorMoveOperations.ts `moveRight` / `moveLeft` (`inSelectionMode`) -> cursorCommon.ts `SingleCursorState.move`: `selectionStart` stays, the position moves | the selection the undo put back is extended as drawn; its start scrolled away: its end is moved alone and it is selected from its start again (`moveInTurn`, `anchor`) | same |
+| Another view's edit in that paragraph meanwhile: carets, a word composed | cursor.ts `onModelContentChanged` -> cursorCollection.ts / oneCursor.ts `readSelectionFromMarkers`: the cursor follows the edit (a tracked range, `AlwaysGrowsWhenTypingAtEdges`, an empty one taken at its end; moved by intervalTree.ts `nodeAcceptEdit`) | the same rule (`caretAfterTextChange`) when the edit is told: one place in that paragraph (`textChangeOf`: typing, a paste or a delete inside it). Else, or both take the same letters: refused and the user told; of a selection an undo put back only the start's paragraph changed so: a bare caret at its end, and a key that waited for the selection refused and told. Text put in right at the end of a selection a key is to replace, before the page drew it: not taken, whether the key waits (`followedRange`) or is pressed then (`offsetInText`, `isRangeEnd`). **Difference:** VS Code's selection grows at both ends there (`nodeAcceptEdit`: with `AlwaysGrowsWhenTypingAtEdges` the start stays, the end moves), so its key takes that text too; ours never takes text the user was not shown | in the paragraphs an undo, an Enter or a paste of paragraphs by another view changed, only the blocks are told, not the letters; a format tells that the text is the same (`textChangeOf` 'none') |
+| The same, what waits: edits given to the session (`sentEdits`), queued inputs, cuts, a word composed (`waiting`), carets | nothing waits: each key is in the model at once (`ViewController.type`) | one rule in one place (`onSpliced`): every action is moved through the others' edits made before it (`movedAction`) and given to the service so in its turn (`editHere`); the page's own places go through the same edit as it comes after what the page already shows (`spliceAfter`). Typing not sent becomes a waiting edit at once (`handOverTyping`). The caret or selection of a paragraph changed is put back moved (`keepCaretBehind`, a selection to the document's edge too). Places being worked out from the file's text are moved as well (`follow`), never worked out again. A place read from the drawing keeps the text it was read with (`Place.shown`), so a word composed there before its turn does not refuse it | the model is in the service, one queue for all views. A place not known: refused and told, the row drawn from the file |
+| Drawing while an IME composes | the lines are drawn again freely: the edit context is no part of them (`_updateEditContext`) | the row composed in, and its page in the Pages view, stay as they are until the word is in the file | the composition is in our drawing. When our own code replaces the row's nodes, moves its page or takes it out, Chromium ends it with no event: whoever does that tells (`rootReplaced`: FastDocViewBlock, useFastDocViewPagedEditing `rowDrawn`), and it is let go right then (`compositionDropped`), the caret where it began. What the browser takes out itself is not told and drops nothing. Another view's edit no longer cuts it short: the word is sent when it ends |
+
+Chromium 2026-12-25 (headless, CDP `Input.imeSetComposition`, this editor with FastDocViewBlock and with the Pages view's listeners): the
+composition goes on when another row is replaced or attributes of its own row change. Begun over a selection of a whole paragraph of two
+runs, or of whole paragraphs, Chromium itself takes out the node it began in and composes on in another, with its `compositionend`. When our
+code replaces its node, or takes it out and puts it back, it is gone with no `compositionend`; the word comes in a new composition, or as a
+plain `insertText`. A real Windows IME: not tried.
+
+Work: one paragraph's drawing compared for each undo of typing; a key press adds one WeakMap entry; a page row drawn looks at
+the page composed in. Another view's edit looks at the edits and inputs of this view still queued. An undo reads the texts of the rows on screen. A word saved in part reads its
+one paragraph. Nothing follows the document's size.
+
+Keys that wait at a save or a close are one input in the queue of inputs (`flushWaitingKeys`): after those given before it, before those given after it. A Backspace at a
+paragraph's start among them is not made, and told. An Enter or a join the page drew and the service refused: the keys behind it are not made and told, the caret goes
+back to where it was made (`sendDrawn`). The turn ends when their edits are made, as any input's: told their caret before that, `onSpliced` moved it through them once more, and
+the next key went a paragraph too low. A save or a close waits for no more by it: what it does next is queued behind those edits (useNotebookDocument.ts `edit`, `saveHeld`).
+A selection put back in rows not drawn yet is the model's till then (`runNow`, `modelRangeFor`), as one an undo selects again: the keys that wait take it, whatever the rows show. A word
+begun while keys wait at the same caret: they go where that caret was, the word after them. A selection cut twice in a row that still shows it, text typed at its end between: the
+second cut, told, leaves the caret before that text.
+Each count of the user's caret moves keeps its own caret while inputs pressed with it are made or wait: a click leaves the one before in `leftAt`, the inputs still being made tell it where they end (`runNow`), and all read it in one place (`modelCaretFor`), whatever later count has `modelCaret`. An edit whose row shows its text already, though its splice is told (a word put in, at its end, by a save or a close; typing sent or handed over because another view edits), says so (`SentEdit.isInRow`; a word also in which row, `row`): a click in that row is not moved by it once more. Another view's edit is kept for a row as it comes to what the row shows, with the typing and words the file does not have yet (`inRows`). A word that waits leaves the caret itself: the drawn one behind it is not put back, and keys before the word go to its start (`wordAtCaret`).
+A cut that waits at a save may be refused; the keys behind it are then not made, or refused, and told.
+**Difference:** a letter another view types inside a selection a key that waits is to replace goes with it, untold (VS Code: the selection grows with it too, but its key acts at once).
+
+Not as VS Code: an undo of another view that changes the number of paragraphs, or takes back a Replace All, still draws again the page an IME
+composes in (Pages view): the composition is dropped and begins anew at the undo's caret.
+
+Another view's Enter, join or replace over paragraphs is told whole (`replaced`: VS Code's one content change with line ends in it), so places go
+with their letters over it too (`caretAfterReplaced`, `followedRange`). Where the place is not told:
+- its undo or redo in one paragraph: a caret moves by what the text differs by; paragraphs added or taken away: no caret till the user puts it, a key is told.
+- the whole content (its undo of a style): what waits goes in only if its paragraph says what it said when the place was read (`settleLost`); an edit
+  given to the session already is refused and told.
+- a place read from a row not drawn again yet (`Place.shown`): moved by what the text was changed by since; a selection only if its letters are the same.
+- a Backspace or Delete that waits: the letter beside the caret is followed as text from the key on (`deleteBeside`; VS Code takes it at the key,
+  cursorDeleteOperations.ts `deleteLeft` / `deleteRight`). The other view took that letter out itself: nothing is deleted, and nothing told.
+  The service tells how long the letter is (`deletedLength`; FastDocView `CharacterLengthBeside`: a surrogate pair is one letter): a key given before the row is read knows no text.
+  Ctrl+Backspace / Ctrl+Delete take the word as the file has it when their turn comes, the other view's letters in it too.
+- a click behind a word that waits is read in a row that shows the word: another view's edit is taken through the word before it moves what was pressed or put after it
+  (`behindWords`, by the caret moves of each), and the word's own edit does not move it, also when an Enter before it took the paragraph's text to the next one
+  (`isDrawnThere`; VS Code composes in the model itself: nativeEditContext.ts `_onType`). The word is drawn in the row it was composed in alone: another row may show the same
+  paragraph without it (drawn from the file after that Enter), and a click there is moved by the word like any other. So the row each click was read in is kept (`readIn`, `isReadWith`),
+  not only its number.
+- another view takes out the letters between a click and keys that wait behind it: those go in behind the click still (`keepBefore`, `Place.isBefore`; VS Code has put them in at
+  the key: cursor.ts `type` -> `_executeEditOperation`).
+- Ctrl+A, Ctrl+Shift+Home / End pressed one after another while an edit lands: each goes from where the one before began (`anchorLeftAt`; cursorCommon.ts `SingleCursorState.move`).
+- paragraphs added or taken away above the caret: the drawn caret is put back in its own (`keepRenumberedCaret`): the rows are drawn by number.
+Work: the paragraphs of the places that wait, never the document.
+
+Known, not as VS Code: a delete or cut of a selection the other view pressed Enter or typed in is refused (VS Code takes that out too); a replace over
+paragraphs with a section mark between them, and lines put in a table's cell, are not told whole.
+Known, a step of its own (touch handles, screen readers): a selection or caret put with no press or key while an edit is pending or a put-back selection is still landing
+loses to it, and the next letter, or Ctrl+Shift+Home / End, goes to the put-back one (a drag does not: the mouse is down). `isMovedUntold` compares with what the editor drew, and a selection still landing is not drawn yet: telling the
+user's move from what a row drawn again does to the selection needs more than that comparison.
+
+## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
+
+What went wrong: with Enter held, each fetch an edit overtook was thrown away and asked twice. `staleFetch` bumped
+`refetchVersion`, so the scroller asked for its window again (WindowedScroller.vue `watch(rowSourceVersion)` -> `refreshRows`
+-> `ensureRows`), and `ensureBlocks` asked again itself. An overtaken fetch still running was not counted as running
+(`span.epoch === contentEpoch`), so neither ask waited for it. The service answers one call at a time a document: the edits
+waited behind the fetches, came back late, and each made every fetch then out stale again. A simulated service (fetch 40 ms,
+edit 3 ms, 60 Enters 33 ms apart, window of 87): 5,419 asks, the last Enter in the file 148 s after the key was let go. Now at most one ask of the window a press and one after
+the last, the last Enter in the file at most three fetches later (useFastDocViewDocument.oneFetch.test.ts). Simulated, not a live measurement.
+
+VS Code read 2026-12-25, commit 318fc67206a84e1fa2851e8ae97cb1fbc40890c9: src/vs/editor/contrib/semanticTokens/browser
+(documentSemanticTokens.ts: one request for the document; viewportSemanticTokens.ts: requests for the ranges on screen, ours is
+nearer to that) and src/vs/editor/browser/view/viewLayer.ts.
+
+| Step | VS Code | Ours | Difference and reason |
+| --- | --- | --- | --- |
+| Content changed, a request running | documentSemanticTokens.ts `ModelSemanticColoring._fetchDocumentSemanticTokensNow`: "there is already a request running, let it finish", returns. viewportSemanticTokens.ts `onDidChangeModelContent`: `_cancelAll()`, and asks again after a debounce | as the first: `askFor` waits for a running fetch that covers a block, also when an edit overtook it | The windowed one cancels; ours does not, as a block call has no cancel in the service: it runs to its end whatever we do, and a second ask waits behind it (one call at a time a document). Its reply is used, moved through the edit |
+| Changes meanwhile | `_fetchDocumentSemanticTokensNow`: `onDidChangeContent` pushes to `pendingChanges` | `fileChanged` -> `fileChanges`, kept while a fetch runs; the running fetches' own numbers move too (`InFlightSpan`) | Each of ours has the version it gave the file, as a reply may hold some of them already |
+| The reply | `_setDocumentSemanticTokens`: the tokens are moved through `pendingChanges` (sparseMultilineTokens.ts `applyEdit`) and kept. `_requestRange`: `requestVersionId = model.getVersionId()` before, all dropped on another one after | `fetchBlocks`: the reply says its version; `whereNow` moves each block through the changes of a higher version, then through the edits drawn here and not in the file. A block a change replaced goes; one it may have changed is kept only where nothing is drawn, and read again. A reply of a version not told yet waits for its notice; never told, the reply itself is the notice (`whenTold`) | There the request knows its version; ours is read in another process, so the reply tells it. Theirs is dropped as the change is the user's and a new request is due; ours would be a row blank for another round trip. The notice of an edit already made is on its way, so the wait is short |
+| Asked again | `rescheduleIfNeeded`: once, if anything changed meanwhile | the next round of `bringWindow`: once, only the blocks a change reached | Theirs covers the document |
+| The rows shown, the file changed since their ask began | viewportSemanticTokens.ts `onDidChangeModelContent`: `_cancelAll()`, then `scheduleTokenizeViewport()`: `_tokenizeViewportNow` asks for the whole visible ranges again, 100-500 ms after the last change (`{ min: 100, max: 500 }`) | `askFor`: rows not had with others between them are one request, up to its 100 blocks (a list's items are scattered too), once the fetch under way is back: not cancelled (first row), and with no wait of its own ("When", below) | Asked for one by one, a reply read after the next Enter lacks a row of the window; the round for it leaves the others old, and each two Enters add a piece. Live, 60 Enters with the end in a second window: 873 requests, up to 32 at once, every second row (run 51697616565) |
+| When | `RunOnceScheduler`, languageFeatureDebounce.ts: 300-2000 ms (100-500 for the viewport) | what is on screen: as soon as the reply is back | Colors may come late, text may not. The round trip spaces the asks |
+| An edit drawn here, not in the file yet | none: the model is in the process | A block with nothing to show (a jump, a scroll) is read at once by the file's numbers (`numberToRead`: `inFile`), and placed by `whereNow` whatever was made or drawn meanwhile. A block still shown waits for `drawsInFile` | A block shown would be old again with the next of those edits; meanwhile it shows its drawing, moved with the Enters (only list, note and field numbers can be old) |
+| Beyond the screen | viewportSemanticTokens.ts `_tokenizeViewportNow`: `getVisibleRangesPlusViewportAboveBelow`, scheduled again by each scroll and each change (100 ms and up) | `readAhead`: after a scroll at once, in its direction; after a change, and with an edit drawn here not in the file yet, both sides, once the edits rest for 100 ms (`readAheadOnceEditsRest`, on the clock of the window the view is in). While edits go on (`keepRowsBeyondDrawn`): a side as soon as a row within 50 of the window there has no drawing at all, since each join or Enter brings one in; only the rows with none, and one such read at a time. A row scrolled to whose drawing is old is mounted with it (`ensureBlocks` resolves) and read again meanwhile | Theirs may come late: a line without colors is still text. A row without its block is blank |
+| Failure | the error handler asks again only if something changed | the error is shown once, `retryRead` or the next ask fetches. A failed edit whose drawing again fails too (`drawingAgainFailed`): nothing waits for that edit any more, the retry draws again | The reader sees missing text, not missing colors |
+
+Work: an ask costs the blocks in the window that changed (at most 100 a call); the window is asked for at most once an edit made, and
+one fetch of a place runs, whatever the document's size. The unit test makes the same count at 1,000 and 50,000 paragraphs.
+
+A held Enter often ends with one ask in all: while the service is behind, some Enter is always outstanding, so the rows shown wait
+(they show the drawn halves and the moved rows, which is the text), and are read once when the last one is in the file.
+
+`readBlocks` (the Pages view, single blocks for the editor): its caller counts the blocks by its own numbering, so an edit that
+reaches them ends it at once (`FastDocViewStaleFetchError`) and the Pages layout measures again (pagedLayout.ts
+`planBlocksChanged`, at most 25 tries). Blocks had already and past an Enter not in the file are not asked for (they would be old again with
+it): it waits for the file. It never returns an old drawing: a block the editor holds is read from the file.
+
+An edit not made is told by its kind, drawn already or not (`failureText`, fastDocViewRefusals.ts; a new notebook's draft too): a place that is not edited: `notebooks.cannotEditHere`; the
+document that takes none (changed on disk, with where the edits are kept; still indexed; another version's edits wait; too big): `fastDocView.notEdited`; both are answers,
+logged as warnings. A fault of FastDocView's own (`DocxEditRefusal.Inconsistent`) is no refusal: the service sends it as an error, with its text, and it is logged as one.
+
+The version (service: FastDocViewOpenDocuments.Editing.cs `UseCounted`): each open copy counts the changes made to it, read and raised
+under its lock, in the same step as the blocks or the edit.
+- Counts: every edit, undo, redo and Replace All, and a journal brought back by `start`. Does not: a flush, a revert, an undo with nothing to undo,
+  an edit refused before anything was made. An edit that failed otherwise counts, as it may have changed the copy; the notebook then asks
+  (`tellIfChanged`) and tells the views. One whose text changed before its turn (`FastDocViewTextChanged`) was never sent: nothing to ask.
+- Told: only useNotebookDocument.ts edits a copy, one edit at a time in its queue, and tells each before the next (`applyEdit`,
+  `startEditing`, `tellIfChanged`). A reply of a version not told waits for the notice or for that queue to be done with the edits asked for
+  by then (`tellsChanges(settled)`), whichever is first. Still not told (the edit failed, and asking what it left failed too): the reply's
+  version and block count are told to every view as a change of the whole content. So no ask waits for a notice that does not come. An edit made after
+  a missed one says so by its version, more than one higher than the last told: told as a change of the whole content too.
+- Whose: the copy's. All views of a file in one page share one (fastDocViewSharedOpens.ts), so they are told of the same count; another
+  process opens another copy, with its own.
+- An open copy starts at 0. A save opens the saved file under a new id and carries the count on (`SaveEdits`): the same blocks, so a reply
+  asked for under the old id is still used. A file opened again (Word changed it, the service restarted) starts at 0 and nothing read
+  before is used (`forgetReplies`).
+- "The file ends here" is a reply shorter than asked for (`fileEnd`), good for the version it was read at, until the index grows.
+
+Limit: another holder's change of the block count while this view's own Enters are outstanding (`drawsUnmapped`, `unmappedFrom`): a jump
+past it waits until those are in the file. The Enters' places are the view's from before that change, and the notebook does not move them:
+it draws the view whole once they are in (useNotebookDocument.ts `stale`).
+
+## What an edit changes elsewhere
+
+An Enter used to make every block after it old, in the view's cache and the pages', as its list number might have changed. Now the file tells it.
+
+| Step | VS Code / LibreOffice | Ours |
+|---|---|---|
+| The edit tells what it changed | textModel.ts `_doApplyEdits` (an undo by the same way, `_applyUndo`): `ModelRawLinesInserted` and the like name the lines. SwNumberTree.cxx `SwNumberTreeNode::NotifyInvalidChildren` tells the later items of a list | FastDocView's `DocxEditOutcome.Told` -> service `BlocksChanged`, for an edit, an undo and a redo alike: the range, and beside it lists by level and from where to where, notes, fields (`PagedEditReach`). Named, never listed block by block |
+| To the views | `onDidChangeContent` | useNotebookDocument.ts `applyEdit` -> `FastDocViewContentChange.reach`. A view's own drawn edit, and one that changes the count, is told by the blocks it is of, since the places after them move by it; the rest of the file's range goes in `reach.beside` |
+| The lines after it | viewLayer.ts `RenderedLinesCollection.onLinesInserted`: kept, their number moved | `cache.splice` moves them; `reachBlocks` marks old only what `isReached` says (one rule with the pages, pagedBlockCache.ts): a list item by the list and levels its label shows, a note, a field |
+| Replies under way | `pendingChanges` | `FileChange.reach`: `whereNow` asks the same rule of each block of the reply |
+| An edit drawn here, not in the file yet | none | `movedReach`: what the file tells is moved through those edits to the view's numbers. Where another holder's edit crossed them they no longer tell the numbers (`isMapped`): everything from there on is read again once they are in |
+| The Pages view | | `PagedView.blocksChanged` / `blocksChangedInPlace` take the `reach`. What reaches the page typed into waits until the editor lets the typed block go (`dueAfterTyping`) |
+
+Work: an Enter reads its two halves again, and the items after it that are cached, in one request (`askFor` joins them), whatever the document's length.
+An edit of a style others are in, or of a section, is told as the whole document.
+
+## The rows after an edit are kept (2026-12-25)
+
+An Enter, a join, a paste, an undo, here or in another view: the rows after it keep their elements and only their index moves
+(FastDocViewPage.vue `onSpliced` -> the scroller's `replaceRows`; its rows are keyed by an id that goes with them).
+
+| | VS Code | Here |
+|---|---|---|
+| Lines after an added one | viewLayer.ts `RenderedLinesCollection.onLinesInserted`: line objects and DOM nodes stay; as many go off the end as came in | WindowedScroller.vue `rowId` / `replaceRows`; rows far outside the view go after the patch (`settleAfterPatch`) |
+| An edit wholly above the view | the same function: `_rendLineNumberStart += insertCnt`, nothing else | the window moves with its rows; no row trimmed or asked for. The index attributes of the mounted rows are written again (VS Code's lines carry none) |
+| Wholly below | nothing | nothing |
+| A letter typed with the caret off the screen | cursor.ts `_executeEdit`: `revealAll` after the edit | the caret's row is brought in first, then the key is typed (useFastDocViewEditor.ts `caretOutOfWindow`): its element is only kept for the selection, in a box of no size at the content's top, and a letter the browser typed there scrolled the view to that box |
+| A jump or a scroll after an Enter | the reveal is made in the edit's own turn, so what comes after it stands | the caret is placed later, once its row is drawn: `viewSent` counts jumps and scrolls since the key, and the caret is then not brought into view |
+| The caret's place on the screen already | viewLines.ts `_computeMinimumScrolling`: the scroll position is kept | the row: `revealIndex`. The Pages view: `PagedView.revealBlock` moves nothing when the scroller has the caret's page, then `revealCaretLine` shows its line |
+
+The Pages view's `revealIndex` was a jump (`jumpToBlock`), which puts the page's top at the view's: after an Enter no page has the new number until
+it is laid out, so every Enter moved a reader standing part of the way down a page to its top. Difference left: after a format, a selection on a
+page just beside the view is not scrolled to (LibreOffice's cursor is shown after every action, `SwCursorShell::EndAction` with `SCROLLWIN`).
+
+LibreOffice, for the caret in view: crsrsh.cxx `SwCursorShell::UpdateCursor` -> `MakeSelVisible` makes the cursor's own rectangle visible (`MakeVisible(m_aCharRect)`): `revealCaret`.
+The Pages view: its rows are pages; what they keep is in FastDocView's NOTES.md ("An edit keeps the page rows after it").
+Work of an Enter: the mounted rows. One thing still grows with the document: the Pages view walks its page list (`PagedRows.publish`, `renumber`).
+
+## A page or column break inside a paragraph (`w:br w:type="page" / "column"`)
+
+One character (`\n`) of the paragraph's text, as the service counts it. The page draws it as an empty block that the
+browser gives no caret stop of its own and no delete range, so the keys beside it are the model's.
+
+| Step | VS Code | LibreOffice | Ours | Difference |
+|---|---|---|---|---|
+| In the text | a line end, one step of the position | `DomainMapper::lcl_text`: 0x0c / 0x0e are deferred and become the paragraph's break-before property (a page break in a note is ignored); a line break stays a character, 0x0A as `SwWrtShell::InsertLineBreak` inserts it, deferred only in a section's last paragraph | `lockedText`: one `\n` | Word keeps the break as a character inside the paragraph, and the file must keep it |
+| Left / Right | `cursorMoveOperations.ts` `leftPosition` / `rightPosition`: one character of the model | `pam.cxx` `GoInContent`, `SwCursorSkipMode::Chars` | `breakStepHere`: one character, forward by the direction of the caret's own paragraph (a cell's in a table) | other characters: the browser's own step |
+| Backspace / Delete | `cursorDeleteOperations.ts` `deleteLeft` / `deleteRight`: the range from the model's position | `delete.cxx` `SwWrtShell::DelLeft`: `Left(1, Chars)`, then `Delete` | `breakAtCaret`: the browser's empty range is dropped, the model deletes one character | none |
+| Caret after a break that ends the paragraph | the next line | the next paragraph, on the new page | `placeCaret` draws the mark's line, as the Pages view does (`pagedFlow.ts` `markLine`) | the line is drawn only, never text |
+
+Rule: what is drawn for a page never goes into what is stored, copied or sent. A page's copy of a paragraph is not the paragraph: it holds
+the lines another page shows, hidden, and parts of the page's own (the mark's line, breaks marked done or joined, a table's repeated
+header, spaces changed at a page's top).
+- Before a copy is laid out again, split, cut or joined, `removePageDrawing` (FastDocView, beside `buildFlow` that adds them, so that whoever adds one
+  sees where it is taken off; `pagedDrawingCheck.mjs` there compares the two flows) takes them out.
+- "The same block" does not mean "the browser can do it": the two ends of a selection may be in two pages' copies of one paragraph, with a footer and
+  a header between. Ask `isOverRows`. Such a selection is copied, cut, deleted, typed over and composed over by the model;
+  `selectedDrawing` gives its drawn text where that is all that is asked for.
+
+Two breaks in a row are shown as one, as LibreOffice's import counts them (`paged-break-joined`), but both are characters of the file. A
+place beside the hidden one looks like the place on its other side, so Left / Right go over it with the next character (`stepOverBreak`). Backspace
+and Delete take one character of the file, so a press may take the hidden one alone (Word shows it; LibreOffice does not have it).
+
+A page draws the blocks after its end too, hidden (`pagedFlow.ts`). From a page's first line the browser's caret and delete
+range go into those hidden copies (the end of a later paragraph), with or without a break, so there the model decides:
+the moves below do it, and
+`onBeforeInput` drops a delete range that starts after its end. The browser's own move is kept where the next
+line or character is shown on the same page.
+
+## The caret over a page's edge (Pages view)
+
+No end of the selection may be in a hidden copy. One place enforces it: `showCaret` (`useFastDocViewPagedEditing.ts`), on
+every `selectionchange` and when a drag's button is up, puts each end that no page shows at the same text place in the copy
+that shows it. That alone is not enough: the browser's own Up / Down / word move from a page's edge goes to the wrong text,
+hidden, and the same text shown is still wrong. So the moves go by the model or the drawn lines (`fastDocViewCaretLines.ts`):
+
+| Step | VS Code | LibreOffice | Ours | Difference |
+|---|---|---|---|---|
+| Left / Right at an edge | `cursorMoveOperations.ts` `leftPosition` / `rightPosition`: the line before / after | `pam.cxx` `GoInContent` | `edgeStepHere`, also from and into a table, and with a kind not read yet | a break alone in its paragraph is one place, not two |
+| Ctrl+Left / Right, also with Shift | `wordOperations.ts` `MoveWordCommand._moveTo`: Shift moves the position alone | `wrtsh4.cxx` `PrvWrd_`: from a paragraph's start to the end of the one before | `wordMoveHere(direction, extend)`: as VS Code, to the last word of the paragraph before | LibreOffice's end-of-paragraph stop |
+| Up / Down | `cursorMoveOperations.ts` `vertical`, by view lines, keeping the column; without Shift from the selection's start / end | `swcrsr.cxx` `SwCursor::UpDown`: `UnitUp` / `UnitDown` by the x from the frame's left | `lineMoveHere`: a line another page shows, else the browser's | the column is kept in pixels, from each page's edge |
+| Page Up / Down | `coreCommands.ts` `CursorMoveBasedCommand`: `pageSize` view lines | `viewport.cxx` `SwView::PageDownCursor`, by `GetPageScrollDownOffset`: the visible height; `move.cxx` `SwWrtShell::PushCursor`: the text at the caret's point moved by it | `pageMoveHere`: 0.9 of the visible height, the text at that point as far as the page shows text, line by line over a page's edge | the gaps between pages count as height |
+| What is brought into view | `cursor.ts` `revealAll`: the active position, never the selection's start | `crsrsh.cxx` `MakeSelVisible`: `m_aCharRect`, the cursor's | `revealCaretLine`: the focus end | none |
+| Copy, cut, a key or Delete on a selection over it | `clipboard.ts` `registerExecCommandImpl`, `cursor.ts` `type`: the model's selection | `swdtflvr.cxx` `SwTransferable::PrepareForCopy`: the shell's selection | `isOverRows`: the service's copy, one model edit | none |
+| An IME on such a selection | `textAreaEditContext.ts` `onType` -> `viewController.type`: the first letter is typed over the model's selection (`compositionType` only replaces letters around a caret) | `edtwin.cxx` `StartExtTextInput`: the selection is deleted first (`DelRight`), then the input text goes in | `onCompositionStart`: composed at the selection's start, one edit at the end takes both | the selected text stays shown until the composition ends |
+| An IME where the caret is not drawn (its row out of the window, or an edit's caret on its way to another paragraph) | `textAreaEditContextInput.ts`: the IME always writes into a text area beside the text | not looked up | `composesAway`, `composeInBox`: composed in a box of its own over the text, by the drawn caret or at the view's top; at the end the same one edit as any composed word (`putComposed`), its row brought into view then and not at the first letter. Behind an edit in its own paragraph it composes in the row, held till the word is in. Elsewhere the IME still composes in the paragraph |
+| A drag of the mouse that ends off the text (a footer, a margin, between pages) | `mouseHandler.ts` `_onMouseDownThenMove`: outside the editor the text scrolls that way and the nearest position is selected to | `trvlfrm.cxx` `SwRootFrame::GetModelPositionForViewPoint` (the page at the point, gaps counted to one), then `SwPageFrame::`'s: the point brought into it | `useFastDocViewPagedDrag`: the nearest shown line of the nearest page, both in editing and in the read-only view | set when the button is up: while dragging the browser's selection shows |
+| Selected text dragged elsewhere while editing | `dragAndDropCommand.ts` `getEditOperations`: the document's own content moved, one command | `swdtflvr.cxx` `SwTransferable::PrivateDrop`: `Copy` to the point, then `DelRight` of the source, in one `StartUndo` | `onDragStart`: inside one row the browser's move; over two rows, or with an end that is not drawn, the drag does not begin (Chromium would take the footer and the hidden lines along); nor with a picture, a note's mark or a field in it (the browser moves text only), nor for a picture outside the selected text (Chromium deletes that text) | the move by the model is a piece of its own |
+| The place across, on a line | the view line's column | `itrcrsr.cxx` `GetModelPositionForViewPoint`: portion by portion, then inside one | `nearestOnLine`: the boxes of parts of the line, halved; the line's end by doubled steps (`lineEdge`) | a few dozen boxes, not one per letter |
+
+What is copied, dragged out, searched and read aloud is taken from the drawing without what the pages add (`fastDocViewSelectedDrawing.ts`; one way for
+every selection of the Pages view, on one page too): the rows' own elements stay outside, paragraphs, runs and tables stay whole around what is selected.
+A part of one paragraph is copied as a run, never as a paragraph, so it stays in the line it is pasted into. `e2e-hosted/page-edge/edge.mjs` checks it.
+Blanks and tabs of a copy (`fastDocViewCopiedBlanks.ts`; the service's own HTML the same: `DocxClipboardHtml.cs` `WithBlanksKept`), as Word marks them itself:
+repeated blanks, and one at a line's start or end, are no-break spaces and a last blank in `mso-spacerun:yes`, a tab is a tab character in
+`mso-tab-count:1`, the paragraph has `white-space: pre-wrap`. Our paste reads both marks, Word's too, as blanks and tabs (`mso-tab-count:2`: two).
+
+| Pasted in | Repeated blanks | A tab |
+|---|---|---|
+| Word (FastDocView run 51508642689) | blanks | a tab |
+| LibreOffice (24.2, a file read in), whole paragraphs | no-break spaces and a blank | a tab |
+| LibreOffice, a part of one paragraph | no-break spaces and a blank | a blank: it reads white-space on a paragraph only (`swhtml.cxx` `NewPara`) |
+| A browser | no-break spaces and a blank | a tab |
+
+VS Code writes no-break spaces too (`textToHtmlTokenizer.ts` `tokenizeLineToHTML`), without a mark; Word then keeps them as no-break spaces.
+
+At a wrapped line's end one text place has two boxes, the line's end (`caretBox`, the range's first) and the next line's
+start (`drawnCaretBox`), which may be on the next page. End, Up / Down, Page Up / Down and a click keep the caret on the line
+they mean. End is made here too (`coreCommands.ts` `EndCommand`: move, then reveal): the browser scrolled to the other box. A
+line's last spaces hang past the text area's edge, still on the line (`isShown`).
+
+On the document's last (first) line Down (Up), Page Down (Up), also with Shift, go to its end (start), the place across kept
+unless the caret was there already (`cursorMoveOperations.ts` `vertical`, `allowMoveOnEdgeLine`). The browser forgets that place
+once a script moves the caret, so `lineMoveHere` keeps it over the browser's moves too (`browserLineGoal`).
+
+A break alone in its paragraph has no line of its own on its page, so `addBreakLine` draws the paragraph mark's line there. It
+takes no room (`.paged-break-line`): the pages were laid out without it, and what it pushed down was on no page.
+
+Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
+after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
+later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.

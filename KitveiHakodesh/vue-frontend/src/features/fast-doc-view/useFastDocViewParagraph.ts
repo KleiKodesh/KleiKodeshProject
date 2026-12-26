@@ -88,7 +88,7 @@ export function useFastDocViewParagraph(options: {
   let known: { block: number; version: number } | null = null
   async function read() {
     if (!options.looksOf) return
-    const at = editor.captureFormatTarget()?.places?.[0]
+    const at = editor.captureFormatTarget(false)?.places?.[0]
     const block = at?.block ?? editor.caretBlock.value ?? 0 // not pressed in the text yet: its start
     const version = options.contentVersion()
     if (known?.block === block && known.version === version && options.isOneParagraph(block)) return

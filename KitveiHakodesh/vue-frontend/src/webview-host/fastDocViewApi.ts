@@ -29,6 +29,10 @@ export interface FastDocViewSummary {
   sections?: FastDocViewSection[]
   /** The version of `sections` (1 at the open, +1 per change); a scan takes it back so it sends only newer sections. */
   sectionsVersion?: number
+  /** The copy's version (FastDocViewBlocks) now: 0 at an open; a save's copy goes on with the count (the same blocks). */
+  version: number
+  /** The file a .docx copy reads: the same in another opening, the same file. None: another format, or its index is not made yet. */
+  fileStamp?: string | null
   /** The page cancelled the open before it finished: nothing opened (the service's quiet answer to a cancel). */
   cancelled?: boolean
 }
@@ -79,6 +83,8 @@ export interface FastDocViewNote {
   /** Drawn before the index was final with something only the final index knows (a field, a numbering
    * format): fetched again (and searched again by the notes search) once the index is complete. */
   provisional?: boolean
+  /** A field in its text read the body (REF ...). Told with the text (`notes`), never with a block's note keys. */
+  readsOtherBlocks?: boolean
 }
 
 export interface FastDocViewBlock {
@@ -91,6 +97,13 @@ export interface FastDocViewBlock {
   /** Drawn before the index was final with something only the final index knows (an .odt connector
    * glued to shapes in other blocks): fetched again once the index is complete. */
   provisional?: boolean
+  /** The list its label is counted in (null: no number), and the levels, a bit each, whose numbers the label shows. */
+  list?: number | null
+  levels?: number
+  /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
+  readsOtherBlocks?: boolean
+  /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
+  showsCounter?: boolean
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */
@@ -152,6 +165,18 @@ export interface FastDocViewSection {
 }
 
 /** Everything the page needs from the service - injectable so the composable is testable. */
+/** What `fastDocViewBlocks` returns. */
+export interface FastDocViewBlocks {
+  /**
+   * How many changes the service's open copy had when the blocks were read (VS Code: ITextModel.getVersionId): they hold exactly the
+   * edits whose version (FastDocViewEditResult.version) is no higher. Each open copy counts its own.
+   */
+  version: number
+  /** How many blocks the document had then (the ones known so far while its index builds). */
+  blockCount: number
+  blocks: FastDocViewBlock[]
+}
+
 export interface FastDocViewApi {
   /** `openId`: the page's id for this open, so `cancelOpen` can stop it while it runs. */
   open(path: string, openId?: string): Promise<FastDocViewSummary>
@@ -160,7 +185,7 @@ export interface FastDocViewApi {
    * the open then fails with FastDocViewOpenCancelledError (no console error) and nothing stays open. Optional: a host without it lets the open finish.
    */
   cancelOpen?(openId: string): Promise<void>
-  blocks(documentId: string, first: number, count: number): Promise<FastDocViewBlock[]>
+  blocks(documentId: string, first: number, count: number): Promise<FastDocViewBlocks>
   headings(documentId: string): Promise<FastDocViewHeading[]>
   /** Notes [first, first + count) in body order (the notes pane's own windows over every note); at most 100. */
   notes(documentId: string, first: number, count: number): Promise<FastDocViewNote[]>
@@ -205,8 +230,6 @@ export interface FastDocViewApi {
   close(documentId: string): Promise<void>
   /** The paged view (optional: a host without it shows no pages): every section's page setup, in block order. */
   pageSections?(documentId: string): Promise<FastDocViewPageSection[]>
-  /** The paged view: page breaks the producer saved (.docx / .odt), far-jump hints. */
-  pageAnchors?(documentId: string): Promise<FastDocViewPageAnchor[]>
   /** The paged view: one header / footer story's HTML ('' when unknown). */
   headerFooter?(documentId: string, story: number): Promise<string>
   /** The paged view: the saved page index of this file as it is now (empty when none; saved beside the lines index). */
@@ -255,13 +278,6 @@ export interface FastDocViewPageSection {
   } | null
   /** Footnotes numbered again on every page (w:numRestart="eachPage"); null = the numbers the library drew. */
   pageFootnotes?: { format: string; start: number } | null
-}
-
-/** A page break the producer saved in the file. */
-export interface FastDocViewPageAnchor {
-  blockIndex: number
-  isAtBlockStart: boolean
-  pageIndex: number
 }
 
 /** What `fastDocViewPicture` returns: one picture's bytes. */
@@ -341,7 +357,7 @@ const serviceFastDocViewApi: FastDocViewApi = {
     await serviceCall('fastDocViewCancelOpen', { openId })
   },
   blocks: async (documentId, first, count) =>
-    (await serviceCall<FastDocViewBlock[]>('fastDocViewBlocks', { documentId, first, count })) ?? [],
+    await serviceCall<FastDocViewBlocks>('fastDocViewBlocks', { documentId, first, count }),
   notes: async (documentId, first, count) =>
     (await serviceCall<FastDocViewNote[]>('fastDocViewNotes', { documentId, first, count })) ?? [],
   noteBlocks: async (documentId, first = 0) =>
@@ -388,8 +404,6 @@ const serviceFastDocViewApi: FastDocViewApi = {
     (await serviceCall<FastDocViewProperties>('fastDocViewProperties', { documentId })) ?? null,
   pageSections: async (documentId) =>
     (await serviceCall<FastDocViewPageSection[]>('fastDocViewPageSections', { documentId })) ?? [],
-  pageAnchors: async (documentId) =>
-    (await serviceCall<FastDocViewPageAnchor[]>('fastDocViewPageAnchors', { documentId })) ?? [],
   headerFooter: async (documentId, story) =>
     (await serviceCall<{ html?: string }>('fastDocViewHeaderFooter', { documentId, story }))?.html ?? '',
   pagedLayout: async (documentId, key) =>

@@ -2,8 +2,9 @@
  * Full-text-search snippets, built ON DEMAND in the page.
  *
  * Every hit carries its snippet DESCRIPTOR — the raw window and highlight ranges over the
- * MATCHED LINE's text, located once by the search's own check (see FtsHit in
- * SeforimDbFtsModels.cs). Only the rows the results list mounts fetch their texts
+ * MATCHED LINE's text (see FtsHit in SeforimDbFtsModels.cs): located by the search, or, for a
+ * row that has none yet or was made with another context size, read off the line's text with the
+ * search's saved matcher when the row is shown (ftsMarkLines: no search, no index). Only the rows the results list mounts fetch their texts
  * (ftsResultRows, one batched request that also brings each row's TOC path and book) and
  * have their HTML built here; both are kept in small LRUs. A hit flagged SNIPPET_FLAG_SHORT is fetched with its neighbour lines too, and
  * gets them as plain context around the highlighted window — never part of the descriptor,
@@ -13,11 +14,11 @@
  * and must produce the very same string for the window — keep the two in step.
  */
 import { shallowRef } from 'vue'
-import { ftsResultRows, ftsEvaluateLines, type BookSummary, type FtsSnippetText } from '@/webview-host/seforimApi'
+import { ftsResultRows, ftsMarkLines, type BookSummary, type FtsSnippetText } from '@/webview-host/seforimApi'
 import { seedBookSummaries } from '@/stores/bookSummaries'
 import { logged } from '@/utils/errorLog'
 import {
-  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_PENDING, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
+  SNIPPET_FLAG_LEADING_ELLIPSIS, SNIPPET_FLAG_SHORT, SNIPPET_FLAG_TRAILING_ELLIPSIS, SNIPPET_MARK_STRIDE,
 } from './fullTextSearchTypes'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 
@@ -104,36 +105,18 @@ function withContext(windowHtml: string, text: FtsSnippetText, hit: FullTextSear
 /** Words of context per side — the search's setting. Set by useFullTextSearch per search. */
 let contextWords = 8
 
-/** A search's CURRENT query and settings - one object per search page, updated in place. A held
- *  hit whose descriptor was located under another word distance or context size is located
- *  again (ftsEvaluateLines) before its row shows: the page keeps held results across such
- *  changes instead of searching. Per search, never global: every window draws from this one
- *  page, and two search tabs on screen must not locate each other's rows. */
+/** What a search's rows are marked with - one object per search page, updated in place. Per search, never global:
+ *  every window draws from this one page, and two search tabs on screen must not mark each other's rows. */
 export interface SnippetSearch {
-  query: string
-  maxWordDistance: number
-  requireOrdered: boolean
+  /** Words of context per side, as the setting is now: a hit whose snippet was made with another number is marked
+   *  again before its row shows. */
   contextWords: number
-  /** Maps an evaluation's term table onto the search's (entry i = local id of its term i). */
+  /** The search's saved matcher (the stream's `matcher`), kept with the held results; null until it comes. */
+  matcher: Uint8Array | null
+  /** Maps a reply's term table onto the search's (entry i = local id of its term i). */
   mapTerms: (terms: readonly string[]) => number[]
-  /** The index the held hits came from (the stream's indexStamp); '' while unknown. */
-  readonly indexStamp: string
-  /** The service's index is another one now: the held hits are to be compared with it once it is settled. */
-  indexChanged: () => void
-  /** Resolves once the index can be read again (or this search is no longer the one shown). */
-  whenIndexReady: () => Promise<unknown>
-}
-/** Searches whose rows ask for no place now: the index cannot be read. Asked again once it can, or once the search
- *  runs again or its settings change (snippetSearchChanged). */
-const waitingForIndex = new WeakSet<SnippetSearch>()
-function waitForIndex(owner: SnippetSearch): void {
-  if (waitingForIndex.has(owner)) return
-  waitingForIndex.add(owner)
-  void owner.whenIndexReady().then(() => snippetSearchChanged(owner)).catch(logged('fullTextSearchSnippets: wait for the index'))
-}
-function isWaitingForIndex(hit: FullTextSearchResult): boolean {
-  const owner = owners.get(hit)
-  return !!owner && waitingForIndex.has(owner)
+  /** The service does not take the matcher (damaged, or of another engine version): only a new search brings one. */
+  matcherRefused: () => void
 }
 /** Each hit's search (registered as the hits arrive or are restored). */
 const owners = new WeakMap<FullTextSearchResult, SnippetSearch>()
@@ -143,23 +126,21 @@ export function registerSnippetHits(hits: readonly FullTextSearchResult[], owner
   for (const hit of hits) owners.set(hit, owner)
 }
 
-/** A search's settings changed (its object was updated in place), or it runs anew: its rows re-render, and
- *  those located under the old settings, or not yet, are located. */
-export function snippetSearchChanged(owner: SnippetSearch): void {
-  waitingForIndex.delete(owner)
+/** A search's matcher came or its context size changed (its object was updated in place): its rows re-render, and
+ *  those not marked yet, or marked with another context, are marked. */
+export function snippetSearchChanged(): void {
   snippetsVersion.value++
 }
 
-/** The hit's descriptor was located under other settings than its search's current ones, or it has none
- *  yet (SNIPPET_FLAG_PENDING: located now, for the rows shown only). */
-function needsRelocate(hit: FullTextSearchResult): boolean {
+/** The hit has no snippet yet, or one made with another context size than its search's now. */
+function needsMarks(hit: FullTextSearchResult): boolean {
   const owner = owners.get(hit)
-  return !!owner && (((hit.snippetFlags ?? 0) & SNIPPET_FLAG_PENDING) !== 0 || (hit.snippetDistance || owner.maxWordDistance) !== owner.maxWordDistance
-    || (hit.snippetContext || owner.contextWords) !== owner.contextWords)
+  return !!owner && hit.snippetContext !== owner.contextWords
 }
+const canMark = (hit: FullTextSearchResult) => needsMarks(hit) && !!owners.get(hit)?.matcher
 
-/** Locates the given hits' descriptors again under their search's current settings, in place. */
-async function relocate(hits: readonly FullTextSearchResult[]): Promise<void> {
+/** Marks the given hits' lines with their search's matcher, in place; the texts read for it are kept for their rows. */
+async function markLines(hits: readonly FullTextSearchResult[]): Promise<void> {
   const bySearch = new Map<SnippetSearch, FullTextSearchResult[]>()
   for (const hit of hits) {
     const owner = owners.get(hit)
@@ -168,26 +149,28 @@ async function relocate(hits: readonly FullTextSearchResult[]): Promise<void> {
     if (list) list.push(hit)
     else bySearch.set(owner, [hit])
   }
-  for (const [owner, ownHits] of bySearch) await relocateFor(owner, ownHits)
+  for (const [owner, ownHits] of bySearch) await markLinesOf(owner, ownHits)
   snippetsVersion.value++
 }
 
-async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchResult[], batchSize = FETCH_BATCH): Promise<void> {
-  for (let i = 0; i < hits.length; i += batchSize) {
-    const batch = hits.slice(i, i + batchSize)
-    const now = { query: owner.query, d: owner.maxWordDistance, ordered: owner.requireOrdered, ctx: owner.contextWords, stamp: owner.indexStamp }
-    const { hits: located, terms, indexChanged, notReady } = await ftsEvaluateLines({
-      query: now.query, lineIds: batch.map((h) => h.lineId), positions: batch.map((h) => h.indexPosition ?? 0),
-      maxWordDistance: now.d, requireOrdered: now.ordered, contextWords: now.ctx, indexStamp: now.stamp || null,
-    })
-    if (owner.indexStamp !== now.stamp) return   // searched again meanwhile: these rows are gone
-    if (notReady) { waitForIndex(owner); return }
-    if (indexChanged) owner.indexChanged()   // these rows were located by line id: shown meanwhile
-    // Settings moved on meanwhile: the next pass locates under them.
-    if (owner.query !== now.query || owner.maxWordDistance !== now.d || owner.contextWords !== now.ctx) return
-    const toLocal = owner.mapTerms(terms)
-    const byLine = new Map(located.map((h) => [h.lineId, h]))
+async function markLinesOf(owner: SnippetSearch, hits: readonly FullTextSearchResult[]): Promise<void> {
+  for (let i = 0; i < hits.length; i += FETCH_BATCH) {
+    const batch = hits.slice(i, i + FETCH_BATCH)
+    const { matcher, contextWords } = owner
+    if (!matcher) return
+    const marked = await ftsMarkLines({ matcher, lineIds: batch.map((h) => h.lineId), contextWords })
+    // Searched again or another context size meanwhile: the rows still shown are marked in the next pass.
+    if (owner.matcher !== matcher || owner.contextWords !== contextWords) return
+    if (marked.refused) {
+      owner.matcher = null
+      owner.matcherRefused()
+      return
+    }
+    seedSnippetTexts(marked.snippetTexts)
+    const toLocal = owner.mapTerms(marked.terms)
+    const byLine = new Map(marked.hits.map((h) => [h.lineId, h]))
     for (const hit of batch) {
+      // A line that is gone or does not match keeps what it had, and is not asked for again.
       const fresh = byLine.get(hit.lineId)
       if (fresh) {
         const marks = Array.from(fresh.snippetMarks ?? [])
@@ -197,30 +180,25 @@ async function relocateFor(owner: SnippetSearch, hits: readonly FullTextSearchRe
         hit.snippetFlags = fresh.snippetFlags
         hit.snippetMarks = marks
         hit.score = fresh.score
-      } else {
-        // A line that no longer passes keeps its old descriptor (the page filters it by distance); one that
-        // had none yet shows without a window rather than being asked again forever.
-        hit.snippetFlags = (hit.snippetFlags ?? 0) & ~SNIPPET_FLAG_PENDING
       }
-      hit.snippetDistance = now.d
-      hit.snippetContext = now.ctx
+      hit.snippetContext = contextWords
       snippetHtml.delete(hit)
     }
   }
 }
 
-/** Rows already on screen when the settings changed: located again, then shown. */
-const relocateQueue = new Set<FullTextSearchResult>()
-let relocateScheduled = false
-function queueRelocate(hit: FullTextSearchResult): void {
-  relocateQueue.add(hit)
-  if (relocateScheduled) return
-  relocateScheduled = true
+/** Rows already on screen that need marks: marked, then shown. */
+const markQueue = new Set<FullTextSearchResult>()
+let markScheduled = false
+function queueMarks(hit: FullTextSearchResult): void {
+  markQueue.add(hit)
+  if (markScheduled) return
+  markScheduled = true
   queueMicrotask(() => {
-    relocateScheduled = false
-    const hits = [...relocateQueue]
-    relocateQueue.clear()
-    void relocate(hits).then(() => ensureSnippets(hits)).catch(logged('fullTextSearchSnippets: relocate'))
+    markScheduled = false
+    const hits = [...markQueue]
+    markQueue.clear()
+    void markLines(hits).then(() => ensureSnippets(hits)).catch(logged('fullTextSearchSnippets: mark lines'))
   })
 }
 
@@ -282,8 +260,8 @@ function remember(row: FtsSnippetText, withContext: boolean, books: BookSummary[
  */
 export function snippetHtmlOf(hit: FullTextSearchResult): string | undefined {
   void snippetsVersion.value
-  if (needsRelocate(hit)) {
-    if (!isWaitingForIndex(hit)) queueRelocate(hit)
+  if (needsMarks(hit)) {
+    if (canMark(hit)) queueMarks(hit)
     return undefined
   }
   const cached = snippetHtml.get(hit)
@@ -481,10 +459,9 @@ async function fetchRows(batch: readonly RowAsk[]): Promise<void> {
  * fails, so the list mounts nothing rather than empty rows.
  */
 export async function ensureSnippets(hits: readonly FullTextSearchResult[], options: { lookahead?: boolean } = {}): Promise<void> {
-  // Descriptors located under other settings are located again first (their flags decide
-  // whether the text needs neighbour context).
-  const stale = hits.filter((hit) => needsRelocate(hit) && !isWaitingForIndex(hit))
-  if (stale.length) await relocate(stale)
+  // The marks first (their flags decide whether the text needs neighbour context).
+  const unmarked = hits.filter(canMark)
+  if (unmarked.length) await markLines(unmarked)
   const shown = !options.lookahead
   // A row still without its text after the waits (its line was asked as plain while it needs
   // context, or by a request that landed before it) is asked again; a line the service does

@@ -52,6 +52,9 @@ interface SearchStreamChunk {
   /** Once, before the first results: the identity of the index searched. The results, and their
    *  index positions, hold for it only. */
   indexStamp?: string | null
+  /** On the indexStamp frame: the search's matcher, saved. Kept with the results: rows shown later are
+   *  marked with it (fullTextSearchSnippets.ts). */
+  matcher?: Uint8Array | null
   /** On the indexStamp frame: the index changed since the held results (the call's indexStamp), so
    *  the service searches from the start and the held hits are dropped. */
   restarted?: boolean
@@ -227,7 +230,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       state.query,
       `d${state.maxWordDistance}`,
       state.requireOrdered ? 'ord' : '',
-      // No context size: it only shapes snippets, which are located again for the rows shown.
+      // No context size: it only shapes snippets, which are made again for the rows shown.
       // Results stream in the index's book order (catalog order unless the user made another
       // order the default); entries cached in another order must not match. Catalog keeps its
       // old part, so entries cached before index orders existed still match.
@@ -443,7 +446,6 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
   async function cancelSearch() {
     currentRunId++
     runningState = null
-    indexMoved = false   // whoever waited to look at it waits no more
     // Closing the stream IS the cancel — the service sees the broken connection.
     if (_streamAbort) {
       _streamAbort.abort()
@@ -486,6 +488,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     streamedOrder = acc
     heldStamp = resumeFrom ? resumeFrom.indexStamp : ''
     searchTerms = resumeFrom ? resumeFrom.terms : []
+    takeMatcher(resumeFrom?.matcher ?? null, true)
     streamedIn = indexBookOrder.value
     sortOrder.value = streamedIn   // each new search starts in streamed order; user re-sorts after
     searchError.value = null
@@ -503,7 +506,6 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
 
     const cacheKey = _buildCacheKey(state)
     if (pinOwner && !combined) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
-    updateSnippetSearch()
     const contextWords = settings.searchContextMarginWords
     // Every run is cached, batch by batch. One run while the index is still building is
     // marked so: a later visit shows it, then runs it again once the index is ready.
@@ -588,7 +590,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         }
         if (chunk.indexStamp) {
           heldStamp = chunk.indexStamp
-          if (!combined) cache.setIndexStamp(cacheKey, heldStamp)
+          if (chunk.matcher) takeMatcher(chunk.matcher.slice(), false)   // a copy: the frame's bytes are a view into all of it
+          if (!combined) cache.setIndex(cacheKey, heldStamp, snippetSearch.matcher)
         }
         if (chunk.stage) enterStage(chunk.stage)
         if (chunk.newTerms?.length) {
@@ -604,7 +607,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         const hits = chunk.results ?? []
         if (hits.length) {
           enterResultsStage()
-          takeArrived(hits, streamTermToLocal, state.maxWordDistance, contextWords, sortBitsOf)
+          takeArrived(hits, streamTermToLocal, contextWords, sortBitsOf)
           bookFlags.hits(hits)
           books?.hits(hits)
           for (const c of hits) acc.push(c) // spread-push would overflow on very large chunks
@@ -662,8 +665,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       const kept = acc.length - uncached.reduce((n, hits) => n + hits.length, 0)
       const soFar = kept > 0 && !combined && !bookFlags.unknown() ? heldEntry(acc.slice(0, kept)) : undefined
       goOn(interrupted, runId, () => executeSearch(q, soFar, state, true))
-    } else if (completed && !combined) afterRun(q)
-    else if (indexMoved) catchUp(q)
+    } else if (completed && !combined) void refine()   // the filter or the settings may have changed while it ran
   }
 
   function endRun() {
@@ -696,25 +698,12 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
 
   /** The held results as a run to continue: a stream resumed from them says if the index is another one. */
   function heldEntry(results: FullTextSearchResult[]): SearchCacheEntry {
-    return { results, terms: searchTerms, complete: false, indexingComplete: true, indexStamp: heldStamp }
-  }
-
-  /** A row was asked for and the index is no longer the held results' one. Looked at once per run, after the run. */
-  let indexMoved = false
-
-  /** A run is done: the filter, the settings or the index may have changed while it ran. */
-  function afterRun(q: string): void {
-    if (indexMoved) catchUp(q)
-    else void refine()
-  }
-
-  function catchUp(q: string): void {
-    bringUpToDate(q, currentRunId, true).catch((err) => console.error('[useFullTextSearch] update of the held results failed:', err))
+    return { results, terms: searchTerms, complete: false, indexingComplete: true, indexStamp: heldStamp, matcher: snippetSearch.matcher }
   }
 
   /** Arrived hits: their term ids (stream-local) rewritten onto the search's table, their sort bits, and
-   *  the settings their snippet was located under (rows shown under others locate it again). */
-  function takeArrived(hits: FullTextSearchResult[], streamTermToLocal: readonly number[], maxWordDistance: number,
+   *  the context size their snippet was made with, if they have one (else their row marks its line). */
+  function takeArrived(hits: FullTextSearchResult[], streamTermToLocal: readonly number[],
                        contextWords: number, sortBitsOf: (sortTerms: readonly number[]) => number) {
     const localOf = (id: number) => streamTermToLocal[id] ?? id
     for (const hit of hits) {
@@ -722,38 +711,37 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       for (let i = SNIPPET_MARK_STRIDE - 1; i < marks.length; i += SNIPPET_MARK_STRIDE) marks[i] = localOf(marks[i]!)
       hit.sortBits = sortBitsOf((hit.sortTerms ?? []).map(localOf))
       hit.sortTerms = undefined   // the bits now
-      hit.snippetDistance = maxWordDistance
-      hit.snippetContext = contextWords
+      hit.snippetContext = hit.snippetEnd > 0 ? contextWords : -1
     }
     registerSnippetHits(hits, snippetSearch)
   }
 
-  /** This search's current query and settings for the snippet builder (rows located under
-   *  others are located again), updated in place; its hits are registered to it. */
+  /** What this search's rows are marked with, updated in place; its hits are registered to it. */
   const snippetSearch: SnippetSearch = {
-    query: '', maxWordDistance: 10, requireOrdered: false, contextWords: 8, mapTerms,
-    get indexStamp() { return heldStamp },
-    indexChanged: () => {
-      if (indexMoved) return
-      indexMoved = true
-      if (!isSearching.value) catchUp(executedQuery.value)
+    contextWords: 8, matcher: null, mapTerms,
+    matcherRefused: () => {
+      if (isSearching.value) return   // the running search brings its own
+      const state = held.value
+      if (!matcherRestored || !state) {
+        console.error('[useFullTextSearch] the matcher of a search just run was refused')
+        return
+      }
+      executeSearch(executedQuery.value, undefined, state.scopes.length === 1 ? state : undefined, true)
+        .catch((err) => console.error('[useFullTextSearch] search for a new matcher failed:', err))
     },
-    whenIndexReady: () => {
-      const runId = currentRunId
-      return whenFullTextSearchIndex(isIndexSearchable, () => runId === currentRunId)
-    },
+  }
+  /** The matcher came from the cache, not from a search of this page: refused, one search brings a new one. */
+  let matcherRestored = false
+  function takeMatcher(matcher: Uint8Array | null, restored: boolean) {
+    snippetSearch.matcher = matcher
+    matcherRestored = restored
+    updateSnippetSearch()
   }
   function updateSnippetSearch() {
-    const state = held.value
-    if (state) {
-      snippetSearch.query = state.query
-      snippetSearch.requireOrdered = state.requireOrdered
-    }
-    snippetSearch.maxWordDistance = settings.searchMaxWordDistance
     snippetSearch.contextWords = settings.searchContextMarginWords
-    snippetSearchChanged(snippetSearch)
+    snippetSearchChanged()
   }
-  watch([searchMaxWordDistance, () => settings.searchContextMarginWords], updateSnippetSearch)
+  watch(() => settings.searchContextMarginWords, updateSnippetSearch)
 
   /**
    * Brings the held results up to the current query, filter and settings with the least work:
@@ -763,7 +751,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
    *  - a filter reaching books not held: only those books searched (FTS5 leaves the held
    *    scopes out), new hits merged in;
    *  - anything else (a narrower filter, a smaller distance, another context size): nothing
-   *    to search - the page filters the held hits and the shown rows locate their snippets again.
+   *    to search - the page filters the held hits, and for another context size the shown rows'
+   *    lines are marked again with the held matcher.
    */
   async function refine(): Promise<void> {
     const q = executedQuery.value
@@ -843,7 +832,6 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     streamedOrder = base
     resultsVersion.value++
     sortOrder.value = streamedIn
-    updateSnippetSearch()
     const contextWords = settings.searchContextMarginWords
     const fresh: FullTextSearchResult[] = []
     const streamTermToLocal: number[] = []
@@ -884,6 +872,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         if (chunk.bookFlags?.length) bookFlags.apply(chunk.bookFlags)
         books?.chains(chunk.bookChains)
         if (chunk.restarted) { restarted = true; abort.abort(); break }
+        // This run's own: every held hit matches under it too (the same words, a distance as large or larger).
+        if (chunk.matcher) takeMatcher(chunk.matcher.slice(), false)
         if (chunk.stage) enterStage(chunk.stage)
         if (chunk.newTerms?.length) streamTermToLocal.push(...mapTerms(chunk.newTerms))
         seedRows.references(chunk.seedReferences)
@@ -893,7 +883,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         const hits = chunk.results ?? []
         if (hits.length) {
           enterResultsStage()
-          takeArrived(hits, streamTermToLocal, state.maxWordDistance, contextWords, sortBitsOf)
+          takeArrived(hits, streamTermToLocal, contextWords, sortBitsOf)
           bookFlags.hits(hits)
           books?.hits(hits)
           for (const hit of hits) fresh.push(hit)
@@ -911,7 +901,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
           const cacheKey = _buildCacheKey(state)
           if (pinOwner) await cache.pin(pinOwner, cacheKey).catch(() => {/* non-fatal */})
           await cache.init(cacheKey, q, !isIndexing?.(), searchTerms).catch(() => {/* best-effort */})
-          cache.setIndexStamp(cacheKey, heldStamp)
+          cache.setIndex(cacheKey, heldStamp, snippetSearch.matcher)
           // In slices, as a stream writes them: chunks of a bounded size.
           for (let i = 0; i < streamedOrder.length; i += MERGE_CACHE_SLICE)
             cache.appendBatch(cacheKey, streamedOrder.slice(i, i + MERGE_CACHE_SLICE))
@@ -933,8 +923,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     if (isSuperseded()) return
     if (interrupted) return goOn(interrupted, runId, () => mergeSearch(q, base, state, options, true))
     if (restarted) return executeSearch(q, undefined, undefined, byItself)
-    if (held.value === state) afterRun(q)
-    else if (indexMoved) catchUp(q)
+    if (held.value === state) void refine()   // the filter or the settings may have changed while it ran
   }
 
   function clearSearch() {
@@ -981,10 +970,10 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     streamedIn = indexBookOrder.value   // the cache key carries the index order
     heldStamp = cached.indexStamp
     searchTerms = cached.terms
+    takeMatcher(cached.matcher, true)
     executedQuery.value = q
     held.value = state
     registerSnippetHits(cached.results, snippetSearch)
-    updateSnippetSearch()
     hasSearched.value = true
     searchError.value = null
     if (cached.indexingComplete && !cached.complete) {
@@ -995,7 +984,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     return true
   }
 
-  /** Held results, already shown (restored, or found to be of another index): once the index is ready and nothing
+  /** Restored results, already shown: once the index is ready and nothing
    *  changes it any more, its stamp is compared with theirs. Another index, or only a part of the hits (`complete`
    *  false): searched again, once. The same: brought to the current filter and settings (often nothing to do). */
   async function bringUpToDate(q: string, runId: number, complete: boolean): Promise<void> {
@@ -1015,7 +1004,6 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
         ? executeSearch(q, heldEntry(streamedOrder), state, true)
         : executeSearch(q, undefined, undefined, true)
     }
-    indexMoved = false
     return refine()
   }
 

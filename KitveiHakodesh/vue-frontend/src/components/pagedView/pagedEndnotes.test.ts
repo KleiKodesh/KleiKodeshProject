@@ -20,3 +20,18 @@ describe('withEndnotes: settledBlockCount', () => {
     expect(withEndnotes({ ...source, settledBlockCount: undefined }, endnotes).settledBlockCount).toBeUndefined()
   })
 })
+
+/** The endnotes weigh their own estimate, whatever the document's blocks do; its own array goes through as it is (another one is the index read again). */
+describe('withEndnotes: weights', () => {
+  it('the document\'s array, the endnotes past it by their estimate once they are there', () => {
+    let isComplete = false
+    const weights = new Int32Array(100)
+    const source = { weights, knownBlockCount: () => 100, isIndexComplete: () => isComplete } as unknown as PagedDocumentSource
+    const joined = withEndnotes(source, { count: () => 3 } as unknown as PagedEndnotes)
+    expect(joined.weights).toBe(weights)
+    expect(joined.weightPast).toBeUndefined()
+    isComplete = true
+    expect(joined.weights).toBe(weights)
+    expect(joined.weightPast).toBeGreaterThan(0)
+  })
+})

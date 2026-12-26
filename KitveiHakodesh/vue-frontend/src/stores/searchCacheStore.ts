@@ -10,6 +10,7 @@
  * is addressed by the small numeric id the meta carries:
  *   `search:meta:K`        — SearchCacheMeta (id, chunk count, flags, term table)
  *   `search:c:<id>:<i>`    — chunk i of the results, PACKED (see PackedChunk)
+ *   `search:c:<id>:matcher` — the search's saved matcher (Uint8Array), what restored rows are marked with
  *
  * SAVED AS IT STREAMS. Every chunk write is followed by a meta write counting it, so an
  * interrupted search (tab switched, app closed) reads back as the hits it had — the caller
@@ -46,6 +47,9 @@ export interface SearchCacheEntry {
   indexingComplete: boolean
   /** The index the hits came from (the stream's indexStamp): another one now = they are out of date. */
   indexStamp: string
+  /** The search's saved matcher (the stream's `matcher`): the rows not marked yet are marked with it. Null only
+   *  for a search that found nothing. */
+  matcher: Uint8Array | null
 }
 
 /** Small per-query record, always read first. */
@@ -58,18 +62,20 @@ interface SearchCacheMeta {
   indexingComplete: boolean
   /** The term table as of the last chunk written. */
   terms: string[]
-  /** Bytes of every chunk written so far. Missing on metas from before the size budget (0). */
+  /** Bytes of every chunk written so far, and of the matcher. Missing on metas from before the size budget (0). */
   bytes?: number
   /** The entry's chunks carry each hit's bookFlags (CACHE_FORMAT). A meta without it is from an
    *  older format: read as a miss (the caller searches again and overwrites it). */
   format?: number
   /** See SearchCacheEntry. A meta without it names no index: read as a miss. */
   indexStamp?: string
+  /** The matcher's part of `bytes`. */
+  matcherBytes?: number
 }
 
 /** Bumped when a stored hit gains data a reader needs: 2 = chunks carry bookFlags; 3 = every hit carries its real
- *  word distance (on an index with positions too) and its sort bits. */
-const CACHE_FORMAT = 3
+ *  word distance (on an index with positions too) and its sort bits; 4 = the search's matcher is kept beside the hits. */
+const CACHE_FORMAT = 4
 
 /**
  * One chunk of hits as COLUMNS of int32: IndexedDB's structured clone copies a typed array
@@ -90,7 +96,6 @@ interface PackedChunk {
   bookFlags: Int32Array
   /** Float64: an index position (up to the library's line count, kept exact). */
   indexPosition: Float64Array
-  snippetDistance: Int32Array
   snippetContext: Int32Array
   markEnds: Int32Array
   marks: Int32Array
@@ -102,7 +107,7 @@ export function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
     lineId: new Float64Array(n), bookId: new Float64Array(n), score: new Int32Array(n),
     distanceAndSortBits: new Int32Array(n), snippetStart: new Int32Array(n), snippetEnd: new Int32Array(n),
     snippetFlags: new Int32Array(n), bookFlags: new Int32Array(n), markEnds: new Int32Array(n),
-    indexPosition: new Float64Array(n), snippetDistance: new Int32Array(n), snippetContext: new Int32Array(n),
+    indexPosition: new Float64Array(n), snippetContext: new Int32Array(n),
   }
   let markCount = 0
   for (const hit of hits) markCount += hit.snippetMarks?.length ?? 0
@@ -119,8 +124,7 @@ export function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
     columns.snippetFlags[i] = hit.snippetFlags ?? 0
     columns.bookFlags[i] = hit.bookFlags ?? 0
     columns.indexPosition[i] = hit.indexPosition ?? 0
-    columns.snippetDistance[i] = hit.snippetDistance ?? 0
-    columns.snippetContext[i] = hit.snippetContext ?? 0
+    columns.snippetContext[i] = hit.snippetContext ?? -1
     const hitMarks = hit.snippetMarks ?? []
     marks.set(hitMarks, at)
     at += hitMarks.length
@@ -130,8 +134,8 @@ export function pack(hits: readonly FullTextSearchResult[]): PackedChunk {
 }
 
 function packedBytes(chunk: PackedChunk): number {
-  // Three 8-byte columns (ids, position), nine 4-byte columns, and the marks.
-  return chunk.lineId.byteLength * 3 + chunk.score.byteLength * 9 + chunk.marks.byteLength
+  // Three 8-byte columns (ids, position), eight 4-byte columns, and the marks.
+  return chunk.lineId.byteLength * 3 + chunk.score.byteLength * 8 + chunk.marks.byteLength
 }
 
 export function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): void {
@@ -149,7 +153,6 @@ export function unpackInto(chunk: PackedChunk, out: FullTextSearchResult[]): voi
       snippetFlags: chunk.snippetFlags[i]!,
       bookFlags: chunk.bookFlags[i]!,
       indexPosition: chunk.indexPosition[i]!,
-      snippetDistance: chunk.snippetDistance[i]!,
       snippetContext: chunk.snippetContext[i]!,
       // A view into the chunk's one marks array — no copy per hit.
       snippetMarks: chunk.marks.subarray(from, to),
@@ -244,6 +247,10 @@ function metaKey(query: string) {
 }
 function chunkKey(id: number, index: number) {
   return `${CHUNK_PREFIX}${id}:${index}`
+}
+
+function matcherKey(id: number) {
+  return `${CHUNK_PREFIX}${id}:matcher`
 }
 
 async function nextId(): Promise<number> {
@@ -389,9 +396,10 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     // No meta, one from before packed chunks (no id), or an older format: a miss — the caller searches.
     if (!meta || meta.id == null || meta.format !== CACHE_FORMAT || !meta.indexStamp) return null
     // Read every chunk in one go, concatenated in write order (the exact streamed order).
-    const chunks = await Promise.all(
-      Array.from({ length: meta.chunks }, (_, i) => idbGet<PackedChunk>(chunkKey(meta.id, i))),
-    )
+    const [matcher, ...chunks] = await Promise.all([
+      idbGet<Uint8Array>(matcherKey(meta.id)),
+      ...Array.from({ length: meta.chunks }, (_, i) => idbGet<PackedChunk>(chunkKey(meta.id, i))),
+    ])
     // Chunks written before the id columns were widened hold footnote hits with their
     // ids cut to 32 bits (such a result opened nothing): a miss, the caller searches.
     if (chunks.some((chunk) => chunk && !(chunk.lineId instanceof Float64Array))) return null
@@ -400,8 +408,9 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
       if (!chunk) break   // a missing chunk ends the readable prefix
       unpackInto(chunk, results)
     }
+    if (results.length && !matcher) return null   // their rows could not be marked
     void touchLru(key, displayQuery)
-    return { results, terms: meta.terms ?? [], complete: meta.complete, indexingComplete: meta.indexingComplete, indexStamp: meta.indexStamp }
+    return { results, terms: meta.terms ?? [], complete: meta.complete, indexingComplete: meta.indexingComplete, indexStamp: meta.indexStamp, matcher: matcher ?? null }
   }
 
   /** Start a fresh entry for a new search (any earlier one under this key is dropped). */
@@ -430,10 +439,17 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     return true
   }
 
-  /** The index the active search reads, told before its first hits: stored with the next chunk (or
-   *  the complete mark). */
-  function setIndexStamp(key: string, indexStamp: string): void {
-    if (activeWrite?.key === key) activeWrite.meta.indexStamp = indexStamp
+  /** The index the active search reads and the search's matcher, told before its first hits: the stamp is stored
+   *  with the next chunk (or the complete mark), the matcher as its own record, once. */
+  function setIndex(key: string, indexStamp: string, matcher: Uint8Array | null): void {
+    if (activeWrite?.key !== key) return
+    const { meta } = activeWrite
+    meta.indexStamp = indexStamp
+    if (!matcher) return
+    // A resumed search gives it again: written over, counted once.
+    meta.bytes = (meta.bytes ?? 0) - (meta.matcherBytes ?? 0) + matcher.byteLength
+    meta.matcherBytes = matcher.byteLength
+    enqueueWrite(() => idbSet(matcherKey(meta.id), matcher))
   }
 
   /**
@@ -535,5 +551,5 @@ export const useSearchCacheStore = defineStore('searchCache', () => {
     return unique
   }
 
-  return { get, init, resume, setIndexStamp, appendBatch, flush, markComplete, clear, remove, getRecentQueries, pin, unpin, unpinAllWithPrefix, pinnedKey }
+  return { get, init, resume, setIndex, appendBatch, flush, markComplete, clear, remove, getRecentQueries, pin, unpin, unpinAllWithPrefix, pinnedKey }
 })

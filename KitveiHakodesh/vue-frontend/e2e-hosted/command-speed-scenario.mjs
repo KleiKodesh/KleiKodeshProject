@@ -132,7 +132,7 @@ const COMMANDS = [
   { id: 'delete table', scopes: ['cell'], tab: 'insert', button: 'delete-table', monaco: 'deleteLine', monacoScope: 'table' },
 ]
 
-/** In the Pages view each undo of any edit takes the same way (the whole document laid out again, seconds), so it is timed for these only. */
+/** In the Pages view each undo of any edit takes the same way, so it is timed for these only. */
 const UNDONE_IN_PAGES = ['type a letter / caret', 'Enter / caret', 'cut (keys) / lines', 'paste 5 paragraphs (keys) / caret', 'bold (keys) / word', 'align centre (keys) / caret', 'list / lines', 'insert table 3x3 / caret', 'table row below / cell']
 
 /** In our page: what the meter looks at, when the editor is idle, and how a selection is put. */
@@ -232,11 +232,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
 
   const scrollTo = async (block) => {
     const isDrawn = () => page.evaluate((b) => window.__speedMeter.rows().some((row) => row.index === b), block)
-    for (let i = 0; i < 5; i++) {      // asked again: a jump made while a view just opened is still coming up is lost
-      await page.evaluate((b) => window.__fastDocViewTest.scrollToBlock(b), block)
-      if (await waitFor(`block ${block} drawn`, isDrawn, 5_000).then(() => true, () => false)) break
-    }
-    if (!await isDrawn()) {
+    await page.evaluate((b) => { void window.__fastDocViewTest.scrollToBlock(b) }, block)
+    if (!await waitFor(`block ${block} drawn`, isDrawn, 15_000).then(() => true, () => false)) {
       // a reader's blank screen, or a fault of this test: what is on the screen, and what the view says of itself
       const seen = await page.evaluate(() => {
         const viewport = [...document.querySelectorAll('.windowed-scroller-viewport')].find((one) => one.getBoundingClientRect().height > 0)
@@ -251,7 +248,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       const { search, ...told } = await state()
       log(`NOT DRAWN block ${block}: the jump answered ${answer}; ${JSON.stringify(seen)}; state ${JSON.stringify(told).slice(0, 1500)}; pages ${JSON.stringify(await pages())}`)
       await page.screenshot({ path: path.join(artifacts, `not-drawn-${block}-${Date.now()}.png`) }).catch(() => {})
-      throw new Error(`block ${block} not drawn after 5 jumps`)
+      throw new Error(`block ${block} not drawn after a jump`)
     }
     // the Pages view's jump shows the block's page from its top: the block itself brought up, as the reader who edits it sees it
     if (view === 'pages' && await pages()) {
@@ -390,13 +387,14 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     if (on) await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.isLaidOut()), 120_000)
   }
   /**
-   * The Pages view after a round. An undo there drops every page and leaves the whole document to idle passes for minutes, so the next
-   * round would be timed beside them. `restore` (the block count and the texts kept): the undo made in the file and the blocks read again;
+   * The Pages view after a round. `undo`: undone there (timeCommand's undoesLast), and the layout waited for, so the next round is
+   * not timed beside its idle passes. `restore` (the block count and the texts kept): the undo made in the file and the blocks read again;
    * else: undone in the flow view and the pages laid out afresh.
    */
   const afterPagesRound = (how, top, isNote = false) => async (isUndone) => {
     if (isNote) await page.keyboard.press('Escape')
-    if (how === 'restore') {
+    if (how === 'undo') await waitFor('the layout settled', () => page.evaluate(() => window.__speedMeter.isLaidOut()), 60_000)
+    else if (how === 'restore') {
       const told = await page.evaluate(async ([first, last]) => {
         const undone = await window.__fastDocViewTest.serviceEdit({ action: 'undo' })
         await window.__fastDocViewTest.refetchRange(first, last)
@@ -445,14 +443,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       await page.evaluate((path) => { const { tabStore } = window.__khTest; tabStore.activeTabId = tabStore.tabs.find((one) => one.localFilePath === path).id }, file)
       await waitFor('the document shown again', async () => (await state())?.isIndexComplete, 60_000)
       await cleaned(blocks)
-      throw new Error(`Ctrl+U in the text opened ${after.at(-1)}: the app's keys are taken in the Pages view too (useAppTitleBarShortcuts.ts isTextEditingKey knows only the flow view's host)`)
+      throw new Error(`Ctrl+U in the text opened ${after.at(-1)}: the app took a key of the text (useAppTitleBarShortcuts.ts isTextEditingKey)`)
     })
-    // The app acts on Ctrl+B, E, M... there besides the text (it folds its bars, which lays the pages out again). Timed as for a reader who
-    // unbound those app keys in Settings: the command alone. Ctrl+U and Ctrl+Shift+V are fixed keys: the button, and left out.
-    await page.evaluate((ids) => {
-      const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('shortcuts')
-      for (const id of ids) store.clear(id)
-    }, ['view.toolbar', 'view.theme', 'view.zoomIn', 'view.appBar', 'nav.addressBar', 'nav.mainMenu', 'nav.sidebar', 'doc.notes', 'doc.cleanText', 'widget.biographies'])
   }
 
   let tab = 'home'
@@ -482,7 +474,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     try {
       return await timeCommand({
         page, rounds, type: command.key ? 'keydown' : command.strip === 'zoom-in' ? 'pointerdown' : 'click', firstFrame: command.firstFrame,
-        undoable: how === 'undo' && command.undoable !== false, undoesLast: view === 'flow',
+        undoable: how === 'undo' && command.undoable !== false, undoesLast: view === 'flow' || how === 'undo',
         select: async () => { if (command.side) { await scrollTo(top); await settled() } await select(scope) },
         prepare: press(command, scope),
         beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
@@ -503,8 +495,6 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const callsOf = (rounds) => [...rounds].sort((a, b) => a.ms - b.ms)[rounds.length >> 1].calls
   const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
   const wanted = COMMANDS.filter((command) => !only || only.test(command.id))
-    .filter((command) => view === 'flow' || !command.painted)       // Ctrl+Shift+C / V are the app's there (see "the text's own keys")
-    .map((command) => view === 'pages' && command.key === 'Control+u' ? { ...command, key: undefined, button: 'underline' } : command)
   /** Pages: the commands that keep the texts and the count first, on a layout no undo has dropped. */
   const isInPlace = (command) => ['mark', 'lineMark', 'indent', 'outdent'].includes(command.monaco) && !command.strip && !command.tab
   const jobs = wanted.flatMap((command) => command.scopes.map((scope) => ({ command, scope, how: view === 'flow' || UNDONE_IN_PAGES.includes(`${command.id} / ${scope}`) ? 'undo' : isInPlace(command) ? 'restore' : 'afresh' })))
@@ -551,7 +541,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       }
       if (told.length) throw new Error(`over Monaco: ${told.join('; ')}`)
       return `ours / Monaco ms: ${shown.join(', ')}`
-    }, 600_000)
+    }, 600_000)      // (its rounds end sooner by themselves: timeCommand; a check that ends here stops the checks after it)
     fs.writeFileSync(path.join(artifacts, `command-speed-${part}.json`), JSON.stringify({ part, monaco, results, failures }, null, 1))
   }
 

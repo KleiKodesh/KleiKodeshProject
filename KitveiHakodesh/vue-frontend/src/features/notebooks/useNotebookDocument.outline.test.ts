@@ -6,7 +6,7 @@ const told = vi.hoisted(() => vi.fn())
 vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: vi.fn(async () => ({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false })) }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), noteContentChanged: told })),
+  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: told })),
 }))
 
 import { useNotebookDocument } from './useNotebookDocument'

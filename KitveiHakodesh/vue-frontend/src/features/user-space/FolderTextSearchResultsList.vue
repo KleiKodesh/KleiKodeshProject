@@ -38,6 +38,8 @@ const props = defineProps<{
   version: number
   /** Bumped when the rows are REBUILT (a new search, a restore, a filter change): the highlight and the scroller start over. */
   generation: number
+  /** The generation whose rows took the shown ones' place (a restored search brought up to date): the list stays where the reader is. */
+  placeKeptIn?: number
   query: string
   zoom?: number
   isSearching?: boolean
@@ -48,6 +50,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean, openInNewTab: boolean]
   saveScroll: [pos: { scrollIndex: number; scrollOffset: number }]
+  /** The reader asks for the search again, from a row whose file (`path`) changed since. */
+  searchAgain: [path: string]
 }>()
 
 /** Chunks decoded ahead of the window, in the direction the reader scrolls (the next window then mounts at once). */
@@ -69,6 +73,11 @@ const scrollerStart = shallowRef(props.initialIndex == null ? TOP : { index: pro
 function onScrollerOpened() {
   scrollerStart.value = TOP
 }
+// before the rebuilt list is drawn: the scroller still shows the old rows
+watch(() => props.generation, (generation) => {
+  const place = generation === props.placeKeptIn ? captureScrollPos() : null
+  if (place) scrollerStart.value = { index: place.scrollIndex, offsetPx: place.scrollOffset }
+})
 
 // Torat Emet files and folders show their Hebrew names (Core LocalPathDisplay), as everywhere else; display only.
 const pathDisplay = useLocalPathDisplayStore()
@@ -134,6 +143,7 @@ function askTocPaths(start: number, end: number) {
   const pages: { path: string; page: number }[] = []
   const blocks: { path: string; block: number }[] = []
   for (let row = start; row < Math.min(end, rowCount.value); row++) {
+    if (props.results.isFileChanged(row)) continue   // its place was one in the file as it was
     const at = props.results.blockOf(row)
     if (isPdfRow(row)) { if (at > 0) pages.push({ path: props.results.pathOf(row), page: at }) }
     else if (props.results.isIndexed(row) && !props.results.isPending(row) && at >= 0) blocks.push({ path: props.results.pathOf(row), block: at })
@@ -143,6 +153,7 @@ function askTocPaths(start: number, end: number) {
 }
 /** A row's header path: a PDF row's TOC or page number (pdfHeaderPath), another file's TOC over its block ('' = none). */
 function headerPath(index: number): string {
+  if (props.results.isFileChanged(index)) return ''
   if (isPdfRow(index)) return pdfHeaderPath(index)
   const block = props.results.blockOf(index)
   return !props.results.isIndexed(index) || props.results.isPending(index) || block < 0 ? '' : toc.blockTocPathOf(props.results.pathOf(index), block) ?? ''
@@ -184,8 +195,9 @@ function pdfHeaderPath(index: number): string {
   return toc.tocPathOf(props.results.pathOf(index), page) || i18n.t('userSpace.folderSearchPdfPage', { page })
 }
 
-/** A PDF hit (a pending hit is known by its file's extension until its snippet says so). */
+/** A PDF hit (a pending hit is known by its file's extension until its snippet says so). Not one whose file changed: there is no page to show. */
 function isPdfRow(index: number): boolean {
+  if (props.results.isFileChanged(index)) return false
   return props.results.isPdfPage(index) || (props.results.isPending(index) && /\.pdf$/i.test(props.results.pathOf(index)))
 }
 /** PDF rows the reader switched to their text (the T button); the others show the page strip. */
@@ -270,6 +282,13 @@ async function openRow(index: number, openInNewTab = false) {
   if (props.results.isPending(index)) {
     try { await props.results.loadSnippets(index, index + 1) } catch (e) { logError('folder search: the opened row', e) }
     if (props.results.isPending(index)) return
+  }
+  if (props.results.isFileChanged(index)) {
+    // the hit's place is not known in the file as it is now: it opens at its start
+    const path = props.results.pathOf(index)
+    const isPdf = /\.pdf$/i.test(path)
+    emit('open', path, isPdf ? 1 : 0, false, isPdf, openInNewTab)
+    return
   }
   emit('open', props.results.pathOf(index), props.results.blockOf(index), props.results.isNote(index), props.results.isPdfPage(index), openInNewTab)
 }
@@ -438,7 +457,7 @@ function markedHtml(row: number): string {
               </button>
             </template>
             <button
-              v-else-if="!results.isNote(index)"
+              v-else-if="!results.isNote(index) && !results.isFileChanged(index)"
               class="row-mode-btn row-mode-btn--next"
               :title="filePreview.previewOf(results.globalRow(index)) ? $t('fullTextSearch.list.closePreview') : $t('fullTextSearch.list.showMore')"
               :disabled="results.isPending(index) || results.blockOf(index) < 0"
@@ -448,8 +467,11 @@ function markedHtml(row: number): string {
               <IconEye24Regular v-else />
             </button>
           </template>
+          <button v-if="results.isFileChanged(index)" class="file-changed-btn" type="button" @click.stop="emit('searchAgain', results.pathOf(index))" @auxclick.stop>
+            {{ $t('userSpace.folderSearchFileChanged') }}
+          </button>
           <FullTextSearchResultPreview
-            v-if="!isPdfRow(index) && filePreview.previewOf(results.globalRow(index))"
+            v-else-if="!isPdfRow(index) && filePreview.previewOf(results.globalRow(index))"
             :state="filePreview.previewOf(results.globalRow(index))!"
             :render-html="renderPreviewHtml"
             :load-above="() => filePreview.loadAbove(results.globalRow(index))"
@@ -516,6 +538,17 @@ function markedHtml(row: number): string {
   height: 1.1em;
   display: block;
   color: inherit;
+}
+.file-changed-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+.file-changed-btn:hover {
+  text-decoration: underline;
 }
 .note-label {
   display: block;

@@ -1,0 +1,14 @@
+{
+ "format": 1,
+ "id": "tiny-test-model",
+ "cleaner": "pardes-clean-1",
+ "dimension": 16,
+ "onnx": "model.onnx",
+ "tokenizer": "tokenizer.json",
+ "output": "sentence_embedding",
+ "queryPrefix": "",
+ "queryMaxTokens": 64,
+ "attribution": "test",
+ "onnxSha256": "f14ffb1513d739d91baab2d71557bfb3d86979c9655e141e97c1c6994d936bca",
+ "tokenizerSha256": "cab3fef1b95cd877d3187a619e0228e3356e0bdf4c62d4d64c80af5fa332d840"
+}

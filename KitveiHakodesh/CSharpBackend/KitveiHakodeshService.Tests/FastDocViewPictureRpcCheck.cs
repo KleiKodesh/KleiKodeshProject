@@ -47,7 +47,7 @@ public static class FastDocViewPictureRpcCheck
                 int blockCount = documents.Open(work).BlockCount;
                 var pictureIds = new List<string>();
                 for (int first = 0; first < blockCount && pictureIds.Count < 50; first += FastDocViewOpenDocuments.MaxBlocksPerRequest)
-                    foreach (FastDocViewBlock block in documents.Blocks(id, first, FastDocViewOpenDocuments.MaxBlocksPerRequest))
+                    foreach (FastDocViewBlock block in documents.Blocks(id, first, FastDocViewOpenDocuments.MaxBlocksPerRequest).Blocks)
                         foreach (Match match in PictureId.Matches(block.Html))
                         {
                             pictureIds.Add(System.Net.WebUtility.HtmlDecode(match.Groups[1].Value));

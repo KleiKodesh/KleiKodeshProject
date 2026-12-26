@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FastDocView.Docx;
 using KitveiHakodesh.Core.Common;
 
 namespace KitveiHakodesh.Core.Notebooks;
@@ -105,6 +106,16 @@ public sealed class NotebookBackupRun(INotebookBackupTarget target, string state
             {
                 result.Skipped.Add(relative);
             }
+        }
+        // missing under its name while a save swaps it, or because one was cut short (it comes back at its next opening): not deleted.
+        var found = files.Select(f => f.RelativePath).Concat(result.Skipped).ToHashSet(StringComparer.Ordinal);
+        foreach (string relative in state.Files.Keys.Where(key => !found.Contains(key)))
+        {
+            string fullPath = Path.Combine(folder, relative);
+            bool isMissing;
+            try { isMissing = !DocxSetAside.IsThereOrComesBack(fullPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { isMissing = false; }      // its folder does not answer: not known to be deleted
+            if (!isMissing) result.Skipped.Add(relative);
         }
         return files;
     }

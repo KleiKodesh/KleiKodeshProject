@@ -327,7 +327,13 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 OtzariaExtrasIndex.Remove(_extrasFolder, ct);
             }
             if (_extrasFolder == null || libraries.Count == 0) { _extrasReady = true; return; }
-            if (OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries)) { _extrasReady = true; return; }
+            if (OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries))
+            {
+                _extrasReady = true;   // searchable meanwhile
+                try { if (OtzariaExtrasIndex.FinishMerge(_extrasFolder, ct)) DropReader(); }
+                catch (SeforimEngineException ex) { _log(FtsIndexLogLevel.Warning, "FTS (Otzaria's index): merging the extra libraries' index failed", ex); }
+                return;
+            }
             _extrasReady = false;
             Changed();
             _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): building the extra libraries' index in " + _extrasFolder, null);

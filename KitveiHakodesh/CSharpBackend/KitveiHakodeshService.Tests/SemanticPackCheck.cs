@@ -26,6 +26,8 @@ internal static class SemanticPackCheck
         string root = Path.Combine(AppContext.BaseDirectory, "semantic-pack-selftest");
         if (Directory.Exists(root)) Directory.Delete(root, true);
         Directory.CreateDirectory(root);
+        // The app's own folder (read once by the process, so set before anything asks for it).
+        Environment.SetEnvironmentVariable("KHS_APP_ROOT", Path.Combine(root, "app"));
         try
         {
             Console.WriteLine("== Library kinds");
@@ -35,9 +37,10 @@ internal static class SemanticPackCheck
             Console.WriteLine("== Otzaria vector sets");
             Otzaria(root);
             Console.WriteLine("== Otzaria catalog");
-            Catalog(root);
+            Catalog();
             Console.WriteLine("== Install from a folder (Otzaria mirror)");
             FolderInstall(root);
+            _failures += SemanticPackLifecycleCheck.Run();
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
         Console.WriteLine(_failures == 0 ? "SEMANTIC-PACK: PASS" : $"SEMANTIC-PACK: FAIL ({_failures})");
@@ -152,34 +155,28 @@ internal static class SemanticPackCheck
         WriteSet(new JsonObject { ["name"] = "unknown-model" }, 12);
         Check(OtzariaSemanticPack.HoldsAnotherAppsSet(db), "unknown model = another app's set");
         Check(!OtzariaSemanticPack.IsOurs(db), "Otzaria's set is not ours");
-        bool refused = false;
-        try { OtzariaSemanticPack.RefuseAnotherAppsSet(db); } catch (InvalidOperationException) { refused = true; }
-        Check(refused, "install over Otzaria's set is refused");
         Check(OtzariaSemanticPack.Status(db).ProblemCode == OtzariaSemanticPack.OtherModelCode, "status code: other model");
 
-        // A Meivin set Otzaria installed: its own model is the one wanted (Otzaria updates it).
+        // A Meivin set Otzaria installed.
         WriteSet(JsonNode.Parse(OtzariaSemanticModel.Meivin.IdentityJson)!, 12);
         var (version, of) = OtzariaSemanticPack.InstalledVectors(db);
         Check(version == 12 && of == OtzariaSemanticModel.Meivin, "Meivin set recognised");
         Check(!OtzariaSemanticPack.HoldsAnotherAppsSet(db), "a known model's set is not another app's");
-        Check(OtzariaSemanticPack.WantedModels(db) is [var w] && w == OtzariaSemanticModel.Meivin, "Otzaria's set: its own model wanted");
 
-        // The same set marked as installed by this app: ours, and the catalog's model is wanted (model switch).
+        // The same set marked as installed by this app: ours.
         File.WriteAllText(Path.Combine(vectors, OtzariaSemanticPack.OwnerMarkName), OtzariaSemanticPack.SetStamp(db));
         Check(OtzariaSemanticPack.IsOurs(db), "our mark matching CURRENT = ours");
-        Check(OtzariaSemanticPack.WantedModels(db) is [var p] && p == OtzariaSemanticModel.Preferred, "ours: the catalog's model wanted");
         // Otzaria then installs its own set (new CURRENT): no longer ours.
         File.WriteAllText(Path.Combine(vectors, "CURRENT"), """{"set":"set.json","by":"otzaria"}""");
         Check(!OtzariaSemanticPack.IsOurs(db), "a new CURRENT by Otzaria = Otzaria's again");
     }
 
-    private static void Catalog(string root)
+    private static void Catalog()
     {
         var c = OtzariaSemanticCatalog.Parse(OtzariaSemanticCatalog.Bundled);
         Check(c.Revision >= 1 && c.Profiles.Count > 0, "bundled catalog parses");
-        Check(c.Recommended == null || c.Preferred != null, "recommended profile exists");
+        Check(c.Recommended == null || c.Profiles.ContainsKey(c.Recommended), "recommended profile exists");
         Check(c.Profiles.Values.Any(p => OtzariaSemanticModel.FromCatalog(p).Runnable), "a bundled profile is runnable");
-        Check(OtzariaSemanticModel.Preferred.Runnable, "the preferred model is runnable");
         static bool Rejects(string json)
         {
             try { OtzariaSemanticCatalog.Parse(json); return false; }
@@ -202,79 +199,52 @@ internal static class SemanticPackCheck
         var known = c.Profiles.Values.First();
         var newer = known with { Id = known.Id + "-selftest-newer", TextVersion = 9 };
         Check(!OtzariaSemanticModel.FromCatalog(newer).Runnable, "unknown text version = not runnable (app update)");
-        Check(OtzariaSemanticModel.RecommendedNeedingUpdate(c) == null, "bundled catalog: recommended model runnable, no update asked");
-        // The catalog recommends a model this app cannot run: search stays on the runnable model, the tab asks for an app update.
-        var ahead = new OtzariaSemanticCatalog.Catalog(c.Revision + 1, newer.Id, c.ReplaceLegacySelection,
-            new Dictionary<string, OtzariaSemanticCatalog.Profile>(c.Profiles) { [newer.Id] = newer }, c.RawJson);
-        Check(OtzariaSemanticModel.RecommendedNeedingUpdate(ahead) == OtzariaSemanticModel.FromCatalog(newer), "unrunnable recommended model detected");
-        string aheadDb = Db(Path.Combine(root, "otzaria-ahead", "books"));
-        var noSet = OtzariaSemanticPack.Status(aheadDb, ahead);
-        Check(!noSet.Installed && noSet.ProblemCode == null, "no set: not installed is the reason, no app-update notice over it");
-        // A runnable Meivin set and its model in place: search works, and the notice is shown beside it.
-        string vectors = OtzariaSemanticPack.VectorsDir(aheadDb);
-        Directory.CreateDirectory(vectors);
-        File.WriteAllText(Path.Combine(vectors, "set.json"), new JsonObject
-        {
-            ["library_version"] = 12,
-            ["identity"] = new JsonObject { ["model"] = JsonNode.Parse(OtzariaSemanticModel.Meivin.IdentityJson) },
-        }.ToJsonString());
-        File.WriteAllText(Path.Combine(vectors, "CURRENT"), """{"set":"set.json"}""");
-        string modelDir = OtzariaSemanticPack.ModelDir(aheadDb, OtzariaSemanticModel.Meivin);
-        Directory.CreateDirectory(modelDir);
-        foreach (var f in new[] { OtzariaSemanticModel.Meivin.GraphFileName, "tokenizer.json", "model.json" })
-            File.WriteAllText(Path.Combine(modelDir, f), "");
-        var plain = OtzariaSemanticPack.Status(aheadDb, c);
-        Check(plain.Installed && plain.Fits && plain.ProblemCode == null, "Meivin set in place, bundled catalog: searches, no problem");
-        var notice = OtzariaSemanticPack.Status(aheadDb, ahead);
-        Check(notice.ProblemCode == OtzariaSemanticPack.NeedsAppUpdateCode && notice.Installed && notice.Fits
-              && notice.ModelId == OtzariaSemanticModel.Meivin.FamilyId,
-            "recommended model not runnable: app-update notice, Meivin still searches");
         Check(OtzariaSemanticModel.FromCatalog(known) == OtzariaSemanticModel.FromCatalog(known), "one model object per profile id");
     }
 
-    /// <summary>Install from a mirror folder (SemanticFolderInstall): the guards before the engine (no mirror, not an
+    /// <summary>Install from a mirror folder (SemanticVectorsInstall): the guards before the engine (no mirror, not an
     /// Otzaria library, a tandem target), then the engine's check-only and install on a stand-in mirror that lists
     /// nothing: a clear error code, nothing written.</summary>
     private static void FolderInstall(string root)
     {
         string db = OtzariaVersioned(Db(Path.Combine(root, "folder", "otzaria-lib", "books")));
-        string target = Path.Combine(root, "folder", "app", SemanticFolderInstall.FolderName);
+        string target = Path.Combine(root, "folder", "app", SemanticVectorsInstall.FolderName);
         string empty = Path.Combine(root, "folder", "not-a-mirror");
         Directory.CreateDirectory(empty);
-        var p = SemanticFolderInstall.Check(db, empty, target);
+        var p = SemanticVectorsInstall.Check(db, empty, target: target);
         Check(!p.Ok && p.ErrorCode == "noMirror", "a folder without otzaria-mirror-api.json -> noMirror (" + p.ErrorCode + ")");
 
         string mirror = Path.Combine(root, "folder", "mirror");
         Directory.CreateDirectory(mirror);
-        File.WriteAllText(Path.Combine(mirror, SemanticFolderInstall.MirrorIndexName),
+        File.WriteAllText(Path.Combine(mirror, SemanticVectorsInstall.MirrorIndexName),
             """{"formatVersion":1,"repositories":{},"files":{}}""");
         string pardes = Db(Path.Combine(root, "folder", "io.github.efrul.pardes"));
-        p = SemanticFolderInstall.Check(pardes, mirror, target);
+        p = SemanticVectorsInstall.Check(pardes, mirror, target: target);
         Check(!p.Ok && p.ErrorCode == "notOtzariaLibrary", "a Pardes library -> notOtzariaLibrary (" + p.ErrorCode + ")");
-        p = SemanticFolderInstall.Check("", mirror, target);
+        p = SemanticVectorsInstall.Check("", mirror, target: target);
         Check(!p.Ok && p.ErrorCode == "noLibrary", "no library -> noLibrary (" + p.ErrorCode + ")");
 
         // Never into Otzaria's own vectors folder, nor into the mirror itself.
-        p = SemanticFolderInstall.Check(db, mirror, OtzariaSemanticPack.VectorsDir(db));
+        p = SemanticVectorsInstall.Check(db, mirror, target: OtzariaSemanticPack.VectorsDir(db));
         Check(!p.Ok && p.ErrorCode == "tandem", "target = Otzaria's vectors folder -> tandem (" + p.ErrorCode + ")");
-        p = SemanticFolderInstall.Check(db, mirror, mirror);
+        p = SemanticVectorsInstall.Check(db, mirror, target: mirror);
         Check(!p.Ok && p.ErrorCode == "tandem", "target = the mirror folder -> tandem (" + p.ErrorCode + ")");
         Check(!Directory.Exists(OtzariaSemanticPack.VectorsDir(db)), "nothing written into Otzaria's folder");
 
         // The engine on a mirror that lists nothing: a plan error (never the network), no exception, nothing written.
-        p = SemanticFolderInstall.Check(db, mirror, target);
+        p = SemanticVectorsInstall.Check(db, mirror, target: target);
         Console.WriteLine($"    engine check: ok={p.Ok} code={p.ErrorCode} error={p.Error}");
         Check(!p.Ok && p.ErrorCode != null, "an empty mirror -> the check fails with a code");
         Check(!Directory.Exists(target), "check only: nothing written");
         var phases = new List<SemanticPackProgress>();
-        SemanticFolderInstall.Install(db, mirror, phases.Add, CancellationToken.None, target);
+        SemanticVectorsInstall.Install(db, mirror, phases.Add, CancellationToken.None, target: target);
         var last = phases[^1];
         Console.WriteLine($"    engine install: {string.Join(" > ", phases.Select(x => x.Phase).Distinct())} code={last.ErrorCode} error={last.Error}");
         Check(last.Phase == "failed" && last.ErrorCode != null, "an empty mirror -> the install fails with a code");
         using var stop = new CancellationTokenSource();
         stop.Cancel();
         phases.Clear();
-        SemanticFolderInstall.Install(db, mirror, phases.Add, stop.Token, target);
+        SemanticVectorsInstall.Install(db, mirror, phases.Add, stop.Token, target: target);
         Check(phases[^1].Phase is "cancelled" or "failed", "a cancelled install ends (" + phases[^1].Phase + ")");
     }
 }

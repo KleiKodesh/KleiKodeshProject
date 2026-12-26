@@ -21,7 +21,8 @@ export interface FullTextSearchResult {
    *  snippet again never changes it. */
   wordDistance: number
   /**
-   * Snippet DESCRIPTOR over the MATCHED LINE's text, located once by the search: the raw
+   * Snippet DESCRIPTOR over the MATCHED LINE's text, located by the search or, when its row is shown, read off the
+   * text with the search's saved matcher (snippetEnd 0 on the wire: not located yet): the raw
    * window [snippetStart, snippetEnd) with `snippetMarks` highlighted — flat (start, length,
    * termId) triples (SNIPPET_MARK_STRIDE), the term id naming which term that mark matched.
    * Rebuilt on demand for rendered rows by fullTextSearchSnippets.ts.
@@ -38,9 +39,8 @@ export interface FullTextSearchResult {
   /** The line's position in the index (the streamed order). Held results are keyed by it: a
    *  widened or loosened search skips them and its new hits merge in by it. */
   indexPosition: number
-  /** The word distance and context size the snippet descriptor was located under (set when the
-   *  hit arrives). A row shown under other settings has its descriptor located again. */
-  snippetDistance: number
+  /** The words of context the snippet descriptor was made with (set when the hit arrives); -1 = it has none yet.
+   *  A row shown with another number has its line marked again. */
   snippetContext: number
   /** On the wire only: the term id of each matched word in that window, document order, no context
    *  word. Becomes sortBits when the hit arrives, then goes. */
@@ -59,10 +59,6 @@ export const SNIPPET_FLAG_LEADING_ELLIPSIS = 1
 export const SNIPPET_FLAG_TRAILING_ELLIPSIS = 2
 /** The window holds fewer words than the requested context: shown with its neighbour lines as plain context. */
 export const SNIPPET_FLAG_SHORT = 4
-/** The hit has no descriptor yet (Otzaria's shared index: the engine decided the hit from the index
- *  positions; its window is located when its row is shown, ftsEvaluateLines with its index position).
- *  Its word distance and sort terms are final. */
-export const SNIPPET_FLAG_PENDING = 8
 /** Ints per entry of `snippetMarks`: start, length, termId. */
 export const SNIPPET_MARK_STRIDE = 3
 

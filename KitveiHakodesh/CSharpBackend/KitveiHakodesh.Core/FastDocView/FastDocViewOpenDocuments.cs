@@ -88,6 +88,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 Title = (document as global::FastDocView.IWordDocumentWithTitle)?.DocumentTitle,
                 Sections = sections,
                 SectionsVersion = 1,
+                FileStamp = (document as global::FastDocView.Docx.DocxWindowedDocument)?.FileStamp,
             };
         });
     }
@@ -137,7 +138,12 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         return true;
     }
 
-    public List<FastDocViewBlock> Blocks(string documentId, int first, int count) =>
+    /// <summary>Per open copy: how many changes were made to it (none: 0). Read and raised under the copy's lock; a page tells by it which of its
+    /// edits a blocks reply holds. Each open copy counts its own: one another process or window opened is another copy.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _versions = new(StringComparer.Ordinal);
+
+    /// <summary>The blocks and the copy's version they were read at, in one step under its lock.</summary>
+    public FastDocViewBlocks Blocks(string documentId, int first, int count) =>
         Use(documentId, document =>
         {
             int start = Math.Max(0, first);
@@ -150,9 +156,10 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
                 var notes = new List<FastDocViewNote>(block.Notes.Count);
                 foreach (WordDocumentNoteHtml note in block.Notes)
                     notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Provisional = note.IsProvisional });
-                blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional });
+                blocks.Add(new FastDocViewBlock { Index = block.BlockIndex, Kind = BlockKindName(block.Kind), Html = block.Html, Notes = notes, Provisional = block.IsProvisional,
+                    List = block.ListId, Levels = block.ListLevels, ReadsOtherBlocks = block.ReadsOtherBlocks, ShowsCounter = block.ShowsCounter });
             }
-            return blocks;
+            return new FastDocViewBlocks { Version = _versions.GetValueOrDefault(documentId), BlockCount = document.BlockCount, Blocks = blocks };
         });
 
     /// <summary>Notes [first, first + count) of the document's note references (body order) - the notes pane's own
@@ -163,7 +170,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             IReadOnlyList<WordDocumentNoteHtml> rendered = document.RenderNotesForDisplay(Math.Max(0, first), Math.Clamp(count, 0, MaxBlocksPerRequest));
             var notes = new List<FastDocViewNote>(rendered.Count);
             foreach (WordDocumentNoteHtml note in rendered)
-                notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Html = note.Html, Provisional = note.IsProvisional });
+                notes.Add(new FastDocViewNote { Kind = NoteKindName(note.Kind), Number = note.Number, Label = note.Label, Html = note.Html, Provisional = note.IsProvisional, ReadsOtherBlocks = note.ReadsOtherBlocks });
             return notes;
         });
 
@@ -332,17 +339,6 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
             : null;
     }
 
-    /// <summary>The page breaks the producer saved (.docx / .odt; empty for the others): index-time data.</summary>
-    public List<FastDocViewPageAnchor> PageAnchors(string documentId) =>
-        Use(documentId, document =>
-        {
-            var anchors = new List<FastDocViewPageAnchor>();
-            if (document is IWordDocumentWithPageAnchors anchored)
-                foreach (WordDocumentPageAnchor anchor in anchored.PageAnchors)
-                    anchors.Add(new FastDocViewPageAnchor { BlockIndex = anchor.BlockIndex, IsAtBlockStart = anchor.IsAtBlockStart, PageIndex = anchor.PageIndex });
-            return anchors;
-        });
-
     /// <summary>The saved page index of the Pages view for this file as it is now (same path, size and write time) and this
     /// paginator version; empty when there is none. Kept in the lines index's cache folder, beside the app.</summary>
     public FastDocViewPagedLayoutResult PagedLayoutLoad(string documentId, string key) =>
@@ -487,6 +483,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
     public void Close(string documentId)
     {
         _sections.TryRemove(documentId, out _);
+        _versions.TryRemove(documentId, out _);
         _compiledQueries.TryRemove(documentId, out _);
         _documents.Close(documentId);
     }
@@ -577,5 +574,6 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         WordDocumentBlockRenderGuard.BlockRenderFailed -= OnBlockRenderFailed;
         WaitForOriginals();
         _documents.Dispose();
+        DisposeSavedAsHistory();
     }
 }

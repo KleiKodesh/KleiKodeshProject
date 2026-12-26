@@ -12,8 +12,9 @@ public sealed class FastDocViewChangedOutsideException(string detail)
 }
 
 /// <summary>
-/// A format or style edit was refused (nothing changed). The message is "<see cref="Marker"/>:&lt;reason&gt;: detail", the reason
-/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (Field, TrackedChange, Style, StyleName, ChangedOutside, NotRectangle, TooManyColumns, Other), so the page can say why.
+/// An edit, or a cut's check, was refused (nothing changed). The message is "<see cref="Marker"/>:&lt;reason&gt;: detail", the reason
+/// one of <see cref="global::FastDocView.Docx.DocxEditRefusal"/> (all but Inconsistent, which is no refusal), so the page can say why;
+/// data "block": the one that refused an edit of many (a Replace All), -1 when not told; "keptAt": where the unsaved edits are kept (ChangedOutside), when they are.
 /// </summary>
 public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.DocxEditRefusedException inner)
     : Exception($"{Marker}:{inner.Reason}: {inner.Message}", inner), ITypedServiceError
@@ -21,7 +22,17 @@ public sealed class FastDocViewEditRefusedException(global::FastDocView.Docx.Doc
     public const string Marker = "FastDocViewEditRefused";
 
     public string ErrorCode => Marker;
-    public IReadOnlyDictionary<string, string> ErrorData { get; } = new Dictionary<string, string> { ["reason"] = inner.Reason.ToString() };
+    public IReadOnlyDictionary<string, string> ErrorData { get; } = DataOf(inner);
+
+    private static Dictionary<string, string> DataOf(global::FastDocView.Docx.DocxEditRefusedException refused)
+    {
+        var data = new Dictionary<string, string>
+        {
+            ["reason"] = refused.Reason.ToString(), ["block"] = refused.Block.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        if (refused.KeptAt is { } path) data["keptAt"] = path;
+        return data;
+    }
 }
 
 /// <summary>

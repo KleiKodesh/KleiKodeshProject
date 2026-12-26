@@ -26,6 +26,8 @@ function fakeApi(total: number) {
   const calls: { op: string; args: unknown[] }[] = []
   let generation = 0
   let failNextBlocksWithSourceChanged = false
+  /** The changes made to the open copy, as the service counts them. */
+  const file = { version: 0 }
   const api: FastDocViewApi = {
     open: async (path) => {
       calls.push({ op: 'open', args: [path] })
@@ -33,7 +35,7 @@ function fakeApi(total: number) {
       return {
         documentId: `doc${generation}`, blockCount: total, knownBlockCount: total, isIndexComplete: true,
         isRightToLeft: true, stylesheet: '', headingCount: 2, footnoteCount: 1, endnoteCount: 0,
-        sections: SECTIONS,
+        sections: SECTIONS, version: 0,
       }
     },
     blocks: async (documentId, first, count) => {
@@ -44,7 +46,7 @@ function fakeApi(total: number) {
       }
       const result: FastDocViewBlock[] = []
       for (let index = first; index < Math.min(first + count, total); index++) result.push(block(index))
-      return result
+      return { version: file.version, blockCount: total, blocks: result }
     },
     headings: async () => [
       { blockIndex: 0, level: 1, text: 'a' },
@@ -70,7 +72,7 @@ function fakeApi(total: number) {
     pictureSource: async (documentId, pictureId) => `/picture/${documentId}/${pictureId}`,
     close: async (documentId) => { calls.push({ op: 'close', args: [documentId] }) },
   }
-  return { api, calls, failSourceChanged: () => { failNextBlocksWithSourceChanged = true } }
+  return { api, calls, file, failSourceChanged: () => { failNextBlocksWithSourceChanged = true } }
 }
 
 async function flush() {
@@ -105,7 +107,7 @@ describe('useFastDocViewDocument', () => {
     const closed: string[] = []
     const summary = (id: string) => ({
       documentId: id, blockCount: 100, knownBlockCount: 100, isIndexComplete: true,
-      isRightToLeft: false, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0,
+      isRightToLeft: false, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: 0,
     })
     api.open = (path, openId) => new Promise((resolve) => {
       const id = `doc-${opens.length + 1}`
@@ -162,13 +164,75 @@ describe('useFastDocViewDocument', () => {
       expect(document.rowWeights.value?.length).toBe(100)
       expect(document.summary.value).toMatchObject({ documentId: 'saved', headingCount: 3 })
       // an edit not read yet when the save comes: the lists are read under the new id
-      holder.noteContentChanged({ kind: 'blocks', first: 4, oldLast: 4, newLast: 4 })
+      holder.noteContentChanged({ kind: 'blocks', version: 1, first: 4, oldLast: 4, newLast: 4 })
       holder.replace({ ...holder.summary, documentId: 'saved again', isIndexComplete: true })
       await flush()
       expect(asked).toEqual(['headings saved again', 'weights saved again'])
       await holder.release()
       scope.stop()
     })
+
+  it("tells what another holder's edit did to a block's text: nothing, the change, or not known", async () => {
+    const { api } = fakeApi(100)
+    const scope = effectScope()
+    const document = scope.run(() => useFastDocViewDocument({ api }))!
+    await document.open('C:/changed.docx')
+    const holder = await acquireSharedOpen(api, 'C:/changed.docx', 'holder')
+    const told: unknown[] = []
+    document.onSpliced((first, _oldLast, _newLast, _own, textChangeIn) => { told.push(textChangeIn!(first), textChangeIn!(first + 1)) })
+    const textChange = { offset: 0, length: 0, text: 'x' }
+    holder.noteContentChanged({ kind: 'blocks', version: 1, first: 4, oldLast: 4, newLast: 4, textChange })
+    holder.noteContentChanged({ kind: 'blocks', version: 2, first: 4, oldLast: 9, newLast: 9, changedBlocks: [5, 6] })
+    holder.noteContentChanged({ kind: 'blocks', version: 3, first: 4, oldLast: 5, newLast: 5 })
+    expect(told).toEqual([textChange, textChange, 'none', null, null, null])
+    await holder.release()
+    scope.stop()
+  })
+
+  for (const total of [1_000, 50_000])
+    for (const isTypedHere of [true, false])
+      it(`a letter that changes the numbers after it: the list's items shown are read again in one request, no other block, of ${total} (typed ${isTypedHere ? 'here' : 'in another view'})`, async () => {
+        const { api: plain, calls, file } = fakeApi(total)
+        // every third paragraph is an item of list 1
+        const api: FastDocViewApi = { ...plain, blocks: async (id, first, count) => { const reply = await plain.blocks(id, first, count); return { ...reply, blocks: reply.blocks.map((one) => one.index % 3 === 0 ? { ...one, list: 1, levels: 1 } : one) } } }
+        const scope = effectScope()
+        const document = scope.run(() => useFastDocViewDocument({ api, isBlockHeld: (index) => isTypedHere && index === 4 }))!
+        await document.open(`C:/numbers-${total}-${isTypedHere}.docx`)
+        await document.ensureBlocks(0, 40)
+        await vi.waitFor(() => expect(document.asksUnderWay()).toBe(0))
+        const holder = await acquireSharedOpen(api, `C:/numbers-${total}-${isTypedHere}.docx`, 'holder')      // the notebook: it edits
+        const heard: unknown[][] = []
+        document.onBlocksChanged((first, oldLast, newLast, typedHere, refetchOnly, _changed, reach) => heard.push([first, oldLast, newLast, typedHere, refetchOnly, reach]))
+        const origin = isTypedHere ? document.origin : undefined
+        /** The blocks read when the rows ask for their window again. */
+        const readBy = async (change: object) => {
+          calls.length = 0
+          heard.length = 0
+          const version = document.refetchVersion.value
+          holder.noteContentChanged({ kind: 'blocks', version: ++file.version, first: 4, oldLast: 4, newLast: 4, outlineKept: true, origin, ...change })
+          const asksAgain = document.refetchVersion.value !== version
+          if (asksAgain) await document.ensureBlocks(0, 40)
+          await vi.waitFor(() => expect(document.asksUnderWay()).toBe(0))          // had at once by its old drawings: read behind them
+          return { asksAgain, asked: calls.filter((call) => call.op === 'blocks' && (call.args[1] as number) < 40).map((call) => call.args.slice(1)) }
+        }
+        const numbers = (first: number, end: number, levels = 1) => ({ renumbered: [{ list: 1, levels, first, end }] })
+        const own = isTypedHere ? [] : [[4, 1]]          // the typed block as the browser drew it, or read
+        expect(await readBy({})).toEqual({ asksAgain: !isTypedHere, asked: own })
+        expect(heard).toEqual([[4, 4, 4, isTypedHere, false, {}]])
+        // items 6 to 39 are shown: one request, whatever the document's length
+        const reach = numbers(5, total)
+        expect(await readBy({ reach })).toEqual({ asksAgain: true, asked: isTypedHere ? [[6, 34]] : [[4, 36]] })
+        expect(heard).toEqual([[4, 4, 4, isTypedHere, false, reach]])
+        // the list ends at 10; a level no label shows; another list
+        expect(await readBy({ reach: numbers(5, 10) })).toEqual({ asksAgain: true, asked: isTypedHere ? [[6, 4]] : [[4, 6]] })
+        expect(await readBy({ reach: numbers(5, total, 2) })).toEqual({ asksAgain: !isTypedHere, asked: own })
+        expect(await readBy({ reach: { renumbered: [{ list: 2, levels: 1, first: 5, end: total }] } })).toEqual({ asksAgain: !isTypedHere, asked: own })
+        // a range of as many paragraphs, drawn here or not
+        await readBy({ oldLast: 5, newLast: 5, reach: numbers(6, total) })
+        expect(heard).toEqual([[4, 5, 5, false, false, numbers(6, total)]])
+        await holder.release()
+        scope.stop()
+      })
 
   it('fetches only the missing blocks and stays within capacity', async () => {
     const { api, calls } = fakeApi(10_000)
@@ -327,7 +391,7 @@ describe('useFastDocViewDocument', () => {
       const { api } = fakeApi(100)
       api.open = async () => ({
         documentId: 'doc1', blockCount: 10, knownBlockCount: 10, isIndexComplete: false,
-        isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0,
+        isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: 0,
       })
       let scans = 0
       let failuresLeft = 2
@@ -361,7 +425,7 @@ describe('useFastDocViewDocument', () => {
     const { api, calls } = fakeApi(100)
     api.open = async () => ({
       documentId: 'doc1', blockCount: 50, knownBlockCount: 50, isIndexComplete: false,
-      isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0,
+      isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: 0,
     })
     let releaseBlocks: () => void = () => {}
     const blocksGate = new Promise<void>((resolve) => (releaseBlocks = resolve))
@@ -471,7 +535,7 @@ describe('a landing while another reader reads far away', () => {
     const { api } = fakeApi(total)
     api.blocks = async (_documentId, first, count) => {
       await new Promise((resolve) => setTimeout(resolve, 5))
-      return Array.from({ length: count }, (_, i) => block(first + i))
+      return { version: 0, blockCount: 50_000, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
     }
     let mounted: [number, number] = [0, 0]
     const scope = effectScope()
@@ -508,7 +572,7 @@ describe('a landing while another reader reads far away', () => {
       if (how === 'never') return new Promise(() => {})
       await new Promise((resolve) => setTimeout(resolve, 5))
       if (how === 'fails') throw new Error('transient')
-      return Array.from({ length: count }, (_, i) => block(first + i))
+      return { version: 0, blockCount: 50_000, blocks: Array.from({ length: count }, (_, i) => block(first + i)) }
     }
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const scope = effectScope()

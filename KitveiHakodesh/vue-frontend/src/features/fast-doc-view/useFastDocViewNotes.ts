@@ -210,6 +210,18 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
     if (cache.markStaleWhere(() => true) > 0) refetchVersion.value++
   }
 
+  /**
+   * An edit of the body told something a field elsewhere may read: the cached notes with such a field (REF ...) are fetched again when asked, no
+   * other. Walks the notes held (bounded). A fetch under way may bring the text from before the edit: asked again.
+   */
+  function refetchFields() {
+    if (inFlight.size > 0) {
+      notesGeneration++
+      inFlight.clear()
+    }
+    if (cache.markStaleWhere((note) => note.readsOtherBlocks === true) > 0) refetchVersion.value++
+  }
+
   function reset() {
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = null
@@ -470,6 +482,7 @@ export function useFastDocViewNotes(options: FastDocViewNotesOptions) {
   return {
     reload,
     refetchTexts,
+    refetchFields,
     /** The note list is being read again. */
     isRefreshing,
     noteCount,

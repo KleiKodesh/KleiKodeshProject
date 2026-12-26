@@ -7,6 +7,7 @@
  *   node e2e-hosted/run-hosted-rig.mjs --api [--pdf-only] [--pdf <file.pdf>] [--big-pdf <file.pdf>]   PDF opening + the simple-API ops (api-scenario.mjs)
  *
  *   --aot: publish and test the native AOT service (what the app ships) instead of the JIT build.
+ *   --built <folder>: nothing is built: the service, the host and the frontend are the ones rig-builds.mjs made in that folder.
  *
  * Isolation (never touches the user's app, service, data or port 5173):
  *   - everything lives in a fresh temp folder (host build, frontend build, service shadow copy,
@@ -17,6 +18,7 @@
  *     which the launcher never elevates or replaces and the installed service leaves alone;
  *   - only the pids this script started are killed (with their child trees).
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -24,6 +26,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { buildHost, buildFrontend, publishService } from './rig-builds.mjs'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
@@ -34,6 +37,10 @@ import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
 import { runViewSwitch } from './view-switch-scenario.mjs'
+import { runUndoRedraw } from './undo-redraw-scenario.mjs'
+import { runHeldEnter } from './held-enter-scenario.mjs'
+import { runFieldTyping } from './field-typing-scenario.mjs'
+import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runSemanticChecks } from './semantic-scenario.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
@@ -55,6 +62,8 @@ const keep = flag('--keep')
 // --aot: publish the service as native AOT (what the app ships) into the rig folder and test that.
 // The JIT build passes things AOT cannot do (e.g. reflection-made MessagePack formatters).
 const aot = flag('--aot')
+// --built <folder>: what rig-builds.mjs made there (its service is AOT) is run, in place of builds of this run
+const builtDir = option('--built', null) && path.resolve(option('--built', null))
 // --api: launch with a PDF and run api-scenario.mjs (PDF opening, dictionary, daily learning, line reads)
 const api = flag('--api')
 // --pdf-only (with --api): only the PDF opening checks - for a machine without the library (GitHub Actions)
@@ -65,6 +74,7 @@ const issueChecks = flag('--issue-checks')
 const twoHosts = flag('--two-hosts')
 // --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
 const notebook = flag('--notebook')
+const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
 const fileEditing = flag('--file-editing')
 // --userspace: user space with a removable drive (FAT32 VHD) + the Settings "open setup" row (userspace-scenario.mjs)
@@ -81,11 +91,19 @@ const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
 // --view-switch: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
 const viewSwitch = flag('--view-switch')
+// --undo-redraw: a letter or a Backspace undone, or undone and redone, at once: what is drawn is the file's (undo-redraw-scenario.mjs)
+const undoRedraw = flag('--undo-redraw')
+// --held-enter --monaco <results.json>: Enter held at the top of 50,000 paragraphs, beside Monaco's (held-enter-scenario.mjs)
+const heldEnter = flag('--held-enter')
+// --field-typing: letters, keys and the mouse at the fields of a paragraph, both views (field-typing-scenario.mjs)
+const fieldTyping = flag('--field-typing')
+// --field-counters: SEQ captions show their new number at once after an edit above them, both views (field-counters-scenario.mjs)
+const fieldCounters = flag('--field-counters')
 // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
 const semantic = flag('--semantic')
 // --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
-const noFileLaunch = !!commandSpeed || semantic || viewSwitch || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+const noFileLaunch = !!commandSpeed || semantic || viewSwitch || undoRedraw || fieldCounters || fieldTyping || heldEnter || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -93,7 +111,7 @@ const apiBigPdf = option('--big-pdf', null)
 
 // the long path: a runner's temp folder is named in the short form (RUNNER~1), which the service refuses for a file to open
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'kh-hosted-rig-')))
-const serviceBuildDir = aot
+const serviceBuildDir = aot || builtDir
   ? path.join(root, 'aot-service')
   : path.resolve(option('--service-dir', path.join(backendDir, 'KitveiHakodeshService', 'bin', 'Release', 'net10.0-windows')))
 const hostDir = path.join(root, 'host')
@@ -106,59 +124,7 @@ function idle(child) {
   try { os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW) } catch { /* best effort */ }
 }
 
-function runStep(name, cmd, args, opts = {}) {
-  log(`${name}: ${cmd} ${args.join(' ')}`)
-  const r = spawnSync(cmd, args, { stdio: 'inherit', shell: false, ...opts })
-  if (r.status !== 0) throw new Error(`${name} failed (exit ${r.status})`)
-}
-
-// ── 1. builds (all into the rig folder) ─────────────────────────────────────
-function findMsBuild() {
-  const vswhere = 'C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe'
-  const r = spawnSync(vswhere, ['-latest', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\\**\\Bin\\MSBuild.exe'], { encoding: 'utf8' })
-  const found = r.stdout?.split(/\r?\n/).find((l) => l.trim())
-  if (!found) throw new Error('MSBuild not found (vswhere)')
-  return found.trim()
-}
-
-function buildHost() {
-  // VueBuildStamp points at a fresh file newer than every source, so the csproj's BuildVue
-  // target skips npm run build (the rig builds its own frontend below); SyncVue still copies.
-  const stamp = path.join(root, 'vue.stamp')
-  fs.writeFileSync(stamp, '')
-  const future = new Date(Date.now() + 10 * 365 * 86_400_000) // newer than any in-progress edit
-  fs.utimesSync(stamp, future, future)
-  // Same trick for the library's AOT service publish: the rig runs its own service copy, and the
-  // existing payload (bin/LibPayload) is only copied, never republished into the shared folder.
-  const khsStamp = path.join(root, 'khs.stamp')
-  fs.writeFileSync(khsStamp, '')
-  fs.utimesSync(khsStamp, future, future)
-  runStep('host build', findMsBuild(), [
-    path.join(backendDir, 'KitveiHakodeshDesktopApp', 'KitveiHakodeshDesktopApp.csproj'),
-    `/p:Configuration=${hostConfig}`, `/p:OutDir=${hostDir}\\`, `/p:VueBuildStamp=${stamp}`, `/p:KhsPublishedExe=${khsStamp}`,
-    '/v:m', '/nr:false', '/m:1', '/restore',
-  ])
-}
-
-function buildFrontend() {
-  // The production build plus the test hooks (VITE_KH_TEST_HOOKS=1), into the rig's host copy.
-  runStep('frontend build', process.execPath, [
-    path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js'), 'build',
-    '--outDir', path.join(hostDir, 'KitveiHakodesh'), '--emptyOutDir',
-    // a profiled run keeps the function names, so the profile tells which ran
-    ...(process.argv.includes('--profile') ? ['--minify', 'false'] : []),
-  ], { cwd: frontendDir, env: { ...process.env, VITE_KH_TEST_HOOKS: '1' } })
-}
-
-function publishAotService() {
-  // The ILCompiler's link step runs vswhere by name, so its folder must be on PATH.
-  const vsInstaller = 'C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer'
-  runStep('service AOT publish', 'dotnet', [
-    'publish', path.join(backendDir, 'KitveiHakodeshService', 'KitveiHakodeshService.csproj'),
-    '-c', 'Release', '-r', 'win-x64', '-o', serviceBuildDir, '-nologo', '-v', 'q',
-  ], { env: { ...process.env, PATH: `${process.env.PATH};${vsInstaller}` } })
-}
-
+// ── 1. builds: rig-builds.mjs (into the rig folder, or --built) ─────────────
 function shadowService() {
   // Same shadow as the Vite dev plugin: program files only; data stays in the build (KHS_DATA_DIR).
   const dir = path.join(root, 'service')
@@ -184,13 +150,34 @@ function freePort() {
 const pipeName = `KitveiHakodesh.rig-${process.pid}`
 const pipeListed = () => { try { return fs.readdirSync('\\\\.\\pipe\\').some((n) => n.toLowerCase() === pipeName.toLowerCase()) } catch { return false } }
 
+let lastWait = null
+/** What runs under a check or a try of a wait: `isOver` once it was given up on. It may still be running, and must not touch the page while others do. */
+const work = new AsyncLocalStorage()
+const isGivenUp = (one) => !!one && (one.isOver || isGivenUp(one.within))
+const under = (one, fn) => work.run(Object.assign(one, { isOver: false, within: work.getStore() }), fn)
+/** Every page call of `browser` (they all go to it through one place) is refused to work given up on. */
+function refuseGivenUp(browser) {
+  const connection = browser._connection, send = connection?.sendMessageToServer
+  if (typeof send !== 'function') throw new Error('Playwright sends its calls another way now: refuseGivenUp must follow')
+  connection.sendMessageToServer = function (...call) {
+    if (isGivenUp(work.getStore())) return Promise.reject(new Error('this step was given up on'))
+    return send.apply(this, call)
+  }
+}
+/** A try that never answers (a page call waiting for the user) ends with the time too: the wait fails by its name, the check does not hang. */
 async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
   const end = Date.now() + timeoutMs
+  lastWait = { what, isOver: false }
+  const wait = lastWait
   let last
   while (Date.now() < end) {
-    try { last = await fn(); if (last) return last } catch (e) { last = e }
+    let timer
+    const attempt = {}
+    const noAnswer = new Promise((_, reject) => { timer = setTimeout(() => { attempt.isOver = true; reject(new Error('a try gave no answer')) }, end - Date.now()) })
+    try { last = await Promise.race([under(attempt, async () => fn()), noAnswer]); if (last) { wait.isOver = true; return last } } catch (e) { last = e } finally { clearTimeout(timer) }
     await new Promise((r) => setTimeout(r, stepMs))
   }
+  wait.isOver = true
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? ': ' + last.message : ''}`)
 }
 
@@ -236,8 +223,11 @@ async function check(name, fn, timeoutMs = 180_000) {
     return
   }
   let timer
+  lastWait = null
+  const whole = {}
+  const step = () => !lastWait ? 'before its first wait' : `${lastWait.isOver ? 'after' : 'at'} "${lastWait.what}"`
   try {
-    const detail = await Promise.race([fn(), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung)`)) }, timeoutMs) })])
+    const detail = await Promise.race([under(whole, async () => fn()), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; whole.isOver = true; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
     // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
     if (detail && typeof detail === 'object' && 'notChecked' in detail) {
       results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
@@ -428,15 +418,25 @@ async function runChecks(page, consoleErrors) {
 
 // ── main ────────────────────────────────────────────────────────────────────
 async function main() {
-  if (aot) publishAotService()
+  if (builtDir) fs.cpSync(path.join(builtDir, 'service'), serviceBuildDir, { recursive: true })
+  else if (aot) publishService({ to: serviceBuildDir, log })
   for (const f of [...(replaceSpeed ? [path.resolve(replaceSpeed)] : []), ...(noFileLaunch ? [] : api ? [apiPdf] : [textDoc, pictureDoc]), path.join(serviceBuildDir, 'KitveiHakodeshService.exe')])
     if (!fs.existsSync(f)) throw new Error(`missing ${f}`)
   log(`rig folder ${root}`)
   // --host-dir <folder>: reuse a host build this rig made (the "host" folder of a --keep run)
   const reuseHost = option('--host-dir')
-  if (reuseHost) fs.cpSync(reuseHost, hostDir, { recursive: true })
-  else buildHost()
-  buildFrontend()
+  const frontendTo = path.join(hostDir, 'KitveiHakodesh')
+  // a profiled run keeps the function names, so the profile tells which ran
+  const keepsNames = flag('--profile')
+  if (builtDir) {
+    fs.cpSync(path.join(builtDir, 'host'), hostDir, { recursive: true })
+    fs.rmSync(frontendTo, { recursive: true, force: true })
+    fs.cpSync(path.join(builtDir, keepsNames ? 'frontend-names' : 'frontend'), frontendTo, { recursive: true })
+  } else {
+    if (reuseHost) fs.cpSync(reuseHost, hostDir, { recursive: true })
+    else buildHost({ to: hostDir, config: hostConfig, log })
+    buildFrontend({ to: frontendTo, keepsNames, log })
+  }
   const hostExe = fs.readdirSync(hostDir).filter((n) => n.endsWith('.exe') && !n.includes('vshost')).map((n) => path.join(hostDir, n))[0]
   if (!hostExe) throw new Error('host exe not found')
 
@@ -470,9 +470,13 @@ async function main() {
   await attachAndRun(port, async (page, consoleErrors) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
     else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
+    else if (undoRedraw) await runUndoRedraw({ page, check, waitFor, root })
+    else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
+    else if (fieldTyping) await runFieldTyping({ page, check, waitFor, root, consoleErrors })
+    else if (fieldCounters) await runFieldCounters({ page, check, waitFor, root, consoleErrors })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '' })
+    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
@@ -565,6 +569,7 @@ function stopProcess(name) {
 async function attachAndRun(port, run) {
   await waitFor('DevTools endpoint', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 90_000, 500)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+  refuseGivenUp(browser)
   try {
     const page = await waitFor('app page', async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('kitveihakodesh-app')), 60_000)
     const consoleErrors = []
@@ -572,7 +577,7 @@ async function attachAndRun(port, run) {
     page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
     page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || viewSwitch || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    if (replaceSpeed || viewSwitch || undoRedraw || fieldCounters || fieldTyping || heldEnter || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
     await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
     // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
     // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once

@@ -14,13 +14,23 @@ const props = defineProps<{
   horizontal: boolean
   /** Bumped whenever the paginator's rows changed: the row is drawn again (its pages may have changed). */
   version: number
+  /** The row's pages were drawn: some may have been taken out or moved here. */
+  drawn?: () => void
 }>()
 
 const element = ref<HTMLElement | null>(null)
-const draw = () => { if (element.value) props.view.attachRow(props.row, element.value) }
+const draw = () => {
+  if (!element.value) return
+  props.view.attachRow(props.row, element.value)
+  props.drawn?.()
+}
 onMounted(draw)
 onUpdated(draw)
-onBeforeUnmount(() => { if (element.value) props.view.detachRow(element.value) })
+onBeforeUnmount(() => {
+  if (!element.value) return
+  props.view.detachRow(element.value)
+  props.drawn?.()
+})
 </script>
 
 <template>

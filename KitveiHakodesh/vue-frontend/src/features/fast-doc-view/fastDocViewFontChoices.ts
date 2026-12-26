@@ -36,20 +36,9 @@ export function highlightChoices(t: Translate): SwatchChoice[] {
 }
 
 /**
- * Word's Grow / Shrink Font steps from `points` (FastDocView DocxRunFormat.GrowHalfPoints, the same rule): the FONT_SIZES
- * list, by 1 below it, by tens above it. Used at a caret, where the step becomes the size the text typed next gets.
+ * LibreOffice's Grow / Shrink Font from `points` (sw/source/uibase/shells/txtattr.cxx FN_GROW_FONT_SIZE; FastDocView DocxRunFormat.GrowHalfPoints, the same rule):
+ * 2 pt a step, from 2 to 1000. Used at a caret, where the step becomes the size the text typed next gets.
  */
 export function grownFontSize(points: number, steps: number): number {
-  const first = FONT_SIZES[0]!, last = FONT_SIZES[FONT_SIZES.length - 1]!
-  for (; steps > 0; steps--) {
-    if (points < first) points = Math.floor(points) + 1
-    else if (points >= last) points = Math.floor(points / 10) * 10 + 10
-    else points = FONT_SIZES.find((step) => step > points)!
-  }
-  for (; steps < 0; steps++) {
-    if (points <= first) points = Math.ceil(points) - 1
-    else if (points > last) points = Math.max(last, Math.ceil(points / 10) * 10 - 10)
-    else points = [...FONT_SIZES].reverse().find((step) => step < points)!
-  }
-  return Math.min(Math.max(points, 1), 1638)
+  return Math.min(Math.max(points + 2 * steps, 2), 1000)
 }

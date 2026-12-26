@@ -5,7 +5,6 @@ import type { SearchCacheEntry } from '@/stores/searchCacheStore'
 import { SORT_BIT_OUT_OF_ORDER } from './fullTextSearchRelevance'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
 import type { IndexingState } from './useFullTextSearchIndexingStatus'
-import { SNIPPET_FLAG_PENDING } from './fullTextSearchTypes'
 
 // A search restored from the cache: shown at once, and searched again when the index is another one now.
 // A search the index left (replaced under it, or not ready): run again by itself.
@@ -25,16 +24,18 @@ const serviceStream = vi.fn((_op: string, _args: Record<string, unknown>) => {
   })()
 })
 vi.mock('@/webview-host/serviceClient', () => ({ serviceStream, serviceCall: vi.fn() }))
-/** The service's answer for rows: located by their line ids, the index being another one than their search's. */
-const byLineId = async (args: Record<string, unknown>) => ({
-  hits: (args.lineIds as number[]).map((lineId) => ({ lineId, score: 0, snippetStart: 2, snippetEnd: 5, snippetFlags: 0, snippetMarks: [] })),
-  terms: [], indexChanged: true, notReady: false,
-})
-const ftsEvaluateLines = vi.fn(byLineId)
+/** The saved matchers: of the cached search, and of the one the page runs. */
+const HELD = new Uint8Array([1])
+const NEW = new Uint8Array([2])
+/** The service's answer for rows: their lines marked. */
+const ftsMarkLines = vi.fn(async (args: { matcher: Uint8Array, lineIds: number[], contextWords: number }) => ({
+  hits: args.lineIds.map((lineId) => ({ lineId, score: 0, snippetStart: 2, snippetEnd: 5, snippetFlags: 0, snippetMarks: [2, 3, 0] })),
+  terms: ['word'], snippetTexts: args.lineIds.map((lineId) => ({ lineId, text: '1 word 2', before: '', after: '' })), refused: false,
+}))
 const ftsIndexStamp = vi.fn(async (): Promise<string | null> => 'now')
 vi.mock('@/webview-host/seforimApi', () => ({
   ftsIndexStamp, isScopeWithin: async () => true, filterBooksBySelection: async (ids: number[]) => ids, orderBooks: async (ids: number[]) => ids,
-  ftsEvaluateLines, ftsResultRows: async () => [],
+  ftsMarkLines, ftsResultRows: async () => [],
 }))
 vi.mock('@/webview-host/semanticApi', () => ({ semanticSearch: vi.fn() }))
 vi.mock('@/stores/bookSummaries', () => ({ seedBookSummaries: vi.fn() }))
@@ -68,7 +69,7 @@ vi.mock('@/stores/settingsStore', async () => {
 })
 let cached: SearchCacheEntry | null = null
 const cache = {
-  get: vi.fn(async () => cached), init: vi.fn(async () => {}), resume: vi.fn(async () => true), setIndexStamp: vi.fn(),
+  get: vi.fn(async () => cached), init: vi.fn(async () => {}), resume: vi.fn(async () => true), setIndex: vi.fn(),
   appendBatch: vi.fn(), flush: vi.fn(), markComplete: vi.fn(async () => {}), remove: vi.fn(async () => {}), pin: vi.fn(async () => {}),
 }
 vi.mock('@/stores/searchCacheStore', () => ({ useSearchCacheStore: () => cache }))
@@ -80,7 +81,7 @@ const hit = (lineId: number, indexPosition: number) => ({
   lineId, bookId: 1, indexPosition, score: 0, wordDistance: 0, snippetStart: 0, snippetEnd: 0, snippetFlags: 0, snippetMarks: [], bookFlags: 0,
 }) as unknown as FullTextSearchResult
 const entry = (complete: boolean): SearchCacheEntry =>
-  ({ results: [hit(1, 11), hit(2, 12)], terms: [], complete, indexingComplete: true, indexStamp: 'then' })
+  ({ results: [hit(1, 11), hit(2, 12)], terms: [], complete, indexingComplete: true, indexStamp: 'then', matcher: HELD })
 
 function search() {
   return effectScope(true).run(() => useFullTextSearch(() => false))!
@@ -95,7 +96,7 @@ describe('a search restored from the cache', () => {
     index = READY
     earlier = []
     frames = [
-      { indexStamp: 'now', restarted: true, results: [], done: false },
+      { indexStamp: 'now', matcher: NEW, restarted: true, results: [], done: false },
       { results: [hit(7, 3)], bookFlags: [1, 0], done: false },
       { results: [], done: true },
     ]
@@ -111,7 +112,7 @@ describe('a search restored from the cache', () => {
     expect(serviceStream).toHaveBeenCalledTimes(1)
     // the held hits stay shown until the service says that the index is another one
     expect(serviceStream.mock.calls[0]![1]).toMatchObject({ resumeAfterPosition: 12, indexStamp: 'then', afterOthers: true })
-    expect(cache.setIndexStamp).toHaveBeenCalledWith(expect.any(String), 'now')
+    expect(cache.setIndex).toHaveBeenCalledWith(expect.any(String), 'now', NEW)
   })
 
   it('searches nothing when the index is the same', async () => {
@@ -205,49 +206,49 @@ describe('a search restored from the cache', () => {
     expect(ftsIndexStamp).not.toHaveBeenCalled()
   })
 
-  /** Restored, compared with the index and found the same; the rows are not located yet. */
-  async function restoredPending() {
-    const pending = (lineId: number, position: number) => ({ ...hit(lineId, position), snippetFlags: SNIPPET_FLAG_PENDING }) as FullTextSearchResult
-    cached = { ...entry(true), results: [pending(1, 11), pending(2, 12)] }
+  it.each([
+    ['the same index', {}],
+    ['a library update runs', { isUpdating: true }],
+    ['no index can be read', { isReady: false }],
+  ])('its rows are marked with the matcher kept with it, and nothing is searched: %s', async (_what, state) => {
+    cached = entry(true)
     ftsIndexStamp.mockResolvedValueOnce('then')
     const s = search()
     await s.loadCachedResults('word')
     await aWhile()
-    return s
-  }
-
-  it('a library update runs: the results stay and their rows are located by line id; searched again once, after it', async () => {
-    const s = await restoredPending()
-    index = { ...READY, isUpdating: true }
-    const [first, second] = s.results.value.slice()
-    await ensureSnippets([first!])      // after one commit of the update
-    await ensureSnippets([second!])     // and after another one
+    index = { ...READY, ...state }
+    const [first, second] = s.results.value
+    await ensureSnippets([first!])
+    expect(snippetHtmlOf(first!)).toBe('<mark>wor</mark>')
+    await ensureSnippets([first!, second!])   // only the row not marked yet is asked for
     await aWhile()
-    expect(ftsEvaluateLines.mock.calls[0]![0]).toMatchObject({ positions: [11], indexStamp: 'then' })
-    expect([first!.snippetFlags, second!.snippetFlags, second!.snippetEnd]).toEqual([0, 0, 5])
-    expect(lines(s)).toEqual([1, 2])
+    expect(ftsMarkLines.mock.calls.map(([args]) => args)).toEqual([
+      { matcher: HELD, lineIds: [1], contextWords: 30 }, { matcher: HELD, lineIds: [2], contextWords: 30 },
+    ])
+    expect(s.matchedTermsOf(second!)).toEqual(['word'])
     expect(serviceStream).not.toHaveBeenCalled()
     index = READY
-    await vi.waitFor(() => expect(lines(s)).toEqual([7]))
-    await aWhile()
-    expect(serviceStream).toHaveBeenCalledTimes(1)
   })
 
-  it('no index to read when a row is shown: the row waits, then is asked for again, and nothing is searched', async () => {
-    const s = await restoredPending()
-    index = { ...READY, isReady: false }
-    ftsEvaluateLines.mockResolvedValueOnce({ hits: [], terms: [], indexChanged: false, notReady: true })
-    const [first] = s.results.value
-    await ensureSnippets([first!])
-    expect(snippetHtmlOf(first!)).toBeUndefined()   // the row on screen
+  it('a matcher the service refuses: one new search, whose rows are marked with its own', async () => {
+    cached = entry(true)
+    ftsIndexStamp.mockResolvedValueOnce('then')
+    const s = search()
+    await s.loadCachedResults('word')
     await aWhile()
-    expect(ftsEvaluateLines).toHaveBeenCalledTimes(1)   // not asked over and over meanwhile
-    expect(first!.snippetFlags).toBe(SNIPPET_FLAG_PENDING)
-    ftsEvaluateLines.mockImplementation(async (args) => ({ ...await byLineId(args), indexChanged: false }))
-    index = READY
-    await vi.waitFor(() => { snippetHtmlOf(first!); expect(first!.snippetFlags).toBe(0) })
-    ftsEvaluateLines.mockImplementation(byLineId)
-    expect(serviceStream).not.toHaveBeenCalled()
+    const refused = { hits: [], terms: [], snippetTexts: [], refused: true }
+    ftsMarkLines.mockResolvedValueOnce(refused)
+    await ensureSnippets(s.results.value.slice())
+    await vi.waitFor(() => expect(lines(s)).toEqual([7]))
+    await vi.waitFor(() => expect(s.isSearching.value).toBe(false))
+    expect(serviceStream).toHaveBeenCalledTimes(1)
+    expect(serviceStream.mock.calls[0]![1]).not.toHaveProperty('resumeAfterPosition')
+    // refused again, right after a search: not searched over and over
+    ftsMarkLines.mockResolvedValueOnce(refused)
+    await ensureSnippets(s.results.value.slice())
+    await aWhile()
+    expect(ftsMarkLines.mock.calls[1]![0].matcher).toEqual(NEW)
+    expect(serviceStream).toHaveBeenCalledTimes(1)
   })
 
   it('ready, but no stamp yet: asked again after a while, not at once', async () => {
@@ -314,24 +315,19 @@ describe('a search the index left', () => {
     expect(serviceStream).toHaveBeenCalledTimes(2)
   })
 
-  it('a row shown mid-stream is of another index: the stream goes on to its end, then one search', async () => {
+  it('a row shown mid-stream is marked with the stream\'s matcher; the index changing meanwhile searches nothing again', async () => {
     index = { ...READY, isUpdating: true }
-    frames[0]!.restarted = true
     const s = search()
     const showRows = async () => { await ensureSnippets(s.results.value.slice()) }
-    const pending = { ...hit(1, 11), snippetFlags: SNIPPET_FLAG_PENDING }
-    earlier = [[{ indexStamp: 'then', results: [pending], bookFlags: [1, 0], done: false }, showRows, showRows,
+    earlier = [[{ indexStamp: 'then', matcher: NEW, results: [hit(1, 11)], bookFlags: [1, 0], done: false }, showRows,
       { results: [hit(2, 12)], done: false }, { results: [], done: true }]]
     await s.executeSearch('word')
-    await aWhile()
-    expect(ftsEvaluateLines).toHaveBeenCalled()
-    expect(lines(s)).toEqual([1, 2])
-    expect(serviceStream).toHaveBeenCalledTimes(1)
     index = READY
-    ftsIndexStamp.mockResolvedValue('now')
-    await vi.waitFor(() => expect(lines(s)).toEqual([7, 8]))
     await aWhile()
-    expect(serviceStream).toHaveBeenCalledTimes(2)
+    expect(ftsMarkLines).toHaveBeenCalledTimes(1)
+    expect(ftsMarkLines.mock.calls[0]![0]).toEqual({ matcher: NEW, lineIds: [1], contextWords: 30 })
+    expect(s.results.value.map((h) => h.snippetEnd)).toEqual([5, 0])
+    expect(serviceStream).toHaveBeenCalledTimes(1)
   })
 
   it('stopped, and the build failed: says so, and runs when a later build succeeds', async () => {
