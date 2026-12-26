@@ -4,8 +4,8 @@
  * service's real code (CSharpBackend/KitveiHakodeshService.LinuxDevHost), in headless Chromium. The scenario files are run-hosted-rig.mjs's.
  *
  *   node e2e-hosted/run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]
- *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters
- *     --only:   with a notebook scenario: only the checks whose name matches (NB_ONLY)
+ *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, page-edge
+ *     --only:   only the checks whose name matches (a notebook is opened first in any case; another scenario's check may stand on the ones before it)
  *     --built:  nothing is built: for scenarios side by side, after one that built (two builds at once would be in each other's way)
  *     --keep:   the run's folder (its documents, the service's data, the browser's profile) stays
  *   It builds first what changed. Needs: the .NET 10 SDK (Ubuntu: apt-get install dotnet-sdk-10.0), npm ci, and the submodules FastDocView
@@ -48,11 +48,11 @@ const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
 const [asked, ...rest] = process.argv.slice(2)
 const [, notebookPart = null] = /^notebook-(.+)$/.exec(asked ?? '') ?? []
 const scenario = notebookPart ? 'notebook' : asked
-const names = ['notebook', ...Object.keys(PARTS).map((part) => `notebook-${part}`), 'file-editing', ...Object.keys(EDITOR_SCENARIOS).filter((name) => name !== 'notebook')]
+const names = ['notebook', ...Object.keys(PARTS).map((part) => `notebook-${part}`), 'file-editing', ...Object.keys(EDITOR_SCENARIOS).filter((name) => name !== 'notebook'), 'page-edge']
 if (!names.includes(asked)) { console.log(`run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]\nscenarios: ${names.join(' ')}`); process.exit(2) }
 const keep = rest.includes('--keep')
 const built = rest.includes('--built')
-if (rest.includes('--only')) process.env.NB_ONLY = rest[rest.indexOf('--only') + 1]
+if (rest.includes('--only')) process.env.NB_ONLY = rest[rest.indexOf('--only') + 1]      // the notebook's own
 
 // ── what is told, and where ─────────────────────────────────────────────────
 fs.mkdirSync(path.join(bin, 'logs'), { recursive: true })
@@ -69,7 +69,10 @@ console.log = (...args) => {
 
 const startedAt = Date.now()
 const log = (message) => console.log(`[rig ${((Date.now() - startedAt) / 1000).toFixed(1)}] ${message}`)
-const { check, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
+const { check: checkNamed, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
+const only = rest.includes('--only') ? new RegExp(rest[rest.indexOf('--only') + 1]) : null
+/** notebook-scenario.mjs chooses by itself (NB_ONLY). */
+const check = async (name, ...how) => { if (!only || scenario === 'notebook' || only.test(name)) await checkNamed(name, ...how) }
 
 // ── builds: only what changed ───────────────────────────────────────────────
 /** The newest change under `places`: files, and folders too (a file taken away or renamed). */
@@ -200,11 +203,13 @@ function bridgeScript() {
   return `if (window === window.top) {\n(${host})();\n${script}\nwindow.__webviewIsVsto = false; window.__webviewIsDark = false;\n}`
 }
 
+/** Playwright's own browser, or the one this machine came with; CHROMIUM names another. */
+const browserFile = () => process.env.CHROMIUM ?? [chromium.executablePath(), '/opt/pw-browsers/chromium'].find((file) => fs.existsSync(file)) ?? 'chromium'
+
 /** The app started: a browser on the run's own profile, at the app's page, ready for the checks. */
 async function startApp(root, run) {
   const port = await freePort(), { port: hostsPort } = hosts.address()
-  const known = [chromium.executablePath(), '/opt/pw-browsers/chromium'].find((file) => fs.existsSync(file))
-  startProcess('browser', process.env.CHROMIUM ?? known ?? 'chromium', [
+  startProcess('browser', browserFile(), [
     '--headless=new', '--no-sandbox', '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--window-size=1280,900',
     `--remote-debugging-port=${port}`, `--user-data-dir=${path.join(root, 'profile')}`,
     `--host-resolver-rules=MAP ${APP}:80 127.0.0.1:${hostsPort}, MAP ${SERVICE}:80 127.0.0.1:${hostsPort}`,
@@ -230,6 +235,14 @@ async function startApp(root, run) {
 // ── main ────────────────────────────────────────────────────────────────────
 let root = null
 async function main() {
+  if (scenario === 'page-edge') {
+    // a check of its own, without the app: its process says how it went
+    await check('page-edge/edge.mjs', () => {
+      const edge = spawnSync(process.execPath, ['e2e-hosted/page-edge/edge.mjs'], { cwd: frontendDir, stdio: 'inherit', env: { ...process.env, PAGED_CHROMIUM: browserFile() } })
+      if (edge.status !== 0) throw new Error(`it ended with ${edge.status ?? edge.signal ?? edge.error}`)
+    })
+    return
+  }
   if (!built) build()
   root = fs.mkdtempSync(path.join(bin, 'run-'))
   process.env.NOTEBOOK_ARTIFACTS ??= path.join(bin, 'logs', `${asked}-artifacts`)
@@ -238,6 +251,13 @@ async function main() {
   if (scenario === 'file-editing') {
     const ownFiles = fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: path.join(root, 'data') })
     await startApp(root, (page, consoleErrors) => ownFiles.beforeCrash(page, consoleErrors))
+    // the app killed with the service, as a power cut does, then alone; each time started again on the same profile
+    await stopProcess('browser')
+    await stopProcess('service')
+    await startService(root)
+    await startApp(root, (page) => ownFiles.afterCrash(page))
+    await stopProcess('browser')
+    await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
   await startApp(root, (page, consoleErrors) => EDITOR_SCENARIOS[scenario]({ page, check, waitFor, root, log, consoleErrors, part: notebookPart,

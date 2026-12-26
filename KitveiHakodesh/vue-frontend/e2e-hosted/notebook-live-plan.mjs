@@ -66,7 +66,8 @@ try {
  */
 const NOT_READ = {
   '': ['KitveiHakodesh', '.github', '.claude', '.vscode', 'docs', 'CLAUDE.md', 'README.md', 'RELEASE_NOTES.txt'],
-  KitveiHakodesh: ['FastDocView', 'vue-frontend', 'vue-windowed-scroller', 'calendar-rs', 'kleikodesh-zmanim.js', '.claude', '.vscode', '.vite', 'docs', 'CLAUDE.md', 'README.md', 'suggestions.txt'],
+  KitveiHakodesh: ['CSharpBackend', 'FastDocView', 'vue-frontend', 'vue-windowed-scroller', 'calendar-rs', 'kleikodesh-zmanim.js', '.claude', '.vscode', '.vite', 'docs', 'CLAUDE.md', 'README.md', 'suggestions.txt'],
+  'KitveiHakodesh/CSharpBackend': ['KitveiHakodeshService.LinuxDevHost'],
   'KitveiHakodesh/FastDocView': ['paged-view', 'vue-demo', 'docs', 'samples', 'test-data', 'scripts', '.github', 'FastDocView.Tests', 'FastDocView.DevServer', 'FastDocView.Viewer', 'FastDocView.ColdBench', 'FastDocView.SchemaCheck',
     'AGENTS.md', 'CLAUDE.md', 'LEARNINGS.md', 'NOTES.md', 'README.md', 'REFERENCES.md'],
 }
@@ -86,6 +87,7 @@ function serviceKey() {
   const held = [
     ...kept(entries(root, 'HEAD', ''), ''),
     ...kept(entries(root, 'HEAD', 'KitveiHakodesh'), 'KitveiHakodesh'),
+    ...kept(entries(root, 'HEAD', 'KitveiHakodesh/CSharpBackend'), 'KitveiHakodesh/CSharpBackend'),
     ...kept(entries(bare, pin, ''), 'KitveiHakodesh/FastDocView'),
     ...READ_TOO.map((file) => git(root, 'ls-tree', 'HEAD', '--', file).trim() || `none\t${file}`),
   ]

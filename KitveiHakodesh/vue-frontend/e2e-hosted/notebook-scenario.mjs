@@ -3324,7 +3324,9 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
       await input.press('Enter')
       await waitFor('the match selected', async () => !!(await geometry()).match, 15_000)
-      await sleep(800)                                     // a smooth scroll ends
+      // a smooth scroll ends: it stands still for 300 ms (one of 5,000 px took a second on Linux; on a runner with Windows' animations off it is made at once)
+      let still = 0, at = NaN
+      await waitFor('the view standing still', async () => { const { scrollTop } = await geometry(); still = scrollTop === at ? still + 1 : 0; at = scrollTop; return still >= 3 }, 10_000, 100)
       return geometry()
     }
     const first = await findOnce()

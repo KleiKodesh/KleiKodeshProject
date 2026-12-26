@@ -12,8 +12,6 @@ import { readDocx, writeDocxParts } from './docx-files.mjs'
 const BASE = 'שורת מקור'
 /** An edit is saved by itself 2 s after it (AutoSave), so by now it would have been. */
 const PAST_AUTO_SAVE_MS = 5000
-/** The page writes its storage to the disk every few seconds: before the app is killed. */
-const STORAGE_ON_DISK_MS = 10_000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const must = (cond, msg) => { if (!cond) throw new Error(msg) }
 
@@ -181,6 +179,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return page.evaluate(() => { const text = window.__copiedText; window.__copiedText = null; return text })
     }
     const closed = (id) => waitFor('the tab closed', async () => !(await tab(id)), 15_000)
+      .catch(async (e) => { throw new Error(`${e.message}; the question up: ${JSON.stringify(await dialogButtons.allInnerTexts())}, unsaved: ${JSON.stringify(await unsaved())}, the tab ${id}`) })
     const answer = async (which) => {
       await page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
       await waitFor('the dialog closed', async () => await dialogButtons.count() === 0, 15_000)
@@ -243,6 +242,21 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
   /** The journals and originals kept for unsaved edits. */
   const journals = path.join(dataDir, 'FastDocViewEditJournals')
   const keptForRecovery = () => fs.existsSync(journals) ? fs.readdirSync(journals) : []
+  /**
+   * What the page stored so far is on the disk: before the app is killed. The browser writes it when it chooses, up to a minute after the last time
+   * (measured: a mark written 4 s after it was stored, the next not in 50 s), in files of its own (SQLite or LevelDB, by its version): a mark stored last is looked for there.
+   */
+  let marks = 0
+  async function storageOnDisk(page) {
+    const mark = `rig-mark-${++marks}-${Date.now()}`
+    await sleep(2000)                                    // the page gathers what it stores for a moment
+    await page.evaluate((text) => localStorage.setItem('rig-mark', text), mark)
+    const stores = fs.readdirSync(root, { recursive: true }).map((name) => path.join(root, name)).filter((name) => /LocalStorage(-wal)?$|Local Storage[\\/]leveldb$/.test(name))
+    must(stores.length > 0, `no storage of a browser under ${root}`)
+    await waitFor('the storage on the disk', () => stores
+      .flatMap((name) => fs.statSync(name).isDirectory() ? fs.readdirSync(name).filter((one) => /\.(log|ldb)$/.test(one)).map((one) => path.join(name, one)) : [name])
+      .some((name) => fs.readFileSync(name).includes(mark)), 100_000, 500)
+  }
   const crash = { file: path.join(folder, 'קריסה.docx'), first: 'לפניקריסה', second: 'שני' }
 
   /** The rig has no library: the banner that says so covers the ribbon, and is closed whenever it is in the way. */
@@ -675,7 +689,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await waitFor('the file for reading', async () => !(await d.isEditing()) && await d.shownText() === BASE, 30_000)
       await d.startEditing()
       await d.type(crash.first)
-      await sleep(STORAGE_ON_DISK_MS)
+      await storageOnDisk(page)
       must(savedText(crash.file) === BASE, 'written by itself')
       return 'typed, not saved'
     })
@@ -726,13 +740,13 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       // AutoSave is on at the next start, with this edit not written yet: turned on past the save the edit itself set off
       await sleep(PAST_AUTO_SAVE_MS)
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewAutoSave = true })
-      await sleep(STORAGE_ON_DISK_MS)
+      await storageOnDisk(page)
       must(!savedText(crash.file).includes(crash.second), 'written')
       return 'restored, saved; another edit waits'
     })
   }
 
-  /** `closeApp` asks the app's windows to close, as their X does; `appGone` says whether it ended. */
+  /** `closeApp` asks the app's windows to close, as their X does (null: no window here to close); `appGone` says whether it ended. */
   async function afterSecondCrash(page, consoleErrors, { closeApp, appGone }) {
     const d = driver(page)
     await closeLibraryBanner(page)
@@ -749,6 +763,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     })
     await check('own file: no console errors after the starts', async () => noErrors(consoleErrors))
     await check('own file: closing the app asks: cancel stays, save writes and the app ends', async () => {
+      if (!closeApp) return { notChecked: 'the app has no window of its own here' }
       await d.type('ביציאה')
       closeApp()
       await d.answer('cancel')
