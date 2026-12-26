@@ -155,10 +155,9 @@ const {
 )
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
-/** Opens a result. In the side panel the reader keeps working in the results: the focus goes back to the search field. */
+/** Opens a result. With the results beside it (side panel, split view) the reader keeps working in the results: the focus goes back to the search field. */
 async function openResult(...args: Parameters<typeof handleResultClick>) {
-  await handleResultClick(...args)
-  if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+  if (await handleResultClick(...args)) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
 }
 // A click anywhere in the page focuses the search field (silently: no recents popup), so the
 // results' keyboard navigation works after a click - in a tab and in the rail's side panel.

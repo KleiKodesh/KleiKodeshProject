@@ -1,10 +1,9 @@
 import { t } from '@/i18n'
-import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
+import { useOpenSearchResult } from '@/composables/useOpenSearchResult'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { filterBooksBySelection, getLinePosition, type BookSelectionRule, type BookCategoryChain } from '@/webview-host/seforimApi'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
-import { useTabStore } from '@/stores/tabStore'
 import { useCatalogFilter } from './useCatalogFilter'
 import { searchBookTitleIds } from '../book-catalog/bookTitleSearch'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
@@ -53,9 +52,9 @@ export function useFullTextSearchFilters(
   maxWordDistance: () => number = () => Number.MAX_SAFE_INTEGER,
 ) {
   const paneNavigation = usePaneNavigation()
-  const tabStore = useTabStore()
   const settings = useSettingsStore()
   const inSidePanel = useIsInNavSidePanel()
+  const { placeFor, openSearchResult } = useOpenSearchResult()
 
   const searchQuery = ref('')
   const isFilterOpen = ref(false)
@@ -457,10 +456,11 @@ export function useFullTextSearchFilters(
     paneNavigation.updateActiveTab({ title: t('fullTextSearch.tabTitle') })
   }
 
-  async function handleResultClick(result: FullTextSearchResult, openInNewTab = false) {
-    // The search bar's toggle picks a plain click's tab, Ctrl/middle-click the other (searchResultOpensNewTab) - in the side
-    // panel too, where the current tab is the main area's active tab (openTargetTabId).
-    openInNewTab = searchResultOpensNewTab(openInNewTab)
+  /** Opens the hit. Returns whether the focus goes back to the results: they stay beside it (side panel, split view), and no question is on screen. */
+  async function handleResultClick(result: FullTextSearchResult, openInNewTab = false): Promise<boolean> {
+    // In the side panel the current tab is the main area's active tab (openTargetTabId).
+    const openPlace = placeFor(openInNewTab)
+    const staysInResults = inSidePanel || openPlace === 'split'
     try {
       // In place, the tab to navigate is the one active NOW: the lookup below awaits,
       // and the active tab may change during that await (same reasoning as AddressBar).
@@ -472,7 +472,7 @@ export function useFullTextSearchFilters(
       const lineIndex = position?.lineIndex
       const bookId = position?.bookId
       // Nothing opens for a hit whose line cannot be found (a stale index entry).
-      if (lineIndex == null || bookId == null) return
+      if (lineIndex == null || bookId == null) return staysInResults
       const matchedTerms = matchedTermsOf(result)
       const destination = {
         title,
@@ -490,7 +490,7 @@ export function useFullTextSearchFilters(
           : executedQuery(),
         searchHighlightMaxWordDistance: maxWordDistance(),
         searchHighlightRequireOrdered: settings.searchRequireOrdered,
-        searchHighlightKeepFocus: inSidePanel || undefined,
+        searchHighlightKeepFocus: staysInResults || undefined,
         // The snippet's first marked word, in the line's raw text: the view lands there.
         searchHighlightOffset: place.marks?.[0],
         // The snippet's marked words: the opened line marks just these, as the snippet did.
@@ -506,14 +506,11 @@ export function useFullTextSearchFilters(
       // before the lookup was a book view with no book — mounted once empty, then
       // again for the book — and stayed an empty tab for good when the lookup found
       // nothing.
-      if (openInNewTab) paneNavigation.openTab(destination)
-      // The nonce remounts the book view when the target tab already shows THIS book (a
-      // result opened from the side panel beside it): same tab, same book id, so without it
-      // the view never re-reads the line to land on.
-      else tabStore.updateTab(tabIdAtClick, { ...destination, navNonce: tabStore.nextNavNonce() })
+      return openSearchResult(openPlace, destination, { targetTabId: tabIdAtClick }) && staysInResults
     } catch (err) {
       console.error('[useFullTextSearchFilters] failed to open result:', err)
     }
+    return staysInResults
   }
 
   return {
