@@ -104,6 +104,6 @@ ceiling per action (a letter: 1 block, 0 lists; Enter: 2 blocks, 1 new row, 1 `b
 | Row texts read | `domText` in notebookDomText.ts | 17, 19 |
 
 **Where**: counters behind `VITE_KH_TEST_HOOKS`, returned by `window.__fastDocViewTest.state() / pagesState()` (Page:1439-1547) with a reset; scenario `vue-frontend/e2e-hosted/work-count-scenario.mjs`,
-input `only_work_count` in notebook-live.yml. Paged-view alone can run it without the app: `PagedView.state()` in its playwright harness, on every FastDocView push.
+scenario `work-count` in notebook-live.yml. Paged-view alone can run it without the app: `PagedView.state()` in its playwright harness, on every FastDocView push.
 It cannot see: 18, 23, 24 (repeats inside one paragraph or page) and slow but constant work; those stay with the Monaco timing.
 **Review rule**: a diff that adds "clear / mark stale from here on / read the list again / 'all'" must say in the comment why a shift or a range does not do.

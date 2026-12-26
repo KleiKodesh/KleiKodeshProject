@@ -2,13 +2,12 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
-import { ZMAN_NAMES } from 'kleikodesh-zmanim'
 import ZmanimDisclaimer from './ZmanimDisclaimer.vue'
 import RoundingMark from './RoundingMark.vue'
 import { usePrimaryZmanNames } from './zmanimCommunity'
-import { isCandleLine, useShownZmanNames } from './zmanimShown'
-import { OPTIONAL_ZMANIM, zmanLabelKey, type CalendarDay } from './calendarTypes'
-import { inTimeSlots, type DayEventTime } from './timeSlots'
+import { useShownZmanNames } from './zmanimShown'
+import { zmanLabelKey, type CalendarDay } from './calendarTypes'
+import { dayListLines } from './dayEvents'
 import type { DailyLearning } from '@/features/hebrew-calendar/hebrewCalendarLearning'
 import type { HomeDailyLearningItem } from '@/features/home/homeDailyLearningTypes'
 import { useDailyLearningOpener } from '@/features/home/useHomeDailyLearning'
@@ -31,26 +30,13 @@ defineEmits<{
 
 const DAY_ABBR = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 
-// The library's own order: chronological by opinion group, each variant beside its siblings.
 // chatzotNight of date D is the midpoint of the night ending at D's sunrise (in winter it can
 // fall before civil midnight, on date D-1).
-const ZMANIM_ROWS = ZMAN_NAMES.map((key) => ({ key, label: t(zmanLabelKey(key)) }))
 const primaryZmanNames = usePrimaryZmanNames()
 const shownNames = useShownZmanNames()
-interface PanelRow extends DayEventTime { primary?: boolean; special?: boolean }
 /** The chosen lines (default: the common ones + the community's) in the library's order, the day's special times among them. */
-const zmanRows = computed<PanelRow[]>(() => {
-  const { zmanim, events, hasCandles } = props.day
-  const lines = ZMANIM_ROWS.filter((r) => shownNames.value.has(r.key)
-    && !(OPTIONAL_ZMANIM.has(r.key) && zmanim[r.key] == null)
-    // Candle lighting only on days that have it (Friday, eve of Yom Tov), and once: as the special time.
-    && !(isCandleLine(r.key) && (!hasCandles || events.some((e) => e.zman === r.key))))
-    .map(({ key, label }): PanelRow => {
-      const z = zmanim[key]
-      return { key, label, time: z?.printed ?? null, sign: z?.sign ?? null, ms: z?.time.getTime() ?? null, primary: primaryZmanNames.value.includes(key) }
-    })
-  return inTimeSlots(lines, events.map((e): PanelRow => ({ ...e, special: true })))
-})
+const zmanRows = computed(() => dayListLines(shownNames.value, props.day.zmanim, props.day, (name) => t(zmanLabelKey(name)))
+  .map((line) => ({ ...line, primary: !line.special && !!line.zman && primaryZmanNames.value.includes(line.zman) })))
 
 /** The main special times (candle lighting, end of Shabbat, a fast), in the day's own row. */
 const mainTimes = computed(() => props.day.events.filter((e) => e.main && e.time !== null).sort((a, b) => (a.ms ?? 0) - (b.ms ?? 0)))

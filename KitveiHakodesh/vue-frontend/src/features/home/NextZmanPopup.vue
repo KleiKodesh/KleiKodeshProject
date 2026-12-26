@@ -17,8 +17,8 @@ defineProps<{
     </div>
     <div class="zp-grid">
       <template v-for="r in rows" :key="r.key">
-        <span class="zp-label" :class="{ next: r.isNext, passed: r.passed }">{{ r.label }}</span>
-        <span class="zp-value" :class="{ next: r.isNext, passed: r.passed }" :title="r.missing ? $t('hebrewCalendar.zmanimNotReached') : undefined"><RoundingMark :sign="r.sign">{{ r.time }}</RoundingMark></span>
+        <span class="zp-label" :class="{ special: r.special, next: r.isNext, passed: r.passed }">{{ r.label }}</span>
+        <span class="zp-value" :class="{ special: r.special, next: r.isNext, passed: r.passed }" :title="r.missing ? $t('hebrewCalendar.zmanimNotReached') : undefined"><RoundingMark :sign="r.sign">{{ r.time }}</RoundingMark></span>
       </template>
     </div>
     <ZmanimDisclaimer />
@@ -75,6 +75,12 @@ defineProps<{
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   text-align: end;
+}
+/* A special time of this day (candle lighting, end of Shabbat, a fast...), as in the calendar's own list. */
+.zp-label.special,
+.zp-value.special {
+  color: var(--status-warning);
+  font-weight: 700;
 }
 .zp-label.passed,
 .zp-value.passed {

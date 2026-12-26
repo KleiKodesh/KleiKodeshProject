@@ -63,3 +63,9 @@ Opened: findModel.ts _largeReplaceAll, _findMatches; textModelSearch.ts _doFindM
 - A race fixed (FastDocView e1396564): a stopped thread gave a pooled array back twice. FastDocView 506c8ca3 and 3b3f701b have it: not to be landed.
 - Next, its own piece: line ends in the service (B), with the coordinator's five conditions; the speed cases for `\n+` and for a match over a paragraph's end.
 - Proven in the log of run 52013261308 (lineEnd, round 3): after the edit the page's route fetches the whole text again, about 62 steps of 430 KB, while the pages are drawn.
+
+## Ready to land without line ends (2026-12-27)
+- QA review of the whole diff: nine findings, all fixed, with tests for those that can be tested. Master merged in both repositories.
+- Replace All beside Monaco, run 52019751176, ms shown (ours / Monaco): plain 440-527 / 561-605, keepCase 428-477 / 523-537, regex 430-480 / 579-588, groups 475-519 / 539-603,
+  words 493-584 / 747-784, property 500-566 / 862-1189. The page's own route, still slower: pageOnly 2724-3464 / 553-602, lineEnd 2791-3119 / 575-590.
+- Next: B, line ends in the service.
