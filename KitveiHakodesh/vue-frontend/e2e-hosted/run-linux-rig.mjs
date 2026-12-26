@@ -4,7 +4,8 @@
  * service's real code (CSharpBackend/KitveiHakodeshService.LinuxDevHost), in headless Chromium. The scenario files are run-hosted-rig.mjs's.
  *
  *   node e2e-hosted/run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]
- *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, page-edge
+ *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, page-edge;
+ *               held-enter, replace-speed, command-speed-<flow|pages>-<start|middle|end>: that they do what they should; their times are not judged
  *     --only:   only the checks whose name matches (a notebook is opened first in any case; another scenario's check may stand on the ones before it)
  *     --built:  nothing is built: for scenarios side by side, after one that built (two builds at once would be in each other's way)
  *     --keep:   the run's folder (its documents, the service's data, the browser's profile) stays
@@ -34,6 +35,9 @@ import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { PARTS } from './notebook-parts.mjs'
 import { buildFrontend } from './rig-builds.mjs'
 import { EDITOR_SCENARIOS, makeRigTools } from './rig-tools.mjs'
+import { runHeldEnter } from './held-enter-scenario.mjs'
+import { runReplaceSpeed } from './replace-speed-scenario.mjs'
+import { runCommandSpeed } from './command-speed-scenario.mjs'
 
 if (process.platform !== 'linux') throw new Error('this rig is for Linux; on Windows run the app itself: run-hosted-rig.mjs')
 
@@ -44,11 +48,19 @@ const hostProject = path.join(kitveiDir, 'CSharpBackend', 'KitveiHakodeshService
 const bin = path.join(hostProject, 'bin')
 const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
 
+/** Scenarios that time the app beside Monaco: here for what they check besides. */
+const TIMED = {
+  'held-enter': (tools) => runHeldEnter({ ...tools, monacoResults: null }),
+  'replace-speed': (tools) => runReplaceSpeed({ ...tools, doc: path.join(kitveiDir, 'FastDocView', 'samples', 'dor-hamelaktim-shabbat.docx'), find: 'שבת', replace: 'קקק', profileTo: null }),
+  ...Object.fromEntries(['flow', 'pages'].flatMap((view) => ['start', 'middle', 'end'].map((place) => `${view}-${place}`))
+    .map((part) => [`command-speed-${part}`, (tools) => runCommandSpeed({ ...tools, frontendDir, part, monacoResults: null })])),
+}
+
 // ── arguments ───────────────────────────────────────────────────────────────
 const [asked, ...rest] = process.argv.slice(2)
 const [, notebookPart = null] = /^notebook-(.+)$/.exec(asked ?? '') ?? []
 const scenario = notebookPart ? 'notebook' : asked
-const names = ['notebook', ...Object.keys(PARTS).map((part) => `notebook-${part}`), 'file-editing', ...Object.keys(EDITOR_SCENARIOS).filter((name) => name !== 'notebook'), 'page-edge']
+const names = ['notebook', ...Object.keys(PARTS).map((part) => `notebook-${part}`), 'file-editing', ...Object.keys(EDITOR_SCENARIOS).filter((name) => name !== 'notebook'), 'page-edge', ...Object.keys(TIMED)]
 if (!names.includes(asked)) { console.log(`run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]\nscenarios: ${names.join(' ')}`); process.exit(2) }
 const keep = rest.includes('--keep')
 const built = rest.includes('--built')
@@ -260,7 +272,7 @@ async function main() {
     await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
-  await startApp(root, (page, consoleErrors) => EDITOR_SCENARIOS[scenario]({ page, check, waitFor, root, log, consoleErrors, part: notebookPart,
+  await startApp(root, (page, consoleErrors) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, part: notebookPart,
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))
 }
 

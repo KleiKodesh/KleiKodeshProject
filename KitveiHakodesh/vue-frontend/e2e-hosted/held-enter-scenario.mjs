@@ -38,8 +38,9 @@ function writeParagraphs(file) {
   })
 }
 
+/** `monacoResults`: null where speed is not judged (run-linux-rig.mjs). */
 export async function runHeldEnter({ page, check, waitFor, root, log, monacoResults }) {
-  const monaco = JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
+  const monaco = monacoResults === null ? [] : JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
   /** Monaco's middle round of three, by its median. */
   const theirs = [...monaco].sort((a, b) => a.median - b.median)[1]
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
@@ -225,6 +226,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     }, 10_000)
     await check(`${name}: key to paint as Monaco's`, async () => {
       if (!seen) throw new Error('not measured')
+      if (monacoResults === null) return { notChecked: 'no Monaco beside it here' }
       const notes = `median ${seen.median} / ${theirs.median}, p95 ${seen.p95} / ${theirs.p95}, worst ${seen.worst} / ${theirs.worst}, longest frame ${seen.longestFrame} / ${theirs.longestFrame} ms (ours / Monaco's)`
       log(`RESULT heldEnter.${leg}.monaco ${notes}`)
       if (seen.median > theirs.median + FRAME_MS || seen.p95 > theirs.p95 + FRAME_MS) throw new Error(notes)

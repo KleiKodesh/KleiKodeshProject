@@ -202,11 +202,12 @@ function installHands() {
   }
 }
 
+/** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */
 export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
   const [view, place] = part.split('-')
   if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
   const base = PLACES[place]
-  const monaco = fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
+  const monaco = monacoResults !== null && fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
   // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
   const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
   const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
@@ -531,6 +532,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         results.push(line)
         shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
         log(`RESULT command-speed ${JSON.stringify(line)}`)
+        if (monacoResults === null) continue
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
         else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
           told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
