@@ -479,6 +479,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
         cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : command.strip || command.undoable === false ? cleanups[command.strip] : view === 'pages' ? afterPagesRound(how, top, command.note) : undefined,
       })
+    } catch (error) {
+      throw Object.assign(error, { isSideOpen: await isSideOpen() })      // (the Escape below closes it)
     } finally {
       if (scope === 'find') await page.locator('[data-test="find-close"]').first().click().catch(() => {})
       await page.keyboard.press('Escape')      // a menu a failure left open
@@ -507,6 +509,13 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       if ((await pages() !== null) !== (view === 'pages')) throw new Error(`not the ${view} view`)
       let timed
       try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
+        // what the Linux rig cannot tell: no Tahoma there; and the side bar only moves the text over, which the meter leaves out
+        const reason = monacoResults !== null ? null : error.message.startsWith('no menu item Tahoma ') ? 'no Tahoma on this machine'
+          : command.strip === 'toc' && error.isSideOpen ? 'the side bar opened and moved the text over, no line wrapped anew: nothing to time' : null
+        if (reason) {
+          await cleaned(blockCount)
+          return { notChecked: reason }
+        }
         failures.push(`${name}: ${error.message.split('\n')[0]}`)
         if (error.told) {      // each row that differs, not the look's beginning
           const want = String(error.told.want).split('\n'), seen = String(error.told.seen).split('\n')
