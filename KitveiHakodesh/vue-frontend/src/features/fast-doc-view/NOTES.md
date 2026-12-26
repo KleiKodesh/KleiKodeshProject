@@ -269,3 +269,8 @@ later. Different odd and even is a command (`w:evenAndOddHeaders`), together wit
 
 Unsaved is: edits the service told of, edits it has not answered yet, and letters the editor still holds. The letters are counted; a save or a flush
 marks them sent, else a timer a second after the last one, never while a save or an edit is in the way or an IME holds a word.
+
+A file opened again while its close still runs (`textFileEditorModelManager.ts`, main, read 2026-12-27): VS Code's `resolve` waits for a pending
+resolve, and `doResolve` disposes a model whose first resolve failed, so the next one starts anew. Here the notebook of a file stays in its registry
+until the close is over, and the view that opens it waits its turn in the edit queue (`attach`). Whatever leaves nothing open (the edits given up, an
+opening that failed) must leave `located` false, or that view takes the file for a notebook not made yet and stays blank.

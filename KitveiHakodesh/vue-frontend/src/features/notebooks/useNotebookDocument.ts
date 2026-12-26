@@ -237,6 +237,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
           }
           await tellKeptBeside(file.path)
         } catch (error) {
+          located = false              // nothing is open: a view waiting its turn opens it itself, or is told why not (VS Code: textFileEditorModelManager.ts doResolve disposes the model)
           if (path) await tellKeptBeside(path)      // the file is gone or not to be opened: its kept version is all the more needed
           throw error
         } finally {

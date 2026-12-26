@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
 const saveEdits = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewKeptVersions: async () => [] }))
+/** What an opening waits for, or fails with, before it answers. */
+const opening = vi.hoisted(() => vi.fn())
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewEditHistory: async () => ({ undo: [], redo: [] }), fastDocViewKeptVersions: async () => [] }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: async () => {}, retire: () => {}, replace: () => {}, tellsChanges: () => {}, noteContentChanged: () => {} }),
+  acquireSharedOpen: async () => await opening() ?? ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: async () => {}, retire: () => {}, replace: () => {}, tellsChanges: () => {}, noteContentChanged: () => {} }),
 }))
 
 import { createPinia, setActivePinia } from 'pinia'
@@ -99,5 +101,31 @@ describe('what was typed and not sent', () => {
     await again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
     await Promise.all([given, closed])
     expect([again.summary.value?.documentId, file.hasUnsavedChanges()]).toEqual(['one', false])
+  })
+  it('shown in another window while the edits given up are still being dropped: the file, in both', async () => {
+    edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
+    await notebook.edit({ action: 'split', block: 0, offset: 0 })
+    let dropped = () => {}
+    const started = { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
+    edit.mockImplementation(async (_id: string, { action }: { action: string }) => {
+      if (action === 'revert') await new Promise<void>((resolve) => { dropped = resolve })
+      return started
+    })
+    const reverted = notebook.revertToFile()
+    await vi.waitFor(() => expect(edit).toHaveBeenLastCalledWith('one', { action: 'revert' }))
+    const again = useNotebookDocument()
+    const shown = again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
+    dropped()
+    await Promise.all([reverted, shown])
+    expect([again.summary.value?.documentId, notebook.summary.value?.documentId]).toEqual(['one', 'one'])
+  })
+  it('an opening that fails leaves nothing open: a view waiting behind it opens the file itself', async () => {
+    const where = { folder: '', categoryPath: [], title: 'x', filePath: `fails-${count}.docx` }
+    opening.mockRejectedValueOnce(new Error('held by another program'))
+    const [first, second] = [useNotebookDocument(), useNotebookDocument()]
+    const failed = expect(first.load(where)).rejects.toThrow('held by another program')
+    const shown = second.load(where)
+    await Promise.all([failed, shown])
+    expect(second.summary.value?.documentId).toBe('one')
   })
 })

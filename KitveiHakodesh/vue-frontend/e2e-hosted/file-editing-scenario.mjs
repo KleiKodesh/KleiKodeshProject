@@ -431,6 +431,37 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         return savedText(held)
       } finally { await page.evaluate(() => { window.fetch = window.__rigRealFetch; window.__rigSaveAnswer?.() }) }
     })
+    await d.checkAlone('own file: opened again while its close still drops the edits: the file as it is on the disk', async () => {
+      const dropped = makeDocx('נסגר ונפתח.docx')
+      const first = await d.open(dropped)
+      await d.drawn(false, 'opened')
+      await d.startEditing()
+      await d.type('נזרק')
+      // the service's answer to the edits given up comes late, as on a busy machine
+      await page.evaluate(() => {
+        const real = window.__rigRealFetch = window.fetch
+        window.__rigDropAnswer = null
+        window.fetch = async (...call) => {
+          const answer = await real(...call)
+          if (String(call[0]).includes('fastDocViewEdit') && !window.__rigDropAnswer) await new Promise((go) => { window.__rigDropAnswer = go })
+          return answer
+        }
+      })
+      try {
+        await d.closeTab(first)
+        await d.answer('confirm')
+        await d.closed(first)
+        await waitFor('the answer held', () => page.evaluate(() => window.__rigDropAnswer !== null), 10_000)
+        const again = await d.open(dropped)
+        await waitFor('the tab in editing mode, as it was left', async () => (await d.tab(again))?.editing === dropped, 10_000)
+        await sleep(300)                                 // its view waits behind the close
+        await page.evaluate(() => window.__rigDropAnswer())
+        await d.drawn(true, 'opened again')
+        must(await d.shownText() === BASE, `the page shows "${await d.shownText()}"`)
+        must(savedText(dropped) === BASE, `the file holds "${savedText(dropped)}"`)
+        return 'the file, without the edit'
+      } finally { await page.evaluate(() => { window.fetch = window.__rigRealFetch; window.__rigDropAnswer?.() }) }
+    })
     await check('own file: a tab reading the file stays so while another tab edits it', async () => {
       const reading = await page.evaluate((p) => {
         const { tabStore } = window.__khTest
