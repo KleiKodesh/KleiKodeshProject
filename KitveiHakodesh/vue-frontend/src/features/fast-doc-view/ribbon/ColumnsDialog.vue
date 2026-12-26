@@ -56,7 +56,8 @@ watch(typedCount, (typed) => { if (typeof typed === 'number' && typed >= 1) coun
 /** Left: the field shows the count the columns have (LibreOffice's spin field formats what was typed when the focus leaves it). */
 const showCount = () => { typedCount.value = count.value }
 // a new count: the columns laid out evenly again, as far apart as the first two shown (LibreOffice column.cxx SwColumnPage::ColModify)
-watch(count, (n) => { if (!equal.value) takeFirstGap(); columns.value = evenColumns(n, space.value) })
+// (one column shows the spacing field itself)
+watch(count, (n, was) => { if (!equal.value && was > 1) takeFirstGap(); columns.value = evenColumns(n, space.value) })
 /** Equal width on or off: every gap is the first one's now, and the columns are even, to be typed over when it is off (LibreOffice column.cxx SwColumnPage::AutoWidthHdl). */
 watch(equal, (isEqual) => {
   if (isEqual) takeFirstGap()

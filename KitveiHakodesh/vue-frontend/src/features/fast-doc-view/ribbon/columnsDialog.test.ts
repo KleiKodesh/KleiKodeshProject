@@ -172,6 +172,18 @@ describe('Layout > Columns > More Columns', () => {
     expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 3, space: 360, widths: [2880, 2880, 2880], spaces: [360, 360, 0] }))
   })
 
+  it('keeps a spacing typed at one column when the number goes up again', async () => {
+    const at = await open(columnsOf({ count: 2, space: 720, widths: [6000, 3000], spaces: [360, 0] }))
+    await at.more()
+    const count = at.find<HTMLInputElement>('columns-count')
+    await at.type(count, '1')
+    await at.type(at.find<HTMLInputElement>('columns-spacing'), '1')
+    await at.type(count, '3')
+    at.find('columns-ok').click()
+    await settle()
+    expect(at.applied.pop()!.columns!.spaces).toEqual([1440, 1440, 0])
+  })
+
   it.each([[4, 2400], [60, 10]])('takes a line between %i columns the file has %i twips apart, though they do not fit', async (count, space) => {
     const at = await open(columnsOf({ count, space }), { left: 2880, right: 2880 })
     await at.more()
