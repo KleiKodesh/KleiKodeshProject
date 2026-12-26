@@ -127,13 +127,19 @@ jobs:
           echo "$repo: $tag"
       - name: The set's files, kept by tag
         id: files
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/release-files
           key: otzaria-vectors-${{ steps.release.outputs.tag }}
       - name: Download the set's files
         if: steps.files.outputs.cache-hit != 'true'
         run: gh release download "${{ steps.release.outputs.tag }}" -R "${{ steps.release.outputs.repo }}" -D "$RUNNER_TEMP/release-files"
+      - name: Keep them (also when a later step fails)
+        if: steps.files.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/release-files
+          key: otzaria-vectors-${{ steps.release.outputs.tag }}
       - name: Library
         run: |
           set -euo pipefail
@@ -141,6 +147,7 @@ jobs:
           gh release download "${{ steps.release.outputs.library }}" -R Otzaria/SeforimLibrary -D "$WORK/parts" -p 'seforim-schema7.db.zst*'
           ls -l "$WORK/parts"
           python -m pip install --quiet zstandard
+          rm -f "$WORK"/parts/*.manifest.json   # (of the parts; not one of them)
           cat "$WORK"/parts/seforim-schema7.db.zst* | python -c "import sys,zstandard; zstandard.ZstdDecompressor().copy_stream(sys.stdin.buffer, open(sys.argv[1],'wb'))" "$books/seforim.db"
           rm -r "$WORK/parts"; ls -l "$books"; df -h
       - name: Install and search
