@@ -4,16 +4,15 @@
  * typed on both sides, Backspace takes it alone, Enter splits beside it; a field that is text (ADDIN) loses its field to Backspace after it.
  * The saved file keeps the fields' codes.
  */
-import fs from 'node:fs'
 import path from 'node:path'
-import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
+import { readDocx, writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 400
 /** A caption with a number, a paragraph with a field that is text, the first of a contents field over two paragraphs, a left to right caption. */
 const CAPTION = 3, CITED = 5, CONTENTS = 7, LATIN = 10
 const lineText = (i) => `שורה ${i}`
 
-function writeDocument(file, scratch) {
+function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const run = (content) => `<w:r>${content}</w:r>`
   const text = (value) => run(`<w:t xml:space="preserve">${value}</w:t>`)
@@ -31,15 +30,13 @@ function writeDocument(file, scratch) {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 export async function runFieldTyping({ page, check, waitFor, root, consoleErrors }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const file = path.join(root, 'field-typing.docx')
-  const scratch = path.join(root, 'field-typing-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
-  writeDocument(file, scratch)
+  writeDocument(file)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
 
   /** Runs `read(root of the block's text, its argument)` in the page. */
@@ -240,7 +237,7 @@ export async function runFieldTyping({ page, check, waitFor, root, consoleErrors
     await idle()
     await page.keyboard.press('Control+s')
     let saved = null
-    await waitFor('the save', async () => { try { saved = readDocx(file, scratch).documentXml } catch { return false } return saved.includes('ב סוף') || saved.includes('>ב<') }, 30_000, 500)
+    await waitFor('the save', async () => { try { saved = readDocx(file).documentXml } catch { return false } return saved.includes('ב סוף') || saved.includes('>ב<') }, 30_000, 500)
     for (const code of ['SEQ Figure \\* ARABIC', 'ADDIN Cited', 'TOC \\o', 'SEQ Latin \\* ARABIC']) if (saved.split(code).length !== 2) throw new Error(`the code "${code}" is not once in the file`)
     if (saved.split('w:fldCharType="begin"').length !== 5 || saved.split('w:fldCharType="end"').length !== 5) throw new Error('a field without its two ends')
     return 'four fields, whole'

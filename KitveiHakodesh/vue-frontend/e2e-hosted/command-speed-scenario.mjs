@@ -15,14 +15,14 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { writeDocxParts } from './notebook-scenario.mjs'
+import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
 import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
 /** The .docx: 50,000 paragraphs, the places' tables and list items among them, Word's usual styles. */
-function writeDocument(file, scratch) {
+function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -50,7 +50,7 @@ function writeDocument(file, scratch) {
     'word/styles.xml': `${head}<w:styles ${w}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${heading(1, 32)}${heading(2, 28)}${heading(3, 24)}</w:styles>`,
     'word/numbering.xml': `${head}<w:numbering ${w}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>${levels}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
     'word/document.xml': `${head}<w:document ${w}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 const RANGES = ['word', 'paragraph', 'lines'], PARAGRAPH_SCOPES = ['caret', 'paragraph', 'lines'], TEXT_SCOPES = ['caret', 'word', 'lines']
@@ -213,10 +213,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   const docLabels = (pick) => locale('fastDocView').map(pick), bookLabels = (pick) => locale('bookView').map(pick)
   const artifacts = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
   fs.mkdirSync(artifacts, { recursive: true })
-  const scratch = path.join(root, 'command-speed-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
   const file = path.join(root, 'command-speed-50k.docx')
-  writeDocument(file, scratch)
+  writeDocument(file)
 
   // the meter's listeners before the page's own, so an event a handler of the app stops is still seen
   await page.addInitScript(installMeter)

@@ -5,11 +5,11 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { writeDocxParts } from './notebook-scenario.mjs'
+import { writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 50_000
 /** Short paragraphs, so a page and every read of the layout hold many of them. */
-function writeDocument(file, scratch) {
+function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`).join('')
@@ -17,7 +17,7 @@ function writeDocument(file, scratch) {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 /** Ms from the jump in the Pages view, or from the return to the tab, to the switch: the pages' reads are then at different points. */
@@ -27,9 +27,7 @@ const PLACES = [0.1, 0.35, 0.5, 0.8]
 export async function runViewSwitch({ page, check, waitFor, root, log }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const file = path.join(root, 'view-switch.docx')
-  const scratch = path.join(root, 'view-switch-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
-  writeDocument(file, scratch)
+  writeDocument(file)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   /** The continuous view's mounted rows, and those of them without their paragraph. */
   const rows = () => page.evaluate(() => {

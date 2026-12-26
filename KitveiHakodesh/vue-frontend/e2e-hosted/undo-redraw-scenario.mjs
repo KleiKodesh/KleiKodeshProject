@@ -5,31 +5,28 @@
  * a second undo right behind an edit, a composition Chromium dropped, one begun over a selection, and another view's edit in the paragraph
  * typed or composed in.
  */
-import fs from 'node:fs'
 import path from 'node:path'
-import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
+import { readDocx, writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 400
 const lineText = (i) => `שורה ${i} מן הספר`
 /** From the key to Ctrl+Z, ms: the paragraph is read back some 10 to 40 ms after a key. */
 const PAUSES = [0, 5, 10, 15, 20, 30, 45, 70]
 
-function writeDocument(file, scratch) {
+function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const body = Array.from({ length: PARAGRAPHS }, (_, i) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t xml:space="preserve">${lineText(i)}</w:t></w:r></w:p>`).join('')
   writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 export async function runUndoRedraw({ page, check, waitFor, root }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const file = path.join(root, 'undo-redraw.docx')
-  const scratch = path.join(root, 'undo-redraw-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
-  writeDocument(file, scratch)
+  writeDocument(file)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
 
   /** Runs `read(the block's text element, its argument)` in the page. */
@@ -426,7 +423,7 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
     await page.keyboard.press('Control+s')
     let texts = []
     await waitFor('the save', async () => {
-      try { texts = [...readDocx(file, scratch).documentXml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map(([p]) => [...p.matchAll(/<w:t[ >][^<]*|<w:t>[^<]*/g)].map(([t]) => t.replace(/^<w:t[^>]*>/, '')).join('')) } catch { return false }
+      try { texts = [...readDocx(file).documentXml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map(([p]) => [...p.matchAll(/<w:t[ >][^<]*|<w:t>[^<]*/g)].map(([t]) => t.replace(/^<w:t[^>]*>/, '')).join('')) } catch { return false }
       return [...expected].every(([index, text]) => texts[index] === text)
     }, 30_000, 500).catch(() => { throw new Error([...expected].filter(([index, text]) => texts[index] !== text).map(([index, text]) => `paragraph ${index}: "${texts[index]}", not "${text}"`).join('; ')) })
     return `${expected.size} paragraphs`

@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { readDocx, writeDocxParts } from './notebook-scenario.mjs'
+import { readDocx, writeDocxParts } from './docx-files.mjs'
 
 const BASE = 'שורת מקור'
 /** An edit is saved by itself 2 s after it (AutoSave), so by now it would have been. */
@@ -54,8 +54,7 @@ const CODED_LINK_PARTS = {
 /** The scenario in parts, each on the page of one start of the app: the rig kills and starts it again between them. */
 export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir }) {
   const folder = path.join(root, 'own-files')
-  const scratch = path.join(root, 'own-files-scratch')
-  for (const dir of [folder, scratch]) fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(folder, { recursive: true })
   const localesOf = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, name), 'utf8')))
   const locales = localesOf('fastDocView.json')
   const notebookLocales = localesOf('notebooks.json')
@@ -65,11 +64,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
 
   const makeDocx = (name, parts = PARTS) => {
     const file = path.join(folder, name)
-    writeDocxParts(file, parts, scratch)
+    writeDocxParts(file, parts)
     return file
   }
   /** The text of the file on the disk. */
-  const savedText = (file) => readDocx(file, scratch).paragraphs.join('|')
+  const savedText = (file) => readDocx(file).paragraphs.join('|')
 
   /** What the checks do on one page. */
   function driver(page) {
@@ -524,7 +523,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.idle()
       await page.keyboard.press('Control+s')
       await d.onDisk(linked, 'אחרי', 'Ctrl+S wrote the file')
-      const { documentXml, paragraphs } = readDocx(linked, scratch)
+      const { documentXml, paragraphs } = readDocx(linked)
       must(paragraphs[0] === `${BASE}לפניאלבתוך המקום הזהאחרי וסוף`, `the file holds "${paragraphs[0]}"`)
       const links = [...documentXml.matchAll(/<w:hyperlink\b[^>]*>[\s\S]*?<\/w:hyperlink>/g)].map((m) => m[0])
       const text = (xml) => [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
@@ -559,8 +558,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await waitFor('the cut drawn', async () => !(await d.shownText()).includes('עכשיו'), 15_000)
       await d.idle()
       await page.keyboard.press('Control+s')
-      await waitFor('the cut in the file', () => { try { return !readDocx(coded, scratch).documentXml.includes('עכשיו') } catch { return false } }, 20_000, 400)
-      const afterCut = readDocx(coded, scratch).documentXml.split('</w:p>')
+      await waitFor('the cut in the file', () => { try { return !readDocx(coded).documentXml.includes('עכשיו') } catch { return false } }, 20_000, 400)
+      const afterCut = readDocx(coded).documentXml.split('</w:p>')
       const linkEnd = original[0].indexOf(CODED_LINK) + CODED_LINK.length
       must(afterCut[0].startsWith(original[0].slice(0, linkEnd)) && !/<w:t[ >]|fldChar|instrText/.test(afterCut[0].slice(linkEnd)), `the line cut: ${afterCut[0]}`)
       must(afterCut.length === original.length - 1 && afterCut.slice(1).join('</w:p>') === original.slice(2).join('</w:p>'), 'the cut changed the lines after it')
@@ -568,8 +567,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.shows('עכשיו ועוד מילים', 'the cut taken back')
       await d.idle()
       await page.keyboard.press('Control+s')
-      await waitFor('the undo in the file', () => { try { return readDocx(coded, scratch).documentXml.includes('עכשיו') } catch { return false } }, 20_000, 400)
-      must(readDocx(coded, scratch).documentXml === CODED_LINK_PARTS['word/document.xml'], 'the undo did not give the text back as it was')
+      await waitFor('the undo in the file', () => { try { return readDocx(coded).documentXml.includes('עכשיו') } catch { return false } }, 20_000, 400)
+      must(readDocx(coded).documentXml === CODED_LINK_PARTS['word/document.xml'], 'the undo did not give the text back as it was')
       // from inside the last word to the document's end, its row scrolled away
       await d.selectDrawn('מילים', 2, null)
       await page.keyboard.press('Control+Shift+End')
@@ -592,8 +591,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await sleep(1500)
       await d.idle()
       await page.keyboard.press('Control+s')
-      await waitFor('Ctrl+S wrote the file', () => { try { return /<w:b\/>/.test(readDocx(coded, scratch).documentXml) } catch { return false } }, 20_000, 400)
-      const { documentXml } = readDocx(coded, scratch)
+      await waitFor('Ctrl+S wrote the file', () => { try { return /<w:b\/>/.test(readDocx(coded).documentXml) } catch { return false } }, 20_000, 400)
+      const { documentXml } = readDocx(coded)
       const text = (xml) => [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
       const written = documentXml.split('</w:p>').slice(0, -1)
       // the text's own bold: the paragraph's properties, where its mark's bold is, stand before its first run
@@ -624,7 +623,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.shows(first, 'the view asked for')
       await d.idle()
       await d.keepCopied()
-      const saved = () => readDocx(file, scratch)
+      const saved = () => readDocx(file)
       const links = (xml) => (xml.match(/<w:hyperlink\b/g) ?? []).length
       await d.selectDrawn(first, 5, 'השורה השנייה')
       await page.keyboard.press('Control+x')
@@ -694,7 +693,7 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     await closeLibraryBanner(page)
     await check('own file: changed in another program after the crash: the unsaved version is a separate file, the file stays as changed', async () => {
       const kept = keptForRecovery().length
-      writeDocxParts(changed.file, { ...PARTS, 'word/document.xml': PARTS['word/document.xml'].replace(BASE, `${BASE} ${changed.outside}`) }, scratch)
+      writeDocxParts(changed.file, { ...PARTS, 'word/document.xml': PARTS['word/document.xml'].replace(BASE, `${BASE} ${changed.outside}`) })
       const id = await waitFor('the tab back after the start', () => d.tabOf(changed.file), 30_000)
       await d.show(id)
       await page.getByText(textOf((l) => l.rescued.title, false, notebookLocales)).first().waitFor({ timeout: 60_000 })

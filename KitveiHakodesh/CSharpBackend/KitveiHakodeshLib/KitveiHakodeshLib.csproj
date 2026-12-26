@@ -365,8 +365,9 @@
 
   <!-- Not in Visual Studio's background (design-time) builds: those run AssignTargetPaths too,
        and a multi-minute AOT publish on every keystroke in a service file is not wanted. -->
+  <!-- KhsPublishedElsewhere=true (the hosted rig, which runs a service of its own): no publish here, only what is in KhsPublishDir is listed. -->
   <Target Name="PublishKitveiHakodeshService" Inputs="@(KhsPublishInput)" Outputs="$(KhsPublishedExe)"
-          Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false'">
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false' and '$(KhsPublishedElsewhere)' != 'true'">
     <Message Text="Publishing KitveiHakodeshService ($(Configuration): $(KhsPublishArgs)) into the library payload..." Importance="high" />
     <Exec Command="set &quot;PATH=%PATH%;C:\Program Files (x86)\Microsoft Visual Studio\Installer&quot; &amp;&amp; dotnet publish &quot;$(KhsProject)&quot; $(KhsPublishArgs) -p:PublishDir=&quot;$(KhsPublishDir.TrimEnd('\'))&quot; --nologo -v quiet" />
     <Message Text="KitveiHakodeshService published." Importance="high" />

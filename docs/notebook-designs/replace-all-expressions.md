@@ -79,7 +79,7 @@ Paths: FDV files are in `/home/user/work/fdv-fieldtyping/FastDocView/Docx/`. Pag
 - **New, FDV and page alike:** `.*`, `ab` and `[^x]+` over a one-character field, alone and beside a note and a soft hyphen. Also a match across each end of a range field and of a link, and the same in a table cell. Each with undo, redo and journal replay equal to the first result.
 - **Undo caret** after a service Replace All with `$1`.
 - **Counts:** blocks built and drawn for 10 matches in 1,000 and in 50,000 paragraphs must be equal. Blocks searched may follow the range.
-- **notebook-live, `only_replace_speed`, same run as Monaco:** plain (not slower than now), plain with preserve case, regex with fixed text, regex with `$1`, and one page-route expression. Edit, undo, redo and longest frame each at or under Monaco.
+- **notebook-live, `replace-speed`, same run as Monaco:** plain (not slower than now), plain with preserve case, regex with fixed text, regex with `$1`, and one page-route expression. Edit, undo, redo and longest frame each at or under Monaco.
 - **Real Word:** save after a `$1` replace over a field, a link and a note; opens without repair.
 
 ## 9. Decisions needed

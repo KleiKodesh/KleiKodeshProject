@@ -13,6 +13,8 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
+import { checksOf, notebookChecks } from './notebook-parts.mjs'
+import { readDocx, writeDocxParts } from './docx-files.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -138,47 +140,6 @@ const drawnRows = (page) => page.evaluate(() => {
   return rows
 }).then((rows) => new Map(rows))
 
-/** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
-export function readDocx(file, scratch) {
-  const out = path.join(scratch, `docx-${Date.now()}.json`)
-  const ps = `$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression
-$fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
-$z = New-Object IO.Compression.ZipArchive($fs)
-$r = @{}
-foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/endnotes.xml', 'word/settings.xml', 'word/styles.xml', 'word/numbering.xml') {
-  $e = $z.GetEntry($n)
-  if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
-}
-$z.Dispose(); $fs.Dispose()
-[IO.File]::WriteAllText('${out}', ($r | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)`
-  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' })
-  if (r.status !== 0) throw new Error('reading the docx failed: ' + r.stderr)
-  const json = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, ''))
-  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? '', numberingXml = json['word/numbering.xml'] ?? ''
-  const body = documentXml.split(/<w:body>/)[1] ?? ''
-  const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml, endnotesXml: json['word/endnotes.xml'] ?? '', settingsXml: json['word/settings.xml'] ?? '' }
-}
-
-let writtenDocx = 0
-/** Writes a .docx holding `files` (part name -> XML). */
-export function writeDocxParts(target, files, scratch) {
-  const parts = path.join(scratch, `written-docx-${Date.now()}-${++writtenDocx}`)
-  for (const [name, xml] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
-    fs.writeFileSync(path.join(parts, name), xml, 'utf8')
-  }
-  // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
-  const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
-  const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-    `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${target}') { Remove-Item '${target}' }
-$fs = [IO.File]::Open('${target}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
-foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
-$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
-  if (zip.status !== 0) throw new Error('writing the docx failed: ' + zip.stderr)
-}
-
 /** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
 function runPropertiesOf(documentXml, text) {
   for (const run of documentXml.split('</w:r>')) {
@@ -193,16 +154,21 @@ function runPropertiesOf(documentXml, text) {
 /** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
-export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log, serviceErrors }) {
+/** `part`: only the checks of that part (notebook-parts.mjs), in a notebook of their own; null: all of them, one after the other. */
+export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log, serviceErrors, part: asked = null }) {
+  const names = asked ? checksOf(notebookChecks(), asked) : null
   // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
   // NB_REPEAT=<regular expression>: the checks it matches run eight times, where the whole scenario meets them (a failure that comes and goes)
   const repeated = process.env.NB_REPEAT ? new RegExp(process.env.NB_REPEAT) : null
   const check = async (name, run) => {
     if (only && !only.test(name)) return
+    if (names && !names.includes(name)) return
     await runCheck(name, run)
     if (repeated?.test(name)) for (let time = 2; time <= 8; time++) await runCheck(`${name} (time ${time})`, run)
   }
+  /** The checks from here on belong to this part (notebook-parts.mjs reads these lines): a new check goes among the ones it stands on. */
+  const part = () => {}
   /** A ribbon tab clicked. The banner of a machine with no library (as the runner) hangs over the tabs: closed first, as a user would. */
   async function closeBanner() {
     const banner = page.locator('.service-banner')
@@ -224,8 +190,6 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   const shot = async (name) => { try { await page.screenshot({ path: path.join(shots, `${name}.png`) }) } catch (e) { log(`screenshot ${name} failed: ${e.message}`) } }
   const shots = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
   fs.mkdirSync(shots, { recursive: true })
-  const scratch = path.join(root, 'notebook-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
   const folder = path.join(root, 'notebooks')
   fs.mkdirSync(folder, { recursive: true })
   let file = null
@@ -260,11 +224,12 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await page.keyboard.press('Control+s')
     let last = null
     return waitFor(`saved docx: ${what}`, async () => {
-      try { last = readDocx(file, scratch) } catch (e) { last = e; return false }
+      try { last = readDocx(file) } catch (e) { last = e; return false }
       return expectFn(last) ? last : false
     }, 20_000, 500).catch((e) => { throw new Error(`${e.message}; docx paragraphs: ${JSON.stringify(last?.paragraphs ?? String(last))}`) })
   }
 
+  part('every')
   await check('notebook: a new notebook opens and takes the first key', async () => {
     await page.evaluate(([id, title, dir]) => {
       window.__khTestNotebookBooks = { [id]: { title, categoryPath: [] } }
@@ -309,6 +274,18 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return path.basename(file)
   })
   if (!file) return
+  // a part of its own starts with the lines the typing check leaves (the find in the Pages view looks for one of them)
+  if (asked && asked !== 'text') {
+    await caretToEnd()
+    for (const line of ['בדיקה ראשונה', 'שורה שנייה', 'שלישית']) {
+      await page.keyboard.type(line, { delay: 15 })
+      if (line !== 'שלישית') await page.keyboard.press('Enter')
+    }
+    await settle()
+    await saveAndRead((d) => d.paragraphs[0] === 'א' + HAND_OVER_KEYS + 'בדיקה ראשונה' && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), `the start of the part ${asked}`)
+  }
+
+  part('text')
 
   // A font that is not installed ("Frank Ruehl Libre", the notebook's own, on most machines) once had every installed font file read inside the
   // first draw, under the document's lock: 1.1 to 3.2 s here, 50 s once, and the first key waited behind it. Windows is asked for the file now
@@ -909,6 +886,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   }
   const pressRibbon = async (id) => (await ribbonControl(id)).click()
 
+  part('format')
   await check('notebook: Format Painter (Ctrl+Shift+C / V, once, sticky, Esc)', async () => {
     // the ribbon shown for its brush, hidden again at the end: later checks find their inputs in the page (its font size box is one)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
@@ -1689,6 +1667,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return 'the marks and the next line bold, the line before plain; undone in two steps'
   })
 
+  part('notes')
   await check('notebook: find & replace, Replace All is one undo step', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -2938,7 +2917,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await page.keyboard.type('אב', { delay: 30 })
       const t0 = Date.now()
       // no Ctrl+S: the file is only watched
-      await waitFor('the autosave in the file', async () => { try { return readDocx(file, scratch).paragraphs.includes(start + 'אב') } catch { return false } }, 20_000, 200)
+      await waitFor('the autosave in the file', async () => { try { return readDocx(file).paragraphs.includes(start + 'אב') } catch { return false } }, 20_000, 200)
       const savedMs = Date.now() - t0
       await page.keyboard.type('גד', { delay: 30 })
       await settle()
@@ -2962,6 +2941,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `code ${r.typed.code}, data ${JSON.stringify(r.typed.data)}`
   })
 
+  part('format')
   let big = false
   await check('notebook: 50k paragraphs pasted and saved', async () => {
     const lines = Array.from({ length: 50_000 }, (_, i) => `שורה ${i}`).join('\n')
@@ -3290,9 +3270,10 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `${(await fdv()).blockCount} blocks`
   })
 
+  part('every')
   await check('notebook: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
-    if (!r.stdout.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }
+    if (!r.stdout?.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }
     const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
 try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragraphs.Count; $d.Close($false); "ok $n" } finally { $w.Quit() }`
     const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 120_000 })
@@ -3304,7 +3285,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   // the runner has no library: the home page's library calls fail (not the notebook's doing)
   // the browser's ResizeObserver loop notice is a deferred-delivery report, not a failure (the observers get the sizes next frame)
   const noise = (e) => /ResizeObserver loop completed with undelivered notifications/.test(e) || /no seforim database is configured/.test(e) || (noDictionary && /no spell checking dictionary/i.test(e))
-  // last: its paragraph taller than the viewport hides the rows the checks above read
+  part('text')
+  // last on this notebook: its paragraph taller than the viewport hides the rows the checks above read
   await check('notebook: find in a paragraph taller than the viewport: no scroll when the match shows, centred when not', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -3359,7 +3341,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   /** Writes a notebook file holding `files` (part name -> XML) and opens it in a tab of its own. */
   async function openWrittenNotebook(id, title, files) {
     const target = path.join(folder, `${title}.docx`)
-    writeDocxParts(target, files, scratch)
+    writeDocxParts(target, files)
     await page.evaluate(([id, title]) => {
       window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
       window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
@@ -3429,7 +3411,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.press('Control+s')
     let savedMark = null
     await waitFor('the custom-mark notebook saved', async () => {
-      try { savedMark = readDocx(markFile, scratch) } catch { return false }
+      try { savedMark = readDocx(markFile) } catch { return false }
       return savedMark.paragraphs.includes('אבשהו')
     }, 20_000, 500).catch(() => { throw new Error(`saved: ${JSON.stringify(savedMark?.paragraphs)}`) })
     if (/footnoteReference/.test(savedMark.documentXml) || savedMark.footnotesXml.includes('הערה בסימן'))
@@ -3495,7 +3477,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.press('Control+s')
     let saved = ''
     await waitFor('saved', async () => {
-      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).footnotesXml.replace(/ \/>/g, '/>') } catch { return false }
+      try { saved = readDocx(path.join(folder, `${title}.docx`)).footnotesXml.replace(/ \/>/g, '/>') } catch { return false }
       return saved.includes('Zef')
     }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
     const note = saved.slice(saved.indexOf('w:id="1"')), paragraphs = note.split('</w:p>')
@@ -3588,7 +3570,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.press('Control+s')
     let saved = null
     await waitFor('saved', async () => {
-      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).documentXml } catch { return false }
+      try { saved = readDocx(path.join(folder, `${title}.docx`)).documentXml } catch { return false }
       return (saved.match(/<w:numPr>/g) ?? []).length === 1
     }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
     const paragraphs = saved.split('</w:p>')
@@ -3721,6 +3703,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return `composed at once and 1.5 s after the scroll: in paragraph ${edited + 1} both times, none loose`
   })
 
+  part('breaks')
   await check('notebook: keys beside a page or column break inside a paragraph, and at a page\'s first line (both views)', async () => {
     await openWrittenNotebook(BOOK_ID + 3, 'מחברת מעבר עמוד', BREAK_NOTEBOOK)
     await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)
@@ -3733,10 +3716,14 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
     await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
-    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`), scratch).documentXml)
+    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`)).documentXml)
   })
 
+  part('every')
   await check('notebook: no console errors', async () => {
+    // the spelling check is another part's: whether this machine has the dictionary is asked here
+    if (!noDictionary && consoleErrors.some((e) => /no spell checking dictionary/i.test(e)))
+      noDictionary = await call('spellCheck', { language: 'he', texts: ['בדיקה'] }).then(() => false, (e) => /no spell checking dictionary/i.test(e.message))
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))
     return 'none'

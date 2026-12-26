@@ -1,5 +1,5 @@
 /**
- * Monaco's side of the command speed test (notebook-live.yml, only_command_speed): the same 50,000 paragraphs as lines in Monaco
+ * Monaco's side of the command speed test (notebook-live.yml, scenarios command-speed-...): the same 50,000 paragraphs as lines in Monaco
  * (monaco-editor from npm) in the runner's own Edge, whose engine the app's WebView2 is; real keys, the same meter and the same rounds
  * (command-speed-meter.mjs). Writes the numbers for the rig to compare with, and prints MONACO RESULT lines.
  *   node e2e-hosted/monaco-command-speed.mjs <view-place> <monaco-editor folder> <results.json>
