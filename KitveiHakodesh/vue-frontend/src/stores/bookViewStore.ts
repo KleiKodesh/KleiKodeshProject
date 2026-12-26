@@ -77,6 +77,8 @@ export interface DocumentGuard {
   key: string
   title: string
   hasUnsavedChanges: () => boolean
+  /** The save asked for and not over yet, or null; settled when it is, however it ends, and what was typed meanwhile counts in `hasUnsavedChanges`. */
+  pendingSave: () => Promise<void> | null
   /** True once the file was written. */
   save: () => Promise<boolean>
   discard: () => Promise<void>
@@ -518,6 +520,10 @@ export const useBookViewStore = defineStore('bookView', () => {
       && !guards.some((other) => other.key === guard.key && !closing.includes(other.tabId)))
   }
 
+  /** The saves still running of what closing `tabIds` would ask about. */
+  const pendingSaves = (tabIds: readonly string[]): Promise<void>[] =>
+    tabIds.flatMap((id) => unsavedDocuments(id, tabIds)).flatMap((guard) => guard.pendingSave() ?? [])
+
   /** The tab closed: `discard` = the reader chose to (what was saved has nothing left to drop). */
   function releaseDocumentGuards(tabId: string, discard: boolean) {
     const dropped = discard ? unsavedDocuments(tabId) : []
@@ -596,6 +602,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     unsavedPdfTabIds,
     registerDocumentGuard,
     unsavedDocuments,
+    pendingSaves,
     releaseDocumentGuards,
     unsavedTabIds,
     unsavedTitles,

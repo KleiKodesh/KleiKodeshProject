@@ -425,7 +425,7 @@ provideRibbonTab()
 if (props.location.filePath) provideFileSaving({
   unsaved: notebook.hasUnsavedEdits,
   save: () => {
-    flushEditor().then(() => notebook.saveHeld())
+    notebook.saveHeld(flushEditor())
       .then((saved) => { if (saved) showToast(t('fastDocView.saveFile.saved')) })
       .catch(reportSaveFailed)
   },
@@ -540,7 +540,7 @@ function saveNow(event: KeyboardEvent) {
   const inside = !!rootElement.value?.contains(event.target as Node | null)
   if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
-  flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
+  notebook.save(flushEditor()).catch(reportSaveFailed)
 }
 </script>
 

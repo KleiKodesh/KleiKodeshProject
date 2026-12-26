@@ -652,11 +652,12 @@ export const useTabStore = defineStore('tabs', () => {
     return id
   }
 
-  /** Closes `hostId`'s second pane (its unsaved PDF edits ask first). */
-  function closeSplitPane(hostId: string) {
+  /** Closes `hostId`'s second pane (its unsaved edits ask first; `hasWaited`: after its running save). */
+  function closeSplitPane(hostId: string, hasWaited = false) {
     const pane = splitPaneOf(hostId)
     if (!pane) return
-    if (guardPdfClose([pane], () => closeSplitPane(hostId))) return
+    if (!hasWaited && waitsForSave([pane], () => closeSplitPane(hostId, true))) return
+    if (guardPdfClose([pane], () => closeSplitPane(hostId, true))) return
     // The host remembers what the pane showed; the pane itself is disposed.
     const snapshot = splitSnapshotOf(hostId)
     if (snapshot) updateTabWithoutHistory(hostId, { lastSplit: snapshot })
@@ -770,7 +771,7 @@ export const useTabStore = defineStore('tabs', () => {
     const group: ClosedTab[] = []
     closingGroup = group
     try {
-      for (const id of ids) closeTab(id, false, true)
+      for (const id of ids) closeTab(id, false, true, ids.length > 1)
     } finally {
       closingGroup = null
     }
@@ -1705,6 +1706,30 @@ export const useTabStore = defineStore('tabs', () => {
     return true
   }
 
+  /** The tabs whose close waits for a running save. */
+  const waitingToClose = new Set<string>()
+  /**
+   * True when the close of one tab (with its second pane) waits for its files' running saves: `retry` closes it once they are over, and asks only
+   * if something is unsaved still (a failed save, a letter typed meanwhile). VS Code's editorGroupView.ts handleCloseConfirmation: a single
+   * editor's joinPendingSave is awaited, with no limit of time, before the question, and nothing more is done when the editor left the group meanwhile.
+   * Closing several at once asks without waiting, as there (closeEditors). Nothing shows the wait; a second close meanwhile joins this one.
+   */
+  function waitsForSave(closing: Tab[], retry: () => void): boolean {
+    const ids = closing.map((t) => t.id)
+    if (ids.some((id) => waitingToClose.has(id))) return true
+    if (ids.some((id) => approvedPdfClose.has(id))) return false      // answered already
+    const saves = useBookViewStore().pendingSaves(ids)
+    if (saves.length === 0) return false
+    const windowKey = closing[0]!.windowKey
+    for (const id of ids) waitingToClose.add(id)
+    void Promise.all(saves).then(() => {
+      for (const id of ids) waitingToClose.delete(id)
+      const tab = tabs.value.find((t) => t.id === ids[0])
+      if (tab && tab.windowKey === windowKey) retry()
+    })
+    return true
+  }
+
   /** The same guard for a tab that stays open but leaves its PDF (switch tab, navigate, Back). */
   function guardPdfLeave(tabId: string, retry: () => void): boolean {
     const tab = tabs.value.find((t) => t.id === tabId)
@@ -1720,14 +1745,17 @@ export const useTabStore = defineStore('tabs', () => {
   /**
    * `withWindow`: the tab closes because its window was closed (closeWindow), not on its own.
    * `byReader`: the reader closed it (strip, menu, Ctrl+W): "Reopen closed tab" can bring it back.
+   * `hasWaited`: not to wait for a running save (waited already, or one of several closed together).
    */
-  function closeTab(id: string, withWindow = false, byReader = false) {
+  function closeTab(id: string, withWindow = false, byReader = false, hasWaited = withWindow) {
     const idx = tabs.value.findIndex((t) => t.id === id)
     if (idx === -1) return
     const tab = tabs.value[idx]!
     // Its second pane closes with it (reconcileSplitPanes), so its unsaved PDF edits ask too.
     const pane = splitPaneOf(id)
-    if (guardPdfClose(pane ? [tab, pane] : [tab], () => closeTab(id, withWindow, byReader))) return
+    const closing = pane ? [tab, pane] : [tab]
+    if (!hasWaited && waitsForSave(closing, () => closeTab(id, withWindow, byReader, true))) return
+    if (guardPdfClose(closing, () => closeTab(id, withWindow, byReader, true))) return
     if (pane) releasePdfCloseState(pane.id)
     releasePdfCloseState(id)
     // Read the tab's place before its per-tab state is dropped.

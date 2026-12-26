@@ -245,3 +245,16 @@ takes no room (`.paged-break-line`): the pages were laid out without it, and wha
 Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
+
+## Closing a tab while its .docx is being saved
+
+| | VS Code (`editorGroupView.ts`, main, read 2026-12-27) | Here |
+|---|---|---|
+| One editor closed, its save running | `handleCloseConfirmation`: awaits `joinPendingSave()`, no limit of time, nothing drawn; asks then only if still dirty | `tabStore.ts` `waitsForSave`, then `guardPdfClose`; a split tab waits for both panes' saves |
+| The editor left the group meanwhile | `contains(editor)`: nothing more | the tab gone, or in another window: nothing more |
+| Closed again meanwhile | each call awaits, one question (`mapEditorToPendingConfirmation`) | the second joins the first |
+| Several closed at once | `closeEditors`: `waitForSave` only for one | asked without waiting |
+| Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
+
+What was typed is counted, not timed: a one-second timer called it "sent", which was wrong behind a running save (closed with no question) and
+right after Ctrl+S (a question though all was saved).

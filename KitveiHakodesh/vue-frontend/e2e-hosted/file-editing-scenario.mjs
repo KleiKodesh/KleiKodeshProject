@@ -366,6 +366,51 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       return 'asked, saved with the key'
     })
 
+    await d.checkAlone('own file: closed while its save is running: it waits for the save and asks only about what came after it', async () => {
+      const held = makeDocx('נשמר.docx')
+      // the save's answer comes late, as of a long document: the file is written, the page does not know it yet
+      await page.evaluate(() => {
+        const real = window.__rigRealFetch = window.fetch
+        window.__rigSaveAnswer = null
+        window.fetch = async (...call) => {
+          const answer = await real(...call)
+          if (String(call[0]).includes('fastDocViewSaveEdits')) await new Promise((go) => { window.__rigSaveAnswer = go })
+          return answer
+        }
+      })
+      try {
+        const saving = async (id, text) => {
+          await d.type(text)
+          await page.evaluate(() => { window.__rigSaveAnswer = null })
+          await page.keyboard.press('Control+s')
+          await d.onDisk(held, text, 'the save wrote the file')
+          await waitFor('its answer held', () => page.evaluate(() => window.__rigSaveAnswer !== null), 10_000)
+          await d.closeTab(id)
+          await d.closeTab(id)                           // pressed twice: still one close
+          await sleep(500)
+          await d.noDialog('while the save runs')
+          must(await d.tab(id), 'closed before the save was over')
+        }
+        const first = await d.open(held)
+        await d.startEditing()
+        await saving(first, 'אחד')
+        await page.evaluate(() => window.__rigSaveAnswer())
+        await d.closed(first)
+        await d.noDialog('after the save')
+
+        const second = await d.open(held)
+        await d.drawn(true, 'opened as it was left')
+        await saving(second, 'שתיים')
+        await page.keyboard.type('שלוש', { delay: 20 })      // it waits in the editor for the save before it
+        await page.evaluate(() => { window.__rigSaveAnswer(); window.__rigSaveAnswer = null })
+        await d.answer('extra')                          // it asks: save
+        await d.onDisk(held, 'שלוש', 'saved from the question')
+        await waitFor('the second save answered', () => page.evaluate(() => { const go = window.__rigSaveAnswer; window.__rigSaveAnswer = null; go?.(); return !!go }), 10_000)
+        await d.closed(second)
+        await d.noDialog('after both')
+        return savedText(held)
+      } finally { await page.evaluate(() => { window.fetch = window.__rigRealFetch; window.__rigSaveAnswer?.() }) }
+    })
     await check('own file: a tab reading the file stays so while another tab edits it', async () => {
       const reading = await page.evaluate((p) => {
         const { tabStore } = window.__khTest

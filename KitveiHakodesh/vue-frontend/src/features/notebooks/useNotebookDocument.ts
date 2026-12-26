@@ -153,6 +153,7 @@ export function heldFile(where: NotebookLocation) {
   const held = () => sharedNotebooks.get(keyOf(where))
   return {
     hasUnsavedChanges: () => held()?.hasUnsaved() ?? false,
+    pendingSave: () => held()?.afterPendingSave() ?? null,
     save: async () => await held()?.saveHeld() !== false,
     discard: () => held()?.discard() ?? Promise.resolve(),
   }
@@ -177,9 +178,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** The user is asked about edits an earlier session did not save: nothing is written by itself until the answer. */
   let askingRecovered = false
   const savesByItself = () => !location.filePath || (settings.fastDocViewAutoSave && !askingRecovered)
-  /** Typing a view drew and has not sent yet (the editor holds it up to half a second): unsaved already. */
-  const typedAhead = ref(false)
-  const hasUnsaved = () => hasUnsavedEdits.value || typedAhead.value
+  /** Typing a view drew, counted, and how much of it is known to be in the edit queue (the editor holds it up to half a second, or as long as a save runs): the rest is unsaved already. */
+  const typed = ref(0), typedSent = ref(0)
+  const sentUpTo = (count: number) => { typedSent.value = Math.max(typedSent.value, count) }
+  const hasUnsaved = () => hasUnsavedEdits.value || typed.value > typedSent.value
   /** The view that closed last: it speaks for edits held with no view. */
   let lastView: NotebookView | undefined
   /** Saved under another name: this file keeps what it had, the edits are dropped once its last view leaves. */
@@ -257,7 +259,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (views.size > 0) return Promise.resolve()
     return enqueue(async () => {
       if (views.size > 0) return               // opened again meanwhile: it stays open
-      typedAhead.value = false
+      sentUpTo(typed.value)
       if (savedElsewhere) return drop()
       try {
         if (summary.value && savesByItself()) await saveNow()
@@ -286,7 +288,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!isHeldUnsaved.value) {
       isHeldUnsaved.value = true
       const key = keyOf(location)
-      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, save: async () => await saveHeld() !== false, discard })
+      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, save: async () => await saveHeld() !== false, discard })
     }
     saveAgainLater()
   }
@@ -316,11 +318,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * Saves now, told when it fails (false: edits are unsaved still). 'written': the file holds every edit; 'notWritten': none is left to save, another program's version stays in the file.
    * A document no view shows is let go then, and the user, who asked for the save, told what became of it.
    */
-  function saveHeld(): Promise<'written' | 'notWritten' | false> {
+  function saveHeld(ready?: Promise<unknown>): Promise<'written' | 'notWritten' | false> {
     askingRecovered = false
-    // typing not sent yet goes first
-    const sent = [...views].map((view) => view.flush().catch((error) => console.error('[notebooks] sending the typing before a save failed', error)))
-    return Promise.all(sent).then(() => enqueue(async () => {
+    return whilePending(Promise.all([ready, sendTyped()]).then(() => enqueue(async () => {
       let isWritten: boolean
       try {
         isWritten = await saveNow()
@@ -334,7 +334,24 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         await letGo()
       }
       return isWritten ? 'written' : 'notWritten'
-    }))
+    })))
+  }
+
+  /** What the views typed and hold goes to the edit queue now; answers once it is there. */
+  async function sendTyped(): Promise<void> {
+    const count = typed.value
+    await Promise.all([...views].map((view) => view.flush().catch((error) => console.error('[notebooks] sending the typing before a save failed', error))))
+    sentUpTo(count)
+  }
+  /** For a close: the save running now over, and what was typed while it ran in the document too, so `hasUnsaved` is exact. Null: no save runs. */
+  const afterPendingSave = (): Promise<void> | null => pendingSave && pendingSave.then(sendTyped).then(() => enqueue(async () => {}))
+
+  /** The last save asked for, until it is over, however it ends (the edit queue runs them one after the other): closing its tab waits for it before it asks. */
+  let pendingSave: Promise<void> | null = null
+  function whilePending<T>(saving: Promise<T>): Promise<T> {
+    const over = saving.then(() => {}, () => {}).finally(() => { if (pendingSave === over) pendingSave = null })
+    pendingSave = over
+    return saving
   }
 
   /** The unsaved edits given up, the file left as it is on the disk. */
@@ -347,7 +364,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!summary.value) return
     discarded = true
     hasUnsavedEdits.value = false
-    typedAhead.value = false
+    sentUpTo(typed.value)
     // the journal goes with the edits (this closes the service's copy too)
     try {
       await fastDocViewEdit(summary.value.documentId, { action: 'revert' })
@@ -370,10 +387,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** A view drew typing it has not sent yet. `composing`: an IME holds it until it ends. */
   function noteTyped(composing: boolean): void {
     if (!location.filePath) return
-    typedAhead.value = true
+    typed.value++
     if (!composing) scheduleTypedSent()
   }
-  const scheduleTypedSent = useDebounceFn(() => enqueue(async () => { typedAhead.value = false }), TYPING_SENT_AFTER_MS)
+  const scheduleTypedSent = useDebounceFn(() => { const count = typed.value; return enqueue(async () => sentUpTo(count)) }, TYPING_SENT_AFTER_MS)
 
   /** The unsaved edits given up with the file still shown: it is opened again as it is on the disk. */
   function revertToFile(): Promise<void> {
@@ -987,9 +1004,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
-  function save(): Promise<void> {
-    return enqueue(async () => { await saveNow() })
+  /** Ctrl+S: the view sent its typing before this, or `ready` is it on its way. The save counts as asked for from now on. */
+  function save(ready?: Promise<unknown>): Promise<void> {
+    const count = typed.value
+    const queued = () => { sentUpTo(count); return savedInTurn() }
+    return whilePending(ready ? ready.then(queued) : queued())      // nothing to wait for: in the queue at once, before what is asked for next
   }
+  const savedInTurn = () => enqueue(async () => { await saveNow() })
 
   /**
    * The notebook deleted, after the edits queued before (saved first: the Recycle Bin holds its last text). Refused: it
@@ -1092,7 +1113,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (first) first.onSaveError(error)
     else console.error('[notebooks] save failed', error)
   }
-  const scheduleSave = useDebounceFn(() => { if (savesByItself() && !savedElsewhere) void save().catch(reportSaveError) }, SAVE_AFTER_MS)
+  const scheduleSave = useDebounceFn(() => { if (savesByItself() && !savedElsewhere) void whilePending(savedInTurn()).catch(reportSaveError) }, SAVE_AFTER_MS)
 
   async function journalToDisk(): Promise<void> {
     if (summary.value && hasUnsavedEdits.value) await fastDocViewEdit(summary.value.documentId, { action: 'flush' })
@@ -1197,6 +1218,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
     attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
+    afterPendingSave,
     opens: () => opens,
   }
 }
@@ -1276,9 +1298,9 @@ export function useNotebookDocument() {
     edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null) => current().edit(view, action, drawn, madeBy, atTurn),
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
-    save: () => shared.value?.save() ?? Promise.resolve(),
+    save: (ready?: Promise<unknown>) => shared.value?.save(ready) ?? Promise.resolve(ready).then(() => {}),
     /** Whether the file holds every edit now. */
-    saveHeld: async () => await shared.value?.saveHeld() === 'written',
+    saveHeld: async (ready?: Promise<unknown>) => await (shared.value?.saveHeld(ready) ?? ready) === 'written',
     saveAs: (targetPath: string) => current().saveAs(targetPath),
     revertToFile: () => shared.value?.revertToFile() ?? Promise.resolve(),
     leave: () => shared.value?.leave() ?? Promise.resolve(),
