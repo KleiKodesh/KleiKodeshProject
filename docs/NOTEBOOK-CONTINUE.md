@@ -59,7 +59,7 @@ D. LAYOUT TAB (10): layout-tab-2: scroller fd37b133, FDV 28659ee2, app 1caf02208
    It cures a picture of a cut table row that is mostly on no page (master has it: a picture beside a cell longer than the page). Layout version 46.
    Not run: vitest, golden, live (full and only_page_layout), package save, wordPagesCheck, stableViewCheck.
 E. REPLACE ALL (11): first the Pages view's speed (FDV wip/replace-pages-2 b12ea2f5, app f883497dc), then expressions and preserve case (wip/regex-replace): design and
-   rulings in docs/notebook-designs/replace-all-expressions.md. Done = edit, undo, redo and longest frame at or under Monaco in one run (only_replace_speed).
+   rulings in docs/notebook-designs/replace-all-expressions.md. Done = edit, undo, redo and longest frame at or under Monaco in one run (scenario replace-speed).
 17. HEADERS / FOOTERS: FDV wip/headers 81f919e3 (package save green), wip/header-heights 571e46ee (page checks red: jump in
    a 2000-row table 72 against 53 ms), app: snapshot app-headers. Must support page breaks and odd / even headers.
 18. INTERFACE, next pieces: app wip/paste-permission; FDV wip/format-toggle with snapshots ui-app2 and
@@ -99,8 +99,8 @@ Read the diff against its parent before use; never merge one into master.
 - `gh api -X POST repos/KleiKodesh/<repo>/actions/workflows/<file>/dispatches -f ref=<branch> -f 'inputs[x]=y'`.
 - FastDocView: harness.yml (modes separated by ";", fonts, baseline), docx-package-save.yml (only_fidelity,
   fidelity_cases), word-automation-probe.yml (script), page-checks.yml, random-pages.yml, word-page-compare.yml,
-  paged-layout-golden.yml (base, corpus, shards), quick-build.yml
-  (page-checks and random-pages only on the Layout and random-check branches: dispatch with that ref). App: branch-check.yml, notebook-live.yml, speed-audit.yml.
+  paged-layout-golden.yml (sides, base, corpus, shards; the "base" side only when asked for), quick-build.yml
+  (page-checks and random-pages only on the Layout and random-check branches: dispatch with that ref). App: branch-check.yml, notebook-live.yml (scenarios, by name: all wanted of one commit in one run), speed-audit.yml.
 - Speed is compared only inside one run. LibreOffice's install fails now and then: re-run the failed job.
 
 ## Decisions (user, 2026-12-25: questions go to a consultant agent on the Fable model, and its answer is acted on)
