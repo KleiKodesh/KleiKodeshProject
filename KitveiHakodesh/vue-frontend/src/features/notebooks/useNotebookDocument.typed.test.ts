@@ -48,6 +48,10 @@ describe('what was typed and not sent', () => {
     expect(await file.save()).toBe(false)
     expect([file.hasUnsavedChanges(), told.length]).toEqual([true, 1])
   })
+  it('a File > Save whose letters could not be sent before it leaves them unsaved, though a later flush goes through', async () => {
+    expect(await notebook.saveHeld(Promise.reject(new Error('not sent')))).toBe(false)
+    expect(file.hasUnsavedChanges()).toBe(true)
+  })
   it('typed during a save and not to be sent after it: the close goes on to its question', async () => {
     let answer = (_saved: object) => {}
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
@@ -101,6 +105,20 @@ describe('what was typed and not sent', () => {
     await again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
     await Promise.all([given, closed])
     expect([again.summary.value?.documentId, file.hasUnsavedChanges()]).toEqual(['one', false])
+  })
+  it('what a closing view still sends after its edits were given up never lands in the file opened again', async () => {
+    edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
+    await notebook.edit({ action: 'split', block: 0, offset: 0 })
+    edit.mockResolvedValue({ blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false })
+    const given = file.discard()
+    const again = useNotebookDocument()
+    const shown = again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
+    edit.mockClear()
+    const late = notebook.edit({ action: 'split', block: 0, offset: 0 })      // a key that waited in its editor
+    await Promise.all([given, shown, late, notebook.close()])
+    expect(edit.mock.calls.map(([, action]) => action.action)).toEqual(['revert', 'start'])
+    await again.edit({ action: 'split', block: 0, offset: 0 })
+    expect(edit).toHaveBeenLastCalledWith('one', expect.objectContaining({ action: 'split' }))
   })
   it('shown in another window while the edits given up are still being dropped: the file, in both', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })

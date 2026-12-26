@@ -1679,8 +1679,13 @@ export const useTabStore = defineStore('tabs', () => {
       (t) => !approvedPdfClose.has(t.id) && (bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0),
     )
     if (dirty.length === 0) return false
-    // the question about them is up already: it is the answer to this close too (editorGroupView.ts mapEditorToPendingConfirmation)
-    if (dirty.every((t) => askedAbout.has(t.id))) return true
+    // the question about them is up already: its answer is this close's too, which then goes on (editorGroupView.ts mapEditorToPendingConfirmation).
+    // Not when that one asks only about leaving a PDF and this one closes a .docx held behind it as well.
+    const rounds = dirty.map((t) => askedAbout.get(t.id))
+    if (rounds.every((round, i) => round && !(round.leavingOnly && documentsOf(dirty[i]!).length > 0))) {
+      rounds.at(-1)!.joined.push(retry)
+      return true
+    }
     // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
     const named = new Set<string>()
     const toSave = dirty.map((t) => {
@@ -1688,15 +1693,17 @@ export const useTabStore = defineStore('tabs', () => {
       for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
       return { id: t.id, titles }
     }).filter(({ titles }) => titles.length > 0)
-    for (const t of dirty) askedAbout.add(t.id)
-    const answered = () => { for (const t of dirty) askedAbout.delete(t.id) }
+    const round = { leavingOnly, joined: [] as (() => void)[] }
+    for (const t of dirty) askedAbout.set(t.id, round)
+    const answered = () => { for (const t of dirty) if (askedAbout.get(t.id) === round) askedAbout.delete(t.id) }
+    const goOn = () => { for (const one of [retry, ...round.joined]) one() }
     bookViewStore.requestPdfCloseConfirm(
       toSave.flatMap(({ titles }) => titles),
       () => {
         answered()
         for (const t of dirty) approvedPdfClose.add(t.id)
         try {
-          retry()
+          goOn()
         } finally {
           // The re-run is synchronous; anything still approved afterwards was
           // NOT closed by it (e.g. the tab moved panes while the dialog was
@@ -1709,12 +1716,12 @@ export const useTabStore = defineStore('tabs', () => {
       toSave.length === 1 ? toSave[0]!.id : null,
       answered,
       // saved: closed as any other, never "without saving" - a letter typed while it was saved is asked about (doHandleCloseConfirmation: SAVE is a veto while dirty)
-      () => { answered(); retry() },
+      () => { answered(); goOn() },
     )
     return true
   }
-  /** The tabs a question about their unsaved edits is up for. */
-  const askedAbout = new Set<string>()
+  /** The tabs a question about their unsaved edits is up for, and the closes that wait for its answer besides the one that asked. */
+  const askedAbout = new Map<string, { leavingOnly: boolean; joined: (() => void)[] }>()
 
   /** The tabs whose close waits for a running save. */
   const waitingToClose = new Set<string>()

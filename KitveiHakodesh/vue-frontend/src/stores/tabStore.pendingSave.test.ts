@@ -159,6 +159,38 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     expect(asked()).toBe(true)
   })
 
+  it('a close of more tabs, while the question about one of them is up, goes on after its answer', () => {
+    documentIn(id)
+    const other = tabs.openTab({ route: '/settings', title: 'c' }).id
+    tabs.closeTab(id, false, true)
+    tabs.closeTabs([id, other])
+    tabs.closeAllTabs()
+    expect([isOpen(), useBookViewStore().pdfClosePending?.tabTitles]).toEqual([true, [`${id}.docx`]])
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    expect([isOpen(), isOpen(other), asked(), tabs.tabs.map((one) => one.route)]).toEqual([false, false, false, ['/']])
+  })
+  it('the same after Save, and none of them when it is cancelled', async () => {
+    const file = documentIn(id)
+    tabs.closeTab(id, false, true)
+    tabs.closeAllTabs()
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    expect([isOpen(), asked()]).toEqual([true, false])
+    tabs.closeTab(id, false, true)
+    tabs.closeAllTabs()
+    file.unsaved = false
+    useBookViewStore().takePdfClosePending()!.saved!()
+    expect([isOpen(), asked(), tabs.tabs.map((one) => one.route)]).toEqual([false, false, ['/']])
+  })
+  it('a close behind the question about leaving a PDF asks about a .docx the tab holds too', () => {
+    documentIn(id)
+    let isPdfDirty = true
+    useBookViewStore().registerPdfBridge(id, { outlineEntries: [], navigateToEntry: () => {}, hasUnsavedChanges: () => isPdfDirty, save: async () => true } as never)
+    tabs.guardPdfLeave(id, () => { isPdfDirty = false })
+    tabs.closeTab(id, false, true)
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    expect([isOpen(), asked()]).toEqual([true, true])
+  })
+
   it('stays when it shows something else after the save, or what was typed meanwhile was lost', async () => {
     const file = documentIn(id)
     file.save()
