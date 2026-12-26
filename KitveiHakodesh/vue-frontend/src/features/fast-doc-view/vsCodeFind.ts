@@ -7,7 +7,7 @@
  * - src/vs/base/common/search.ts: buildReplaceStringWithCasePreserved
  *
  * The service searches by the same rules (FastDocView DocxTextFind.cs) and is what a notebook's find asks; what is matched here is an expression
- * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. Not VS Code's: what a word is (vsCodeFindWords.ts).
+ * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. What a Unicode property stands for is told to it (propertiesOf). Not VS Code's: what a word is (vsCodeFindWords.ts).
  */
 import { WORD_PARTS, withWordsWritten } from './vsCodeFindWords'
 
@@ -82,6 +82,33 @@ function longestUnfolded(query: string): string | null {
     for (const part of piece.split(/[ks]/i)) if (part.length > longest.length) longest = part
   }
   return longest || null
+}
+
+/** The characters of the properties asked for so far, kept while the app runs: by the flags and the property as it is written. */
+const propertyRanges = new Map<string, number[]>()
+
+/**
+ * What each \p{...} and \P{...} of an expression stands for, the case aside taken in, for the service: this engine is asked of every character, so its
+ * Unicode tables decide on both sides. 20 to 60 ms for a property not asked for before.
+ */
+export function propertiesOf(source: string, matchCase: boolean): { propertyNames: string[]; propertyRanges: number[][] } | null {
+  const names = [...new Set(source.match(/\\(?:[pP]\{[^}]*\}|[^])/g)?.filter((escape) => /^\\[pP]\{/.test(escape)))]
+  if (names.length === 0) return null
+  return { propertyNames: names, propertyRanges: names.map((name) => rangesOf(name, matchCase ? 'u' : 'iu')) }
+}
+function rangesOf(property: string, flags: string): number[] {
+  const known = propertyRanges.get(flags + property)
+  if (known) return known
+  const regex = new RegExp(`^${property}$`, flags)
+  const ranges: number[] = []
+  for (let character = 0, isLast = false; character <= 0x10ffff; character++) {
+    const isIn = regex.test(String.fromCodePoint(character))
+    if (isIn && isLast) ranges[ranges.length - 1] = character
+    else if (isIn) ranges.push(character, character)
+    isLast = isIn
+  }
+  propertyRanges.set(flags + property, ranges)
+  return ranges
 }
 
 /** Why an expression does not parse (findInput's validation message), or null. */

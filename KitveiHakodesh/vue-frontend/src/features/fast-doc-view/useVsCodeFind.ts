@@ -30,7 +30,7 @@ import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT, FIND_SCOPE_HIGHLIGHT, useFindHighlights } from './fastDocViewFindHighlights'
 import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
 import { editTiming } from './editTrail'
-import { escapeRegExpCharacters, parseSearch, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
+import { escapeRegExpCharacters, parseSearch, propertiesOf, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
 import {
   addChange, changedBlocks, comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, isTableText, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
   firstBlockFrom, placeAfterChanges, samePlace, sameRange, type BlockChange, type FindBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
@@ -165,6 +165,8 @@ export function useVsCodeFind(options: {
     scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
 
   const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
+  /** As the service is told it: with what the expression's Unicode properties stand for. */
+  const forService = (find: FastDocViewPlainFind): FastDocViewPlainFind => (find.isRegex ? { ...find, ...propertiesOf(find.query, find.matchCase) } : find)
   /** The last expression the service answered it does not read: all of it is searched here then. */
   let readHere = ''
   const keyOf = (find: FastDocViewPlainFind) => `${find.matchCase} ${find.query}`
@@ -172,9 +174,9 @@ export function useVsCodeFind(options: {
 
   /** The matches the service finds in `range`, at most `limit` (with `more.replaceText` what each becomes too); null: it does not read this expression. */
   async function serviceMatches(find: FastDocViewPlainFind, { start, end }: FindRange, limit: number, isCurrent: () => boolean, more?: FastDocViewPlainFindMore): Promise<{ matches: FindMatch[]; texts: string[] } | null> {
-    const matches: FindMatch[] = [], texts: string[] = []
+    const matches: FindMatch[] = [], texts: string[] = [], asked = forService(find)
     for (let from: FindPlace = start; from.block >= 0 && from.block <= end.block && matches.length < limit;) {
-      const step = await options.plainMatches!(find, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END), more)
+      const step = await options.plainMatches!(asked, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - matches.length, SERVICE_END), more)
       if (!isCurrent()) throw new Superseded()
       if (step.refused) {
         readHere = keyOf(find)
@@ -655,7 +657,7 @@ export function useVsCodeFind(options: {
     if (selectionAfter instanceof Promise) selectionAfter.catch(() => undefined)
     // from where the list was made, not from its first match: what stands before that on its line is seen by \b, ^ and a lookbehind. In a selection the
     // text before it is not, in the list neither (VS Code: textModelSearch.ts _doFindMatchesLineByLine matches the line's part in the range alone)
-    return applyAs({ action: 'replacePlain', stopId, block: firstBlock, offset: firstBlock === start.block ? start.offset : 0, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), ...replacement, ...find },
+    return applyAs({ action: 'replacePlain', stopId, block: firstBlock, offset: firstBlock === start.block ? start.offset : 0, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END), ...replacement, ...forService(find) },
       selectionAfter)
   }
 

@@ -465,7 +465,11 @@ export async function fastDocViewFindTexts(documentId: string, fromBlock: number
 }
 
 /** A text or an expression to find, inside one line; a text with the case aside: only ASCII letters and texts of one case (vsCodeFind.ts `inService`). */
-export interface FastDocViewPlainFind { query: string; matchCase: boolean; wholeWord: boolean; isRegex: boolean }
+export interface FastDocViewPlainFind {
+  query: string; matchCase: boolean; wholeWord: boolean; isRegex: boolean
+  /** The expression's \p{...} and \P{...}, as written there, and the characters of each: first and last of every range (vsCodeFind.ts propertiesOf). */
+  propertyNames?: string[]; propertyRanges?: number[][]
+}
 /**
  * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
  * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.

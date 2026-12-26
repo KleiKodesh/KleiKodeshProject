@@ -135,6 +135,9 @@ public sealed class FastDocViewEditArgs
     public bool WholeWord { get; set; }
     /// <summary>"replacePlain": <see cref="Query"/> is an expression, and <see cref="Text"/> may take its groups ($1) and change their case (\u \U \l \L), as in VS Code.</summary>
     public bool IsRegex { get; set; }
+    /// <summary>"replacePlain": the characters of the expression's Unicode properties (<see cref="FastDocViewFindPlainArgs.PropertyNames"/>).</summary>
+    public string[]? PropertyNames { get; set; }
+    public int[][]? PropertyRanges { get; set; }
     /// <summary>"replacePlain": the new text takes the letter case of what it replaces (VS Code's "preserve case").</summary>
     public bool PreserveCase { get; set; }
     /// <summary>"replacePlain": the page's id for this Replace All: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it stops it while it searches, nothing changed (refused, "Stopped").</summary>
@@ -391,6 +394,9 @@ public sealed class FastDocViewFindPlainArgs
     public bool MatchCase { get; set; }
     public bool WholeWord { get; set; }
     public bool IsRegex { get; set; }
+    /// <summary>Each \p{...} and \P{...} of the expression, as written there, and in <see cref="PropertyRanges"/> its characters, first and last of each range: the page asks its own engine (DocxExpressionFind).</summary>
+    public string[]? PropertyNames { get; set; }
+    public int[][]? PropertyRanges { get; set; }
     /// <summary>An expression sees the text before the first place on its line, and past the last (find next); else that part is all there is (find in a selection).</summary>
     public bool SeesLines { get; set; }
     /// <summary>What each match would become is told too (<see cref="FastDocViewPlainMatches.Texts"/>), when it depends on the match.</summary>
@@ -972,7 +978,7 @@ public sealed partial class FastDocViewOpenDocuments
                 {
                     using var stop = new CancellationTokenSource();
                     var replaceAll = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset,
-                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token };
+                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token };
                     outcome = Cancellable(args.StopId, stop, () => docx.ApplyParagraphEdit(args.Block, replaceAll));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
@@ -1217,8 +1223,13 @@ public sealed partial class FastDocViewOpenDocuments
     /// <summary>How long one step of <see cref="FindPlain"/> searches: an edit made meanwhile waits for it.</summary>
     private const int PlainStepMilliseconds = 50;
 
-    private static DocxTextFind TextFind(string query, bool isRegex, bool matchCase, bool wholeWord) =>
-        isRegex ? new DocxExpressionFind(query, matchCase, wholeWord) : new DocxPlainFind(query, matchCase, wholeWord);
+    private static DocxTextFind TextFind(string query, bool isRegex, bool matchCase, bool wholeWord, string[]? propertyNames, int[][]? propertyRanges)
+    {
+        if (!isRegex) return new DocxPlainFind(query, matchCase, wholeWord);
+        Dictionary<string, int[]>? properties = null;
+        for (int i = 0; i < propertyNames?.Length; i++) (properties ??= [])[propertyNames[i]] = propertyRanges![i];
+        return new DocxExpressionFind(query, matchCase, wholeWord, properties);
+    }
 
     /// <summary>One bounded step of the page's own find for a plain text or an expression: the places only (and the new texts asked for), no text sent.</summary>
     public FastDocViewPlainMatches FindPlain(FastDocViewFindPlainArgs args)
@@ -1228,7 +1239,7 @@ public sealed partial class FastDocViewOpenDocuments
         {
             try
             {
-                DocxPlainMatches found = Editable(document).FindPlain(TextFind(args.Query, args.IsRegex, args.MatchCase, args.WholeWord), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit,
+                DocxPlainMatches found = Editable(document).FindPlain(TextFind(args.Query, args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit,
                     PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines, stop.Token);
                 return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock, Lengths = found.Lengths, Texts = found.Texts };
             }

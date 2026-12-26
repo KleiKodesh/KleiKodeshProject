@@ -54,3 +54,11 @@ Opened: findModel.ts _largeReplaceAll, _findMatches; textModelSearch.ts _doFindM
 - Not run: the two new live checks of find-expression-scenario.mjs (a match without an end).
 - Replace All beside Monaco, run 52013261308, ms shown (ours / Monaco): plain 400-485 / 591-661, keepCase 432-506 / 526-543, regex 433-504 / 575-598, groups 478-513 / 539-564,
   words 534-550 / 764-772. SLOWER: pageOnly 3487-3828 / 858-888, lineEnd 2779-3240 / 581-627. Undo and redo are faster in every case.
+
+## A, the matcher and replaceEach (2026-12-27)
+- `\p{...}`: vsCodeFind.ts propertiesOf asks the page's engine which characters it is and sends them with the expression; the service reads it (case "property" of the speed test).
+  "pageOnly" is now an expression that stays the page's: a group inside a repeated part.
+- A slow match: place by place, one long look at a time in a search. Changes at known places: one pass when one block in eight or more is changed.
+- A race fixed (FastDocView e1396564): a stopped thread gave a pooled array back twice. FastDocView 506c8ca3 and 3b3f701b have it: not to be landed.
+- Next, its own piece: line ends in the service (B), with the coordinator's five conditions; the speed cases for `\n+` and for a match over a paragraph's end.
+- Proven in the log of run 52013261308 (lineEnd, round 3): after the edit the page's route fetches the whole text again, about 62 steps of 430 KB, while the pages are drawn.

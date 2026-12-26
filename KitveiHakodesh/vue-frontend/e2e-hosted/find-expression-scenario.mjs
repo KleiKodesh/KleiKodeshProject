@@ -140,8 +140,11 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
       times.push(await replacedAndBack(NUMBER, 'ציור ', 'ציור 1 סוף'))
       await find('לפני.*אחרי', 1)
       times.push(await replacedAndBack(NOTE, '[$&]', '[לפני אחרי]'))
-      // what only the page's engine reads
+      // a Unicode property: what it stands for is told to the service
       await find('\\p{Script=Hebrew}+ (?=שני)', 1)
+      times.push(await replacedAndBack(PAIR, 'x', 'xשני'))
+      // what only the page's engine reads: a group inside a repeated part
+      await find('(?:(ר)אשון )+', 1)
       times.push(await replacedAndBack(PAIR, 'x', 'xשני'))
       return `drawn after ${times.join(', ')} ms`
     }, 180_000)
