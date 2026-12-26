@@ -53,6 +53,9 @@ Work: the paragraphs of the places that wait, never the document.
 
 Known, not as VS Code: a delete or cut of a selection the other view pressed Enter or typed in is refused (VS Code takes that out too); a replace over
 paragraphs with a section mark between them, and lines put in a table's cell, are not told whole.
+Known, a step of its own (touch handles, screen readers): a selection or caret put with no press or key while an edit is pending or a put-back selection is still landing
+loses to it, and the next letter goes to the put-back one. `isMovedUntold` compares with what the editor drew, and a selection still landing is not drawn yet: telling the
+user's move from what a row drawn again does to the selection needs more than that comparison.
 
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 
