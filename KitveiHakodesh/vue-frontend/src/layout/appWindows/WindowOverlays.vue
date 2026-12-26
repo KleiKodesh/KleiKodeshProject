@@ -109,6 +109,7 @@ async function pdfCloseSave() {
     :confirm-label="t('app.closeWithoutSaving')"
     :extra-label="pdfClosePending.tabId ? t('app.save') : undefined"
     enter-action="extra"
+    take-focus
     @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
     @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
     @extra="pdfCloseSave"
