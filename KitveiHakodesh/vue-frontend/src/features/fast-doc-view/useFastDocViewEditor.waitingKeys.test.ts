@@ -6,6 +6,7 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 
 import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
+import { FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
 import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
@@ -291,6 +292,8 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     return was
   }
   const replace = (block: number, offset: number, endBlock: number, endOffset: number, now: Item[][]) => {
+    if (endOffset === FAST_DOC_VIEW_DOCUMENT_EDGE) endOffset = file[endBlock]!.length
+    if (offset === FAST_DOC_VIEW_DOCUMENT_EDGE) offset = 0
     const was = put(file, block, offset, endBlock, endOffset, now)
     const taken = was.flatMap((line, index) => line.slice(index === 0 ? offset : 0, index === was.length - 1 ? endOffset : undefined))
     undos.push({
@@ -609,6 +612,36 @@ describe('a selection over two paragraphs, their text what it was before an undo
   })
 })
 
+describe('a selection put back, its rows not drawn yet, then Ctrl+Shift+End or Home: from where it was begun', () => {
+  const items = (text: string) => [...text].map((char): Item => ({ char, isDeleted: false }))
+  const wait = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  it.each([
+    ['End', 'forward', 1, 5, ['z', 'z', 'aY']],
+    ['End', 'backward', 5, 1, ['z', 'z', 'abeY']],
+    ['Home', 'forward', 1, 5, ['Ybef', 'mnop']],
+    ['Home', 'backward', 5, 1, ['Yf', 'mnop']],
+  ] as const)('%s, selected %s', async (key, _way, from, to, file) => {
+    const t = setUp([items('zz'), items('abcdef'), items('mnop')], () => wait(4))
+    t.click(0, 1)
+    t.send('insertParagraph')
+    await wait()
+    t.select(2, 4, [...t.host.children].findIndex((one) => one.textContent === 'abcdef'))
+    t.send('deleteContentBackward')
+    t.state.mountsRows = false
+    await vi.waitFor(() => expect(t.file()[2]).toBe('abef'), { interval: 1 })
+    await wait(5)
+    t.select(from, to, 2)
+    await wait(30)
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    t.send('insertText', { char: 'Y', isDeleted: false })
+    t.state.mountsRows = true
+    t.refresh()
+    await vi.waitFor(() => expect(t.isIdle()).toBe(true), { timeout: 3000 })
+    expect(t.file()).toEqual(file)
+    expect(showToast).not.toHaveBeenCalled()
+  })
+})
+
 it('what the rows do not show yet is kept for each paragraph once, however many keys are typed in it', async () => {
   const t = setUp(['אבגד', 'הוזח', 'טיכל'].map((text) => [...text].map((char): Item => ({ char, isDeleted: false }))), async () => {})
   t.state.mountsRows = false
@@ -695,6 +728,22 @@ describe('the row does not show an edit yet', () => {
     t.send('deleteContentBackward')
     await idle(t)
     expect(t.file()[2]).toBe('aef')
+  })
+
+  it.each([[0, 6], [6, 0], [1, 5], [5, 1]])('selected in a row not drawn since (%i to %i), a key while that is put back: it takes what was selected', async (from, to) => {
+    for (const type of ['deleteContentBackward', 'insertText']) for (const then of ['save', 'click, save', 'nothing']) {
+      const t = await deleted()
+      t.select(from, to, 2)
+      await tick(30)      // (in the file's places by now, its row still to be drawn)
+      t.send(type, type === 'insertText' ? { char: 'Y', isDeleted: false } : undefined)
+      if (then === 'click, save') t.click(0, 1)
+      if (then.includes('save')) void t.editor.flush()
+      await tick()
+      await idle(t)
+      expect(t.file()[2], `${type}, ${then}`).toBe((from + to === 6 && Math.min(from, to) === 0 ? '' : 'af').replace(/^(a?)/, `$1${type === 'insertText' ? 'Y' : ''}`))
+      expect(showToast).not.toHaveBeenCalled()
+      stop!()
+    }
   })
 
   it('the menu\'s cut of letters taken out already: told', async () => {

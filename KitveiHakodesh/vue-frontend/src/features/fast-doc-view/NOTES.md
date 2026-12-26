@@ -33,6 +33,11 @@ Keys that wait at a save or a close are one input in the queue of inputs (`flush
 paragraph's start among them is not made, and told. An Enter or a join the page drew and the service refused: the keys behind it are not made and told, the caret goes
 back to where it was made (`sendDrawn`). The turn ends when their edits are made, as any input's: told their caret before that, `onSpliced` moved it through them once more, and
 the next key went a paragraph too low. A save or a close waits for no more by it: what it does next is queued behind those edits (useNotebookDocument.ts `edit`, `saveHeld`).
+A selection put back in rows not drawn yet is the model's till then (`runNow`, `modelRangeFor`), as one an undo selects again: the keys that wait take it, whatever the rows show. A word
+begun while keys wait at the same caret: they go where that caret was, the word after them. A selection cut twice in a row that still shows it, text typed at its end between: the
+second cut, told, leaves the caret before that text.
+Each count of the user's caret moves keeps its own caret while inputs pressed with it are made or wait: a click leaves the one before in `leftAt`, the inputs still being made tell it where they end (`runNow`), and all read it in one place (`modelCaretFor`), whatever later count has `modelCaret`. A word put in, at its end, by a save or a close, says which row shows it already (`putWord`: `running.drawnIn`; the row's number moves while the word waits): a click in that row is not moved by it once more.
+A cut that waits at a save may be refused; the keys behind it are then not made, or refused, and told.
 **Difference:** a letter another view types inside a selection a key that waits is to replace goes with it, untold (VS Code: the selection grows with it too, but its key acts at once).
 
 Not as VS Code: an undo of another view that changes the number of paragraphs, or takes back a Replace All, still draws again the page an IME
