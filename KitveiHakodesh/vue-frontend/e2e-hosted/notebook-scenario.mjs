@@ -3139,30 +3139,6 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `the match at ${Math.round(seen.top)} px of a ${Math.round(seen.height)} px viewport; selected inactive while the bar had the focus; the key replaced it`
   })
 
-  await check('notebook: a find reveal of at most one line scrolls at once, a longer one smoothly (viewLines.ts onRevealRangeRequest)', async () => {
-    if (!big) throw new Error('no 50k document')
-    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(20_000))
-    await sleep(500)
-    const measure = (delta) => page.evaluate(async (d) => {
-      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      const top0 = host.scrollTop
-      const told = window.__fastDocViewTest.revealScrollBy(d)
-      await new Promise((r) => requestAnimationFrame(r))
-      const afterFrame = host.scrollTop - top0
-      for (let i = 0; i < 120 && Math.abs(host.scrollTop - top0 - d) > 1; i++) await new Promise((r) => requestAnimationFrame(r))
-      return { ...told, afterFrame, final: host.scrollTop - top0 }
-    }, delta)
-    const lineHeight = (await page.evaluate(() => window.__fastDocViewTest.revealScrollBy(0))).lineHeight
-    const small = await measure(Math.floor(lineHeight * 0.8))
-    if (small.behavior !== 'instant' || Math.abs(small.afterFrame - Math.floor(lineHeight * 0.8)) > 1) throw new Error(`one line: ${JSON.stringify(small)}`)
-    const large = await measure(400)
-    if (large.behavior !== 'smooth' || Math.abs(large.final - 400) > 1) throw new Error(`400 px: ${JSON.stringify(large)}`)
-    // the runner's WebView2 may draw a smooth scroll at once (Windows animations off on the runner): recorded, not failed
-    const animated = large.afterFrame < 399
-    result('reveal.smooth400.afterFirstFramePx', Math.round(large.afterFrame))
-    return `line ${lineHeight.toFixed(1)} px: ${small.afterFrame} px in one frame (instant); 400 px asked smooth: ${Math.round(large.afterFrame)} px after one frame (${animated ? 'animated' : 'NOT animated on this runner'}), ${Math.round(large.final)} at the end`
-  })
-
   await check('notebook: a refetch over 50k paragraphs in the Pages view lays out only the shown pages, the rest when shown', async () => {
     if (!big) throw new Error('no 50k document')
     const count = (await fdv()).blockCount
@@ -3338,9 +3314,11 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
       await input.press('Enter')
       await waitFor('the match selected', async () => !!(await geometry()).match, 15_000)
-      // a smooth scroll ends: it stands still for 300 ms (one of 5,000 px took a second on Linux; on a runner with Windows' animations off it is made at once)
-      let still = 0, at = NaN
-      await waitFor('the view standing still', async () => { const { scrollTop } = await geometry(); still = scrollTop === at ? still + 1 : 0; at = scrollTop; return still >= 3 }, 10_000, 100)
+      // the match is revealed as it is selected, at once: a view that still moves later is not where it was put
+      const at = (await geometry()).scrollTop
+      await sleep(500)
+      const later = (await geometry()).scrollTop
+      if (Math.abs(later - at) > 1) throw new Error(`the view goes on moving after the match is shown: ${at} -> ${later}`)
       return geometry()
     }
     const first = await findOnce()
