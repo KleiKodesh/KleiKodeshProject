@@ -404,9 +404,10 @@ function toggleOrganizer() {
   else organizerOpen.value = true
 }
 // The organizer wrote the file: show it from disk (a fresh URL: no cached read of the old bytes).
+let organizerReopening: Promise<void> | undefined
 function onOrganizerSaved() {
   const url = props.url
-  if (url) void pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState())
+  if (url) organizerReopening = pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState())
 }
 
 // Search: the book view's ReadingSearchBar, driving the service's search (docSearch).
@@ -582,7 +583,12 @@ if (props.tabId) {
     save: async () => {
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
       // Its file already holds the viewer's marks, notes and outline (staged into the build): nothing is left to save.
-      if (organizerDirty.value) return (await organizerWindow.value?.save()) === true
+      // Saved once the file is open again: until then the old document's marks still count as unsaved, and a close would ask about them.
+      if (organizerDirty.value) {
+        const isSaved = (await organizerWindow.value?.save()) === true
+        if (isSaved) await organizerReopening
+        return isSaved
+      }
       if (!saving.dirty.value) return true
       return props.filePath ? saving.save() : saving.saveAs()
     },

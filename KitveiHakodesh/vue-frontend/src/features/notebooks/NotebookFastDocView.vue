@@ -181,6 +181,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),
     save: () => notebook.save().catch(reportSaveFailed),
+    isSaved: () => notebook.isSaved(),
     noteTyped: (composing) => notebook.noteTyped(composing),
     isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),
@@ -425,7 +426,7 @@ provideRibbonTab()
 if (props.location.filePath) provideFileSaving({
   unsaved: notebook.hasUnsavedEdits,
   save: () => {
-    flushEditor().then(() => notebook.saveHeld())
+    notebook.saveHeld(flushEditor())
       .then((saved) => { if (saved) showToast(t('fastDocView.saveFile.saved')) })
       .catch(reportSaveFailed)
   },
@@ -540,7 +541,7 @@ function saveNow(event: KeyboardEvent) {
   const inside = !!rootElement.value?.contains(event.target as Node | null)
   if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
-  flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
+  notebook.save(flushEditor()).catch(reportSaveFailed)
 }
 </script>
 
