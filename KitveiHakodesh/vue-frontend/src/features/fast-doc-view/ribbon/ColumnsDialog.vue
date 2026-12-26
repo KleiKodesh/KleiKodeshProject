@@ -2,8 +2,7 @@
 /**
  * Word's Columns dialog (Layout > Columns > More Columns, "Apply to: This section"): number of columns, line between, equal column
  * width, and each column's width and the space after it when they are not equal. Lengths in cm (Hebrew) or inches (English), kept in
- * twips. With columns of their own widths the last column takes what the others leave of the text width, as LibreOffice's
- * SectionPropertyMap::ApplyColumnProperties gives the last column the remainder (sw/source/writerfilter/dmapper/PropertyMap.cxx).
+ * twips. With columns of their own widths a typed one is made up for by its neighbour, as in LibreOffice's Columns dialog (`typed`).
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -27,8 +26,6 @@ const twips = (value: number | string) => {
 }
 /** A field's length: the file's own twips `kept` while the field shows them (a hundredth of a unit is up to 14 twips). */
 const lengthOf = (value: number | string, kept: number) => (value === shown(kept) ? kept : twips(value))
-/** A length for display: "—" when it is not a number. */
-const shownText = (twipsValue: number) => (Number.isFinite(twipsValue) ? String(shown(twipsValue)) : '—')
 
 /** What the count field holds, half typed or empty too; the columns follow the last number that can be a count. */
 const typedCount = ref<number | ''>(props.current.count)
@@ -65,13 +62,42 @@ type ColumnFields = ReturnType<typeof columnOf>
 const widthOf = (column: ColumnFields) => lengthOf(column.width, column.kept.width)
 const spaceOf = (column: ColumnFields) => lengthOf(column.space, column.kept.space)
 
-/** The last column's width: what the others and the spaces leave of the text width. */
-const lastWidth = computed(() => {
-  const list = columns.value
-  let used = 0
-  for (let i = 0; i < list.length - 1; i++) used += widthOf(list[i]!) + spaceOf(list[i]!)
-  return props.textWidth - used
-})
+/** The widths and spaces when the field typed in took the focus: each number typed is counted from these, so half a number leaves nothing behind. */
+let before: { widths: number[]; spaces: number[] } | null = null
+function beginTyping() {
+  const widths = columns.value.map(widthOf), spaces = columns.value.map(spaceOf), last = widths.length - 1
+  // what the file leaves of the text width, or has too much, is the last column's (LibreOffice sw/source/writerfilter/dmapper/PropertyMap.cxx
+  // SectionPropertyMap::ApplyColumnProperties)
+  widths[last] = props.textWidth - widths.slice(0, last).reduce((sum, width, i) => sum + width + spaces[i]!, 0)
+  before = { widths, spaces }
+}
+/**
+ * A width or a space typed: the text width stays filled. LibreOffice sw/source/ui/frmdlg/column.cxx: a width is made up for by the next column, the last
+ * one's by the first (SwColumnPage::Timeout), a space by the column after it, then by the one before it (GapModify); none gets below the least width,
+ * the typed number gives way there.
+ */
+function typed(i: number, field: 'width' | 'space') {
+  if (!before) beginTyping()
+  const widths = [...before!.widths], spaces = [...before!.spaces], fields = columns.value[i]!
+  const from = field === 'width' ? widths : spaces, wanted = Math.max(field === 'width' ? MIN_WIDTH : 0, lengthOf(fields[field], from[i]!))
+  let more = wanted - from[i]!
+  const givers = field === 'width' ? [i === widths.length - 1 ? 0 : i + 1] : [i + 1, i]
+  for (const giver of givers) {
+    const given = Math.min(more, Math.max(0, widths[giver]! - MIN_WIDTH))      // (less than 0: it gets what is freed)
+    widths[giver]! -= given
+    from[i]! += given
+    more -= given
+  }
+  const shownNow = fields[field]
+  columns.value = widths.map((width, k) => columnOf(width, spaces[k]!))
+  // the field typed in shows what is typed, until it is left (settle)
+  if (more === 0) columns.value[i]![field] = shownNow
+}
+/** The field is left: every field shows the length its column has. */
+function settle() {
+  if (before) columns.value = columns.value.map((column) => columnOf(widthOf(column), spaceOf(column)))
+  before = null
+}
 
 const result = computed<FastDocViewColumns>(() => {
   const n = count.value, { current } = props
@@ -82,7 +108,7 @@ const result = computed<FastDocViewColumns>(() => {
   if (n === current.widths.length && list.every((column, i) => widthOf(column) === current.widths[i] && spaceOf(column) === (current.spaces[i] ?? 0))) return { ...current, hasSeparator }
   return {
     count: n, space: Math.max(0, spaceOf(list[0]!)), hasSeparator,
-    widths: list.map((column, i) => (i === list.length - 1 ? lastWidth.value : widthOf(column))),
+    widths: list.map(widthOf),
     spaces: list.map((column, i) => (i === list.length - 1 ? 0 : spaceOf(column))),
   }
 })
@@ -129,9 +155,8 @@ function ok() {
         <tbody>
           <tr v-for="(column, i) in columns" :key="i">
             <td>{{ i + 1 }}</td>
-            <td v-if="i < columns.length - 1"><input v-model.number="column.width" type="number" min="0" step="0.01" :data-test="`columns-width-${i}`" /></td>
-            <td v-else class="computed">{{ shownText(lastWidth) }}</td>
-            <td><input v-if="i < columns.length - 1" v-model.number="column.space" type="number" min="0" step="0.01" /></td>
+            <td><input v-model.number="column.width" type="number" min="0" step="0.01" :data-test="`columns-width-${i}`" @focus="beginTyping" @input="typed(i, 'width')" @blur="settle" /></td>
+            <td><input v-if="i < columns.length - 1" v-model.number="column.space" type="number" min="0" step="0.01" :data-test="`columns-space-${i}`" @focus="beginTyping" @input="typed(i, 'space')" @blur="settle" /></td>
           </tr>
         </tbody>
       </table>
@@ -153,6 +178,5 @@ function ok() {
 .columns-row input[type='number'], .columns-table input { width: 80px; height: 26px; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-primary); color: var(--text-primary); }
 .columns-table { width: 100%; border-collapse: collapse; }
 .columns-table th, .columns-table td { padding: 2px 4px; text-align: start; font-weight: normal; }
-.columns-table .computed { color: var(--text-secondary); }
 .columns-error { margin: 0; font-size: 12px; color: var(--text-secondary); }
 </style>

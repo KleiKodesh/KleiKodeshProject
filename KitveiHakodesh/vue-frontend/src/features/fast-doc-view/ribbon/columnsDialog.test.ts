@@ -98,6 +98,29 @@ describe('Layout > Columns > More Columns', () => {
     expect(at.applied[0]!.columns).toEqual(columnsOf({ count: 2, space: 425, widths: [2880, 9360 - 2880 - 425], spaces: [425, 0] }))
   })
 
+  it('makes up for a typed width or space by the neighbour, as LibreOffice (column.cxx Timeout, GapModify)', async () => {
+    const three = columnsOf({ count: 3, space: 720, widths: [2640, 2640, 2640], spaces: [720, 720, 0] })
+    const cases: [string, string[], number[], number[]][] = [
+      ['columns-width-0', ['2'], [2880, 2400, 2640], [720, 720, 0]],
+      ['columns-width-0', ['', '3', '2'], [2880, 2400, 2640], [720, 720, 0]],         // half typed numbers leave nothing behind
+      ['columns-width-2', ['2'], [2400, 2640, 2880], [720, 720, 0]],
+      ['columns-width-0', ['1.5'], [2160, 3120, 2640], [720, 720, 0]],
+      ['columns-space-1', ['1'], [2640, 2640, 1920], [720, 1440, 0]],
+      ['columns-width-0', ['9'], [2640 + 2640 - 23, 23, 2640], [720, 720, 0]],        // no column under the least width
+      ['columns-space-0', ['9'], [23, 23, 2640], [720 + 2 * (2640 - 23), 720, 0]],
+    ]
+    for (const [field, numbers, widths, spaces] of cases) {
+      const at = await open(three)
+      await at.more()
+      const input = at.find<HTMLInputElement>(field)
+      input.focus()
+      for (const number of numbers) await at.type(input, number)
+      at.find('columns-ok').click()
+      await settle()
+      expect([field, ...numbers, at.applied[0]!.columns]).toEqual([field, ...numbers, { ...three, space: spaces[0], widths, spaces }])
+    }
+  })
+
   it('counts a gutter at the top out of the text width', async () => {
     const columns = columnsOf({ count: 2, space: 720, widths: [4320, 4319], spaces: [720, 0] })
     const at = await open(columns, { gutter: 3000, isGutterAtTop: true })
