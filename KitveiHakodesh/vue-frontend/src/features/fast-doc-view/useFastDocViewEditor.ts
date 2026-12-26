@@ -4875,6 +4875,7 @@ export function useFastDocViewEditor(options: {
    * every edit it makes is queued on the session (an edit still running, a select-all cut's range read first): a close
    * queued after them.
    */
+  const inputIdle = () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0
   function flush(): Promise<void> {
     // a hidden window draws no frames: the caret waits give up (a visible one lands them as usual)
     if (hostWindow.document.visibilityState === 'hidden') stopFrameWaits(false)
@@ -5629,7 +5630,7 @@ export function useFastDocViewEditor(options: {
     typedRootDirty()
     noteShownRows()
     fastDocument.redrawFromFile()
-  }, flush })
+  }, flush, isBusy: () => !inputIdle() })
 
   // The first typing of a notebook just made: the caret goes where it ended, then the keys typed meanwhile.
   /** One input typed as edits at `at` (the model's place), the place after it returned; an input of another kind is told. */
@@ -5804,7 +5805,7 @@ export function useFastDocViewEditor(options: {
     /** Typing still buffered (100-500 ms) sent now, queued before anything asked after it (a find sees every key). */
     sendPendingTyping: () => sendTyping(),
     /** No key waiting (a caret landing, keys queued for replay, an edit running): the test hook's settle flag. */
-    inputIdle: () => !startPending && awaitingCaret === 0 && !replay.pending && pendingInputs === 0,
+    inputIdle,
     landOnMatch,
     holdSelection,
     findSelection,

@@ -78,10 +78,12 @@ export interface DocumentGuard {
   title: string
   hasUnsavedChanges: () => boolean
   /**
-   * The save asked for and not over yet, or null; resolved when it is, however it ends, and what was typed meanwhile counts in `hasUnsavedChanges`.
+   * The save asked for and not over yet, or an input the editor has not given yet; null: neither. Resolved when they are over, however they end, and what was typed meanwhile counts in `hasUnsavedChanges`.
    * Rejected when something typed meanwhile was lost (the user was told): its tab stays.
    */
   pendingSave: () => Promise<void> | null
+  /** Its edits are saved without a question (AutoSave). */
+  savesByItself: () => boolean
   /** True once the file was written. */
   save: () => Promise<boolean>
   discard: () => Promise<void>
@@ -516,16 +518,18 @@ export const useBookViewStore = defineStore('bookView', () => {
     documentGuards.set(`${tabId}\n${guard.key}`, { ...guard, tabId })
   }
 
-  /** The tab's files with unsaved edits that no tab outside `closing` has open. */
-  function unsavedDocuments(tabId: string, closing: readonly string[] = [tabId]): DocumentGuard[] {
+  /** The tab's files that no tab outside `closing` has open. */
+  function documentsClosed(tabId: string, closing: readonly string[]): DocumentGuard[] {
     const guards = [...documentGuards.values()]
-    return guards.filter((guard) => guard.tabId === tabId && guard.hasUnsavedChanges()
-      && !guards.some((other) => other.key === guard.key && !closing.includes(other.tabId)))
+    return guards.filter((guard) => guard.tabId === tabId && !guards.some((other) => other.key === guard.key && !closing.includes(other.tabId)))
   }
+  /** Those of them with unsaved edits. */
+  const unsavedDocuments = (tabId: string, closing: readonly string[] = [tabId]): DocumentGuard[] =>
+    documentsClosed(tabId, closing).filter((guard) => guard.hasUnsavedChanges())
 
-  /** The saves still running of what closing `tabIds` would ask about. */
+  /** What closing `tabIds` waits for before it is known what to ask: running saves, and inputs still in the editor (also of a file with nothing unsaved yet). */
   const pendingSaves = (tabIds: readonly string[]): Promise<void>[] =>
-    tabIds.flatMap((id) => unsavedDocuments(id, tabIds)).flatMap((guard) => guard.pendingSave() ?? [])
+    tabIds.flatMap((id) => documentsClosed(id, tabIds)).flatMap((guard) => guard.pendingSave() ?? [])
 
   /** The tab closed: `discard` = the reader chose to (what was saved has nothing left to drop). */
   function releaseDocumentGuards(tabId: string, discard: boolean) {
@@ -560,6 +564,14 @@ export const useBookViewStore = defineStore('bookView', () => {
     if (bridge?.hasUnsavedChanges() && !(await bridge.save())) return false
     for (const guard of heldDocuments(tabId)) if (!(await guard.save())) return false
     return true
+  }
+
+  /** The app quits: what AutoSave would save is saved now. Resolved when it is over, whatever could not be saved (its save told why); null: there is nothing of the kind. */
+  function saveWhatSavesItself(): Promise<void> | null {
+    const guards = [...documentGuards.values()].filter((guard) => guard.hasUnsavedChanges() && guard.savesByItself())
+    const files = [...new Map(guards.map((guard) => [guard.key, guard])).values()]
+    if (files.length === 0) return null
+    return Promise.all(files.map((guard) => guard.save().catch((error) => console.error('[documents] saving before the app quits failed', error)))).then(() => {})
   }
 
   /** Gives up what the tab has unsaved (the app quits without saving). */
@@ -611,6 +623,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     unsavedTabIds,
     unsavedTitles,
     saveUnsaved,
+    saveWhatSavesItself,
     discardUnsaved,
     pdfClosePending,
     requestPdfCloseConfirm,

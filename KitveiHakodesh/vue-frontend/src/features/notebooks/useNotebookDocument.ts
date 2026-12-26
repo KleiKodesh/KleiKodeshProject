@@ -97,6 +97,8 @@ interface NotebookView {
   beforeRedraw: () => void
   /** Everything typed sent, also what waits its turn in the view's editor. */
   flush: () => Promise<void>
+  /** Inputs wait in the view's editor (FastDocViewEditorHooks.isBusy). */
+  isBusy?: () => boolean
   onSaveError: (error: unknown) => void
   /** Word saved the file while edits are held: true keeps this version (saved over the file), false takes the file's. */
   keepMineOverChangedFile: () => boolean
@@ -154,6 +156,7 @@ export function heldFile(where: NotebookLocation) {
   return {
     hasUnsavedChanges: () => held()?.hasUnsaved() ?? false,
     pendingSave: () => held()?.afterPendingSave() ?? null,
+    savesByItself: () => held()?.savesByItself() ?? false,
     save: async () => await held()?.saveHeld() !== false,
     discard: () => held()?.discard() ?? Promise.resolve(),
   }
@@ -294,7 +297,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!isHeldUnsaved.value) {
       isHeldUnsaved.value = true
       const key = keyOf(location)
-      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, save: async () => await saveHeld() !== false, discard })
+      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: async () => await saveHeld() !== false, discard })
     }
     saveAgainLater()
   }
@@ -352,13 +355,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     await Promise.all([...views].map(async (view) => view.flush()))
     sentUpTo(count)
   }
-  /** For a close: the save running now over, and what was typed while it ran in the document too, so `hasUnsaved` is exact. Null: no save runs. */
+  /** For a close: the save running now over, and what waits in the editors in the document too, so `hasUnsaved` is exact. Null: no save runs and nothing waits. */
   function afterPendingSave(): Promise<void> | null {
-    if (!pendingSave) return null
+    if (!pendingSave && ![...views].some((view) => view.isBusy?.())) return null
     const lost = editsLost
-    return pendingSave.then(sendTyped)
+    return Promise.resolve(pendingSave).then(sendTyped)
       .catch((error) => console.error('[notebooks] sending the typing before a close failed', error))
-      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed during the save could not be put in the document.') }))
+      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed could not be put in the document.') }))
   }
 
   /** The last save asked for, until it is over, however it ends (the edit queue runs them one after the other): closing its tab waits for it before it asks. */
@@ -1360,10 +1363,11 @@ export function useNotebookDocument() {
     findPlain: (find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) => shared.value?.findPlain(find, ...range) ?? Promise.resolve({ places: [], nextBlock: -1 }),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
-    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {
+    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
       view.shapeOf = hooks.shapeOf
       view.beforeRedraw = hooks.beforeRedraw
       view.flush = hooks.flush
+      view.isBusy = hooks.isBusy
       view.redrawn = hooks.redrawn
     },
     onSaveFailed: (handler: (error: unknown) => void) => { view.onSaveError = handler },

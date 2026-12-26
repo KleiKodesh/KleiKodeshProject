@@ -28,7 +28,7 @@ function documentIn(tabId: string, key = `${tabId}.docx`) {
   const file = { unsaved: true, saving: null as Promise<void> | null, end: () => {}, discarded: () => {} }
   useBookViewStore().registerDocumentGuard(tabId, {
     key, title: key, hasUnsavedChanges: () => file.unsaved, pendingSave: () => file.saving,
-    save: async () => true, discard: async () => { file.discarded(); file.unsaved = false },
+    savesByItself: () => false, save: async () => true, discard: async () => { file.discarded(); file.unsaved = false },
   })
   return Object.assign(file, {
     /** Ctrl+S: running until `end`; `written`: the file holds everything then. */
@@ -70,6 +70,18 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     expect([isOpen(), asked()]).toEqual([true, true])
     useBookViewStore().resolvePdfCloseConfirm(true)
     expect(isOpen()).toBe(false)
+  })
+
+  it('a key still waiting in the editor of a file with nothing unsaved: waited for, then asked about', async () => {
+    const file = documentIn(id)
+    file.unsaved = false
+    file.save()
+    tabs.closeTab(id, false, true)
+    expect([isOpen(), asked()]).toEqual([true, false])
+    file.unsaved = true                           // its edit was made
+    file.end()
+    await over()
+    expect([isOpen(), asked()]).toEqual([true, true])
   })
 
   it('asks at once with no save running', () => {

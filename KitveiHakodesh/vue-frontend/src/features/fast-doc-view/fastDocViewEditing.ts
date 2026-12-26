@@ -84,6 +84,8 @@ export interface FastDocViewEditorHooks {
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
+  /** Inputs wait in the editor or are being made (a key pressed before the caret landed, Bold behind it): the owner has not been given their edits. */
+  isBusy?: () => boolean
 }
 
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */

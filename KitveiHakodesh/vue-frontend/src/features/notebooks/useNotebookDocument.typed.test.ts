@@ -91,6 +91,16 @@ describe('what was typed and not sent', () => {
     await saved
     await expect(settled).rejects.toThrow('could not be put')
   })
+  it('an input still in the editor: a close waits for it, and only its edit makes the file unsaved', async () => {
+    await notebook.save()
+    let isBusy = true
+    notebook.attachDrawer({ shapeOf: () => ({ before: 1, last: 0 }), beforeRedraw: () => {}, redrawn: () => {}, isBusy: () => isBusy,
+      flush: async () => { isBusy = false; void notebook.edit({ action: 'split', block: 0, offset: 0 }) } })
+    edit.mockResolvedValue({ blockCount: 2, version: 1, hasEdits: true })
+    expect(file.hasUnsavedChanges()).toBe(false)
+    await file.pendingSave()
+    expect([file.hasUnsavedChanges(), file.pendingSave()]).toEqual([true, null])
+  })
   it('given up and shown again at once: the file as it is on the disk, not an empty page', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
     await notebook.edit({ action: 'split', block: 0, offset: 0 })
