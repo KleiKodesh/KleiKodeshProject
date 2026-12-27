@@ -74,6 +74,8 @@ const props = defineProps<{
   isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): the document type's own work on it (editing locks, the caret put back). */
   pageFilled?: (page: HTMLElement) => void
+  /** Told before a page's text is drawn, what it takes the place of still standing. */
+  beforePageFilled?: () => void
   /** A row's pages were drawn or its row taken out (PagedViewRow): pages may have gone or moved to another row. */
   rowDrawn?: () => void
 }>()
@@ -332,6 +334,7 @@ onMounted(async () => {
       onZoomChange: zoom => emit('zoomChange', zoom * ZOOM_CONFIG.DEFAULT),
       snapshot: startSnapshot,
       viewport,
+      onBeforePageFilled: () => props.beforePageFilled?.(),
       onPageFilled: (page) => { props.pageFilled?.(page); markCurrentMatch(page); paintReadAloudWord() },
       onLayoutProgress: percent => {
         layoutPercent.value = percent
