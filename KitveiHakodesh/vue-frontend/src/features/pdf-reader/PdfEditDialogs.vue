@@ -8,6 +8,7 @@ import { CSSConstants } from 'pdfjs-dist'
 import { useI18n } from 'vue-i18n'
 import { onClickOutside, useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { usePdfOpenInput } from './pdfOpenInputs'
 import { SIGNATURE_HEIGHT_IN_PAGE, type PdfEditManagers } from './pdfEditManagers'
 import DialogShell from '@/components/DialogShell.vue'
 import DialogCard from '@/components/DialogCard.vue'
@@ -159,7 +160,11 @@ async function addSignature() {
 
 // ---------------- signature description ----------------
 const descText = ref('')
-watch(m.descriptionDialog, (d) => d && (descText.value = (d.kind === 'signature' ? d.editor.description : d.editor.altTextData?.altText) ?? ''))
+
+const descriptionBefore = () => { const d = m.descriptionDialog.value; return (d && (d.kind === 'signature' ? d.editor.description : d.editor.altTextData?.altText)) ?? '' }
+watch(m.descriptionDialog, () => { descText.value = descriptionBefore() }, { flush: 'sync' })
+usePdfOpenInput({ isOpen: () => !!m.descriptionDialog.value, isTyped: () => !!m.descriptionDialog.value && descText.value !== descriptionBefore(), finish: () => m.closeDescriptionDialog(descText.value) })
+usePdfOpenInput({ isOpen: () => !!m.signatureDialog.value, isTyped: () => false })
 
 // ---------------- comment dialog (PDF.js's CommentDialog) ----------------
 const commentText = ref('')
@@ -186,13 +191,13 @@ const commentDialogStyle = computed(() => {
     ...(d?.background ? { backgroundColor: d.background, borderColor: d.border ?? undefined, color: tintedForeground() } : {}),
   }
 })
+watch(m.commentDialog, (d) => { commentText.value = d?.text ?? '' }, { flush: 'sync' })
 watch(m.commentDialog, async (d) => {
   const el = commentDialogEl.value
   if (!d) {
     if (el?.open) el.close()
     return
   }
-  commentText.value = d.text
   if (!el) return
   if (commentInput.value) commentInput.value.style.height = d.height ? `${d.height}px` : ''
   // Measured hidden, then placed as PDF.js's CommentDialog.open: beside the comment button, inside the window.
@@ -221,6 +226,7 @@ watch(m.commentDialog, async (d) => {
   commentInput.value?.focus()
 })
 const commentSaveDisabled = computed(() => !m.commentDialog.value || commentText.value === m.commentDialog.value.text)
+usePdfOpenInput({ isOpen: () => !!m.commentDialog.value, isTyped: () => !commentSaveDisabled.value, finish: saveComment })
 function saveComment() {
   if (!commentSaveDisabled.value) m.closeCommentDialog(commentText.value)
 }

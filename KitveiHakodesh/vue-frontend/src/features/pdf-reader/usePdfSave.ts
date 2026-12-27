@@ -14,6 +14,7 @@ import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfOutlineEdit } from './usePdfOutlineEdit'
 import type { PdfNotes } from './usePdfNotes'
+import type { PdfOpenInputs } from './pdfOpenInputs'
 
 /** saveDocument({ sectionOnly }) in our PDF.js fork (KleiKodesh/pdf.js): the update section only. */
 interface SaveSection { data: Uint8Array; start: number; length: number; anchor: Uint8Array }
@@ -50,6 +51,7 @@ export function usePdfSave(
   pdf: PdfScroller,
   outlineEdit: PdfOutlineEdit,
   notes: Pick<PdfNotes, 'dirty' | 'stage' | 'box' | 'finishBox' | 'unsavedText'>,
+  inputs: PdfOpenInputs,
   file: {
     filePath: () => string | null
     fileName: () => string | null
@@ -191,9 +193,9 @@ export function usePdfSave(
     const doc = pdf.pdfDocument.value
     return { doc, content: doc && [doc.annotationStorage.serializable.hash, notes.unsavedText(), JSON.stringify(outlineEdit.buildSaveOutline())].join('\n') }
   }
-  /** Something is being made: a note's box is open, a text is typed, a line is drawn. */
+  /** Something is being made: a note's box is open, or another input of the reader, a text is typed, a line is drawn. */
   function isMaking(): boolean {
-    return !!notes.box.value || !!pdf.editManagers.getUiManager()?.getActive()?.isInEditMode?.()
+    return !!notes.box.value || inputs.isAnyOpen() || !!pdf.editManagers.getUiManager()?.getActive()?.isInEditMode?.()
       || !!(pdf.viewer.value as unknown as { container: HTMLElement } | null)?.container.querySelector('.annotationEditorLayer.drawing')
   }
   /** Nothing was made since `was`, and nothing is being made now. */
@@ -233,6 +235,7 @@ export function usePdfSave(
   /** What is being typed or drawn goes in, as before PDF.js's own save (app.js _downloadOrSave: endCurrentEditing). */
   function finishEditing() {
     notes.finishBox()
+    inputs.finish()
     pdf.editManagers.getUiManager()?.endCurrentEditing()
     isMarkUnfinished.value = false
   }
@@ -245,7 +248,7 @@ export function usePdfSave(
   const pagesEditedDoc = shallowRef<PDFDocumentProxy | null>(null)
   const pagesEdited = computed(() => !!pagesEditedDoc.value && pagesEditedDoc.value === pdf.pdfDocument.value)
   /** Unsaved edits on the pages' content (marks, notes, outline) - the ones only PDF.js's save writes. */
-  const contentDirty = computed(() => annotationsDirty.value || isMarkUnfinished.value || notes.dirty.value || outlineEdit.dirty.value || isKeptOpen.value)
+  const contentDirty = computed(() => annotationsDirty.value || isMarkUnfinished.value || inputs.isAnyTyped() || notes.dirty.value || outlineEdit.dirty.value || isKeptOpen.value)
   const dirty = computed(() => contentDirty.value || pagesEdited.value)
   const canSave = computed(() => !!pdf.pdfDocument.value && !!file.filePath() && dirty.value)
 

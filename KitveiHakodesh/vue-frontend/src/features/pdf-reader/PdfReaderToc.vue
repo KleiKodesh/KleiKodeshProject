@@ -15,6 +15,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { SegmentSearchTree } from '@/utils/segmentSearchTree'
 import type { PdfOutlineNode } from './usePdfOutline'
+import { usePdfOpenInput } from '@/features/pdf-reader/pdfOpenInputs'
 import type { OutlineDropPosition, PdfOutlineEdit } from './usePdfOutlineEdit'
 
 /**
@@ -88,6 +89,12 @@ function commitRename() {
   renamingId.value = null
   props.edit?.rename(id, renameText.value)
 }
+
+usePdfOpenInput({
+  isOpen: () => renamingId.value != null,
+  isTyped: () => renamingId.value != null && renameText.value.trim() !== props.outline.find((n) => n.id === renamingId.value)?.text.trim(),
+  finish: commitRename,
+})
 
 function cancelRename() {
   renamingId.value = null

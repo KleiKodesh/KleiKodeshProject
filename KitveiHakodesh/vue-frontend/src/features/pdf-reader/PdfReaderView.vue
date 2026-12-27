@@ -31,6 +31,7 @@ import PdfOcrTextLayerStatus from './PdfOcrTextLayerStatus.vue'
 import PdfEditDialogs from './PdfEditDialogs.vue'
 import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
+import { providePdfOpenInputs } from './pdfOpenInputs'
 import { stagePageNumbers } from './pdfPageNumberStamp'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
@@ -545,7 +546,7 @@ async function stampPageNumbersInDocument() {
     showToast(t('pdfReader.pageNumbersFailed'))
   }
 }
-const saving = usePdfSave(pdf, outlineEdit, notes, {
+const saving = usePdfSave(pdf, outlineEdit, notes, providePdfOpenInputs(), {
   filePath: () => props.filePath ?? null,
   fileName: () => props.fileName ?? null,
   url: () => props.url ?? null,

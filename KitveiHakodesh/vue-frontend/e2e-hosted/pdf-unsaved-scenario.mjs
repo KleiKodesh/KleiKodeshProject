@@ -20,8 +20,8 @@ const sleep = (ms) => new Promise((go) => setTimeout(go, ms))
 const step = (name, work) => work.catch((error) => { throw new Error(`${name}: ${error.message}`) })
 const must = (is, why) => { if (!is) throw new Error(why) }
 
-/** A file of `count` pages, each told by its width: 501, 502...; `apart`: bytes between one page and the next. The pages in tens, as a tree: one far in is not read at the opening. */
-function writePages(file, count, apart = 0) {
+/** A file of `count` pages, each told by its width: 501, 502...; `apart`: bytes between one page and the next; `entry`: a contents entry of the first. The pages in tens, as a tree: one far in is not read at the opening. */
+function writePages(file, count, apart = 0, entry = '') {
   const tens = Math.ceil(count / 10), first = 3 + tens
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${count} /Kids [${Array.from({ length: tens }, (_, i) => `${i + 3} 0 R`).join(' ')}] >>`,
     ...Array.from({ length: tens }, (_, ten) => {
@@ -29,6 +29,11 @@ function writePages(file, count, apart = 0) {
       return `<< /Type /Pages /Parent 2 0 R /Count ${pages.length} /Kids [${pages.join(' ')}] >>`
     }),
     ...Array.from({ length: count }, (_, i) => `<< /Type /Page /Parent ${3 + Math.floor(i / 10)} 0 R /MediaBox [0 0 ${501 + i} 700] /Resources << >> >>`)]
+  if (entry) {
+    const outline = objects.length + 1
+    objects[0] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${outline} 0 R >>`
+    objects.push(`<< /Type /Outlines /First ${outline + 1} 0 R /Last ${outline + 1} 0 R /Count 1 >>`, `<< /Title (${entry}) /Parent ${outline} 0 R /Dest [${first} 0 R /Fit] >>`)
+  }
   let text = '%PDF-1.7\n'
   const places = objects.map((object, i) => { const at = text.length; text += `${i + 1} 0 obj\n${object}\nendobj\n${apart && i + 1 >= first ? `%${'-'.repeat(apart)}\n` : ''}`; return at })
   const table = text.length
@@ -43,7 +48,7 @@ async function readPdf(file) {
     const pages = []
     for (let i = 1; i <= document.numPages; i++) {
       const page = await document.getPage(i)
-      pages.push({ turn: page.rotate, width: page.view[2], notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length, texts: (await page.getAnnotations()).filter((one) => one.subtype === 'FreeText').map((one) => one.contentsObj?.str) })
+      pages.push({ turn: page.rotate, width: page.view[2], notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length, comments: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').map((one) => one.contentsObj?.str), texts: (await page.getAnnotations()).filter((one) => one.subtype === 'FreeText').map((one) => one.contentsObj?.str) })
     }
     return pages
   } finally { await document.loadingTask.destroy() }
@@ -910,6 +915,46 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
     await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
     await closeTab(tab)
     return 'both saved'
+  }, 180_000)
+
+  await check('PDF: a contents entry being renamed counts as unsaved, and a save takes the name', async () => {
+    writePages(file, 3, 0, 'before')
+    const tab = await open()
+    const entry = page.locator('.pdf-reader').getByText('before', { exact: true })
+    if (await entry.count() === 0) await page.keyboard.press('Control+k')
+    await entry.first().waitFor({ timeout: 10_000 })
+    await entry.first().dblclick()
+    await page.locator('.outline-rename').fill('after', { timeout: 10_000 })
+    must(await isUnsaved(tab), 'counts as saved')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 5_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    const document = await getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise
+    try { const names = (await document.getOutline())?.map((one) => one.title).join(); must(names === 'after', `the contents in the file: ${names}`) } finally { await document.loadingTask.destroy() }
+    return 'asked, saved with the name'
+  }, 180_000)
+
+  await check('PDF: a comment being written when a save ends stays open, with its text', async () => {
+    fresh()
+    const tab = await open()
+    await drawLine()
+    await page.keyboard.press('Escape')                   // (the drawing is a mark now)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await page.evaluate(() => document.querySelector('.pdfViewer .inkEditor button.comment').click())      // (its toolbar shows with the drawing chosen)
+    await page.locator('.kk-comment-dialog textarea').fill('נכתבת עכשיו', { timeout: 10_000 })
+    await release()
+    await waitFor('the drawing in the file', async () => (await readPdf(file))[0].drawings === 1, 30_000)
+    await sleep(2500)
+    must(await page.locator('.kk-comment-dialog textarea').inputValue({ timeout: 1_000 }).catch(() => null) === 'נכתבת עכשיו', 'the comment is gone')
+    must(await isUnsaved(tab), 'counts as saved')
+    await page.locator('.kk-comment-dialog .dlg-btn.primary').click({ timeout: 5_000 })
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    must((await readPdf(file))[0].comments.includes('נכתבת עכשיו'), `the comments in the file: ${JSON.stringify((await readPdf(file))[0].comments)}`)
+    await closeTab(tab)
+    return 'stays, and is saved'
   }, 180_000)
 
   await check('PDF: lines drawn, the pen still in hand, count as unsaved', async () => {
