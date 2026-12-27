@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { isSameDrawing } from './fastDocViewFormatDrawing'
 import { drawParagraphFormat } from './fastDocViewParagraphDrawing'
 
 const one = (html: string, isListed = false) => [{ html, isListed }]
@@ -11,6 +13,7 @@ describe('drawParagraphFormat', () => {
   })
   it('leaves a justified paragraph with a line break, a removed alignment and anything else to the service', () => {
     expect(drawParagraphFormat(one('<p dir="rtl">א<br>ב</p>'), { alignment: 'both' }, [])).toBeNull()
+    expect(drawParagraphFormat(one('<p dir="rtl" style="text-align:justify;"><span class="justified-lines">א</span><span>ב</span></p>'), { alignment: 'center' }, [])).toBeNull()
     expect(drawParagraphFormat(one('<p dir="rtl">א</p>'), { alignment: '' }, [])).toBeNull()
     expect(drawParagraphFormat(one('<p dir="rtl">א</p>'), { rightToLeft: false }, [])).toBeNull()
     expect(drawParagraphFormat(one('<table><tr><td>א</td></tr></table>'), { alignment: 'center' }, [])).toBeNull()
@@ -24,9 +27,17 @@ describe('drawParagraphFormat', () => {
     const beside = '<p dir="rtl" style="margin-inline-start:20pt;text-indent:-10pt;" data-tabs="36 20 -10 0">א</p>'
     expect(drawParagraphFormat(one('<p dir="rtl">א</p>'), { indentSteps: 1 }, [beside, null])).toEqual(['<p dir="rtl" style="margin-inline-start:10pt;" data-tabs="36 10 0 0">א</p>'])
   })
-  it('leaves an indent to the service: a list item, a neighbour not known, a box of borders', () => {
+  it('leaves an indent to the service: a list item, a neighbour not known, a box of borders, tab stops of its own', () => {
     expect(drawParagraphFormat(one('<p dir="rtl">א</p>', true), { indentSteps: 1 }, [null, null])).toBeNull()
     expect(drawParagraphFormat(one('<p dir="rtl">א</p>'), { indentSteps: 1 }, [undefined, null])).toBeNull()
     expect(drawParagraphFormat(one('<p dir="rtl" data-enter-read="always">א</p>'), { indentSteps: 1 }, [null, null])).toBeNull()
+    expect(drawParagraphFormat(one('<p dir="rtl" style="tab-size:50pt;" data-tabs="36 0 0 0;50 l ">א</p>'), { indentSteps: 1 }, [null, null])).toBeNull()
+  })
+  it('is the same drawing as the service\'s, wherever that writes the line height; another value or another tab stop is not', () => {
+    const [mine] = drawParagraphFormat(one('<p dir="rtl" style="line-height:0;">א<span class="tab-space">\t</span></p>'), { alignment: 'center' }, [])!
+    const theirs = '<p dir="rtl" style="line-height:0;text-align:center;">א<span class="tab-space">\t</span></p>'
+    expect(isSameDrawing(mine!, theirs)).toBe(true)
+    expect(isSameDrawing(mine!, theirs.replace('center', 'left'))).toBe(false)
+    expect(isSameDrawing(mine!, theirs.replace('<p ', '<p data-tabs="36 0 0 0" '))).toBe(false)
   })
 })

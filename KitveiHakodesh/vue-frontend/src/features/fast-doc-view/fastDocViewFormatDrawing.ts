@@ -69,11 +69,17 @@ function write(paragraph: HTMLElement, pieces: readonly Piece[]): string {
   return drawn.outerHTML
 }
 
+/** The paragraph's own declarations by name: the service writes a line height first or last, by where it comes from (WordParagraphFormatting.SetAutoLineHeight), and none of them overrides another. */
+function withStyleInOrder(html: string): string {
+  return html.replace(/^(<(?:p|h[1-6])(?: (?!style=)[a-z-]+="[^"]*")* style=")([^"]*)"/, (_, before: string, style: string) =>
+    `${before}${declarations(style).sort((a, b) => nameOf(a) < nameOf(b) ? -1 : nameOf(a) > nameOf(b) ? 1 : 0).map((one) => `${one};`).join('')}"`)
+}
+
 /** Whether two drawings of a paragraph look the same: the runs of a file are cut where nothing shows (Word's rsids), the page's are not. */
 export function isSameDrawing(one: string, other: string): boolean {
-  if (one === other) return true
+  if (one === other || withStyleInOrder(one) === withStyleInOrder(other)) return true
   const a = read(one), b = read(other)
-  return !!a && !!b && write(a.paragraph, a.pieces) === write(b.paragraph, b.pieces)
+  return !!a && !!b && withStyleInOrder(write(a.paragraph, a.pieces)) === withStyleInOrder(write(b.paragraph, b.pieces))
 }
 
 /** `html`, a paragraph as the service drew it, with `format` on its letters [from, to); null: not known here. */

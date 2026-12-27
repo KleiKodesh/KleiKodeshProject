@@ -50,7 +50,7 @@ function aligned(html: string, alignment: 'left' | 'center' | 'right' | 'both'):
   if (!tag) return null
   // the lines before a manual break are justified in a block of their own, when the document's settings say so
   const isJustified = /(^|;)text-align:justify;/.test(attributeOf(tag, 'style') ?? '')
-  if ((alignment === 'both' || isJustified) && tag.rest.includes('<br')) return null
+  if ((alignment === 'both' || isJustified) && /<br|class="justified-lines"/.test(tag.rest)) return null
   const isStartLeft = !isRightToLeft(html)
   const value = alignment === 'center' ? 'center' : alignment === 'both' ? 'justify' : (alignment === 'left') === isStartLeft ? 'left' : 'right'
   return written(withDeclaration(tag, 'text-align', value, []))
@@ -108,6 +108,8 @@ function indented(html: string, move: number, isIncrease: boolean): string | nul
   if (!indents || attributeOf(tag, 'data-enter-read') === 'always') return null
   const start = indents.start + (isIncrease ? move : Math.max(move, -(indents.start + Math.min(0, indents.first))))
   if (start === indents.start) return html
+  // the first stop's distance from the indent of the layer that names the stop (DocxStyleCascade: FirstTabStopTwips): the HTML does not tell which one
+  if (/(^|;)tab-size:/.test(attributeOf(tag, 'style') ?? '')) return null
   if (!indents.isFirstExact) return null      // data-tabs would say it exactly
   const drawn = withDeclaration(tag, 'margin-inline-start', start === 0 ? null : `${inPoints(start)}pt`, ['text-align'])
   const isUsual = indents.stops === '' && indents.interval === DEFAULT_TAB && start === 0 && indents.first >= 0
