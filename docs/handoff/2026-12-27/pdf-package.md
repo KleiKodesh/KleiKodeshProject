@@ -49,15 +49,15 @@ C# of this branch: compiled on Linux before the last master merge, and the organ
    - Small ones of the save branch's review: (7) a draft left behind after Save As: looks cured by the usePdfDraft change, to be checked;
      (9) PdfReaderPage `savedAsPath` is never cleared (save as B, then C, back to B); (10) the file given back what it held is one byte longer
      after an appended save (usePdfSave `heldBefore`), and a signed range is not looked at.
-   - List items 1-5: done on -1 / -2. 10: done. Left:
-   - 6: compress: PdfCompressDialog.vue:34, usePdfCompress.ts:131,139.
-   - 7: PdfReaderView.vue: a bookmark that could not be saved is only logged.
-   - 8: PdfReaderView.vue `compressFolder`: an error is only logged.
-   - 9: usePdfOutlineEdit.ts, "reading the page headers failed" only logged; PdfReaderToc.vue:208.
-   - 11: organizerFiles.ts:33,62,81: any error of the picker is taken for Cancel.
-   - 12: PdfOrganizerView.vue `run`: `if (busy) return` drops a file the user picked to insert.
-   - 13: the rest of it.
-   (Line numbers as of 3e70a1486. The list itself was in messages; what is here is all that is left of it.)
+   - The list of 13 (read on 412b21916). Done: 1 organizer's changes lost at a viewer save; 2 open note box / typed text not unsaved; 3 other
+     open inputs (on -2); 4 OCR thrown away at a save; 5 Ctrl+S and Save As during a save; 10 failed blur (on -2); 13 "done" told over a failure. Left:
+   - 6: compress: "put the originals back" / "keep" that fails for a file is only logged: PdfCompressDialog.vue:34, usePdfCompress.ts:131,139.
+   - 7: PdfReaderView.vue "Saving bookmarks failed": only logged.
+   - 8: PdfReaderView.vue `compressFolder`: an error reading the folder is only logged.
+   - 9: usePdfOutlineEdit.ts:274, PdfReaderToc.vue:208: contents from page headers fails: only logged, the group vanishes.
+   - 11: organizerFiles.ts:33,62,81: any error of the picker is taken for Cancel (the browser allows it only seconds after a click).
+   - 12: PdfOrganizerView.vue `run`: `if (busy) return` drops a file picked to insert while a save began.
+   Not read in full when the list was made: search, comments panel, toolbar, area OCR, thumbnails' keyboard, the C# side.
 3. Banner branch: on the trial two reds: "a note made while pages are deleted stays" (the note box does not open), and in a 320x240 window the
    question is squeezed by the banner's row and the wait strip. Then land after -1.
 4. The design below. Not checked: whether widgets' and commentary windows hold unsaved text.
