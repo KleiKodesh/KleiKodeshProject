@@ -241,6 +241,22 @@ describe('a command pressed again before the first is drawn', () => {
     expect(page.edits()[2]).toMatchObject({ action: 'text', block: 1, text: 'ש' })
   })
 
+  it('raised text and a note\'s number show the size of their run, not the smaller one they are drawn at', async () => {
+    const raised = '<span style="font-size: 16px"><span style="vertical-align:super;font-size: 9.28px;line-height:0;">דהו</span></span>'
+    const mixed = await opened([`<span style="font-size: 16px">אבג</span>${raised}<sup class="note-reference" style="font-size: 9.28px">1</sup>`, raised], [{}, {}], true)
+    const [first, last] = [mixed.host.querySelector('span')!.firstChild!, mixed.host.querySelector('sup')!.firstChild!]
+    getSelection()!.setBaseAndExtent(first, 0, last, 1)
+    await vi.waitFor(() => expect(mixed.formatting.runLooks.value.sizePt).toBe(12))
+    const inner = mixed.host.querySelector('[data-block="1"] span span')!.firstChild!
+    getSelection()!.setBaseAndExtent(inner, 0, inner, 3)
+    await vi.waitFor(() => expect(mixed.formatting.runLooks.value).toMatchObject({ sizePt: 12, superscript: true }))
+  })
+
+  it('text in a box anchored in raised text shows its own size', async () => {
+    const page = await opened(['<span style="vertical-align:super;font-size: 9.28px;line-height:0;"><span class="text-box"><span style="font-size: 16px">אבג</span></span></span>', 'דהו'], [{}, {}], true)
+    expect(page.formatting.runLooks.value.sizePt).toBe(12)
+  })
+
   it('grow font: the new size shows at once, a second step from it', async () => {
     const page = await opened(['<span style="font-size: 16px">אבג</span>', 'דהו'], [{}, {}], true)
     page.formatting.growFont(1)

@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
 .inline-note--pane .inline-note-text :deep([style*='vertical-align:sub']),
 .inline-note--pane .inline-note-text :deep(sup),
 .inline-note--pane .inline-note-text :deep(sub) {
-  font-size: smaller !important;
+  font-size: 58% !important;
 }
 .inline-note--pane .inline-note-text :deep(:has(> .note-mark)) {
   vertical-align: baseline !important;
@@ -332,6 +332,7 @@ onBeforeUnmount(() => {
   font-weight: normal !important;
   font-size: 0.7em !important;
   line-height: 0 !important;
+  top: 0;
   vertical-align: super;
   margin-inline-end: 4px;
   padding: 0 1px;

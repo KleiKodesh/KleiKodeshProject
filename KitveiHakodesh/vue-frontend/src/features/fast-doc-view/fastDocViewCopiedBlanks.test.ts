@@ -17,6 +17,10 @@ describe('blanks and tabs of a copy', () => {
   it('marks one blank a part of a line begins with; one at its end stays', () => {
     expect(withBlanksKept('<span> two </span>')).toBe(`<span>${run('&nbsp;')}two </span>`)
   })
+  it('raised text goes out with the size of its run, not the smaller one it is drawn at', () => {
+    expect(withBlanksKept('<p style="white-space:pre"><span style="font-size:16pt;"><span style="vertical-align:super;font-size:58%;line-height:0;color:red;">2</span></span></p>'))
+      .toBe('<p style="white-space:pre"><span style="font-size:16pt;"><span style="vertical-align:super;color:red;">2</span></span></p>')
+  })
   it('its own paste reads them back', () => {
     expect(lines(withBlanksKept('<p> one  two\t\tthree </p><p>next   <b> line</b></p>'))).toEqual([' one  two\t\tthree ', 'next    line'])
   })

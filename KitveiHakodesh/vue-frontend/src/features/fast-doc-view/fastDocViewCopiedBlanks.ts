@@ -20,6 +20,10 @@ const markedBlanks = (text: string, isStart: boolean, isEnd: boolean) => text.re
   return `<span style="mso-spacerun:yes">${'&nbsp;'.repeat(Math.max(blanks.length - 1, 1))}${blanks.length > 1 ? ' ' : ''}</span>`
 })
 
+/** Raised or lowered text as the page draws it (FastDocView WordRunFormatting.ToCss). */
+const DRAWN_RAISE = /(vertical-align:(?:super|sub);)font-size:[\d.]+(?:pt|%);line-height:0;/
+
+/** (Raised text goes out with its run's own size, which stands around it: the smaller one is the page's drawing of it, and pasted it would be the text's size.) */
 export function withBlanksKept(html: string): string {
   let drawings = 0      // inside an <svg>: no spans there
   let isStart = true      // (Word drops one blank a copied part of a line begins with; one at its end it keeps)
@@ -34,7 +38,7 @@ export function withBlanksKept(html: string): string {
     if (isLineEdge.test(piece)) isStart = true
     if (/^<svg\b/i.test(piece) && !piece.endsWith('/>')) drawings++
     else if (/^<\/svg\b/i.test(piece)) drawings--
-    if (!PARAGRAPH.test(piece) || /style="[^"]*white-space/i.test(piece)) return piece
+    if (!PARAGRAPH.test(piece) || /style="[^"]*white-space/i.test(piece)) return piece.replace(DRAWN_RAISE, '$1')
     return / style="/i.test(piece) ? piece.replace(/ style="/i, ' style="white-space: pre-wrap; ') : piece.replace(/^<\w+/, '$& style="white-space: pre-wrap"')
   })
 }

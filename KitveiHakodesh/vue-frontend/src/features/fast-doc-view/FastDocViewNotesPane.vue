@@ -246,6 +246,7 @@ export function fastDocViewNoteKey(kind: string, number: number, label: string):
   font-weight: normal !important;
   font-size: 0.7em !important;
   line-height: 0 !important;
+  top: 0;
   vertical-align: super;
   margin-inline-end: 4px;
   padding: 0 1px;
@@ -271,7 +272,7 @@ export function fastDocViewNoteKey(kind: string, number: number, label: string):
 .note-body :deep([style*='vertical-align:sub']),
 .note-body :deep(sup),
 .note-body :deep(sub) {
-  font-size: smaller !important;
+  font-size: 58% !important;
 }
 /* The superscript run Word wraps around the note's own number: the number is the label now. */
 .note-body :deep(:has(> .note-mark)) {

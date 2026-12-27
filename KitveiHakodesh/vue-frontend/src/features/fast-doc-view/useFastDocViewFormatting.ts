@@ -105,6 +105,8 @@ export function useFastDocViewFormatting(options: {
 
   /** Text nodes compared for a mixed size, at most (a long selection is not walked whole). */
   const SIZE_SAMPLE = 64
+  /** FastDocView WordRunFormatting.AutomaticRaisedPercent, of 1. */
+  const RAISED_SIZE = 0.58
   /**
    * Size, colour and highlight of the run at the selection's start, from computed styles (style reads only, no layout).
    * The size is blank when the sampled runs of a range differ.
@@ -124,10 +126,17 @@ export function useFastDocViewFormatting(options: {
     if (!element || !host.value.contains(element)) return none
     return looksOfRun(element, range)
   }
+  /** The size of the run `element` is in, px: raised or lowered text and a note's number are drawn at RAISED_SIZE of it (Word's size box shows the run's own). */
+  const runSizeOf = (element: Element) => {
+    const drawn = parseFloat(hostWindow.getComputedStyle(element).fontSize)
+    // (the raised span around a text box is its anchor's, not its text's)
+    const raised = element.closest('[style*="vertical-align:super"], [style*="vertical-align:sub"], .note-reference, .note-mark, .text-box, .word-shape')
+    return raised && !raised.matches('.text-box, .word-shape') ? drawn / RAISED_SIZE : drawn
+  }
   /** The look of the run `element` is in; `range`: the selection whose runs' sizes are compared (null: none). */
   function looksOfRun(element: Element, range: Range | null): RunLooks {
     const style = hostWindow.getComputedStyle(element)
-    const px = parseFloat(style.fontSize)
+    const px = runSizeOf(element)
     let sizePt: number | null = Number.isFinite(px) ? Math.round(px * 0.75 * 2) / 2 : null
     if (range && !range.collapsed && sizePt != null) {
       const walker = hostWindow.document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT)
@@ -138,7 +147,7 @@ export function useFastDocViewFormatting(options: {
         if (range.comparePoint(node, 0) > 0) break      // past the range's end: the rows after it are not walked
         if (!(node as Text).data.trim() || !range.intersectsNode(node) || !node.parentElement) continue
         seen++
-        if (hostWindow.getComputedStyle(node.parentElement).fontSize !== style.fontSize) { sizePt = null; break }
+        if (Math.abs(runSizeOf(node.parentElement) - px) > 0.1) { sizePt = null; break }
       }
     }
     // strike / sub / superscript: on the run or a span around it inside the paragraph's text
