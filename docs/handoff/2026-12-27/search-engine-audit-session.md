@@ -65,8 +65,6 @@ More about item 1 (its statements, not checked again):
 
 Autocomplete: only the C# library has it here; the Dart package does not.
 
-**A question the user never answered**: may this rule go into CLAUDE.md? "Before saying the engine lacks something or why it is slow,
-search the code for an existing mechanism and cite file:line. Not found or not checked: say so, and propose nothing on it.
-Simplifying for the user must not change the facts."
+The rule that session proposed (look for the existing mechanism first, cite file:line) is in CLAUDE.md since 2026-12-27, with the user's yes.
 
 Nothing else is left in that session: no code, no branch, no run. It can be archived.

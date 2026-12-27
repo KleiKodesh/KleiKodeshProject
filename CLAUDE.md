@@ -212,6 +212,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   "probably" works is a guess: read first, then plan. If it was not read, say "not checked" and read it
   before saying more. (Cause: a coordinator told the user the line regex should "look up long words in
   the word list" without reading the code, which already does exactly that.)
+- Before saying the engine lacks something or why it is slow, search the code for an existing mechanism and cite file:line.
+  Not found or not checked: say so, and propose nothing on it. Simplifying for the user must not change the facts. (User, 2026-12-27.)
 
 # Shabbat (VITAL)
 
