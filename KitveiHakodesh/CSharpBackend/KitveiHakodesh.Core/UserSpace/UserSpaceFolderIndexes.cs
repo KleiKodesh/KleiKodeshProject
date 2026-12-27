@@ -269,6 +269,9 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         if (!connected) entry.VolumeStop.Cancel();
         else RememberMount(entry, volumes);
         if (meta.Paused) entry.PauseStop.Cancel();
+        // the engine merges an index of several segments by itself from its open on. Not while the index is paused (nothing runs
+        // then), nor with PDFs waiting (their first batch would stop it and its work be lost): it is merged after them
+        if (entry.IsHeld || meta.PdfsWaitingForText.Count > 0) entry.StopMerging();
         lock (entry.State) { entry.State.Documents = engine.Documents().Count; entry.State.Connected = connected; entry.State.Paused = meta.Paused; }
         return entry;
     }
@@ -416,6 +419,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             DetachSet();
             foreach (UserSpaceFolderIndexEntry other in Entries()) UserSpaceIndex.AttachTo(other.Engine.Index, Array.Empty<UserSpaceIndex>());
             UserSpaceIndex.AttachTo(entry.Engine.Index, Array.Empty<UserSpaceIndex>());
+            entry.CloseWriter();   // the gate was passed above and no work starts on a removed entry
             entry.Engine.Dispose();
         }
     }
@@ -581,7 +585,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             List<string> inner = Entries().Where(e => e != entry && Holds(e.Folder, entry, passVolumes) && !string.Equals(FormOf(e.Folder, entry, passVolumes), entry.Folder, StringComparison.OrdinalIgnoreCase))
                 .Select(e => FormOf(e.Folder, entry, passVolumes)).ToList();
             using UserSpaceFolderIndexPdfText.PassHold hold = _pdfText.HoldForPass(entry);
-            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, path => _pdfText.Queue(entry, path), token.Token,
+            UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, path => _pdfText.Queue(entry, path), token.Token,
                 stillThere: () => IsReachable(entry));
             _pdfText.QueueWaiting(entry);   // before "ready": IsBusy never reads a moment with neither the pass nor its PDFs
             lock (entry.State) entry.State.Phase = "ready";
@@ -632,7 +636,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         catch (OperationCanceledException) { return false; }
         try
         {
-            if (!paused)
+            if (paused) entry.StopMerging();
+            else
             {
                 lock (entry.State) { entry.Meta.Paused = false; entry.State.Paused = false; }
                 // the old one is not disposed: a PDF read may still be linking its token right now
@@ -1226,6 +1231,10 @@ public sealed class UserSpaceFolderIndexes : IDisposable
         DropFileReads();
         DetachSet();
         foreach (UserSpaceFolderIndexEntry entry in entries) UserSpaceIndex.AttachTo(entry.Engine.Index, Array.Empty<UserSpaceIndex>());
-        foreach (UserSpaceFolderIndexEntry entry in entries) entry.Engine.Dispose();
+        foreach (UserSpaceFolderIndexEntry entry in entries)
+        {
+            entry.CloseWriter();   // its gate is held above
+            entry.Engine.Dispose();
+        }
     }
 }
