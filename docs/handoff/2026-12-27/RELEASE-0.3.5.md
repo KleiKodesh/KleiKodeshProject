@@ -57,3 +57,11 @@ patterns (item 4), how often two-word patterns come out `truncated`, one-book re
 Release (stage 8): version in Cargo.lock (seforim-engine), engine/src/Cargo.toml, otzaria/pubspec.yaml,
 kitveihakodesh/lib/KitveiHakodesh.Search.csproj; `check_sync.py`; `release.yml` publish=true. Notes: past the first 1,024 a relevance stream
 does not complete by itself (`pull(0, 0)` or ask for all).
+
+## Two pull requests of the Otzaria team (2026-12-27, 14:56 Jerusalem): wait for the user's yes
+- [SeforimSemanticSearch #3](https://github.com/Otzaria/SeforimSemanticSearch/pull/3): a catalogue may name the models' new address
+  (this repository, beside the archived one) and move `baseUrl`; files stay pinned by size and SHA-256. Read in full: right; CI green.
+- [SeforimSearchEngine #77](https://github.com/Otzaria/SeforimSearchEngine/pull/77): the test mirror's name from the submodule, docs.
+  Read in full: right. Engines up to v0.3.4 refuse the new address, so 0.3.5 should have both.
+- Order (theirs, checked): #77 first, then #3, then the engine's pin to the library's new `main`. Neither touches a file of the regex landing.
+- Nobody but the user approves the merge of a pull request.
