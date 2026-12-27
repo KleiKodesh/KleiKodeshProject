@@ -304,4 +304,4 @@ Every way out of the page while a replace runs (VS Code: each comes after it, fo
 | The app closed | the same, then what is unsaved is asked about (`unsavedQuitGuard.ts`) |
 | A new tab (Ctrl+T, a book opened in one), the tab moved to another window, the edit switch | not waited for. Sent already: made; shown again meanwhile, the page asks after a second. Not sent yet: not made, and the user is told |
 | The page loaded again (F5), another workspace | the browser's own question (`App.vue` beforeunload); left all the same, one not over is lost with the page's queue or finished by the service |
-| The service gone meanwhile | the file is opened again with the edits of its journal and the replace is made on it (`useNotebookDocument.ts` `onOpenCopy`), else the user is told that it failed. Read in the code, not tested |
+| The service gone meanwhile | the file is opened again with the edits of its journal (`useNotebookDocument.ts` `onOpenCopy`); the replace, given for the text before, is not made on it (`useFastDocViewEditor.ts` `isForText`), and the user is told that the text changed. Read in the code, not tested |
