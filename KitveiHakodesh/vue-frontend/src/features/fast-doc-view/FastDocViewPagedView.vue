@@ -61,6 +61,8 @@ const props = defineProps<{
   isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): editing marks its text and puts the caret back. */
   pageFilled?: (page: HTMLElement) => void
+  /** Told before a page's text is drawn, what it takes the place of still standing. */
+  beforePageFilled?: () => void
   /** Pages may have been taken out or moved (PagedViewHost rowDrawn). */
   rowDrawn?: () => void
 }>()
@@ -378,6 +380,7 @@ defineExpose({
     :editable="editable"
     :is-edited-elsewhere="isEditedElsewhere"
     :page-filled="pageFilled"
+    :before-page-filled="beforePageFilled"
     :row-drawn="rowDrawn"
     :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId())"
     @top-block="emit('topBlock', $event)"

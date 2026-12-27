@@ -18,7 +18,7 @@ function setUp(block: number | null) {
   const scope = effectScope()
   const editing = scope.run(() => useFastDocViewPagedEditing({
     host: ref(host),
-    editor: () => ({ keepCaret: () => {}, caretShown: () => {}, readUntoldSelection: () => {}, isBlockHeld: () => false, composedBlock: () => composed, composedRoot: () => composed === null ? null : root, typedText: () => null }),
+    editor: () => ({ keepCaret: () => {}, caretShown: () => {}, isBlockHeld: () => false, composedBlock: () => composed, composedRoot: () => composed === null ? null : root, typedText: () => null }),
     pages: () => ({ blocksChanged, blocksRefetched: vi.fn(async () => null), blocksChangedInPlace, typedInto: vi.fn() }),
     blockHtml: () => undefined,
     isFileBehind: () => false,
