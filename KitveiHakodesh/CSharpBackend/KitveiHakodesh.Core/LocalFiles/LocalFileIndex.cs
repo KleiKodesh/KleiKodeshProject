@@ -447,39 +447,32 @@ namespace KitveiHakodesh.Core.LocalFiles
             var changes = new List<LocalFileIndexUsnJournal.ChangeRecord>(
                 LocalFileIndexUsnJournal.ReadChanges(driveLetter, cursor, out var readResult));
             advancedCursor = readResult.AdvancedCursor;
-            return readResult.Ok && ApplyJournalChanges(driveLetter, changes, progress, ct);
+            if (!readResult.Ok) return false;
+            // exact: false - the last run may have been stopped between a write and saving how far it came
+            if (!ApplyJournalChanges(driveLetter, changes, exact: false, ref advancedCursor, out var plan, progress, ct)) return false;
+            foreach (string folder in plan.NotListed)
+                progress?.Invoke($"{driveLetter}: {folder} came from a place that is not indexed and cannot be listed");
+            return plan.NotListed.Count == 0;   // only a full crawl has those files
         }
 
         /// <summary>
         /// Applies journal records (oldest first) to the index, without committing: the startup catch-up and the live updates.
         /// Returns false when they exceed <see cref="RebuildThresholdFraction"/> of the index (a full crawl is cheaper).
-        /// <para>What left: the records are walked newest to oldest over the folder tree as it is now, undoing each folder
-        /// deletion and rename on the way, so every deleted or renamed file and folder is removed by the exact path it had then -
-        /// never by its name alone, which other files and folders on the drive may share.</para>
-        /// <para>What is there now: a created or renamed file is added by its CURRENT name and folder (a record's own name may be
-        /// long gone), and so is every file inside a renamed or moved folder, which the journal has no records for.</para>
+        /// <para>What they change is worked out by <see cref="LocalFileIndexJournalBatch"/>, by work that follows the records and
+        /// never the drive. It may read the journal on: <paramref name="end"/>, the position after the records, moves along.</para>
         /// </summary>
         private bool ApplyJournalChanges(
-            char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> changes,
+            char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> changes, bool exact,
+            ref LocalFileIndexUsnJournal.Cursor end, out LocalFileIndexJournalBatch.Plan plan,
             Action<string> progress, CancellationToken ct)
         {
-            var addedFiles     = new HashSet<ulong>();
-            var renamedFolders = new HashSet<ulong>();
+            plan = new LocalFileIndexJournalBatch.Plan();
             var distinctChanges = new HashSet<ulong>();
             foreach (var rec in changes)
             {
-                bool leaves = rec.Reason is LocalFileIndexUsnJournal.ChangeReason.Deleted
-                                         or LocalFileIndexUsnJournal.ChangeReason.RenamedOldName;
-                if (!rec.IsDirectory)
-                {
-                    if (!leaves) addedFiles.Add(rec.Frn);
-                }
-                else if (leaves)
-                {
-                    if (LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name)) continue;   // nothing under it is indexed
-                }
-                else if (rec.Reason == LocalFileIndexUsnJournal.ChangeReason.RenamedNewName) renamedFolders.Add(rec.Frn);
-                else continue;   // a new folder: its files have records of their own
+                // a new folder is not a change of its own, and nothing under a skipped folder is indexed
+                if (rec.IsDirectory && (rec.Reason == LocalFileIndexUsnJournal.ChangeReason.Created
+                                        || rec.Reason != LocalFileIndexUsnJournal.ChangeReason.RenamedNewName && LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))) continue;
                 distinctChanges.Add(rec.Frn);
             }
             if (distinctChanges.Count == 0) return true;
@@ -497,49 +490,67 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             progress?.Invoke($"Applying {distinctChanges.Count:N0} change(s) for {driveLetter}:…");
 
-            string root  = char.ToUpper(driveLetter) + ":";
-            var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, addedFiles, null, ct);
-            if (renamedFolders.Count > 0)
+            using (var source = new JournalBatchSource(this, driveLetter, end))
             {
-                // Read again with the files inside them. From the file table, as the full crawl: a folder listing would leave
-                // out what this account cannot list, and online-only (cloud) folders.
-                var foldersInside = LocalFileIndexMftCrawler.FoldersWithin(renamedFolders, snapshot);
-                snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, addedFiles, foldersInside, ct);
+                plan = LocalFileIndexJournalBatch.Work(driveLetter, changes, exact, source, ct);
+                end = source.End;
             }
 
-            // Current paths first: the walk below rewinds the snapshot's folders. A file deleted since is not in the snapshot.
-            var filesNow = new List<string>();
-            foreach (var file in snapshot.Values)
-            {
-                if (file.IsDirectory || !LocalFileIndexMftCrawler.IsAllowedExtension(file.Name)) continue;
-                string path = LocalFileIndexMftCrawler.ResolvePath(file.Name, file.ParentFrn, snapshot, root);
-                if (path != null) filesNow.Add(path);
-            }
-
-            for (int i = changes.Count - 1; i >= 0; i--)
+            foreach (string folder in plan.GoneFolders) _writer.DeleteQuery(FolderRangeQuery(folder));
+            foreach (string path in plan.GoneFiles) _writer.DeletePath(path);
+            foreach (string path in plan.Files)
             {
                 ct.ThrowIfCancellationRequested();
-                var rec = changes[i];
-                if (rec.Reason is not (LocalFileIndexUsnJournal.ChangeReason.Deleted
-                                    or LocalFileIndexUsnJournal.ChangeReason.RenamedOldName)) continue;
-                if (rec.IsDirectory)
-                {
-                    snapshot[rec.Frn] = new LocalFileIndexMftCrawler.MftSnapshotEntry
-                        { Frn = rec.Frn, ParentFrn = rec.ParentFrn, Name = rec.Name, IsDirectory = true };
-                    if (LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name)) continue;
-                }
-                string path = LocalFileIndexMftCrawler.ResolvePath(rec.Name, rec.ParentFrn, snapshot, root);
-                if (path == null) continue;   // in a skipped folder: never indexed
-                if (rec.IsDirectory) _writer.DeleteQuery(FolderRangeQuery(path.ToLowerInvariant()));
-                else _writer.DeletePath(path.ToLowerInvariant());
-            }
-
-            foreach (string path in filesNow)
-            {
-                ct.ThrowIfCancellationRequested();
-                _writer.UpdateDocument(path.ToLowerInvariant(), DocumentParts.Of(path, null));
+                _writer.UpdateDocument(path, DocumentParts.Of(path, null));
             }
             return true;
+        }
+
+        /// <summary>What <see cref="LocalFileIndexJournalBatch"/> asks: the drive entry by entry, its journal, and the index as of the
+        /// last commit.</summary>
+        private sealed class JournalBatchSource : LocalFileIndexJournalBatch.ISource, IDisposable
+        {
+            private readonly LocalFileIndex _index;
+            private readonly char _drive;
+            private readonly LocalFileIndexNtfsEntries _entries;
+            private LocalFileIndexUsnJournal.Cursor _readTo;
+
+            public JournalBatchSource(LocalFileIndex index, char drive, LocalFileIndexUsnJournal.Cursor end)
+            {
+                _index = index;
+                _drive = drive;
+                End = _readTo = end;
+                _entries = new LocalFileIndexNtfsEntries(drive);
+            }
+
+            /// <summary>The position after the batch's last record.</summary>
+            public LocalFileIndexUsnJournal.Cursor End { get; private set; }
+
+            public void Dispose() => _entries.Dispose();
+
+            public LocalFileIndexJournalBatch.Entry? Now(ulong frn) => _entries.Now(frn);
+
+            public IReadOnlyList<LocalFileIndexJournalBatch.Child> ChildrenNow(ulong folder) => _entries.ChildrenNow(folder);
+
+            public IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord> ReadOn()
+            {
+                var records = new List<LocalFileIndexUsnJournal.ChangeRecord>(LocalFileIndexUsnJournal.ReadChanges(_drive, End, out var result));
+                if (!result.Ok) throw new InvalidOperationException($"{_drive}: the USN journal cannot be read on");
+                _readTo = result.AdvancedCursor;
+                return records;
+            }
+
+            public void Take() => End = _readTo;
+
+            public bool AnyIndexed(string folder)
+            {
+                using (var found = _index._view.Index.Search(FolderRangeQuery(folder))) return found.Count > 0;
+            }
+
+            public IEnumerable<string> Indexed(string folder)
+            {
+                foreach (var (path, _) in _index.IndexedPathsAndDates(FolderRangeQuery(folder))) yield return path;
+            }
         }
 
         // ── Write ─────────────────────────────────────────────────────────────────
@@ -1334,6 +1345,12 @@ namespace KitveiHakodesh.Core.LocalFiles
             // exit the loop silently rather than hammering onError repeatedly.
             if (!LocalFileIndexUsnJournal.CanOpenVolume(driveLetter)) return;
 
+            // The index stands exactly at the cursor: not before the first batch is written (a full crawl saw what changed while
+            // it ran, and its cursor is from before it), and not after a batch that failed, perhaps half written.
+            bool exact = false;
+            // false once a folder could not be listed: its files are missing until a full crawl, so none may hide that it is due
+            bool savePosition = true;
+
             while (!ct.IsCancellationRequested && !_liveUpdatesStopped)
             {
                 try
@@ -1371,8 +1388,11 @@ namespace KitveiHakodesh.Core.LocalFiles
                         if (changeList.Count > 0)
                         {
                             bool ok;
+                            LocalFileIndexJournalBatch.Plan plan;
+                            bool wasExact = exact;
+                            exact = false;
                             Interlocked.Increment(ref _backgroundWrites);
-                            try { ok = ApplyDelta(driveLetter, changeList, ct); }
+                            try { ok = ApplyDelta(driveLetter, changeList, wasExact, ref readResult.AdvancedCursor, out plan, ct); }
                             finally { Interlocked.Decrement(ref _backgroundWrites); }
                             if (!ok)
                             {
@@ -1382,13 +1402,22 @@ namespace KitveiHakodesh.Core.LocalFiles
                                     null);
                                 return;
                             }
+                            // The service takes no more rights than it has (no backup privilege): a folder that came from a place
+                            // that is not indexed and that it may not list is named, and the next start crawls the drive once
+                            // (the daily rescan is only for drives without a journal).
+                            foreach (string folder in plan.NotListed)
+                                HandledErrorLog.Report("LocalFileIndex.LiveUpdateLoop", new UnauthorizedAccessException(
+                                    $"{folder} cannot be listed: its files are in the file search after the next start, which crawls {char.ToUpper(driveLetter)}: in full"));
+                            if (plan.NotListed.Count > 0) savePosition = false;
                         }
                     }
 
                     // Stopped meanwhile (a reset, shutdown): the saved cursor is no longer this thread's to write.
                     if (ct.IsCancellationRequested || _liveUpdatesStopped) return;
                     cursor = readResult.AdvancedCursor;
-                    LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, cursor);
+                    exact = true;
+                    if (savePosition) LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, cursor);
+                    else LocalFileIndexUsnJournal.ForgetCursor(_indexPath, driveLetter);
                 }
                 catch (OperationCanceledException)
                 {
@@ -1407,9 +1436,11 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         /// <summary>Applies the live updates' journal records and commits; false = too many, a full rebuild is needed.</summary>
         private bool ApplyDelta(
-            char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> changes, CancellationToken ct)
+            char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> changes, bool exact,
+            ref LocalFileIndexUsnJournal.Cursor end, out LocalFileIndexJournalBatch.Plan plan, CancellationToken ct)
         {
-            if (!ApplyJournalChanges(driveLetter, changes, null, ct)) return false;
+            if (!ApplyJournalChanges(driveLetter, changes, exact, ref end, out plan, null, ct)) return false;
+            if (plan.IsEmpty) return true;   // most batches: nothing of the index in them, so no commit
             _writer.Commit();
             _view.RefreshBlocking();
             return true;

@@ -98,7 +98,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         public struct ChangeRecord
         {
-            /// <summary>File Reference Number of the changed entry.</summary>
+            /// <summary>File Reference Number of the changed entry, whole: with the sequence part, by which a number used again
+            /// by a new file is another one.</summary>
             public ulong Frn;
             /// <summary>FRN of the parent directory.</summary>
             public ulong ParentFrn;
@@ -253,8 +254,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                             uint   reason = (uint)Marshal.ReadInt32(outBuf, offset + 40);
                             uint   attrs  = (uint)Marshal.ReadInt32(outBuf, offset + 52);
-                            ulong  frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8)  & 0x0000FFFFFFFFFFFF;
-                            ulong  parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16) & 0x0000FFFFFFFFFFFF;
+                            ulong  frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8);
+                            ulong  parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16);
                             short  fnLen  = Marshal.ReadInt16(outBuf, offset + 56);
                             short  fnOff  = Marshal.ReadInt16(outBuf, offset + 58);
 

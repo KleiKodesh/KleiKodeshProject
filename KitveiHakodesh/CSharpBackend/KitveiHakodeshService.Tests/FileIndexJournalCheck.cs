@@ -90,8 +90,8 @@ internal static class FileIndexJournalCheck
     /// <summary>One VHD with two NTFS drives: <paramref name="journaled"/> with a change journal, <paramref name="other"/> without.</summary>
     private static void AttachDrives(string folder, string vhd, char journaled, char other)
     {
-        Diskpart(folder, $"create vdisk file=\"{vhd}\" maximum=256 type=expandable", $"select vdisk file=\"{vhd}\"", "attach vdisk", "convert mbr",
-            "create partition primary size=160", "format fs=ntfs quick label=KKUSN", $"assign letter={journaled}",
+        Diskpart(folder, $"create vdisk file=\"{vhd}\" maximum=320 type=expandable", $"select vdisk file=\"{vhd}\"", "attach vdisk", "convert mbr",
+            "create partition primary size=224", "format fs=ntfs quick label=KKUSN", $"assign letter={journaled}",
             "create partition primary", "format fs=ntfs quick label=KKOTHER", $"assign letter={other}");
         foreach (char letter in new[] { journaled, other })
             if (!SpinWait.SpinUntil(() => new DriveInfo(letter.ToString()).IsReady, TimeSpan.FromSeconds(30))) throw new InvalidOperationException($"{letter}: is not ready");
@@ -227,10 +227,6 @@ internal static class FileIndexJournalCheck
             Say($"  drives {drive}: (with a journal, {OtherFiles} files) and {otherDrive}: (without) attached");
             Prepare("closed");
             Prepare("live");
-            var read = Stopwatch.StartNew();
-            var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(drive, new HashSet<ulong>());
-            Say($"  the volume's root folder is {(snapshot.ContainsKey(LocalFileIndexMftCrawler.RootFrn) ? "" : "NOT ")}in FSCTL_ENUM_USN_DATA's list ({snapshot.Count:N0} folders, read in {read.ElapsedMilliseconds} ms)");
-
             var crawls = new List<string>();
             void Build(LocalFileIndex index)
             {
@@ -282,6 +278,93 @@ internal static class FileIndexJournalCheck
                 }
             }
             StopsOnAQuietDrive(drive, wakeFile);
+            LiveRounds();
+
+            void LiveRounds()
+            {
+                string? error = null;
+                var index = new LocalFileIndex(indexDir);
+                Build(index);
+                index.StartLiveUpdates(CancellationToken.None, (message, exception) => error ??= message + " " + exception);
+                long Round(string what, Action change)
+                {
+                    long before = LocalFileIndexNtfsEntries.Lookups;
+                    change();
+                    var wait = Stopwatch.StartNew();
+                    while (wait.Elapsed < TimeSpan.FromSeconds(30) && error is null && !Expected().SequenceEqual(Indexed(index))) Thread.Sleep(20);
+                    double seconds = wait.Elapsed.TotalSeconds;
+                    Thread.Sleep(100);   // the records of closing the files come after them
+                    Compare(index, $"live, {what} ({seconds:0.00} s, {LocalFileIndexNtfsEntries.Lookups - before} lookups)");
+                    return LocalFileIndexNtfsEntries.Lookups - before;
+                }
+                void Files(string folder, int count) { for (int i = 0; i < count; i++) Write($@"{folder}\r{i}.txt"); }
+
+                Round("folders with files", () => { Files("swap one", 4); Files("swap two", 6); Files(@"Temp\out", 5); });
+                Round("two folders change names", () =>
+                {
+                    Directory.Move(P("swap one"), P("swap x"));
+                    Directory.Move(P("swap two"), P("swap one"));
+                    Directory.Move(P("swap x"), P("swap two"));
+                });
+                Round("a folder comes out of one that is not indexed", () => Directory.Move(P(@"Temp\out"), P("came out")));
+                Round("a folder goes into one that is not indexed", () => Directory.Move(P("came out"), P(@"Temp\back")));
+                Round("a folder moves into one that is renamed, and a new one takes its name", () =>
+                {
+                    Directory.Move(P("swap one"), P(@"swap two\inside"));
+                    Directory.Move(P("swap two"), P("swap three"));
+                    Files("swap two", 3);
+                    File.Delete(P(@"swap three\inside\r1.txt"));
+                });
+                Round("many folders made and deleted", () =>
+                {
+                    for (int i = 0; i < 200; i++) { Write($@"passing\{i}\x.txt"); Directory.Delete(P($@"passing\{i}"), true); }
+                });
+
+                // the same changes on 3,000 and on 23,000 files
+                long Ordinary(string size)
+                {
+                    long all = Round($"{size}: a new file", () => Write(@"ordinary\new.txt"));
+                    all += Round($"{size}: a renamed file", () => File.Move(P(@"ordinary\new.txt"), P(@"ordinary\named.txt")));
+                    all += Round($"{size}: a renamed folder", () => Directory.Move(P("ordinary"), P("ordinary 2")));
+                    all += Round($"{size}: a deleted folder", () => Directory.Delete(P("ordinary 2"), true));
+                    return all;
+                }
+                long few = Ordinary("3,000 files");
+                for (int i = 0; i < 20_000; i++)
+                {
+                    string at = $@"{drive}:\more files\{i / 100}";
+                    if (i % 100 == 0) Directory.CreateDirectory(at);
+                    File.WriteAllText($@"{at}\more {i}.txt", "");
+                }
+                // more than a fifth of the index at once: the live reader may ask for a full crawl, as it should
+                index.Dispose();
+                error = null;
+                index = new LocalFileIndex(indexDir);
+                Build(index);
+                index.StartLiveUpdates(CancellationToken.None, (message, exception) => error ??= message + " " + exception);
+                long many = Ordinary("23,000 files");
+                // the records of one change may come in one or in several batches, so not one number: a bound that a table of the drive is far above
+                Check(few <= 200 && many <= 200, $"the lookups of four small changes do not follow the drive: {few} with 3,000 files, {many} with 23,000");
+
+                // stopped after the index was written and before the position was saved: the same records once more
+                string position = LocalFileIndexUsnJournal.CursorPath(indexDir, drive);
+                byte[] older = File.ReadAllBytes(position);
+                Round("changes whose position is then lost", () =>
+                {
+                    Directory.Move(P("swap three"), P("swap four"));
+                    Files("swap three", 2);
+                    Directory.Move(P(@"Temp\back"), P("out again"));
+                });
+                Check(error is null, "live rounds run without an error " + error);
+                index.Dispose();
+                File.WriteAllBytes(position, older);
+                using (index = new LocalFileIndex(indexDir))
+                {
+                    Build(index);
+                    Check(!Crawled(), "the older position: the journal, no full crawl");
+                    Compare(index, "the same records once more");
+                }
+            }
 
             // a cursor saved before issue #461 was fixed (no version after it) is not trusted: the drive is crawled again, once
             string cursorFile = LocalFileIndexUsnJournal.CursorPath(indexDir, drive);
