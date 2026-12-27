@@ -1,3 +1,5 @@
+**Current state of the release, stage by stage: `docs/handoff/2026-12-27/RELEASE-0.3.5.md`. It wins over the older text below.**
+
 # Search engine: handoff (2026-12-27, Jerusalem time; replaces docs/handoff/2026-12-24/HANDOFF.md)
 
 A saved state, not a stop: the session that wrote it goes on with the work (2026-12-27, 09:50). If you are another

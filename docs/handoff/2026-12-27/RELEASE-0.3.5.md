@@ -1,0 +1,54 @@
+# Release of engine 0.3.5: stages (user, 2026-12-27)
+
+The user's order: release first, ONE thing at a time, every stage saved so that another Claude cloud account can go on, status
+reported at every stage. Whoever works updates this file at the end of each stage. Rules and role: `search-engine.md` beside it.
+**To go on: take the first stage that is not marked done.**
+
+| # | Stage | State |
+|---|---|---|
+| 1 | Engine: regex keeps the 2,000 best a word; a regex in one book has no cap; score shares the lists | Written, on `wip/regex-cap`. Full tests under way (84 around it pass) |
+| 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | Being written, on top of 1 |
+| 3 | Notes and line reading (#72 item 3) | Done: 350 Dart tests, 38 C# checks. Already joined into `wip/regex-cap` |
+| 4 | Semantic items left from #55: 149, 161, 134, 211 | Paused. Half of 211 on `wip/issue-55-rest` of Otzaria/SeforimSemanticSearch, never compiled |
+| 5 | QA review of stages 1-4, fixes | |
+| 6 | Land: tantivy `main`, then the semantic library's `main`, then the engine's `master` with both pins; push-checks and native-windows green | |
+| 7 | Measure before / after in one run (below) | |
+| 8 | Release 0.3.5 (`release.yml`) | |
+| 9 | Hebrew comments on #72 and #76 with numbers; Kitvei HaKodesh's pin, branch-check; tell the user | |
+
+## Where the code is
+- Engine Otzaria/SeforimSearchEngine `wip/regex-cap`: holds everything of 1-3. Base: master e292feae. Its tantivy pin is on
+  KleiKodesh/tantivy `wip/regex-cap` (one commit on `main` b43aad09).
+- `wip/notes` and `wip/regex-readers`: already inside `wip/regex-cap`; nothing more to take. Do not take their tantivy pin: it is older.
+
+## Stage 1: the design, decided
+- Wider than one book: a word pattern keeps its best 2,000 forms (whole word first, beside a quote, then shortest), `truncated` told
+  honestly; `max_expanded_terms: 0` = no cap (an option, off by default).
+- One book, line regex (`/.../`): dictionary walks limited to 128 steps and 1,024 postings per line of the book; past that a word is
+  left out and more lines are checked, never fewer.
+- One book, word regex: two steps. `se_book_regex_open / wanted / add_texts / request / free` (C ABI 99): if the walk fits the same
+  limit its terms are the answer, else the host gives the book's texts and the regex runs over their words; then ONE ordinary search
+  with exactly those terms. A caller that skips this gets the uncapped walk: slower, nothing lost.
+- Rejected after review: deciding by the texts after the search (broke combined search, relevance, same section).
+- Not measured: the 128, and the reading of a small book (guess: tens of ms per 10,000 lines). Measure in stage 7.
+- Known: relevance scores of several words can differ a little when the terms come from the book's texts (order.rs:1991).
+
+## Stage 4: rules
+No change of the published vector sets, no index format change, no new cache. 149: identical lines of 12-19 letters do not group.
+161: `Best` ignores category and period with a keyed set. 134: `scan_threads` does nothing. 211: old compact / scrub / retire code used
+only by tests. 22 (default weights never measured) stays open: needs graded queries. The texts of the items: issue #55, by number.
+
+## Commands
+Tests (no Word, no Windows): set `CARGO_TARGET_DIR` and `OTZARIA_FAISS_DIR` (as in the engine's CONTRIBUTING.md), then
+`cargo test -p engine-tests`; `SEFORIM_LINE_FUZZ=3000,1000 cargo test -p engine-tests --test units -- search::_regex::line_fuzz`;
+`cargo test --release -p engine-tests --test search_memory`; in `otzaria/`: `dart analyze`, in `otzaria/demo/`: `dart test` with
+`SEFORIM_SEARCH_NATIVE` = the built library (its name must stay `libseforim_search_native.so`); in `engine/tantivy`:
+`cargo test --lib span_query`; `dev/release/fmt_ratchet.py e292feae`; `check_sync.py` (asks for the version step while the ABI is 99
+and the version 0.3.4: right until stage 8).
+
+Measuring (stage 7): `search-speed-vs-otzaria.yml`, `baseline=e292feaec6cf73f1f85db99817a85550c2cece6f`,
+`only=regex-line-end,regex-line-gap,regex-line-quote,regex-line-letters`; plus combined search with 40 words (#72 item 2), very open word
+patterns (item 4), how often two-word patterns come out `truncated`, one-book regexes in a small and a big book.
+Release (stage 8): version in Cargo.lock (seforim-engine), engine/src/Cargo.toml, otzaria/pubspec.yaml,
+kitveihakodesh/lib/KitveiHakodesh.Search.csproj; `check_sync.py`; `release.yml` publish=true. Notes: past the first 1,024 a relevance stream
+does not complete by itself (`pull(0, 0)` or ask for all).
