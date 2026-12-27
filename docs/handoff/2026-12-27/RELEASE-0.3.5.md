@@ -6,20 +6,20 @@ reported at every stage. Whoever works updates this file at the end of each stag
 
 | # | Stage | State |
 |---|---|---|
-| 1 | Engine: regex keeps the 2,000 best a word; a regex in one book has no cap; score shares the lists | Done, on `wip/regex-cap`: engine 18 test groups, memory test |
-| 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | Done, on `wip/regex-cap` (75ba18f8): 377 Dart tests, C# self-tests 38 of 38 |
-| 3 | Notes and line reading (#72 item 3) | Done: 350 Dart tests, 38 C# checks. Already joined into `wip/regex-cap` |
-| 4 | Semantic items left from #55: 149, 161, 134, 211 | Paused. Half of 211 on `wip/issue-55-rest` of Otzaria/SeforimSemanticSearch, never compiled |
-| 5 | QA review of stages 1-3, fixes | Second round done, design sound. Being fixed: a book searched WITH its notes book (new request field `one_book`: uncapped, cost by its lines, one step for the pair), `max_hits` of a line regex in one book, cancel in `wanted`, terms sent with another scope, the demo's searches, closeUserIndex waiting |
-| 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | |
-| 7 | Measure before / after in one run (below) | |
+| 1 | Engine: regex keeps the 2,000 best a word; a regex in one book has no cap; score shares the lists | DONE, on engine master 7c5cf81e |
+| 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | DONE, on engine master 7c5cf81e (383 Dart tests) |
+| 3 | Notes and line reading (#72 item 3) | DONE, on engine master 35ebb36c |
+| 4 | Semantic items left from #55: 149, 161, 134, 211 | IN WORK. `wip/issue-55-rest` of Otzaria/SeforimSemanticSearch: half of 211, never compiled; then 149, 161, 134 |
+| 5 | QA review of stages 1-3, fixes | DONE for 1-3 (two rounds, all points fixed). Stage 4 needs its own |
+| 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | 1-3 pushed: tantivy main 620179b5, engine master 7c5cf81e. Checks running: push-checks 52086995999, native-windows 52086995913, shared-index 52086995867. Stage 4 lands after its review |
+| 7 | Measure before / after in one run (below) | Running: search-speed-vs-otzaria 52087079410, v0.3.4 (what Otzaria uses) against the new code, branch `wip/measure-035` (adds the one-book regex queries; land that commit with the next push). Still to measure: combined search with 40 words, how often `truncated` |
 | 8 | Release 0.3.5 (`release.yml`) | |
 | 9 | Hebrew comments on #72 and #76 with numbers; Kitvei HaKodesh's pin, branch-check; tell the user | |
 
 ## Where the code is
-- Engine Otzaria/SeforimSearchEngine `wip/regex-cap`: holds everything of 1-3. Base: master e292feae. Its tantivy pin is on
-  KleiKodesh/tantivy `wip/regex-cap` (one commit on `main` b43aad09).
-- `wip/notes` and `wip/regex-readers`: already inside `wip/regex-cap`; nothing more to take. Do not take their tantivy pin: it is older.
+Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:
+take nothing from them. Trap that happened: a patch of a branch that left an older master takes newer lines back; compare
+`git diff --stat <master> HEAD` file by file before landing.
 
 ## Stage 1: the design, decided
 - Wider than one book: a word pattern keeps its best 2,000 forms (whole word first, beside a quote, then shortest), `truncated` told
