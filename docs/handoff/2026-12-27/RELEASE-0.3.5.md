@@ -21,8 +21,8 @@ reported at every stage. Whoever works updates this file at the end of each stag
    [#72](https://github.com/Otzaria/SeforimSearchEngine/issues/72#issuecomment-8129290052) (answers both messages of Y-PLONI) and
    [#76](https://github.com/Otzaria/SeforimSearchEngine/issues/76#issuecomment-8129290271). Told them plainly: the regex times are of an index
    without notes in the line, the gain with `textParts: true` is not measured, items 2 and 4 of #72 not measured again, 22 open.
-2. Kitvei HaKodesh: pin moved to 02984a35 (8d7a0d2cb, pushed). The app needs no code change: it calls nothing that was removed, sends no
-   regex and does not search by relevance. Branch check: run 52164283986, RUNNING; read its result, then this item is done.
+2. DONE. Kitvei HaKodesh: pin moved to 02984a35 (8d7a0d2cb, pushed). The app needs no code change: it calls nothing that was removed, sends no
+   regex and does not search by relevance. Branch check: run 52164283986, GREEN (service build, selftests, frontend).
 3. Watch Otzaria/SeforimSearchEngine for new issues and comments: hourly task set (Sunday-Thursday), in the session that took over (22:03).
 4. Later, slowly, each discussed with the user first: `search-engine-audits.md`; speed left: the two slower regexes of row 7.
 
