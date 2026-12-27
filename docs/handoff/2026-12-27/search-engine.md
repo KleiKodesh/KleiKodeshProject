@@ -48,7 +48,7 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
    regex in one book uncapped; the score shares the search's posting lists. In writing; last full unit run 523 of 524.
 2. `wip/notes` (Dart + C#, contains `wip/regex-readers`): lines the texts decide read by at most 4 isolates a library, notes
    read only where there are any, the library counted once a build. Done: 350 Dart tests, C# selftest 38, reviewed.
-3. Book updates (no code yet, in discussion: `search-engine-audit-session.md`; the audit session `session_01MWaM7bwnFSitE4AuRyYddA`, which discusses the audits' findings with
+3. Book updates (no code yet, in discussion: `search-engine-audit-session.md`; its session is archived (user, 2026-12-27): whoever goes on discusses the audits' findings with
    the user one by one): a per-book update's delete reads only the book's docs. That session works on wip branches; the
    main search session reviews and lands. Rows 2, 3, 5, 7, 9 of the double-work table wait until 1 and 2 are on master.
 
