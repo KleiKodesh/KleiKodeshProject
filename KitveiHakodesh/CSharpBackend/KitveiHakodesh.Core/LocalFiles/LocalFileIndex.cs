@@ -108,13 +108,11 @@ namespace KitveiHakodesh.Core.LocalFiles
         // BytesToWaitFor=1. The kernel parks the thread in kernel-wait (zero CPU,
         // negligible memory) until a new USN record arrives, then the thread wakes,
         // applies the delta to the index, and blocks again. CancellationToken
-        // cancellation closes the volume handle, which unblocks the DeviceIoControl
-        // immediately and lets the thread exit cleanly.
+        // cancellation wakes the thread, which cancels its own request and exits.
         private readonly List<Thread> _liveThreads = new List<Thread>();
         private volatile bool _liveUpdatesStopped;
 
-        // Cancelled by Dispose: closes every live thread's volume handle (unblocking its
-        // kernel wait) and wakes the rescan loop, so a disposed index leaves no thread
+        // Cancelled by Dispose: ends every live thread's wait and wakes the rescan loop, so a disposed index leaves no thread
         // behind. Linked with the caller's token in StartLiveUpdates/StartPeriodicRescan.
         private readonly CancellationTokenSource _stopCts = new CancellationTokenSource();
 
@@ -1315,8 +1313,8 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// <summary>
         /// The per-drive live-update loop. Blocks on FSCTL_READ_USN_JOURNAL (kernel
         /// wait, zero CPU) until records arrive, then applies the delta. Exits cleanly
-        /// when the CancellationToken is cancelled (which causes the volume handle to
-        /// be closed, unblocking the kernel wait immediately).
+        /// when the CancellationToken is cancelled (which ends the
+        /// wait at once).
         ///
         /// Exits silently (no error callback) when the volume cannot be opened — which
         /// happens when the process is not elevated. <see cref="StartLiveUpdates"/>
@@ -1342,7 +1340,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     // Block until at least one new record is available on this drive.
                     // LocalFileIndexUsnJournal.WaitForChanges parks the thread in the kernel; when
-                    // the token fires it closes the volume handle to unblock the call.
+                    // the token fires it cancels its request and returns.
                     var waitResult = LocalFileIndexUsnJournal.WaitForChanges(driveLetter, cursor, ct);
                     if (ct.IsCancellationRequested || _liveUpdatesStopped) return;
 
@@ -1426,8 +1424,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
 
             // Let the live threads see the cancellation and exit before the writer closes, so
-            // none is mid-delta against a disposed writer. Their wait is a kernel call that the
-            // cancellation unblocks at once; the timeout only bounds a thread stuck applying a
+            // none is mid-delta against a disposed writer. Their wait ends at once
+            // with the cancellation; the timeout only bounds a thread stuck applying a
             // large delta (it then fails on the closed writer, and since its cursor was not
             // saved, that delta is simply replayed from the journal by the next Build).
             Thread[] live;
