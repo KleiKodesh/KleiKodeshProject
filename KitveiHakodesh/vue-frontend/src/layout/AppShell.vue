@@ -6,11 +6,13 @@ import AppNavSidebar from './AppNavSidebar.vue'
 import AppNavSidePanel from './AppNavSidePanel.vue'
 import { isNavPageRoute, isNavSidePanelAvailable } from './useNavSidePanel'
 import AppPageView from './AppPageView.vue'
-import { computed, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
 import { SPLIT_PANE_BAR_SLOT_KEY } from './splitPaneBarSlot'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { pageZoomForWidth } from '@/composables/usePageWidthZoom'
 import { useAppShellPane } from '@/composables/useAppShellPane'
+import { useAppWindowKey } from '@/composables/appWindow'
+import { serviceBannerRows } from '@/webview-host/serviceBannerState'
 import { useAppOverlayArea } from './useAppOverlayArea'
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -35,6 +37,11 @@ const mainEl = ref<HTMLElement | null>(null)
 const railEl = ref<InstanceType<typeof AppNavSidebar> | null>(null)
 useAppOverlayArea(mainEl, railEl, contentEl)
 const { width: contentWidth } = useHostElementSize(contentEl)
+// The service banner's own row in this window (ServiceUnavailableBanner.vue draws itself in it).
+const bannerRowEl = ref<HTMLElement | null>(null)
+const windowKey = useAppWindowKey()
+onMounted(() => { serviceBannerRows.set(windowKey, bannerRowEl.value!) })
+onBeforeUnmount(() => { if (serviceBannerRows.get(windowKey) === bannerRowEl.value) serviceBannerRows.delete(windowKey) })
 // Split side by side, the first pane has only its share of the width (the second pane zooms its own page).
 const firstPaneWidth = computed(() =>
   splitPane.value && splitPlace.value === 'left' ? contentWidth.value * splitRatio.value : contentWidth.value,
@@ -93,6 +100,7 @@ function onFirstPaneEnter() {
       />
       <div class="app-shell-bar" @pointerdown.capture="onFirstPaneEnter"><AppTitleBar /></div>
     </div>
+    <div ref="bannerRowEl" />
     <div ref="mainEl" class="app-shell-main">
       <AppNavSidebar v-if="settingsStore.getNavSidebarVisible()" ref="railEl" />
       <!-- The rail, expanded: a destination page beside the main area. Goes with the rail. -->

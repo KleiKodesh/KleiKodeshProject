@@ -35,8 +35,6 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
   const file = path.join(root, 'שינויים בקובץ.pdf')
   fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
   if (localFileHost) await localFileHost(page, file)
-  // (no library on these machines: the app says so over the page's top till the user closes it, ServiceUnavailableBanner.vue)
-  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const dialog = page.locator('.dlg-btn:visible')
   const isOpen = (id) => page.evaluate((i) => window.__khTest.tabStore.tabs.some((one) => one.id === i), id)
 
@@ -56,6 +54,30 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     await waitFor('unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
     return tab
   }
+
+  await check('the "library not found" message has a row of its own: it covers nothing of the window, a narrow one too', async () => {
+    must(await page.evaluate((p) => window.__khTest.openLocalFile(p), file), 'no tab opened')
+    await waitFor('the page drawn', () => page.evaluate(() => !!document.querySelector('.pdfViewer .page[data-page-number="1"] canvas')), 60_000)
+    const banner = page.locator('.service-banner')
+    await banner.waitFor({ timeout: 30_000 })
+    const size = page.viewportSize(), told = []
+    try {
+      for (const width of [1280, 1000, 420]) {
+        await page.setViewportSize({ width, height: size.height })
+        await page.waitForTimeout(300)
+        const { covered, height } = await page.evaluate(() => {
+          const box = document.querySelector('.service-banner').getBoundingClientRect()
+          const over = [...document.querySelectorAll('.app-shell-bar-row, .app-shell-main')].filter((one) => { const other = one.getBoundingClientRect(); return other.top < box.bottom - 1 && other.bottom > box.top + 1 })
+          return { covered: over.map((one) => one.className), height: Math.round(box.height) }
+        })
+        must(covered.length === 0, `at ${width} px it covers ${covered}`)
+        told.push(`${width} px: ${height} high`)
+        if (process.env.RIG_SHOT) await page.screenshot({ path: `${process.env.RIG_SHOT}-${width}.png` })
+      }
+    } finally { await page.setViewportSize(size) }
+    // (the checks below go on with it there: the PDF's buttons are free)
+    return told.join(', ')
+  })
 
   await check('PDF: a note and a page turned in the organizer, closed with "Save": both in the file, asked once', async () => {
     const [before] = await readPdf(file)

@@ -5,7 +5,8 @@ import { useIntervalFn } from '@vueuse/core'
 import { getDbPathInfo, getServiceSetupAvailable, openServiceSetup, pickDbPath } from '@/webview-host/bridge'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { serviceBannerDismissed } from '@/webview-host/serviceBannerState'
+import { serviceBannerDismissed, serviceBannerRows } from '@/webview-host/serviceBannerState'
+import { useAppWindowKey } from '@/composables/appWindow'
 import {
   serviceUnavailableReason,
   isRetryingService,
@@ -118,12 +119,15 @@ const dismissed = serviceBannerDismissed
 watch(texts, () => { dismissed.value = false })
 // The window this is drawn in: its menus and dialogs open there (hostWindow.ts).
 const hostWindow = useHostWindow()
+// Its row in this window's shell. While the first-run wizard covers the shell: over the wizard, or it could not be seen.
+const windowKey = useAppWindowKey()
+const row = computed(() => settingsStore.setupDone && settingsStore.termsAccepted ? serviceBannerRows.get(windowKey) ?? null : null)
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
+  <Teleport :to="row ?? hostWindow.document.body">
     <Transition name="service-banner">
-      <div v-if="texts && !dismissed" class="service-banner" role="alert">
+      <div v-if="texts && !dismissed" class="service-banner" :class="row ? 'service-banner--row' : 'service-banner--over'" role="alert">
         <span class="service-banner-icon" aria-hidden="true">
           <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor">
             <path d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 10.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm0-7a.75.75 0 0 0-.74.65l-.01.1v4.5a.75.75 0 0 0 1.49.1l.01-.1v-4.5A.75.75 0 0 0 10 5.5Z"/>
@@ -170,6 +174,21 @@ const hostWindow = useHostWindow()
 
 <style scoped>
 .service-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-family: var(--header-font);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+.service-banner--row {
+  padding: 6px 12px;
+  border-block: 1px solid var(--status-danger);
+}
+.service-banner--over {
   /* Pinned 16px from both edges and centred by auto margins - NOT left:50% + translate,
      which caps a shrink-to-fit box at HALF the viewport and, in a narrow Word task pane,
      broke the text after every word. */
@@ -181,16 +200,7 @@ const hostWindow = useHostWindow()
   width: fit-content;
   max-width: 640px;
   z-index: 10002;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
   padding: 12px 16px;
-  font-family: var(--header-font);
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--text-primary);
-  background: var(--bg-primary);
   border: 1px solid var(--status-danger);
   border-radius: 8px;
   box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
@@ -255,6 +265,9 @@ const hostWindow = useHostWindow()
 .service-banner-enter-from,
 .service-banner-leave-to {
   opacity: 0;
+}
+.service-banner--over.service-banner-enter-from,
+.service-banner--over.service-banner-leave-to {
   transform: translateY(-12px);
 }
 </style>
