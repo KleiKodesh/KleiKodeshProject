@@ -32,9 +32,52 @@ internal static class FileIndexJournalCheck
     private static int Command(string program, string arguments, out string said)
     {
         using var process = Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })!;
-        said = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
+        Task<string> reading = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(60_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new InvalidOperationException($"{program} {arguments}: not done after a minute");
+        }
+        said = reading.Result;
         return process.ExitCode;
+    }
+
+    /// <summary>Runs <paramref name="action"/> on a thread of its own: true when it ended within <paramref name="limit"/>. One that did
+    /// not is left behind on its background thread.</summary>
+    private static bool EndsWithin(TimeSpan limit, Action action, out Thread thread, out TimeSpan took)
+    {
+        var watch = Stopwatch.StartNew();
+        thread = new Thread(() => action()) { IsBackground = true };
+        thread.Start();
+        bool ended = thread.Join(limit);
+        took = watch.Elapsed;
+        return ended;
+    }
+
+    private static readonly TimeSpan StopsWithin = TimeSpan.FromSeconds(1);
+
+    /// <summary>A reader that waits on a drive where nothing is written can be stopped, five times over (something else may write there
+    /// once). Each part on its own, so that a failure says which one stands: the cancelling, or the waiting call.</summary>
+    private static void StopsOnAQuietDrive(char drive, string wakeFile)
+    {
+        for (int round = 1; round <= 5; round++)
+        {
+            LocalFileIndexUsnJournal.Cursor cursor = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+            using var cancel = new CancellationTokenSource();
+            var waiting = new Thread(() => LocalFileIndexUsnJournal.WaitForChanges(drive, cursor, cancel.Token)) { IsBackground = true };
+            waiting.Start();
+            bool waits = !waiting.Join(300);
+            bool cancelled = EndsWithin(StopsWithin, cancel.Cancel, out Thread cancelling, out TimeSpan took);
+            bool stopped = waiting.Join(StopsWithin);
+            Check(waits && cancelled && stopped, $"a reader on a quiet drive, round {round}: {(waits ? "waits" : "did not wait")}; cancelling {(cancelled ? $"took {took.TotalMilliseconds:0} ms" : "does not come back")}; the wait {(stopped ? "ended" : "goes on")}");
+            if (cancelled && stopped) continue;
+            var watch = Stopwatch.StartNew();
+            File.WriteAllText(wakeFile, "x");
+            bool freed = cancelling.Join(10_000) && waiting.Join(10_000);
+            Say($"         a file written on the drive: {(freed ? $"both came back after {watch.ElapsedMilliseconds} ms" : "still stands")}");
+            File.Delete(wakeFile);
+            return;
+        }
     }
 
     private static void Diskpart(string folder, params string[] lines)
@@ -78,6 +121,7 @@ internal static class FileIndexJournalCheck
         if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
         string otherDriveFile = otherDrive + @":\" + token + "-otherdrive.docx";
         string vhdFolder = Path.Combine(AppFileLocator.DataRoot, "file-index-journal-drives"), vhd = Path.Combine(vhdFolder, token + ".vhdx");
+        string wakeFile = drive + @":\" + "wake.tmp";
         Directory.CreateDirectory(vhdFolder);
 
         string P(string relative) => Path.Combine(root, relative);
@@ -210,8 +254,8 @@ internal static class FileIndexJournalCheck
 
             Change("closed");
             File.WriteAllText(rootFile, "x");
-            using (var index = new LocalFileIndex(indexDir))
             {
+                var index = new LocalFileIndex(indexDir);
                 Build(index);
                 Check(!Crawled(), "changes while closed: caught up from the journal");
                 Compare(index, "changes while closed");
@@ -225,7 +269,19 @@ internal static class FileIndexJournalCheck
                 Say($"  live changes in the index after {wait.Elapsed.TotalSeconds:0.0} s");
                 Check(error is null, "live updates run without an error " + error);
                 Compare(index, "live changes");
+
+                // closed while its reader waits on a drive where nothing is written any more (as a second drive may be for hours)
+                Thread.Sleep(500);
+                bool closed = EndsWithin(StopsWithin, index.Dispose, out Thread closing, out TimeSpan took);
+                Check(closed, $"the index closes while its live reader waits: {(closed ? $"{took.TotalMilliseconds:0} ms" : "not within a second")}");
+                if (!closed)
+                {
+                    File.WriteAllText(wakeFile, "x");
+                    if (!closing.Join(30_000)) throw new InvalidOperationException("the index does not close, even after a file was written on the drive");
+                    File.Delete(wakeFile);
+                }
             }
+            StopsOnAQuietDrive(drive, wakeFile);
 
             // a cursor saved before issue #461 was fixed (no version after it) is not trusted: the drive is crawled again, once
             string cursorFile = LocalFileIndexUsnJournal.CursorPath(indexDir, drive);
@@ -257,6 +313,7 @@ internal static class FileIndexJournalCheck
             try
             {
                 if (File.Exists(vhd)) Diskpart(vhdFolder, $"select vdisk file=\"{vhd}\"", "detach vdisk");
+                Say("  drives detached");
                 Directory.Delete(vhdFolder, true);
                 if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
             }
