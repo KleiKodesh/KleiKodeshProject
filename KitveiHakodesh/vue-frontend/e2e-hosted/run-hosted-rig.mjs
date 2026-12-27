@@ -29,7 +29,7 @@ import { buildHost, buildFrontend, publishService } from './rig-builds.mjs'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
-import { runIssueChecks } from './issue-checks.mjs'
+import { runIssueChecks, runIssueWindowChecks } from './issue-checks.mjs'
 import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
@@ -404,9 +404,18 @@ async function main() {
       consoleErrors.length = 0                           // the notebook's were judged by its own check
       await ownFiles.beforeCrash(page, consoleErrors)
     }
-    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, appRoot, hostPid: started.find((s) => s.name === 'host').child.pid, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
+    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
     if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
   })
+
+  if (issueChecks) {
+    // The app as the reader starts it: test mode alone shows the page host itself, with no window of the page's own.
+    stopProcess('word-pane')
+    stopProcess('host')
+    const nextPort = await freePort()
+    const host = startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' })
+    await attachAndRun(nextPort, (page) => runIssueWindowChecks({ page, check, waitFor, hostPid: host.pid, appRoot }))
+  }
 
   if (ownFiles) {
     /** The app killed, as a crash does (with the service: as a power cut), and started again on the same profile. */
