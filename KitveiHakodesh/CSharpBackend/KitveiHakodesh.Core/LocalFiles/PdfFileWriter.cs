@@ -80,6 +80,8 @@ public static class PdfFileWriter
         try
         {
             File.Copy(fullSource, temp);
+            // File.Copy brings the source's read-only mark along: the copy could not be written or deleted.
+            File.SetAttributes(temp, FileAttributes.Normal);
             if (hasTail)
             {
                 string? tailError = PdfIncrementalSaveWriter.WriteTail(temp, offset, tail, anchor, expectedLength, journal: false);

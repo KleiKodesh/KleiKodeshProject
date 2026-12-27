@@ -399,10 +399,17 @@ fn check_prerequisites(layout: &Layout, wanted: &HashSet<Product>, reporter: &dy
             "vsto runtime missing",
         ));
     }
-    if core && !prereqs::webview2_installed() {
-        reporter.step(Text::new("מתקין את רכיב התצוגה של Microsoft Edge", "Installing the Microsoft Edge WebView2 runtime"));
-        prereqs::install_webview2(&layout.install_dir.join("setup-downloads"))
-            .map_err(|e| Failure::new(Text::new("התקנת WebView2 נכשלה.", "Installing WebView2 failed."), e))?;
+    // Missing or too old. Without internet this can't work: the install goes on, and the last screen (and the app,
+    // each time it opens) tells the user how to update it.
+    let kitvei = wanted.contains(&Product::KitveiApp);
+    if core && !prereqs::webview2_ready(kitvei) {
+        reporter.step(Text::new("מעדכן את הרכיב WebView2 של מיקרוסופט", "Updating Microsoft WebView2"));
+        if let Err(e) = prereqs::install_webview2(&layout.install_dir.join("setup-downloads")) {
+            crate::log::line(&format!("webview2 setup failed: {e}"));
+        }
+    }
+    if core && !prereqs::webview2_ready(kitvei) {
+        crate::log::line("webview2 is still missing or too old; the user is told");
     }
     if wanted.contains(&Product::TypingTutor) && edge_app::edge_exe().is_none() {
         return Err(Failure::new(Text::new("ההקלדה העיוורת דורשת את Microsoft Edge.", "Touch Typing needs Microsoft Edge."), "edge missing"));

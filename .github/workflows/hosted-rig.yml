@@ -47,11 +47,6 @@ jobs:
         working-directory: KitveiHakodesh/vue-frontend
         run: npm ci --no-audit --no-fund
 
-      # The host build copies vue-frontend/dist (SyncVue); the rig then rebuilds it with its test hooks.
-      - name: Frontend build
-        working-directory: KitveiHakodesh/vue-frontend
-        run: npx vite build
-
       - name: Run the rig (PDF opening, two hosts on one profile)
         working-directory: KitveiHakodesh/vue-frontend
         run: node e2e-hosted/run-hosted-rig.mjs --aot --api --pdf-only --two-hosts --keep ${{ inputs.issue_checks && '--issue-checks' || '' }}

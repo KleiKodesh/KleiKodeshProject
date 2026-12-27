@@ -95,12 +95,12 @@ static class LibrarySearchCheck
                 hitsOut.WriteLine($"{q}\t{h.LineId}\t{h.BookId}\t{h.Score}\t{h.WordDistance}\t{h.SnippetStart}\t{h.SnippetEnd}\t{h.SnippetFlags}\t{string.Join(",", Enumerable.Range(0, h.SnippetMarks.Length / 3).Select(i => h.SnippetMarks[3 * i] + ":" + h.SnippetMarks[3 * i + 1]))}");
 
             CheckOrder(hits, q, rank);
-            CheckPlacement(engine, main, q, "main");
+            CheckPlacement(main, q, "main");
             // Main snippets get the same check: a mark on a word fragment that shows up there too is
             // the snippet engine's (vocalised text), not the library's.
             CheckSnippets(coordinator, queries, main, q, "main");
             if (!combined) continue;
-            CheckPlacement(engine, library, q, "library");
+            CheckPlacement(library, q, "library");
             CheckSnippets(coordinator, queries, library, q, "library");
             if (library.Count > 0) CheckFilters(engine, queries, hits, library[0], q);
         }
@@ -185,20 +185,22 @@ static class LibrarySearchCheck
         Console.WriteLine($"ORDER {q,-12} | {hits.Count:N0} hits in merged catalog order | main hits right after a library hit: {libraryThenMain} | books without a rank: {unranked}");
     }
 
-    /// <summary>Each sampled hit's line maps back to the hit's index position, and its book id is in the right band.</summary>
-    static void CheckPlacement(SeforimDbFtsEngine engine, List<FtsHit> hits, string q, string side)
+    /// <summary>The hits' index positions ascend (a resume continues after the last one), and each book id is in the
+    /// right band.</summary>
+    static void CheckPlacement(List<FtsHit> hits, string q, string side)
     {
         if (hits.Count == 0) return;
-        int ok = 0, bad = 0, wrongBand = 0;
-        foreach (var h in Sample(hits, 200))
+        int bad = 0, wrongBand = 0;
+        long previous = 0;
+        foreach (var h in hits)
         {
             bool libraryBook = h.BookId >= SeforimDbLibraryId_SmallIdBand && h.BookId < NoteStart;
             if (libraryBook != IsLibraryLine(h.LineId)) wrongBand++;
-            long? position = engine.PositionOfLine(h.LineId);
-            if (position == h.IndexPosition) ok++;
-            else { bad++; if (bad <= 3) Console.WriteLine($"PLACEMENT {side} | {q} | line {h.LineId} book {h.BookId}: position {position?.ToString() ?? "none"} != hit {h.IndexPosition}"); }
+            if (h.IndexPosition <= previous && ++bad <= 3)
+                Console.WriteLine($"PLACEMENT {side} | {q} | line {h.LineId} book {h.BookId}: position {h.IndexPosition} after {previous}");
+            previous = h.IndexPosition;
         }
-        Console.WriteLine($"PLACEMENT {side,-7} | {q,-12} | {ok} of {ok + bad} sampled hits map back to their index position | book id in the wrong band: {wrongBand}");
+        Console.WriteLine($"PLACEMENT {side,-7} | {q,-12} | {hits.Count - bad} of {hits.Count} hits in index position order | book id in the wrong band: {wrongBand}");
         if (bad > 0 || wrongBand > 0) Fail($"placement {side} {q}");
     }
 

@@ -16,8 +16,10 @@
  * cantillation, ZWJ, LRM / RLM, the soft hyphen) between them is passed over; both classes come from ICU's data
  * (unicodeWordBreak.ts). LibreOffice's rule for other letters (an apostrophe inside "don't") is intentionally not
  * ported: outside Hebrew the words stay exactly VS Code's.
+ * A field is one character that no word holds: LibreOffice gives its text with the field's character in it to ICU
+ * (swcrsr.cxx SwCursor::GoNextWordWT, SelectWordWT), where such a character breaks a word on both sides.
  */
-import { lineAround } from '@/features/notebooks/notebookDomText'
+import { FIELD_CHARACTER, lineAround } from '@/features/notebooks/notebookDomText'
 import { EXTEND_FORMAT, HEBREW_LETTER } from './unicodeWordBreak'
 
 /** VS Code's default editor.wordSeparators (core/wordHelper.ts USUAL_WORD_SEPARATORS). */
@@ -50,6 +52,7 @@ function hebrewLetterBeside(text: string, index: number, step: 1 | -1): boolean 
 function classAt(text: string, index: number): CharClass {
   const char = text[index]!
   if (char === ' ' || char === '\t') return CharClass.Whitespace
+  if (char === FIELD_CHARACTER) return CharClass.WordSeparator
   if (!USUAL_WORD_SEPARATORS.includes(char)) return CharClass.Regular
   if ((char === '"' || char === "'") && hebrewLetterBeside(text, index, -1)
       && (char === "'" || hebrewLetterBeside(text, index, 1))) return CharClass.Regular

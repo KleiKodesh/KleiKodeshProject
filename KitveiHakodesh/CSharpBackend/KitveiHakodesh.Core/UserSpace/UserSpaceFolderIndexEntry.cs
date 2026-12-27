@@ -36,6 +36,9 @@ internal sealed class UserSpaceFolderIndexEntry
     /// <summary>1 = the next pass lists the whole folder (an indexed folder inside it was removed: its files move in). Set by
     /// the remove, taken (Interlocked) by the pass under the write gate, so a pass already running never overwrites it.</summary>
     public int RelistRequested;
+    /// <summary>Passes taken up so far, counted as the phase leaves "queued", and how many of them ended (under <see cref="State"/>'s
+    /// lock): who queues a pass now waits for the number <see cref="PassesStarted"/> + 1 to end.</summary>
+    public long PassesStarted, PassesEnded;
 
     public UserSpaceFolderIndexState Snapshot()
     {

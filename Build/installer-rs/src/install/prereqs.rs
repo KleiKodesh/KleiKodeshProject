@@ -6,8 +6,9 @@
 //!    on older systems we point to the download page.
 //!  * VSTO runtime        - the add-in. Ships with current Office; otherwise we point to
 //!    Microsoft's download page (it has no stable direct link).
-//!  * WebView2 runtime    - the add-in and the app. Built into Windows 11; otherwise the
-//!    Evergreen bootstrapper installs it silently, per user.
+//!  * WebView2 runtime    - the add-in (any version) and Kitvei Hakodesh (`WEBVIEW2_MINIMUM`). Missing or too
+//!    old: the Evergreen bootstrapper runs silently, per user. When that does not help (no internet) the
+//!    install still finishes, and its last screen says how to update.
 //!
 //! The Visual C++ runtime is not checked: the app ships the DLLs its native files import beside them
 //! (root CLAUDE.md, "Native DLLs ship beside the app"), so on Windows 10 and later the installed
@@ -19,7 +20,15 @@ use crate::system::{download, launch, registry};
 
 pub const DOTNET_PAGE: &str = "https://dotnet.microsoft.com/download/dotnet-framework/net48";
 pub const VSTO_PAGE: &str = "https://www.microsoft.com/download/details.aspx?id=105890";
-const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+/// Microsoft's small online setup: run here, and the "download the update" link when that did not help.
+pub const WEBVIEW2_BOOTSTRAPPER: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+/// The full setup, for a computer without internet: shown as text too, so it can be copied by hand.
+#[cfg(target_pointer_width = "64")]
+pub const WEBVIEW2_OFFLINE: &str = "go.microsoft.com/fwlink/?linkid=2124701";
+#[cfg(target_pointer_width = "32")]
+pub const WEBVIEW2_OFFLINE: &str = "go.microsoft.com/fwlink/?linkid=2099617";
+/// The oldest WebView2 Kitvei Hakodesh runs on; the same number as WebView2Requirement.cs (MinimumMajor), which says why.
+const WEBVIEW2_MINIMUM: u32 = 125;
 const WEBVIEW2_CLIENT: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 const DOTNET_48_RELEASE: u32 = 528_040;
 
@@ -48,18 +57,27 @@ pub fn vsto_runtime_installed() -> bool {
     by_registry || Path::new(&windir).join(r"Microsoft.NET\assembly\GAC_MSIL\Microsoft.Office.Tools.v4.0.Framework").exists()
 }
 
-pub fn webview2_installed() -> bool {
-    let usable = |v: Option<String>| v.is_some_and(|v| !v.is_empty() && v != "0.0.0.0");
-    usable(registry::hklm_str(WEBVIEW2_CLIENT, "pv")) || usable(registry::hkcu_real_str(WEBVIEW2_CLIENT, "pv"))
+/// A new enough WebView2 is installed (for all users or for this one). `kitvei`: Kitvei Hakodesh is among the
+/// products; the add-in's own panes have no minimum version.
+pub fn webview2_ready(kitvei: bool) -> bool {
+    let minimum = if kitvei { WEBVIEW2_MINIMUM } else { 1 };
+    let new_enough = |v: Option<String>| v.is_some_and(|v| webview2_new_enough(&v, minimum));
+    new_enough(registry::hklm_str(WEBVIEW2_CLIENT, "pv")) || new_enough(registry::hkcu_real_str(WEBVIEW2_CLIENT, "pv"))
 }
 
-/// Downloads and runs the WebView2 bootstrapper silently (per user, no prompt).
+/// "125.0.2535.51"; an uninstalled one leaves "" or "0.0.0.0".
+fn webview2_new_enough(version: &str, minimum: u32) -> bool {
+    version.split('.').next().and_then(|major| major.parse::<u32>().ok()).is_some_and(|major| major >= minimum)
+}
+
+/// Downloads and runs the WebView2 bootstrapper silently (per user, no prompt). The caller checks
+/// `webview2_ready` afterwards: the exit code alone does not say which version is there now.
 pub fn install_webview2(download_dir: &Path) -> Result<(), String> {
     let setup = download_dir.join("MicrosoftEdgeWebview2Setup.exe");
     download::to_file(WEBVIEW2_BOOTSTRAPPER, &setup).map_err(|e| e.to_string())?;
     let code = launch::run_hidden(&setup, &["/silent", "/install"]).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&setup);
-    if code == 0 || webview2_installed() {
+    if code == 0 {
         Ok(())
     } else {
         Err(format!("WebView2 setup exit code {code}"))
@@ -68,4 +86,22 @@ pub fn install_webview2(download_dir: &Path) -> Result<(), String> {
 
 pub fn open_page(url: &str) {
     let _ = launch::open(Path::new("explorer.exe"), &[url]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{webview2_new_enough, WEBVIEW2_MINIMUM};
+
+    #[test]
+    fn webview2_versions() {
+        for ok in ["125.0.2535.51", "159.0.4402.78"] {
+            assert!(webview2_new_enough(ok, WEBVIEW2_MINIMUM), "{ok}");
+        }
+        for old in ["", "0.0.0.0", "99.0.1150.30", "124.0.2478.109", "x"] {
+            assert!(!webview2_new_enough(old, WEBVIEW2_MINIMUM), "{old}");
+        }
+        // The add-in alone: any installed version, but not the leftovers of an uninstalled one.
+        assert!(webview2_new_enough("99.0.1150.30", 1));
+        assert!(!webview2_new_enough("", 1) && !webview2_new_enough("0.0.0.0", 1));
+    }
 }

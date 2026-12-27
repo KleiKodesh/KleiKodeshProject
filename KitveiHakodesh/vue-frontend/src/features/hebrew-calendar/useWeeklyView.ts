@@ -1,19 +1,22 @@
 import { ref, computed, watch } from 'vue'
 import { HDate } from '@hebcal/hdate'
 import { HebrewCalendar } from '@hebcal/core/dist/esm/hebcal'
-import { Event, flags } from '@hebcal/core/dist/esm/event'
+import { flags } from '@hebcal/core/dist/esm/event'
 import { isShownEvent } from './isShownModernHoliday'
 import { Location } from '@hebcal/core/dist/esm/location'
 import { getDailyLearning } from './hebrewCalendarLearning'
 import { ZMAN_NAMES, type ZmanGroup, type ZmanName } from 'kleikodesh-zmanim'
 import { chosenCommunity, primaryGroupsFor } from './zmanimCommunity'
-import { dayTimedZmanim, JERUSALEM_ID, printedZmanim, zmanimSigns, type DayTimedZmanim, type Place, type RoundSign } from './zmanimPlaces'
-import { specialDayRows } from './specialDayZmanim'
-import { altFastTime, fastSign, fastTime } from './fastTimes'
+import { dayTimedZmanim, JERUSALEM_ID, type DayTimedZmanim, type Place } from './zmanimPlaces'
+import { t } from '@/i18n'
+import { dayEvents } from './dayEvents'
 import type { CalendarDay, CalendarWeek } from './calendarTypes'
 import { GREG_MONTHS } from './useMonthlyView'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
+
+/** hebcal's timed events: the times and the days they fall on are ours (shabbatEnd.ts, fastTimes.ts). */
+const HEBCAL_TIMES: ReadonlySet<string> = new Set(['Candle lighting', 'Havdalah', 'Fast begins', 'Fast ends'])
 
 const DAY_NAMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת']
 
@@ -28,16 +31,9 @@ const HEBCAL_LOCATION: Record<number, string> = {
   105: 'New York', 109: 'London', 154: 'Montreal',
 }
 
-/** End of Shabbat / Yom Tov when the preset names no line: the default list's tzeit line. */
-const DEFAULT_TZEIT_SHABBAT: ZmanName = 'tzeit18Sun'
-
-/** hebcal's own label for the start of a fast (it has no such event on erev Yom Kippur). */
-const YK_FAST_BEGINS = strip(new Event(new HDate(), 'Fast begins', flags.MAJOR_FAST).render('he'))
-
 type PrimaryGroups = Partial<Record<ZmanGroup, ZmanName>>
 
 const NO_TIMED = Object.fromEntries(ZMAN_NAMES.map((name) => [name, null])) as DayTimedZmanim
-const NO_ZMANIM = printedZmanim(NO_TIMED)
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -72,7 +68,7 @@ function rangeLabel(aMonth: string, aYear: string, bMonth: string, bYear: string
 
 // ── Build week ────────────────────────────────────────────────────────────────
 
-// hebcal only says WHICH days have candle lighting / havdalah; the times come from our library.
+// hebcal says which days are fasts and holidays; the times come from our library.
 function buildWeek(sunday: Date, city: Place | null, today0: Date, primary: PrimaryGroups | null): CalendarWeek {
   const saturday = new Date(sunday)
   saturday.setDate(sunday.getDate() + 6)
@@ -82,7 +78,7 @@ function buildWeek(sunday: Date, city: Place | null, today0: Date, primary: Prim
     start: new HDate(sunday),
     end: new HDate(saturday),
     sedrot: true,
-    candlelighting: true, // only for the day flags; times are ours
+    candlelighting: true, // its timed events are skipped (HEBCAL_TIMES)
     location: loc,
     il: loc.getIsrael(),
     omer: true,
@@ -105,40 +101,22 @@ function buildWeek(sunday: Date, city: Place | null, today0: Date, primary: Prim
     date.setDate(sunday.getDate() + d)
     date.setHours(0, 0, 0, 0)
     const hd = new HDate(date)
-    const dayEvents = byDate.get(date.toISOString().slice(0, 10)) ?? []
+    const hebcalEvents = byDate.get(date.toISOString().slice(0, 10)) ?? []
     const timed = city ? dayTimedZmanim(city, date) : NO_TIMED
-    const zmanim = city ? printedZmanim(timed) : NO_ZMANIM
-    const tzid = city?.tzid ?? 'Asia/Jerusalem'
 
     const holidays: string[] = []
     let parasha: string | null = null
-    let candleLighting: string | null = null
-    let havdalah: string | null = null
     let omer: string | null = null
     let chanukahCandles: string | null = null
     let shabbatMevarchim: string | null = null
     let molad: string | null = null
     let yomKippurKatan: string | null = null
-    let fastStart: string | null = null
-    let fastEnd: string | null = null
-    let fastStartAlt: CalendarDay['fastStartAlt'] = null
-    let fastEndAlt: CalendarDay['fastEndAlt'] = null
-    let candleSign: RoundSign = null
-    let havdalahSign: RoundSign = null
-    let fastStartSign: RoundSign = null
-    let fastEndSign: RoundSign = null
 
-    for (const e of dayEvents) {
-      if (!isShownEvent(e)) continue
+    for (const e of hebcalEvents) {
+      if (!isShownEvent(e) || HEBCAL_TIMES.has(e.getDesc())) continue
       const f = e.getFlags()
       if (f & flags.PARSHA_HASHAVUA) {
         parasha = strip(e.render('he')).replace(/^פרשת\s+/, '')
-      } else if (f & flags.LIGHT_CANDLES) {
-        candleLighting = primary?.candles ? zmanim[primary.candles] ?? null : null
-        candleSign = primary?.candles ? timed[primary.candles]?.sign ?? null : null
-      } else if (f & flags.YOM_TOV_ENDS || f & flags.LIGHT_CANDLES_TZEIS) {
-        havdalah = primary ? zmanim[primary.tzeitShabbat ?? DEFAULT_TZEIT_SHABBAT] ?? null : null
-        havdalahSign = primary ? timed[primary.tzeitShabbat ?? DEFAULT_TZEIT_SHABBAT]?.sign ?? null : null
       } else if (f & flags.OMER_COUNT) {
         omer = strip(e.render('he'))
       } else if (f & flags.CHANUKAH_CANDLES) {
@@ -149,30 +127,12 @@ function buildWeek(sunday: Date, city: Place | null, today0: Date, primary: Prim
         molad = strip(e.render('he'))
       } else if (f & flags.YOM_KIPPUR_KATAN) {
         yomKippurKatan = strip(e.render('he'))
-      } else if (f & flags.MINOR_FAST || f & flags.MAJOR_FAST) {
-        const desc = e.getDesc()
-        if (desc === 'Fast begins' || desc === 'Fast ends') {
-          const edge = desc === 'Fast ends' ? 'end' : f & flags.MAJOR_FAST ? 'majorStart' : 'minorStart'
-          const time = fastTime(edge, timed, primary, tzid)
-          const label = strip(e.renderBrief('he'))
-          if (time) {
-            if (edge === 'end') { fastEnd = `${label}: ${time}`; fastEndSign = fastSign(edge, timed, primary) }
-            else { fastStart = `${label}: ${time}`; fastStartSign = fastSign(edge, timed, primary) }
-          }
-          if (edge === 'end') fastEndAlt = altFastTime(edge, timed, primary, tzid)
-          else fastStartAlt = altFastTime(edge, timed, primary, tzid)
-        } else {
-          holidays.push(strip(e.render('he')))
-        }
-      } else if (f & (flags.CHAG | flags.MINOR_FAST | flags.MAJOR_FAST | flags.ROSH_CHODESH | flags.SPECIAL_SHABBAT | flags.MODERN_HOLIDAY | flags.CHOL_HAMOED | flags.MINOR_HOLIDAY)) {
+      } else if (f & (flags.CHAG | flags.MINOR_FAST | flags.MAJOR_FAST | flags.ROSH_CHODESH | flags.SPECIAL_SHABBAT | flags.MODERN_HOLIDAY | flags.CHOL_HAMOED | flags.MINOR_HOLIDAY | flags.LIGHT_CANDLES)) {
         holidays.push(strip(e.render('he')))
       }
     }
 
-    if (hd.getMonth() === 7 && hd.getDate() === 9) {
-      const time = fastTime('majorStart', timed, primary, tzid)
-      if (time) { fastStart = `${YK_FAST_BEGINS}: ${time}`; fastStartSign = fastSign('majorStart', timed, primary) }
-    }
+    const { events, hasCandles } = dayEvents(city, date, loc.getIsrael(), timed, primary)
 
     days.push({
       date,
@@ -185,25 +145,15 @@ function buildWeek(sunday: Date, city: Place | null, today0: Date, primary: Prim
       isFriday: d === 5,
       holidays,
       parasha,
-      candleLighting,
-      havdalah,
       omer,
       chanukahCandles,
       shabbatMevarchim,
       molad,
       yomKippurKatan,
-      fastStart,
-      fastEnd,
-      fastStartAlt,
-      fastEndAlt,
-      candleSign,
-      havdalahSign,
-      fastStartSign,
-      fastEndSign,
-      zmanimSigns: zmanimSigns(timed),
       learning: getDailyLearning(hd),
-      zmanim,
-      specialZmanim: city ? specialDayRows(city, date) : [],
+      zmanim: timed,
+      hasCandles,
+      events,
     })
   }
 

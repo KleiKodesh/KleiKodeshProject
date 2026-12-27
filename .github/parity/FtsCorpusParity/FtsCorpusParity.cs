@@ -71,8 +71,6 @@ internal static class FtsCorpusParity
         Put("FetchNeighbourText", Hash(corpus.FetchNeighbourText(sample, 2).OrderBy(e => e.Key)
             .Select(e => e.Key + ":" + e.Value.Previous + "|" + e.Value.Next)));
 
-        Put("PositionOfLine", Hash(sample.Take(500).Select(id => id + ":" + (corpus.PositionOfLine(id, ranges)?.ToString() ?? "null"))));
-
         File.WriteAllLines(outFile, lines, new UTF8Encoding(false));
         return 0;
     }

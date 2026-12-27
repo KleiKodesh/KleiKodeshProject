@@ -107,8 +107,6 @@ internal static class NotesBookCheck
             var ranges = corpus.BookPositionRanges();
             var notesBook = SeforimDbNoteIds.EncodeBook(1);
             Check(ranges.TryGetValue(notesBook, out var nr) && nr.First == 4 && nr.Count == 3, "notes book position range");
-            Check(corpus.PositionOfLine(n111, ranges) == 6, "position of a note");
-            Check(corpus.PositionOfLine(20, ranges) == 7, "position of a later real line unchanged");
             var placement = corpus.FetchPlacements(new[] { n110, 12L });
             Check(placement[n110].BookId == notesBook && placement[12].BookId == 1, "placements: virtual book for a note");
             var texts = corpus.FetchSnippetTexts(new[] { n111 }, new[] { n10 });

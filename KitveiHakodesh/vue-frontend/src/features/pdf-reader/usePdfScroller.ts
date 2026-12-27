@@ -11,7 +11,7 @@ import { createPdfScriptingServices } from './pdfScripting'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePdfPixelSnap } from './usePdfPixelSnap'
 import { usePdfPageMemory } from './usePdfPageMemory'
-import { usePdfViewHistory } from './usePdfViewHistory'
+import { usePdfViewHistory, type StoredView } from './usePdfViewHistory'
 import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
@@ -235,6 +235,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     loadError.value = null
     loadFailure.value = null
     lastOpen = { source, keep, placeElsewhere }
+    if (typeof source === 'string') address = source
     if (!keep) jumpHistory.reset()
     passwordRequest.value?.cancel()
     loading.value = true
@@ -373,8 +374,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       spreadMode.value = v.spreadMode
       linkService.setDocument(doc)
       void scriptingManager.setDocument(doc)
-      const stored = keep ? null : viewHistory.begin(doc)
-      if (keep) void viewHistory.begin(doc)
+      const stored = viewHistory.begin(doc, address)
       pageLabels.value = null
       void doc.getPageLabels().then((labels) => {
         if (generation !== openGeneration || pdfDocument.value !== doc) return
@@ -385,13 +385,18 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       }).catch(logged('usePdfScroller: getPageLabels'))
       eventBus.on('pagesinit', () => {
         if (!keep) {
-          void stored!.then((view) => {
+          const show = (view: StoredView | null) => {
             if (generation !== openGeneration) return
             viewHistory.applyInitialView(v, view, 'page-width', placeElsewhere)
             // As PDF.js's app after setInitialView: always update (draws, and the first save).
             v.update()
             eventBus.dispatch('documentinit', { source: null })
-          })
+          }
+          // Back to a tab: its place is known here, so it is set before the viewer's first update (right after this
+          // event). Set later, that update has already sent page 1 to be drawn, and the reader's page waits behind it.
+          const known = viewHistory.known()
+          if (known) show(known)
+          else void stored.then(show)
           return
         }
         v.scrollMode = keep.scrollMode
@@ -415,6 +420,8 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       reportPdfLoadFailure(typeof source === 'string' ? source : null, err, loadFailure.value)
     }
   }
+  /** The shown file's address; a reopen from bytes (a save) is still that file. */
+  let address: string | null = null
   /** The last open's arguments, for Retry. */
   let lastOpen: { source: string | Uint8Array; keep?: ViewState; placeElsewhere: boolean } | null = null
   const retryOpen = () => lastOpen && open(lastOpen.source, lastOpen.keep, lastOpen.placeElsewhere)

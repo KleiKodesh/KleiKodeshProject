@@ -238,10 +238,10 @@ internal static class UserSpaceFolderIndexPass
         lock (entry.State) return entry.Meta.PdfsWaitingForText.Contains(path);
     }
 
-    internal static void BuildFmSidecar(UserSpaceFolderIndexEntry entry)
+    internal static void BuildFmSidecar(UserSpaceFolderIndexEntry entry, CancellationToken token)
     {
         string problem = "";
-        try { entry.Engine.Index.BuildFmSidecar(); }
+        try { entry.Engine.Index.BuildFmSidecar(token); }
         catch (SeforimEngineException exception)
         {
             problem = exception.Message;

@@ -163,6 +163,13 @@ const isRtlStrip = ref(false)
 const overflowing = ref(false)
 const overflowStart = ref(false)
 const overflowEnd = ref(false)
+/** Narrow window: the tabs take the empty grab strip's room too (the window still moves by the strip's
+ *  edges around the tabs). By the strip's own width beside the caption buttons. */
+const COMPACT_BELOW = 280
+const compact = ref(false)
+useResizeObserver(stripEl, ([entry]) => {
+  if (entry) compact.value = entry.contentRect.width < COMPACT_BELOW
+})
 function updateOverflow() {
   const el = tabsEl.value
   if (!el) return
@@ -251,7 +258,7 @@ const stripStyle = computed(() => ({
 
 <template>
   <!-- Fullscreen: the window shows no caption buttons (height 0) and no strip either. -->
-  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :style="stripStyle">
+  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :class="{ compact }" :style="stripStyle">
     <!-- The open-tabs list sits at the strip's start, as in the old native strip. -->
     <div class="app-tab-strip-list-anchor">
       <button
@@ -486,5 +493,9 @@ const stripStyle = computed(() => ({
   align-self: stretch;
   /* Grab strip: one caption button wide, beside fullscreen. */
   min-width: 46px;
+}
+.app-tab-strip.compact .app-tab-strip-fill {
+  flex-basis: 0;
+  min-width: 0;
 }
 </style>

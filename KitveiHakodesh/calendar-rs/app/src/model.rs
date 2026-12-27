@@ -9,8 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use kleikodesh_calendar_types::{
-    Cell, Day, Line, Named, OpinionGroup, PlacePicker, Settings, Special, WeekRow, Ymd, ZmanRow, add_days, day_of_week,
-    iso,
+    Cell, Day, Line, Named, OpinionGroup, PlacePicker, Settings, WeekRow, Ymd, ZmanRow, add_days, day_of_week, iso,
 };
 
 pub const GREG_MONTHS: [&str; 12] =

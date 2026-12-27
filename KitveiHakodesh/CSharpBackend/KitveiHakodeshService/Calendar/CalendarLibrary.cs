@@ -118,7 +118,7 @@ public static unsafe class CalendarLibrary
             Date = Ymd(date), Settings = settings, Now = now?.ToUnixTimeMilliseconds(),
         });
 
-    /// <summary>Seven week rows (candle lighting, havdalah, fasts, omer, molad) from a start date.</summary>
+    /// <summary>Seven week rows (main special times: candle lighting, end of Shabbat, fasts; omer, molad) from a start date.</summary>
     public static List<CalendarWeekRow>? Week(DateOnly start, CalendarSettings settings)
         => Call<WeekArgs, List<CalendarWeekRow>>("week", new WeekArgs { Start = Ymd(start), Settings = settings });
 
@@ -201,11 +201,12 @@ public static unsafe class CalendarLibrary
     [Key("in_month")] public bool InMonth { get; set; }
 }
 
-[MessagePackObject] public sealed class CalendarExtra
+/// <summary>A special time shown in the day's own row of the week.</summary>
+[MessagePackObject] public sealed class CalendarRowTime
 {
-    [Key("text")] public string Text { get; set; } = "";
+    [Key("label")] public string Label { get; set; } = "";
+    [Key("time")] public string Time { get; set; } = "";
     [Key("sign")] public string Sign { get; set; } = "";
-    [Key("strong")] public bool Strong { get; set; }
 }
 
 [MessagePackObject] public sealed class CalendarWeekRow
@@ -216,7 +217,8 @@ public static unsafe class CalendarLibrary
     [Key("parasha")] public string? Parasha { get; set; }
     [Key("holidays")] public List<string> Holidays { get; set; } = [];
     [Key("chanukah")] public string? Chanukah { get; set; }
-    [Key("extras")] public List<CalendarExtra> Extras { get; set; } = [];
+    [Key("times")] public List<CalendarRowTime> Times { get; set; } = [];
+    [Key("extras")] public List<string> Extras { get; set; } = [];
 }
 
 [MessagePackObject] public sealed class CalendarZman
@@ -228,13 +230,8 @@ public static unsafe class CalendarLibrary
     [Key("missing")] public bool Missing { get; set; }
     [Key("next")] public bool Next { get; set; }
     [Key("passed")] public bool Passed { get; set; }
-}
-
-[MessagePackObject] public sealed class CalendarSpecial
-{
-    [Key("label")] public string Label { get; set; } = "";
-    [Key("time")] public string Time { get; set; } = "";
-    [Key("sign")] public string Sign { get; set; } = "";
+    /// <summary>A special time of this day (candle lighting, end of Shabbat, a fast...).</summary>
+    [Key("special")] public bool Special { get; set; }
 }
 
 [MessagePackObject] public sealed class CalendarDay
@@ -244,7 +241,6 @@ public static unsafe class CalendarLibrary
     [Key("zmanim")] public List<CalendarZman> Zmanim { get; set; } = [];
     [Key("tomorrow")] public bool Tomorrow { get; set; }
     [Key("primary")] public List<string> Primary { get; set; } = [];
-    [Key("specials")] public List<CalendarSpecial> Specials { get; set; } = [];
 }
 
 [MessagePackObject] public sealed class CalendarLearningLine

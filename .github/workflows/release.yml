@@ -109,10 +109,55 @@ jobs:
           name: release-notes
           path: release-notes.json
 
+  # The app's page in the oldest browser version the app accepts (WebView2Requirement.cs): start, PDF, HTML tab,
+  # website tab. No release when something newer slipped in (e2e-hosted/oldest-webview2.mjs).
+  oldest-webview2:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CHROMIUM: 125.0.6422.141
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: KitveiHakodesh/vue-frontend
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: recursive }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        id: chromium
+        with:
+          path: old-chromium
+          key: chrome-for-testing-win64-${{ env.CHROMIUM }}
+      - name: Chromium ${{ env.CHROMIUM }}
+        if: steps.chromium.outputs.cache-hit != 'true'
+        working-directory: .
+        run: |
+          curl.exe -fL --no-progress-meter --retry 5 -o chrome.zip "https://storage.googleapis.com/chrome-for-testing-public/$env:CHROMIUM/win64/chrome-win64.zip"
+          if ($LASTEXITCODE) { throw 'download failed' }
+          Expand-Archive chrome.zip old-chromium
+      - run: npm ci --no-audit --no-fund
+      - name: Frontend build (test hooks on)
+        env: { VITE_KH_TEST_HOOKS: '1' }
+        run: npx vite build
+      - name: The page in Chromium ${{ env.CHROMIUM }}
+        run: |
+          $preview = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js','preview','--port','4319','--strictPort','--host','127.0.0.1' -PassThru -NoNewWindow
+          $ok = $false
+          foreach ($i in 1..60) { try { Invoke-WebRequest http://127.0.0.1:4319/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $ok = $true; break } catch { Start-Sleep 1 } }
+          if (-not $ok) { throw 'vite preview did not start' }
+          node e2e-hosted/oldest-webview2.mjs http://127.0.0.1:4319 "$env:GITHUB_WORKSPACE/old-chromium/chrome-win64/chrome.exe" ../FastDocView/test-data/word-picture-effects/effects-light-two-v1.pdf
+          $code = $LASTEXITCODE
+          Stop-Process -Id $preview.Id -Force -ErrorAction SilentlyContinue
+          exit $code
+
   release:
-    needs: [gate, plan]
+    needs: [gate, plan, oldest-webview2]
     # A renewal release skips Gemini, so `plan` is skipped then.
-    if: always() && needs.gate.outputs.go == 'true' && (needs.plan.result == 'success' || needs.gate.outputs.renew == 'true' || inputs.test)
+    if: always() && needs.gate.outputs.go == 'true' && needs.oldest-webview2.result == 'success' && (needs.plan.result == 'success' || needs.gate.outputs.renew == 'true' || inputs.test)
     runs-on: windows-latest
     timeout-minutes: 120
     steps:

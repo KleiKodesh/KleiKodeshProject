@@ -11,9 +11,9 @@ const KEY = 'zmanim.shown'
 
 /** The common default lines. Names the library doesn't have (yet) are simply skipped. */
 export const DEFAULT_SHOWN: readonly string[] = [
-  'chatzotNight', 'alot90', 'misheyakir', 'sunriseTerrain',
+  'chatzotNight', 'alot90', 'alot', 'misheyakir', 'sunriseTerrain',
   'sofShmaMga90', 'sofShmaGra', 'sofTfillaMga90', 'sofTfillaGra', 'chatzot', 'minchaGedola30',
-  'minchaKetana', 'plagAlot90Tzeit645', 'sunsetElevated', 'tzeit18Sun',
+  'minchaKetana', 'plag', 'sunsetElevated', 'tzeit18Sun',
 ]
 
 /** Candle-lighting lines belong to Fridays and the eve of Yom Tov only. */

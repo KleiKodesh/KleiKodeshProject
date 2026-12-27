@@ -31,6 +31,8 @@ export interface FastDocViewSummary {
   sectionsVersion?: number
   /** The copy's version (FastDocViewBlocks) now: 0 at an open; a save's copy goes on with the count (the same blocks). */
   version: number
+  /** The file a .docx copy reads: the same in another opening, the same file. None: another format, or its index is not made yet. */
+  fileStamp?: string | null
   /** The page cancelled the open before it finished: nothing opened (the service's quiet answer to a cancel). */
   cancelled?: boolean
 }
@@ -81,6 +83,8 @@ export interface FastDocViewNote {
   /** Drawn before the index was final with something only the final index knows (a field, a numbering
    * format): fetched again (and searched again by the notes search) once the index is complete. */
   provisional?: boolean
+  /** A field in its text read the body (REF ...). Told with the text (`notes`), never with a block's note keys. */
+  readsOtherBlocks?: boolean
 }
 
 export interface FastDocViewBlock {
@@ -98,6 +102,8 @@ export interface FastDocViewBlock {
   levels?: number
   /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
   readsOtherBlocks?: boolean
+  /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
+  showsCounter?: boolean
 }
 
 /** What `fastDocViewScan` returns: the index state after one more building step. */

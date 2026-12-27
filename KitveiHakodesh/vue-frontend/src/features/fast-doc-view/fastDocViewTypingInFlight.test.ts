@@ -104,7 +104,7 @@ describe('characterStep (MoveOperations.leftPosition / rightPosition)', () => {
 })
 
 describe('moveOverDrawnRows (a queued row / line move)', () => {
-  const steps = () => ({ domMove: vi.fn(), setModel: vi.fn(), caretSoon: vi.fn(), gaveUp: vi.fn() })
+  const steps = () => ({ domMove: vi.fn(), setModel: vi.fn(), caretSoon: vi.fn(), isMoved: () => false, gaveUp: vi.fn() })
   it('the drawn caret at the model: moved at once', async () => {
     const s = steps(); const placeAt = vi.fn()
     await moveOverDrawnRows({ ...s, from: { block: 1, offset: 2 }, atModel: true, placeAt })
@@ -115,6 +115,13 @@ describe('moveOverDrawnRows (a queued row / line move)', () => {
     s.domMove.mockImplementation(() => order.push('move'))
     await moveOverDrawnRows({ ...s, from: { block: 1, offset: 2 }, atModel: false, placeAt: async () => { order.push('place'); return true } })
     expect(order).toEqual(['place', 'move'])
+  })
+  it('the user moved the caret while it was being placed: nothing more', async () => {
+    for (const isPlaced of [false, true]) {
+      const s = steps()
+      await moveOverDrawnRows({ ...s, isMoved: () => true, from: { block: 4, offset: 1 }, atModel: false, placeAt: async () => isPlaced })
+      for (const step of [s.domMove, s.setModel, s.caretSoon, s.gaveUp]) expect(step).not.toHaveBeenCalled()
+    }
   })
   it('its row never drawn (a hidden window): no move, the model caret kept and placed again later', async () => {
     const s = steps()

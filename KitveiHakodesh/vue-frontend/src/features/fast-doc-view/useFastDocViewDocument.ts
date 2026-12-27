@@ -13,8 +13,9 @@ import {
   type FastDocViewSection,
   type FastDocViewSummary,
 } from '@/webview-host/fastDocViewApi'
+import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
-import { isNoReach, movedPairs, movedReach } from './fastDocViewEditReach'
+import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './fastDocViewEditReach'
 import { isDrawnAsFile } from '@/features/notebooks/notebookDomText'
 import { logged } from '@/utils/errorLog'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
@@ -68,6 +69,14 @@ export interface FastDocViewDocumentOptions {
   /** The window the view is in (its timers run on that window's clock). */
   hostWindow?: () => Window
 }
+
+/**
+ * Told when a holder's change renumbered blocks [first, oldLast] to [first, newLast]. `textChangeIn`: what it did to the text of a
+ * block in that range: 'none', the one change it made, or null (not known); `replaced`: the one change over paragraphs it was, where told.
+ * `inFile`: the blocks by the file's numbers, which those two count by: the view's differ while edits it drew are not in the file yet.
+ */
+export type FastDocViewSpliceListener = (first: number, oldLast: number, newLast: number, own: boolean,
+  textChangeIn?: (block: number) => FastDocViewTextChange | 'none' | null, replaced?: FastDocViewReplacedRange, inFile?: { first: number; oldLast: number; newLast: number }) => void
 
 /**
  * One open FastDocView document: open/close, the bounded block cache behind the
@@ -407,7 +416,16 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     drawsInFile?.resolve()
     drawsInFile = null
   }
-  /** Another holder's change moved blocks from `first` on (the file's number), told while draws are outstanding. */
+  /** Another holder's `change` of the block count, by the view's numbers; the draws are numbered from here on as if made after it. */
+  function takenThroughDraws(change: Splice): Splice {
+    draws = draws.map((draw) => {
+      const moved = { ...splicedAfter(draw, change), isWhole: draw.isWhole }
+      change = splicedAfter(change, draw)
+      return moved
+    })
+    return change
+  }
+  /** Another holder's change moved blocks from `first` on (the file's number, or the view's when that is less), told while draws are outstanding. */
   function drawsUnmapped(first: number) {
     if (draws.length === 0) return
     unmappedFrom = Math.min(unmappedFrom, first)
@@ -433,11 +451,14 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** Own drawn edits whose change came back as the whole content (the live test reads it). */
   let ownEditsCameBackWhole = 0
   /** Told when another holder's change renumbered the blocks (the editor moves its places with them). */
-  const spliceListeners = new Set<(first: number, oldLast: number, newLast: number, own: boolean) => void>()
-  /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. */
+  const spliceListeners = new Set<FastDocViewSpliceListener>()
+  /** Told when the whole content changed (the 'all' change: reopened, replaced) - not a splice. `own`: by this view's own edit. */
   const wholeChangeListeners = new Set<(own: boolean) => void>()
-  /** Told when another holder's edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. */
-  const notesChangedListeners = new Set<(kind: 'list' | 'text') => void>()
+  /**
+   * Told when an edit changed the notes (FastDocViewContentChange.notesChanged): the notes are listed again. 'fields': the notes are as they were,
+   * but what a field in one shows of the body may be another now (the rule for a block that reads others, isReached).
+   */
+  const notesChangedListeners = new Set<(kind: 'list' | 'text' | 'fields') => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -484,7 +505,9 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       isOutlineWhole = false
     }
     // first: the note list starts its refresh before the blocks are fetched again (the Pages view waits for it)
-    if (change.notesChanged) for (const listener of [...notesChangedListeners]) listener(change.notesChanged === 'text' ? 'text' : 'list')
+    const notesKind = change.notesChanged ? change.notesChanged === 'text' ? 'text' : 'list'
+      : change.kind === 'all' || change.newLast !== change.oldLast || !isNoReach(change.reach ?? {}) ? 'fields' : null
+    if (notesKind) for (const listener of [...notesChangedListeners]) listener(notesKind)
     const countBefore = blockCount.value
     if (change.kind === 'all') {
       fileChanged({ version: change.version, first: 0, oldLast: Infinity, newLast: -1, reach: {} })
@@ -536,7 +559,10 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const added = change.newLast - change.oldLast, told = change.reach ?? {}
       let { first, oldLast, newLast } = change, changedBlocks = added === 0 ? change.changedBlocks : undefined
       let reach = told
-      if (draws.length > 0 && added !== 0) reach = { renumbersFrom: first }
+      if (draws.length > 0 && added !== 0) {
+        ;({ first, oldLast, newLast } = takenThroughDraws({ first, oldLast, newLast }))
+        reach = { renumbersFrom: Math.min(first, change.first) }
+      }
       else if (draws.length > 0 && isMapped()) {
         // in place, in a view with edits of its own not in the file: its numbers for these blocks (none: they are replaced there)
         const [from = 0, to = -1] = draws.reduce(movedPairs, [first, newLast])
@@ -549,9 +575,16 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       reachBlocks(reach, added)
       fileChanged({ ...change, reach: told })
       noteChanged(first, oldLast, added !== 0)
-      if (added !== 0) drawsUnmapped(first)
+      if (added !== 0) drawsUnmapped(Math.min(first, change.first))
       blockCount.value = held.summary.blockCount + localDelta
-      for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin)
+      // (by the file's numbers, as `change`)
+      const changed = change.oldLast === change.newLast ? change.changedBlocks : undefined
+      const textChangeIn = (block: number) => {
+        if (changed && !changed.some((from, k) => k % 2 === 0 && block >= from && block <= changed[k + 1]!)) return 'none'
+        if (change.textChange === 'none' && change.oldLast === change.newLast) return 'none'
+        return change.first === change.oldLast && change.first === change.newLast ? change.textChange ?? null : null
+      }
+      for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin, textChangeIn, change.replaced, change)
       refetchVersion.value++
       blocksChanged(first, oldLast, newLast, { changedBlocks, reach, pageSetup: change.pageSetup })
     }
@@ -570,13 +603,20 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (readErrorRetry) clearReadError()      // what failed was this drawing
     noteChanged(0, Infinity, true)
     outlineEpoch++
-    allDrawsSettled()
     const countBefore = blockCount.value
+    // drawn here and never in the file: taken back, the last one first, told as when they were drawn - what stands below them goes back to its number
+    const undrawn = draws.reverse()
+    allDrawsSettled()
+    for (const { first, oldLast, newLast } of undrawn) {
+      cache.splice(first, newLast, oldLast, withIndex)
+      blockCount.value += oldLast - newLast
+      for (const listener of [...spliceListeners]) listener(first, newLast, oldLast, true)
+    }
     if (copy && copy.summary.blockCount !== blockCount.value) {
       if (copy.summary.blockCount < blockCount.value) cache.splice(copy.summary.blockCount, blockCount.value - 1, copy.summary.blockCount - 1, withIndex)
       blockCount.value = copy.summary.blockCount
-      summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     }
+    if (countBefore !== blockCount.value) summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     cache.markStaleWhere(() => true)      // walks the cache (bounded), not the document
     refetchVersion.value++
     // the count unchanged: only read again (the Pages view lays out a page when it is shown); else renumbered from 0
@@ -1379,13 +1419,13 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     asksUnderWay: () => windowAsks.filter((ask) => ask.isRunning).length + readers.size + inFlight.size,
     refetchBlocks,
     refetchRange,
-    /** Editing mode: told when another holder's edit changed the notes (the note list is read again). Returns the unsubscribe. */
-    onNotesChanged: (listener: (kind: 'list' | 'text') => void) => {
+    /** Editing mode: told when an edit changed the notes, or what their fields read ('fields'). Returns the unsubscribe. */
+    onNotesChanged: (listener: (kind: 'list' | 'text' | 'fields') => void) => {
       notesChangedListeners.add(listener)
       return () => notesChangedListeners.delete(listener)
     },
     /** Editing mode: told when another holder's change renumbered blocks [first, oldLast] to [first, newLast]. Returns the unsubscribe. */
-    onSpliced: (listener: (first: number, oldLast: number, newLast: number, own: boolean) => void) => {
+    onSpliced: (listener: FastDocViewSpliceListener) => {
       spliceListeners.add(listener)
       return () => spliceListeners.delete(listener)
     },

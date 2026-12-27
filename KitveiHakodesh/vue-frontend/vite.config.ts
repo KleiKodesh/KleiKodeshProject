@@ -980,6 +980,10 @@ function pdfjsResourcesPlugin(): Plugin {
   // travels with every console message the worker sends, and as a 1.8 MB data: url that stalled the page for
   // seconds on a tab switch (usePdfScroller.ts). Copied with the rest of dist into every build (KitveiHakodesh.targets).
   const WORKER = 'build/pdf.worker.min.mjs'
+  // It runs apart from the page, so what an older WebView2 lacks goes into its file too (src/polyfills/olderWebView2.js).
+  const workerSource = () =>
+    fs.readFileSync(path.resolve(path.dirname(toPath(import.meta.url)), 'src/polyfills/olderWebView2.js'), 'utf8') +
+    fs.readFileSync(path.join(root, WORKER), 'utf8')
   const sandboxSource = () =>
     fs.readFileSync(path.join(root, 'build/pdf.sandbox.mjs'), 'utf8').replace(/^\/\/# sourceMappingURL=.*$/m, '') +
     '\nexport { Sandbox as KhSandbox };\n'
@@ -988,14 +992,14 @@ function pdfjsResourcesPlugin(): Plugin {
     '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.icc': 'application/vnd.iccprofile',
   }
   let outDir = 'dist'
-  // Serves ROUTE from `dir` byte for byte (never with a Content-Encoding). `dev`: the sandbox is made on the fly.
+  // Serves ROUTE from `dir` byte for byte (never with a Content-Encoding). `dev`: the sandbox and the worker are made on the fly.
   const serveRaw = (dir: string, dev: boolean): Connect.NextHandleFunction => (req, res, next) => {
     const url = (req.url ?? '').split('?')[0]!
     if (!url.startsWith(ROUTE)) return next()
     const rel = decodeURIComponent(url.slice(ROUTE.length))
-    if (dev && rel === SANDBOX) {
+    if (dev && (rel === SANDBOX || rel === WORKER)) {
       res.setHeader('Content-Type', 'text/javascript')
-      return res.end(sandboxSource())
+      return res.end(rel === SANDBOX ? sandboxSource() : workerSource())
     }
     const file = path.resolve(dir, rel)
     if (!file.startsWith(dir + path.sep) || !(DIRS.includes(rel.split('/')[0]!) || rel === WORKER || rel === SANDBOX) || !fs.existsSync(file)) {
@@ -1021,7 +1025,7 @@ function pdfjsResourcesPlugin(): Plugin {
       for (const d of DIRS) fs.cpSync(path.join(root, d), path.join(outDir, 'pdfjs-dist-res', d), { recursive: true })
       fs.mkdirSync(path.join(outDir, 'pdfjs-dist-res', 'build'), { recursive: true })
       fs.writeFileSync(path.join(outDir, 'pdfjs-dist-res', SANDBOX), sandboxSource())
-      fs.copyFileSync(path.join(root, WORKER), path.join(outDir, 'pdfjs-dist-res', WORKER))
+      fs.writeFileSync(path.join(outDir, 'pdfjs-dist-res', WORKER), workerSource())
     },
   }
 }
@@ -1106,7 +1110,7 @@ export default defineConfig({
     // The speed rig's build (VITE_KH_TEST_HOOKS) writes source maps beside the chunks so its CPU profile names
     // source files; 'hidden' adds no comment to the JS, so the page itself is the same as a release build's.
     sourcemap: process.env.VITE_KH_TEST_HOOKS === '1' ? 'hidden' : false,
-    // WebView2 is current Chromium: no down-levelling, and top-level await works (src/i18n loads English that way).
+    // WebView2 125 or newer (WebView2Requirement.cs): no down-levelling, and top-level await works (src/i18n loads English that way).
     target: 'es2022',
     assetsInlineLimit: Number.MAX_SAFE_INTEGER,
     // Each lazy part's CSS comes with it: startup (and every window, which copies the page's

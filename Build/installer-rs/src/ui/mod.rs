@@ -105,6 +105,8 @@ pub enum Act {
     Retry,
     /// Failure screen: opens the setup log.
     OpenLog,
+    /// Last screen, WebView2 missing or too old: downloads Microsoft's setup (true: the full one, for a computer without internet).
+    WebView2(bool),
     /// A scroll bar (by scroll view id): dragging its thumb.
     ScrollBar(usize),
 }
@@ -202,6 +204,8 @@ pub struct App {
     pub back_to_manage: bool,
     pub done_title: String,
     pub done_text: String,
+    /// The install is done, but WebView2 is missing or too old and could not be updated (no internet).
+    pub webview2_old: bool,
     /// Windows older than 10 (`Context::uninstall_only`; a screenshot scene sets it too): the Manage screen
     /// lists what is installed and offers only Remove.
     pub only_remove: bool,
@@ -653,6 +657,11 @@ fn app_act(app: &mut App, a: Act) {
             let log = app.ctx.layout.install_dir.join(crate::layout::LOG_FILE);
             shell_open(&log.to_string_lossy(), "");
         }
+        Act::WebView2(offline) => {
+            use install::prereqs::{WEBVIEW2_BOOTSTRAPPER, WEBVIEW2_OFFLINE};
+            let address = if offline { format!("https://{WEBVIEW2_OFFLINE}") } else { WEBVIEW2_BOOTSTRAPPER.into() };
+            shell_open(&address, "");
+        }
         Act::ScrollBar(_) => {}
     }
     app.invalidate();
@@ -794,6 +803,10 @@ fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>
             },
         ),
     };
+    app.webview2_old = result.is_ok()
+        && request.action != Action::Uninstall
+        && request.products.iter().any(|p| p.needs_core_files())
+        && !install::prereqs::webview2_ready(request.products.contains(&Product::KitveiApp));
     taskbar::finish(app.handle(), result.is_err());
     taskbar::flash_until_seen(app.handle());
     app.failed = result.is_err();
@@ -902,6 +915,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.apps_to_close = if scene == "progress-close" { RunningApp::Word.name().get(english).into() } else { String::new() };
     let failed = scene == "done-failed";
     app.failed = failed;
+    app.webview2_old = scene == "done-webview2";
     app.back_to_manage = false;
     app.last_run = failed.then_some((Action::Apply, false));
     app.launchables = if failed { vec![] } else { app.products.iter().cloned().chain(std::iter::once(calendar_row(english))).collect() };
@@ -920,7 +934,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
         "addin-options" => Page::AddinOptions,
         "whats-new" => Page::WhatsNew,
         "progress" | "progress-close" => Page::Progress,
-        "done" | "done-failed" => Page::Done,
+        "done" | "done-failed" | "done-webview2" => Page::Done,
         "manage" | "manage-remove" | "manage-old-windows" => Page::Manage,
         _ => Page::Welcome,
     };
@@ -1127,6 +1141,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                                     | Act::WhatsNew(_)
                                     | Act::Retry
                                     | Act::OpenLog
+                                    | Act::WebView2(_)
                             );
                             if wp.0 == VK_SPACE || !checkbox {
                                 act(a);
@@ -1325,6 +1340,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             back_to_manage: false,
             done_title: String::new(),
             done_text: String::new(),
+            webview2_old: false,
             only_remove: ctx.uninstall_only,
             confirm_uninstall: false,
             external: Vec::new(),

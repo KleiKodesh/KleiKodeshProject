@@ -79,7 +79,15 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     host.focus()
     getSelection()!.setBaseAndExtent(from[0], from[1], to[0], to[1])
   }
-  return { others, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  /** Another window adds a paragraph after `block`: in the file, in what is drawn, and told. */
+  const addParagraph = (block: number) => {
+    html.splice(block + 1, 0, '<p>new</p>')
+    texts.splice(block + 1, 0, 'new')
+    row(block).insertAdjacentHTML('afterend', '<div><div data-fast-doc-view-text-root><p>new</p></div></div>')
+    ;[...host.children].forEach((one, index) => one.setAttribute('data-index', String(index)))
+    spliced(block, block, block + 1, false)
+  }
+  return { others, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -250,7 +258,7 @@ describe('a cut while another window edits', () => {
     it(`a paragraph added above while ${when}: the selected text is what goes`, async () => {
       const t = four()
       start(t)
-      during(t, at, () => t.spliced(0, 0, 1, false))
+      during(t, at, () => t.addParagraph(0))
       t.editor.cutSelection()
       await vi.waitFor(() => expect(t.edits.length).toBe(1), 3000)
       expect([t.written, t.edits]).toEqual([['copied'], [expect.objectContaining({ action: 'replace', block: 2, offset: 1, endBlock: 3, endOffset: 2 })]])
@@ -516,5 +524,44 @@ describe('a selection that ends at the start of a paragraph', () => {
     t.editor.sortParagraphs(t.editor.captureFormatTarget(), false)
     await vi.waitFor(() => expect(t.edits).toHaveLength(2), 5000)
     expect(t.edits[1]).toMatchObject({ action: 'sortParagraphs', block: 0, endBlock: 1 })
+  })
+})
+
+describe('Enter with a look chosen at the caret', () => {
+  const press = (t: ReturnType<typeof setUp>, type: string, data: string | null = null) => {
+    const event = new InputEvent('beforeinput', { inputType: type, data, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [] })
+    t.host.dispatchEvent(event)
+    return event
+  }
+  const bolded = (offset: number, kind = 'paragraph', html = '<p>plain</p>') => {
+    const t = setUp([html, '<p>next</p>'], ['plain', 'next'], [kind, 'paragraph'])
+    t.select(t.at(0, 'plain', offset), t.at(0, 'plain', offset))
+    t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true })
+    return t
+  }
+
+  it.each([5, 2, 0])('goes with the Enter, in one edit, at %i', async (offset) => {
+    const t = bolded(offset)
+    expect(press(t, 'insertParagraph').defaultPrevented).toBe(true)
+    await t.settled()
+    expect(t.edits).toEqual([{ action: 'replace', block: 0, offset, endBlock: 0, endOffset: offset, lines: ['', ''], bold: true }])
+    expect(t.session.drawLocally).not.toHaveBeenCalled()
+  })
+
+  it('in a table cell too', async () => {
+    const t = bolded(5, 'table', '<table><tbody><tr><td><p>plain</p></td></tr></tbody></table>')
+    press(t, 'insertParagraph')
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, endBlock: 0, lines: ['', ''], bold: true })])
+  })
+
+  it('is gone once the caret is elsewhere', async () => {
+    const t = bolded(5)
+    t.select(t.at(0, 'plain', 1), t.at(0, 'plain', 1))
+    press(t, 'insertParagraph')
+    await t.settled()
+    expect(t.edits.length).toBe(1)
+    expect(t.edits[0]).not.toHaveProperty('bold')
   })
 })

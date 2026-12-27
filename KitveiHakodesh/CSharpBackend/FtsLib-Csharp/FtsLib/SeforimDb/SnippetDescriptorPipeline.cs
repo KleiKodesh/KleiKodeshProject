@@ -95,13 +95,12 @@ namespace FtsLib.SeforimDb
             bool                requireOrdered     = false,
             int                 originalGroupCount = 0,
             int                 contextWords       = DefaultContextWords,
-            int                 maxWordDistance    = int.MaxValue,
-            SnippetMatchMode    matchMode          = SnippetMatchMode.BestWindow)
+            int                 maxWordDistance    = int.MaxValue)
         {
             if (string.IsNullOrEmpty(content) || prepared == null || prepared.IsEmpty)
                 return SnippetDescriptor.NoMatch;
 
-            var descriptor = GetLocator(contextWords).Locate(content, prepared, requireOrdered, originalGroupCount, maxWordDistance, matchMode);
+            var descriptor = GetLocator(contextWords).Locate(content, prepared, requireOrdered, originalGroupCount, maxWordDistance);
             ReleaseLocatorIfOversized(content);
             return descriptor;
         }

@@ -11,6 +11,8 @@ import type { FolderSearchChunk, FolderSearchResults } from './folderSearchResul
 export interface FolderRunListener {
   /** Hits found (and, when files were read again, which files' older hits are replaced). */
   batch(chunks: FolderSearchChunk[], superseded: { paths: string[]; from: number[] } | null): void
+  /** The search's kept hits were replaced as a whole: what the owner holds now is all there is. */
+  restart(): void
   progress(progress: { filesSearched: number; filesTotal: number; filesFailed: number }): void
   /** The search ended (finished, stopped or failed): its stored state is final. */
   end(): void

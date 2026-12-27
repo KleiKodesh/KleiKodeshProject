@@ -13,7 +13,7 @@ afterEach(() => { scope?.stop(); scope = null })
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, opens: 0, opensGiven: -1 }
+  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
@@ -42,10 +42,12 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
     select: async (to) => { doc.selection = to; doc.isFound = true },
     isSelectionFound: () => doc.isFound,
     settled: async () => {},
+    refusedBlock: (error) => error === doc.refusal ? 2 : null,
     opens: () => doc.opens,
     replace: async (action, opens) => {
       doc.opensGiven = opens!
       doc.actions.push(action.action)
+      if (doc.refusal) throw doc.refusal
       if (action.action === 'replacePlain') {
         doc.edits++
         for (let block = action.block; block <= action.endBlock; block++) {
@@ -493,6 +495,20 @@ describe('useVsCodeFind', () => {
     await idle()
     expect(doc.actions).toEqual(['replacePlain'])
     expect(new Set(doc.blocks)).toEqual(new Set(['X a']))
+  })
+})
+
+describe('a replace refused for one place', () => {
+  it('nothing is replaced: that match is selected, and the refusal told', async () => {
+    const { find, doc, type, errors, idle } = setup(['ab', 'x', 'c ab ab'])
+    await type('ab')
+    find.replaceText.value = 'a\nb'
+    doc.refusal = new Error('refused')
+    await find.replaceAll()
+    await idle()
+    expect(doc.blocks).toEqual(['ab', 'x', 'c ab ab'])
+    expect(doc.selection).toEqual(range(2, 2, 4))
+    expect(errors).toEqual([doc.refusal])
   })
 })
 

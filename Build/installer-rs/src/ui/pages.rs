@@ -846,14 +846,41 @@ impl<'a> P<'a> {
         Node::vbox(0.0, NONE, Align::Stretch, vec![body, buttons])
     }
 
+    /// Installed, but WebView2 is missing or too old and could not be updated.
+    fn webview2_notice(&self) -> Node<'a> {
+        let t = self.t;
+        let line = |text: &str| t_(text, 13.0, t.text).align(self.start()).wrap().node();
+        let link = |text: &str, act: Act| Node::hbox(0.0, NONE, if self.en { Align::Start } else { Align::End }, vec![self.link(text.into(), act)]);
+        let bg = mix(t.bg, t.danger, if t.dark { 0.22 } else { 0.08 });
+        let v = vec![
+            line(self.tr(
+                "התוכנה הותקנה, ונשאר עוד צעד אחד: הרכיב WebView2 של מיקרוסופט חסר או ישן מדי, ולא היה אפשר לעדכן אותו. בלעדיו התוכנה לא תעבוד.",
+                "The program is installed, with one more step: Microsoft WebView2 is missing or too old, and it could not be updated. The program won't work without it.",
+            )),
+            link(self.tr("לחצו כאן להורדת העדכון, והריצו אותו", "Click here to download the update, then run it"), Act::WebView2(false)),
+            line(self.tr(
+                "אין אינטרנט במחשב הזה? הורידו במחשב אחר את הקובץ מהכתובת הזו, העתיקו אותו לכאן והריצו:",
+                "No internet on this computer? On another one, download the file from this address, copy it here and run it:",
+            )),
+            link(crate::install::prereqs::WEBVIEW2_OFFLINE, Act::WebView2(true)),
+        ];
+        let card = Node::vbox(6.0, [16.0, 12.0, 16.0, 12.0], Align::Stretch, v).paint(move |c, r| c.rrect(r, 8.0, Some(bg), None));
+        Node::vbox(0.0, [0.0, 16.0, 0.0, 0.0], Align::Stretch, vec![card])
+    }
+
     fn done(&self) -> Node<'a> {
         let app = self.app;
         if app.failed {
             return self.done_failed();
         }
         let mark = Node::sized(52.0, 52.0).paint(|c, r| c.shape(r.x, r.y, 52.0, &art::DONE, 0));
-        let mut v = vec![Node::hbox(0.0, NONE, Align::Center, vec![mark]), Node::rect().height(16.0), self.page_title(&app.done_title, &app.done_text, true)];
-        if !app.launchables.is_empty() {
+        // One step is left: not "all set", and nothing to open yet.
+        let (title, text) =
+            if app.webview2_old { (self.tr("כמעט סיימנו", "Almost done"), "") } else { (app.done_title.as_str(), app.done_text.as_str()) };
+        let mut v = vec![Node::hbox(0.0, NONE, Align::Center, vec![mark]), Node::rect().height(16.0), self.page_title(title, text, true)];
+        if app.webview2_old {
+            v.push(self.webview2_notice());
+        } else if !app.launchables.is_empty() {
             let tiles: Vec<Node> = app.launchables.iter().enumerate().map(|(i, r)| self.launch_tile(i, r)).collect();
             v.push(Node::vbox(0.0, [0.0, 28.0, 0.0, 0.0], Align::Stretch, vec![Node::hbox(12.0, NONE, Align::Center, tiles)]));
         }

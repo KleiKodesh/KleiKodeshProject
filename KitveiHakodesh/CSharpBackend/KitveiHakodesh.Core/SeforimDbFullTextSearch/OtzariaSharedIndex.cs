@@ -80,6 +80,11 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
 
         private Thread? _worker;
         private bool _started, _again, _rebuild, _disposed;
+        /// <summary>A failed step is tried again (another program may have held a file for a moment): so many times,
+        /// after 5, 10, 20, 40 and 80 seconds, or at once when a step is asked for.</summary>
+        private const int MaxRetries = 5;
+        private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(5);
+        private readonly AutoResetEvent _asked = new AutoResetEvent(false);
         private volatile bool _built, _working, _failed;
         private volatile string _stage = "";
         private long _done, _total;
@@ -136,8 +141,26 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// <summary>The background thread is building, updating or waiting for the other program.</summary>
         public bool IsWorking => _working;
 
-        /// <summary>The last attempt failed and nothing is searchable.</summary>
-        public bool Failed => _failed && !_built;
+        /// <summary>The searchable index is being changed: by the background step, or by whoever holds its update lock
+        /// (Otzaria's own update, a merge).</summary>
+        public bool IsUpdating
+        {
+            get
+            {
+                if (!IsReady) return false;
+                if (_working) return true;
+                try { return UpdateLock.Owner(_dir) != null; }
+                catch (Exception ex) when (ex is SeforimEngineException || ex is IOException)
+                {
+                    _log(FtsIndexLogLevel.Debug, "FTS (Otzaria's index): the update lock could not be read", ex);
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>The last attempt failed and nothing is searchable (the extra libraries' index missing counts:
+        /// searches wait for it).</summary>
+        public bool Failed => _failed && !IsReady;
 
         /// <summary>The background step's stage (<see cref="OtzariaBuildProgress.Stage"/>), "" when idle.</summary>
         public string Stage => _stage;
@@ -165,7 +188,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             {
                 if (_disposed) return;
                 _started = true;
-                if (_worker != null) { _again = true; return; }
+                if (_worker != null) { _again = true; _asked.Set(); return; }
                 Launch();
             }
         }
@@ -178,7 +201,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 if (_disposed) return;
                 _rebuild = true;
                 _started = true;
-                if (_worker != null) { _again = true; return; }
+                if (_worker != null) { _again = true; _asked.Set(); return; }
                 Launch();
             }
         }
@@ -206,13 +229,15 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         {
             using var priority = BackgroundPriority.Enter();
             var ct = _stop.Token;
+            int retries = 0;
             while (true)
             {
-                bool rebuild;
+                bool rebuild, stepFailed = false;
                 lock (_lock)
                 {
                     rebuild = _rebuild;
                     _rebuild = false;
+                    if (_again) retries = 0;
                     _again = false;
                 }
                 try
@@ -238,13 +263,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                         _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): full rebuild of " + _dir, null);
                         _built = false;
                         DropReader();
-                        OtzariaIndexBuilder.Build(_db, _dir, progress, ct, SeforimDbFtsEngine.UpdateOwner);
+                        LogSkipped(OtzariaIndexBuilder.Build(_db, _dir, progress, ct, SeforimDbFtsEngine.UpdateOwner));
                     }
                     else
                     {
                         var result = OtzariaIndexBuilder.Ensure(_db, _dir, progress, ct, SeforimDbFtsEngine.UpdateOwner,
                             m => _log(FtsIndexLogLevel.Debug, "FTS (Otzaria's index): " + m, null));
                         _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index) " + _dir + ": " + result, null);
+                        LogSkipped(result.Skipped);
                     }
 #pragma warning disable CS0162 // the maintainer's switch (ResortsOtzariaIndex)
                     if (ResortsOtzariaIndex) ResortToSavedOrder(ct);
@@ -262,7 +288,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 {
                     _log(FtsIndexLogLevel.Error, "FTS (Otzaria's index): build / update failed in " + _dir, ex);
                     try { _built = !OtzariaIndexFormat.NeedsBuild(_dir); } catch (Exception) { _built = false; }
-                    _failed = true;
+                    _failed = stepFailed = true;
                 }
                 finally
                 {
@@ -270,13 +296,19 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 }
                 lock (_lock)
                 {
-                    if (!_again || _disposed)
+                    if (stepFailed) _rebuild |= rebuild;   // still asked for
+                    if (_disposed || (!_again && (!stepFailed || retries == MaxRetries)))
                     {
                         _worker = null;
                         _working = false;
                         break;
                     }
                 }
+                if (!stepFailed) continue;
+                Changed();
+                var delay = TimeSpan.FromTicks(FirstRetryDelay.Ticks << retries++);
+                _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): the failed step is tried again in " + (int)delay.TotalSeconds + " s", null);
+                if (WaitHandle.WaitAny(new[] { ct.WaitHandle, _asked }, delay) == 0) return;
             }
             Changed();
         }
@@ -295,13 +327,23 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
                 OtzariaExtrasIndex.Remove(_extrasFolder, ct);
             }
             if (_extrasFolder == null || libraries.Count == 0) { _extrasReady = true; return; }
-            if (OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries)) { _extrasReady = true; return; }
+            if (OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries))
+            {
+                _extrasReady = true;   // searchable meanwhile
+                try { if (OtzariaExtrasIndex.FinishMerge(_extrasFolder, ct)) DropReader(); }
+                catch (SeforimEngineException ex) { _log(FtsIndexLogLevel.Warning, "FTS (Otzaria's index): merging the extra libraries' index failed", ex); }
+                return;
+            }
             _extrasReady = false;
             Changed();
             _log(FtsIndexLogLevel.Information, "FTS (Otzaria's index): building the extra libraries' index in " + _extrasFolder, null);
             DropReader();
-            OtzariaExtrasIndex.Build(_extrasFolder, _dir, libraries, progress, ct);
-            _extrasReady = OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries);
+            LogSkipped(OtzariaExtrasIndex.Build(_extrasFolder, _dir, libraries, progress, ct));
+            // an engine opened while it was built goes without it: the next search opens one with it
+            DropReader();
+            if (!OtzariaExtrasIndex.IsCurrent(_extrasFolder, _dir, libraries))
+                throw new InvalidOperationException("the extra libraries' index is not current after its build: " + _extrasFolder);
+            _extrasReady = true;
         }
 
         /// <summary>Only with <see cref="ResortsOtzariaIndex"/>: the shared index re-sorted to the app's saved
@@ -337,6 +379,14 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
             }
         }
 
+        /// <summary>Lines a build or update could not read: indexed empty (or without a note), never a failed build.</summary>
+        private void LogSkipped(IReadOnlyList<OtzariaSkippedLine> skipped)
+        {
+            if (skipped.Count > 0)
+                _log(FtsIndexLogLevel.Warning, "FTS (Otzaria's index): " + skipped.Count + " unreadable lines indexed without their text, first "
+                    + skipped[0], null);
+        }
+
         private void Changed()
         {
             try { _changed(); }
@@ -360,7 +410,7 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         private void DropReader()
         {
             try { _releaseReader(); }
-            catch (Exception ex) { _log(FtsIndexLogLevel.Debug, "FTS (Otzaria's index): releasing the search handle failed", ex); }
+            catch (Exception ex) { _log(FtsIndexLogLevel.Warning, "FTS (Otzaria's index): releasing the search handle failed", ex); }
         }
     }
 }

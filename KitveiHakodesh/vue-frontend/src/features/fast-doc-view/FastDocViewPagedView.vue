@@ -62,6 +62,8 @@ const props = defineProps<{
   isEditedElsewhere?: () => boolean
   /** A page was drawn (its text is in): editing marks its text and puts the caret back. */
   pageFilled?: (page: HTMLElement) => void
+  /** Pages may have been taken out or moved (PagedViewHost rowDrawn). */
+  rowDrawn?: () => void
 }>()
 
 const emit = defineEmits<{
@@ -182,15 +184,18 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
       const noteCounts = new Map<number, number>()
       for (const block of blocks) if (block.notes?.length) noteCounts.set(block.index, block.notes.length)
       const notesByBlock = await reopenOnFailure(() => props.notesOfBlocks(first, first + count, noteCounts))
-      return Promise.all(blocks.map(async block => ({
-        index: block.index,
-        html: await shownHtmlOf(block),
-        // what an edit elsewhere is checked against (isReached)
-        list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks,
-        notes: await Promise.all((block.notes?.length ? notesByBlock.get(block.index) ?? [] : []).map(async note => ({
-          kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
-        }))),
-      })))
+      return Promise.all(blocks.map(async block => {
+        const notes = block.notes?.length ? notesByBlock.get(block.index) ?? [] : []
+        return {
+          index: block.index,
+          html: await shownHtmlOf(block),
+          // what an edit elsewhere is checked against (isReached): its footnotes, drawn on its page, too
+          list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks || notes.some(note => note.readsOtherBlocks), showsCounter: block.showsCounter,
+          notes: await Promise.all(notes.map(async note => ({
+            kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
+          }))),
+        }
+      }))
     },
     renderHeaderFooter: props.api.headerFooter ? async (story: number) => withPictures(await reopenOnFailure(() => props.api.headerFooter!(documentId(), story))) : undefined,
     // story -1: the document's own footnote separator (FastDocViewOpenDocuments.FootnoteSeparatorStory); '' when it has none
@@ -389,6 +394,7 @@ defineExpose({
     :editable="editable"
     :is-edited-elsewhere="isEditedElsewhere"
     :page-filled="pageFilled"
+    :row-drawn="rowDrawn"
     :on-open-error="(caught: unknown) => void reopenIfSourceChanged?.(caught, documentId())"
     @top-block="emit('topBlock', $event)"
     @reader-move="emit('readerMove')"

@@ -16,6 +16,18 @@ UserSpace (אזור אישי): the user's own catalog, built from folders they a
 
 Computer roots are limited to folders file search covers (`checkUserSpaceFolder`): local NTFS drives, not excluded, not a skipped system folder.
 
+## Indexed folder search: kept results, and files that changed
+
+The results of a folder search are kept (`folderSearchCacheStore.ts`), and so are the texts of an indexed search's rows once shown (its
+hits arrive without them). A restored tab shows both without a search. It searches again, in the background and in place, only when the
+indexes no longer hold what they held then: the first frame of a search carries a stamp over the searched folders' documents
+(`UserSpaceFolderIndexSearch.ContentStamp`), and `userSpaceFolderIndexStamp` gives today's, asked once the pass every start of the
+app queues has ended (`useFolderTextSearch.updateRestoredIndexed`).
+
+A hit whose file changed since the index read it gets no text and no page strip (chunk flag 16): its row says the file changed, and a
+click on that searches again (`useFolderTextSearch.searchAgain`) once the file's index has taken it in (`userSpaceFolderIndexUpdateFile`),
+and once only: a file that cannot be read keeps the message. A stop or another search ends the wait.
+
 ## PDF results: page strips, and what makes them fast
 
 A PDF hit in folder / HebrewBooks search shows a strip of its page (`PdfHitCropView.vue`), not its text; the T button on the

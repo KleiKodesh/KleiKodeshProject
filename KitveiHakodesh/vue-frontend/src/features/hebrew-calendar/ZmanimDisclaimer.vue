@@ -18,8 +18,7 @@ const lang = computed(() => (locale.value === 'en' ? 'en' : 'he'))
   margin: 6px 2px 0;
   font-size: 11px;
   line-height: 1.35;
-  color: var(--text-secondary);
-  opacity: 0.85;
+  color: var(--status-danger);
   text-align: start;
 }
 </style>

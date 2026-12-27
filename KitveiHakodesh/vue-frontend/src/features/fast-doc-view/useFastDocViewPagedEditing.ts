@@ -17,6 +17,7 @@ import { removePageDrawing, textNodes, type PagedEditReach } from '@fast-doc-vie
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
+import { rootReplaced } from './fastDocViewTypedRoots'
 import { isNoReach, mergedPairs, movedPairs, movedReach } from './fastDocViewEditReach'
 import { useWhenInputRests } from './useWhenInputRests'
 import { isShownAt, isShownOnPage as isShown } from './useFastDocViewPagedDrag'
@@ -29,7 +30,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
   host: Ref<HTMLElement | null>
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
-  editor: () => { keepCaret(): void; caretShown(): void; isBlockHeld(index: number): boolean; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
+  editor: () => { keepCaret(): void; caretShown(): void; isBlockHeld(index: number): boolean; composedBlock(): number | null; composedRoot(): Element | null; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string, pageSetup?: boolean): Promise<unknown>
@@ -40,7 +41,7 @@ export function useFastDocViewPagedEditing(options: {
   } | null
   /** Block `index`'s HTML as last read, when it is here. */
   blockHtml: (index: number) => string | undefined
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean, pageSetup: boolean) => void) => () => unknown
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean, pageSetup?: boolean) => void) => () => unknown
   /** Edits this view drew are not all in the file yet: a read waits until they are, and the layout of the next one behind it. */
   isFileBehind: () => boolean
 }) {
@@ -209,6 +210,19 @@ export function useFastDocViewPagedEditing(options: {
   }, { immediate: true })
   onScopeDispose(() => removals.disconnect())
 
+  /** The layer (PagedView's, one a row) each page was last told in: another one now, and PagedView moved the page. */
+  const layerOf = new WeakMap<Element, Element | null>()
+  /**
+   * PagedView drew a row, took one out, or filled a page: a page composed in that it took out or moved drops the IME (Chromium's
+   * composition ends with its node taken out, put back too). The browser's own editing takes nodes out inside a page, never the page
+   * from its layer - and a root it took out itself is in no page here.
+   */
+  function rowDrawn(): void {
+    const root = options.editor()?.composedRoot()
+    const page = root?.closest('.paged-page')
+    if (root && page && (!page.isConnected || (layerOf.has(page) && layerOf.get(page) !== page.parentElement))) rootReplaced(root)
+  }
+
   /**
    * A paragraph holding only a break has no line on its page, and the browser draws no caret there: the line of its mark is
    * drawn before the break. The pages were laid out without it (pagedFlow.ts), so it takes no room: in the flow it pushed what
@@ -235,23 +249,39 @@ export function useFastDocViewPagedEditing(options: {
       if (block.classList.contains('paged-break-only')) addBreakLine(block)
       lockDrawnPartsIfEditable(block, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)
     }
+    // The paragraph composed in is out of the document (drawn anew on this page or another, or gone over to one not drawn): the IME with it.
+    // The browser's own editing cannot be what took it: the editor reads its new root in that edit's own input event, before any page is drawn.
+    const composedIn = options.editor()?.composedRoot()
+    if (composedIn && !composedIn.isConnected) rootReplaced(composedIn)
+    else rowDrawn()
+    layerOf.set(page, page.parentElement)
     adoptTypedCopy(page)
     // the caret is put back only when this page holds it (or it was in a page taken out), and once per frame while it still stands: each
     // Selection.addRange forced a layout of every page drawn so far - 1.6 s of one 3 s task when an idle step drew many
     // pages (live run 50631383200, undo of Landscape). A caret taken out is put back at once: the next key looks for it.
-    const anchor = hostWindow.getSelection()?.anchorNode ?? null
-    const caret = caretBlockIndex()
-    if (!anchor?.isConnected || caret < 0) { putCaretBack(); return }
-    if (!page.querySelector(`${PAGE_BLOCK.replace('[data-block]', '')}[data-block="${caret}"]`)) return
-    if (caretFrame === 0) caretFrame = hostWindow.requestAnimationFrame(putCaretBack)
+    const selection = hostWindow.getSelection()
+    if (!selection?.anchorNode?.isConnected || caretBlockIndex() < 0) { putCaretBack(page); return }
+    if (!holdsCaret(page)) return
+    if (caretFrame !== 0) hostWindow.cancelAnimationFrame(caretFrame)
+    caretFrame = hostWindow.requestAnimationFrame(() => putCaretBack(page))
+  }
+  /** `page` shows the block of the caret, or of a selection's other end. */
+  function holdsCaret(page: HTMLElement): boolean {
+    const selection = hostWindow.getSelection()
+    const holds = (node: Node | null | undefined) => {
+      const block = elementOf(node)?.closest<HTMLElement>(PAGE_BLOCK)
+      return !!block && !!page.querySelector(`.paged-block[data-block="${block.dataset.block}"]`)
+    }
+    return holds(selection?.focusNode) || (!selection?.isCollapsed && holds(selection?.anchorNode))
   }
   let caretFrame = 0
-  function putCaretBack(): void {
+  function putCaretBack(page: HTMLElement): void {
     if (caretFrame !== 0) hostWindow.cancelAnimationFrame(caretFrame)
     caretFrame = 0
     options.editor()?.keepCaret()
-    // the page of a caret whose line no page showed
-    showCaret()
+    // the page of a caret whose line no page showed. One without the caret's block shows no line of it: its place is not measured then, which lays out all
+    // that was drawn so far (a third of the frame that brings pages in below the caret; VS Code reads the caret's place once a frame: viewCursor.ts _prepareRender)
+    if (holdsCaret(page)) showCaret()
   }
 
   /**
@@ -276,6 +306,7 @@ export function useFastDocViewPagedEditing(options: {
       && old.contains(selection.anchorNode) && old.contains(selection.focusNode)
       ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] as const : null
     fresh[0]!.replaceWith(old)
+    rootReplaced(old)
     if (inOld && selection) selection.setBaseAndExtent(inOld[0], inOld[1], inOld[2], inOld[3])
   }
 
@@ -338,7 +369,8 @@ export function useFastDocViewPagedEditing(options: {
    */
   let dueAtRest: DueRead[] = []
   const readAtRest: () => void = useWhenInputRests(() => {
-    if (options.isFileBehind()) { readAtRest(); return }
+    // a word being composed is input too: its page drawn again would take the IME with it
+    if (options.isFileBehind() || options.editor()?.composedBlock() != null) { readAtRest(); return }
     dueAfterTyping.push(...dueAtRest)
     dueAtRest = []
     readDueNow()
@@ -411,7 +443,12 @@ export function useFastDocViewPagedEditing(options: {
     }
     const selection = hostWindow.getSelection()
     const caretBlock = elementOf(selection?.anchorNode)?.closest<HTMLElement>(PAGE_BLOCK)
-    const keep = typedHere && caretBlock && Number(caretBlock.dataset.block) === first ? caretBlock.closest<HTMLElement>('.paged-page') : null
+    const caretIndex = caretBlock ? Number(caretBlock.dataset.block) : -1
+    // an edit made before an IME began (an undo) comes back while it composes: its page stays too, drawn again when the word is in
+    // the file. (VS Code draws its lines again while composing: the text is in its model at every update, nativeEditContext.ts
+    // textupdate -> _emitTypeEvent -> _onType, and the edit context is no part of the lines. Ours is composed in the drawing itself.)
+    const isComposedIn = newLast === oldLast && caretIndex >= 0 && options.editor()?.composedBlock() === caretIndex
+    const keep = caretBlock && ((typedHere && caretIndex === first) || isComposedIn) ? caretBlock.closest<HTMLElement>('.paged-page') : null
     const version = ++changedVersion
     if (newLast !== oldLast) renumbering.set(version, first)
     const settled = () => { renumbering.delete(version) }
@@ -426,5 +463,5 @@ export function useFastDocViewPagedEditing(options: {
   onScopeDispose(stop)
   onScopeDispose(() => { if (caretFrame !== 0) hostWindow.cancelAnimationFrame(caretFrame) })
 
-  return { blockElement, copyShowing, pageOffset, sideOf, renumbered, isShownAt, pageFilled }
+  return { blockElement, copyShowing, pageOffset, sideOf, renumbered, isShownAt, pageFilled, rowDrawn }
 }

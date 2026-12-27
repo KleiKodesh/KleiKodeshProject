@@ -3727,29 +3727,6 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return rows;
             }
 
-            /// <summary>The rank of a line within its book (lines before it in reading order).</summary>
-            internal long ReadLineRankInBook(long bookId, int lineIndex, long lineId)
-            {
-                using var command = _conn.CreateCommand();
-                command.CommandText = SeforimDbSqlStrings.FtsLineRankInBook;
-                command.Parameters.AddWithValue("@b", bookId);
-                command.Parameters.AddWithValue("@li", lineIndex);
-                command.Parameters.AddWithValue("@id", lineId);
-                return (long)command.ExecuteScalar()!;
-            }
-
-            /// <summary>The rank of a note within its book's notes.</summary>
-            internal long ReadNoteRankInBook(long bookId, int lineIndex, long sourceLineId, int noteIndex)
-            {
-                using var command = _conn.CreateCommand();
-                command.CommandText = SeforimDbSqlStrings.FtsNoteRankInBook;
-                command.Parameters.AddWithValue("@b", bookId);
-                command.Parameters.AddWithValue("@li", lineIndex);
-                command.Parameters.AddWithValue("@id", sourceLineId);
-                command.Parameters.AddWithValue("@ni", noteIndex);
-                return (long)command.ExecuteScalar()!;
-            }
-
             /// <summary>Snippet lines (plain + short ids together at most 998): (matched id, lineIndex
             /// delta - 0 = the line itself, raw content); short ids also bring their same-book
             /// neighbours within <paramref name="radius"/>.</summary>

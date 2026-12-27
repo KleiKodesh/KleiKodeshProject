@@ -37,6 +37,9 @@ namespace FtsLib.Snippets
         /// <summary>The terms by ordinal — what a mark's term ordinal resolves to.</summary>
         private readonly string[] _terms;
 
+        /// <summary>By ordinal: the first group the term was typed in, -1 for a term only an expansion gave.</summary>
+        private readonly int[] _typedGroups;
+
         /// <summary>
         /// Span-keyed view of <see cref="_termToGroups"/> (net9+ alternate lookup, supported by
         /// StringComparer.Ordinal). Lets the snippet path test token membership from a
@@ -63,11 +66,24 @@ namespace FtsLib.Snippets
         /// <summary>The term with the given ordinal (<see cref="PreparedTerm.Ordinal"/>).</summary>
         public string TermAt(int ordinal) => _terms[ordinal];
 
-        private PreparedQueryGroups(Dictionary<string, PreparedTerm> termToGroups, string[] terms, int groupCount)
+        /// <summary>The first group the term was typed in (query order), or -1: an expansion's term.</summary>
+        public int TypedGroupAt(int ordinal) => _typedGroups[ordinal];
+
+        /// <summary>Some term is known to be a typed word (<see cref="TypedGroupAt"/>).</summary>
+        public bool HasTypedTerms { get; }
+
+        /// <summary>The query is one quoted phrase holding every group: its words stand adjacent, in order.</summary>
+        public bool IsWholePhrase { get; }
+
+        private PreparedQueryGroups(Dictionary<string, PreparedTerm> termToGroups, string[] terms, int[] typedGroups,
+                                    int groupCount, bool wholePhrase)
         {
             _termToGroups = termToGroups;
             _terms        = terms;
+            _typedGroups  = typedGroups;
+            HasTypedTerms = System.Array.Exists(typedGroups, g => g >= 0);
             GroupCount    = groupCount;
+            IsWholePhrase = wholePhrase;
 #if NET9_0_OR_GREATER
             _spanLookup   = termToGroups.GetAlternateLookup<System.ReadOnlySpan<char>>();
 #endif
@@ -113,8 +129,13 @@ namespace FtsLib.Snippets
         /// (the shape produced by query expansion — one group per query token).
         /// A term may appear in several groups; it maps to all of them.
         /// </summary>
+        /// <param name="typedWords">Per group, the words as typed (<see cref="TypedGroupAt"/>); a word that is
+        /// no term of its group is ignored. Null: not known.</param>
+        /// <param name="wholePhrase"><see cref="IsWholePhrase"/>.</param>
         public static PreparedQueryGroups FromGroups(
-            IReadOnlyList<IReadOnlyCollection<string>> queryGroups)
+            IReadOnlyList<IReadOnlyCollection<string>> queryGroups,
+            IReadOnlyList<IReadOnlyCollection<string>> typedWords = null,
+            bool wholePhrase = false)
         {
             var building = new Dictionary<string, List<int>>(System.StringComparer.Ordinal);
 
@@ -130,7 +151,7 @@ namespace FtsLib.Snippets
                 }
             }
 
-            return Freeze(building, groupCount);
+            return Freeze(building, groupCount, typedWords, wholePhrase);
         }
 
         /// <summary>
@@ -158,7 +179,8 @@ namespace FtsLib.Snippets
         }
 
         private static PreparedQueryGroups Freeze(
-            Dictionary<string, List<int>> building, int groupCount)
+            Dictionary<string, List<int>> building, int groupCount,
+            IReadOnlyList<IReadOnlyCollection<string>> typedWords = null, bool wholePhrase = false)
         {
             var frozen  = new Dictionary<string, PreparedTerm>(building.Count, System.StringComparer.Ordinal);
             var terms   = new string[building.Count];
@@ -169,7 +191,14 @@ namespace FtsLib.Snippets
                 frozen[kv.Key] = new PreparedTerm(ordinal, kv.Value.ToArray());
                 ordinal++;
             }
-            return new PreparedQueryGroups(frozen, terms, groupCount);
+            var typedGroups = new int[terms.Length];
+            for (int i = 0; i < typedGroups.Length; i++) typedGroups[i] = -1;
+            if (typedWords != null)
+                for (int g = typedWords.Count - 1; g >= 0; g--)   // down: the first group stays
+                    foreach (string word in typedWords[g])
+                        if (frozen.TryGetValue(word, out var term) && System.Array.IndexOf(term.Groups, g) >= 0)
+                            typedGroups[term.Ordinal] = g;
+            return new PreparedQueryGroups(frozen, terms, typedGroups, groupCount, wholePhrase);
         }
     }
 }

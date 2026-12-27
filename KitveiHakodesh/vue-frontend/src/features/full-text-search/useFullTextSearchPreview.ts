@@ -20,7 +20,8 @@ import { highlightFromSnippet, withSearchLandingPoint } from '@/features/book-vi
 import { applyWordLinkAnchors } from '@/features/book-view/lines/wordLinkAnchors'
 import { standsAsBlock } from '@/features/book-view/lines/lineStandsAsBlock'
 import type { FullTextSearchResult } from './fullTextSearchTypes'
-import { decodeNoteLine, isNoteId } from './noteIds'
+import { hitPlaceOf, type HitPlace } from './hitPlace'
+import { sourceLineOf } from './noteIds'
 import { snippetHtmlOf } from './fullTextSearchSnippets'
 
 export interface PreviewLine {
@@ -45,6 +46,8 @@ export interface PreviewState {
   atStart: boolean
   atEnd: boolean
   lines: PreviewLine[]
+  /** Where the hit's marked words stand (search previews only). */
+  place?: HitPlace
   /** Preview scroll position, preserved across virtual-list unmount/remount. */
   scrollTop: number
 }
@@ -72,20 +75,21 @@ export function useFullTextSearchPreview() {
   }
 
   /** The window's lines built for display from one getPreviewWindow answer. */
-  function buildLines(result: FullTextSearchResult, window: PreviewWindow): PreviewLine[] {
+  function buildLines(st: PreviewState, result: FullTextSearchResult, window: PreviewWindow): PreviewLine[] {
     const anchorsByLine = groupByLine(window.anchors)
     const notesByLine = groupByLine(window.notes)
-    // A footnote hit (issue #13): its source line carries the note's text under it, with the
+    // A match in a footnote (issue #13): its source line carries the note's text under it, with the
     // matched words marked - the words the search found are in the note, not the line.
-    const hitNote = decodeNoteLine(result.lineId)
+    const hitNoteIndex = st.place?.noteIndex ?? null
+    const hitLineId = sourceLineOf(result.lineId)
     const snippet = snippetHtmlOf(result) ?? ''
     return window.lines.map((row) => {
       const notes = notesByLine.get(row.id) ?? []
-      const html = highlightFromSnippet(spliceAnchors(landingPointed(row.content ?? '', row.id, result), anchorsByLine.get(row.id)), snippet)
+      const html = highlightFromSnippet(spliceAnchors(landingPointed(st, row.content ?? '', row.id, result), anchorsByLine.get(row.id)), snippet)
       // The end-of-line marker of notes without one goes on last: it holds no text.
       let lineHtml = appendUnmarkedNotesMarker(html, notes)
-      if (hitNote && row.id === hitNote.sourceLineId) {
-        const body = notes.find((note) => note.noteIndex === hitNote.noteIndex)?.body
+      if (hitNoteIndex != null && row.id === hitLineId) {
+        const body = notes.find((note) => note.noteIndex === hitNoteIndex)?.body
         if (body != null) lineHtml += `<div class="preview-note">${highlightFromSnippet(body, snippet)}</div>`
       }
       return { id: row.id, lineIndex: row.lineIndex, html: lineHtml, notes, block: standsAsBlock(lineHtml) }
@@ -104,14 +108,14 @@ export function useFullTextSearchPreview() {
 
   /** `count` lines of the preview's book from lineIndex `lo` on - one call. */
   async function fetchLines(st: PreviewState, result: FullTextSearchResult, lo: number, count: number): Promise<PreviewLine[]> {
-    return buildLines(result, await getPreviewWindow({ bookId: st.bookId ?? 0, fromIndex: lo, count }))
+    return buildLines(st, result, await getPreviewWindow({ bookId: st.bookId ?? 0, fromIndex: lo, count }))
   }
 
   /** The matched line with the search's own spot (the first highlighted word's raw offset) marked by an
-   *  empty element, before any other rewrite - the book view's order. A note hit has no offset in its line. */
-  function landingPointed(raw: string, lineId: number, result: FullTextSearchResult): string {
-    if (lineId !== result.lineId || isNoteId(result.lineId)) return raw
-    const offset = result.snippetMarks?.[0]
+   *  empty element, before any other rewrite - the book view's order. A match in a note has no offset in its line. */
+  function landingPointed(st: PreviewState, raw: string, lineId: number, result: FullTextSearchResult): string {
+    if (lineId !== result.lineId) return raw
+    const offset = st.place?.marks?.[0]
     return offset == null ? raw : withSearchLandingPoint(raw, offset)
   }
 
@@ -121,7 +125,11 @@ export function useFullTextSearchPreview() {
 
   /** Load the seed window around the matched line, replacing whatever is loaded. */
   async function seedWindow(st: PreviewState, result: FullTextSearchResult) {
-    const window = await getPreviewWindow({ lineId: result.lineId, before: SEED_ABOVE, after: SEED_BELOW })
+    const [window, place] = await Promise.all([
+      getPreviewWindow({ lineId: result.lineId, before: SEED_ABOVE, after: SEED_BELOW }),
+      hitPlaceOf(result),
+    ])
+    st.place = place
     applySeed(st, result, window)
   }
 
@@ -138,7 +146,7 @@ export function useFullTextSearchPreview() {
         id: result.lineId,
         lineIndex: window.lineIndex,
         html: line
-          ? highlightFromSnippet(spliceAnchors(landingPointed(line.content, result.lineId, result), anchors), snippetHtmlOf(result) ?? '')
+          ? highlightFromSnippet(spliceAnchors(landingPointed(st, line.content, result.lineId, result), anchors), snippetHtmlOf(result) ?? '')
           : snippetHtmlOf(result) ?? '',
         notes: [],
         block: true,
@@ -149,7 +157,7 @@ export function useFullTextSearchPreview() {
     }
     const lo = window.fromIndex
     const count = window.lineIndex + SEED_BELOW - lo + 1
-    const lines = buildLines(result, window)
+    const lines = buildLines(st, result, window)
     st.lines = lines
     st.lo = lo
     st.hi = lines.length ? lines[lines.length - 1]!.lineIndex : lo - 1

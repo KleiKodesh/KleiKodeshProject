@@ -6,12 +6,12 @@ import { effectScope, ref } from 'vue'
  * Another program (Word) saved the file while nothing here was unsaved: the first call on it opens it again
  * (useNotebookDocument onOpenCopy), whatever call that is. An edit over text chosen before is not made on the new file.
  */
-const service = vi.hoisted(() => ({ open: 0, version: 0, changed: false, edits: [] as Record<string, unknown>[], calls: [] as string[], opening: null as (() => void | Promise<void>) | null, fresh: true }))
+const service = vi.hoisted(() => ({ open: 0, stamp: 'file 0', version: 0, changed: false, edits: [] as Record<string, unknown>[], calls: [] as string[], opening: null as (() => void | Promise<void>) | null, fresh: true, texts: ['one', 'two', 'three'], newTexts: null as string[] | null, restarted: false }))
 vi.mock('@/webview-host/notebooksApi', async (original) => {
   /** Refused on a copy the file changed under, as the service does. */
   const on = (documentId: string, call: string) => {
     service.calls.push(call)
-    if (service.changed && documentId === `copy ${service.open}`) { service.changed = false; service.open++; service.version = 0; throw new Error('FastDocViewSourceChanged: the file changed') }
+    if (service.changed && documentId === `copy ${service.open}`) { service.changed = false; service.stamp = service.restarted ? service.stamp : `file ${service.open + 1}`; service.open++; service.version = 0; service.texts = service.newTexts ?? service.texts; throw new Error('FastDocViewSourceChanged: the file changed') }
     if (documentId !== `copy ${service.open}`) throw new Error('FastDocViewSourceChanged: not open')
   }
   return {
@@ -19,11 +19,12 @@ vi.mock('@/webview-host/notebooksApi', async (original) => {
     fastDocViewEdit: vi.fn(async (id: string, action: Record<string, unknown>) => {
       on(id, String(action.action))
       if (!['start', 'flush'].includes(String(action.action))) { service.edits.push(action); service.version++ }
-      return { blockCount: 3, version: service.version, caretBlock: -1, hasEdits: false, canUndo: true, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
+      if (action.action === 'text') { const { block, offset, length, text } = action as { block: number; offset: number; length: number; text: string }; const was = service.texts[block]!; service.texts = service.texts.map((one, index) => index === block ? was.slice(0, offset) + text + was.slice(offset + length) : one) }
+      return { fileStamp: action.action === 'start' ? service.stamp : null, blockCount: 3, version: service.version, caretBlock: -1, hasEdits: false, canUndo: true, canRedo: false, recovered: false, droppedEdits: false, unformattedRuns: 0, skippedTables: 0 }
     }),
     fastDocViewSelectionText: vi.fn(async (id: string) => { on(id, 'selectionText'); return `text of ${id}` }),
     fastDocViewSelectionHtml: vi.fn(async (id: string) => { on(id, 'selectionHtml'); return '<p></p>' }),
-    fastDocViewParagraphText: vi.fn(async (id: string, block: number) => { on(id, 'paragraphText'); return ['one', 'two', 'three'][block] }),
+    fastDocViewParagraphText: vi.fn(async (id: string, block: number) => { on(id, 'paragraphText'); return service.texts[block] }),
   }
 })
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
@@ -40,13 +41,15 @@ const showToast = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
+import { FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
 import { useNotebookDocument } from './useNotebookDocument'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 let stop: (() => Promise<void>) | null = null
-afterEach(async () => { await stop?.(); stop = null; showToast.mockClear(); Object.assign(service, { changed: false, edits: [], calls: [], opening: null, fresh: true }) })
+// (what one test's editor tells late, tellKeysLost's 100 ms, is not the next one's)
+afterEach(async () => { await stop?.(); stop = null; await new Promise((resolve) => setTimeout(resolve, 150)); showToast.mockClear(); Object.assign(service, { changed: false, edits: [], calls: [], opening: null, fresh: true, texts: ['one', 'two', 'three'], newTexts: null, restarted: false }) })
 
 async function open(name: string) {
   const notebook = useNotebookDocument()
@@ -95,7 +98,11 @@ async function open(name: string) {
 
 /** The file saved by another program from here on. */
 const savedOutside = () => { service.changed = true }
-const told = () => vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(1), 3000)
+const told = async () => {
+  await vi.waitFor(() => expect(showToast).toHaveBeenCalled(), 5000)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  expect(showToast).toHaveBeenCalledTimes(1)
+}
 
 describe('the file saved by another program, and an edit over text chosen before', () => {
   it('a cut whose own read opens it again: nothing copied or deleted, told', async () => {
@@ -138,11 +145,112 @@ describe('the file saved by another program, and an edit over text chosen before
     await told()
     expect(service.edits).toEqual([])
   })
-  it('text typed at a caret goes in', async () => {
-    const t = await open('caret')
+  const atCaret = {
+    'a letter': { action: 'text', block: 1, offset: 1, length: 0, text: 'x' },
+    'Enter': { action: 'split', block: 1, offset: 1 },
+    'a table': { action: 'insertTable', block: 1, offset: 1, rows: 2, columns: 2 },
+    'a note': { action: 'insertNote', block: 1, offset: 1 },
+  } as const
+  for (const [name, action] of Object.entries(atCaret)) {
+    it(`${name} at a caret goes in where the paragraph reads the same`, async () => {
+      const t = await open(`${name} same`)
+      await t.notebook.paragraphText(1)
+      savedOutside()
+      service.newTexts = ['another first', 'two', 'three']
+      await t.notebook.edit(action)
+      expect(service.edits).toEqual([action])
+    })
+    it(`${name} at a caret: not made where another paragraph stands now, or none`, async () => {
+      for (const texts of [['a new first', 'one', 'two', 'three'], ['two']]) {
+        const t = await open(`${name} moved ${texts.length}`)
+        await t.notebook.paragraphText(1)
+        savedOutside()
+        service.newTexts = texts
+        await expect(t.notebook.edit(action)).rejects.toThrow(FastDocViewTextChanged)
+        expect(service.edits).toEqual([])
+        await stop!()
+        Object.assign(service, { texts: ['one', 'two', 'three'], newTexts: null })
+      }
+      stop = null
+    })
+    it(`${name} at a caret in a paragraph whose text was not known: not made`, async () => {
+      const t = await open(`${name} unknown`)
+      savedOutside()
+      await expect(t.notebook.edit(action)).rejects.toThrow(FastDocViewTextChanged)
+      expect(service.edits).toEqual([])
+    })
+  }
+  it('at a caret whose text was not known: made where the service was started again and the file is the same', async () => {
+    for (const [name, action] of Object.entries(atCaret)) {
+      const t = await open(`${name} restarted`)
+      savedOutside()
+      service.restarted = true
+      await t.notebook.edit(action)
+      expect(service.edits).toEqual([action])
+      await stop!()
+      Object.assign(service, { restarted: false, texts: ['one', 'two', 'three'] })
+    }
+    stop = null
+  })
+  it('in an empty paragraph: made only where the paragraphs beside it, as far as they are known, read the same', async () => {
+    for (const [texts, isMade] of [[['one', '', 'three'], true], [['other', '', 'three'], false], [['one', '', 'other'], false]] as const) {
+      for (const drawn of [false, true]) {
+        const t = await open(`empty ${texts.join()} ${drawn}`)
+        service.texts = ['one', '', 'three']
+        for (const block of [0, 1, 2]) await t.notebook.paragraphText(block)
+        savedOutside()
+        service.newTexts = [...texts]
+        const made = t.notebook.edit({ action: 'text', block: 1, offset: 0, length: 0, text: 'x' }, drawn ? { text: 'x' } : undefined)
+        if (isMade) await made
+        else await expect(made).rejects.toThrow(FastDocViewTextChanged)
+        expect(service.edits.length).toBe(isMade ? 1 : 0)
+        await stop!()
+        Object.assign(service, { texts: ['one', 'two', 'three'], newTexts: null, edits: [] })
+      }
+    }
+    stop = null
+  })
+  const letters = (t: Awaited<ReturnType<typeof open>>) => [
+    t.notebook.edit({ action: 'text', block: 0, offset: 1, length: 0, text: 'x' }, { text: 'oxne' }),
+    t.notebook.edit({ action: 'text', block: 0, offset: 2, length: 0, text: 'y' }, { text: 'oxyne' }),
+  ]
+  it('letters drawn and waiting go in one after the other where the paragraph reads the same', async () => {
+    const t = await open('letters')
     savedOutside()
-    await t.notebook.edit({ action: 'text', block: 0, offset: 1, length: 0, text: 'x' })
-    expect(service.edits.length).toBe(1)
+    await Promise.all(letters(t))
+    expect(service.texts[0]).toBe('oxyne')
+  })
+  it('letters drawn and waiting: none goes in another paragraph', async () => {
+    const t = await open('letters moved')
+    savedOutside()
+    service.newTexts = ['new', 'one', 'two', 'three']
+    expect((await Promise.allSettled(letters(t))).map((one) => one.status)).toEqual(['rejected', 'rejected'])
+    expect(service.edits).toEqual([])
+  })
+  it('an Enter drawn here: not made in another paragraph; made where it reads the same', async () => {
+    for (const texts of [['new', 'one', 'two', 'three'], null]) {
+      const t = await open(`Enter drawn ${!texts}`)
+      savedOutside()
+      service.newTexts = texts
+      t.notebook.drawLocally(0, 1, [[0, 'o'], [1, 'ne']])
+      const made = t.notebook.edit({ action: 'split', block: 0, offset: 1 }, {})
+      if (texts) await expect(made).rejects.toThrow(FastDocViewTextChanged)
+      else await made
+      expect(service.edits.length).toBe(texts ? 0 : 1)
+      await stop!()
+      stop = null
+      Object.assign(service, { texts: ['one', 'two', 'three'], newTexts: null, edits: [] })
+    }
+  })
+  it('a letter typed before another call opened the file again', async () => {
+    const t = await open('another call')
+    await t.notebook.paragraphText(1)
+    savedOutside()
+    service.newTexts = ['new', 'one', 'two', 'three']
+    const read = t.notebook.selectionText(0, 0, 0, 1)
+    await expect(t.notebook.edit(atCaret['a letter'])).rejects.toThrow(FastDocViewTextChanged)
+    await read
+    expect(service.edits).toEqual([])
   })
 
   const deletes: Record<string, (t: Awaited<ReturnType<typeof open>>) => void> = {
@@ -265,8 +373,10 @@ describe('the file saved by another program, and an edit over text chosen before
     t.press('deleteContentForward')
     t.press('insertText', 'x')
     t.editor.pasteText('y')
-    await told()
+    // why the first was not made, and one count of the two behind it (keydown and beforeinput are one key)
+    await vi.waitFor(() => expect(showToast.mock.calls.length).toBeGreaterThan(1), 5000)
     await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(showToast.mock.calls.map(([message]) => message)).toEqual([expect.stringMatching(/^[^0-9]+$/), expect.stringMatching(/2/)])
     expect(service.edits).toEqual([])
   })
   it('matches found before: not replaced', async () => {

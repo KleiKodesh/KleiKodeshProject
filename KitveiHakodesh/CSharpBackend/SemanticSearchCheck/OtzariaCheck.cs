@@ -2,81 +2,48 @@ using KitveiHakodesh.Core.SeforimDbFullTextSearch;
 using KitveiHakodesh.Core.SemanticSearch;
 
 /// <summary>
-/// End to end on an Otzaria library (CI: semantic-search-check.yml, job otzaria): installs Otzaria's model and the
-/// vectors of the library's version the way the app does, then searches. No full-text index: the search keys the
-/// library itself (its own chunk-key store, built on the first search).
+/// End to end on an Otzaria library (CI: semantic-search-check.yml, job otzaria-vectors): installs Otzaria's model and the
+/// vectors of the library's version the way the app does (the engine's choice from Otzaria's catalog, into the app's own
+/// folder), then searches.
 /// </summary>
 static class OtzariaCheck
 {
-    public static async Task<int> Run(OtzariaSemanticModel? model, string dbPath, string queriesFile, string? extraLibrary = null)
+    public static async Task<int> Run(string dbPath, string queriesFile, HttpMessageHandler github)
     {
-        // An extra library configured (the path users with added libraries take): Otzaria's vectors cover the main one only.
-        if (extraLibrary != null) Console.WriteLine($"extra library slot {KitveiHakodesh.Core.Settings.SeforimDbAdditionalLibraries.Add(extraLibrary, "extra").Slot}");
         int failures = 0;
         void Fail(string what) { failures++; Console.WriteLine("FAIL " + what); }
         var sw = System.Diagnostics.Stopwatch.StartNew();
         Console.WriteLine($"library version {OtzariaSemanticPack.LibraryVersion(dbPath)}, otzaria library: {SemanticSearchLibrary.IsOtzariaLibrary(dbPath)}");
         if (!SemanticSearchLibrary.IsOtzariaLibrary(dbPath)) { Fail("not seen as an Otzaria library"); return 1; }
 
-        using var http = new HttpClient();
+        using var http = new HttpClient(github);
         http.DefaultRequestHeaders.UserAgent.ParseAdd("KitveiHakodesh-check");
         var lib = new SemanticSearchLibrary(http);
-        // null: the app's own choice and download (standalone: where the app keeps its files); a model: tandem, as Otzaria leaves it.
-        bool appChoice = model == null;
-        model ??= OtzariaSemanticModel.Preferred;
-        if (appChoice)
+        await lib.CheckForUpdatesAsync(default, dbPath);
+        var before = lib.Status(dbPath);
+        Console.WriteLine($"available {before.AvailableTag}, {before.AvailableBytes >> 20} MB; unsupported {before.Unsupported ?? "-"}; {before.CheckErrorCode} {before.CheckError}");
+        if (before.AvailableTag.Length == 0) { Fail("no Otzaria vectors release found"); return 1; }
+        sw.Restart();
+        var done = new TaskCompletionSource<SemanticPackProgress>();
+        string last = "";
+        lib.ProgressChanged += p =>
         {
-            // As the app does it: the fresh install's choice, the model Otzaria's catalog names.
-            await lib.CheckForUpdatesAsync(default, dbPath);
-            var before = lib.Status(dbPath);
-            Console.WriteLine($"available {before.AvailableTag}, {before.AvailableBytes >> 20} MB; unsupported {before.Unsupported ?? "-"}");
-            if (before.AvailableTag.Length == 0) { Fail("no Otzaria vectors release found"); return 1; }
-            sw.Restart();
-            var done = new TaskCompletionSource<SemanticPackProgress>();
-            string last = "";
-            lib.ProgressChanged += p =>
-            {
-                if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min) {p.Error}");
-                last = p.Phase;
-                if (p.Phase is "installed" or "uptodate" or "failed" or "none" or "cancelled") done.TrySetResult(p);
-            };
-            lib.StartInstall(dbPath);
-            var end = await done.Task;
-            if (end.Phase is not ("installed" or "uptodate")) { Fail("install: " + end.Phase + " " + end.Error); return 1; }
-        }
-        else
-        {
-            // As Otzaria leaves it: a set of another model is in the folder, and the app searches with it.
-            var release = await OtzariaSemanticPack.FindAsync(http, OtzariaSemanticPack.LibraryVersion(dbPath), [model], default);
-            if (release == null) { Fail($"no {model.Name} vectors release for this library"); return 1; }
-            Console.WriteLine($"available {release.Tag}, {release.Segment.Size >> 20} MB in {release.Parts.Length} file(s)");
-            sw.Restart();
-            string last = "";
-            await OtzariaSemanticPack.InstallAsync(http, dbPath, release, () => { }, p =>
-            {
-                if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min)");
-                last = p.Phase;
-            }, default);
-        }
+            if (p.Phase != last) Console.WriteLine($"  {p.Phase} ({sw.Elapsed.TotalMinutes:F1} min) {p.Error}");
+            last = p.Phase;
+            if (p.Phase is "installed" or "uptodate" or "failed" or "none" or "cancelled") done.TrySetResult(p);
+        };
+        lib.StartInstall(dbPath);
+        var end = await done.Task;
+        if (end.Phase is not ("installed" or "uptodate")) { Fail("install: " + end.Phase + " " + end.Error); return 1; }
         await Task.Delay(1000);
         var status = lib.Status(dbPath);
         Console.WriteLine($"pack fits {status.Pack.Fits}, version {status.Pack.Pack}, model {status.Pack.ModelId}");
-        if (status.Pack.ModelId != model.FamilyId) Fail("the installed set is taken for another model");
         if (!status.Pack.Fits) Fail("pack does not fit after install");
 
         int empty = 0;
         var times = new List<double>();
         foreach (string q in File.ReadAllLines(queriesFile).Take(20).SelectMany(q => new[] { q, q }))
         {
-            if (times.Count == 0)
-            {
-                // The first search starts the chunk-key build (the app's own store, in the background): wait for it as the page does.
-                var keys = System.Diagnostics.Stopwatch.StartNew();
-                while (lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 }) is { Ready: false, Error: SemanticSearcher.IndexBuilding }
-                       && keys.Elapsed < TimeSpan.FromMinutes(30))
-                    await Task.Delay(2000);
-                Console.WriteLine($"chunk keys ready ({keys.Elapsed.TotalMinutes:F1} min)");
-            }
             var t = System.Diagnostics.Stopwatch.StartNew();
             var r = lib.Search(dbPath, new SemanticSearchRequest { Query = q, Count = 150 });
             t.Stop();
@@ -96,13 +63,6 @@ static class OtzariaCheck
         Console.WriteLine(failures == 0 ? "ALL OK" : $"{failures} FAILED");
         return failures == 0 ? 0 : 1;
     }
-
-    public static OtzariaSemanticModel Model(string name) => name.ToLowerInvariant() switch
-    {
-        "meivin" => OtzariaSemanticModel.Meivin,
-        "daas" => OtzariaSemanticModel.Daas,
-        _ => throw new ArgumentException("model: meivin or daas", nameof(name)),
-    };
 
     /// <summary>Lines of the library as queries: a line must find itself, so model, vectors and line ids belong together.</summary>
     static void SelfCheck(SemanticSearchLibrary lib, string dbPath, Action<string> fail)

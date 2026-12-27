@@ -795,9 +795,31 @@ namespace KitveiHakodeshLib
                 // InitAsync is fire-and-forget — swallowed exceptions leave the splash up forever.
                 // Hide the splash and surface the error so the user isn't stuck on a blank screen.
                 _HideSplash();
-                if (InvokeRequired) Invoke(new Action(() => ShowInitError(ex)));
+                if (ex is WebView2TooOldException old)
+                {
+                    // Found before the first await, so still inside the constructor: the message waits for the window.
+                    if (!IsHandleCreated) await _handleReady.Task;
+                    BeginInvoke(new Action(() => ShowWebView2TooOld(old.InstalledVersion)));
+                }
+                else if (InvokeRequired) Invoke(new Action(() => ShowInitError(ex)));
                 else ShowInitError(ex);
             }
+        }
+
+        private static bool _webView2MessageOpen;
+
+        /// <summary>
+        /// Nothing works without a new enough WebView2: the app ends after the message, a Word pane stays empty. One
+        /// message for all windows. The process just ends: no page ever loaded, so there is nothing to save, and an
+        /// ordinary close would count the saved windows as closed by the user.
+        /// </summary>
+        private void ShowWebView2TooOld(string installedVersion)
+        {
+            if (_webView2MessageOpen) return;
+            _webView2MessageOpen = true;
+            try { WebView2Requirement.ShowMessage(FindForm(), installedVersion, ownWindow: !IsVstoHost); }
+            finally { _webView2MessageOpen = false; }
+            if (!IsVstoHost) Environment.Exit(0);
         }
 
         private void ShowInitError(Exception ex)
@@ -936,6 +958,7 @@ namespace KitveiHakodeshLib
             // The Word pane has no launcher process that started the service before it (the desktop
             // app's Program does): start it now, beside the browser, not after it.
             if (IsVstoHost) KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher.StartEarly();
+            WebView2Requirement.Check();
             var env = await GetSharedEnv(UserDataFolderFor(_webCacheFolder));
             PdfOpenLog.Startup("browser environment ready");
 

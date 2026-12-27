@@ -6,6 +6,7 @@ use crate::calendar::{Options, day_events};
 use crate::event::flags::*;
 use crate::event::{Event, Kind};
 use crate::hdate::{HDate, TISHREI};
+use crate::holidays::holidays_on;
 use crate::text::{gematriya, gettext, strip, strip_geresh};
 
 /// The only modern (state) days shown.
@@ -70,15 +71,38 @@ pub struct Fast {
     pub edge: FastEdge,
 }
 
+/// When candles are lit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Candles {
+    BeforeSunset,
+    /// The day itself is Shabbat or Yom Tov.
+    AfterNightfall,
+}
+
+/// Shabbat or Yom Tov (Yom Kippur too).
+pub fn is_holy(hd: HDate, il: bool) -> bool {
+    hd.day_of_week() == 6 || holidays_on(hd).iter().any(|e| e.observed_in(il) && e.flags & CHAG != 0)
+}
+
+/// When candles are lit, and whether the day's holiness ends: by whether the day is holy and whether the night
+/// after it is (shabbatEnd.ts holyDayEdges), not by hebcal's candle events, which mark a second night like the
+/// eve of Yom Tov.
+pub fn holy_day_edges(hd: HDate, il: bool) -> (Option<Candles>, bool) {
+    let (today, tonight, dow) = (is_holy(hd, il), is_holy(HDate::from_abs(hd.abs() + 1), il), hd.day_of_week());
+    // Friday is always before sunset, a Yom Tov Friday too.
+    let candles = tonight.then_some(if today && dow != 5 { Candles::AfterNightfall } else { Candles::BeforeSunset });
+    // Shabbat ends even when Yom Tov follows it.
+    (candles, today && (!tonight || dow == 6))
+}
+
 /// One day of the weekly view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WeekDay {
     pub holidays: Vec<String>,
     pub parasha: Option<String>,
-    /// Candle lighting this evening (the time: the community's candle line).
-    pub candles: bool,
-    /// Shabbat or Yom Tov ends (the time: the community's tzeit line).
-    pub havdalah: bool,
+    pub candles: Option<Candles>,
+    /// Shabbat or Yom Tov ends.
+    pub ends: bool,
     pub omer: Option<String>,
     pub chanukah_candles: Option<String>,
     pub shabbat_mevarchim: Option<String>,
@@ -112,15 +136,14 @@ pub fn week_day_of(hd: HDate, il: bool, sun_sets: bool, which: Shown) -> WeekDay
         molad: true,
         yom_kippur_katan: true,
     };
-    let mut d = WeekDay::default();
-    for e in day_events(hd, &o, sun_sets).iter().filter(|e| shown(e, which)) {
+    let (candles, ends) = holy_day_edges(hd, il);
+    let mut d = WeekDay { candles, ends, ..WeekDay::default() };
+    // The timed candle events only repeat the day's own.
+    let own = |e: &&Event| e.desc != "Candle lighting" && e.desc != "Havdalah";
+    for e in day_events(hd, &o, sun_sets).iter().filter(|e| shown(e, which)).filter(own) {
         let f = e.flags;
         if f & PARSHA_HASHAVUA != 0 {
             d.parasha = Some(parasha_text(e));
-        } else if f & LIGHT_CANDLES != 0 {
-            d.candles = true;
-        } else if f & (YOM_TOV_ENDS | LIGHT_CANDLES_TZEIS) != 0 {
-            d.havdalah = true;
         } else if f & OMER_COUNT != 0 {
             d.omer = Some(strip(&e.render()));
         } else if f & CHANUKAH_CANDLES != 0 {
@@ -145,7 +168,10 @@ pub fn week_day_of(hd: HDate, il: bool, sun_sets: bool, which: Shown) -> WeekDay
             } else {
                 d.holidays.push(strip(&e.render()));
             }
-        } else if f & (CHAG | ROSH_CHODESH | SPECIAL_SHABBAT | MODERN_HOLIDAY | CHOL_HAMOED | MINOR_HOLIDAY) != 0 {
+        } else if f
+            & (CHAG | ROSH_CHODESH | SPECIAL_SHABBAT | MODERN_HOLIDAY | CHOL_HAMOED | MINOR_HOLIDAY | LIGHT_CANDLES)
+            != 0
+        {
             d.holidays.push(strip(&e.render()));
         }
     }

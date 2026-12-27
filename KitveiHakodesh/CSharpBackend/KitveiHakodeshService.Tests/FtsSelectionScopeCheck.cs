@@ -56,12 +56,11 @@ internal static class FtsSelectionScopeCheck
             Check(all.All(h => h.IndexPosition > 0), "every hit has its index position");
             ExpectScope(engine, "book 1 held, skipped", null, new global::FtsLib.FtsPositionSet(bits), notes1, 2, 3);
 
-            // Held lines rebuilt under other settings, no search.
-            var evaluated = new SeforimDbFtsSearcher().EvaluateLines(engine, "common", new long[] { 10, 20, 30 }, 50, false, 2, new FtsTermTable());
-            Check(evaluated.Select(h => h.LineId).SequenceEqual(new long[] { 10, 20, 30 }) && evaluated.All(h => h.BookId > 0 && h.SnippetMarks.Length > 0),
-                  "evaluate lines: all three, with book and marks");
-            var none = new SeforimDbFtsSearcher().EvaluateLines(engine, "five", new long[] { 10, 20 }, 50, false, 2, new FtsTermTable());
-            Check(none.Count == 0, "evaluate lines: lines that no longer match are absent");
+            // Held lines marked with the search's matcher under another context, no search.
+            var marked = Marked(engine, "common", 10, 20, 30);
+            Check(marked.Select(h => h.LineId).SequenceEqual(new long[] { 10, 20, 30 }) && marked.All(h => h.SnippetMarks.Length > 0),
+                  "mark lines: all three, with marks");
+            Check(Marked(engine, "five", 10, 20).Count == 0, "mark lines: lines that do not match are absent");
 
             Check(queries.IsSelectionWithin(new[] { Cat(3, false) }.ToList(), new List<BookSelectionRule>()), "narrowing from everything");
             Check(queries.IsSelectionWithin(new[] { Cat(-1, false), Book(2, true) }.ToList(), new[] { Cat(3, false) }.ToList()), "book 2 within A");
@@ -104,6 +103,15 @@ internal static class FtsSelectionScopeCheck
             hits.AddRange(batch.Hits);
         var got = hits.Select(h => h.BookId).Distinct().ToList();
         Check(got.SequenceEqual(books), $"{what}: books {string.Join(",", got)} (want {string.Join(",", books)})");
+    }
+
+    private static List<FtsHit> Marked(SeforimDbFtsEngine engine, string query, params long[] lineIds)
+    {
+        byte[]? matcher = null;
+        foreach (var _ in new SeforimDbFtsSearcher().SearchInBatches(engine, query, 50, false, 5, new FtsTermTable(), onSnapshot: s => matcher = s.Matcher)) { }
+        using var marker = new SeforimDbFtsMarker(matcher!, 2);
+        using var corpus = engine.OpenCorpus();
+        return marker.Mark(corpus, lineIds, new FtsTermTable()).Hits;
     }
 
     private static List<FtsHit> Hits(SeforimDbFtsEngine engine, global::FtsLib.FtsScope? scope, global::FtsLib.FtsPositionSet? skip)

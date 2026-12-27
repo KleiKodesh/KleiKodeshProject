@@ -31,6 +31,8 @@ import {
   IconSave20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import PdfReadOnlyDialog from '@/features/pdf-reader/PdfReadOnlyDialog.vue'
+import { usePdfReadOnlyPrompt } from '@/features/pdf-reader/usePdfReadOnlyPrompt'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
@@ -50,7 +52,7 @@ const props = defineProps<{
   /** Runs the page editor with the viewer's unsaved marks / notes / outline staged in, so a built file keeps them. */
   stageEdits?: <T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>) => Promise<T>
 }>()
-const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean] }>()
+const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean]; attention: [] }>()
 
 const hostWindow = useHostWindow()
 const organizer = usePdfOrganizer(toRef(props, 'document'))
@@ -189,6 +191,9 @@ async function run(label: string, work: () => Promise<void>) {
   }
 }
 
+const { isOpen: readOnlyAsked, answer: answerReadOnly, write: writeAskingReadOnly } = usePdfReadOnlyPrompt()
+// Asked by a Save from the main window (closing the tab): this window may be behind it.
+watch(readOnlyAsked, (asked) => { if (asked) emit('attention') })
 /** Save: the new file is written over the open one (the host's atomic whole-file write). */
 async function save(): Promise<boolean> {
   if (!props.filePath) return false
@@ -196,8 +201,10 @@ async function save(): Promise<boolean> {
   await run(t('pdfOrganizer.saving'), async () => {
     try {
       const bytes = await assembleWithEdits()
-      const error = await writePdfFile(props.filePath!, bytes)
-      if (error) throw new Error(error)
+      const outcome = await writeAskingReadOnly((clearReadOnly) => writePdfFile(props.filePath!, bytes, clearReadOnly))
+      // A copy: the open file is still without the changes, so this is not "saved". The Save dialog refuses the read-only file's own name.
+      if (outcome === 'copy') await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)} (2).pdf`)
+      if (outcome !== 'written') return
       organizer.markSaved()
       emit('saved')
       showToast(t('pdfOrganizer.saved'))
@@ -475,6 +482,7 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
       @images="exportImages"
       @split="split"
     />
+    <PdfReadOnlyDialog v-if="readOnlyAsked" @choose="answerReadOnly" />
     <ConfirmDialog
       v-if="confirmClose"
       :title="$t('pdfOrganizer.unsavedTitle')"

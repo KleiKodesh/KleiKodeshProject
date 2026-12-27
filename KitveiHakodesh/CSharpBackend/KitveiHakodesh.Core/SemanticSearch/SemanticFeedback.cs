@@ -121,7 +121,7 @@ public sealed class SemanticFeedback
             new StringContent(json, Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"Feedback service answered {(int)response.StatusCode}: "
-                + await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                + await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false), null, response.StatusCode);
         lock (_lock)
         {
             _data.SentUpTo = Math.Max(_data.SentUpTo, upTo);

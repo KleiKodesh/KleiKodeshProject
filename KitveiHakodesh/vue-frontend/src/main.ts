@@ -1,3 +1,5 @@
+// Before everything: PDF.js needs functions the oldest supported WebView2 lacks
+import './polyfills/olderWebView2.js'
 import { forwardConsoleToFile } from './devConsoleToFile'
 // dev: the page's console also goes to logs/page-console.log (read without DevTools)
 if (import.meta.env.DEV) forwardConsoleToFile()

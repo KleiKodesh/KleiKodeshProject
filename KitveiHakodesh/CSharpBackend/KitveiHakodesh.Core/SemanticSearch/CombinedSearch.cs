@@ -76,7 +76,8 @@ public static class CombinedSearch
                 await emit(chunk);
                 return;
             }
-            if (!chunk.Ready) { sent = new HashSet<long>(); await emit(chunk); return; } // the index is being built
+            // the index is being built or was changed under the search, or a newer search ended it
+            if (!chunk.Ready || chunk.Stopped || chunk.Superseded) { sent = new HashSet<long>(); await emit(chunk); return; }
             held.Add(chunk);
             heldHits += chunk.Results.Count;
             if (heldHits < Window && !chunk.Done && chunk.Error == null) return;
@@ -117,9 +118,9 @@ public static class CombinedSearch
     private static SemanticSearchResult? SearchMeaning(Func<SemanticSearchRequest, SemanticSearchResult> search, SemanticSearchRequest request)
     {
         try { return search(request); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
-                                      or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
+            KitveiHakodesh.Core.Common.HandledErrorLog.Report("combined search: the search by meaning", e);
             return null;
         }
     }

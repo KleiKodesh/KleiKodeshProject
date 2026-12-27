@@ -12,14 +12,13 @@ export type Ymd = [number, number, number]
 export interface CalendarSettings { placeId?: number | null; community?: string; shown?: string[] | null }
 
 export interface CalendarCell { date: Ymd; hebrew: string; holidays: string[]; parasha: string | null; in_month: boolean }
-export interface CalendarExtra { text: string; sign: string; strong: boolean }
+export interface CalendarRowTime { label: string; time: string; sign: string }
 export interface CalendarWeekRow {
-  date: Ymd; day_name: string; hebrew: string; parasha: string | null; holidays: string[]; chanukah: string | null; extras: CalendarExtra[]
+  date: Ymd; day_name: string; hebrew: string; parasha: string | null; holidays: string[]; chanukah: string | null; times: CalendarRowTime[]; extras: string[]
 }
-export interface CalendarZman { name: string; label: string; time: string; sign: string; missing: boolean; next: boolean; passed: boolean }
-export interface CalendarSpecial { label: string; time: string; sign: string }
+export interface CalendarZman { name: string; label: string; time: string; sign: string; missing: boolean; next: boolean; passed: boolean; special: boolean }
 export interface CalendarDay {
-  title: string; place_path: string; zmanim: CalendarZman[]; tomorrow: boolean; primary: string[]; specials: CalendarSpecial[]
+  title: string; place_path: string; zmanim: CalendarZman[]; tomorrow: boolean; primary: string[]
 }
 export interface CalendarLearningLine { key: string; label: string; review: number; location: string; date: Ymd; link: string }
 export interface Named<K> { key: K; name: string }
@@ -31,7 +30,7 @@ const call = <T>(method: string, args: object = {}, signal?: AbortSignal) => ser
 export const calendarService = {
   /** The month grid (6 weeks) of a Gregorian month; `place` decides Israel / diaspora holidays. */
   month: (year: number, month: number, place?: number) => call<CalendarCell[]>('month', { year, month, place }),
-  /** Seven week rows from `start`: candle lighting, havdalah, fasts, omer, molad. */
+  /** Seven week rows from `start`: parasha, holidays, the main special times, omer, molad. */
   week: (start: Ymd, settings: CalendarSettings) => call<CalendarWeekRow[]>('week', { start, settings }),
   /** A day's zmanim; `now` (ms since 1970) marks passed / next and switches to tomorrow after the last zman. */
   day: (date: Ymd, settings: CalendarSettings, now?: number) => call<CalendarDay>('day', { date, settings, now }),

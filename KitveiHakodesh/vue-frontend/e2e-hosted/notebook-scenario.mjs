@@ -12,6 +12,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
+import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
+import { checksOf, notebookChecks } from './notebook-parts.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -124,8 +126,8 @@ export const pageParagraphs = (page) => page.evaluate(() => {
   return [...byBlock.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1])
 })
 
-/** The drawn rows' text by block (pageParagraphs, each with its block number: the page draws only the rows near the viewport). */
-const drawnRows = (page) => page.evaluate(() => {
+/** The drawn rows, each with its block number and text (pageParagraphs; the page draws only the rows near the viewport). Two rows of one number are two here. */
+const drawnRowList = (page) => page.evaluate(() => {
   const rows = []
   for (const root of document.querySelectorAll('[data-fast-doc-view-text-root]')) {
     const row = root.closest('[data-index], .paged-block[data-block]')
@@ -135,7 +137,10 @@ const drawnRows = (page) => page.evaluate(() => {
     rows.push([Number(row.dataset.index ?? row.dataset.block), copy.textContent.replace(/\u200b/g, '')])
   }
   return rows
-}).then((rows) => new Map(rows))
+})
+
+/** Their text by block. */
+const drawnRows = async (page) => new Map(await drawnRowList(page))
 
 /** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
 export function readDocx(file, scratch) {
@@ -189,19 +194,40 @@ function runPropertiesOf(documentXml, text) {
   }
   return null
 }
+/**
+ * Every run with text in the first paragraph that reads `line`: { text, rPr }. Text looked for with runPropertiesOf must stand in one run, and a line of two directions, or typed in parts, is in several.
+ * No such paragraph: an error with what the file has.
+ */
+export function runsOfLine(documentXml, line) {
+  const textOf = (xml) => [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join('')
+  const paragraphs = (documentXml.split(/<w:body>/)[1] ?? '').split('</w:p>').slice(0, -1)
+  const paragraph = paragraphs.find((p) => textOf(p) === line)
+  if (paragraph === undefined) throw new Error(`no paragraph of the file reads "${line}": ${JSON.stringify(paragraphs.map(textOf))}`)
+  return [...paragraph.matchAll(/<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g)]
+    .map((m) => ({ text: textOf(m[1]), rPr: m[1].match(/^<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? '' }))
+    .filter((run) => run.text !== '')
+}
+/** Of `wanted` ([name, pattern]), what a run lacks, with that run: '' when every run has all of it. */
+export const lacking = (runs, wanted) => runs.map(({ text, rPr }) => [text, rPr, wanted.filter(([, re]) => !re.test(rPr)).map(([name]) => name)])
+  .filter(([, , names]) => names.length).map(([text, rPr, names]) => `the run "${text}" lacks ${names.join(', ')}: <w:rPr>${rPr}</w:rPr>`).join('; ')
 /** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
 
-export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log, serviceErrors }) {
+/** `part`: only the checks of that part (notebook-parts.mjs), in a notebook of their own; null: all of them, one after the other. */
+export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log, serviceErrors, part: asked = null }) {
+  const names = asked ? checksOf(notebookChecks(), asked) : null
   // NB_ONLY=<regular expression>: while working on one check, only those it matches (a notebook is always opened first)
   const only = process.env.NB_ONLY ? new RegExp(`^notebook: a new notebook|no console errors|${process.env.NB_ONLY}`) : null
   // NB_REPEAT=<regular expression>: the checks it matches run eight times, where the whole scenario meets them (a failure that comes and goes)
   const repeated = process.env.NB_REPEAT ? new RegExp(process.env.NB_REPEAT) : null
   const check = async (name, run) => {
     if (only && !only.test(name)) return
+    if (names && !names.includes(name)) return
     await runCheck(name, run)
     if (repeated?.test(name)) for (let time = 2; time <= 8; time++) await runCheck(`${name} (time ${time})`, run)
   }
+  /** The checks from here on belong to this part (notebook-parts.mjs reads these lines): a new check goes among the ones it stands on. */
+  const part = () => {}
   /** A ribbon tab clicked. The banner of a machine with no library (as the runner) hangs over the tabs: closed first, as a user would. */
   async function closeBanner() {
     const banner = page.locator('.service-banner')
@@ -264,6 +290,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     }, 20_000, 500).catch((e) => { throw new Error(`${e.message}; docx paragraphs: ${JSON.stringify(last?.paragraphs ?? String(last))}`) })
   }
 
+  part('every')
   await check('notebook: a new notebook opens and takes the first key', async () => {
     await page.evaluate(([id, title, dir]) => {
       window.__khTestNotebookBooks = { [id]: { title, categoryPath: [] } }
@@ -308,6 +335,18 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return path.basename(file)
   })
   if (!file) return
+  // a part of its own starts with the lines the typing check leaves (the find in the Pages view looks for one of them)
+  if (asked && asked !== 'text') {
+    await caretToEnd()
+    for (const line of ['בדיקה ראשונה', 'שורה שנייה', 'שלישית']) {
+      await page.keyboard.type(line, { delay: 15 })
+      if (line !== 'שלישית') await page.keyboard.press('Enter')
+    }
+    await settle()
+    await saveAndRead((d) => d.paragraphs[0] === 'א' + HAND_OVER_KEYS + 'בדיקה ראשונה' && d.paragraphs.includes('שורה שנייה') && d.paragraphs.includes('שלישית'), `the start of the part ${asked}`)
+  }
+
+  part('text')
 
   // A font that is not installed ("Frank Ruehl Libre", the notebook's own, on most machines) once had every installed font file read inside the
   // first draw, under the document's lock: 1.1 to 3.2 s here, 50 s once, and the first key waited behind it. Windows is asked for the file now
@@ -908,6 +947,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   }
   const pressRibbon = async (id) => (await ribbonControl(id)).click()
 
+  part('format')
   await check('notebook: Format Painter (Ctrl+Shift+C / V, once, sticky, Esc)', async () => {
     // the ribbon shown for its brush, hidden again at the end: later checks find their inputs in the page (its font size box is one)
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
@@ -1064,20 +1104,20 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = true })
       await ribbon('group-text').waitFor({ timeout: 10_000 })
       const d = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && /<w:strike\/>/.test(x.documentXml), 'font group')
-      const rPr = runPropertiesOf(d.documentXml, 'ABC DEF') ?? ''
-      const want = [
+      const runs = runsOfLine(d.documentXml, 'גופן ABC DEF')
+      const lacks = lacking(runs, [
         ['strike', /<w:strike\/>/], ['subscript', /<w:vertAlign w:val="subscript"\/>/], ['grown size', /<w:sz w:val="\d+"\/>/],
         ['highlight', /<w:highlight w:val="yellow"\/>/], ['color', /<w:color w:val="C00000"\/>/], ['font', /<w:rFonts w:ascii="Arial"[^>]*w:cs="Arial"/],
         ['double underline', /<w:u w:val="double"\/>/],
-      ].filter(([, re]) => !re.test(rPr)).map(([n]) => n)
-      if (want.length) throw new Error(`the run lacks ${want.join(', ')}: <w:rPr>${rPr}</w:rPr>`)
-      const sizes = [...rPr.matchAll(/<w:sz w:val="(\d+)"\/>/g)].map((m) => Number(m[1]))
+      ])
+      if (lacks) throw new Error(lacks)
+      const sizes = [...new Set(runs.map(({ rPr }) => Number(rPr.match(/<w:sz w:val="(\d+)"\/>/)[1])))]
       await idle()
       await selectLine()
       await step('clear all formatting', () => pressRibbon('clear-formatting'))
-      const c = await saveAndRead((x) => !/<w:strike\/>[\s\S]{0,400}ABC DEF/.test(x.documentXml), 'cleared')
-      const cleared = runPropertiesOf(c.documentXml, 'ABC DEF') ?? ''
-      if (/strike|vertAlign|highlight|rFonts|<w:u /.test(cleared)) throw new Error(`clear all formatting left <w:rPr>${cleared}</w:rPr>`)
+      const c = await saveAndRead((x) => x.paragraphs.includes('גופן ABC DEF') && !runsOfLine(x.documentXml, 'גופן ABC DEF').some(({ rPr }) => rPr.includes('<w:strike/>')), 'cleared')
+      const left = runsOfLine(c.documentXml, 'גופן ABC DEF').filter(({ rPr }) => /strike|vertAlign|highlight|rFonts|<w:u /.test(rPr))
+      if (left.length) throw new Error(`clear all formatting left ${left.map(({ text, rPr }) => `"${text}" <w:rPr>${rPr}</w:rPr>`).join('; ')}`)
       // a font set at a caret (nothing selected): back in the text at once, the next key typed there in that font
       await page.keyboard.press('End')
       await sleep(200)
@@ -1663,6 +1703,32 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     }
   })
 
+  await check('notebook: Ctrl+B at the caret, then Enter: both paragraph marks and what is typed next bold (Word)', async () => {
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Control+Space')
+    await page.keyboard.type('שורהרגילה', { delay: 15 })
+    await settle()
+    await page.keyboard.press('Control+b')
+    await settle()
+    const before = await pageParagraphs(page)
+    await page.keyboard.press('Enter')
+    await settle()
+    await page.keyboard.type('שורהבאה', { delay: 15 })
+    await settle()
+    const d = await saveAndRead((x) => x.paragraphs.some((p) => p.endsWith('שורהבאה')), 'bold, then Enter')
+    const markOf = (text) => d.documentXml.split('</w:p>').find((p) => p.includes(text))?.match(/<w:pPr>[\s\S]*?<\/w:pPr>/)?.[0].match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? ''
+    if (!toggleOn(markOf('שורהרגילה'), 'b') || !toggleOn(markOf('שורהבאה'), 'b')) throw new Error(`the paragraph marks are not bold: ${markOf('שורהרגילה')} | ${markOf('שורהבאה')}`)
+    const plain = runPropertiesOf(d.documentXml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/g, ''), 'שורהרגילה'), next = runPropertiesOf(d.documentXml.replace(/<w:pPr>[\s\S]*?<\/w:pPr>/g, ''), 'שורהבאה')
+    if (plain && toggleOn(plain, 'b')) throw new Error(`the line before became bold: ${plain}`)
+    if (!next || !toggleOn(next, 'b')) throw new Error(`the next line is not bold: ${next}`)
+    for (let i = 0; i < 2; i++) { await page.keyboard.press('Control+z'); await settle() }
+    const undone = await pageParagraphs(page)
+    if (JSON.stringify(undone) !== JSON.stringify(before)) throw new Error(`undo of the typing and the Enter: ${JSON.stringify(undone)} want ${JSON.stringify(before)}`)
+    return 'the marks and the next line bold, the line before plain; undone in two steps'
+  })
+
+  part('notes')
   await check('notebook: find & replace, Replace All is one undo step', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -1913,7 +1979,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       ['row-below', [r0, r1, none, r2], 2, 0],
       ['column-right', addedAt(1), 1, 1],      // right to left: the column before stands to the right
       ['column-left', addedAt(2), 1, 2],
-      ['delete-row', [r0, r2], 1, 1],
+      ['delete-row', [r0, r2], 1, 0],          // the first cell of the row after (LibreOffice's fetab.cxx SwFEShell::DeleteRow: FindNextBox from the row's last box)
       ['delete-column', filled.map((r) => [r[0], r[2]]), 1, 1],
     ]
     // Up / Down keep the column (the browser's own move goes to the next cell of the row); out of the table and back into it
@@ -1943,7 +2009,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await caretIn(row, column, '', `${view}: the caret after ${id}`)
       // a key right after it goes into that cell
       await page.keyboard.type('z')
-      const typed = want.map((r) => [...r]); typed[row][column] = row === 1 && column === 1 && id.startsWith('delete') ? `z${typed[row][column]}` : 'z'
+      const typed = want.map((r) => [...r]); typed[row][column] = id.startsWith('delete') ? `z${typed[row][column]}` : 'z'
       await tableIs(typed, `${view}: a key after ${id}`)
       await page.keyboard.press('Control+z')
       await page.keyboard.press('Control+z')
@@ -2637,7 +2703,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await page.keyboard.type('לפני', { delay: 15 })
     await settle()
     const before = (await fdv()).blockCount
-    const shownBefore = (await pageParagraphs(page)).length
+    const shownBefore = await drawnRows(page)
     const wholeBefore = (await fdv()).ownEditsCameBackWhole
     try {
       // edits held back (the test gate): the save and the Enter both wait in the queue, the Enter drawn at once
@@ -2656,15 +2722,21 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await waitFor('the edits done', async () => (await fdv()).editorIdle === true, 30_000)
     await settle()
     const after = (await fdv()).blockCount
-    const shownAfter = await pageParagraphs(page)
+    const rowsAfter = await drawnRowList(page), shownAfter = new Map(rowsAfter)
     if (after !== before + 1) throw new Error(`block count ${before} -> ${after}, expected exactly ${before + 1}`)
     const wholeAfter = (await fdv()).ownEditsCameBackWhole
     if (!(wholeAfter > wholeBefore)) throw new Error(`the Enter's change did not come back whole (${wholeBefore} -> ${wholeAfter}): the path was not raced`)
-    if (shownAfter.length !== shownBefore + 1) throw new Error(`shown rows ${shownBefore} -> ${shownAfter.length}: ${JSON.stringify(shownAfter.slice(-4))}`)
-    const at = shownAfter.indexOf('לפני')
-    if (at < 0 || shownAfter[at + 1] !== 'אחרי') throw new Error(`rows ${JSON.stringify(shownAfter.slice(-4))}`)
+    // the page draws only the rows near the viewport (the scroller takes the far ones off the top as a row comes in): each drawn row is held to its block, up to the last one
+    const drawn = [...shownAfter.keys()].sort((a, b) => a - b), at = [...shownAfter].find(([, text]) => text === 'לפני')?.[0] ?? -1
+    const told = JSON.stringify([...shownAfter].slice(-4))
+    if (drawn.at(-1) !== after - 1 || drawn.length !== after - drawn[0]) throw new Error(`rows drawn ${drawn[0]}..${drawn.at(-1)}, ${drawn.length} of them, in ${after} blocks: ${told}`)
+    if (at < 0 || shownAfter.get(at + 1) !== 'אחרי') throw new Error(`rows ${told}`)
+    if (rowsAfter.length !== shownAfter.size) throw new Error(`${rowsAfter.length} rows drawn for ${shownAfter.size} blocks: ${JSON.stringify(rowsAfter.slice(-6))}`)
+    // no row twice, none lost: those before the Enter stand where they stood, those after it one further
+    const moved = [...shownBefore].filter(([block, text]) => { const now = block <= at ? block : block + 1; return now >= drawn[0] && shownAfter.get(now) !== text })
+    if (moved.length > 0) throw new Error(`rows not where they were: ${JSON.stringify(moved)}; now ${told}`)
     await saveAndRead((d) => { const i = d.paragraphs.indexOf('לפני'); return i >= 0 && d.paragraphs[i + 1] === 'אחרי' }, 'Enter during a save')
-    return `${before} -> ${after} blocks, ${shownBefore} -> ${shownAfter.length} shown rows; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
+    return `${before} -> ${after} blocks, rows ${drawn[0]}..${drawn.at(-1)} drawn; ${wholeAfter - wholeBefore} own edit(s) came back whole; the saved file has the two rows once`
   })
 
   await check('notebook: Ctrl+End while keys still wait in the model goes past them (no key split off)', async () => {
@@ -2936,6 +3008,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `code ${r.typed.code}, data ${JSON.stringify(r.typed.data)}`
   })
 
+  part('format')
   let big = false
   await check('notebook: 50k paragraphs pasted and saved', async () => {
     const lines = Array.from({ length: 50_000 }, (_, i) => `שורה ${i}`).join('\n')
@@ -3269,6 +3342,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `${(await fdv()).blockCount} blocks`
   })
 
+  part('every')
   await check('notebook: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
     if (!r.stdout.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }
@@ -3283,7 +3357,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   // the runner has no library: the home page's library calls fail (not the notebook's doing)
   // the browser's ResizeObserver loop notice is a deferred-delivery report, not a failure (the observers get the sizes next frame)
   const noise = (e) => /ResizeObserver loop completed with undelivered notifications/.test(e) || /no seforim database is configured/.test(e) || (noDictionary && /no spell checking dictionary/i.test(e))
-  // last: its paragraph taller than the viewport hides the rows the checks above read
+  part('text')
+  // last on this notebook: its paragraph taller than the viewport hides the rows the checks above read
   await check('notebook: find in a paragraph taller than the viewport: no scroll when the match shows, centred when not', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -3700,6 +3775,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return `composed at once and 1.5 s after the scroll: in paragraph ${edited + 1} both times, none loose`
   })
 
+  part('breaks')
   await check('notebook: keys beside a page or column break inside a paragraph, and at a page\'s first line (both views)', async () => {
     await openWrittenNotebook(BOOK_ID + 3, 'מחברת מעבר עמוד', BREAK_NOTEBOOK)
     await waitFor('the notebook with breaks drawn', async () => (await pageParagraphs(page)).includes('abcdefgh'), 30_000)
@@ -3707,7 +3783,19 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return checkBreakKeys(page, waitFor)
   })
 
+  await check('notebook: keys beside and inside a tracked insertion and a content control (both views)', async () => {
+    const title = 'מחברת הוספה'
+    await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
+    await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
+      .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
+    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`), scratch).documentXml)
+  })
+
+  part('every')
   await check('notebook: no console errors', async () => {
+    // the spelling check is another part's: whether this machine has the dictionary is asked here
+    if (!noDictionary && consoleErrors.some((e) => /no spell checking dictionary/i.test(e)))
+      noDictionary = await call('spellCheck', { language: 'he', texts: ['בדיקה'] }).then(() => false, (e) => /no spell checking dictionary/i.test(e.message))
     const errors = consoleErrors.filter((e) => !noise(e))
     if (errors.length) throw new Error(errors.join(' | '))
     return 'none'

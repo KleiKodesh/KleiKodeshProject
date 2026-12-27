@@ -2,7 +2,7 @@
  * Notebooks: the book's notebook file, and editing an open .docx through FastDocView (Core
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
-import { serviceCall } from './serviceClient'
+import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
 import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
@@ -16,8 +16,11 @@ export interface FastDocViewEditResult {
   /** The copy's version with this edit in it (FastDocViewBlocks.version) */
   version: number
   caretBlock: number
-  /** 'insertTable' / 'table' / 'splitCell': the caret's place in `caretBlock` */
+  /** 'insertTable' / 'table' / 'splitCell' / 'undo' / 'redo': the caret's place in `caretBlock`; 'join': where the two paragraphs met */
   caretOffset?: number
+  /** 'undo' of an edit `ofSelection`, 'redo' of a format of one: the selection put back starts here and ends at the caret; none: a bare caret */
+  selectionStartBlock?: number | null
+  selectionStartOffset?: number | null
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -27,6 +30,10 @@ export interface FastDocViewEditResult {
   droppedEdits: boolean
   /** `start`: unsaved edits of an earlier session were saved as this separate file (the file was changed outside since). */
   rescuedPath?: string | null
+  /** `start`: the file the copy reads (FastDocViewSummary.fileStamp) */
+  fileStamp?: string | null
+  /** `start`: other versions of the document kept beside it (a save cut short, or another program saving just then), newest first, until `fastDocViewKeptVersions` is told the user knows. */
+  keptVersionPaths?: string[]
   /** 'format': runs left unformatted (inside links, content controls, ...: not formatted yet); tell the user when > 0 */
   unformattedRuns: number
   /** 'format': tables in the range, left unformatted (not formatted yet); tell the user when > 0 */
@@ -39,6 +46,8 @@ export interface FastDocViewEditResult {
   blocksChanged?: FastDocViewBlocksChange[]
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
+  /** 'deleteBeside': how much text the key took, a character's length; 0: a field that is a range of text alone, or nothing (a cell's edge) */
+  deletedLength?: number
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
@@ -56,7 +65,9 @@ export interface FastDocViewBlocksChange {
   renumbered?: { list: number | null; levels: number; first: number; end: number }[] | null
   /** the notes of the blocks from this one on have another number; null: none */
   notesFrom?: number | null
-  /** every block from this one on may read otherwise (a counted field); null: none */
+  /** the counted fields (SEQ, AUTONUM, LISTNUM) of blocks [first, end) may show another number; null: none */
+  counted?: { first: number; end: number } | null
+  /** every block from this one on may read otherwise (a field open over the range's end); null: none */
   renumbersFrom?: number | null
   /** what a field elsewhere may read of the changed blocks is another now */
   isReadElsewhere?: boolean
@@ -79,11 +90,18 @@ export interface FastDocViewSaveResult {
 /** The service's error when the file changed on disk while unsaved edits are held (the copy stays open). */
 export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
 /**
- * The service's error when a format / style edit was refused: `FastDocViewEditRefused:<reason>: detail`, reason one of
- * Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), ChangedOutside (a big
- * file changed on disk during edits), Other.
+ * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`. The reason (data `reason`, FastDocView's DocxEditRefusal)
+ * is the place's: Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), StyleName (a name taken, or no style's name),
+ * NotRectangle and TooManyColumns (table cells), Lists (a damaged numbering part), Other; or the document's, which takes no edit anywhere: ChangedOutside (a big file changed
+ * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB). Data `block`: refusedBlock.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
+export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
+/** The block that refused an edit of many (a Replace All); null: not told, or another error. */
+export const refusedBlock = (error: unknown): number | null => {
+  const block = isEditRefused(error) ? Number(typedServiceError(error)!.data.block ?? -1) : -1
+  return block >= 0 ? block : null
+}
 /** The service's error when an edit's place is past the paragraph's text or runs (the page and the file disagree). */
 export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsideParagraph'
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
@@ -91,38 +109,44 @@ export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 
 export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
-  | { action: 'start' | 'flush' | 'revert' }
+  /** deleted: as revert, once the user deleted the file (edits of other app versions go too) */
+  | { action: 'start' | 'flush' | 'revert' | 'deleted' }
   /** steps: how many at once (a step picked in the undo list), one without it */
   | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
+  /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
   /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
-  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
+  /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the character there, as long as the document says it is. `deletedLength` tells how much text went: 0 for such a field. */
+  | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[] }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean }
+  /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
+  | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
   /**
    * clearFormat: Word's "Clear character formatting" (every direct run property removed first); resetParagraphs: "Clear All
    * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
    * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -149,7 +173,7 @@ export type FastDocViewEditAction =
   /** Layout > Columns (and its dialog): the section of block `block` gets these text columns (twips), one undo step */
   | { action: 'columns'; block: number; endBlock: number; sectionColumns: FastDocViewColumns }
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
-  | { action: 'note'; block: number; ordinal: number; noteId: number; noteEdits: FastDocViewNoteEdit[] }
+  | { action: 'note'; block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
   /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
@@ -444,6 +468,11 @@ export async function notebookFile(folder: string, categoryPath: string[], title
   return (await serviceCall<NotebookFile>('notebookFile', { folder, categoryPath, title, create }))!
 }
 
+/** The versions kept beside the document at `path` (there or missing) the user was not told of yet, newest first; `told`: the user was told of these, never again; `withTold`: all of them. */
+export async function fastDocViewKeptVersions(path: string, told: string[] = [], withTold = false): Promise<string[]> {
+  return (await serviceCall<{ paths: string[] }>('fastDocViewKeptVersions', { path, told, withTold }))!.paths
+}
+
 /** The notebooks folder changed: every notebook moves to the same place under `to`; `skipped` stayed in `from` (already there, or open). */
 export async function moveNotebooks(from: string, to: string): Promise<{ moved: number; skipped: number }> {
   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
@@ -496,6 +525,8 @@ export async function fastDocViewFindPlaces(documentId: string, options: FastDoc
 export interface FastDocViewNoteText {
   /** The note's id: sent back with its edits (refused when the reference points at another note by then). */
   noteId: number
+  /** Each kind counts its own ids. */
+  noteKind?: FastDocViewNoteKind
   /** The note as it is drawn. */
   html: string
   /** Its own paragraphs' texts, as FastDocViewNoteEdit offsets count them; null: a paragraph that is not edited. */
@@ -509,9 +540,14 @@ export async function fastDocViewNoteText(documentId: string, block: number, ord
   return (await serviceCall<FastDocViewNoteText>('fastDocViewNoteText', { documentId, block, ordinal })) ?? NO_NOTE_TEXT
 }
 
-/** The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). */
+/**
+ * The paragraph's text as edit offsets count it (its runs' texts; a tab '\t', a line break '\n'). One whose text is not edited throws what
+ * the edit itself would (FAST_DOC_VIEW_EDIT_REFUSED): the service only answers so, the call did not fail.
+ */
 export async function fastDocViewParagraphText(documentId: string, block: number, keepsCodes = false): Promise<string> {
-  return (await serviceCall<string>('fastDocViewParagraphText', { documentId, block, keepsCodes })) ?? ''
+  const read = await serviceCall<{ text: string; refusedReason?: string | null; refusedMessage?: string | null; refusedKeptAt?: string | null }>('fastDocViewParagraphText', { documentId, block, keepsCodes })
+  if (read?.refusedReason) throw new ServiceError(read.refusedMessage ?? '', FAST_DOC_VIEW_EDIT_REFUSED, { reason: read.refusedReason, ...(read.refusedKeptAt && { keptAt: read.refusedKeptAt }) })
+  return read?.text ?? ''
 }
 
 /**
@@ -552,15 +588,21 @@ export interface FastDocViewSaveCopyResult {
   path: string
   /** the file changed outside so this version no longer fits its other parts: only the text was kept */
   textOnly: boolean
+  /** a big document whose file changed outside: only the text of the paragraphs edited was kept */
+  editedTextOnly: boolean
+  /** the same, and what was changed holds no text (paragraphs deleted or emptied): no file was written, `path` is empty */
+  nothingToKeep: boolean
+  /** Save As: the new file starts with no undo (the old text it needs could not be kept, or only the text was) */
+  undoDropped: boolean
 }
 
 /**
  * The rescue when this version cannot be saved over the file (`cannotOverwrite`): writes the held edited version to a
  * new file beside the notebook; the original is not touched and the edits stay held.
  */
-export async function fastDocViewSaveEditsAsCopy(documentId: string, targetPath?: string): Promise<FastDocViewSaveCopyResult> {
-  // targetPath: Save As - written there (a file there is replaced: the Save dialog asked)
-  return (await serviceCall<FastDocViewSaveCopyResult>('fastDocViewSaveEditsAsCopy', { documentId, ...(targetPath ? { targetPath } : {}) }))!
+/** `targetPath`: Save As - written there (a file there is replaced: the Save dialog asked). `asKept`: beside the file as a kept version, told to the user by the next "start". */
+export async function fastDocViewSaveEditsAsCopy(documentId: string, how: { targetPath?: string; asKept?: boolean } = {}): Promise<FastDocViewSaveCopyResult> {
+  return (await serviceCall<FastDocViewSaveCopyResult>('fastDocViewSaveEditsAsCopy', { documentId, ...how }))!
 }
 
 /** Spell checking (Windows' own checker, Core SpellCheck): the misspelled words of each text, as UTF-16 offsets. */

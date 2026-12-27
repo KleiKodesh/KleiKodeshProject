@@ -5,8 +5,9 @@
 # compares the coordinator's results - what the service sends - on both: the same lines for queries with word
 # distances 3/10/1000 and in order, quoted phrases and alternatives; windows from positions for the rows shown,
 # equal to the own index's text windows (word distance included: the relevance sort's key); in-book substring
-# candidates; a resumed stream; all-matches marks; notebook completion; the relevance key from positions equal to the
-# own index's; and an extra library (a copy of the same books) indexed on its own beside Otzaria's index and searched
+# candidates; a resumed stream; notebook completion; the relevance key from positions equal to the
+# own index's; what the sort inputs cost a search (first batch and whole, without -> with them, same run); and an extra
+# library (a copy of the same books) indexed on its own beside Otzaria's index and searched
 # with it as one stream, against the own index over both.
 name: otzaria-index-real-db
 

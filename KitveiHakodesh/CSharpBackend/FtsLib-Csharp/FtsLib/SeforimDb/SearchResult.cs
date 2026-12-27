@@ -45,11 +45,19 @@ namespace FtsLib.SeforimDb
         /// </summary>
         public FtsDocumentPlacement Placement { get; }
 
-        /// <summary>The line's position in the index (its result order, 1-based); 0 when the result
-        /// did not come off an index walk (FtsSeforimIndex.EvaluateLines).
+        /// <summary>The line's position in the index (its result order, 1-based).
         /// A caller holding results keys them by it: a later search skips held positions and
         /// merges its new results in index order.</summary>
         public long IndexPosition { get; internal set; }
+
+        /// <summary>On an index with positions, when the search was asked for its sort inputs: the words
+        /// between the matched ones in the line's best window (0 = adjacent). Else 0: without positions
+        /// the caller's snippet locate gives it.</summary>
+        public int WordDistance { get; internal set; }
+
+        /// <summary>With <see cref="WordDistance"/>: the index term of each matched word in that window, in
+        /// document order (no context word). Else empty.</summary>
+        public string[] WindowTerms { get; internal set; } = System.Array.Empty<string>();
 
         public SearchResult(long lineId, string bookTitle, string content,
             System.Collections.Generic.IReadOnlyList<

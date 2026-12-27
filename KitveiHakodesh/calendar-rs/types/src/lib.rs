@@ -95,13 +95,13 @@ pub struct Cell {
     pub in_month: bool,
 }
 
-/// One line of a day's extras: the text and its rounding sign ('+', '-' or '').
+/// A special time shown in the day's own row of the week (candle lighting, end of Shabbat, a fast).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Extra {
-    pub text: String,
+pub struct RowTime {
+    pub label: String,
+    pub time: String,
+    /// The rounding sign ('+', '-' or '').
     pub sign: String,
-    /// Candle lighting / havdalah (drawn in the accent colour).
-    pub strong: bool,
 }
 
 /// A day of the week view.
@@ -113,13 +113,16 @@ pub struct WeekRow {
     pub parasha: Option<String>,
     pub holidays: Vec<String>,
     pub chanukah: Option<String>,
-    pub extras: Vec<Extra>,
+    /// The main special times, in time order (every opinion is in the day's zmanim).
+    pub times: Vec<RowTime>,
+    /// Omer, Yom Kippur Katan, Shabbat Mevarchim, molad.
+    pub extras: Vec<String>,
 }
 
 /// A line of the day's zmanim table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ZmanRow {
-    /// The library's name (e.g. "sunrise").
+    /// The library's name (e.g. "sunrise"); empty for a special time.
     pub name: String,
     pub label: String,
     pub time: String,
@@ -127,14 +130,8 @@ pub struct ZmanRow {
     pub missing: bool,
     pub next: bool,
     pub passed: bool,
-}
-
-/// A special-day line (erev Pesach, a minor fast, kiddush levana).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Special {
-    pub label: String,
-    pub time: String,
-    pub sign: String,
+    /// A special time of this day: candle lighting, end of Shabbat, a fast, erev Pesach, kiddush levana.
+    pub special: bool,
 }
 
 /// The picked day's zmanim panel.
@@ -149,7 +146,6 @@ pub struct Day {
     pub tomorrow: bool,
     /// The community's main line per group (library names).
     pub primary: Vec<String>,
-    pub specials: Vec<Special>,
 }
 
 /// A daily-learning line.

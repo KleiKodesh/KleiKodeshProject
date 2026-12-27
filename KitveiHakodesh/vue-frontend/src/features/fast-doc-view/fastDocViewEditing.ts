@@ -26,7 +26,7 @@ export interface FastDocViewEditingSession {
   /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
   drawLocally(first: number, removed: number, texts: [number, string][]): void
   /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once.
-   * Refused for a field or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
+   * A field is one character of it, or its own text (the library's DocxNoteFields). Refused for a field that begins or ends in another paragraph or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
   save(): Promise<void>
@@ -78,8 +78,6 @@ export interface FastDocViewEditingSession {
   handedOver?(caretPlaced: boolean): void
   /** The page could not show the file: its message is to be seen, not the draft over it. */
   openFailed?(): void
-  /** Step 5: formatting (bold, styles...) - an input the editor does not make itself goes here when present. */
-  format?(inputType: string): void
 }
 
 export interface FastDocViewEditorHooks {
@@ -92,6 +90,11 @@ export interface FastDocViewEditorHooks {
 
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */
 export class FastDocViewTextChanged extends Error {}
+
+/** The page refuses an edit itself: its place is not edited, or is not known any more. */
+export class RefusedEdit extends Error {}
+/** Its place was read from a row that does not show the file's text yet. */
+export class RefusedAsNotDrawn extends RefusedEdit {}
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}

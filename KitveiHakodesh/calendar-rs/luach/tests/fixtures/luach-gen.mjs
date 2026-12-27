@@ -4,7 +4,8 @@
 //   MODE=full SHARD=0..5: every day of one century, 1800-2400 (GitHub Actions)
 // OUT = output file. The logic below copies the widget's (vue-frontend/src/features/hebrew-calendar:
 // useWeeklyView.ts buildWeek, MonthlyView.vue, isShownModernHoliday.ts, the label helpers), without
-// the times, and hebrewCalendarLearning.ts getDailyLearning; with one fix: on Yom Kippur Katan the day's name is shown, not the fast's end time.
+// the times, and hebrewCalendarLearning.ts getDailyLearning, and the fast days of fastTimes.ts fastEdges:
+// unlike hebcal, a fast on a Friday has its end too.
 import { writeFileSync } from 'node:fs'
 import { HDate, HebrewCalendar, Location, flags, Event, gematriya, getSedra, Locale } from '@hebcal/core'
 import * as learning from '@hebcal/learning'
@@ -23,6 +24,7 @@ const isShownEvent = (e) => !(e.getFlags() & flags.MODERN_HOLIDAY) || SHOWN_MODE
 const strip = (s) => s.replace(/[֑-ֽֿ-ׇ]/g, '')
 const dayGem = (hd) => (hd.renderGematriya().split(' ')[0] ?? String(hd.getDate())).replace(/[׳״]/g, '')
 const yearGem = (hd) => hd.renderGematriya().split(' ').pop()
+const FAST_ENDS = strip(new Event(new HDate(), 'Fast ends', flags.MINOR_FAST).renderBrief('he'))
 const YK_FAST_BEGINS = strip(new Event(new HDate(), 'Fast begins', flags.MAJOR_FAST).render('he'))
 
 // ── hebrewCalendarLearning.ts (copied; errors give null, as there) ──────────────
@@ -191,21 +193,30 @@ function homeItems(hebrewDate) {
 
 const LOCATIONS = { true: Location.lookup('Jerusalem'), false: Location.lookup('New York') }
 
-function weekDay(hd, dayEvents) {
-  const d = { holidays: [], parasha: null, candles: false, havdalah: false, omer: null, chanukahCandles: null,
+// shabbatEnd.ts isHoly / holyDayEdges.
+function isHoly(hd, il) {
+  return hd.getDay() === 6 || (HebrewCalendar.getHolidaysOnDate(hd, il) ?? []).some((e) => (e.getFlags() & flags.CHAG) !== 0)
+}
+function holyDayEdges(hd, il) {
+  const today = isHoly(hd, il)
+  const tonight = isHoly(hd.next(), il)
+  const day = hd.getDay()
+  return { candles: !tonight ? null : today && day !== 5 ? 'afterNightfall' : 'beforeSunset', ends: today && (!tonight || day === 6) }
+}
+
+function weekDay(hd, dayEvents, il) {
+  const d = { holidays: [], parasha: null, ...holyDayEdges(hd, il), omer: null, chanukahCandles: null,
     shabbatMevarchim: null, molad: null, yomKippurKatan: null, fastStart: null, fastEnd: null }
   for (const e of dayEvents) {
-    if (!isShownEvent(e)) continue
+    if (!isShownEvent(e) || e.getDesc() === 'Candle lighting' || e.getDesc() === 'Havdalah') continue
     const f = e.getFlags()
     if (f & flags.PARSHA_HASHAVUA) d.parasha = strip(e.render('he')).replace(/^פרשת\s+/, '')
-    else if (f & flags.LIGHT_CANDLES) d.candles = true
-    else if (f & flags.YOM_TOV_ENDS || f & flags.LIGHT_CANDLES_TZEIS) d.havdalah = true
     else if (f & flags.OMER_COUNT) d.omer = strip(e.render('he'))
     else if (f & flags.CHANUKAH_CANDLES) d.chanukahCandles = strip(e.render('he'))
     else if (f & flags.SHABBAT_MEVARCHIM) d.shabbatMevarchim = strip(e.render('he'))
     else if (f & flags.MOLAD) d.molad = strip(e.render('he'))
     else if (f & flags.YOM_KIPPUR_KATAN) {
-      // The fix: hebcal's fast start / end events of the day also carry this flag.
+      // hebcal's fast start / end events of the day also carry this flag.
       if (e.getDesc() !== 'Fast begins' && e.getDesc() !== 'Fast ends') d.yomKippurKatan = strip(e.render('he'))
     } else if (f & flags.MINOR_FAST || f & flags.MAJOR_FAST) {
       const desc = e.getDesc()
@@ -215,10 +226,11 @@ function weekDay(hd, dayEvents) {
         if (edge === 'end') d.fastEnd = fast
         else d.fastStart = fast
       } else d.holidays.push(strip(e.render('he')))
-    } else if (f & (flags.CHAG | flags.MINOR_FAST | flags.MAJOR_FAST | flags.ROSH_CHODESH | flags.SPECIAL_SHABBAT | flags.MODERN_HOLIDAY | flags.CHOL_HAMOED | flags.MINOR_HOLIDAY)) {
+    } else if (f & (flags.CHAG | flags.MINOR_FAST | flags.MAJOR_FAST | flags.ROSH_CHODESH | flags.SPECIAL_SHABBAT | flags.MODERN_HOLIDAY | flags.CHOL_HAMOED | flags.MINOR_HOLIDAY | flags.LIGHT_CANDLES)) {
       d.holidays.push(strip(e.render('he')))
     }
   }
+  if (d.fastStart?.[1] === 'minorStart' && hd.getDay() === 5 && hd.getMonth() !== 1) d.fastEnd = [FAST_ENDS, 'end']
   if (hd.getMonth() === 7 && hd.getDate() === 9) d.fastStart = [YK_FAST_BEGINS, 'majorStart']
   return d
 }
@@ -258,7 +270,7 @@ function days(a, b, keep, out) {
       for (let abs = start; abs <= end; abs++) {
         if (!keep(abs)) continue
         const hd = new HDate(abs)
-        out.push({ abs, il, week: weekDay(hd, week.get(abs) ?? []), month: monthCell(month.get(abs) ?? []),
+        out.push({ abs, il, week: weekDay(hd, week.get(abs) ?? [], il), month: monthCell(month.get(abs) ?? []),
           dayGem: dayGem(hd), yearGem: yearGem(hd), learning: il ? getDailyLearning(hd) : undefined, items: il ? homeItems(hd) : undefined })
       }
     }

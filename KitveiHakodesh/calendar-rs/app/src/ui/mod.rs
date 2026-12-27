@@ -30,7 +30,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use crate::model::{self, Line, Settings, Special, Ymd, ZmanRow};
+use crate::model::{self, Line, Settings, Ymd, ZmanRow};
 use crate::system;
 use gfx::{Canvas, Fonts, Theme};
 
@@ -99,10 +99,8 @@ pub struct App {
     selected: Ymd,
     today: Ymd,
     cells: Vec<model::Cell>,
-    /// The selected day's week (the week view; the side panel's candle lighting and fasts).
+    /// The selected day's week (the week view; the side panel's omer, molad...).
     week: Vec<model::WeekRow>,
-    /// The selected day's special lines (erev Pesach, a fast, kiddush levana).
-    specials: Vec<Special>,
     zmanim: Vec<ZmanRow>,
     /// The week must be computed again (place or community changed).
     week_stale: bool,
@@ -232,7 +230,6 @@ impl App {
         self.zmanim = day.zmanim;
         self.tomorrow = day.tomorrow;
         self.primary = day.primary;
-        self.specials = day.specials;
         let start = model::add_days(self.selected, -(model::day_of_week(self.selected) as i64));
         if self.week.first().map(|r| r.date) != Some(start) || self.week_stale {
             self.week = model::week_rows(&self.settings, start);
@@ -1137,7 +1134,6 @@ pub fn run() {
             cells: Vec::new(),
             week: Vec::new(),
             week_stale: false,
-            specials: Vec::new(),
             zmanim: Vec::new(),
             place_path: String::new(),
             day_title: String::new(),

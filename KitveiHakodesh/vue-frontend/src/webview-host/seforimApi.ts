@@ -911,16 +911,27 @@ export async function isScopeWithin(
   })).within
 }
 
-/** Held results' lines rebuilt under other settings, no search (see FtsEvaluateResult). */
-export async function ftsEvaluateLines(args: {
-  query: string, lineIds: number[], maxWordDistance: number, requireOrdered: boolean, contextWords: number,
-  /** Each line's hit index position (in lineIds' order): on Otzaria's shared index it finds the hit's window. */
-  positions?: number[],
-  /** Only what the relevance sort reads (an index with positions): each hit's word distance and its marks'
-   *  term ids as (0, 0, term) triples, from the positions with no text. */
-  relevanceOnly?: boolean,
-}): Promise<{ hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[] }> {
-  return serviceCall('ftsEvaluateLines', args)
+/** Held results' lines marked with their search's saved matcher (the stream's `matcher`): their snippets, read off
+ *  their text alone, and those texts - no search, and no index, whatever became of it. A line that is gone or does not
+ *  match is absent. `refused`: the matcher is damaged or of another engine version. */
+export async function ftsMarkLines(args: { matcher: Uint8Array, lineIds: number[], contextWords: number }): Promise<{
+  hits: import('@/features/full-text-search/fullTextSearchTypes').FullTextSearchResult[], terms: string[],
+  snippetTexts?: FtsSnippetText[], refused?: boolean,
+}> {
+  return serviceCall('ftsMarkLines', args)
+}
+
+/** Where a hit's marked words - its (start, length, termId) triples - stand in its stored line: `marks` in the
+ *  line's raw text, `noteIndex` the footnote holding one of them (-1 = none). Otzaria's shared index reads a line
+ *  and its footnotes as one text, so there the hit's own offsets are not the line's. */
+export async function ftsHitPlace(lineId: number, marks: number[]): Promise<{ noteIndex: number, marks: number[] }> {
+  return serviceCall('ftsHitPlace', { lineId, marks })
+}
+
+/** The identity of the full-text index a search now would read (the search stream's indexStamp); null while none
+ *  is ready. */
+export async function ftsIndexStamp(): Promise<string | null> {
+  return (await serviceCall<{ stamp?: string | null }>('ftsIndexStamp', {})).stamp ?? null
 }
 
 /** Title and catalog path of the given books; ids the library does not have are absent. */

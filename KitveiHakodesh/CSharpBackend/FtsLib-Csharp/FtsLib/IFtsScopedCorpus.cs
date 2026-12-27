@@ -13,7 +13,7 @@ namespace FtsLib
     /// </summary>
     public interface IFtsScopedCorpus : IFtsOrderedCorpus
     {
-        /// <summary>Each block's scope keys, by block id. A block that is absent carries none.</summary>
+        /// <summary>EVERY block's scope keys, by block id; a block without keys has an empty list.</summary>
         IReadOnlyDictionary<long, IReadOnlyList<string>> BlockScopeKeys();
     }
 }

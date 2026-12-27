@@ -260,6 +260,12 @@
     "journalDoubt": "An unfinished save was found but the file could not be checked safely. The file was not changed.",
     "noFile": "This document has no file to save into. Use Save as."
   },
+  "readOnly": {
+    "title": "This file is read-only",
+    "desc": "Windows marks this file as read-only, so the changes cannot be saved into it.\nRemove the mark and save, or save a copy under another name?",
+    "clear": "Remove and save",
+    "saveCopy": "Save a copy..."
+  },
   "saveAndPrint": "Save and print",
   "cancelPrint": "Cancel printing",
   "pageOfCount": "({page} of {count})",

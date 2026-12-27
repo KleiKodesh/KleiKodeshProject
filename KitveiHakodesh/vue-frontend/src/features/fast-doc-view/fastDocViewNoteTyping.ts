@@ -5,6 +5,7 @@
 import { computed } from 'vue'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
+import { pastedTextLines } from './fastDocViewPasteText'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { NotePlace } from './fastDocViewNoteText'
 import type { FastDocViewNoteField, NoteRange } from './useFastDocViewNoteField'
@@ -80,7 +81,7 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     },
     pasteText: (text: string) => {
       const field = note()
-      if (field) void field.paste(field.selection(), text.replace(/\r\n?/g, '\n').split('\n'))
+      if (field) void field.paste(field.selection(), pastedTextLines(text))
       else editor.pasteText(text)
     },
     cutSelection: () => { const field = note(); if (field) field.cut(); else editor.cutSelection() },

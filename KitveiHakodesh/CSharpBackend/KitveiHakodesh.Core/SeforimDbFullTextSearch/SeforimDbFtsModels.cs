@@ -18,16 +18,21 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     {
         public long LineId { get; set; }
         public long BookId { get; set; }
-        /// <summary>The line's position in the index (result order); 0 for a hit of
-        /// EvaluateLines. The page keys held results by it: a later search skips them
+        /// <summary>The line's position in the index (result order); 0 for a line
+        /// marked by itself (<see cref="FtsMarkedLines"/>). The page keys held results by it: a later search skips them
         /// (skipPositions) and new hits merge in by it.</summary>
         public long IndexPosition { get; set; }
 
         public int Score { get; set; }
 
-        /// <summary>Word distance of the tightest window (0 = query words adjacent). The
+        /// <summary>Word distance of the window tightest in words (0 = query words adjacent). The
         /// frontend's relevancy sort key.</summary>
         public int WordDistance { get; set; }
+
+        /// <summary>The term id of each matched word in that window, document order, no context word (so never
+        /// the context setting): what the relevance sort reads of exactness and typed order. The same rule
+        /// on an index with positions and without. The page turns it into two bits when the hit arrives.</summary>
+        public int[] SortTerms { get; set; } = System.Array.Empty<int>();
 
         /// <summary>
         /// The snippet DESCRIPTOR — not its HTML — located once, by the search's own check,
@@ -38,6 +43,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         /// "…" on each cut side. A <see cref="SnippetFlagShort"/> window additionally gets plain
         /// context from the neighbour lines around it — presentation only, never part of the
         /// descriptor. Keep in step with the page's fullTextSearchSnippets.ts.
+        /// <see cref="SnippetEnd"/> 0: no descriptor yet - on an index with positions (Otzaria's) the engine decides the
+        /// hit without its text, and its line is marked when its row is shown (ftsMarkLines, with the search's matcher);
+        /// its <see cref="WordDistance"/> and <see cref="SortTerms"/> are final.
         /// </summary>
         /// <remarks>Raw char offsets of the rendered window in the matched line's text.</remarks>
         public int SnippetStart { get; set; }
@@ -62,14 +70,6 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public const int SnippetFlagLeadingEllipsis = 1;
         public const int SnippetFlagTrailingEllipsis = 2;
         public const int SnippetFlagShort = 4;
-        /// <summary>The hit carries no descriptor yet: on an index with positions (Otzaria's) the engine decided
-        /// the hit from the index positions and its window is located when its row is shown (ftsEvaluateLines,
-        /// with <see cref="IndexPosition"/>).</summary>
-        public const int SnippetFlagPending = 8;
-        /// <summary>The hit comes from an index with positions: the relevance sort reads its word distance and
-        /// matched terms from the positions (ftsEvaluateLines with RelevanceOnly), for every hit alike, never its
-        /// text.</summary>
-        public const int SnippetFlagPositions = 16;
 
         // Hit -> source (issue #13): a hit in a virtual notes book (LineId >= 2^52, see
         // SeforimDb.SeforimDbNoteIds) opens its SOURCE line with the note shown. Derived from
@@ -128,13 +128,17 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public List<int>? AtBookIds { get; set; }
     }
 
-    /// <summary>EvaluateLines: the given lines' hits (those that still match) with the term
-    /// table their marks index into.</summary>
+    /// <summary>ftsMarkLines: the given lines' snippets (those whose text matches) with the term table their marks
+    /// index into, and the texts to show them by.</summary>
     [MessagePackObject(keyAsPropertyName: true)]
-    public sealed class FtsEvaluateResult
+    public sealed class FtsMarkedLines
     {
         public List<FtsHit> Hits { get; set; } = new();
         public List<string> Terms { get; set; } = new();
+        public List<FtsSnippetText> SnippetTexts { get; set; } = new();
+        /// <summary>The matcher's bytes are damaged or another engine version's: nothing is marked, the caller searches
+        /// again and keeps the new search's.</summary>
+        public bool Refused { get; set; }
     }
 
     public sealed class FtsTermTable
@@ -185,6 +189,9 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
     {
         public bool IsReady { get; set; }
         public bool IsIndexing { get; set; }
+        /// <summary>The searchable index is being changed, by this program or another one that shares it: each commit
+        /// is another index for held results, so the caller compares them once this is over.</summary>
+        public bool IsUpdating { get; set; }
         public double Percentage { get; set; }
         public int ProcessedChunks { get; set; }
         public int TotalChunks { get; set; }
@@ -268,6 +275,8 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public List<FtsHit> Results { get; set; } = new List<FtsHit>();
         /// <summary>The matched-term strings the hits' mark term ids index into.</summary>
         public List<string> Terms { get; set; } = new List<string>();
+        /// <summary>As <see cref="FtsStreamChunk.Matcher"/>.</summary>
+        public byte[]? Matcher { get; set; }
         /// <summary>Snippet texts for the FIRST hits, so the page can render their snippets
         /// without a fetch. Per result set, never per hit — hits stay numbers only. See
         /// <see cref="FtsStreamChunk.SnippetTexts"/>.</summary>
@@ -304,10 +313,22 @@ namespace KitveiHakodesh.Core.SeforimDbFullTextSearch
         public List<FtsSnippetText>? SeedReferences { get; set; }
         public bool Done { get; set; }
         public string? Error { get; set; }
-        /// <summary>A RESUMED search (ftsSearchStream's resumeAfterLineId) whose resume line could
-        /// not be placed any more, so the service runs it from the start instead: the receiver
-        /// drops the hits it had. Set on the first frame only.</summary>
+        /// <summary>The identity of the index snapshot this search reads (<see cref="FtsLib.FtsSnapshot.Stamp"/>),
+        /// once, on a frame before the first results. The receiver keeps it with the results: the hits'
+        /// <see cref="FtsHit.IndexPosition"/> and the result set itself hold for this stamp only.</summary>
+        public string? IndexStamp { get; set; }
+        /// <summary>On the <see cref="IndexStamp"/> frame: the search's matcher (<see cref="FtsLib.FtsSnapshot.Matcher"/>),
+        /// kept with the results: every row shown later is marked with it (ftsMarkLines). Null: nothing can match.</summary>
+        public byte[]? Matcher { get; set; }
+        /// <summary>On the <see cref="IndexStamp"/> frame: the index changed since the results the caller holds
+        /// (ftsSearchStream's indexStamp), so the search runs from the start: the receiver drops them.</summary>
         public bool Restarted { get; set; }
+        /// <summary>The last frame of a search that a change of the index stopped before it was done: what was sent
+        /// is only a part. The receiver runs the search again once the index is ready.</summary>
+        public bool Stopped { get; set; }
+        /// <summary>The last frame of a search that a newer one ended before it was done: what was sent is only a part.
+        /// The receiver, if it still shows this search, goes on with it after the newer one (afterOthers).</summary>
+        public bool Superseded { get; set; }
         /// <summary>What the engine is doing right now (stable ASCII key: validate, rewrite,
         /// parse, expand, lookup, fetch, snippets, enrich). Until the first results frame, a
         /// stage change is a frame of its own carrying no results; after it, the latest stage

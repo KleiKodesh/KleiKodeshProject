@@ -269,6 +269,8 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEditsAsCopy(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveCopyArgs>(req.Args))));
                 case "fastDocViewSaveEdits":
                     return RpcResponse.Ok(MsgPack.Ser(fastDocViewDocuments.SaveEdits(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewSaveEditsArgs>(req.Args))));
+                case "fastDocViewKeptVersions":
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.FastDocView.FastDocViewKeptVersions.Ask(MsgPack.De<global::KitveiHakodesh.Core.FastDocView.FastDocViewKeptVersionsArgs>(req.Args))));
                 // A book's notebook file under the user's notebooks folder; made (folders + empty notebook) on the first typed character.
                 case "notebookFile":
                     return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.Notebooks.NotebookFiles.Locate(MsgPack.De<global::KitveiHakodesh.Core.Notebooks.NotebookFileArgs>(req.Args))));
@@ -597,7 +599,8 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<WritePdfTailArgs>(req.Args);
                     if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
-                    string? writeError = PdfIncrementalSaveWriter.WriteTail(full, a.Offset, a.Tail, a.Anchor, a.Length);
+                    string? writeError = PdfReadOnlyMark.Write(full, a.ClearReadOnly,
+                        () => PdfIncrementalSaveWriter.WriteTail(full, a.Offset, a.Tail, a.Anchor, a.Length));
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
                         ? new OkOrErrorResult { Ok = true }
                         : new OkOrErrorResult { Error = writeError }));
@@ -675,7 +678,8 @@ public sealed class Dispatcher(
                     var a = MsgPack.De<WritePdfFileArgs>(req.Args);
                     if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Error = error }));
-                    string? writeError = PdfFileWriter.Write(full, a.Bytes, mustExist: true);
+                    string? writeError = PdfReadOnlyMark.Write(full, a.ClearReadOnly,
+                        () => PdfFileWriter.Write(full, a.Bytes, mustExist: true));
                     return RpcResponse.Ok(MsgPack.Ser(writeError is null
                         ? new OkOrErrorResult { Ok = true }
                         : new OkOrErrorResult { Error = writeError }));
@@ -986,7 +990,7 @@ public sealed class Dispatcher(
                     // The folder picker, then the engine's check-only plan of the folder (the page shows it before installing).
                     var a = MsgPack.De<global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderArgs>(req.Args);
                     string? folder = string.IsNullOrEmpty(a?.MirrorDir)
-                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync("Semantic vectors folder (Otzaria mirror)")
+                        ? await global::KitveiHakodesh.Core.LocalFiles.NativeFolderPicker.PickAsync(a?.Title ?? "")
                         : a!.MirrorDir;
                     if (folder == null) return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.SemanticSearch.SemanticFolderPlan()));
                     return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => semantic.CheckFolder(folder, ct), ct)));
@@ -1000,7 +1004,8 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticRemoveResult();
                     try { r.Freed = await Task.Run(semantic.Remove, ct); }
-                    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { r.Error = ex.Message; }
+                    catch (global::KitveiHakodesh.Core.SemanticSearch.SemanticRefusedException ex) { r.ErrorCode = ex.Code; r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { r.ErrorCode = "inUse"; r.Error = ex.Message; }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
                 case "semanticResetFolder":
@@ -1031,7 +1036,7 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticFeedbackSendResult();
                     try { r.Sent = await semantic.SendFeedbackAsync(); }
-                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException) { (r.ErrorCode, r.Error) = (SemanticFeedbackSendResult.CodeOf(ex), ex.Message); }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
                 // "Report a mistake": posted by the service, the collector has no CORS headers.
@@ -1045,7 +1050,7 @@ public sealed class Dispatcher(
                 {
                     var r = new SemanticFeedbackSendResult();
                     try { await semantic.DeleteFeedbackAsync(); }
-                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { r.Error = ex.Message; }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { (r.ErrorCode, r.Error) = (SemanticFeedbackSendResult.CodeOf(ex), ex.Message); }
                     return RpcResponse.Ok(MsgPack.Ser(r));
                 }
 
@@ -1996,13 +2001,23 @@ public sealed class Dispatcher(
                         fts.Coordinator, seforim.Queries, a)));
                 }
 
-                // Held results' lines rebuilt under changed settings (context size, a smaller word
-                // distance) for the rows a page shows - no search.
-                case "ftsEvaluateLines":
+                // The rows a page shows marked with their search's saved matcher - no search, no index.
+                case "ftsMarkLines":
                 {
-                    var a = MsgPack.De<FtsEvaluateLinesArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(fts.EvaluateLines(a.Query ?? "", a.LineIds ?? new(), a.MaxWordDistance, a.RequireOrdered, a.ContextWords, a.Positions, a.RelevanceOnly)));
+                    var a = MsgPack.De<FtsMarkLinesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.MarkLines(a.Matcher ?? Array.Empty<byte>(), a.LineIds ?? new(), a.ContextWords)));
                 }
+
+                // A clicked or previewed hit: where its marked words stand in the stored line and its footnotes.
+                case "ftsHitPlace":
+                {
+                    var a = MsgPack.De<FtsHitPlaceArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(fts.HitPlace(a.LineId, a.Marks ?? new())));
+                }
+
+                // The identity of the index now: cached results of another one are searched again.
+                case "ftsIndexStamp":
+                    return RpcResponse.Ok(MsgPack.Ser(new FtsIndexStampResult { Stamp = fts.IndexStamp() }));
 
                 // Notebook autocomplete: the words that follow the text before the caret (Core
                 // SeforimDbFtsCompletion). A newer call from the same editor cancels this one.
@@ -2228,6 +2243,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.Ocr.PdfOcrAreaResult { Text = text }));
                 }
 
+                // What the indexes hold under a search's folders, as one text (a restored tab searches again only when it differs).
+                case "userSpaceFolderIndexStamp":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexSearchArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexStampResult
+                    {
+                        Stamp = await userSpaceFolderIndexes.StampAsync(a.Folders ?? new(), ct),
+                    }));
+                }
+
+                // The index holding a changed file takes it in; answers when that is over ("search again" waits for it).
+                case "userSpaceFolderIndexUpdateFile":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFileArgs>(req.Args);
+                    await userSpaceFolderIndexes.UpdateFileAsync(a.Path ?? "", ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new PongResult()));
+                }
+
                 case "userSpaceFolderIndexStatus":
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.StatusAsync()));
 
@@ -2354,9 +2387,10 @@ public sealed class Dispatcher(
                 var a = MsgPack.De<FtsSearchStreamArgs>(req.Args);
                 await fts.StreamSearch(
                     a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords,
-                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterLineId,
+                    chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct, a.ResumeAfterPosition,
                     selection: a.Selection, atBookIds: a.AtBookIds,
-                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions);
+                    searchedScopes: a.SearchedScopes, skipPositions: a.SkipPositions,
+                    indexStamp: a.IndexStamp, afterOthers: a.AfterOthers);
                 return true;
             }
 
@@ -2369,7 +2403,7 @@ public sealed class Dispatcher(
                 await global::KitveiHakodesh.Core.SemanticSearch.CombinedSearch.StreamAsync(a.Query ?? "", a.Selection, a.AtBookIds,
                     semantic.Search,
                     emit => fts.StreamSearch(a.Query ?? "", a.MaxWordDistance, a.RequireOrdered, a.ContextWords, emit, ct,
-                        selection: a.Selection, atBookIds: a.AtBookIds),
+                        selection: a.Selection, atBookIds: a.AtBookIds, afterOthers: a.AfterOthers),
                     chunk => writeFrame(RpcResponse.Ok(MsgPack.Ser(chunk))), ct);
                 return true;
             }

@@ -27,8 +27,12 @@ public sealed partial class SeforimDbFtsIndexCoordinator
     /// it again once the build is done).</summary>
     private void ReleaseOtzariaEngine()
     {
-        // closed, not only dropped: the build deletes the folder's files (Windows refuses while a handle is open)
-        lock (_lock) _engine?.Invalidate(close: true);
+        // closed, not only dropped: the build deletes the folder's files (Windows refuses while a handle is open).
+        // Not under a running search; OtzariaSharedIndex marked it not ready first, so none starts.
+        StopSearches();
+        SeforimDbFtsEngine? engine;
+        lock (_lock) engine = _engine;
+        engine?.Invalidate(close: true);
     }
 
     private OtzariaSharedIndex? OtzariaFor(string? databasePath)
@@ -43,7 +47,14 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         if (folder == null) return null;
         _log(FtsIndexLogLevel.Information, "FTS: the library is Otzaria's; searching Otzaria's index at " + folder, null);
         // extra libraries: their own index beside the app, in Otzaria's format, searched with Otzaria's as its peer
-        return new OtzariaSharedIndex(databasePath!, folder, _log, NotifyProgress, ReleaseOtzariaEngine,
+        bool wasReady = false;
+        return new OtzariaSharedIndex(databasePath!, folder, _log, () =>
+            {
+                bool ready = Ready;
+                if (ready && !Volatile.Read(ref wasReady)) WarmInBackground();
+                Volatile.Write(ref wasReady, ready);
+                NotifyProgress();
+            }, ReleaseOtzariaEngine,
             OtzariaExtrasIndex.FolderFor(_indexPath), () => { lock (_lock) return _libraries; });
     }
 
@@ -58,6 +69,7 @@ public sealed partial class SeforimDbFtsIndexCoordinator
             IsReady = o.IsReady,
             // a per-book update runs under a searchable index: only a build (or the wait for Otzaria's) shows
             IsIndexing = o.IsWorking && !o.IsReady,
+            IsUpdating = o.IsUpdating,
             Percentage = total > 0 ? Math.Round(100.0 * done / total, 1) : 0,
             ProcessedChunks = (int)Math.Min(int.MaxValue, done),
             TotalChunks = (int)Math.Min(int.MaxValue, total),
@@ -86,17 +98,24 @@ public sealed partial class SeforimDbFtsIndexCoordinator
         // an extra library added, removed or changed: the engine reads the new set; the step rebuilds their index
         var libraries = _currentLibraries();
         bool changed = false;
+        SeforimDbFtsEngine? dropped = null;
         lock (_lock)
         {
             if (!SeforimDbFtsLibrarySet.SameLibraries(libraries, _libraries))
             {
                 _libraries = libraries;
-                _engine?.Invalidate(close: true);
+                dropped = _engine;
                 _engine = null;
                 changed = true;
             }
         }
-        if (changed) _otzaria!.ExtrasChanged();
+        if (changed) _otzaria!.ExtrasChanged();   // not ready first: no search starts on the old index
+        // closed before the step below replaces the extras' folder, once no search reads it any more
+        if (dropped != null)
+        {
+            StopSearches();
+            dropped.Dispose();
+        }
         _otzaria!.Refresh();
         NotifyProgress();
         return true;

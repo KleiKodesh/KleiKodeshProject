@@ -450,21 +450,29 @@ public sealed class FtsSnippetTextsArgs
     public List<long>? ShortLineIds { get; set; }
 }
 
-/// <summary>ftsEvaluateLines: held results' lines rebuilt under the given settings, no search.</summary>
+/// <summary>ftsMarkLines: held results' lines marked with their search's matcher, no search.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class FtsEvaluateLinesArgs
+public sealed class FtsMarkLinesArgs
 {
-    public string? Query { get; set; }
+    /// <summary>The matcher of the search the lines are results of (FtsStreamChunk.Matcher).</summary>
+    public byte[]? Matcher { get; set; }
     public List<long>? LineIds { get; set; }
-    /// <summary>Each line's hit index position (FtsHit.IndexPosition), in the order of LineIds: on Otzaria's
-    /// shared index it finds the hit in its search's session, whose positions decide the window. Optional.</summary>
-    public List<long>? Positions { get; set; }
-    public int MaxWordDistance { get; set; } = 10;
-    public bool RequireOrdered { get; set; }
     public int ContextWords { get; set; } = 8;
-    /// <summary>Only what the relevance sort reads (an index with positions): each hit's word distance and the
-    /// term ids of its marks as (0, 0, term) triples, from the positions with no text. Needs Positions.</summary>
-    public bool RelevanceOnly { get; set; }
+}
+
+/// <summary>ftsHitPlace: where a hit's marks, (start, length, termId) triples, stand in its stored line.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FtsHitPlaceArgs
+{
+    public long LineId { get; set; }
+    public List<int>? Marks { get; set; }
+}
+
+/// <summary>ftsIndexStamp: the identity of the index a search now would read; null while none is ready.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FtsIndexStampResult
+{
+    public string? Stamp { get; set; }
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -474,8 +482,12 @@ public sealed class FtsSearchStreamArgs
     public int MaxWordDistance { get; set; } = 10;
     public bool RequireOrdered { get; set; }
     public int ContextWords { get; set; } = 8;
-    /// <summary>Resume after this line (the last hit the caller holds); 0 = from the start.</summary>
-    public long ResumeAfterLineId { get; set; }
+    /// <summary>Resume after this index position (the last hit the caller holds); 0 = from the start.</summary>
+    public long ResumeAfterPosition { get; set; }
+    /// <summary>The indexStamp frame's value of the results the caller holds (with ResumeAfterPosition,
+    /// SkipPositions or SearchedScopes). The index changed since: all three are ignored - Selection and AtBookIds
+    /// are searched whole, from the start - and that frame says restarted. Null = nothing held.</summary>
+    public string? IndexStamp { get; set; }
     /// <summary>The search filter's book selection rules: only the books they select are searched
     /// (inside the index). Null / empty = the whole library.</summary>
     public List<global::KitveiHakodesh.Core.SeforimDb.BookSelectionRule>? Selection { get; set; }
@@ -488,6 +500,8 @@ public sealed class FtsSearchStreamArgs
     /// <summary>Index positions the caller already holds (bitmap: bit p of byte p / 8): skipped
     /// before any check - a search with loosened settings checks only what did not pass before.</summary>
     public byte[]? SkipPositions { get; set; }
+    /// <summary>A search that goes on, or runs again, by itself: it waits for the running one instead of ending it.</summary>
+    public bool AfterOthers { get; set; }
     // Spelling variants / related forms are per word, in the query: '^' / '+'.
 }
 

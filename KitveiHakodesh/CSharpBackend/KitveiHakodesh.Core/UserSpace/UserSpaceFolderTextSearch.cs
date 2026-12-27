@@ -35,6 +35,8 @@ public sealed class UserSpaceFolderTextSearchPreview
     // Set by the indexed folder search only (UserSpaceFolderIndexSearch); the no-index search leaves the defaults.
     /// <summary>The note's index among the document's notes (body order); -1 for body text.</summary>
     public int NoteIndex { get; set; } = -1;
+    /// <summary>The file changed (or was deleted) since the search read its index: <see cref="Text"/> stays empty.</summary>
+    public bool IsFileChanged { get; set; }
     /// <summary>A PDF page hit: <see cref="BlockIndex"/> is the page number (1-based).</summary>
     public bool IsPdfPage { get; set; }
     /// <summary>The engine's snippet score (raw span of the tightest window, smaller = closer).</summary>

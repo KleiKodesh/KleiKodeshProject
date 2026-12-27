@@ -13,7 +13,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField } from './fastDocViewEditableParts'
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
@@ -466,6 +466,7 @@ export function useFastDocViewNoteField(options: {
     if (caretFormat && (!samePlace(now[0], caretFormat.at) || !samePlace(now[1], caretFormat.at))) caretFormat = null
   })
   useEventListener(field, 'mousedown', (event: MouseEvent) => { if (event.button === 0) isParagraphClicked = event.detail >= 3 })
+  useEventListener(field, 'dblclick', (event: MouseEvent) => { selectClickedField(event, hostWindow.getSelection()) })
   useEventListener(field, 'keydown', (event: KeyboardEvent) => {
     isParagraphClicked = false
     if (event.isComposing || event.altKey) return

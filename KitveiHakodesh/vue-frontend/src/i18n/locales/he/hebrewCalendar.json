@@ -184,8 +184,20 @@
   "day": {
     "zmanim": "זמני היום",
     "learning": "לימוד יומי",
-    "havdalah": "צאת שבת: {time}",
-    "candleLighting": "הדלקת נרות: {time}"
+    "havdalah": "צאת שבת",
+    "candleLighting": "הדלקת נרות",
+    "candleLightingAfterNightfall": "הדלקת נרות אחרי צאת הכוכבים",
+    "yomTovEnds": "צאת החג",
+    "yomKippurEnds": "צאת יום הכיפורים",
+    "fastBegins": "תחילת הצום",
+    "fastEnds": "סיום הצום"
+  },
+  "shabbatEnd": {
+    "tzeit": "שלושה כוכבים קטנים",
+    "tzeit45": "חזון איש (45 דקות)",
+    "tzeitRt72": "רבנו תם (72 דקות)",
+    "tzeitRt72Zmanis": "רבנו תם (72 דקות זמניות)",
+    "tzeitRt96": "רבנו תם (96 דקות)"
   },
   "gregMonths": {
     "jan": "ינואר",

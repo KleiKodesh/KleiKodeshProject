@@ -83,6 +83,7 @@ for (int i = 0; i < args.Length; i++)
         case "--semantic-pack-selftest": return KitveiHakodeshService.Tests.SemanticPackCheck.Run() == 0 ? 0 : 1;
         case "--combined-search-selftest": return KitveiHakodeshService.Tests.CombinedSearchCheck.Run() == 0 ? 0 : 1;
         case "--combined-search-live": return KitveiHakodeshService.Tests.CombinedSearchCheck.Live(args[++i], args[++i]) == 0 ? 0 : 1;
+        case "--semantic-vectors-live": return KitveiHakodeshService.Tests.SemanticVectorsCheck.Live(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--userspace-selftest": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Run() == 0 ? 0 : 1;
         case "--userspace-bench": return KitveiHakodeshService.Tests.UserSpaceSearchCheck.Bench(args[++i], args[++i], args.Skip(i + 1).ToArray());
         case "--exact-check": return KitveiHakodeshService.Tests.ExactMatchCheck.Run(args[++i], args[++i], args.Skip(i + 1).ToArray());
@@ -117,6 +118,7 @@ for (int i = 0; i < args.Length; i++)
         case "--library-hash-real": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.HashReal(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--bookprotection-selftest": return KitveiHakodeshService.Tests.BookProtectionCheck.Run() == 0 ? 0 : 1;
         case "--pdfjournal-selftest": return KitveiHakodeshService.Tests.PdfSaveJournalCheck.Run() == 0 ? 0 : 1;
+        case "--notebook-set-aside-selftest": return KitveiHakodeshService.Tests.NotebookSetAsideCheck.Run() == 0 ? 0 : 1;
         case "--localhtml-selftest": return KitveiHakodeshService.Tests.LocalHtmlPagesCheck.Run() == 0 ? 0 : 1;
         case "--expander-selftest": expanderSelfTest = true; break;
         case "--treeorder-dump": treeOrderDump = args[++i]; break;
@@ -128,6 +130,9 @@ for (int i = 0; i < args.Length; i++)
         case "--fastdocview-page-setup-flag-selftest": return KitveiHakodeshService.Tests.FastDocViewPageSetupFlagCheck.Run();
         case "--fastdocview-edit-timing": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunEditTiming(args[++i]);
         case "--fastdocview-replace-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunReplaceUndoSelftest();
+        case "--fastdocview-save-as-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunSaveAsUndoSelftest();
+        case "--fastdocview-refusal-selftest": return KitveiHakodeshService.Tests.FastDocViewRefusalCheck.Run();
+        case "--fastdocview-renumber-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunRenumberSelftest();
         case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;
         case "--fastdocview-picture-rpc": while (i + 1 < args.Length && !args[i + 1].StartsWith("--")) pictureRpcFiles.Add(args[++i]); break;

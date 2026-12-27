@@ -28,8 +28,8 @@ namespace FtsLib.Snippets
         public readonly int Score;
 
         /// <summary>
-        /// Words between the leftmost and rightmost matched tokens in the tightest window.
-        /// 0 = adjacent. int.MaxValue = no match.
+        /// Words between the leftmost and rightmost matched tokens of the window tightest in WORDS
+        /// (<see cref="Score"/>'s is tightest in chars). 0 = adjacent. int.MaxValue = no match.
         /// </summary>
         public readonly int WordDistance;
 
@@ -69,11 +69,16 @@ namespace FtsLib.Snippets
         /// <summary>Ints per entry in <see cref="MarkRanges"/>: start, length, term ordinal.</summary>
         public const int MarkStride = 3;
 
+        /// <summary>The term ordinal of each matched word in the window tightest in words, document order, no
+        /// context word: what the relevance sort reads. A view over the locator's scratch, as
+        /// <see cref="MarkRanges"/>.</summary>
+        public readonly IReadOnlyList<int> WindowTerms;
+
         private readonly PreparedQueryGroups _terms;
 
         internal SnippetDescriptor(bool isMatch, int score, int wordDistance, int windowWordCount,
             int snapStart, int snapEnd, bool leadingEllipsis, bool trailingEllipsis,
-            IReadOnlyList<int> markRanges, PreparedQueryGroups terms)
+            IReadOnlyList<int> markRanges, IReadOnlyList<int> windowTerms, PreparedQueryGroups terms)
         {
             _terms           = terms;
             IsMatch          = isMatch;
@@ -85,6 +90,7 @@ namespace FtsLib.Snippets
             LeadingEllipsis  = leadingEllipsis;
             TrailingEllipsis = trailingEllipsis;
             MarkRanges       = markRanges ?? System.Array.Empty<int>();
+            WindowTerms      = windowTerms ?? System.Array.Empty<int>();
         }
 
         /// <summary>The query term a mark's term ordinal (every third int of
@@ -92,6 +98,6 @@ namespace FtsLib.Snippets
         public string MatchedTermAt(int termOrdinal) => _terms.TermAt(termOrdinal);
 
         public static readonly SnippetDescriptor NoMatch =
-            new SnippetDescriptor(false, int.MaxValue, int.MaxValue, 0, 0, 0, false, false, null, null);
+            new SnippetDescriptor(false, int.MaxValue, int.MaxValue, 0, 0, 0, false, false, null, null, null);
     }
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -57,6 +57,7 @@ import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewInlineNoteEditor from './FastDocViewInlineNoteEditor.vue'
 import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
 import type { NoteContent } from './useFastDocViewNoteField'
+import { moveNotes } from './fastDocViewEditReach'
 import type { FastDocViewNoteEdit, FastDocViewNoteKind } from '@/webview-host/notebooksApi'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
@@ -100,6 +101,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -187,8 +189,8 @@ if (props.editing) {
     isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
-      if (pagesView.value) void pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
-      else windowedScroller.value?.revealIndex(index)
+      if (pagesView.value) return pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
+      windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
       Promise.resolve(pagesView.value ? jumpInPages(index) : jumpInText(index, { align }))
@@ -1058,6 +1060,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
   replace: (action, opens) => editor!.replaceMatches(action, opens),
+  refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
@@ -1065,7 +1068,9 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
-    showToast(t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed'), { variant: 'error', duration: 6000 })
+    showToast(documentRefusal(error, t) ?? (refusedBlock(error) !== null
+      ? t('fastDocView.findReplace.refused', { reason: t(`fastDocView.formatBar.refusedReason.${editRefusalReason(error)}`) })
+      : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed')), { variant: 'error', duration: 6000 })
   },
 }) : null
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
@@ -1484,6 +1489,7 @@ async function openInDefaultApp() {
 // Playwright checks, and the two actions they drive. The last mounted page owns it.
 // VITE_KH_TEST_HOOKS=1: the hosted e2e rig's private build (e2e-hosted/).
 if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
+  let heldRows: { asks: number; letGo: () => void } | null = null
   const hook = {
     state: () => {
       const summary = fastDocument.summary.value
@@ -1553,6 +1559,19 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
     /** The Pages view's scroll mode and pages beside each other, as its toolbar menu sets them. */
     arrangePages: (mode: PagedScrollMode, spread: PagedSpreadMode) => { setPagesScroll(mode); setPagesSpread(spread) },
+    /** Rows stay as they are drawn: every reading of blocks waits till false. */
+    holdRows: (on: boolean) => {
+      heldRows?.letGo()
+      heldRows = null
+      if (!on) return
+      const { blocks } = fastDocViewApi
+      let release!: () => void
+      const released = new Promise<void>((resolve) => { release = resolve })
+      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; release() } }
+      fastDocViewApi.blocks = async (...asked) => { held.asks++; await released; return blocks(...asked) }
+    },
+    /** The readings that wait so. */
+    heldRowAsks: () => heldRows?.asks ?? 0,
     reopen: () => fastDocument.reopen(),
     /** Editing: blocks [first, last] read again from the file, the count unchanged (the place-error fallback's refetch). */
     refetchRange: (first: number, last: number) => fastDocument.refetchRange(first, last),
@@ -1562,6 +1581,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       if (!documentId) return { error: 'no document' }
       try { fastDocument.noteUntoldChange((await fastDocViewEdit(documentId, edit)).version); return {} } catch (error) { return { error: String(error) } }
     },
+    /** Editing: one edit as another view of the document makes it: through the session, told to this view as not its own. */
+    editAsAnotherView: async (edit: FastDocViewEditAction) => { await props.editing?.edit(edit, undefined, {}) },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
     /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
@@ -1614,6 +1635,8 @@ watch(fastNotes.noteCount, (count) => { listedNoteCount.value = count }, { immed
 // Edits that changed the notes (made, deleted, renumbered, a note's text): the note list and its cache read again
 // (the blocks themselves are fetched again by the content change; the Pages view waits for the list).
 onScopeDispose(fastDocument.onNotesChanged((kind) => {
+  // (the pages these notes stand on are laid out again by the content change: FastDocViewPagedView renderBlocks)
+  if (kind === 'fields') return fastNotes.refetchFields()
   if (kind === 'text') fastNotes.refetchTexts()
   else fastNotes.reload()
   pagedView.value?.notesChanged(kind)
@@ -1705,8 +1728,8 @@ async function openNoteEditor(block: number, ordinal: number, kind: FastDocViewN
 /** The note read again after an edit; null when its reference is gone (an undo) or names another note. */
 async function readEditedNote(note: EditedNote): Promise<NoteContent | null> {
   try {
-    const { noteId, html, paragraphs } = await props.editing!.noteText(note.block, note.ordinal)
-    return noteId === note.noteId ? { html, paragraphs } : null
+    const { noteId, noteKind, html, paragraphs } = await props.editing!.noteText(note.block, note.ordinal)
+    return noteId === note.noteId && noteKind === note.kind ? { html, paragraphs } : null
   } catch (error) {
     console.warn('[FastDocView] the note typed in is not there any more', { block: note.block, ordinal: note.ordinal, error })
     return null
@@ -1740,7 +1763,7 @@ const noteFieldOf = (note: EditedNote) => ({
   content: note.content,
   clickedAt: note.clickedAt,
   drawn: () => drawnNote(note),
-  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId }), edits)),
+  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
   undo: (redo: boolean, steps: number) => editor!.undoInNote(redo, steps),
   read: () => readEditedNote(note),
   isRevealing: () => revealsUnderWay > 0,
@@ -1775,8 +1798,7 @@ watch(pagesView, () => { if (noteEditing.value) closeNoteEditor() })
 watch(notesVisible, (visible) => { if (!visible && !pagesView.value && noteEditing.value) closeNoteEditor() })
 // the paragraph holding the reference moves with the edits before it
 if (editor) onScopeDispose(fastDocument.onSpliced((_first, oldLast, newLast) => {
-  for (const note of new Set([...notesSending.keys(), ...(noteEditing.value ? [noteEditing.value] : [])]))
-    if (note.block > oldLast) note.block += newLast - oldLast
+  moveNotes(new Set([...notesSending.keys(), ...(noteEditing.value ? [noteEditing.value] : [])]), oldLast, newLast)
 }))
 /** A click in a note's text while editing (a page's foot, the endnotes after the text): typed there. False: no note there. */
 function editClickedNote(event: MouseEvent): boolean {
@@ -2381,6 +2403,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :editable="isEditable"
           :is-edited-elsewhere="isEditedElsewhere"
           :page-filled="pagedEditing?.pageFilled"
+          :row-drawn="pagedEditing?.rowDrawn"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
@@ -2434,6 +2457,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :column-style="blockColumnStyle(index)"
                     :text-style="blockTextStyle"
                     :html="blockHtml(index)"
+                    :block="fastDocument.isBlockFresh(index) ? fastDocument.blockAt(index) : undefined"
                     :editable="isEditable"
                   />
                 </template>

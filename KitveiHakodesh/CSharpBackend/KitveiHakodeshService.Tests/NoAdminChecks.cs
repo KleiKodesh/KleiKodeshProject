@@ -166,6 +166,7 @@ internal static class NoAdminChecks
         RunUserSpaceMovedInAndFailed(Path.GetFullPath(scratch));
         RunUserSpaceOldLayoutCheck(Path.GetFullPath(scratch));
         RunUserSpaceTextVersionCheck(Path.GetFullPath(scratch));
+        RunUserSpaceChangedFileCheck(Path.GetFullPath(scratch));
         RunFingerprintCheck(Path.GetFullPath(scratch));
         RunFormatUpgradeCheck(Path.GetFullPath(scratch));
 
@@ -436,6 +437,62 @@ internal static class NoAdminChecks
         title = Find("titleword");
         Check(after == (3, "afterword") && title == (1, "titleword"), $"user space: hits open the right block after an index title, and the title is found ({after}, {title})");
         Check(Pass() == (0, 0), "user space: the next pass has nothing to read");
+    }
+
+    /// <summary>A search's hit in a file changed since it was indexed is marked so and gets no text; a hit in another file keeps its
+    /// snippet. The stamp of what the index holds stays over a pass that found nothing and differs once a file was indexed again.
+    /// Catches: the row left empty with no word why, a snippet cut from the new text, every hit marked, a stamp that moves with every
+    /// pass (each restored tab would search again) or never (kept results shown for good).</summary>
+    private static void RunUserSpaceChangedFileCheck(string scratch)
+    {
+        string folder = Path.Combine(scratch, "userspace-changed"), indexDir = Path.Combine(scratch, "userspace-changed-index");
+        foreach (string d in new[] { folder, indexDir }) { if (Directory.Exists(d)) Directory.Delete(d, true); Directory.CreateDirectory(d); }
+        string changing = Path.Combine(folder, "changing.txt"), steady = Path.Combine(folder, "steady.txt");
+        File.WriteAllText(changing, "needle in the first text");
+        File.WriteAllText(steady, "needle in the steady text");
+        var old = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        foreach (string path in new[] { changing, steady }) { File.SetCreationTimeUtc(path, old); File.SetLastWriteTimeUtc(path, old); }
+
+        global::KitveiHakodesh.Search.NativeAbi.UseMessagePack();
+        using var engine = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta { Folder = folder };
+        var entry = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexEntry(folder, indexDir, engine, meta);
+        void Pass() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+        var set = new global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndexSet(new[] { engine });
+        global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.Live Open() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.Live.Open(
+            set, new[] { entry }, new[] { global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPaths.EngineForm(folder) },
+            new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearchOptions { Query = "needle" }, CancellationToken.None);
+        // each file's hit: its flags and the text its row shows
+        Dictionary<string, (bool Changed, string Text)> Rows(global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.Live live)
+        {
+            live.Session.Pull(10);
+            var hits = live.Session.GetHits(0, 10);
+            var chunk = global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.Snippets(live,
+                Enumerable.Range(0, hits.Length).Select(i => (long)i).ToArray(), hits.Select(h => h.LineId).ToArray())!;
+            string text = System.Text.Encoding.UTF8.GetString(chunk.Text);
+            return Enumerable.Range(0, hits.Length).ToDictionary(i => Path.GetFileName(live.PathOfBook[hits[i].BookId]), i =>
+                ((chunk.Flags[i] & global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchChunk.FlagFileChanged) != 0,
+                 text[(i > 0 ? chunk.TextEnds[i - 1] : 0)..chunk.TextEnds[i]].TrimStart(global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderTextSearchChunk.LabelSeparator)));
+        }
+
+        Pass();
+        using var before = Open();
+        Pass();
+        using (var same = Open())
+            Check(before.IndexStamp.Length > 0 && same.IndexStamp == before.IndexStamp, "user space: a pass that found nothing leaves the index stamp as it was");
+
+        File.WriteAllText(changing, "needle in another, longer text");
+        var rows = Rows(before);
+        Check(rows.Count == 2 && rows["changing.txt"] == (true, ""), $"user space: the hit of a file changed since its pass says so, with no text ({string.Join(", ", rows)})");
+        Check(rows.Count == 2 && rows["steady.txt"].Changed == false && rows["steady.txt"].Text.Contains("steady"), "user space: the other file's hit keeps its snippet");
+
+        Pass();
+        rows = Rows(before);
+        Check(rows.Count == 2 && rows["changing.txt"] == (true, ""), "user space: an open search's hit stays marked once the changed file was indexed again");
+        using var after = Open();
+        rows = Rows(after);
+        Check(after.IndexStamp != before.IndexStamp, "user space: a file indexed again changes the index stamp");
+        Check(rows.Count == 2 && rows["changing.txt"].Changed == false && rows["changing.txt"].Text.Contains("another"), "user space: a new search shows the changed file's new text");
     }
 
     /// <summary>DbFileFingerprint: FSCTL_READ_FILE_USN_DATA on a file handle (documented as needing no administrator rights).</summary>

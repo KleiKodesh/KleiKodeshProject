@@ -184,8 +184,20 @@
   "day": {
     "zmanim": "Zmanim",
     "learning": "Daily learning",
-    "havdalah": "Shabbat ends: {time}",
-    "candleLighting": "Candle lighting: {time}"
+    "havdalah": "Shabbat ends",
+    "candleLighting": "Candle lighting",
+    "candleLightingAfterNightfall": "Candle lighting after nightfall",
+    "yomTovEnds": "Yom Tov ends",
+    "yomKippurEnds": "Yom Kippur ends",
+    "fastBegins": "Fast begins",
+    "fastEnds": "Fast ends"
+  },
+  "shabbatEnd": {
+    "tzeit": "three small stars",
+    "tzeit45": "Chazon Ish (45 min)",
+    "tzeitRt72": "Rabbeinu Tam (72 min)",
+    "tzeitRt72Zmanis": "Rabbeinu Tam (72 seasonal min)",
+    "tzeitRt96": "Rabbeinu Tam (96 min)"
   },
   "gregMonths": {
     "jan": "January",

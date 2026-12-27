@@ -41,6 +41,9 @@ namespace FtsLib.Snippets
         private          int[]       _pending     = new int[16];    // in order: chain starts of the current position
         private          int[]       _starts      = new int[32];    // in order: per (group, token) prefix start
         private          int[]       _ends        = new int[32];    // in order: per (group, token) suffix end
+        private          int         _wordSpan;                     // the fewest words a window spans (the last find)
+        private readonly List<int>   _wordWindows = new List<int>(8);   // its windows: (left, right) tokens, in line order
+        private readonly List<int>   _windowTerms = new List<int>(8);
 
         public SnippetWindowLocator(int contextWords = 8)
         {
@@ -60,11 +63,18 @@ namespace FtsLib.Snippets
             PreparedQueryGroups prepared,
             bool                requireOrdered     = false,
             int                 originalGroupCount = 0,
-            int                 maxWordDistance    = int.MaxValue,
-            SnippetMatchMode    matchMode          = SnippetMatchMode.BestWindow)
+            int                 maxWordDistance    = int.MaxValue)
         {
             if (string.IsNullOrEmpty(rawHtml) || prepared == null || prepared.IsEmpty)
                 return SnippetDescriptor.NoMatch;
+
+            // A query that is one quoted phrase: its words adjacent, in order (as the engine decides it
+            // from the positions). The caller checked that the line carries the phrase.
+            if (prepared.IsWholePhrase)
+            {
+                requireOrdered  = true;
+                maxWordDistance = 0;
+            }
 
             var tokens = _tokenStream.Tokenize(rawHtml);
             if (tokens.Count == 0)
@@ -97,14 +107,25 @@ namespace FtsLib.Snippets
             if (score == int.MaxValue)
                 return SnippetDescriptor.NoMatch;
 
+            // Words between the ends of the window tightest in words, by position (a paired reading's
+            // second reading shares its first reading's position): the line's own number, whatever the
+            // word distance asked, the shown window (tightest in chars) or the context.
+            // WordDistance = extra words between matched slots (0 = all consecutive).
+            // originalGroupCount overrides so skipped wildcards still count as a slot.
+            int wordDist = _wordSpan - (denominator - 1);
+            if (wordDist < 0) wordDist = 0;
+            bool isMatch = !ordered || orderedFound;
+
+            // Only for a line the caller keeps. Before the marks: both use the occurrence scratch.
+            _windowTerms.Clear();
+            if (isMatch && wordDist <= maxWordDistance)
+                CollectWindowTerms(tokens, prepared, orderedFound);
+
             var (snapStart, snapEnd, sIdx, eIdx) = ExpandWindow(tokens, rawHtml.Length, iLeft, iRight);
 
             // Visible words actually inside the window — lets the caller detect a "short"
             // snippet for free (no re-scan, no DB) and widen it over neighbouring lines.
             int windowWords = eIdx - sIdx + 1;
-
-            // WordDistance = extra words between matched slots (0 = all consecutive).
-            // originalGroupCount overrides so skipped wildcards still count as a slot.
 
             // Marks: the tokens of full occurrences (issue #4). Without a distance every
             // term token in the snippet is in a covering window, so only the caller's
@@ -114,33 +135,10 @@ namespace FtsLib.Snippets
                 : maxWordDistance != int.MaxValue
                   && OccurrenceMarks(tokens, prepared, sIdx, eIdx, iLeft, iRight, maxSpan);
             CollectMarkRanges(tokens, prepared, snapStart, snapEnd, masked ? sIdx : -1);
-            // Words between the ends, by position (a paired reading's second reading shares
-            // its first reading's position).
-            int wordDist = tokens[iRight].Position - tokens[iLeft].Position - (denominator - 1);
-            if (wordDist < 0) wordDist = 0;
-
-            bool isMatch = !ordered || orderedFound;
-
-            // All matches (issues #14 / #23): a passing line returns the whole text and every
-            // query-term token in it; the pass decision, score and distance stay the best
-            // window's.
-            if (matchMode == SnippetMatchMode.AllMatches && isMatch)
-            {
-                // every full occurrence in the text, by the best window's own rule (issue #4)
-                int last = tokens.Count - 1;
-                bool maskedAll = orderedFound
-                    ? OrderedOccurrenceMarks(tokens, prepared, 0, last, iLeft, iRight, maxSpan)
-                    : maxWordDistance != int.MaxValue
-                      && OccurrenceMarks(tokens, prepared, 0, last, iLeft, iRight, maxSpan);
-                CollectMarkRanges(tokens, prepared, 0, rawHtml.Length, maskedAll ? 0 : -1);
-                return new SnippetDescriptor(true, score, wordDist, tokens.Count, 0, rawHtml.Length,
-                    leadingEllipsis: false, trailingEllipsis: false,
-                    markRanges: _markRanges, terms: prepared);
-            }
 
             return new SnippetDescriptor(isMatch, score, wordDist, windowWords, snapStart, snapEnd,
                 leadingEllipsis: snapStart > 0, trailingEllipsis: snapEnd < rawHtml.Length,
-                markRanges: _markRanges, terms: prepared);
+                markRanges: _markRanges, windowTerms: _windowTerms, terms: prepared);
         }
 
         /// <summary>
@@ -167,7 +165,7 @@ namespace FtsLib.Snippets
         /// Every occurrence of <paramref name="prepared"/>'s terms in <paramref name="rawHtml"/>
         /// (find in an open text, no index, issues #14 / #23), as flat (start, length, term
         /// ordinal) triples, document order, UTF-16 offsets; the same word rules as
-        /// <see cref="Locate(string, PreparedQueryGroups, bool, int, int, SnippetMatchMode)"/>.
+        /// <see cref="Locate(string, PreparedQueryGroups, bool, int, int)"/>.
         /// <paramref name="phrase"/>: only tokens of a run of consecutive positions holding
         /// groups 0, 1, ... in order (repeated and overlapping runs all count; a token is
         /// listed once, with its first run's ordinal); else every term token.
@@ -272,7 +270,90 @@ namespace FtsLib.Snippets
         }
 
         // ── Window finding ────────────────────────────────────────────
-        // Returns (iLeft, iRight, score) — token indices, not raw positions.
+        // Returns (iLeft, iRight, score) — token indices, not raw positions. The same pass keeps the
+        // windows tightest in WORDS (_wordSpan, _wordWindows), the measure an index with positions decides
+        // by (the engine's word windows); CollectWindowTerms chooses among them.
+
+        private void ConsiderWordWindow(List<TextToken> tokens, int left, int right)
+        {
+            int span = tokens[right].Position - tokens[left].Position;
+            if (span > _wordSpan) return;
+            if (span < _wordSpan) StartWordWindows(span);
+            _wordWindows.Add(left);
+            _wordWindows.Add(right);
+        }
+
+        private void StartWordWindows(int span)
+        {
+            _wordSpan = span;
+            _wordWindows.Clear();
+        }
+
+        /// <summary>
+        /// The term ordinals of the matched words of the window tightest in words, document order, into
+        /// <see cref="_windowTerms"/>: what the relevance sort reads (exact words, typed order). Among equally
+        /// tight windows: one with the typed words in order first, then one of typed words only, then the
+        /// earliest. Only those windows' own words are read, never the line again, and only until one is
+        /// both. No context word counts, so the sort never depends on how much context is shown.
+        /// </summary>
+        private void CollectWindowTerms(List<TextToken> tokens, PreparedQueryGroups prepared, bool ordered)
+        {
+            int best = 0, bestPenalty = int.MaxValue, read = -1;
+            if (_wordWindows.Count > 2 && prepared.HasTypedTerms)
+                for (int w = 0; w < _wordWindows.Count && bestPenalty > 0; w += 2)
+                {
+                    ReadWindowTerms(tokens, prepared, ordered, _wordWindows[w], _wordWindows[w + 1]);
+                    read = w;
+                    int penalty = WindowPenalty(prepared);
+                    if (penalty >= bestPenalty) continue;
+                    bestPenalty = penalty;
+                    best        = w;
+                }
+            if (read != best)
+                ReadWindowTerms(tokens, prepared, ordered, _wordWindows[best], _wordWindows[best + 1]);
+        }
+
+        /// <summary>
+        /// 0 = <see cref="_windowTerms"/> are typed words in typed order, +1 with a word that is not a typed one
+        /// (an expansion's), +2 when the typed words present do not occur in typed order (as a subsequence): the
+        /// relevance sort's two bits (the page's fullTextSearchRelevance.ts), order weighing more.
+        /// </summary>
+        private int WindowPenalty(PreparedQueryGroups prepared)
+        {
+            int inexact = 0;
+            uint present = 0;   // bit g = typed word of group g (g < 32) is there
+            foreach (int ordinal in _windowTerms)
+            {
+                int g = prepared.TypedGroupAt(ordinal);
+                if (g < 0) inexact = 1;
+                else if (g < 32) present |= 1u << g;
+            }
+            uint left = present;
+            foreach (int ordinal in _windowTerms)
+            {
+                if (left == 0) break;
+                int g = prepared.TypedGroupAt(ordinal);
+                if (g >= 0 && g < 32 && (left & (~left + 1)) == 1u << g) left &= left - 1;   // the next one in order
+            }
+            return inexact + (left != 0 ? 2 : 0);
+        }
+
+        /// <summary>One window's matched words into <see cref="_windowTerms"/>. In order: the words of ordered
+        /// occurrences inside it.</summary>
+        private void ReadWindowTerms(List<TextToken> tokens, PreparedQueryGroups prepared, bool ordered, int left, int right)
+        {
+            _windowTerms.Clear();
+            int maskStart = left;
+            bool masked = ordered && OrderedOccurrenceMarks(tokens, prepared, left, right, left, right, long.MaxValue);
+            if (!masked)   // every reading of the end words (a paired reading shares one position)
+            {
+                while (left > 0 && tokens[left - 1].Position == tokens[left].Position) left--;
+                while (right + 1 < tokens.Count && tokens[right + 1].Position == tokens[right].Position) right++;
+            }
+            for (int t = left; t <= right; t++)
+                if ((!masked || _markMask[t - maskStart]) && prepared.TryGetTerm(tokens[t].NormSpan, out var term))
+                    _windowTerms.Add(term.Ordinal);
+        }
 
         private (int iLeft, int iRight, int score) FindWindow(
             List<TextToken>     tokens,
@@ -286,6 +367,7 @@ namespace FtsLib.Snippets
             int covered    = 0;
             int bestILeft  = -1, bestIRight = -1, bestScore = int.MaxValue;
             int L = 0;
+            StartWordWindows(int.MaxValue);
 
             for (int R = 0; R < tokens.Count; R++)
             {
@@ -297,6 +379,7 @@ namespace FtsLib.Snippets
 
                 while (covered == required)
                 {
+                    ConsiderWordWindow(tokens, L, R);
                     // Score in raw chars (used only for picking the tightest window).
                     // Only windows within the position limit (word distance) compete.
                     int span = tokens[R].RawEnd - tokens[L].RawStart;
@@ -368,6 +451,7 @@ namespace FtsLib.Snippets
             if (_last.Length < k) _last = new int[k * 2];
             for (int g = 0; g < k; g++) _last[g] = -1;
             int bestL = -1, bestR = -1, bestScore = int.MaxValue;
+            StartWordWindows(int.MaxValue);
             int at = int.MinValue, nPending = 0; // starts of position `at`, applied at the next position
             for (int t = 0; t < tokens.Count; t++)
             {
@@ -387,6 +471,7 @@ namespace FtsLib.Snippets
                     if (v < 0) continue;
                     if (g == k - 1)
                     {
+                        ConsiderWordWindow(tokens, v, t);
                         int span = tokens[t].RawEnd - tokens[v].RawStart;
                         if (span < bestScore
                             && (long)tokens[t].Position - tokens[v].Position <= maxPosSpan) { bestScore = span; bestL = v; bestR = t; }
