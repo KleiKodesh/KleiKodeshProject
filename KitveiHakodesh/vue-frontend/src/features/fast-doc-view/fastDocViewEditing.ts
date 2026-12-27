@@ -80,6 +80,8 @@ export interface FastDocViewEditingSession {
 
 export interface FastDocViewEditorHooks {
   shapeOf: (action: FastDocViewEditAction) => { before: number; last: number }
+  /** The blocks [first, end) the view shows: those an edit changes come back drawn with its reply. */
+  shownRange?: () => readonly [number, number] | null
   beforeRedraw: () => void
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */

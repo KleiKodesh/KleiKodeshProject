@@ -139,7 +139,7 @@ export interface FastDocViewReplayedInput {
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -5701,7 +5701,7 @@ export function useFastDocViewEditor(options: {
     })
   }
 
-  session.attachEditor({ shapeOf, beforeRedraw: () => {
+  session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? null, beforeRedraw: () => {
     void options.beforeFlush?.()
     sendTyping(true)
   }, redrawn: () => {

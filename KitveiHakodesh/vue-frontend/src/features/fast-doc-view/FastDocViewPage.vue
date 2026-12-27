@@ -148,6 +148,7 @@ const fastDocument = useFastDocViewDocument({
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
   hostWindow: () => hostWindow,
   isBlockHeld: (index) => editor?.isBlockHeld(index) ?? false,
+  shownRange: () => { const { start, end } = renderedRange.value; return end > start ? [start, end] : null },
   retainedRanges: () => {
     const ranges: (readonly [number, number])[] = [[renderedRange.value.start, renderedRange.value.end]]
     for (const index of scrollerPins.value) ranges.push([index, index + 1])
@@ -1606,15 +1607,16 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     pictureSourceCount: () => pictures.sourceCount(),
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
-    /** Rows stay as they are drawn: every reading of blocks waits till false. */
+    /** Rows stay as they are drawn: every reading of blocks waits till false, and an edit's reply brings none. */
     holdRows: (on: boolean) => {
       heldRows?.letGo()
       heldRows = null
       if (!on) return
-      const { blocks } = fastDocViewApi
+      const { blocks } = fastDocViewApi, { shownRange } = fastDocument
+      fastDocument.shownRange = () => null
       let release!: () => void
       const released = new Promise<void>((resolve) => { release = resolve })
-      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; release() } }
+      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; fastDocument.shownRange = shownRange; release() } }
       fastDocViewApi.blocks = async (...asked) => { held.asks++; await released; return blocks(...asked) }
     },
     /** The readings that wait so. */

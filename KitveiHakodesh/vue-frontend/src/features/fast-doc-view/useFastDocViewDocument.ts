@@ -57,6 +57,8 @@ export interface FastDocViewDocumentOptions {
   api: FastDocViewApi
   /** The ranges that must stay cached whatever the budget (mounted window, pinned rows). */
   retainedRanges?: () => ReadonlyArray<readonly [number, number]>
+  /** The rows [first, end) drawn now (editing: an edit's reply brings those of them it changed). */
+  shownRange?: () => readonly [number, number] | null
   cacheCapacity?: number
   /**
    * Editing mode (fastDocViewEditing): the owner of the copy brings it back when it is gone or changed on disk (it
@@ -585,6 +587,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         return change.first === change.oldLast && change.first === change.newLast ? change.textChange ?? null : null
       }
       for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin, textChangeIn, change.replaced, change)
+      // before anybody asks: what the edit's reply brought drawn is had
+      if (change.drawn) keepReply(change.drawn, [first, newLast + 1])
       refetchVersion.value++
       blocksChanged(first, oldLast, newLast, { changedBlocks, reach })
     }
@@ -949,6 +953,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (shown === copiesShown) await whenTold(reply)
     if (shown !== copiesShown) return
     if (reply.blocks.length < count) fileEnd = { version: reply.version, count: start + reply.blocks.length }
+    keepReply(reply, focus, wasIndexComplete)
+  }
+
+  /** The blocks of a reply into the cache, each where it is in the view now. */
+  function keepReply(reply: FastDocViewBlocks, focus: readonly [number, number], wasIndexComplete = isIndexComplete.value) {
     const kept: FastDocViewBlock[] = [], old: number[] = []
     for (const block of reply.blocks) {
       const { index, isOld } = whereNow(block, reply.version)
@@ -1420,6 +1429,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     asksUnderWay: () => windowAsks.filter((ask) => ask.isRunning).length + readers.size + inFlight.size,
     refetchBlocks,
     refetchRange,
+    /** The rows [first, end) drawn now; null: not known (the Pages view asks for its own). */
+    shownRange: () => options.shownRange?.() ?? null,
     /** Editing mode: told when an edit changed the notes, or what their fields read ('fields'). Returns the unsubscribe. */
     onNotesChanged: (listener: (kind: 'list' | 'text' | 'fields') => void) => {
       notesChangedListeners.add(listener)

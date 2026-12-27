@@ -116,6 +116,8 @@ interface NotebookView {
   discarded: boolean
   /** A view that draws no blocks here (FastDocViewPage) counts an edit's shape itself: its block count and the edit's last block. */
   shapeOf?: (action: FastDocViewEditAction) => { before: number; last: number }
+  /** The blocks [first, end) it shows: those an edit changes come back drawn with its reply. */
+  shownRange?: () => readonly [number, number] | null
   /** A view drawing no blocks here: told when it is to be drawn from the file again (it fetches what it shows). */
   redrawn?: () => void
 }
@@ -904,7 +906,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (place && place.opens !== opens) await checkPlace(id, place)
       if (atTurn && isTried) action = editAtTurn(atTurn)
       isTried = true
-      return fastDocViewEdit(id, action)
+      // drawn here already, or with more drawn after it (its numbers are not the file's): nothing to bring
+      const shown = drawn || view.ahead > 0 ? null : view.shownRange?.()
+      return shown ? fastDocViewEdit(id, action, shown) : fastDocViewEdit(id, action)
     }).catch(async (error: unknown) => {
       if (EDIT_TRAIL_ON && 'block' in action) {
         const { block } = action
@@ -964,7 +968,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : own && one.first === own.first && one.oldLast === own.oldLast ? { textChange: text, replaced: replacedOf(made, last, shift, result) } : {}
     for (const one of changes ?? []) noteTouched(view, one, text === 'none' && one.oldLast === one.newLast)
     changes?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, ...one, ...textToldOf(one), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
-      notesChanged: step === 0 && notesChanged, outlineKept }))
+      notesChanged: step === 0 && notesChanged, outlineKept, drawn: step === changes.length - 1 ? result.drawn ?? undefined : undefined }))
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
     if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     const others = [...views].filter((one) => one !== view)
@@ -1373,8 +1377,9 @@ export function useNotebookDocument() {
       shared.value?.findPlain(more?.replaceText === undefined ? finder : `${finder} replace`, find, fromBlock, fromOffset, endBlock, endOffset, limit, more) ?? Promise.resolve({ places: [], nextBlock: -1 }),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
-    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {
+    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {
       view.shapeOf = hooks.shapeOf
+      view.shownRange = hooks.shownRange
       view.beforeRedraw = hooks.beforeRedraw
       view.flush = hooks.flush
       view.redrawn = hooks.redrawn

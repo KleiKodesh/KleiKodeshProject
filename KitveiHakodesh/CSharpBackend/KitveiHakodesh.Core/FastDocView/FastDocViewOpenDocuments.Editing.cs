@@ -50,6 +50,9 @@ public sealed class FastDocViewEditArgs
     public bool ContinuesUndoStep { get; set; }
     /// <summary>What it takes out ("text" / "replace") or formats ("format", "paragraph", "style", "createStyle", "updateStyle") was selected, not beside a caret: its undo selects it again, and so does a format's redo.</summary>
     public bool OfSelection { get; set; }
+    /// <summary>The blocks [ShownFirst, ShownEnd) the page shows, by the numbering before the edit: those of them it changed come back drawn (<see cref="FastDocViewEditResult.Drawn"/>). None: none do.</summary>
+    public int ShownFirst { get; set; }
+    public int ShownEnd { get; set; }
     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
     public int Steps { get; set; }
     /// <summary>"replace": where the range ends.</summary>
@@ -483,6 +486,8 @@ public sealed class FastDocViewEditResult
     /// <summary>What an edit, an undo or a redo changed: the block ranges, in the order they were made, and which blocks outside them read otherwise
     /// (<see cref="DocxEditOutcome.Told"/>; VS Code tells an edit and its undo by the same events too, textModel.ts _applyUndo -> _doApplyEdits). Empty: nothing.</summary>
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
+    /// <summary>The changed blocks the page shows (<see cref="FastDocViewEditArgs.ShownFirst"/>), as they are drawn now: it does not ask for them again. Null: none told.</summary>
+    public FastDocViewBlocks? Drawn { get; set; }
     /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
     public bool HasNoMatchLeft { get; set; }
     /// <summary>"replaceEach" / "replacePlain": matches left as they were, in content controls whose text is not the user's to change; the page tells the user.</summary>
@@ -830,6 +835,7 @@ public sealed partial class FastDocViewOpenDocuments
                 FastDocViewEditResult edited = edit(document);
                 isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged.Length > 0, _ => true };
                 edited.Version = isChanged ? version + 1 : version;
+                if (isChanged && DrawnSpan(args, edited, document.BlockCount) is var (first, count) && count > 0) edited.Drawn = RenderBlocks(document, edited.Version, first, count);
                 return edited;
             }
             catch (Exception exception) when (exception is DocxEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
@@ -839,6 +845,28 @@ public sealed partial class FastDocViewOpenDocuments
             }
             finally { if (isChanged) _versions[args.DocumentId] = version + 1; }
         }, args.Action);
+
+    /// <summary>The span of the blocks <paramref name="edited"/> changed that the page shows. None when any block may look otherwise, or the page's numbers
+    /// can't be told after it (several changes that moved blocks): the page asks for what it shows then.</summary>
+    private static (int First, int Count) DrawnSpan(FastDocViewEditArgs args, FastDocViewEditResult edited, int blockCount)
+    {
+        FastDocViewBlocksChange[] changes = edited.BlocksChanged;
+        if (args.ShownEnd <= args.ShownFirst || changes.Length == 0 || Array.Exists(changes, one => one.IsWhole)) return default;
+        if (changes.Length > 1 && Array.Exists(changes, one => one.NewLast != one.OldLast)) return default;
+        int shownLast = Math.Min(blockCount, args.ShownEnd + Math.Max(0, changes[0].NewLast - changes[0].OldLast)) - 1, first = int.MaxValue, last = -1;
+        foreach (FastDocViewBlocksChange change in changes)
+        {
+            int[] pairs = change.ChangedBlocks ?? [change.First, change.NewLast];
+            for (int i = 0; i + 1 < pairs.Length; i += 2)
+            {
+                int from = Math.Max(pairs[i], args.ShownFirst), to = Math.Min(pairs[i + 1], shownLast);
+                if (to < from) continue;
+                first = Math.Min(first, from);
+                last = Math.Max(last, to);
+            }
+        }
+        return last < first ? default : (first, Math.Min(last - first + 1, MaxBlocksPerRequest));
+    }
 
     private FastDocViewEditResult ApplyEditActionCore(FastDocViewEditArgs args)
     {

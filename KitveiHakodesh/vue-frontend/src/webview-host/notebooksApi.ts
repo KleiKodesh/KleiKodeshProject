@@ -3,7 +3,7 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
-import type { FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
+import type { FastDocViewBlocks, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
   path: string
@@ -42,6 +42,8 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
   blocksChanged?: FastDocViewBlocksChange[]
+  /** The changed blocks among those the page said it shows, as they are drawn now: not asked for again */
+  drawn?: FastDocViewBlocks | null
   /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
   hasNoMatchLeft?: boolean
   /** 'replaceEach' / 'replacePlain': matches left as they were, in locked content controls; tell the user when > 0 */
@@ -444,11 +446,12 @@ export async function fastDocViewStopReplace(stopId: string): Promise<void> {
   stoppedReplaces.add(stopId)
   await fastDocViewStop(stopId)
 }
-export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
+/** `shown`: the blocks [first, end) the page shows, by its numbers before the edit: those the edit changes come back drawn. */
+export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction, shown?: readonly [number, number] | null): Promise<FastDocViewEditResult> {
   const stopId = edit.action === 'replacePlain' ? edit.stopId : undefined
   try {
     if (stopId && stoppedReplaces.has(stopId)) await fastDocViewStop(stopId)      // told again just ahead of it: refused as stopped
-    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(shown ? { shownFirst: shown[0], shownEnd: shown[1] } : {}) }))!
   } finally { if (stopId) stoppedReplaces.delete(stopId) }
 }
 
