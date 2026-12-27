@@ -26,7 +26,7 @@ export interface DetachedWindowHandle {
   /** The element to render into: fills the popup. */
   mountElement: HTMLElement
   setTitle: (title: string) => void
-  /** Closes the popup. `onClosedByUser` does not run for this. */
+  /** Closes the popup, asking nothing. `onClosedByUser` does not run for this. */
   close: () => void
 }
 
@@ -115,6 +115,10 @@ export function openDetachedWindow(
     closedByUs = true
     popup!.close()
   }
+
+  // Closed by the app, which asked already: the "leave?" guard of what it shows, there for the reader's own X, does not ask again (the browser's question would
+  // stop both windows, which share one thread). Added before anything is rendered: a window's listeners run in the order they were added.
+  popup.addEventListener('beforeunload', (event) => { if (closedByUs) event.stopImmediatePropagation() })
 
   // The popup cannot outlive the page that renders into it.
   window.addEventListener('pagehide', close)

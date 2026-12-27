@@ -34,7 +34,7 @@ public sealed class LocalVolumeFolder
 /// sticks that had the same letter never mix (each has its own index, found by its GUID / serial + label).</item>
 /// <item><b>Kept current.</b> On connect (and at service start for a hot-pluggable volume: it may have changed elsewhere), one job per
 /// volume on one background thread. With the NTFS change journal (administrator, NTFS; the volume opened by its GUID) the changes since
-/// the saved cursor, each record resolved by its file id; the first time, and when the journal was recreated or wrapped, a new pass
+/// the saved cursor, worked out by <see cref="LocalFileIndexJournalBatch"/>; the first time, and when the journal was recreated or wrapped, a new pass
 /// of the resumable walk. Without it, the low-priority resumable walk (<see cref="LocalFileIndex.WalkDriveResumable"/>, fair per-drive
 /// gate, checkpoints): a pass cut short (unplugged mid-walk) resumes; else a new pass on reconnect, or after a day. A fixed, not
 /// hot-pluggable volume also gets the folder watcher while connected; a hot-pluggable one gets none (its open handle would block "Safely
@@ -514,7 +514,8 @@ public sealed class LocalVolumeFileIndexes : IDisposable
 
     /// <summary>
     /// The NTFS change journal path (administrator, NTFS; the volume opened by its GUID, never by its letter): the records since the
-    /// saved cursor, each resolved to a path by its file id (only the changed files and their folders are read). Unavailable without
+    /// saved cursor, worked out by <see cref="LocalFileIndexJournalBatch"/> (only the folders above what changed are looked up, and a
+    /// moved folder is listed; also one above a chosen folder: when that is renamed, the files of the chosen folder go). Unavailable without
     /// rights. WalkNeeded the first time (no cursor) and when the journal was recreated or wrapped past the cursor: the walk owed
     /// is marked (<paramref name="walkNeededFile"/>) BEFORE a fresh cursor is saved, so a walk cut short is resumed or redone, and
     /// the caller walks it - the windowed walk, never the volume's whole MFT in memory.
@@ -531,8 +532,6 @@ public sealed class LocalVolumeFileIndexes : IDisposable
 
         string cursorFile = Path.Combine(entry.Directory, CursorFileName);
         LocalVolumeUsnJournal.Cursor? saved = ReadCursor(cursorFile);
-        bool InScope(string aliasPath) => aliasRoots.Any(r => LocalVolumes.IsUnderRoot(aliasPath, r + "\\"));
-
         if (saved is null || !LocalVolumeUsnJournal.TryRead(device, saved.Value, out List<LocalVolumeUsnJournal.Change> records, out LocalVolumeUsnJournal.Cursor next))
         {
             // the first time, or recreated / wrapped past the cursor: a new pass of the walk lists the folders (owed until it completes);
@@ -541,33 +540,38 @@ public sealed class LocalVolumeFileIndexes : IDisposable
             WriteCursor(cursorFile, now.Value);
             return JournalOutcome.WalkNeeded;
         }
-        const uint Gone = LocalVolumeUsnJournal.ReasonFileDelete | LocalVolumeUsnJournal.ReasonRenameOldName;
-        var changes = new List<LocalFileIndexFolderWatcher.Change>();
-        var parents = new Dictionary<ulong, string?>();
-        string? PathOfFrn(ulong frn)
+        bool walkOwed = false;
+        var changes = ToFileIndex(records);
+        if (changes.Count > 0)
         {
-            if (!parents.TryGetValue(frn, out string? path)) parents[frn] = path = LocalVolumeUsnJournal.PathOf(device, frn);
-            return path;
-        }
-        foreach (LocalVolumeUsnJournal.Change record in records)
-        {
-            token.ThrowIfCancellationRequested();
-            if ((record.Reason & Gone) != 0)
+            LocalVolumeUsnJournal.Cursor end = next;
+            try
             {
-                string? parent = PathOfFrn(record.ParentFrn);
-                if (parent is null) continue;   // its folder went too: that folder's own record removes everything under it
-                string path = Path.Combine(parent, record.Name);
-                if (InScope(path)) changes.Add(new(LocalFileIndexFolderWatcher.ChangeKind.Removed, path));
+                index.ApplyVolumeJournalChanges(device, aliasRoots, changes, () => LocalVolumeUsnJournal.TryRead(device, end, out var later, out _)
+                    ? ToFileIndex(later)
+                    : throw new InvalidOperationException($"{device}: the USN journal cannot be read on"), () => { MarkWalkNeeded(walkNeededFile); walkOwed = true; }, token);
             }
-            else
+            catch (InvalidOperationException exception) when (exception is not ObjectDisposedException)   // (that one: closed meanwhile)   the drive and its journal do not agree: the walk is right whatever the index holds
             {
-                string? path = LocalVolumeUsnJournal.PathOf(device, record.Frn);
-                if (path is not null && InScope(path)) changes.Add(new(LocalFileIndexFolderWatcher.ChangeKind.Upserted, path));
+                HandledErrorLog.Report($"Volume index {entry.Id}: the changes could not be worked out from the journal", exception);
+                MarkWalkNeeded(walkNeededFile);
+                WriteCursor(cursorFile, now.Value);
+                return JournalOutcome.WalkNeeded;
             }
         }
-        if (changes.Count > 0) index.ApplyFolderChanges(changes, token);
         WriteCursor(cursorFile, next);
-        return JournalOutcome.Done;
+        return walkOwed ? JournalOutcome.WalkNeeded : JournalOutcome.Done;
+    }
+
+    /// <summary>The records of folders and of files that are indexed, as the file index's own journal reader gives them. Those of a file
+    /// that was only written to are among them: its date is in the index.</summary>
+    private static List<LocalFileIndexUsnJournal.ChangeRecord> ToFileIndex(List<LocalVolumeUsnJournal.Change> records)
+    {
+        var changes = new List<LocalFileIndexUsnJournal.ChangeRecord>();
+        foreach (LocalVolumeUsnJournal.Change record in records)
+            if (record.IsDirectory || LocalFileIndexMftCrawler.IsAllowedExtension(record.Name))
+                changes.Add(LocalFileIndexUsnJournal.RecordOf(record.Frn, record.ParentFrn, record.Name, record.IsDirectory, record.Reason));
+        return changes;
     }
 
     // ── folder watcher (fixed, not hot-pluggable volumes) ─────────────────
