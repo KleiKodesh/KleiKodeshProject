@@ -465,6 +465,91 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
         return `${events} events`
       }, 120_000)
     }
+
+    // Two undos, and a drag begun before the first one's row is drawn, while the second still waits. `between` it: the row drawn, the mouse at the end;
+    // `after`: the button up first, then the second undo made. What a letter then replaces is what the same drag selects with no undo at all.
+    const top = reselected - 1, lines = [0, 1, 2, 3].map((i) => lineText(top + i))
+    const drawnLines = async (many) => Promise.all(Array.from({ length: many }, (_, i) => textOf(top + i)))
+    const takeOut = async (index) => {
+      await caretInWord(index)
+      await page.keyboard.press('End')
+      for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight')
+      await page.keyboard.press('Backspace')
+      await settled()
+    }
+    const join = async (index) => {      // the paragraph and the one before it made one
+      await caretInWord(index)
+      await page.keyboard.press('Home')
+      await page.keyboard.press('Backspace')
+      await settled()
+    }
+    const empty = async (index) => {
+      await caretInWord(index)
+      await page.keyboard.press('Home')
+      await page.keyboard.press('Shift+End')
+      await page.keyboard.press('Backspace')
+      await settled()
+    }
+    const gateEdits = (on) => page.evaluate((held) => {
+      if (held) { window.__fdvEditGate = new Promise((go) => { window.__rigUndoAnswer = go }); return }
+      window.__fdvEditGate = undefined
+      window.__rigUndoAnswer?.()
+    }, on)
+    /** Where the mouse is in an empty paragraph, else between two of its letters. */
+    const placeIn = async (index, offset) => await inBlock(index, edgeOf, offset)
+      ?? inBlock(index, (root) => { const box = (root.querySelector('p') ?? root).getBoundingClientRect(); return { x: box.right - 5, y: box.top + box.height / 2 } })
+    // `first`, `second`: the edits, the later one undone first, in the paragraph the drag begins in. `from`, `to`: [paragraph, offset] as they stand then; `moved`: the second undo adds one above
+    for (const [name, prepare, first, from, to, moved = 0] of [
+      ['to a paragraph the second undo changes', null, () => takeOut(top + 3), [1, 1], [3, 2]],
+      ['into an empty paragraph', () => empty(top + 2), () => takeOut(top + 3), [1, 1], [2, 0]],
+      ['over paragraphs the second undo moves', null, () => join(top), [1, 1], [2, 2], 1],
+    ]) await check(`undo redraw: ${view}, two undos and a mouse drag ${name}`, async () => {
+      const wrong = []
+      await inBlock(top + 1, (root) => { root.scrollIntoView({ block: 'center' }) })
+      /** The drag, by a real mouse; `row`: which paragraph `index` is now. */
+      const drag = async (row, { atPress = async () => {}, atEnd = async () => {}, afterUp = async () => {} } = {}) => {
+        const [start, end] = [await placeIn(row(from[0]), from[1]), await placeIn(row(to[0]), to[1])]
+        await page.mouse.move(start.x, start.y)
+        await page.mouse.down()
+        await atPress()
+        await page.mouse.move(end.x, end.y, { steps: 4 })
+        await atEnd()
+        await page.mouse.up()
+        await afterUp()
+        await settled()
+        await page.keyboard.type('ש')
+        await settled()
+      }
+      const back = async (want, what) => {
+        for (let i = 0; i < 6 && (await drawnLines(4)).join('|') !== want.join('|'); i++) { await page.keyboard.press('Control+z'); await settled() }
+        must((await drawnLines(4)).join('|') === want.join('|'), `${what}: "${(await drawnLines(4)).join('|')}", not "${want.join('|')}"`)
+      }
+      if (prepare) await prepare()
+      const start = await drawnLines(4)
+      await drag((index) => top + index)
+      const want = await drawnLines(4)
+      must(want.join('|') !== start.join('|'), 'the drag alone replaced nothing')
+      await back(start, 'the letter undone')
+      for (const isAfter of [false, true]) {
+        await first()
+        await takeOut(top + 1 - moved)
+        await holdRows(true)
+        try {
+          await page.keyboard.press('Control+z')
+          await waitFor('the first undo told', () => page.evaluate(() => window.__fastDocViewTest.heldRowAsks() > 0), 10_000, 5)
+          await gateEdits(true)
+          await page.keyboard.press('Control+z')
+          const drawn = async () => { await holdRows(false); await waitFor('the row drawn again', async () => await textOf(top + 1 - moved) === lines[1], 10_000, 5) }
+          await drag((index) => top + index - moved, { atPress: drawn, ...(isAfter ? { afterUp: () => gateEdits(false) } : { atEnd: () => gateEdits(false) }) })
+        } finally { await holdRows(false); await gateEdits(false) }
+        const shown = await drawnLines(4)
+        if (shown.join('|') !== want.join('|')) wrong.push(`${isAfter ? 'after' : 'between'}: "${shown.join('|')}", not "${want.join('|')}"`)
+        await back(start, isAfter ? 'after' : 'between')
+      }
+      await back(lines, 'as it was')
+      must(wrong.length === 0, wrong.join('; '))
+      return `"${want.join('|')}"`
+    }, 120_000)
   }
 
   await check('undo redraw: the file holds what was drawn', async () => {

@@ -1523,6 +1523,7 @@ export function useFastDocViewEditor(options: {
             // its rows may be drawn again yet: a format taken back changes no text to wait for
             caretPlace.value = null
             selectionMade.value = [start, end]
+            movesAtLanding = dragMoves
             isAwayAtFocus = false
             if (viewSent() === sent && !place.isKept) revealCaretLine()
             return true
@@ -1533,6 +1534,7 @@ export function useFastDocViewEditor(options: {
           // (the row the selection was begun in shows its text later: one more frame, not a bare caret; gone from the window meanwhile, it is selected without it, above)
           if (isShown && offset !== null && fromOffset !== null) {
             placeCaret(element, offset)
+            movesAtLanding = dragMoves
             // told at once, not by the selectionchange (a task of its own): a page drawn again before that puts it back here (keepCaret)
             caretPlace.value = lastCaret = { block: place.block, offset }
             isAwayAtFocus = false
@@ -1960,6 +1962,12 @@ export function useFastDocViewEditor(options: {
       isUsersSelection = true
       selectionMade.value = null
     }
+    // dragged on after what it had selected was put back: the user's again, and what an input before it left at this press is over (another may still wait)
+    if (dragPointer && !isUsersSelection && !keptSelection && awaitingCaret === 0 && movesAtLanding !== null && dragMoves !== movesAtLanding) {
+      isUsersSelection = true
+      selectionMade.value = null
+      if (modelCaretMoves === caretMoves) modelCaret = null
+    }
     const followed = usersSelection(), places = followed ?? selectionPlaces(false)
     toldSelection = seenRange && new StaticRange(seenRange)
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
@@ -2322,6 +2330,8 @@ export function useFastDocViewEditor(options: {
   let dragMoves = 0
   /** How many there were at the press, and the clicks it was the last of (2: a word, 3: a paragraph). */
   let movesAtPress = 0, clicks = 1
+  /** Its moves when the editor's own selection or caret landed while it was down; null: none did. */
+  let movesAtLanding: number | null = null
   /** What was selected when it was pressed: a click inside that gives it up only after pointerup (Chromium), so till then it says nothing new. */
   let selectedAtPress: [Place, Place] | null = null
   /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
@@ -4916,6 +4926,7 @@ export function useFastDocViewEditor(options: {
     if (dragPointer && dragPointer.id !== id && !isPrimary) return      // (a second finger)
     dragPointer = { id, buttons }
     movesAtPress = dragMoves
+    movesAtLanding = null
     selectedAtPress = selectionPlaces()
   })
   // A drag ends as VS Code's (globalPointerMoveMonitor.ts startMonitoring): its pointer is up, or moves with other buttons (it went up where nothing told of it). And at a key, onKeyDown.
