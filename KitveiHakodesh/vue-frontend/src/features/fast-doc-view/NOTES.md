@@ -269,3 +269,24 @@ takes no room (`.paged-break-line`): the pages were laid out without it, and wha
 Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
+
+## Closing a tab while its .docx is being saved
+
+| | VS Code (`editorGroupView.ts`, main, read 2026-12-27) | Here |
+|---|---|---|
+| One editor closed, its save running | `handleCloseConfirmation`: awaits `joinPendingSave()`, no limit of time, nothing drawn; asks then only if still dirty | `tabStore.ts` `waitsForSave`, then `guardPdfClose`; a split tab waits for both panes' saves |
+| The editor left the group meanwhile | `contains(editor, strictEquals)`: nothing more | the tab gone, in another window, or showing something else: nothing more |
+| Closed again meanwhile | each call awaits, one question (`mapEditorToPendingConfirmation`) | the second joins the first; a later close, also of more tabs, waits for the question that is up and goes on after its answer (`askedAbout`) |
+| "Save" answered | `doHandleCloseConfirmation`: `return editor.isDirty()`, not closed while dirty | closed as any other: what was typed while it saved is asked about |
+| A save that takes long | `doSave` shows its progress after 3 s | nothing shows it |
+| A short auto-save delay | `isSaving`: neither waits nor asks | AutoSave on: waits for the save that runs, and asks about what is in none |
+| Several closed at once | `closeEditors`: `waitForSave` only for one | asked without waiting |
+| Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
+
+Unsaved is: edits the service told of, edits it has not answered yet, and letters the editor still holds. The letters are counted; a save or a flush
+marks them sent, else a timer a second after the last one, never while a save or an edit is in the way or an IME holds a word.
+
+A file opened again while its close still runs (`textFileEditorModelManager.ts`, main, read 2026-12-27): VS Code's `resolve` waits for a pending
+resolve, and `doResolve` disposes a model whose first resolve failed, so the next one starts anew. Here the notebook of a file stays in its registry
+until the close is over, and the view that opens it waits its turn in the edit queue (`attach`). Whatever leaves nothing open (the edits given up, an
+opening that failed) must leave `located` false, or that view takes the file for a notebook not made yet and stays blank.

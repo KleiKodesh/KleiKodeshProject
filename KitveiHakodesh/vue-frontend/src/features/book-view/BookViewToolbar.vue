@@ -308,7 +308,7 @@ async function askOrOpenScan() {
   const bookId = props.bookId
   const path = bookId ? (await getHebrewBooksEditions(bookId)).talmudPdfPath : null
   if (props.bookId !== bookId) return
-  if (path) editionOpen.openLocalPdf(path, paneNavigation.activeTab.title, 'here')
+  if (path) editionOpen.openLocalPdf(path, path.slice(path.lastIndexOf('\\') + 1).replace(/\.pdf$/i, ''), 'here')
   else askScanDownload.value = true
 }
 function downloadScans() {

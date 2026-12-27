@@ -10,6 +10,8 @@ import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceStore } from '@/stores/userSpaceStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { switchWorkspaceAndReload } from '@/stores/switchWorkspaceAndReload'
 import { useThemeStore } from '@/theme/themeStore'
 import { openLocalFile as serveLocalFile } from '@/webview-host/bridge'
 import { serviceCall, serviceStream } from '@/webview-host/serviceClient'
@@ -78,5 +80,7 @@ export function installDevTestHook() {
     settingsStore: useSettingsStore(),
     themeStore: useThemeStore(),         // the two-hosts check (e2e-hosted/two-hosts-scenario.mjs)
     userSpaceStore: useUserSpaceStore(),
+    workspaceStore: useWorkspaceStore(), // the workspace switch check (e2e-hosted/issue-checks.mjs)
+    switchWorkspaceAndReload,
   }
 }

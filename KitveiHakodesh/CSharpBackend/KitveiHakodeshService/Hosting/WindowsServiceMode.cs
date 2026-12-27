@@ -81,8 +81,9 @@ public static class WindowsServiceMode
     }
 
     // Computed once: a pipe instance is created on every accept, and WindowsIdentity.GetCurrent
-    // opens a token handle each time.
-    private static readonly SecurityIdentifier ProcessUserSid = ReadProcessUserSid();
+    // opens a token handle each time. Only Windows has one (the pipe's access list, its one reader, is Windows' too): the dev host on Linux
+    // (KitveiHakodeshService.LinuxDevHost) asks this class only whether it is a service.
+    private static readonly SecurityIdentifier ProcessUserSid = OperatingSystem.IsWindows() ? ReadProcessUserSid() : null!;
 
     private static SecurityIdentifier ReadProcessUserSid()
     {

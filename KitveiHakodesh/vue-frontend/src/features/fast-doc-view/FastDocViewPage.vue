@@ -4,7 +4,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { applyRevealScroll, futureScrollTop, lineHeightOf, revealScroll } from './fastDocViewReveal'
+import { applyRevealScroll, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
@@ -769,16 +769,14 @@ function editingHostElementOf(block: number): HTMLElement | null {
   return scrollerElement.value?.querySelector<HTMLElement>(`[data-index="${block}"]`) ?? null
 }
 /**
- * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places (viewLines.ts, read from main):
+ * VS Code's revealRangeInCenterIfOutsideViewport for a match's places (viewLines.ts, read from main):
  * - _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport: the box is the whole lines of the range
  *   (rule a: the blocks' rows); no scroll when it lies inside the viewport, else its middle goes to the viewport's middle.
  *   A block box taller than the viewport: VS Code's lines are wrapped view lines, never that tall, so the match's own rect
  *   is the box (inside: no scroll); a match rect taller than the viewport goes to its top (newScrollTop = boxStartY).
  * - Padding 0: paddingTop is max(cursorSurroundingLines, sticky lines) lines; cursorSurroundingLines is 0 by default and
  *   there is no sticky scroll here.
- * - The future viewport (getFutureViewport: a smooth scroll's target) is the base.
- * - onRevealRangeRequest: scrollTopDelta <= lineHeight scrolls with ScrollType.Immediate, else as asked (smooth):
- *   revealScroll / applyRevealScroll (fastDocViewReveal.ts).
+ * - At once: its smooth scroll takes no time by default (applyRevealScroll, fastDocViewReveal.ts).
  * The find widget overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
  */
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
@@ -801,11 +799,8 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
     const rect = range.getBoundingClientRect()
     return rect.height ? { top: rect.top, bottom: rect.bottom } : null
   }
-  // from the future viewport (a smooth reveal still running: its target), as viewLayout.ts getFutureViewport
-  const ahead = futureScrollTop(viewport) - viewport.scrollTop
-  const future = (span: { top: number; bottom: number }) => ({ top: span.top - ahead, bottom: span.bottom - ahead })
-  const delta = revealScroll({ top: view.top, bottom: view.bottom }, future(box), () => { const rect = matchRect(); return rect && future(rect) })
-  if (delta !== null) applyRevealScroll(viewport, delta, lineHeightOf(root))
+  const delta = revealScroll({ top: view.top, bottom: view.bottom }, box, matchRect)
+  if (delta !== null) applyRevealScroll(viewport, delta)
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
@@ -834,7 +829,19 @@ const { blockHtml } = useFastDocViewBlockHtml({
 
 onMounted(async () => {
   scrollerElement.value = windowedScroller.value?.scrollerElement ?? null
-  const saved = await tabStore.getTabViewState(tabId)
+  // Opened from a folder search's hit: its place and query become this file's saved state, over what this tab kept before.
+  const hit = paneNavigation.activeTab.fastDocViewInitialHit
+  const hitState = hit && {
+    fastDocViewFile: filePath ?? undefined, fastDocViewPositionFile: undefined, fastDocViewToc: undefined, fastDocViewPendingBookmark: undefined,
+    fastDocViewBlockIndex: hit.blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewPagesView: false,
+    fastDocViewPendingSearch: hit.search,
+  }
+  if (hitState) {
+    tabStore.updateTabWithoutHistory(tabId, { fastDocViewInitialHit: undefined })
+    void patchTabState(hitState)
+  }
+  const stored = await tabStore.getTabViewState(tabId)
+  const saved = hitState ? { ...stored, ...hitState } : stored
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
   if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
@@ -1532,6 +1539,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         tocState: tocState.value ?? null,
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
+        /** Every edit is in the file and no save runs (null: not editing). */
+        isSaved: props.editing?.isSaved?.() ?? null,
         /** The note typed in: all its typing in the document (null: no note is open). */
         noteEditorSettled: inlineNoteEditor.value?.model.isSettled() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
@@ -1584,14 +1593,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     editAsAnotherView: async (edit: FastDocViewEditAction) => { await props.editing?.edit(edit, undefined, {}) },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
-    /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
-    revealScrollBy: (delta: number) => {
-      const viewport = editingHost.value
-      const root = viewport?.querySelector<HTMLElement>('[data-fast-doc-view-text-root]')
-      if (!viewport || !root) return null
-      const lineHeight = lineHeightOf(root)
-      return { ...applyRevealScroll(viewport, delta, lineHeight), lineHeight }
-    },
     /** Editing: the clipboard group's state (a paste running, the last paste's option, the options shown, the painter). */
     clipboardState: () => clipboard ? {
       pasting: clipboard.pasting.value,
@@ -2431,7 +2432,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               />
               <WindowedScroller
                 :ref="onScrollerMounted"
-                class="fast-doc-view-scroller"
+                class="fast-doc-view-scroller reading-scroller"
                 :class="flowPaper.class"
                 :style="[scrollerEndsStyle, flowPaper.style]"
                 :count="fastDocument.blockCount.value"

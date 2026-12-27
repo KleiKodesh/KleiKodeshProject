@@ -256,16 +256,23 @@ namespace KitveiHakodeshDesktopApp
             {
                 // The page's first window takes over the window shown at startup.
                 PageWindowForm window = TakeWaitingAppWindow(form, e.WindowKey);
+                PagePlace place = null;
                 if (window != null)
                 {
                     window.BecomeWindow(e.WindowKey);
                     e.KeepsPlace = true;
                 }
-                else window = new PageWindowForm(form, e.WindowKey);
+                else
+                {
+                    window = new PageWindowForm(form, e.WindowKey);
+                    place = TakePlaceBeforeReload(form, e.WindowKey);
+                    e.KeepsPlace = place != null;
+                }
                 e.Window = window;
                 e.ContentHost = window.Content;
                 e.ClosingByPage = () => window.ClosingByPage = true;
                 AddPageWindow(form, window);
+                if (place != null) ShowAt(window, place);
             };
             OpenWindows.Add(form);
             return form;
@@ -469,7 +476,7 @@ namespace KitveiHakodeshDesktopApp
             string candidate = args[1];
             // Order matters only for clarity: a URL can never be an existing file path.
             if (HostLink.TryParse(candidate) != null || DailyLearningLink.TryParse(candidate) != null
-                || RecentLocationLink.TryParse(candidate) != null) return candidate;
+                || RecentLocationLink.TryParse(candidate) != null || WorkspaceLink.TryParse(candidate) != null) return candidate;
             return File.Exists(candidate) ? candidate : null;
         }
 

@@ -92,8 +92,23 @@ export function revealScrollbarOnHover(target: Element | null) {
 // While the mode is on, a window opened later (an extra app window) gets the scroll listener too.
 let stopWatchingNewWindows: (() => void) | null = null
 
+/**
+ * Half the width a native scrollbar takes (whole pixels, so text and lines stay sharp), as
+ * `--hidden-scrollbar-shift` on the root: with the bars hidden the reading views move by it, to the
+ * middle of the whole pane (main.css `.reading-scroller`). Probed exactly as the
+ * WindowedScroller probes its own bar's width (WindowedScrollerBar.vue nativeScrollbarWidth).
+ */
+function measureHiddenScrollbarShift() {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:absolute;top:-9999px;width:100px;height:100px;overflow:scroll;visibility:hidden'
+  document.body.appendChild(probe)
+  document.documentElement.style.setProperty('--hidden-scrollbar-shift', `${Math.round((probe.offsetWidth - probe.clientWidth) / 2)}px`)
+  probe.remove()
+}
+
 function applyScrollbarsHidden(hidden: boolean) {
   // The class reaches every window: extra windows mirror the main root's attributes (mirrorPageStyles).
+  if (hidden) measureHiddenScrollbarShift()
   document.documentElement.classList.toggle('scrollbars-hidden', hidden)
   if (hidden) {
     // Re-adding an identical listener is a no-op, so this is idempotent.

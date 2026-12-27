@@ -559,6 +559,8 @@ public sealed class SemanticSearchLibrary : IDisposable
             _installCts = new CancellationTokenSource();
             _cancelledByUser = false;
             var ct = _installCts.Token;
+            // from now on, not from when its thread begins: who asks at once is not told the end of the install before
+            _progress = new SemanticPackProgress { Phase = "listing" };
             _install = Task.Run(async () =>
             {
                 try

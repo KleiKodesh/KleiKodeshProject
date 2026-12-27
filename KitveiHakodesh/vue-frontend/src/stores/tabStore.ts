@@ -115,8 +115,11 @@ export interface Tab {
   pdfInitialPage?: number
   // A folder search's query, put in the PDF's search bar once when its hit opens (marked through the bar, dismissed by
   // closing it), with that search's word distance and order. One-shot like pdfInitialPage. Not persisted.
-  // keepFocus: opened from the side panel, which keeps the focus.
+  // keepFocus: opened beside the results (side panel, split view), which keep the focus.
   pdfInitialSearch?: { query: string; maxWordDistance: number; requireOrdered: boolean; keepFocus?: boolean }
+  // A folder search's hit in a /fast-doc-view document: the block it opens at and the query for its search bar. One-shot
+  // like pdfInitialPage: the page takes it when it mounts, into its own saved view state. Not persisted.
+  fastDocViewInitialHit?: { blockIndex: number; search?: { query: string; maxWordDistance: number; requireOrdered: boolean; inNotes?: boolean; keepFocus?: boolean } }
   // Persisted - a /pdf-view tab opened as a scanned edition of a text book: that book, so the PDF's toolbar offers
   // its related books; and its top line when the PDF opened (where a related book opens when the book is not beside it).
   // Dropped when the tab leaves the PDF view.
@@ -145,7 +148,7 @@ export interface Tab {
   searchHighlightQuery?: string
   searchHighlightMaxWordDistance?: number
   searchHighlightRequireOrdered?: boolean
-  /** Opened from the side panel: the focus stays there, not in the search bar. */
+  /** Opened beside the results (side panel, split view): the focus stays there, not in the search bar. */
   searchHighlightKeepFocus?: boolean
   // Where in the line's raw text the clicked result's snippet sits (its first marked
   // word): the view lands there, not at the line's first mark - in a long line the
@@ -339,6 +342,7 @@ const TRANSIENT_FIELDS = [
   'pdfInitialOutlineTarget',
   'pdfInitialPage',
   'pdfInitialSearch',
+  'fastDocViewInitialHit',
 ] as const satisfies readonly (keyof Tab)[]
 
 /**
@@ -652,17 +656,23 @@ export const useTabStore = defineStore('tabs', () => {
     return id
   }
 
-  /** Closes `hostId`'s second pane (its unsaved PDF edits ask first). */
-  function closeSplitPane(hostId: string) {
+  /** Closes `hostId`'s second pane (its unsaved edits ask first; `hasWaited`: after its running save). */
+  function closeSplitPane(hostId: string, hasWaited = false) {
     const pane = splitPaneOf(hostId)
     if (!pane) return
-    if (guardPdfClose([pane], () => closeSplitPane(hostId))) return
+    if (!hasWaited && waitsForSave([pane], () => closeSplitPane(hostId, true))) return
+    if (guardPdfClose([pane], () => closeSplitPane(hostId, true))) return
     // The host remembers what the pane showed; the pane itself is disposed.
     const snapshot = splitSnapshotOf(hostId)
     if (snapshot) updateTabWithoutHistory(hostId, { lastSplit: snapshot })
     releasePdfCloseState(pane.id)
     disposeClosedTab(pane.id)
     tabs.value = tabs.value.filter((t) => t !== pane)
+  }
+
+  /** The tab in the OTHER pane of `tabId`'s split tab (where showBeside lands); undefined when it is not split. */
+  function otherPaneOf(tabId: string): string | undefined {
+    return tabs.value.find((t) => t.id === tabId)?.splitOf ?? splitPaneOf(tabId)?.id
   }
 
   /**
@@ -770,7 +780,7 @@ export const useTabStore = defineStore('tabs', () => {
     const group: ClosedTab[] = []
     closingGroup = group
     try {
-      for (const id of ids) closeTab(id, false, true)
+      for (const id of ids) closeTab(id, false, true, ids.length > 1)
     } finally {
       closingGroup = null
     }
@@ -1678,6 +1688,13 @@ export const useTabStore = defineStore('tabs', () => {
       (t) => !approvedPdfClose.has(t.id) && (bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0),
     )
     if (dirty.length === 0) return false
+    // the question about them is up already: its answer is this close's too, which then goes on (editorGroupView.ts mapEditorToPendingConfirmation).
+    // Not when that one asks only about leaving a PDF and this one closes a .docx held behind it as well.
+    const rounds = dirty.map((t) => askedAbout.get(t.id))
+    if (rounds.every((round, i) => round && !(round.leavingOnly && documentsOf(dirty[i]!).length > 0))) {
+      rounds.at(-1)!.joined.push(retry)
+      return true
+    }
     // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
     const named = new Set<string>()
     const toSave = dirty.map((t) => {
@@ -1685,12 +1702,17 @@ export const useTabStore = defineStore('tabs', () => {
       for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
       return { id: t.id, titles }
     }).filter(({ titles }) => titles.length > 0)
+    const round = { leavingOnly, joined: [] as (() => void)[] }
+    for (const t of dirty) askedAbout.set(t.id, round)
+    const answered = () => { for (const t of dirty) if (askedAbout.get(t.id) === round) askedAbout.delete(t.id) }
+    const goOn = () => { for (const one of [retry, ...round.joined]) one() }
     bookViewStore.requestPdfCloseConfirm(
       toSave.flatMap(({ titles }) => titles),
       () => {
+        answered()
         for (const t of dirty) approvedPdfClose.add(t.id)
         try {
-          retry()
+          goOn()
         } finally {
           // The re-run is synchronous; anything still approved afterwards was
           // NOT closed by it (e.g. the tab moved panes while the dialog was
@@ -1701,7 +1723,37 @@ export const useTabStore = defineStore('tabs', () => {
         }
       },
       toSave.length === 1 ? toSave[0]!.id : null,
+      answered,
+      // saved: closed as any other, never "without saving" - a letter typed while it was saved is asked about (doHandleCloseConfirmation: SAVE is a veto while dirty)
+      () => { answered(); goOn() },
     )
+    return true
+  }
+  /** The tabs a question about their unsaved edits is up for, and the closes that wait for its answer besides the one that asked. */
+  const askedAbout = new Map<string, { leavingOnly: boolean; joined: (() => void)[] }>()
+
+  /** The tabs whose close waits for a running save. */
+  const waitingToClose = new Set<string>()
+  /**
+   * True when the close of one tab (with its second pane) waits for its files' running saves: `retry` closes it once they are over, and asks only
+   * if something is unsaved still (a failed save, a letter typed meanwhile). VS Code's editorGroupView.ts handleCloseConfirmation: a single
+   * editor's joinPendingSave is awaited, with no limit of time, before the question, and nothing more is done when the editor left the group meanwhile
+   * (here: the tab closed, moved to another window, or shows something else).
+   * Closing several at once asks without waiting, as there (closeEditors). Nothing shows the wait; a second close meanwhile joins this one.
+   */
+  function waitsForSave(closing: Tab[], retry: () => void): boolean {
+    const ids = closing.map((t) => t.id), id = ids[0]!
+    if (waitingToClose.has(id)) return true
+    if (ids.some((id) => approvedPdfClose.has(id))) return false      // answered already
+    const saves = useBookViewStore().pendingSaves(ids)
+    if (saves.length === 0) return false
+    const shown = (tab: Tab | undefined) => tab && JSON.stringify([tab.windowKey, tab.route, tab.localFilePath, tab.bookId])
+    const wasShown = shown(closing[0])
+    waitingToClose.add(id)
+    void Promise.all(saves)
+      .finally(() => waitingToClose.delete(id))
+      .then(() => { if (shown(tabs.value.find((t) => t.id === id)) === wasShown) retry() })
+      .catch((error) => console.error('[tabs] the tab stays open', error))
     return true
   }
 
@@ -1720,14 +1772,17 @@ export const useTabStore = defineStore('tabs', () => {
   /**
    * `withWindow`: the tab closes because its window was closed (closeWindow), not on its own.
    * `byReader`: the reader closed it (strip, menu, Ctrl+W): "Reopen closed tab" can bring it back.
+   * `hasWaited`: not to wait for a running save (waited already, or one of several closed together).
    */
-  function closeTab(id: string, withWindow = false, byReader = false) {
+  function closeTab(id: string, withWindow = false, byReader = false, hasWaited = withWindow) {
     const idx = tabs.value.findIndex((t) => t.id === id)
     if (idx === -1) return
     const tab = tabs.value[idx]!
     // Its second pane closes with it (reconcileSplitPanes), so its unsaved PDF edits ask too.
     const pane = splitPaneOf(id)
-    if (guardPdfClose(pane ? [tab, pane] : [tab], () => closeTab(id, withWindow, byReader))) return
+    const closing = pane ? [tab, pane] : [tab]
+    if (!hasWaited && waitsForSave(closing, () => closeTab(id, withWindow, byReader, true))) return
+    if (guardPdfClose(closing, () => closeTab(id, withWindow, byReader, true))) return
     if (pane) releasePdfCloseState(pane.id)
     releasePdfCloseState(id)
     // Read the tab's place before its per-tab state is dropped.
@@ -2103,6 +2158,7 @@ export const useTabStore = defineStore('tabs', () => {
     splitTab,
     openSplitPane,
     closeSplitPane,
+    otherPaneOf,
     showBeside,
     setSplitRatio,
     keyTabOf,

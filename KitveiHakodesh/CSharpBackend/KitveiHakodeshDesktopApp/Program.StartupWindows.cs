@@ -118,6 +118,27 @@ namespace KitveiHakodeshDesktopApp
             main.WaitingWindows.Clear();
         }
 
+        /// <summary>Where a page window is: its free place, and whether it is maximized or snapped apart from that.</summary>
+        private sealed class PagePlace
+        {
+            public string WindowKey;
+            public Rectangle Bounds;
+            public bool Maximized;
+            public Rectangle SnapZone; // empty when not snapped
+        }
+
+        private static PagePlace PlaceOf(PageWindowForm window)
+        {
+            bool isSnapped = ScreenDocking.TryGetSnap(window, out Rectangle snapped, out Rectangle free);
+            return new PagePlace
+            {
+                WindowKey = window.WindowKey,
+                Bounds = isSnapped ? free : window.WindowState == FormWindowState.Normal ? window.Bounds : window.RestoreBounds,
+                Maximized = window.WindowState == FormWindowState.Maximized,
+                SnapZone = isSnapped ? snapped : Rectangle.Empty,
+            };
+        }
+
         /// <summary>The app quits: the windows of this page on screen now come back first, next start.</summary>
         private static void RememberStartupWindows(MainForm main)
         {
@@ -127,16 +148,11 @@ namespace KitveiHakodeshDesktopApp
             {
                 // A window the reader just closed is hidden for a moment (PageWindowForm.CloseWhenAnotherWindowStays): when the app quits it still comes back.
                 if (window.PageOwner != main || window.IsDisposed || (!window.Visible && !PageWindowsClosing.Contains(window)) || window.WindowKey == null) continue;
-                Rectangle normal = window.WindowState == FormWindowState.Normal ? window.Bounds : window.RestoreBounds;
-                int state = window.WindowState == FormWindowState.Maximized ? 1 : 0;
+                PagePlace place = PlaceOf(window);
+                Rectangle normal = place.Bounds, snapped = place.SnapZone;
+                int state = place.Maximized ? 1 : snapped.IsEmpty ? 0 : 2;
                 // Snapped: its free place, and after it the place it is snapped to.
-                string snap = "";
-                if (ScreenDocking.TryGetSnap(window, out Rectangle snapped, out Rectangle free))
-                {
-                    normal = free;
-                    state = 2;
-                    snap = string.Format(CultureInfo.InvariantCulture, ",{0},{1},{2},{3}", snapped.X, snapped.Y, snapped.Width, snapped.Height);
-                }
+                string snap = state != 2 ? "" : string.Format(CultureInfo.InvariantCulture, ",{0},{1},{2},{3}", snapped.X, snapped.Y, snapped.Width, snapped.Height);
                 keys.Add(window.WindowKey);
                 entries.Add(string.Format(CultureInfo.InvariantCulture, "{0}@{1},{2},{3},{4},{5}",
                     AppWindowName + window.WindowKey, normal.X, normal.Y, normal.Width, normal.Height, state) + snap);

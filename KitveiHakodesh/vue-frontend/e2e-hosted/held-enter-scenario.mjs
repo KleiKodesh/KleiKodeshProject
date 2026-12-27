@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 import { HELD_PRESSES, holdEnter, installHeldMeter, installHeldTrace } from './held-enter-meter.mjs'
-import { writeDocxParts } from './notebook-scenario.mjs'
+import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
 
 const PARAGRAPHS = 50_000
@@ -31,7 +31,7 @@ const FRAME_MS = 17
 
 const PARAGRAPH = (i, properties = '', look = '') => `<w:p><w:pPr>${properties}<w:bidi/></w:pPr><w:r><w:rPr>${look}<w:rtl/></w:rPr><w:t>שורה ${i} של טקסט רגיל לבדיקה</w:t></w:r></w:p>`
 
-function writeParagraphs(file, scratch, body = Array.from({ length: PARAGRAPHS }, (_, i) => PARAGRAPH(i)).join(''), styles = '') {
+function writeParagraphs(file, body = Array.from({ length: PARAGRAPHS }, (_, i) => PARAGRAPH(i)).join(''), styles = '') {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   writeDocxParts(file, {
@@ -42,7 +42,7 @@ function writeParagraphs(file, scratch, body = Array.from({ length: PARAGRAPHS }
       'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
       'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${styles}</w:styles>`,
     }),
-  }, scratch)
+  })
 }
 
 /** Paragraphs whose second half is no copy of the first (DocxParagraphEditor.Split), and one whose runs carry the line heights: the Enters drawn here are those of the file. */
@@ -87,12 +87,11 @@ function logTrace({ keys, shown, from }, trace, log) {
       + one.scripts.sort((a, b) => b.duration - a.duration).slice(0, 5).map((script) => `${script.invoker} ${script.name}@${script.at} ${script.duration.toFixed(0)} ms (style / layout forced ${script.forced.toFixed(0)})`).join(' | '))
 }
 
+/** `monacoResults`: null where speed is not judged (run-linux-rig.mjs). */
 export async function runHeldEnter({ page, check, waitFor, root, log, monacoResults }) {
-  const monaco = JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
+  const monaco = monacoResults === null ? [] : JSON.parse(fs.readFileSync(monacoResults, 'utf8'))
   /** Monaco's middle round of three, by its median. */
   const theirs = [...monaco].sort((a, b) => a.median - b.median)[1]
-  const scratch = path.join(root, 'held-enter-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   await page.evaluate(installHeldMeter)
   /** The asks for blocks since it was emptied. */
@@ -111,7 +110,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
   // what is drawn while the key is held is what the file has: no page more then than after, and no line of another height once the file is read
   await check('Enter held where the halves differ, the Pages view: the pages and lines drawn meanwhile are the file\'s', async () => {
     const file = path.join(root, 'held-enter-halves.docx')
-    writeParagraphs(file, scratch, Array.from({ length: 40 }, (_, i) => { const unlike = UNLIKE_HALVES.find(({ at }) => at === i); return PARAGRAPH(i, unlike?.properties, unlike?.look) }).join(''), CLOSE_STYLE)
+    writeParagraphs(file, Array.from({ length: 40 }, (_, i) => { const unlike = UNLIKE_HALVES.find(({ at }) => at === i); return PARAGRAPH(i, unlike?.properties, unlike?.look) }).join(''), CLOSE_STYLE)
     const id = await page.evaluate((p) => window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: 'halves', localFileName: 'held-enter-halves.docx', localFilePath: p, windowKey: '' }).id, file)
     const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
     const problems = [], notes = []
@@ -165,7 +164,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     let seen = null, held = null, rowPx = 0
     await check(`${name}: every press in the file ${IN_FILE_WITHIN_MS} ms after the key is let go, a jump right after shown`, async () => {
       const file = path.join(root, `held-enter-${leg}.docx`)
-      writeParagraphs(file, scratch)
+      writeParagraphs(file)
       const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
       /** The last mounted view (`window.__fastDocViewTest`) shown as pages or continuous; `inOther`: it is in the second window. */
       const showView = async (asPages, inOther = false) => {
@@ -356,6 +355,7 @@ export async function runHeldEnter({ page, check, waitFor, root, log, monacoResu
     }, 10_000)
     await check(`${name}: key to paint as Monaco's`, async () => {
       if (!seen) throw new Error('not measured')
+      if (monacoResults === null) return { notChecked: 'no Monaco beside it here' }
       const notes = `median ${seen.median} / ${theirs.median}, p95 ${seen.p95} / ${theirs.p95}, worst ${seen.worst} / ${theirs.worst}, longest frame ${seen.longestFrame} / ${theirs.longestFrame} ms (ours / Monaco's)`
       log(`RESULT heldEnter.${leg}.monaco ${notes}`)
       if (seen.median > theirs.median + FRAME_MS || seen.p95 > theirs.p95 + FRAME_MS) throw new Error(notes)

@@ -17,7 +17,7 @@ CANON 2026-12-23 (root CLAUDE.md on master, "A small change costs a small change
 WORD PROBES (2026-12-23, after two GREEN runs whose cases had failed): green is no proof. A script FAILS (exit 1) when any case fails, prints "CASES made n of m" at its end, and
 a fact from Word is cited with run id AND case name, after its author has seen that case's output in the log. Wait for a busy Word (message filter), a fresh Word when it hangs.
 Every author of a probe goes back over the runs they cite today. Checkers open the log of a cited run.
-Take FastDocView 55037a08 (wip/probe-fails) into every branch that runs word-automation-probe.yml: the step then fails by itself. Print "CASE <name>" at the start, "CASE <name> made" when it is
+Take FastDocView 55037a08 (wip/probe-fails) into every branch that asks real Word (word-open.yml, scripts/ask-word.sh): the step then fails by itself. Print "CASE <name>" at the start, "CASE <name> made" when it is
 done (also after a second try), "CASE <name> FAILED: why", and at the end "CASES made n of m".
 
 MASTER MOVED (2026-12-23): FastDocView master = c2e7d99f (typing after a save is its own undo step). Merge it into your branch before your last runs.

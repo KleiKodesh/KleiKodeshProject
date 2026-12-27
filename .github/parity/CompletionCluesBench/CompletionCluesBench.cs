@@ -7,11 +7,14 @@
 // A shown suggestion is RIGHT when its words are the quote's next words (niqqud, quote marks and
 // punctuation left out); a right one is accepted (the typing jumps past its words).
 // Args: <seforim.db> <work dir> <docx>          the bench
+//       <seforim.db> <work dir> <sample.txt> <part>/<parts>   a library sample, only every <parts>-th document from <part> on (0/1: all). Its counts are
+//                                              one COUNTS line; sum_parts.py makes the TOTAL lines out of the parts' (a single part's too)
 //       quotes <docx>                          only list the quotes found (local check)
 // Log lines to read: QUOTES, CLUE, TOTAL, TIME, BOOK, WRONG.
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using FtsLib.Index;
 using KitveiHakodesh.Core.SeforimDb;
@@ -86,7 +89,7 @@ static class CompletionCluesBench
         using var con = new SqliteConnection($"Data Source={db};Mode=ReadOnly");
         con.Open();
 
-        if (sample) return LibrarySample(index, catalog, queries, bases, docx);
+        if (sample) return LibrarySample(index, catalog, queries, bases, docx, args[3]);
         var none = new Stats(); var withClue = new Stats();
         // warm-up: first open/search pays file loads
         using (var warm = index.OpenCompletion(new CompletionOptions { Ranks = SeforimDbFtsIndexCoordinator.BuildCompletionRanks(Clues.Clue.None, null, bases) }))
@@ -112,9 +115,9 @@ static class CompletionCluesBench
     /// <summary>
     /// Every quote of the sample typed letter by letter as the app does: the document's book from its
     /// path, the paragraph before as context, the clue read before each quote. Documents run in parallel.
-    /// Prints per quote whether the first suggestion was right (F+), wrong (F-) or none came (-).
+    /// Only the documents of this part ("1/4": the 2nd, 6th, 10th ...). Prints per quote whether the first suggestion was right (F+), wrong (F-) or none came (-).
     /// </summary>
-    static int LibrarySample(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, SeforimDbQueries queries, List<List<long>> bases, string file)
+    static int LibrarySample(FtsSeforimIndex index, SeforimDbCatalogIndex catalog, SeforimDbQueries queries, List<List<long>> bases, string file, string part)
     {
         var baseSet = new HashSet<long>(bases.SelectMany(b => b));
         List<long> CommentariesOf(long b) { lock (queries) return queries.ReadCompletionCommentaries(b); }   // one reader for all threads
@@ -126,6 +129,9 @@ static class CompletionCluesBench
             else if (line.StartsWith("@@")) prevPara = line[2..];
             else if (docs.Count > 0) docs[^1].Paras.Add((prevPara.Length > 400 ? prevPara[^400..] : prevPara, line));
         }
+        var partOf = part.Split('/').Select(int.Parse).ToArray(); int all = docs.Count;
+        if (partOf is not [>= 0, > 0] || partOf[0] >= partOf[1]) throw new ArgumentException("part: " + part);
+        docs = docs.Where((_, i) => i % partOf[1] == partOf[0]).ToList();
         static string Loose(string w) => new string(w.Where(c => c != 'י' && c != 'ו').Select(c => c switch { 'ך' => 'כ', 'ם' => 'מ', 'ן' => 'נ', 'ף' => 'פ', 'ץ' => 'צ', _ => c }).ToArray());
         static bool SamePassage(List<string> got, List<string> expect)
         {
@@ -236,11 +242,15 @@ static class CompletionCluesBench
         });
         foreach (var l in lines) Console.Write(l);
         Console.WriteLine();
-        Console.WriteLine($"TOTAL sample | documents {docs.Count} (book from path {withBook}) | quotes {firstRight + firstWrong + none}: first suggestion right {firstRight}, wrong {firstWrong} (first word right {firstWord}), none {none} | keystrokes {keys} shown {shown} right {right} wrong {wrong}");
-        for (int b = 0; b < 7; b++) Console.WriteLine($"TOTAL words typed {b}{(b == 6 ? "+" : "")}: first suggestion right {fR[b]} wrong {fW[b]} | keystrokes right {byR[b]} wrong {byW[b]}");
-        Console.WriteLine($"TOTAL passage | shown keystrokes offering the quoted passage {passageShown} of {shown} | quotes where it was offered {passageQuotes} of {firstRight + firstWrong + none}, after {(passageQuotes > 0 ? (double)keysToPassage / passageQuotes : 0):F1} letters on average | quote letters {quoteKeys}");
-        foreach (var kv in byKind.OrderBy(x => x.Key, StringComparer.Ordinal)) Console.WriteLine($"TOTAL rank {kv.Key}: right passage {kv.Value[0]} wrong {kv.Value[1]}");
-        for (int n = 1; n <= 8; n++) Console.WriteLine($"TOTAL offer cut to {n} words: keystrokes right {okAt[n]} of {shown}");
+        var counts = new Dictionary<string, object>   // sums over the documents: the parts' add up to the whole's
+        {
+            ["documents"] = docs.Count, ["withBook"] = withBook, ["firstRight"] = firstRight, ["firstWrong"] = firstWrong, ["firstWord"] = firstWord, ["none"] = none,
+            ["keys"] = keys, ["shown"] = shown, ["right"] = right, ["wrong"] = wrong,
+            ["fR"] = fR, ["fW"] = fW, ["byR"] = byR, ["byW"] = byW, ["okAt"] = okAt,
+            ["passageShown"] = passageShown, ["passageQuotes"] = passageQuotes, ["keysToPassage"] = keysToPassage, ["quoteKeys"] = quoteKeys,
+            ["byKind"] = new SortedDictionary<string, long[]>(byKind, StringComparer.Ordinal),
+        };
+        Console.WriteLine("COUNTS " + JsonSerializer.Serialize(new { part = partOf[0], parts = partOf[1], sampleDocuments = all, counts }));
         Console.WriteLine($"TIME typing {sw.Elapsed.TotalMinutes:F1} min");
         return 0;
     }

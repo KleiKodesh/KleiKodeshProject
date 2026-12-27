@@ -18,7 +18,6 @@
  *     which the launcher never elevates or replaces and the installed service leaves alone;
  *   - only the pids this script started are killed (with their child trees).
  */
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -30,19 +29,15 @@ import { buildHost, buildFrontend, publishService } from './rig-builds.mjs'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks } from './api-scenario.mjs'
-import { runIssueChecks } from './issue-checks.mjs'
+import { runIssueChecks, runIssueWindowChecks } from './issue-checks.mjs'
 import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
-import { runNotebookChecks } from './notebook-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
-import { runViewSwitch } from './view-switch-scenario.mjs'
-import { runUndoRedraw } from './undo-redraw-scenario.mjs'
 import { runHeldEnter } from './held-enter-scenario.mjs'
-import { runFieldTyping } from './field-typing-scenario.mjs'
-import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runSemanticChecks } from './semantic-scenario.mjs'
+import { EDITOR_SCENARIOS, makeRigTools } from './rig-tools.mjs'
 import { runPdfGlyphDesktopChecks } from './pdf-glyph/pdf-glyph-desktop.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -72,8 +67,8 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
 const twoHosts = flag('--two-hosts')
-// --notebook: a notebook in editing mode driven with real keys (notebook-scenario.mjs); the host starts with no file
-const notebook = flag('--notebook')
+// --notebook, --view-switch, --undo-redraw, --field-typing, --field-counters: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
+const editorScenario = Object.keys(EDITOR_SCENARIOS).find((name) => flag(`--${name}`)) ?? null
 const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
 const fileEditing = flag('--file-editing')
@@ -89,21 +84,13 @@ const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
 // --replace-speed <file.docx> [--find <text> --replace <text>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
 const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
-// --view-switch: Pages to continuous while the pages are laid out, no blank rows (view-switch-scenario.mjs)
-const viewSwitch = flag('--view-switch')
-// --undo-redraw: a letter or a Backspace undone, or undone and redone, at once: what is drawn is the file's (undo-redraw-scenario.mjs)
-const undoRedraw = flag('--undo-redraw')
 // --held-enter --monaco <results.json>: Enter held at the top of 50,000 paragraphs, beside Monaco's (held-enter-scenario.mjs)
 const heldEnter = flag('--held-enter')
-// --field-typing: letters, keys and the mouse at the fields of a paragraph, both views (field-typing-scenario.mjs)
-const fieldTyping = flag('--field-typing')
-// --field-counters: SEQ captions show their new number at once after an edit above them, both views (field-counters-scenario.mjs)
-const fieldCounters = flag('--field-counters')
 // --semantic [--query <text>]: search by meaning as a new user meets it (semantic-scenario.mjs; the workflow lays out the library)
 const semantic = flag('--semantic')
 // --command-speed <flow|pages>-<start|middle|end> --monaco <results.json>: every small command timed beside Monaco's (command-speed-scenario.mjs)
 const commandSpeed = option('--command-speed', null)
-const noFileLaunch = !!commandSpeed || semantic || viewSwitch || undoRedraw || fieldCounters || fieldTyping || heldEnter || !!replaceSpeed || notebook || fileEditing || userspace || !!pdfGlyphDir
+const noFileLaunch = !!commandSpeed || semantic || !!editorScenario || heldEnter || !!replaceSpeed || fileEditing || userspace || !!pdfGlyphDir
 // --require-all: a check that could not run here (NOT-CHECKED) fails the run (CI: every check must run)
 const requireAll = flag('--require-all')
 const apiPdf = path.resolve(option('--pdf', path.join(projectRoot, 'KitveiHakodesh', 'FastDocView', 'test-data', 'word-picture-effects', 'effects-light-two-v1.pdf')))
@@ -117,7 +104,7 @@ const serviceBuildDir = aot || builtDir
 const hostDir = path.join(root, 'host')
 const log = (msg) => console.log(`[rig ${new Date().toISOString().slice(11, 19)}] ${msg}`)
 const started = [] // { name, child }
-const results = []
+const { check, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
 let toratFixtures = null // the Torat Emet scenario's fake Documents tree (made in main, before the service starts)
 
 function idle(child) {
@@ -150,37 +137,6 @@ function freePort() {
 const pipeName = `KitveiHakodesh.rig-${process.pid}`
 const pipeListed = () => { try { return fs.readdirSync('\\\\.\\pipe\\').some((n) => n.toLowerCase() === pipeName.toLowerCase()) } catch { return false } }
 
-let lastWait = null
-/** What runs under a check or a try of a wait: `isOver` once it was given up on. It may still be running, and must not touch the page while others do. */
-const work = new AsyncLocalStorage()
-const isGivenUp = (one) => !!one && (one.isOver || isGivenUp(one.within))
-const under = (one, fn) => work.run(Object.assign(one, { isOver: false, within: work.getStore() }), fn)
-/** Every page call of `browser` (they all go to it through one place) is refused to work given up on. */
-function refuseGivenUp(browser) {
-  const connection = browser._connection, send = connection?.sendMessageToServer
-  if (typeof send !== 'function') throw new Error('Playwright sends its calls another way now: refuseGivenUp must follow')
-  connection.sendMessageToServer = function (...call) {
-    if (isGivenUp(work.getStore())) return Promise.reject(new Error('this step was given up on'))
-    return send.apply(this, call)
-  }
-}
-/** A try that never answers (a page call waiting for the user) ends with the time too: the wait fails by its name, the check does not hang. */
-async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
-  const end = Date.now() + timeoutMs
-  lastWait = { what, isOver: false }
-  const wait = lastWait
-  let last
-  while (Date.now() < end) {
-    let timer
-    const attempt = {}
-    const noAnswer = new Promise((_, reject) => { timer = setTimeout(() => { attempt.isOver = true; reject(new Error('a try gave no answer')) }, end - Date.now()) })
-    try { last = await Promise.race([under(attempt, async () => fn()), noAnswer]); if (last) { wait.isOver = true; return last } } catch (e) { last = e } finally { clearTimeout(timer) }
-    await new Promise((r) => setTimeout(r, stepMs))
-  }
-  wait.isOver = true
-  throw new Error(`timed out waiting for ${what}${last instanceof Error ? ': ' + last.message : ''}`)
-}
-
 function startProcess(name, exe, args, env) {
   log(`start ${name}: ${exe}`)
   const child = spawn(exe, args, { cwd: path.dirname(exe), env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false })
@@ -211,39 +167,6 @@ function teardown() {
 }
 
 // ── 3. checks ───────────────────────────────────────────────────────────────
-// one check that never settles (a page call left waiting, e.g. a clipboard permission) fails itself after timeoutMs
-// instead of holding the whole run until the job timeout. A hung check is not cancelled and may still drive the page,
-// so every later check is reported as skipped rather than run beside it.
-let hungCheck = null
-async function check(name, fn, timeoutMs = 180_000) {
-  const t0 = Date.now()
-  if (hungCheck) {
-    results.push({ name, ok: false, detail: `skipped: "${hungCheck}" hung` })
-    log(`FAIL ${name} - skipped: "${hungCheck}" hung`)
-    return
-  }
-  let timer
-  lastWait = null
-  const whole = {}
-  const step = () => !lastWait ? 'before its first wait' : `${lastWait.isOver ? 'after' : 'at'} "${lastWait.what}"`
-  try {
-    const detail = await Promise.race([under(whole, async () => fn()), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; whole.isOver = true; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
-    // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
-    if (detail && typeof detail === 'object' && 'notChecked' in detail) {
-      results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
-      log(`NOT-CHECKED ${name} - ${detail.notChecked}`)
-      return
-    }
-    results.push({ name, ok: true, detail })
-    log(`PASS ${name}${detail ? ' - ' + detail : ''} (${Date.now() - t0} ms)`)
-  } catch (e) {
-    results.push({ name, ok: false, detail: e.message })
-    log(`FAIL ${name} - ${e.message}`)
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 const fdvState = (page) => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
 
 /** A copy of the picture docx whose PNG part is gone: the reference stays, the bytes do not. */
@@ -469,14 +392,10 @@ async function main() {
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
-    else if (viewSwitch) await runViewSwitch({ page, check, waitFor, root, log })
-    else if (undoRedraw) await runUndoRedraw({ page, check, waitFor, root })
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
-    else if (fieldTyping) await runFieldTyping({ page, check, waitFor, root, consoleErrors })
-    else if (fieldCounters) await runFieldCounters({ page, check, waitFor, root, consoleErrors })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (notebook) await runNotebookChecks({ page, check, waitFor, root, consoleErrors, log, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
+    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
@@ -485,9 +404,18 @@ async function main() {
       consoleErrors.length = 0                           // the notebook's were judged by its own check
       await ownFiles.beforeCrash(page, consoleErrors)
     }
-    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
+    if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
     if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
   })
+
+  if (issueChecks) {
+    // The app as the reader starts it: test mode alone shows the page host itself, with no window of the page's own.
+    stopProcess('word-pane')
+    stopProcess('host')
+    const nextPort = await freePort()
+    const host = startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' })
+    await attachAndRun(nextPort, (page) => runIssueWindowChecks({ page, check, waitFor, hostPid: host.pid, appRoot }))
+  }
 
   if (ownFiles) {
     /** The app killed, as a crash does (with the service: as a power cut), and started again on the same profile. */
@@ -572,28 +500,8 @@ async function attachAndRun(port, run) {
   refuseGivenUp(browser)
   try {
     const page = await waitFor('app page', async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('kitveihakodesh-app')), 60_000)
-    const consoleErrors = []
-    // Errors keep where they came from: a console error its source line, an uncaught one its stack.
-    page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
-    page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
     // the notebook run prints the whole page console into the log
-    if (replaceSpeed || viewSwitch || undoRedraw || fieldCounters || fieldTyping || heldEnter || commandSpeed || semantic || notebook || fileEditing || userspace || serviceBanner || pdfGlyphDir) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
-    await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
-    // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
-    // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
-    const seeded = await page.evaluate(() => {
-      const keys = ['kitvei-hakodesh.app.setupDone', 'kitvei-hakodesh.app.termsAccepted']
-      const missing = keys.filter((k) => localStorage.getItem(k) !== 'true')
-      for (const k of missing) localStorage.setItem(k, 'true')
-      return missing.length
-    })
-    if (seeded) {
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await waitFor('test hooks after seeding', () => page.evaluate(() => !!window.__khTest), 60_000)
-      // The reload tore the first page down mid-start (a launch PDF still loading): its errors are
-      // the rig's own doing, not the app's - shown, not counted.
-      for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
-    }
+    const consoleErrors = await readyPage(page, { printsConsole: !!editorScenario || !!replaceSpeed || heldEnter || !!commandSpeed || semantic || fileEditing || userspace || serviceBanner || !!pdfGlyphDir })
     log(`attached to ${page.url()}`)
     await run(page, consoleErrors)
   } finally {

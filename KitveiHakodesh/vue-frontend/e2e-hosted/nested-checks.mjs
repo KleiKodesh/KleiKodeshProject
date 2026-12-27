@@ -18,8 +18,8 @@ export const NESTED_NOTEBOOK = {
 const PLACES = [1, 2, 4, 6, 8]
 const KEYS = ['X', 'Backspace', 'Delete', 'Control+Backspace', 'Enter']
 
-/** Drives the keys; `savedXml` reads the saved document.xml. The notebook is shown, its text as written. */
-export async function checkNestedKeys(page, waitFor, savedXml) {
+/** Drives the keys; `savedXml` reads the file's document.xml, `saveAndReadXml` after a save. The notebook is shown, its text as written. */
+export async function checkNestedKeys(page, waitFor, savedXml, saveAndReadXml) {
   // the body's own w:sectPr is a row too, the last one, drawn empty (DocxBodyBlockScanner.OnBodyChildStarted: kind Other): it holds no
   // paragraph, which is how the editor tells it (useFastDocViewEditor.ts kindDrawn). A paragraph a key adds is read, an empty one too
   const rows = () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')]
@@ -86,9 +86,8 @@ export async function checkNestedKeys(page, waitFor, savedXml) {
   await waitFor('the continuous view', () => page.evaluate(() => ![...document.querySelectorAll('.paged-block[data-block]')].some((one) => one.offsetParent)), 30_000)
   await caretTo(3, LAST.length); await page.keyboard.press('Y')
   await reads('a key at the end', ['first', SHOWN, SHOWN, `${LAST}Y`])
-  await page.keyboard.press('Control+s')
-  let saved = ''
-  await waitFor('saved', async () => { try { saved = savedXml() } catch { return false } return saved.includes('Y</w:t>') }, 20_000, 500)
+  const saved = await saveAndReadXml()
+  if (!saved.includes('Y</w:t>')) throw new Error(`the key is not in the file: ${saved}`)
   if (!saved.includes(INSERTION + CONTROL)) throw new Error(`the paragraphs are not as written: ${saved}`)
   if (saved.match(/<w:p[ >]/g).length !== written.length) throw new Error(`not ${written.length} paragraphs: ${saved}`)
   return `${2 * 2 * PLACES.length * KEYS.length} keys beside and in an insertion and a control: nothing changed, drawn or saved`

@@ -618,6 +618,17 @@ h1::after {
   .windowed-scroller-bar {
   opacity: 0;
 }
+/* Reading views (class `reading-scroller` on their WindowedScroller): a hidden bar's gutter looks like
+   a wider margin on its side, so the text is centred in the whole pane, not beside the gutter. The
+   viewport keeps its width and moves half a bar over the gutter: nothing wraps again on a toggle. The
+   bar stays above it, in place, so it still shows and works while scrolling. */
+:root.scrollbars-hidden .windowed-scroller:not(.is-horizontal) > .reading-scroller {
+  margin-inline: var(--hidden-scrollbar-shift, 0px) calc(-1 * var(--hidden-scrollbar-shift, 0px));
+}
+:root.scrollbars-hidden .reading-scroller ~ .windowed-scroller-main-bar {
+  position: relative;
+  z-index: 3;
+}
 
 /* Thin scrollbars — opt-in via the .toc-thin-scroll class. Named for the TOC, which
    was the first caller; the setup-wizard step cards use it too. Standard properties

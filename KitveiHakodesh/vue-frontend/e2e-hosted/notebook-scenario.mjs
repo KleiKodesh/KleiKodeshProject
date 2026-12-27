@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
 import { checksOf, notebookChecks } from './notebook-parts.mjs'
+import { readDocx, saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -142,47 +143,6 @@ const drawnRowList = (page) => page.evaluate(() => {
 /** Their text by block. */
 const drawnRows = async (page) => new Map(await drawnRowList(page))
 
-/** The saved .docx: its body paragraphs' text, the raw document.xml, footnotes.xml, endnotes.xml and settings.xml. */
-export function readDocx(file, scratch) {
-  const out = path.join(scratch, `docx-${Date.now()}.json`)
-  const ps = `$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression
-$fs = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite, Delete')
-$z = New-Object IO.Compression.ZipArchive($fs)
-$r = @{}
-foreach ($n in 'word/document.xml', 'word/footnotes.xml', 'word/endnotes.xml', 'word/settings.xml', 'word/styles.xml', 'word/numbering.xml') {
-  $e = $z.GetEntry($n)
-  if ($e) { $s = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $r[$n] = $s.ReadToEnd(); $s.Dispose() } else { $r[$n] = '' }
-}
-$z.Dispose(); $fs.Dispose()
-[IO.File]::WriteAllText('${out}', ($r | ConvertTo-Json -Compress), [Text.Encoding]::UTF8)`
-  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8' })
-  if (r.status !== 0) throw new Error('reading the docx failed: ' + r.stderr)
-  const json = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, ''))
-  const documentXml = json['word/document.xml'], footnotesXml = json['word/footnotes.xml'], stylesXml = json['word/styles.xml'] ?? '', numberingXml = json['word/numbering.xml'] ?? ''
-  const body = documentXml.split(/<w:body>/)[1] ?? ''
-  const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml, stylesXml, numberingXml, endnotesXml: json['word/endnotes.xml'] ?? '', settingsXml: json['word/settings.xml'] ?? '' }
-}
-
-let writtenDocx = 0
-/** Writes a .docx holding `files` (part name -> XML). */
-export function writeDocxParts(target, files, scratch) {
-  const parts = path.join(scratch, `written-docx-${Date.now()}-${++writtenDocx}`)
-  for (const [name, xml] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(parts, name)), { recursive: true })
-    fs.writeFileSync(path.join(parts, name), xml, 'utf8')
-  }
-  // entries named with '/' (Windows PowerShell's ZipFile.CreateFromDirectory writes '\\', which is not a package part name)
-  const entries = Object.keys(files).map((name) => `@('${name}', '${path.join(parts, name)}')`).join(', ')
-  const zip = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-    `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; if (Test-Path '${target}') { Remove-Item '${target}' }
-$fs = [IO.File]::Open('${target}', 'CreateNew'); $z = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
-foreach ($e in @(${entries})) { $w = $z.CreateEntry($e[0]).Open(); $b = [IO.File]::ReadAllBytes($e[1]); $w.Write($b, 0, $b.Length); $w.Dispose() }
-$z.Dispose(); $fs.Dispose()`], { encoding: 'utf8' })
-  if (zip.status !== 0) throw new Error('writing the docx failed: ' + zip.stderr)
-}
-
 /** The run properties (<w:rPr>) of the run (<w:r>) whose text holds `text`, or null. */
 function runPropertiesOf(documentXml, text) {
   for (const run of documentXml.split('</w:r>')) {
@@ -249,8 +209,6 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   const shot = async (name) => { try { await page.screenshot({ path: path.join(shots, `${name}.png`) }) } catch (e) { log(`screenshot ${name} failed: ${e.message}`) } }
   const shots = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
   fs.mkdirSync(shots, { recursive: true })
-  const scratch = path.join(root, 'notebook-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
   const folder = path.join(root, 'notebooks')
   fs.mkdirSync(folder, { recursive: true })
   let file = null
@@ -281,13 +239,11 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
   // the typing run is sent (100-500 ms) and drawn back; on a busy machine the keys may still be queued after that
   const settle = async () => { await sleep(700); await waitFor('the keys typed taken in', async () => (await fdv())?.editorIdle !== false, 30_000) }
 
+  /** The notebook saved (Ctrl+S) and read: what is in the file must be as `expectFn` says. */
   async function saveAndRead(expectFn, what) {
-    await page.keyboard.press('Control+s')
-    let last = null
-    return waitFor(`saved docx: ${what}`, async () => {
-      try { last = readDocx(file, scratch) } catch (e) { last = e; return false }
-      return expectFn(last) ? last : false
-    }, 20_000, 500).catch((e) => { throw new Error(`${e.message}; docx paragraphs: ${JSON.stringify(last?.paragraphs ?? String(last))}`) })
+    const saved = await saveAndReadDocx(page, waitFor, file)
+    if (!expectFn(saved)) throw new Error(`saved docx: ${what}; docx paragraphs: ${JSON.stringify(saved.paragraphs.slice(0, 200))}`)
+    return saved
   }
 
   part('every')
@@ -2984,7 +2940,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
       await page.keyboard.type('אב', { delay: 30 })
       const t0 = Date.now()
       // no Ctrl+S: the file is only watched
-      await waitFor('the autosave in the file', async () => { try { return readDocx(file, scratch).paragraphs.includes(start + 'אב') } catch { return false } }, 20_000, 200)
+      await waitFor('the autosave in the file', async () => { try { return readDocx(file).paragraphs.includes(start + 'אב') } catch { return false } }, 20_000, 200)
       const savedMs = Date.now() - t0
       await page.keyboard.type('גד', { delay: 30 })
       await settle()
@@ -3192,30 +3148,6 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     return `the match at ${Math.round(seen.top)} px of a ${Math.round(seen.height)} px viewport; selected inactive while the bar had the focus; the key replaced it`
   })
 
-  await check('notebook: a find reveal of at most one line scrolls at once, a longer one smoothly (viewLines.ts onRevealRangeRequest)', async () => {
-    if (!big) throw new Error('no 50k document')
-    await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(20_000))
-    await sleep(500)
-    const measure = (delta) => page.evaluate(async (d) => {
-      const host = document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
-      const top0 = host.scrollTop
-      const told = window.__fastDocViewTest.revealScrollBy(d)
-      await new Promise((r) => requestAnimationFrame(r))
-      const afterFrame = host.scrollTop - top0
-      for (let i = 0; i < 120 && Math.abs(host.scrollTop - top0 - d) > 1; i++) await new Promise((r) => requestAnimationFrame(r))
-      return { ...told, afterFrame, final: host.scrollTop - top0 }
-    }, delta)
-    const lineHeight = (await page.evaluate(() => window.__fastDocViewTest.revealScrollBy(0))).lineHeight
-    const small = await measure(Math.floor(lineHeight * 0.8))
-    if (small.behavior !== 'instant' || Math.abs(small.afterFrame - Math.floor(lineHeight * 0.8)) > 1) throw new Error(`one line: ${JSON.stringify(small)}`)
-    const large = await measure(400)
-    if (large.behavior !== 'smooth' || Math.abs(large.final - 400) > 1) throw new Error(`400 px: ${JSON.stringify(large)}`)
-    // the runner's WebView2 may draw a smooth scroll at once (Windows animations off on the runner): recorded, not failed
-    const animated = large.afterFrame < 399
-    result('reveal.smooth400.afterFirstFramePx', Math.round(large.afterFrame))
-    return `line ${lineHeight.toFixed(1)} px: ${small.afterFrame} px in one frame (instant); 400 px asked smooth: ${Math.round(large.afterFrame)} px after one frame (${animated ? 'animated' : 'NOT animated on this runner'}), ${Math.round(large.final)} at the end`
-  })
-
   await check('notebook: a refetch over 50k paragraphs in the Pages view lays out only the shown pages, the rest when shown', async () => {
     if (!big) throw new Error('no 50k document')
     const count = (await fdv()).blockCount
@@ -3340,7 +3272,7 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
   part('every')
   await check('notebook: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
-    if (!r.stdout.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }
+    if (!r.stdout?.includes('yes')) { console.log('RESULT word-repair not-checked'); return { notChecked: 'Word is not installed on this runner' } }
     const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
 try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragraphs.Count; $d.Close($false); "ok $n" } finally { $w.Quit() }`
     const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 120_000 })
@@ -3391,7 +3323,11 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       await waitFor('1 match', async () => { const st = (await fdv()).search; return st.resultsQuery === 'כתום' && !st.isSearching && st.matchCount === 1 }, 15_000)
       await input.press('Enter')
       await waitFor('the match selected', async () => !!(await geometry()).match, 15_000)
-      await sleep(800)                                     // a smooth scroll ends
+      // the match is revealed as it is selected, at once: a view that still moves later is not where it was put
+      const at = (await geometry()).scrollTop
+      await sleep(500)
+      const later = (await geometry()).scrollTop
+      if (Math.abs(later - at) > 1) throw new Error(`the view goes on moving after the match is shown: ${at} -> ${later}`)
       return geometry()
     }
     const first = await findOnce()
@@ -3408,7 +3344,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
   /** Writes a notebook file holding `files` (part name -> XML) and opens it in a tab of its own. */
   async function openWrittenNotebook(id, title, files) {
     const target = path.join(folder, `${title}.docx`)
-    writeDocxParts(target, files, scratch)
+    writeDocxParts(target, files)
     await page.evaluate(([id, title]) => {
       window.__khTestNotebookBooks = { ...window.__khTestNotebookBooks, [id]: { title, categoryPath: [] } }
       window.__khTest.tabStore.openTab({ route: '/notebooks', bookId: id, title })
@@ -3475,12 +3411,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
       .catch(async () => { throw new Error(`the note's reference is still drawn after its whole mark was replaced: ${await rowOf()}`) })
     // saved: no reference and no orphan note body (the save drops a note no reference names: Word's rule)
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Control+s')
-    let savedMark = null
-    await waitFor('the custom-mark notebook saved', async () => {
-      try { savedMark = readDocx(markFile, scratch) } catch { return false }
-      return savedMark.paragraphs.includes('אבשהו')
-    }, 20_000, 500).catch(() => { throw new Error(`saved: ${JSON.stringify(savedMark?.paragraphs)}`) })
+    const savedMark = await saveAndReadDocx(page, waitFor, markFile)
+    if (!savedMark.paragraphs.includes('אבשהו')) throw new Error(`saved: ${JSON.stringify(savedMark.paragraphs)}`)
     if (/footnoteReference/.test(savedMark.documentXml) || savedMark.footnotesXml.includes('הערה בסימן'))
       throw new Error(`saved after replacing the whole mark: a reference or an orphan note body is left: ${savedMark.footnotesXml.slice(0, 600)}`)
     await page.keyboard.press('Escape')
@@ -3541,12 +3473,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await sent()
     await page.keyboard.press('Escape')
     await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
-    await page.keyboard.press('Control+s')
-    let saved = ''
-    await waitFor('saved', async () => {
-      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).footnotesXml.replace(/ \/>/g, '/>') } catch { return false }
-      return saved.includes('Zef')
-    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const saved = (await saveAndReadDocx(page, waitFor, path.join(folder, `${title}.docx`))).footnotesXml.replace(/ \/>/g, '/>')
+    if (!saved.includes('Zef')) throw new Error(`saved: ${saved}`)
     const note = saved.slice(saved.indexOf('w:id="1"')), paragraphs = note.split('</w:p>')
     if (!paragraphs[0].includes(page1) || !/XY<\/w:t><\/w:r>$/.test(paragraphs[0])) throw new Error(`the PAGE field is not as it was, or the letters not after it: ${note}`)
     if (!paragraphs[1].endsWith(cited + run('cd')) || !paragraphs[2].includes(`Zef</w:t></w:r>${end}`) || (note.match(/"begin"/g) ?? []).length !== 2 || (note.match(/"end"/g) ?? []).length !== 2)
@@ -3634,12 +3562,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await page.keyboard.press('Control+y')
     await want('redo', { listed: false })
     await page.evaluate(() => { window.__khTest.settingsStore.fastDocViewFormatBar = false })
-    await page.keyboard.press('Control+s')
-    let saved = null
-    await waitFor('saved', async () => {
-      try { saved = readDocx(path.join(folder, `${title}.docx`), scratch).documentXml } catch { return false }
-      return (saved.match(/<w:numPr>/g) ?? []).length === 1
-    }, 20_000, 500).catch(() => { throw new Error(`saved: ${saved}`) })
+    const saved = (await saveAndReadDocx(page, waitFor, path.join(folder, `${title}.docx`))).documentXml
+    if ((saved.match(/<w:numPr>/g) ?? []).length !== 1) throw new Error(`saved: ${saved}`)
     const paragraphs = saved.split('</w:p>')
     if (paragraphs.length !== 4 || !paragraphs[1].includes(section) || paragraphs[0].includes('sectPr') || paragraphs[2].includes('sectPr')) throw new Error(`the section break is not where it was: ${saved}`)
     return 'no number on the empty item, "2." with a letter in it; Enter took it out of the list in place; its section break stayed in page, undo, redo and docx'
@@ -3783,7 +3707,8 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
     await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
-    return checkNestedKeys(page, waitFor, () => readDocx(path.join(folder, `${title}.docx`), scratch).documentXml)
+    const nested = path.join(folder, `${title}.docx`)
+    return checkNestedKeys(page, waitFor, () => readDocx(nested).documentXml, async () => (await saveAndReadDocx(page, waitFor, nested)).documentXml)
   })
 
   part('every')
