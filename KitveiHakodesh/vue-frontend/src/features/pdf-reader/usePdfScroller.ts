@@ -233,9 +233,10 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   /** The password that opened the shown document: a reopen in place (keep, e.g. after a save) reuses it. */
   let openedPassword: string | null = null
   /**
-   * `isWanted`: asked once the new document is there; no: the one shown stays as it is, with what was made in it meanwhile, and false is returned.
+   * `isWanted`: the document shown stays till the new one is there, and then it is asked; no ('unwanted'), or the new one cannot be opened ('failed'): it stays as it
+   * is, with what was made in it meanwhile. Without it a failure is told in the page, with Retry. 'shown' too when a later opening took over.
    */
-  async function open(source: string | Uint8Array, keep?: ViewState, placeElsewhere = false, isWanted?: () => boolean): Promise<boolean> {
+  async function open(source: string | Uint8Array, keep?: ViewState, placeElsewhere = false, isWanted?: () => boolean): Promise<'shown' | 'unwanted' | 'failed'> {
     viewTop = null
     const v = ensureViewer()
     const generation = ++openGeneration
@@ -249,6 +250,14 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     loading.value = true
     loadProgress.value = 0
     let passwordCancelled = false
+    /** The new document is given up: the one shown is the open one again. */
+    const shownStays = () => {
+      if (loadingTask !== shownTask) void loadingTask?.destroy()      // (the same when it failed before the new one began)
+      loadingTask = shownTask
+      shownTask = null
+      lastOpen = openedBefore
+      loading.value = false
+    }
     let password = keep ? openedPassword : null
     // Steps of this open go to the app's own log (logs\pdf-open.log), so a stuck open can be read afterwards.
     const openedAt = performance.now()
@@ -328,7 +337,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       // Random access: only the parts the shown pages need are read, never the whole file
       // (pdfRangeTransport.ts). Hosts without Range answers: the file by url.
       const range = typeof source === 'string' ? await rangeTransportFor(source) : null
-      if (generation !== openGeneration) return true
+      if (generation !== openGeneration) return 'shown'
       step('range transport', range ? `size ${range.size}` : 'none (the file by url)')
       loadingTask = getDocument({
         worker: pdfWorker,
@@ -370,15 +379,11 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         }
       }
       const doc = await loadingTask.promise
-      if (generation !== openGeneration) return true
+      if (generation !== openGeneration) return 'shown'
       if (isWanted && !isWanted()) {
         step('not wanted: the document shown was changed')
-        void loadingTask.destroy()
-        loadingTask = shownTask
-        shownTask = null
-        lastOpen = openedBefore
-        loading.value = false
-        return false
+        shownStays()
+        return 'unwanted'
       }
       letShownGo()
       step('document loaded', `${doc.numPages} pages`)
@@ -431,15 +436,21 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         eventBus.dispatch('documentinit', { source: null })
       }, { once: true })
     } catch (err) {
-      if (generation !== openGeneration) return true
+      if (generation !== openGeneration) return 'shown'
       step('FAILED', err instanceof Error ? `${err.name}: ${err.message}` : String(err))
-      loading.value = false
       passwordRequest.value = null
+      if (isWanted && shownTask) {
+        reportPdfLoadFailure(typeof source === 'string' ? source : null, err, classifyPdfLoadError(err, passwordCancelled))
+        shownStays()
+        return 'failed'
+      }
+      loading.value = false
       loadError.value = err instanceof Error ? err.message : String(err)
       loadFailure.value = classifyPdfLoadError(err, passwordCancelled)
       reportPdfLoadFailure(typeof source === 'string' ? source : null, err, loadFailure.value)
+      return 'failed'
     }
-    return true
+    return 'shown'
   }
   function letShownGo() {
     void shownTask?.destroy()

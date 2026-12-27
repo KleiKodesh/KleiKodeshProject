@@ -697,6 +697,42 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     return 'fits'
   }, 180_000)
 
+  await check('PDF: saved, and the file cannot be read again just then: the document stays, and saves on', async () => {
+    fresh()
+    const tab = await open()
+    await addNote('נשמרה', 60)
+    await page.evaluate(() => {
+      const real = window.__rigFetch = window.fetch
+      window.fetch = (address, ...rest) => /kk-saved/.test(String(address?.url ?? address)) ? Promise.reject(new TypeError('no way to the file')) : real(address, ...rest)
+    })
+    await saveKey()
+    await waitFor('the note in the file', async () => (await readPdf(file))[0].notes.includes('נשמרה'), 30_000)
+    await sleep(2000)
+    await page.evaluate(() => { window.fetch = window.__rigFetch })
+    must(await page.locator('.pdf-reader-error').count() === 0, `the document is gone: ${await page.locator('.pdf-reader-error').allInnerTexts()}`)
+    await addNote('אחריה', 160)
+    await saveKey()
+    await waitFor('both in the file', async () => (await readPdf(file))[0].notes.length === 2, 10_000)
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    await closeTab(tab)
+    return 'both saved'
+  }, 180_000)
+
+  await check('PDF: a page turned in the panel that cannot be shown: told, and the document stays as it was', async () => {
+    fresh()
+    const tab = await open()
+    await page.evaluate(() => { const doc = window.__khPdfViewer.pdfDocument; doc.extractPages = async () => { delete doc.extractPages; return new Uint8Array([1, 2, 3]) } })
+    await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(1, true); void pageEdits.rotate(90) })
+    await waitFor('it is over', () => page.evaluate(() => !window.__khPdfPages.pageEdits.busy.value), 30_000)
+    must(await page.locator('.pdf-reader-error').count() === 0, 'the document is gone')
+    must(!(await isUnsaved(tab)), 'the document as it was counts as changed')
+    await addNote('אחרי הכשל', 60)
+    await saveKey()
+    await waitFor('the note in the file', async () => (await readPdf(file))[0].notes.includes('אחרי הכשל'), 10_000)
+    await closeTab(tab)
+    return 'stays'
+  }, 180_000)
+
   await check('PDF: Ctrl+S while a save writes: what was made meanwhile is saved after it', async () => {
     fresh()
     const tab = await open()

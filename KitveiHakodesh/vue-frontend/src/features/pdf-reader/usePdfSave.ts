@@ -150,14 +150,14 @@ export function usePdfSave(
   const pagesId = shallowRef(0)
   watch(pdf.pdfDocument, () => { if (!isShowingSaved) pagesId.value++ }, { flush: 'sync' })
   /**
-   * After a write: the file opened again from the disk, its new document clean, unless something was made since `was`: then the document shown stays,
+   * After a write: the file opened again from the disk, its new document clean, unless something was made since `was`, or it cannot be read just now: then the document shown stays,
    * unsaved. `source`: the file's address, or its bytes.
    */
   async function showSaved(was: ReturnType<typeof contentNow>, section: SaveSection | null, held: Uint8Array | null, source: string | Uint8Array): Promise<void> {
     const url = typeof source === 'string' ? `${source}${source.includes('?') ? '&' : '?'}kk-saved=${Date.now()}` : null      // (a fresh address: no cached read of the old bytes)
     isShowingSaved = true
     try {
-      if (isStill(was) && await pdf.open(url ?? source, pdf.viewState(), false, () => isStill(was))) return
+      if (isStill(was) && await pdf.open(url ?? source, pdf.viewState(), false, () => isStill(was)) === 'shown') return
     } finally { isShowingSaved = false }
     if (!was.doc || pdf.pdfDocument.value !== was.doc) return
     if (url) pdf.rangeTransport.value?.readFrom(url)
@@ -404,7 +404,10 @@ export function usePdfSave(
       const was = contentNow()
       const bytes = await build()
       if (isGone || pdf.pdfDocument.value !== doc) return false      // another file is shown now, or none
-      if (isStill(was) && await pdf.open(bytes, keep(), false, () => isStill(was))) break
+      if (!isStill(was)) continue
+      const outcome = await pdf.open(bytes, keep(), false, () => isStill(was))
+      if (outcome === 'failed') throw new Error('the pages that were built cannot be opened')
+      if (outcome === 'shown') break
     }
     pagesEditedDoc.value = pdf.pdfDocument.value
     return true
@@ -412,7 +415,8 @@ export function usePdfSave(
   /** The file as it is on the disk, in place of a document with nothing unsaved but its pages' edits; false: something was made meanwhile, it stays. */
   async function showFileAgain(url: string): Promise<boolean> {
     const was = contentNow()
-    return isStill(was) && !contentDirty.value && pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was))
+    return isStill(was) && !contentDirty.value
+      && await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was)) === 'shown'
   }
 
   return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, extractPages, showEditedPages, showFileAgain, isShowingSaved: () => isShowingSaved, pagesId, draftSection, saveRecoveredCopy, readOnlyPrompt }

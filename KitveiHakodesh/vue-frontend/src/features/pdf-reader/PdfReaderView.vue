@@ -441,9 +441,10 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   event.preventDefault()
   event.stopImmediatePropagation()
 }, { capture: true })
-async function openFromDisk(): Promise<void> {
+/** The file as it is on the disk now, in place of the document shown; false: it could not be opened, and the page tells so. */
+async function openFromDisk(): Promise<boolean> {
   const url = props.url
-  if (url) await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState())
+  return !!url && await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState()) === 'shown'
 }
 
 // Search: the book view's ReadingSearchBar, driving the service's search (docSearch).
@@ -626,9 +627,7 @@ if (props.tabId) {
       organizerOpen.value = false
       organizerDirty.value = false
       await draft.discardDraft()
-      await saving.inTurn(openFromDisk)
-      // (an opening tells of its failure in the page, it does not throw)
-      if (!props.url || pdf.loadError.value) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
+      if (!await saving.inTurn(openFromDisk)) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
     },
     asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
