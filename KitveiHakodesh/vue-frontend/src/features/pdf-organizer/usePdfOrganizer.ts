@@ -1,10 +1,18 @@
-import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { disposeThumbnailEngine } from '@/features/pdf-reader/pdfThumbnailEngine'
 import { PRIMARY_SOURCE, assemblePdf, type OrganizerPage, type OrganizerSource } from './pdfPageAssembly'
 
 const UNDO_LIMIT = 100
+
+/** The organizer's part in the work on the open document (usePdfSave): one piece at a time with the viewer's own. */
+export interface OrganizerDocumentWork {
+  inTurn: <T>(work: () => Promise<T>) => Promise<T>
+  /** PDF.js's page editor on it, with the viewer's unsaved marks, notes and outline. */
+  extractPages: (doc: PDFDocumentProxy) => Parameters<typeof assemblePdf>[2]
+  /** `work` writes the file, in its turn; true: written. Nothing is made in the viewer meanwhile, and it then shows the file. Over once it does. */
+  write: (work: () => Promise<boolean>) => Promise<boolean>
+}
 
 /** Another PDF's pages are gone from the organizer: its thumbnails and the file are freed. */
 function closeSource(doc: PDFDocumentProxy) {
@@ -17,7 +25,7 @@ function closeSource(doc: PDFDocumentProxy) {
  * of other files), the selection, and undo / redo. Nothing touches the document until the
  * pages are assembled (assemble) and written.
  */
-export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId: Ref<number>) {
+export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId: Ref<number>, extractPages: OrganizerDocumentWork['extractPages']) {
   let nextKey = 1
   let nextSource = PRIMARY_SOURCE + 1
   const sources = shallowRef(new Map<number, OrganizerSource>())
@@ -194,11 +202,11 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId:
     selected.value = new Set(added.map((p) => p.key))
   }
 
-  /** The PDF of the given pages (default: all, in the organizer's order). */
-  function assemble(list: OrganizerPage[] = pages.value, options: { outline?: EditedOutlineItem[] | null } = {}): Promise<Uint8Array> {
+  /** The PDF of the given pages (default: all, in the organizer's order), the viewer's unsaved edits in it. In a turn of the document's work. */
+  function assemble(list: OrganizerPage[] = pages.value): Promise<Uint8Array> {
     const doc = document.value
     if (!doc) return Promise.reject(new Error('no document'))
-    return assemblePdf(doc, list, sources.value, options)
+    return assemblePdf(list, sources.value, extractPages(doc))
   }
   /** After a save: the document as it now is becomes the clean state (until it reloads). */
   function markSaved() {

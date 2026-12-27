@@ -190,15 +190,15 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     return 'closed, nothing asked again'
   }, 180_000)
 
+  const pressX = async () => {
+    const title = await page.evaluate(() => window.__khTest.allHostWindows().find((one) => one.document.querySelector('.card[data-index="0"]')).document.title)
+    await closeByX(title)
+  }
+  const answer = (which) => inOrganizer((window) => step(`the question's ${which}`, window.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 10_000 }).catch((error) => { if (!/has been closed/.test(error.message)) throw error })))
+  const isGone = () => waitFor('the organizer closed', async () => await organizersOpen() === 0, 30_000)
   await check('PDF: the organizer closed by its own X with a page turned: the app asks there; Cancel, "Save" and "Don\'t save" do as they say', async () => {
     const tab = await open(), [{ turn }] = await readPdf(file)
     const unsaved = () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab)
-    const pressX = async () => {
-      const title = await page.evaluate(() => window.__khTest.allHostWindows().find((one) => one.document.querySelector('.card[data-index="0"]')).document.title)
-      await closeByX(title)
-    }
-    const answer = (which) => inOrganizer((window) => step(`the question's ${which}`, window.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 10_000 }).catch((error) => { if (!/has been closed/.test(error.message)) throw error })))
-    const isGone = () => waitFor('the organizer closed', async () => await organizersOpen() === 0, 30_000)
     await turnFirst()
     await waitFor('unsaved', unsaved, 10_000)
     await pressX()
@@ -592,6 +592,125 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
     must((await readPdf(file))[0].texts.includes('typed'), 'the text is not in the file')
     return 'asked, saved with the text'
+  }, 180_000)
+
+  // ── What is done to one document at the same time ──
+  /** What PDF.js builds from the document shown now (`name`: saveDocument, extractPages) is given back only at `giveBuilds`; one asked for meanwhile ends after it. */
+  const holdBuilds = (name) => page.evaluate((method) => {
+    const doc = window.__khPdfViewer.pdfDocument, real = doc[method], held = window.__rigBuilds = { count: 0 }
+    const gate = new Promise((go) => { held.give = () => { delete doc[method]; go() } })
+    doc[method] = async function (...args) { 
+      if (held.count++ > 0) { await gate; await new Promise((go) => setTimeout(go, 100)); return real.apply(this, args) }
+      const built = await real.apply(this, args)
+      await gate
+      return built
+    }
+  }, name)
+  const heldBuilds = (count = 1) => waitFor('it being built', () => page.evaluate((wanted) => window.__rigBuilds.count >= wanted, count), 30_000)
+  const giveBuilds = () => page.evaluate(() => window.__rigBuilds.give())
+  const pagesShown = () => page.evaluate(() => window.__khPdfViewer.pdfDocument?.numPages)
+
+  await check('PDF: a page cut and pasted, Ctrl+S while the paste is made: the page is in the file', async () => {
+    fresh()
+    const pages = (await readPdf(file)).length, tab = await open()
+    await page.evaluate((last) => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(last, true); void pageEdits.cut() }, pages)
+    await waitFor('the page cut', async () => await pagesShown() === pages - 1, 30_000)
+    await holdBuilds('extractPages')
+    await page.evaluate(() => { void window.__khPdfPages.pageEdits.paste(0) })
+    await heldBuilds()
+    await saveKey()
+    await sleep(500)
+    await giveBuilds()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    must(await pagesShown() === pages && (await readPdf(file)).length === pages, `${await pagesShown()} pages shown, ${(await readPdf(file)).length} in the file, of ${pages}`)
+    await closeTab(tab)
+    return `${pages} pages`
+  }, 180_000)
+
+  await check('PDF: a drawing is still unsaved after a save that failed, also when the recovery draft was being made', async () => {
+    fresh()
+    const tab = await open()
+    await holdBuilds('saveDocument')
+    await drawLine()
+    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 0 } })
+    await heldBuilds()                                    // (the draft's, 3 s after the change)
+    await page.evaluate(() => {
+      const write = window.__webviewAction
+      window.__rigFails = 0
+      window.__webviewAction = async (name, args) => { if (!/^writePdf/.test(name)) return write(name, args); window.__rigFails++; window.__webviewAction = write; return { ok: false, error: 'the disk is full' } }
+    })
+    await saveKey()
+    await sleep(500)
+    await giveBuilds()
+    await waitFor('the save failed', () => page.evaluate(() => window.__rigFails === 1), 30_000)
+    await sleep(1000)
+    must(await isUnsaved(tab), 'counts as saved')
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    must((await readPdf(file))[0].drawings === 1, 'the drawing is not in the file')
+    await closeTab(tab)
+    return 'unsaved, and saved by the next'
+  }, 180_000)
+
+  await check('PDF: the organizer closed while it writes: the viewer is free again, and shows the file', async () => {
+    fresh()
+    const [{ turn }] = await readPdf(file), tab = await open()
+    await turnFirst()
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    await holdWrites()
+    await saveOrganizer()
+    await waitFor('the organizer writing', async () => await heldWrites() === 1, 30_000)
+    await page.evaluate(() => window.__khTest.allHostWindows().find((one) => one.document.querySelector('.card[data-index="0"]')).close())
+    await isGone()
+    await release()
+    await waitFor('the page turned in the file', async () => (await readPdf(file))[0].turn === (turn + 90) % 360, 30_000)
+    await waitFor('the viewer free', () => page.evaluate(() => !document.querySelector('.pdf-reader').inert), 15_000)
+    must(await page.evaluate(async () => (await window.__khPdfViewer.pdfDocument.getPage(1)).rotate) === (turn + 90) % 360, 'the viewer shows the file as it was')
+    must(!(await isUnsaved(tab)), 'counts as unsaved')
+    await closeTab(tab)
+    return 'free, the file shown'
+  }, 180_000)
+
+  await check('PDF: the recovery draft kept after a save fits the file as it is now', async () => {
+    fresh()
+    const tab = await open()
+    await addNote('בקובץ', 60)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await addNote('בטיוטה', 160)
+    await sleep(3500)                                     // (the draft's first time, 3 s after the change, goes by while it writes)
+    await release()
+    await waitFor('the first note in the file', async () => (await readPdf(file))[0].notes.includes('בקובץ'), 30_000)
+    const drafts = () => page.evaluate(async (path) => {
+      const db = await new Promise((done, fail) => { const asked = indexedDB.open('app-pdf-drafts'); asked.onsuccess = () => done(asked.result); asked.onerror = () => fail(asked.error) })
+      if (!db.objectStoreNames.length) return []
+      const all = await new Promise((done) => { const asked = db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).getAll(); asked.onsuccess = () => done(asked.result) })
+      db.close()
+      return all.flat().filter((one) => one.filePath === path).map((one) => one.length)
+    }, file)
+    await waitFor('a draft of the file as it is', async () => (await drafts()).includes(fs.statSync(file).size), 6_000)
+      .catch(async (error) => { throw new Error(`${error.message}: drafts of ${JSON.stringify(await drafts())} bytes, the file has ${fs.statSync(file).size}`) })
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    await closeTab(tab)
+    return 'fits'
+  }, 180_000)
+
+  await check('PDF: Ctrl+S while a save writes: what was made meanwhile is saved after it', async () => {
+    fresh()
+    const tab = await open()
+    await addNote('ראשונה', 60)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await addNote('שנייה', 160)
+    await saveKey()
+    await release()
+    await waitFor('both in the file', async () => (await readPdf(file))[0].notes.length === 2, 10_000)
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    await closeTab(tab)
+    return 'both saved'
   }, 180_000)
 
   await check('PDF: lines drawn, the pen still in hand, count as unsaved', async () => {

@@ -165,7 +165,7 @@ async function compressFolder() {
 function onCompressClosed(changed: boolean) {
   const own = !!props.filePath && !!compressPaths.value?.some((p) => p.toLowerCase() === props.filePath!.toLowerCase())
   compressPaths.value = null
-  if (changed && own) onOrganizerSaved()
+  if (changed && own) void saving.inTurn(openFromDisk)
 }
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
 // OCR runs in the service: it reads the file itself while the view shows it unchanged, else the document's bytes.
@@ -407,8 +407,6 @@ function toggleOrganizer() {
   if (organizerOpen.value) organizerWindow.value?.requestClose()
   else organizerOpen.value = true
 }
-// The organizer wrote the file: show it from disk (a fresh URL: no cached read of the old bytes).
-let organizerReopening: Promise<void> | undefined
 /**
  * The organizer writes the whole file, its pages in another order: the document shown here cannot stay after it, so nothing is made in it from the
  * start of the write till the new one is shown (LibreOffice takes no input while it stores: sfxbasemodel.cxx, SfxOwnFramesLocker), and what is
@@ -418,16 +416,20 @@ let organizerReopening: Promise<void> | undefined
 const organizerWrites = ref(false)
 const isWaitShown = ref(false)
 const { start: showWaitSoon, stop: hideWait } = useTimeoutFn(() => { isWaitShown.value = true }, 800, { immediate: false })
-async function onOrganizerWriting(isWriting: boolean) {
-  if (isWriting) {
-    saving.finishEditing()
-    organizerWrites.value = true
-    showWaitSoon()
-    return
+async function writeOrganized(work: () => Promise<boolean>): Promise<boolean> {
+  saving.finishEditing()
+  organizerWrites.value = true
+  showWaitSoon()
+  try {
+    return await saving.inTurn(async () => {
+      if (!(await work())) return false
+      await openFromDisk()
+      return true
+    })
+  } finally {
+    hideWait()
+    isWaitShown.value = organizerWrites.value = false
   }
-  await organizerReopening?.catch(() => {})
-  hideWait()
-  isWaitShown.value = organizerWrites.value = false
 }
 // (`inert` stops the mouse and what has the focus; the viewer's keys are the window's)
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
@@ -439,9 +441,6 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   event.preventDefault()
   event.stopImmediatePropagation()
 }, { capture: true })
-function onOrganizerSaved() {
-  organizerReopening = openFromDisk()
-}
 async function openFromDisk(): Promise<void> {
   const url = props.url
   if (url) await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState())
@@ -575,6 +574,8 @@ const draftOfferDesc = computed(() => {
 })
 
 // Page selection and the thumbnails panel's Manage menu (copy / cut / delete / export selected).
+/** What the organizer does to the document, among the viewer's own work on it. */
+const organizerWork = { inTurn: saving.inTurn, extractPages: saving.extractPages, write: writeOrganized }
 const pageEdits = usePdfPageEdits(pdf, saving, {
   fileName: () => props.fileName ?? null,
   filePath: () => props.filePath ?? null,
@@ -625,22 +626,16 @@ if (props.tabId) {
       organizerOpen.value = false
       organizerDirty.value = false
       await draft.discardDraft()
-      await openFromDisk()
+      await saving.inTurn(openFromDisk)
       // (an opening tells of its failure in the page, it does not throw)
       if (!props.url || pdf.loadError.value) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
     },
     asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
       saving.finishEditing()
-      await organizerReopening?.catch(() => {})      // (its file is written already, and holds the marks still told of as unsaved)
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
       // Its file already holds the viewer's marks, notes and outline (staged into the build): nothing is left to save.
-      // Saved once the file is open again: until then the old document's marks still count as unsaved, and a close would ask about them.
-      if (organizerDirty.value) {
-        const isSaved = (await organizerWindow.value?.save()) === true
-        if (isSaved) await organizerReopening
-        return isSaved
-      }
+      if (organizerDirty.value) return (await organizerWindow.value?.save()) === true
       if (!saving.dirty.value) return true
       return saving.save()
     }),
@@ -1152,11 +1147,9 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       :pages-id="saving.pagesId.value"
       :file-name="fileName ?? null"
       :file-path="filePath ?? null"
-      :stage-edits="saving.withEditsStaged"
+      :work="organizerWork"
       @close="organizerOpen = false"
       @dirty="organizerDirty = $event"
-      @saved="onOrganizerSaved"
-      @writing="onOrganizerWriting"
     />
     <div v-if="isWaitShown" class="pdf-reader-wait" role="status"><LoadingAnimation :text="$t('pdfOrganizer.saving')" /></div>
   </div>

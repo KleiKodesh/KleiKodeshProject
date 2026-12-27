@@ -1,6 +1,5 @@
 import { PDF_RESOURCES_URL } from '@/features/pdf-reader/pdfResources'
 import { getDocument, type PDFDocumentProxy, type PDFWorker } from 'pdfjs-dist'
-import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import { RANGE_CHUNK_BYTES, rangeTransportFor } from '@/features/pdf-reader/pdfRangeTransport'
 import { sharedPdfWorkerInUse } from '@/features/pdf-reader/usePdfScroller'
 import { setPageRotations, type PageBox } from './pdfRotationUpdate'
@@ -112,21 +111,20 @@ function pageInfosFor(pages: OrganizerPage[], sources: Map<number, OrganizerSour
 }
 
 /**
- * The bytes of a new PDF holding `pages`, in order. The open document is `primary`; its unsaved
- * marks come along (PDF.js's annotationStorage), `options.outline` replaces its outline.
+ * The bytes of a new PDF holding `pages`, in order. `extract`: PDF.js's page editor on the open document
+ * (extractPages), its unsaved marks, notes and outline with it (usePdfSave `built`).
  */
 export async function assemblePdf(
-  primary: PDFDocumentProxy,
   pages: OrganizerPage[],
   sources: Map<number, OrganizerSource>,
-  options: { outline?: EditedOutlineItem[] | null } = {},
+  extract: (infos: PageInfo[]) => ReturnType<PDFDocumentProxy['extractPages']>,
 ): Promise<Uint8Array> {
   if (!pages.length) throw new Error('no pages')
   const { infos, blanks } = pageInfosFor(pages, sources)
   for (const { pos, page } of blanks) {
     infos.push({ image: page.image ? await createImageBitmap(page.image) : await blankImage(page.blankSize ?? { width: 612, height: 792 }), pageIndices: [pos] })
   }
-  const bytes = await primary.extractPages(infos, undefined, options.outline ? { outline: options.outline } : {})
+  const bytes = await extract(infos)
   if (!bytes) throw new Error('page editor returned nothing')
   const turns = new Map<number, number>()
   const boxes = new Map<number, PageBox | ((view: PageBox) => PageBox)>()

@@ -107,7 +107,7 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits, source
         return
       }
       // "Overwrite" on (not only-missing): the old invisible text of these pages goes, the new takes its place.
-      await edits.textLayer(results, !onlyMissing)
+      if (!await edits.textLayer(results, !onlyMissing)) return      // (told already)
       showToast(t('pdfViewer.ocr.layer.done', { count: results.length }))
     } catch (err) {
       if (run.signal.aborted) {

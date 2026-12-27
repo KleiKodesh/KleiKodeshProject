@@ -119,7 +119,7 @@ export function usePdfPageEdits(
     const sources = primaryOnly(doc)
     for (const [id, d] of extra) sources.set(id, { id, doc: d, name: '' })
     const list = pages.map((p, key) => ({ ...p, key }))
-    return saving.withEditsStaged(doc, (options) => assemblePdf(doc, list, sources, options))
+    return assemblePdf(list, sources, saving.extractPages(doc))
   }
   /** The given pages of the open document as a side document (only those pages are copied). */
   async function sideDocument(doc: PDFDocumentProxy, indices: number[]): Promise<PDFDocumentProxy> {
@@ -137,41 +137,39 @@ export function usePdfPageEdits(
   const sortedSelection = () => [...selected.value].sort((a, b) => a - b)
 
   /**
-   * One after the other, and after a save that runs, which opens the file again: what was asked for is made then, of the pages selected (PDF.js makes it at once, beside
-   * the save, pdf_thumbnail_viewer.js #deletePages: its pages are a list of their own till the save). Nothing when the view was closed meanwhile.
+   * In its turn among the work on the document (usePdfSave); `busy` from the call on. False: it failed, and the reader was told, or nothing
+   * was there to do any more (the view closed).
    */
-  let inTurn: Promise<void> = Promise.resolve()
-  function run(work: () => Promise<void>): Promise<void> {
-    return inTurn = inTurn.then(() => runNow(work))
-  }
-  async function runNow(work: () => Promise<void>) {
-    await saving.whenIdle()
-    if (isGone) return
+  let count = 0
+  async function run(work: () => Promise<boolean>): Promise<boolean> {
+    count++
     busy.value = true
     try {
-      await work()
+      return await saving.inTurn(async () => !isGone && work())
     } catch (err) {
       console.error('[PdfReader] page edit failed', err)
       showToast(t('pdfReader.pageManage.failed', { error: err instanceof Error ? err.message : String(err) }), { variant: 'error' })
+      return false
     } finally {
-      busy.value = false
+      busy.value = --count > 0
     }
   }
 
   /** Copy: the selected pages wait to be pasted (paste mode); the undo bar says how many. */
   async function copyPages() {
-    if (!size.value) return
+    if (!size.value) return false
     const indices = sortedSelection().map((n) => n - 1)
     const side = await sideDocument(currentDocument(), indices)
     setClipboard({ doc: side, count: indices.length })
     undoBar.value = { kind: 'copy', count: indices.length }
     setUndo(null)
     clearSelection()
+    return true
   }
 
   /** Delete the selected pages (never all of them); the undo bar brings them back. */
   async function deletePages(kind: 'delete' | 'cut' = 'delete') {
-    if (!canDelete.value) return
+    if (!canDelete.value) return false
     const doc = currentDocument()
     const gone = new Set(selected.value)
     const count = gone.size
@@ -193,70 +191,60 @@ export function usePdfPageEdits(
       removed = await sideDocument(doc, removedNumbers.map((n) => n - 1))
       return build(doc, pagesOf(remaining.map((n) => n - 1)))
     }, () => keep)
-    if (!isShown) return closeIfUnused(removed)
+    if (!isShown) return closeIfUnused(removed), false
     if (kind === 'cut') setClipboard({ doc: removed!, count })
     setUndo({ removed: removed!, positions: removedNumbers.map((n) => n - 1), edited })
     undoBar.value = { kind, count }
+    isCut = kind === 'cut'
+    return true
   }
 
   /** Cut = delete, the pages kept to be pasted; nothing when every page is selected. */
-  async function cutPages() {
-    if (!canDelete.value) return
-    isCut = true
-    await deletePages('cut')
-  }
+  const cutPages = () => deletePages('cut')
 
   /** Paste the copied / cut pages before index `index` (0 = before the first page). */
   async function pastePages(index: number) {
     const clip = clipboard.value
-    if (!clip) return
+    if (!clip) return false
     const doc = currentDocument()
     const own = Array.from({ length: pageCount.value }, (_, i) => i)
     const pasted = pagesOf(Array.from({ length: clip.count }, (_, i) => i), SIDE_SOURCE)
     const keep = pdf.viewState()
     // The old viewer goes to the first pasted page.
-    await saving.showEditedPages(() => build(doc, [...pagesOf(own.slice(0, index)), ...pasted, ...pagesOf(own.slice(index))], [[SIDE_SOURCE, clip.doc]]),
-      () => ({ ...keep, pageNumber: index + 1, top: undefined, left: undefined }))
-    setClipboard(null)
-    isCut = false
-    setUndo(null)
-    undoBar.value = null
+    if (!await saving.showEditedPages(() => build(doc, [...pagesOf(own.slice(0, index)), ...pasted, ...pagesOf(own.slice(index))], [[SIDE_SOURCE, clip.doc]]),
+      () => ({ ...keep, pageNumber: index + 1, top: undefined, left: undefined }))) return false
+    dismissUndo()
+    return true
   }
 
   /** Undo of the bar: leaves paste mode, and brings deleted / cut pages back. */
   async function undo() {
     clearSelection()
-    const state = undoState
-    undoBar.value = null
-    isCut = false
-    setClipboard(null)
-    if (!state) return
-    try {
-      const url = file.url()
-      // Marks, notes or outline edits made AFTER the page edit are unsaved too: reopening the file
-      // would drop them, so that case rebuilds from the open document instead.
-      if (!state.edited && !saving.contentDirty.value && url) {
-        // Back to the file as it is on disk: reopen it (nothing to build), unless something is made meanwhile.
-        if (await saving.showFileAgain(url)) return
-      }
-      // The open pages with the removed ones back at their places.
-      const doc = currentDocument()
-      const total = pageCount.value + state.positions.length
-      const back = new Map(state.positions.map((pos, i) => [pos, i]))
-      const list: OrganizerPage[] = []
-      for (let pos = 0, own = 0; pos < total; pos++) {
-        const r = back.get(pos)
-        list.push(r != null ? { key: 0, source: SIDE_SOURCE, pageIndex: r, rotation: 0 } : { key: 0, source: PRIMARY_SOURCE, pageIndex: own++, rotation: 0 })
-      }
-      await saving.showEditedPages(() => build(doc, list, [[SIDE_SOURCE, state.removed]]))
-    } finally {
-      setUndo(null)
+    if (undoState && !await bringBack(undoState)) return false
+    dismissUndo()
+    return true
+  }
+  async function bringBack(state: NonNullable<typeof undoState>): Promise<boolean> {
+    const url = file.url()
+    // Marks, notes or outline edits made AFTER the page edit are unsaved too: reopening the file
+    // would drop them, so that case rebuilds from the open document instead.
+    // Back to the file as it is on disk: reopen it (nothing to build), unless something is made meanwhile.
+    if (!state.edited && !saving.contentDirty.value && url && await saving.showFileAgain(url)) return true
+    // The open pages with the removed ones back at their places.
+    const doc = currentDocument()
+    const total = pageCount.value + state.positions.length
+    const back = new Map(state.positions.map((pos, i) => [pos, i]))
+    const list: OrganizerPage[] = []
+    for (let pos = 0, own = 0; pos < total; pos++) {
+      const r = back.get(pos)
+      list.push(r != null ? { key: 0, source: SIDE_SOURCE, pageIndex: r, rotation: 0 } : { key: 0, source: PRIMARY_SOURCE, pageIndex: own++, rotation: 0 })
     }
+    return saving.showEditedPages(() => build(doc, list, [[SIDE_SOURCE, state.removed]]))
   }
 
   /** "Export selected...": the selected pages, in order, as a new file the reader names. */
   async function exportSelected() {
-    if (!size.value) return
+    if (!size.value) return false
     const indices = sortedSelection().map((n) => n - 1)
     // Only the selected pages are read and written.
     const bytes = await build(currentDocument(), pagesOf(indices))
@@ -269,40 +257,41 @@ export function usePdfPageEdits(
       if (await saveBlobAs(hostWindow, pdfBlob(bytes), name)) showToast(t('pdfReader.saveDoc.saved'))
     } else if (result.kind === 'error') throw new Error(result.error)
     else if (result.kind === 'saved') showToast(t('pdfReader.saveDoc.saved'))
+    return true
   }
 
   /** Turn the selected pages a quarter turn (on top of their own rotation); Save writes it. */
   async function rotatePages(delta: 90 | -90) {
-    if (!size.value) return
+    if (!size.value) return false
     const doc = currentDocument()
     const turned = new Set(selected.value)
     const list = Array.from({ length: pageCount.value }, (_, i): OrganizerPage => ({
       key: i, source: PRIMARY_SOURCE, pageIndex: i, rotation: turned.has(i + 1) ? (delta + 360) % 360 : 0,
     }))
-    await saving.showEditedPages(() => build(doc, list))
+    return saving.showEditedPages(() => build(doc, list))
   }
 
   /** The recognised words of pages as a text layer (invisible text on the pages; see pdfOcrTextLayer). */
   async function addTextLayer(results: OcrPageText[], replaceOld = false) {
-    if (!results.length) return
+    if (!results.length) return false
     const doc = currentDocument()
     const all = pagesOf(Array.from({ length: pageCount.value }, (_, i) => i))
-    await saving.showEditedPages(async () => addOcrTextLayer(await build(doc, all), results, { replaceOld }))
+    return saving.showEditedPages(async () => addOcrTextLayer(await build(doc, all), results, { replaceOld }))
   }
 
   /** Crop pages: `boxes` = the visible area per page (0-based index, PDF user space); other pages stay as they are. */
   async function cropPages(boxes: Map<number, [number, number, number, number]>) {
-    if (!boxes.size) return
+    if (!boxes.size) return false
     const doc = currentDocument()
     const list = Array.from({ length: pageCount.value }, (_, i): OrganizerPage => ({
       key: i, source: PRIMARY_SOURCE, pageIndex: i, rotation: 0, crop: boxes.get(i),
     }))
-    await saving.showEditedPages(() => build(doc, list))
+    return saving.showEditedPages(() => build(doc, list))
   }
 
   /** Picture files as new pages, after the last selected page (at the end when none is selected). */
   async function addImagePages(files: File[]) {
-    if (!files.length) return
+    if (!files.length) return false
     const doc = currentDocument()
     const own = Array.from({ length: pageCount.value }, (_, i) => i)
     const at = size.value ? sortedSelection().at(-1)! : own.length
@@ -320,18 +309,19 @@ export function usePdfPageEdits(
     }
     const keep = pdf.viewState()
     try {
-      await saving.showEditedPages(() => build(doc, [...pagesOf(own.slice(0, at)), ...pictures, ...pagesOf(own.slice(at))]),
-        () => ({ ...keep, pageNumber: at + 1, top: undefined, left: undefined }))
+      if (!await saving.showEditedPages(() => build(doc, [...pagesOf(own.slice(0, at)), ...pictures, ...pagesOf(own.slice(at))]),
+        () => ({ ...keep, pageNumber: at + 1, top: undefined, left: undefined }))) return false
     } finally {
       // The pictures are in the new document now: free their pixels.
       for (const p of pictures) p.image?.close()
     }
     showToast(t('pdfReader.pageManage.imagesAdded', { count: files.length }))
+    return true
   }
 
   /** "Export selected as images": the selected pages as PNG files in one zip the reader names. */
   async function exportSelectedImages() {
-    if (!size.value) return
+    if (!size.value) return false
     const doc = currentDocument()
     const numbers = sortedSelection()
     const sources = primaryOnly(doc)
@@ -346,6 +336,7 @@ export function usePdfPageEdits(
     if (await saveImagesAs(hostWindow, files, `${base} - ${t('pdfReader.pageManage.imagesSuffix')}.zip`)) {
       showToast(t('pdfReader.saveDoc.saved'))
     }
+    return true
   }
 
   return {
