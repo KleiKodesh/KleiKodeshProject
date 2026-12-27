@@ -1,7 +1,7 @@
 # Search engine: handoff (2026-12-27, Jerusalem time; replaces docs/handoff/2026-12-24/HANDOFF.md)
 
-The user is moving to another computer and another Claude account (little usage left). Nothing below exists only in the
-old session or its container.
+A saved state, not a stop: the session that wrote it goes on with the work (2026-12-27, 09:50). If you are another
+session, ask it first (`list_sessions`) before you touch the wip branches below.
 
 ## Your role
 Orchestrator of the search engine (the apps' full-text search included) and the semantic library
