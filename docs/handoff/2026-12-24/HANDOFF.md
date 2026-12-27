@@ -35,8 +35,9 @@ Sessions kept forgetting this and said "too many words". There is always a cap; 
   are kept, and the result is marked truncated (engine `term_expansion.rs` DEFAULT_MAX_EXPANDED_TERMS;
   ENGINE-REFERENCE.md "Walk cap").
 - **Word pattern inside a line regex**: 50,000 words or 3,000,000 postings (`_regex.rs` CLAUSE_MAX_TERMS,
-  CLAUSE_POSTINGS_CAP, Otzaria's values). At the cap the whole pattern is dropped, never cut: with a cut list lines
-  would be lost. `capped_fallback` runs when all were dropped (being rewritten 2026-12-27 to keep the distances and `$`).
+  CLAUSE_POSTINGS_CAP, Otzaria's values). In v0.3.4 the whole pattern is thrown away at the cap.
+  **User's decision (2026-12-27): as in the wildcard walk, keep the best matches up to the limit, and mark the result
+  truncated.** In work: cut only when no other word pattern narrows the search; distances, `^` and `$` always kept.
 - **Positions already narrow line regexes** (`_line_shape.rs`: word gaps, `^`, `$` through `line_last`). Never say the
   index doesn't know where a line ends. What it lacks is what stands between words (punctuation, letter counts).
 - **Relevance scoring caps nothing**: it only sets the order; every hit stays reachable.
