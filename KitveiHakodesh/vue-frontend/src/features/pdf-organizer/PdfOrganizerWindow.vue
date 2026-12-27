@@ -16,8 +16,8 @@ import '../pdf-reader/pdfReaderTheme.css'
 
 const props = defineProps<{
   document: PDFDocumentProxy
-  /** The same number for another document with the same pages: this one after the viewer saved it (usePdfSave). */
-  pagesId: number
+  /** Its pages, each by a number that stays when the viewer saves or edits pages (usePdfSave). */
+  pageIds: readonly number[]
   fileName: string | null
   /** The file on disk, when the tab has one: Save writes it; without it only Save a copy. */
   filePath: string | null
@@ -63,7 +63,7 @@ function onBlocked() {
     <PdfOrganizerView
       ref="view"
       :document="document"
-      :pages-id="pagesId"
+      :page-ids="pageIds"
       :file-name="fileName"
       :file-path="filePath"
       :work="work"

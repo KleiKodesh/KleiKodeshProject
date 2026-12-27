@@ -21,11 +21,33 @@ function closeSource(doc: PDFDocumentProxy) {
 }
 
 /**
+ * A list of the open document's pages (`before`, each by its number) as a list of those it has now (`now`): moved, turned and copied as they were, those gone taken
+ * out, and a page that came put after the one before it in the document.
+ */
+export function carryPages(list: OrganizerPage[], before: readonly number[], now: readonly number[], newKey: () => number): OrganizerPage[] {
+  const isOwn = (page: OrganizerPage) => page.source === PRIMARY_SOURCE && page.pageIndex >= 0
+  const place = new Map(now.map((id, i) => [id, i]))
+  const carried = list.flatMap((page) => {
+    if (!isOwn(page)) return [page]
+    const pageIndex = place.get(before[page.pageIndex]!)
+    return pageIndex === undefined ? [] : [{ ...page, pageIndex }]
+  })
+  const known = new Set(before)
+  now.forEach((id, pageIndex) => {
+    if (known.has(id)) return
+    let at = 0
+    for (let i = pageIndex - 1; i >= 0 && at === 0; i--) carried.forEach((page, k) => { if (isOwn(page) && page.pageIndex === i) at = k + 1 })
+    carried.splice(at, 0, { key: newKey(), source: PRIMARY_SOURCE, pageIndex, rotation: 0 })
+  })
+  return carried
+}
+
+/**
  * The organizer's state: the pages in their new order (with turns, copies, blanks and pages
  * of other files), the selection, and undo / redo. Nothing touches the document until the
  * pages are assembled (assemble) and written.
  */
-export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId: Ref<number>, extractPages: OrganizerDocumentWork['extractPages']) {
+export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pageIds: Ref<readonly number[]>, extractPages: OrganizerDocumentWork['extractPages']) {
   let nextKey = 1
   let nextSource = PRIMARY_SOURCE + 1
   const sources = shallowRef(new Map<number, OrganizerSource>())
@@ -36,32 +58,41 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId:
   const undoStack = ref<OrganizerPage[][]>([])
   const redoStack = ref<OrganizerPage[][]>([])
   /** The order the document has on disk: dirty = anything else. */
-  let savedSignature = ''
+  const savedSignature = ref('')
 
   const signature = (list: OrganizerPage[]) =>
     list.map((p) => `${p.source}:${p.pageIndex}:${p.rotation}:${p.crop?.join('_') ?? ''}:${p.image ? p.key : ''}`).join(',')
-  const dirty = computed(() => signature(pages.value) !== savedSignature)
+  const dirty = computed(() => signature(pages.value) !== savedSignature.value)
 
   /** Start over from the document as it is (on open, and after these pages were written). */
+  const pagesOf = (doc: PDFDocumentProxy) => Array.from({ length: doc.numPages }, (_, i): OrganizerPage => ({ key: nextKey++, source: PRIMARY_SOURCE, pageIndex: i, rotation: 0 }))
   function reset(doc: PDFDocumentProxy | null) {
     for (const [id, s] of sources.value) if (id !== PRIMARY_SOURCE) closeSource(s.doc)
     const map = new Map<number, OrganizerSource>()
     pages.value = []
     if (doc) {
       map.set(PRIMARY_SOURCE, { id: PRIMARY_SOURCE, doc, name: '' })
-      pages.value = Array.from({ length: doc.numPages }, (_, i) => ({ key: nextKey++, source: PRIMARY_SOURCE, pageIndex: i, rotation: 0 }))
+      pages.value = pagesOf(doc)
     }
     sources.value = map
     selected.value = new Set()
     anchorKey = null
     undoStack.value = []
     redoStack.value = []
-    savedSignature = signature(pages.value)
+    savedSignature.value = signature(pages.value)
   }
-  watch([document, pagesId] as const, ([doc, id], [, before]) => {
-    // The viewer saved its marks: the pages are the same, and what was done with them here stays, on the document that is open now.
-    if (doc && id === before) sources.value = new Map(sources.value).set(PRIMARY_SOURCE, { id: PRIMARY_SOURCE, doc, name: '' })
-    else reset(doc)
+  watch([document, pageIds] as const, ([doc, ids], [, before]) => {
+    if (!doc || !before?.some((id) => ids.includes(id))) return reset(doc)
+    // The viewer saved, or edited pages: what was done here stays, on the document that is open now, without the pages that are gone and with those that came.
+    sources.value = new Map(sources.value).set(PRIMARY_SOURCE, { id: PRIMARY_SOURCE, doc, name: '' })
+    if (ids.length === before.length && ids.every((id, i) => id === before[i])) return
+    const carry = (list: OrganizerPage[]) => carryPages(list, before, ids, () => nextKey++)
+    pages.value = carry(pages.value)
+    undoStack.value = undoStack.value.map(carry)
+    redoStack.value = redoStack.value.map(carry)
+    savedSignature.value = signature(pagesOf(doc))
+    const keys = new Set(pages.value.map((p) => p.key))
+    selected.value = new Set([...selected.value].filter((key) => keys.has(key)))
   }, { immediate: true })
 
   // -- Undo / redo: a snapshot of the page list before each change.
@@ -210,7 +241,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId:
   }
   /** After a save: the document as it now is becomes the clean state (until it reloads). */
   function markSaved() {
-    savedSignature = signature(pages.value)
+    savedSignature.value = signature(pages.value)
   }
 
   function dispose() {

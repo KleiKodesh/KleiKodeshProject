@@ -48,8 +48,8 @@ import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 
 const props = defineProps<{
   document: PDFDocumentProxy
-  /** The same number for another document with the same pages: this one after the viewer saved it (usePdfSave). */
-  pagesId: number
+  /** Its pages, each by a number that stays when the viewer saves or edits pages (usePdfSave). */
+  pageIds: readonly number[]
   fileName: string | null
   filePath: string | null
   work: OrganizerDocumentWork
@@ -57,7 +57,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; dirty: [value: boolean]; attention: [] }>()
 
 const hostWindow = useHostWindow()
-const organizer = usePdfOrganizer(toRef(props, 'document'), toRef(props, 'pagesId'), (doc) => props.work.extractPages(doc))
+const organizer = usePdfOrganizer(toRef(props, 'document'), toRef(props, 'pageIds'), (doc) => props.work.extractPages(doc))
 // The viewer's close / leave guard needs to know there are unsaved page changes here.
 watch(organizer.dirty, (value) => emit('dirty', value), { immediate: true })
 onBeforeUnmount(() => emit('dirty', false))

@@ -20,6 +20,17 @@ const sleep = (ms) => new Promise((go) => setTimeout(go, ms))
 const step = (name, work) => work.catch((error) => { throw new Error(`${name}: ${error.message}`) })
 const must = (is, why) => { if (!is) throw new Error(why) }
 
+/** A file of `count` pages, each told by its width: 501, 502... */
+function writePages(file, count) {
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${count} /Kids [${Array.from({ length: count }, (_, i) => `${i + 3} 0 R`).join(' ')}] >>`,
+    ...Array.from({ length: count }, (_, i) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${501 + i} 700] /Resources << >> >>`)]
+  let text = '%PDF-1.7\n'
+  const places = objects.map((object, i) => { const at = text.length; text += `${i + 1} 0 obj\n${object}\nendobj\n`; return at })
+  const table = text.length
+  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${places.map((at) => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`
+  fs.writeFileSync(file, text, 'latin1')
+}
+
 /** Each page's turn, and the texts of the notes on them, as the file on the disk has them. */
 async function readPdf(file) {
   const document = await getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise
@@ -27,7 +38,7 @@ async function readPdf(file) {
     const pages = []
     for (let i = 1; i <= document.numPages; i++) {
       const page = await document.getPage(i)
-      pages.push({ turn: page.rotate, notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length, texts: (await page.getAnnotations()).filter((one) => one.subtype === 'FreeText').map((one) => one.contentsObj?.str) })
+      pages.push({ turn: page.rotate, width: page.view[2], notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length, texts: (await page.getAnnotations()).filter((one) => one.subtype === 'FreeText').map((one) => one.contentsObj?.str) })
     }
     return pages
   } finally { await document.loadingTask.destroy() }
@@ -695,6 +706,51 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
     await closeTab(tab)
     return 'fits'
+  }, 180_000)
+
+  const widths = async () => (await readPdf(file)).map((one) => one.width - 500).join()
+  const shownWidths = () => page.evaluate(async () => { const doc = window.__khPdfViewer.pdfDocument, all = []; for (let i = 1; i <= doc.numPages; i++) all.push((await doc.getPage(i)).view[2] - 500); return all.join() })
+
+  await check('PDF: page edits asked for while a save writes are of the pages chosen then', async () => {
+    writePages(file, 6)
+    const tab = await open()
+    await addNote('נשמרת', 60)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    // page 2 deleted, then page 5 only ticked
+    await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(2, true); void pageEdits.remove(); pageEdits.selectPage(5, true) })
+    await release()
+    await waitFor('it is done', () => page.evaluate(() => !window.__khPdfPages.pageEdits.busy.value), 30_000)
+    must(await shownWidths() === '1,3,4,5,6', `deleted 2 of 6: ${await shownWidths()}`)
+    await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(3, true); return pageEdits.copy() })
+    await page.evaluate(() => window.__khPdfPages.pageEdits.paste(4))
+    must(await shownWidths() === '1,3,4,5,4,6', `4 put after 5: ${await shownWidths()}`)
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    must(await widths() === '1,3,4,5,4,6', `the file: ${await widths()}`)
+    await closeTab(tab)
+    return await widths()
+  }, 180_000)
+
+  await check('PDF: pages turned in the organizer stay so when pages are deleted and brought back in the panel', async () => {
+    writePages(file, 5)
+    const tab = await open()
+    await turnFirst()
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    const cards = () => page.evaluate(() => { const one = window.__khTest.allHostWindows().find((w) => w !== window && w.document.querySelector('.card')); return one ? one.document.querySelectorAll('.card').length : 0 })
+    await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(2, true); return pageEdits.remove() })
+    await waitFor('gone from the organizer', async () => await cards() === 4, 10_000).catch(async (error) => { throw new Error(`${error.message}: ${await cards()} pages`) })
+    await page.evaluate(() => window.__khPdfPages.pageEdits.undo())
+    await waitFor('back in the organizer', async () => await cards() === 5, 10_000)
+    await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(4, true); return pageEdits.remove() })
+    await waitFor('gone from the organizer', async () => await cards() === 4, 10_000)
+    must((await readPdf(file)).length === 5, 'the file was written')
+    await saveOrganizer()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    must(await widths() === '1,2,3,5' && (await readPdf(file)).map((one) => one.turn).join() === '90,0,0,0', `the file: ${await widths()}, turned ${(await readPdf(file)).map((one) => one.turn)}`)
+    await closeTab(tab)
+    return `${await widths()}, the first turned`
   }, 180_000)
 
   await check('PDF: saved, and the file cannot be read again just then: the document stays, and saves on', async () => {

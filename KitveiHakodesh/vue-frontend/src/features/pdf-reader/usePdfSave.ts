@@ -144,21 +144,33 @@ export function usePdfSave(
       return null
     }
   }
-  /** The document that takes the shown one's place now is the same, saved. */
-  let isShowingSaved = false
-  /** Which pages the document shown has: the same number after a save of it, another for any other document. */
-  const pagesId = shallowRef(0)
-  watch(pdf.pdfDocument, () => { if (!isShowingSaved) pagesId.value++ }, { flush: 'sync' })
+  /**
+   * Each page of the document shown by a number of its own, in order. It stays the page's through a save and through page edits: what was asked for by the pages as they
+   * were (a page edit that waits its turn, the organizer's list, an OCR's results) finds them by it. VS Code has one model that all editors of a file share
+   * (textFileEditorModelManager.ts doResolve); here each has a list of its own of the same pages.
+   */
+  const pageIds = shallowRef<readonly number[]>([])
+  let lastPageId = 0
+  const newPageId = () => ++lastPageId
+  /** The pages of the document that takes the shown one's place now, when they are known ones. */
+  let nextPageIds: readonly number[] | null = null
+  watch(pdf.pdfDocument, (doc) => {
+    pageIds.value = !doc ? [] : nextPageIds?.length === doc.numPages ? nextPageIds : Array.from({ length: doc.numPages }, newPageId)
+  }, { flush: 'sync', immediate: true })
+  /** `source` in place of the document shown, its pages being `ids`, as long as that one is `was` still. */
+  async function openInPlace(source: string | Uint8Array, was: ReturnType<typeof contentNow>, ids: readonly number[], keep = pdf.viewState()) {
+    nextPageIds = ids
+    try {
+      return await pdf.open(source, keep, false, () => isStill(was))
+    } finally { nextPageIds = null }
+  }
   /**
    * After a write: the file opened again from the disk, its new document clean, unless something was made since `was`, or it cannot be read just now: then the document shown stays,
    * unsaved. `source`: the file's address, or its bytes.
    */
   async function showSaved(was: ReturnType<typeof contentNow>, section: SaveSection | null, held: Uint8Array | null, source: string | Uint8Array): Promise<void> {
     const url = typeof source === 'string' ? `${source}${source.includes('?') ? '&' : '?'}kk-saved=${Date.now()}` : null      // (a fresh address: no cached read of the old bytes)
-    isShowingSaved = true
-    try {
-      if (isStill(was) && await pdf.open(url ?? source, pdf.viewState(), false, () => isStill(was)) === 'shown') return
-    } finally { isShowingSaved = false }
+    if (isStill(was) && await openInPlace(url ?? source, was, pageIds.value) === 'shown') return
     if (!was.doc || pdf.pdfDocument.value !== was.doc) return
     if (url) pdf.rangeTransport.value?.readFrom(url)
     if (section?.data.length) keptOpen.value = { doc: was.doc, length: section.start + section.data.length, start: section.start, anchor: section.anchor, was: held }
@@ -394,8 +406,9 @@ export function usePdfSave(
   /**
    * Shows a document built from the one shown (page edits) where the reader was, `keep`: unsaved, it is in no file yet. It takes the place of all that
    * is shown: something made while it was built, or while it was opened, is not in it, and it is built again (`build`), after what is still being made.
+   * `ids`: its pages.
    */
-  async function showEditedPages(build: () => Promise<Uint8Array>, keep: () => ReturnType<typeof pdf.viewState> = pdf.viewState) {
+  async function showEditedPages(ids: readonly number[], build: () => Promise<Uint8Array>, keep: () => ReturnType<typeof pdf.viewState> = pdf.viewState) {
     const doc = pdf.pdfDocument.value
     for (;;) {
       while (isMaking() && !isGone) await new Promise((resolve) => setTimeout(resolve, 50))      // (a save asked for meanwhile ends it: finishEditing)
@@ -405,7 +418,7 @@ export function usePdfSave(
       const bytes = await build()
       if (isGone || pdf.pdfDocument.value !== doc) return false      // another file is shown now, or none
       if (!isStill(was)) continue
-      const outcome = await pdf.open(bytes, keep(), false, () => isStill(was))
+      const outcome = await openInPlace(bytes, was, ids, keep())
       if (outcome === 'failed') throw new Error('the pages that were built cannot be opened')
       if (outcome === 'shown') break
     }
@@ -413,13 +426,13 @@ export function usePdfSave(
     return true
   }
   /** The file as it is on the disk, in place of a document with nothing unsaved but its pages' edits; false: something was made meanwhile, it stays. */
-  async function showFileAgain(url: string): Promise<boolean> {
+  async function showFileAgain(url: string, ids: readonly number[]): Promise<boolean> {
     const was = contentNow()
     return isStill(was) && !contentDirty.value
-      && await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was)) === 'shown'
+      && await openInPlace(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, was, ids) === 'shown'
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, extractPages, showEditedPages, showFileAgain, isShowingSaved: () => isShowingSaved, pagesId, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, extractPages, showEditedPages, showFileAgain, pageIds, newPageId, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>
