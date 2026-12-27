@@ -39,29 +39,15 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
   all 35 (run 52071225983).
 - **The next release (0.3.5) waits for the regex work below (user).** No GitHub Actions run of ours is under way.
 
-## Unfinished branches in Otzaria/SeforimSearchEngine (start from them, squash, then delete)
-1. `wip/regex-cap` (on e292feae; Rust): a line regex's word walk keeps the best 2,000, distances and `^` `$` always used;
-   `CLAUSE_*` caps and `capped_fallback` deleted; option = `max_expanded_terms: 0`: everything is found, no ABI change.
-   Notes inside lines no longer lose the upper word distance (`_line_shape.rs` first_places / next_places instead of
-   across_parts); `LineView::fill` scans once per tag. Compiles; regex unit tests 34 of 36. The two that fail use
-   patterns that are no line patterns (line_fuzz.rs:582 `/מר לו/`, :605 `/אמר.{0,6}רבי/`): fix the tests' patterns.
-   Left: the full unit tests, fmt_ratchet, C# and Dart checks, a review. The limits in `Bounds` (50,000 terms, 1,024 postings a
-   line, 8 terms; only with the option) are estimates. Not measured whether Otzaria's pattern (649,000 candidates) took
-   the old fallback; inferred.
-2. `wip/regex-readers` (876e1868, on #76; Dart): lines the texts decide are read by up to 4 isolates ahead of the check,
-   notes laid out only where there are any. 331 Dart tests pass. Reviewed: no hit lost, doubled or misordered. Before
-   landing: (a) library.dart `close` / `_exactCounts`: readers of a running `counts()` are not closed by `close()`, so
-   seforim.db can stay open: register them when they start, with a test; (b) `unreadableLineIds` misses rows the readers
-   read: return them with the batch; (c) README: an opener that fails ends a long regex search; (d) no overall limit on
-   readers (two searches = 8); (e) a second BOM may be dropped in laid-out lines, a missing next line becomes "".
-   Still wasted per candidate line: about three copies, a PlacedHit sent for lines that fail, two-line hits checked and
-   then located again, three SQL statements per 1,024 lines.
-3. `wip/notes` (on 2; Dart + C#): notes read only where there are any: titles / book order without scanning line_note, one set
-   of books with notes, no lower-cased copies, catalogue read once in Kitvei HaKodesh's update, fingerprint from bytes.
-   dart analyze is clean; the Dart tests were started, result not known (update this line). No tests of its own and no docs yet (planned: note_reads_test.dart
-   with a SQL-recording opener; the C# SelfTest twins; ENGINE-REFERENCE.md ~2842, ~3314; otzaria/README.md ~125-139). C# not
-   built. Host-visible: with notes in the line `bookTitles()` omits notes books, and an unfinished build of an older
-   version restarts. Review it. Check line_note's real definition: it decides what the scan for books with notes costs.
+## Unfinished branches in Otzaria/SeforimSearchEngine (10:10; squash when landing, then delete)
+1. `wip/regex-cap` (Rust; the worktree is ahead of it): line regex with the cap of best matches (whole word first, then beside
+   a quote, then shortest), distances and `^` `$` always kept, upper word distance kept on lines with notes in them;
+   regex in one book uncapped; the score shares the search's posting lists. In writing; last full unit run 523 of 524.
+2. `wip/notes` (Dart + C#, contains `wip/regex-readers`): lines the texts decide read by at most 4 isolates a library, notes
+   read only where there are any, the library counted once a build. Done: 350 Dart tests, C# selftest 38, reviewed.
+3. `wip/book-delete` (planned; the audit session `session_01MWaM7bwnFSitE4AuRyYddA`, which discusses the audits' findings with
+   the user one by one): a per-book update's delete reads only the book's docs. That session works on wip branches; the
+   main search session reviews and lands. Rows 2, 3, 5, 7, 9 of the double-work table wait until 1 and 2 are on master.
 
 ## Next steps, in order
 1. Finish and review 1, 2, 3; one landing on master, one set of checks.
