@@ -36,7 +36,7 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     /// <summary>Entries read since the program started (selftests: the work of a change does not grow with the drive).</summary>
     internal static long Lookups;
 
-    private readonly char _drive;
+    private readonly string _device;
     private readonly SafeFileHandle _volume;
     private readonly byte[] _number = new byte[8];
     private readonly byte[] _range = new byte[24];
@@ -44,10 +44,11 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     // the next entry's number, then one entry with the longest name (584 bytes together): more only makes the drive read on
     private readonly byte[] _entry = new byte[600];
 
-    public LocalFileIndexNtfsEntries(char driveLetter)
+    /// <param name="device">"\\.\C:", or a volume by its GUID, "\\?\Volume{...}" (no trailing separator).</param>
+    public LocalFileIndexNtfsEntries(string device)
     {
-        _drive = char.ToUpperInvariant(driveLetter);
-        _volume = CreateFileW($@"\\.\{_drive}:", GenericRead, 3, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+        _device = device;
+        _volume = CreateFileW(device, GenericRead, 3, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
         if (_volume.IsInvalid) throw Failed("opening the volume");
         BitConverter.TryWriteBytes(_range.AsSpan(16), long.MaxValue);   // changed at any time
     }
@@ -57,7 +58,7 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     private Win32Exception Failed(string what)
     {
         int error = Marshal.GetLastWin32Error();
-        return new Win32Exception(error, $"{_drive}: {what}: error {error}");
+        return new Win32Exception(error, $"{_device}: {what}: error {error}");
     }
 
     /// <summary>The entry with exactly this number (its sequence part included), or null when it is gone. One of NTFS's own that the

@@ -20,9 +20,9 @@ internal static class LocalVolumeUsnJournal
     internal readonly record struct Change(ulong Frn, ulong ParentFrn, string Name, bool IsDirectory, uint Reason);
 
     internal const uint ReasonDataOverwrite = 0x1, ReasonDataExtend = 0x2, ReasonDataTruncation = 0x4;
-    internal const uint ReasonFileCreate = 0x100, ReasonFileDelete = 0x200, ReasonRenameOldName = 0x1000, ReasonRenameNewName = 0x2000;
+    internal const uint ReasonFileCreate = 0x100, ReasonFileDelete = 0x200, ReasonRenameOldName = 0x1000, ReasonRenameNewName = 0x2000, ReasonHardLinkChange = 0x10000;
     private const uint ReasonMask = ReasonDataOverwrite | ReasonDataExtend | ReasonDataTruncation | ReasonFileCreate | ReasonFileDelete
-        | ReasonRenameOldName | ReasonRenameNewName;
+        | ReasonRenameOldName | ReasonRenameNewName | ReasonHardLinkChange;
 
     private const uint GenericRead = 0x80000000, ShareReadWrite = 3, OpenExisting = 3, BackupSemantics = 0x02000000;
     private const uint FsctlQueryUsnJournal = 0x000900F4, FsctlReadUsnJournal = 0x000900BB;
