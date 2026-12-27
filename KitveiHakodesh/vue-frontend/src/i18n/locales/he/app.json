@@ -1,5 +1,8 @@
 {
   "unsavedDesc": "השינויים לא נשמרו ויאבדו אם תסגור.",
+  "replaceRunningTitle": "ההחלפה עדיין רצה",
+  "replaceRunningDesc": "האם לעצור אותה? אם תיעצר, שום דבר לא יוחלף.",
+  "replaceRunningStop": "עצור",
   "unsavedTitle": "שינויים שלא נשמרו",
   "closeWithoutSaving": "אל תשמור",
   "save": "שמירה"

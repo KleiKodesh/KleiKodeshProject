@@ -179,12 +179,22 @@ namespace KitveiHakodeshLib
 
             // Re-register the host-facts script with the current values (the persisted dark
             // mode may have changed) before navigating.
-            if (_dbInjectionScriptId != null)
-                _webView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_dbInjectionScriptId);
-            _dbInjectionScriptId = await _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-                JsBridge.ForAppFramesOnly(JsBridge.Script + "\n" + HostFactsScript()));
+            await RegisterHostFactsAsync();
 
             _webView.CoreWebView2.Navigate(AppShellUrl);
+        }
+
+        /// <summary>
+        /// Puts the bridge script with the current host facts in place of the registered one. The new
+        /// one first: a page load in between must never find none.
+        /// </summary>
+        private async Task RegisterHostFactsAsync()
+        {
+            string old = _dbInjectionScriptId;
+            _dbInjectionScriptId = await _webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                JsBridge.ForAppFramesOnly(JsBridge.Script + "\n" + HostFactsScript()));
+            if (old != null)
+                _webView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(old);
         }
     }
 }

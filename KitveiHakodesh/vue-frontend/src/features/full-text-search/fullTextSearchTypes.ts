@@ -111,4 +111,4 @@ export type SearchFailReason = 'indexNotReady' | 'indexMerging' | 'searchFailed'
  * Sorting is applied only after the search completes, so it never interferes with
  * the incremental streaming of results.
  */
-export type FullTextSearchSortOrder = 'catalogOrder' | 'relevance' | 'bookName' | 'authorName' | 'chronological'
+export type FullTextSearchSortOrder = 'catalogOrder' | 'relevance' | 'bookName' | 'authorName' | 'chronological' | 'printPlace'

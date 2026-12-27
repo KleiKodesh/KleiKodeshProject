@@ -9,23 +9,37 @@ import { useBookViewStore } from '@/stores/bookViewStore'
  * 'unsavedQuitConfirmed' is posted (Save done, or Close without saving). Nothing unsaved: 'clean'.
  */
 export function installUnsavedQuitGuard(): void {
+  /** A quit waits for a replace: pressed again, it is the same one. */
+  let isQuitWaiting = false
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
   // when a tab closes, so a close never depends on this page answering in time.
   const bookViewStore = useBookViewStore()
   watch(
-    () => bookViewStore.unsavedTabIds().length > 0,
+    () => bookViewStore.unsavedTabIds().length > 0 || bookViewStore.replacingTabIds().length > 0,
     (dirty) => window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedPdfState', dirty }),
     { immediate: true, flush: 'sync' },
   )
   window.__khsAskUnsavedBeforeQuit = () => {
     const bookView = useBookViewStore()
+    // A dialog is already up (a second X press): it is the answer.
+    if (bookView.pdfClosePending) return 'asked'
+    // a replace is waited for, then the rest is asked; nothing unsaved after it: the host may close
+    if (isQuitWaiting) return 'asked'
+    if (bookView.afterReplaces(bookView.replacingTabIds(), () => {
+      isQuitWaiting = false
+      // (a close that waited for the same replace asks about its file first)
+      bookView.afterCloseQuestion(() => {
+        if (window.__khsAskUnsavedBeforeQuit!() === 'clean') window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
+      })
+    }, () => { isQuitWaiting = false })) {
+      isQuitWaiting = true
+      return 'asked'
+    }
     // The same list the host's flag came from (every live PDF viewer), not only the tabs of the tab list: a
     // viewer without a tab there (a widget's stand-in tab) must still be asked about, or the host would think
     // "unsaved", the page would answer 'clean' and the window would close over the edits.
     const dirtyIds = bookView.unsavedTabIds()
     if (dirtyIds.length === 0) return 'clean'
-    // A dialog is already up (a second X press): it is the answer.
-    if (bookView.pdfClosePending) return 'asked'
     bookView.requestPdfCloseConfirm(
       [...new Set(dirtyIds.flatMap((id) => bookView.unsavedTitles(id)))],
       () => {

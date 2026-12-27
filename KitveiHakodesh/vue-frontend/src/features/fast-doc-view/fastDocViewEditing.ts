@@ -30,6 +30,8 @@ export interface FastDocViewEditingSession {
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
   save(): Promise<void>
+  /** Every edit made is in the file and no save runs (the live tests read the file then). */
+  isSaved?(): boolean
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */
   noteTyped?(composing: boolean): void
   /** No input now (the file is being written under another name). Reactive. */

@@ -12,6 +12,20 @@ export interface PageToggle {
   on: boolean
 }
 
+/** A page whose searches run in another engine: the options that engine has, in its words. */
+export interface OptionsDialect {
+  /** The word options it has, in the order shown. */
+  wordOptions: WordOption[]
+  /** Names that differ from ours. */
+  labels: Partial<Record<WordOption, string>>
+  /** The words of a query a per-word option can be chosen for. */
+  wordsOf: (query: string) => string[]
+  /** Its query signs, for the syntax help. */
+  syntax: { text: string; examples: string[] }[]
+  /** How many letters may differ in a fuzzy word (1-10). */
+  fuzzyLevel: number
+}
+
 /**
  * What a search page hands FullTextSearchOptionsPanel, as `v-bind="panel.props" v-on="panel.on"`: the
  * panel is shown twice per page (popup and card) and both pages wire it to the same state.
@@ -25,6 +39,9 @@ export function useOptionsPanelBinding(state: {
   query: Ref<string>
   pageToggles?: Ref<PageToggle[]>
   setPageToggle?: (id: string, on: boolean) => void
+  /** Set (its value not undefined): the panel shows this engine's options instead of ours. */
+  dialect?: Ref<OptionsDialect | undefined>
+  setFuzzyLevel?: (level: number) => void
   /** The page offers search by meaning (the panel's extra tab); called after the mode changes. */
   onSearchModeChanged?: () => void
 }) {
@@ -37,6 +54,7 @@ export function useOptionsPanelBinding(state: {
     perWord: state.perWord.value,
     query: state.query.value,
     pageToggles: state.pageToggles?.value ?? [],
+    dialect: state.dialect?.value,
     searchByMeaning: state.onSearchModeChanged ? settings.searchSemantic : undefined,
   }))
 
@@ -52,6 +70,7 @@ export function useOptionsPanelBinding(state: {
     setAllWords: state.setAllWords,
     'update:perWord': (value: PerWord) => { state.perWord.value = value },
     setPageToggle: (id: string, on: boolean) => state.setPageToggle?.(id, on),
+    'update:fuzzyLevel': (level: number) => state.setFuzzyLevel?.(level),
     'update:searchByMeaning': setSearchByMeaning,
   }
   // reactive: the template reads `.props` already unwrapped.

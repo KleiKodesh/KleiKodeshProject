@@ -56,6 +56,16 @@ internal sealed class UserSpaceFolderSearchQuery : IWordSearchSpanQuery
         return 1;
     }
 
+    /// <summary>The paragraph's matches, each once, with its words as (start, length, word position) triples (<see cref="FtsTextQuery.MatchWindows"/>).</summary>
+    public List<int[]> MatchWindows(string paragraph)
+    {
+        List<int[]> matches = _query.MatchWindows(paragraph);
+        if (_words is not null)
+            foreach (int[] match in matches)
+                for (int i = 0; i < match.Length; i += 3) _words.TryAdd(paragraph.Substring(match[i], match[i + 1]), 0);
+        return matches;
+    }
+
     /// <summary>Find / replace: the matches' places, and which of them a replace takes (the rule: <see cref="FtsTextQuery.MatchSpans"/>).</summary>
     public IReadOnlyList<WordSearchSpan> MatchSpans(string paragraph)
     {

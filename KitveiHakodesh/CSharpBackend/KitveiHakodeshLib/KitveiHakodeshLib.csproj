@@ -189,6 +189,7 @@
     <Compile Include="HostLink.cs" />
     <Compile Include="DailyLearningLink.cs" />
     <Compile Include="RecentLocationLink.cs" />
+    <Compile Include="WorkspaceLink.cs" />
     <Compile Include="TaskbarJumpList.cs" />
     <Compile Include="Diagnostics\EnvironmentDiagnostics.cs" />
     <!-- Host-only helpers that used to live in KitveiHakodesh.Core's net48 leg: the Word COM

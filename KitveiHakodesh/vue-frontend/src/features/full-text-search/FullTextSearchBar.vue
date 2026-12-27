@@ -145,7 +145,7 @@ function selectSortOrder(value: FullTextSearchSortOrder) {
 // rebuilds the index in it, so later searches arrive in that order with no sort step.
 // Relevance depends on the query and can never be an index order.
 function isIndexOrder(order: FullTextSearchSortOrder): order is IndexBookOrder {
-  return order !== 'relevance'
+  return order !== 'relevance' && order !== 'printPlace'
 }
 /** Shown always (library search page); usable only for a book order that is not already the index's. */
 const canSetDefaultSortOrder = computed(() => isIndexOrder(props.sortOrder) && props.sortOrder !== props.indexSortOrder)

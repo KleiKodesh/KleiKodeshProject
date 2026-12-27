@@ -36,8 +36,8 @@ namespace KitveiHakodeshLib
         public Action ClosingByPage { get; set; }
 
         /// <summary>
-        /// Set by the host when <see cref="Window"/> is already on screen (the window shown at
-        /// startup, before the page could open it): it keeps its place and size.
+        /// Set by the host when <see cref="Window"/> is already on screen (the window shown at startup,
+        /// before the page could open it, or one put back after a reload): it keeps its place and size.
         /// </summary>
         public bool KeepsPlace { get; set; }
     }

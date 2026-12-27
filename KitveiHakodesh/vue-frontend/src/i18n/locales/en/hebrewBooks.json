@@ -51,7 +51,40 @@
       "warmingUp": "The DT search is reading its indexes. The first search may be slower.",
       "usesInstalled": "The installed DT search service is used.",
       "failed": "The DT search failed: {error}",
-      "hint": "One result per book, at its first hit page. Search words go to the DT search as typed."
+      "operatorsNote": "The query has the DT search's own operators, so it was sent as typed and the options do not apply to it.",
+      "options": {
+        "firstWord": "First word of the book",
+        "lastWord": "Last word of the book",
+        "spelling": "Defective/full spelling",
+        "gematria": "Gematria",
+        "numberGender": "Numbers: masculine and feminine",
+        "aramaic": "Aramaic",
+        "abbreviations": "Abbreviations",
+        "personal": "My personal files too",
+        "prefixes": "Prefix letters",
+        "roots": "Words of the same root"
+      },
+      "syntax": {
+        "wildcard": "Any letters before or after",
+        "anyLetter": "Any one letter",
+        "prefixes": "With prefix letters",
+        "roots": "Words of the same root",
+        "asIs": "Exactly as typed, no expansions",
+        "fuzzy": "One letter may differ (each % is one more)",
+        "anyOf": "Any of the words",
+        "phrase": "Exact phrase",
+        "distance": "Distance between two words",
+        "operators": "Operators (the options then do not apply)"
+      },
+      "sort": {
+        "relevance": "Most hits",
+        "bookName": "Book name",
+        "authorName": "Author",
+        "printPlace": "Place of print",
+        "chronological": "Year of print",
+        "catalogOrder": "Book number"
+      },
+      "hint": "One result per book, at its first hit page."
     },
     "coveredBy": "The folder is searched through the index of {folder} (managed in the personal files content search).",
     "cancelBuild": "Stop and delete the index",

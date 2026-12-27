@@ -195,7 +195,7 @@ namespace KitveiHakodeshLib
                         case "captionAreas": HandleCaptionAreas(id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
-                        // The home page history, for the taskbar jump list (desktop app only; a no-op elsewhere).
+                        // The home page history and the workspaces, for the taskbar jump list (desktop app only; a no-op elsewhere).
                         case "taskbarJumpList": HandleTaskbarJumpList(root, id); break;
                         case "taskbarJumpListIcons": HandleTaskbarJumpListIcons(root, id); break;
                         default: _bridge.Reply(id, new { error = "Unknown action: " + action }); break;
@@ -215,20 +215,34 @@ namespace KitveiHakodeshLib
         private static string JsonText(JsonElement e, string name) =>
             e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-        // { category, items: [{ id, title, description, iconKey }] }, most used first.
+        // { category, items: [{ id, title, description, iconKey }], workspaces: [the same] }; items most used first.
         // Replies { missingIcons: [iconKey] }: the keys with no saved .ico yet.
         private void HandleTaskbarJumpList(JsonElement root, string id)
         {
+            var items = JumpListItems(root, "items", RecentLocationLink.For);
+            var workspaces = JumpListItems(root, "workspaces", WorkspaceLink.For);
+            TaskbarJumpList.Set(JsonText(root, "category"), items, workspaces);
+            // A list of its own: TaskbarJumpList keeps the two it was given.
+            var all = new System.Collections.Generic.List<TaskbarJumpList.Item>(items);
+            all.AddRange(workspaces);
+            _bridge.Reply(id, new { missingIcons = TaskbarJumpList.MissingIcons(all) });
+        }
+
+        private static System.Collections.Generic.List<TaskbarJumpList.Item> JumpListItems(JsonElement root, string name, Func<string, string> linkFor)
+        {
             var items = new System.Collections.Generic.List<TaskbarJumpList.Item>();
-            if (root.TryGetProperty("items", out var list) && list.ValueKind == JsonValueKind.Array)
+            if (root.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array)
                 foreach (var e in list.EnumerateArray())
+                {
+                    string itemId = JsonText(e, "id");
+                    if (string.IsNullOrEmpty(itemId)) continue;
                     items.Add(new TaskbarJumpList.Item
                     {
-                        Id = JsonText(e, "id"), Title = JsonText(e, "title"),
+                        Arguments = linkFor(itemId), Title = JsonText(e, "title"),
                         Description = JsonText(e, "description"), IconKey = JsonText(e, "iconKey"),
                     });
-            TaskbarJumpList.Set(JsonText(root, "category"), items);
-            _bridge.Reply(id, new { missingIcons = TaskbarJumpList.MissingIcons(items) });
+                }
+            return items;
         }
 
         // { icons: [{ key, pngs: [data URI per size] }] }: saved as .ico files, then the list is shown again with them.
@@ -481,6 +495,12 @@ namespace KitveiHakodeshLib
             _appReady = true;
             _localFile.RecoverUnfinishedSaves();
             _pageReady.TrySetResult(true);
+            // Only the start is hidden: a later reload (a workspace switch) must open the app's windows.
+            if (StartHidden)
+            {
+                StartHidden = false;
+                _ = RegisterHostFactsAsync();
+            }
             // The page has applied the launch files at boot; a reload must not open them again.
             if (_startupEventsScriptId != null)
             {
@@ -517,6 +537,12 @@ namespace KitveiHakodeshLib
                 var recent = _pendingRecentLocation;
                 _pendingRecentLocation = null;
                 PushOpenRecentLocation(recent);
+            }
+            if (_pendingWorkspace != null)
+            {
+                var workspace = _pendingWorkspace;
+                _pendingWorkspace = null;
+                PushSwitchWorkspace(workspace);
             }
             if (_pendingCalendarWindow)
             {

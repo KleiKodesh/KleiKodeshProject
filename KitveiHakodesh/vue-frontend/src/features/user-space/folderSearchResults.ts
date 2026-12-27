@@ -6,6 +6,7 @@
  * result cache (folderSearchCacheStore) and restored with the tab.
  */
 import { folderIndexHitPlaces } from '@/webview-host/bridge'
+import { logError } from '@/utils/errorLog'
 
 const NO_POSITIONS: number[] = []
 
@@ -198,6 +199,17 @@ export class FolderSearchResults {
   /** Hears every answer (set by the page: it keeps them with the stored search). */
   onSnippets: ((answer: FolderSnippetAnswer) => void) | null = null
 
+  /** Tells a DT search hit's page and word positions (its search does not know them): set by the page. */
+  pageLoader: ((path: string, signal: AbortSignal) => Promise<{ page: number; positions: number[] }>) | null = null
+  /** The rows (global) whose pages are asked for, one at a time as hbsearch answers: the clicked ones first, then those on screen. */
+  private pagesAsked: { global: number; done: (isStillThere: boolean) => void }[] = []
+  private pagesWanted: number[] = []
+  /** The last ask of these failed: shown without a page until they are asked for again. */
+  private pagesFailed = new Set<number>()
+  private askingPages = false
+  private pageAbort: AbortController | null = null
+  private onPage: ((global: number) => void) | null = null
+
   /** Hits held, scope or not. */
   get totalHits(): number { return this.starts[this.starts.length - 1]! }
   /** Rows shown: the live hits inside the scope. */
@@ -218,6 +230,8 @@ export class FolderSearchResults {
     this.pdfPages.clear()
     this.pdfPositions.clear()
     this.pdfPagesLoading.clear()
+    this.stopPages()
+    this.pagesFailed.clear()
     this.sources.clear()
     this.snippetGeneration++
     this.scopeOfPath.clear()
@@ -427,7 +441,7 @@ export class FolderSearchResults {
   /** A PDF hit's matched word positions (empty = none known: its strip finds the query's words). */
   pdfPositionsOf(row: number): number[] { return this.pdfPositions.get(this.globalRow(row)) ?? NO_POSITIONS }
   /** A pending PDF hit whose place the index could not give (its line is gone): it needs its snippet to show anything. */
-  pdfPlaceMissing(row: number): boolean { return this.pdfPages.get(this.globalRow(row)) === 0 }
+  pdfPlaceMissing(row: number): boolean { return this.pdfPages.get(this.globalRow(row)) === 0 || this.pagesFailed.has(this.globalRow(row)) }
   /** A PDF hit's rough place on its page (a fraction of the page's text), once its snippet came; NaN = none. */
   pdfCenterOf(row: number): number { return this.loaded.get(this.globalRow(row))?.pdfCenter ?? NaN }
   /** The hit's marked words (its text at `marksOf`). */
@@ -463,6 +477,81 @@ export class FolderSearchResults {
     this.decoded.set(chunkIndex, text)
     while (this.decoded.size > DECODED_CHUNKS) this.decoded.delete(this.decoded.keys().next().value as number)
     return text
+  }
+
+  /** A DT search's hit: its page is asked for apart (`wantPages`), and it has no text of its own. */
+  isPageAskedApart(row: number): boolean {
+    const { chunk, hit } = this.locate(this.globalRow(row))
+    const c = this.chunks[chunk]!
+    return (c.flags[hit]! & FLAG_PDF_PAGE) !== 0 && c.blocks[hit] === 0
+  }
+
+  /** Asks for the pages of the DT hits among `[start, end)` (the rows on screen), in place of the rows asked for before; `onPage` hears each. */
+  wantPages(start: number, end: number, onPage: (global: number) => void) {
+    this.onPage = onPage
+    this.pagesWanted = []
+    for (let row = start; row < Math.min(end, this.rowCount); row++) {
+      const global = this.globalRow(row)
+      if (!this.isPageAskedApart(row) || this.pdfPages.has(global)) continue
+      this.pagesFailed.delete(global)
+      this.pagesWanted.push(global)
+    }
+    void this.askPages()
+  }
+
+  /** The page of one DT hit (the row clicked), asked for before all others: 0 = it could not be read, null = the results are others now. */
+  async loadPage(row: number): Promise<number | null> {
+    const global = this.globalRow(row)
+    if (!this.pdfPages.has(global)) {
+      const isStillThere = await new Promise<boolean>((done) => {
+        this.pagesAsked.push({ global, done })
+        void this.askPages()
+      })
+      if (!isStillThere) return null
+    }
+    return this.pdfPages.get(global) ?? 0
+  }
+
+  /** Nothing waits for pages any more (other results, or the tab left): what is asked is withdrawn. */
+  stopPages() {
+    this.pagesWanted = []
+    for (const ask of this.pagesAsked.splice(0)) ask.done(false)
+    this.pageAbort?.abort()
+  }
+
+  private async askPages() {
+    if (this.askingPages || !this.pageLoader) return
+    this.askingPages = true
+    try {
+      while (true) {
+        const clicked = this.pagesAsked.shift()
+        const global = clicked?.global ?? this.pagesWanted.shift()
+        if (global === undefined) return
+        const generation = this.snippetGeneration
+        const abort = (this.pageAbort = new AbortController())
+        try {
+          if (this.pdfPages.has(global)) continue
+          const { chunk, hit } = this.locate(global)
+          const c = this.chunks[chunk]!
+          const { page, positions } = await this.pageLoader(c.paths[c.pathOfHit[hit]!]!, abort.signal)
+          if (generation !== this.snippetGeneration || abort.signal.aborted) continue
+          this.pdfPages.set(global, page)
+          this.pagesFailed.delete(global)
+          if (positions.length) this.pdfPositions.set(global, positions)
+          this.onPage?.(global)
+        } catch (e) {
+          if (abort.signal.aborted) continue
+          // shown without its page; asked again when the row is shown again or clicked
+          logError('folder search: the page of a DT search hit', e)
+          this.pagesFailed.add(global)
+          this.onPage?.(global)
+        } finally {
+          clicked?.done(generation === this.snippetGeneration && !abort.signal.aborted)
+        }
+      }
+    } finally {
+      this.askingPages = false
+    }
   }
 
   /**

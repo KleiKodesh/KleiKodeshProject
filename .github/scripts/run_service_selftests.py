@@ -15,6 +15,8 @@ SELFTESTS = [
     ('--fts-shared-selftest', [], 'fts shared-folder selftest: PASS'),
     ('--index-order-selftest', [], 'index-order selftest: PASS'),
     ('--otzaria-index-selftest', [], 'otzaria shared-index selftest: PASS'),
+    # The file index follows the NTFS journal on a small drive of its own (a VHD it attaches): renames, moves, deletes, closed and live (issue #461)
+    ('--file-index-journal-selftest', [], 'file-index journal selftest: PASS'),
     ('--fts-scope-selftest', [], 'fts-scope selftest: PASS'),
     ('--notesbook-selftest', [], 'notes-book selftest: PASS'),
     # Synthetic files: packs, user notes shared with Otzaria, library-switch merge, semantic catalog parity with the engine's Dart reader, the notebook's service side

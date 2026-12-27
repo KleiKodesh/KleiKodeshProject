@@ -184,7 +184,7 @@ export function usePdfSearchResults(pdf: PdfScroller, search: PdfDocumentSearch)
     const matches = search.marks.pageMatches[hit.pageIndex]
     const lengths = search.marks.pageMatchesLength[hit.pageIndex]
     if (!matches?.length) return null
-    const i = Math.min(hit.matchIndex, matches.length - 1)
+    const i = Math.min(search.markOf(hit.pageIndex, hit.matchIndex), matches.length - 1)
     return { pos: matches[i] ?? 0, len: lengths?.[i] ?? 0 }
   }
 

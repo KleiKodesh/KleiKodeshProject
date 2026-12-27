@@ -112,6 +112,8 @@ async function ensureRows(start: number, end: number): Promise<void> {
   props.results.prepare(start, last + 1, CHUNKS_AHEAD, forward ? 1 : -1)
   lastStart = start
   askNames(start, last)
+  // a DT search's hits: their pages come one by one, nothing waits on them
+  props.results.wantPages(start, last + 1, onDtPage)
   // an indexed search's rows come without their text: the window's first (the rows mount with them), then the next rows'.
   // FAST: a PDF row shown as its page strip needs no snippet - its place (page + the index's matched word positions) is enough,
   // the service boxes those words as it draws. A PDF snippet costs the page's text (~0.1 s a page, under the same PDFium lock
@@ -134,6 +136,14 @@ async function ensureRows(start: number, end: number): Promise<void> {
     .then(async (gotPlaces) => (await props.results.loadSnippets(ahead[0]!, ahead[1]!, stripOnly)) || gotPlaces)
     .then((got) => { if (got) snippetsVersion.value++ })
     .catch((e) => logError('folder search: snippets of the next rows', e))
+}
+
+/** A DT hit's page came: its row draws it, and its header asks for the TOC over it. */
+function onDtPage(global: number) {
+  snippetsVersion.value++
+  for (let row = lastStart; row < rowCount.value && row < lastStart + 100; row++) {
+    if (props.results.globalRow(row) === global) { askTocPaths(row, row + 1); return }
+  }
 }
 
 /** The TOC paths of the rows among `[start, end)` - the window on screen only, never the rows ahead - whose places are known: a
@@ -270,12 +280,31 @@ function openPreview(index: number) {
   preview.value = { path, page: props.results.blockOf(index), words: wordsToBox(index), positions: props.results.pdfPositionsOf(index), title: fileName(path) }
 }
 
+/** The DT hit (global row) that opens once its page comes. */
+let openingRow: number | null = null
 async function openRow(index: number, openInNewTab = false) {
   if (index >= rowCount.value) return
   shell.value?.setActive(index)
   // a pending PDF row whose page is known opens there at once (no wait for its snippet behind the strips' PDFium lock)
   if (props.results.isPending(index) && isPdfRow(index) && props.results.blockOf(index) > 0) {
     emit('open', props.results.pathOf(index), props.results.blockOf(index), false, true, openInNewTab)
+    return
+  }
+  // a DT hit opens at its page, asked for now when it is not known yet; the rows may be others by the time it comes
+  if (props.results.isPageAskedApart(index)) {
+    const path = props.results.pathOf(index)
+    const mine = props.results.globalRow(index)
+    if (openingRow === mine) return
+    // a new tab opens beside whatever else opens
+    const isWanted = () => openInNewTab || openingRow === mine
+    openingRow = mine
+    try {
+      const page = await props.results.loadPage(index)
+      // another row was clicked meanwhile: that one opens
+      if (page !== null && isWanted()) emit('open', path, page, false, true, openInNewTab)
+    } finally {
+      if (openingRow === mine) openingRow = null
+    }
     return
   }
   // another pending row knows its place only once its snippet came
@@ -448,6 +477,7 @@ function markedHtml(row: number): string {
                 <IconEye24Regular />
               </button>
               <button
+                v-if="!results.isPageAskedApart(index)"
                 class="row-mode-btn row-mode-btn--next"
                 :title="showsText(index) ? $t('userSpace.folderSearchShowPage') : $t('userSpace.folderSearchShowText')"
                 @click.stop="toggleText(index)"
@@ -485,7 +515,7 @@ function markedHtml(row: number): string {
             :center="results.pdfCenterOf(index)"
             :words="wordsToBox(index)"
             :positions="results.pdfPositionsOf(index)"
-            :failed="!results.isPending(index) && !results.isPdfPage(index)"
+            :failed="!results.isPending(index) && (!results.isPdfPage(index) || results.pdfPlaceMissing(index))"
             :scale="stripScale"
             @broken="onStripBroken(index)"
           >

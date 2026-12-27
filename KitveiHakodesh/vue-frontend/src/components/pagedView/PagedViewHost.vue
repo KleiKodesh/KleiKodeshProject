@@ -618,7 +618,7 @@ function pageAt(rect: DOMRect): HTMLElement | null {
         v-if="view && opening"
         :key="scrollerKey"
         ref="scroller"
-        class="paged-view-scroll"
+        class="paged-view-scroll reading-scroller"
         :class="{ 'paper-white': paper === 'white', 'flat-pages': flat }"
         :style="[customPaperStyle ?? {}, { '--paged-row-lead': `${rowLead}px` }, arrangement.axis === 'horizontal' ? { direction: arrangement.isRightToLeft ? 'rtl' : 'ltr' } : {}]"
         :data-pages-number-place="settings.pagesNumberPlace"

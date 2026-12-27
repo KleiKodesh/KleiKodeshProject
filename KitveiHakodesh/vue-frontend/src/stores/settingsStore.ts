@@ -1,3 +1,4 @@
+import type { DtSearchOptions } from '@/features/hebrewbooks/dtSearchQuery'
 import { defineStore } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Ref } from 'vue'
@@ -139,6 +140,7 @@ const KEYS = {
   SETTINGS_HB_SEARCH_ENGINE: 'hebrewBooks.searchEngine',
   SETTINGS_HB_DT_EXE_PATH: 'hebrewBooks.dtExePath',
   SETTINGS_HB_DT_DATA_ROOT: 'hebrewBooks.dtDataRoot',
+  SETTINGS_HB_DT_OPTIONS: 'hebrewBooks.dtOptions',
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
@@ -344,6 +346,8 @@ const DEFAULTS = {
   hebrewBooksDtExePath: '',
   /** The HebrewBooks library folder the DT search serves ("" = hbsearch finds it itself). */
   hebrewBooksDtDataRoot: '',
+  /** The DT search's own options (features/hebrewbooks/dtSearchQuery.ts); only those changed are held. */
+  hebrewBooksDtOptions: {} as Partial<DtSearchOptions>,
   // Measure cap in px; 0 means unlimited. 900 keeps a comfortable line length on a wide
   // window, where full-bleed text would otherwise run too far for the eye to track back.
   linesContentMaxWidth: 900,
@@ -524,6 +528,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const hebrewBooksSearchEngine = ref<'ours' | 'dt'>(DEFAULTS.hebrewBooksSearchEngine)
   const hebrewBooksDtExePath = ref(DEFAULTS.hebrewBooksDtExePath)
   const hebrewBooksDtDataRoot = ref(DEFAULTS.hebrewBooksDtDataRoot)
+  const hebrewBooksDtOptions = ref(DEFAULTS.hebrewBooksDtOptions)
   const linesContentMaxWidth = ref(DEFAULTS.linesContentMaxWidth)
   const linesLayout = ref<LinesLayout>(DEFAULTS.linesLayout)
   /** How the book's Pages view sets its text (the toolbar's page layout dropdown); always replaced whole, never mutated. */
@@ -839,6 +844,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_HB_SEARCH_ENGINE, hebrewBooksSearchEngine)
     loadSetting(KEYS.SETTINGS_HB_DT_EXE_PATH, hebrewBooksDtExePath)
     loadSetting(KEYS.SETTINGS_HB_DT_DATA_ROOT, hebrewBooksDtDataRoot)
+    loadSetting(KEYS.SETTINGS_HB_DT_OPTIONS, hebrewBooksDtOptions)
     // In dev, the HB folder lives in the SHARED registry (HKCU\...\KitveiHakodesh\HebrewBooks\
     // LocalFolder) so dev and the hosted app agree. Seed from there when localStorage is empty;
     // the persist watcher below writes user changes back to the same registry value.
@@ -968,6 +974,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(hebrewBooksSearchEngine, KEYS.SETTINGS_HB_SEARCH_ENGINE)
   persistSetting(hebrewBooksDtExePath, KEYS.SETTINGS_HB_DT_EXE_PATH)
   persistSetting(hebrewBooksDtDataRoot, KEYS.SETTINGS_HB_DT_DATA_ROOT)
+  persistSetting(hebrewBooksDtOptions, KEYS.SETTINGS_HB_DT_OPTIONS)
   persistSetting(linesContentMaxWidth, KEYS.SETTINGS_LINES_CONTENT_MAX_WIDTH, applyCSSVariables)
   persistSetting(linesLayout, KEYS.SETTINGS_LINES_LAYOUT)
   persistSetting(pagesTextLayout, KEYS.SETTINGS_PAGES_TEXT_LAYOUT, undefined, (stored: Partial<PagesTextLayout> | null) => ({ ...DEFAULTS.pagesTextLayout, ...stored }))
@@ -1191,6 +1198,7 @@ export const useSettingsStore = defineStore('settings', () => {
     hebrewBooksSearchEngine.value = DEFAULTS.hebrewBooksSearchEngine
     hebrewBooksDtExePath.value = DEFAULTS.hebrewBooksDtExePath
     hebrewBooksDtDataRoot.value = DEFAULTS.hebrewBooksDtDataRoot
+    hebrewBooksDtOptions.value = DEFAULTS.hebrewBooksDtOptions
     linesContentMaxWidth.value = DEFAULTS.linesContentMaxWidth
     linesLayout.value = DEFAULTS.linesLayout
     pagesTextLayout.value = { ...DEFAULTS.pagesTextLayout }
@@ -1251,6 +1259,7 @@ export const useSettingsStore = defineStore('settings', () => {
     hebrewBooksSearchEngine,
     hebrewBooksDtExePath,
     hebrewBooksDtDataRoot,
+    hebrewBooksDtOptions,
     linesContentMaxWidth,
     linesLayout,
     pagesTextLayout,

@@ -4,7 +4,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { applyRevealScroll, futureScrollTop, lineHeightOf, revealScroll } from './fastDocViewReveal'
+import { applyRevealScroll, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
@@ -567,7 +567,32 @@ function openSearch() {
   searchKeepsFocus.value = false
   searchVisible.value = true
 }
+/** Closed after a replace: the focus stays where the user has put it meanwhile. */
+function closeSearchAfter() {
+  const { activeElement, body } = hostWindow.document
+  const isHere = !activeElement || activeElement === body || !!vsCodeFindBar.value?.contains(activeElement) || !!editingHost.value?.contains(activeElement)
+  closeSearch()
+  if (!isHere) (activeElement as HTMLElement).focus({ preventScroll: true })
+}
+/** What was asked while a replace runs comes after it, as in VS Code, whose window handles nothing meanwhile. True: it waits. */
+const askedMeanwhile = new Map<string, () => void>()
+let isAskedWaiting = false
+function waitsForReplace(what: string, run: () => void): boolean {
+  const running = vsCodeFind?.runningReplace.value
+  if (!running) return false
+  const isFirst = askedMeanwhile.size === 0 && !isAskedWaiting
+  isAskedWaiting = true
+  askedMeanwhile.set(what, run)
+  if (isFirst) void running.over.then(() => {
+    isAskedWaiting = false
+    const later = [...askedMeanwhile.values()]
+    askedMeanwhile.clear()
+    for (const one of later) one()
+  })
+  return true
+}
 function closeSearch() {
+  if (waitsForReplace('close', closeSearchAfter)) return
   searchVisible.value = false
   if (findReplace) findReplace.replaceVisible.value = false      // opened again for a search: the search field alone
   vsCodeFind?.close()
@@ -760,16 +785,14 @@ function editingHostElementOf(block: number): HTMLElement | null {
   return scrollerElement.value?.querySelector<HTMLElement>(`[data-index="${block}"]`) ?? null
 }
 /**
- * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places (viewLines.ts, read from main):
+ * VS Code's revealRangeInCenterIfOutsideViewport for a match's places (viewLines.ts, read from main):
  * - _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport: the box is the whole lines of the range
  *   (rule a: the blocks' rows); no scroll when it lies inside the viewport, else its middle goes to the viewport's middle.
  *   A block box taller than the viewport: VS Code's lines are wrapped view lines, never that tall, so the match's own rect
  *   is the box (inside: no scroll); a match rect taller than the viewport goes to its top (newScrollTop = boxStartY).
  * - Padding 0: paddingTop is max(cursorSurroundingLines, sticky lines) lines; cursorSurroundingLines is 0 by default and
  *   there is no sticky scroll here.
- * - The future viewport (getFutureViewport: a smooth scroll's target) is the base.
- * - onRevealRangeRequest: scrollTopDelta <= lineHeight scrolls with ScrollType.Immediate, else as asked (smooth):
- *   revealScroll / applyRevealScroll (fastDocViewReveal.ts).
+ * - At once: its smooth scroll takes no time by default (applyRevealScroll, fastDocViewReveal.ts).
  * The find widget overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
  */
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
@@ -792,11 +815,8 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
     const rect = range.getBoundingClientRect()
     return rect.height ? { top: rect.top, bottom: rect.bottom } : null
   }
-  // from the future viewport (a smooth reveal still running: its target), as viewLayout.ts getFutureViewport
-  const ahead = futureScrollTop(viewport) - viewport.scrollTop
-  const future = (span: { top: number; bottom: number }) => ({ top: span.top - ahead, bottom: span.bottom - ahead })
-  const delta = revealScroll({ top: view.top, bottom: view.bottom }, future(box), () => { const rect = matchRect(); return rect && future(rect) })
-  if (delta !== null) applyRevealScroll(viewport, delta, lineHeightOf(root))
+  const delta = revealScroll({ top: view.top, bottom: view.bottom }, box, matchRect)
+  if (delta !== null) applyRevealScroll(viewport, delta)
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
@@ -825,7 +845,19 @@ const { blockHtml } = useFastDocViewBlockHtml({
 
 onMounted(async () => {
   scrollerElement.value = windowedScroller.value?.scrollerElement ?? null
-  const saved = await tabStore.getTabViewState(tabId)
+  // Opened from a folder search's hit: its place and query become this file's saved state, over what this tab kept before.
+  const hit = paneNavigation.activeTab.fastDocViewInitialHit
+  const hitState = hit && {
+    fastDocViewFile: filePath ?? undefined, fastDocViewPositionFile: undefined, fastDocViewToc: undefined, fastDocViewPendingBookmark: undefined,
+    fastDocViewBlockIndex: hit.blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewPagesView: false,
+    fastDocViewPendingSearch: hit.search,
+  }
+  if (hitState) {
+    tabStore.updateTabWithoutHistory(tabId, { fastDocViewInitialHit: undefined })
+    void patchTabState(hitState)
+  }
+  const stored = await tabStore.getTabViewState(tabId)
+  const saved = hitState ? { ...stored, ...hitState } : stored
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
   if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
@@ -1063,6 +1095,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   },
   stopReplace: fastDocViewStopReplace,
   isStopped,
+  onStopped: () => showToast(t('fastDocView.findReplace.stopped'), { duration: 6000 }),
   refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
@@ -1076,6 +1109,8 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
       : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed')), { variant: 'error', duration: 6000 })
   },
 }) : null
+// leaving the page or closing it waits for a replace (tabStore.ts); one sent is the document's edit, and stays listed when the page goes
+watch(() => vsCodeFind?.runningReplace.value, (running) => { if (running) useBookViewStore().noteRunningReplace(tabId, running) }, { flush: 'sync' })
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
 useEventListener(editingHost, 'wheel', () => { viewSent++ }, { passive: true })
 const vsCodeFindBar = ref<InstanceType<typeof VsCodeFindBar> | null>(null)
@@ -1095,6 +1130,7 @@ useEventListener(() => hostWindow.document, 'selectionchange', () => {
 function openVsCodeFind(kind: 'find' | 'replace') {
   if (!vsCodeFind || !editor) return
   leaveNoteForFind()
+  askedMeanwhile.delete('close')      // asked for again: the close that waits for a replace is taken back
   const isFresh = !vsCodeFindShown.value
   const held = editor.holdSelection()
   const wasFindFocused = vsCodeFindBar.value?.isFindFocused() ?? false
@@ -1167,9 +1203,12 @@ function openReplace() {
     if (search.query.value.trim()) replaceInputRef.value?.focus()
   })
 }
+function searchNotesInstead() {
+  if (!waitsForReplace('notes', searchNotesInstead)) searchMode.value = `commentary-${notesSearchSlot.value}`
+}
 /** The search button: opens the find bar, or closes it (its replace row is opened inside it, or by Ctrl+H). */
 function toggleSearchBar() {
-  if (searchVisible.value) closeSearch()
+  if (searchVisible.value && !askedMeanwhile.has('close')) closeSearch()
   else openSearch()
 }
 /** Undo and redo in the ribbon's tab strip, and the caret kept over a dialog. */
@@ -1352,7 +1391,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const focused = hostWindow.document.activeElement
   if (!vsCodeFindBar.value?.contains(focused) && !editingHost.value?.contains(focused)) return
   event.preventDefault()
-  if (vsCodeFind!.stopReplace()) return      // a Replace All at work: stopped first, the bar stays
+  if (vsCodeFind!.isReplaceSlow.value) { vsCodeFind!.runningReplace.value?.stop(); return }      // the way out the bar tells of; it stays open
   closeSearch()
 })
 // Ctrl+Arrow, as in the book view (RTL: Ctrl+Left = next). On the text, outside inputs.
@@ -1530,6 +1569,8 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         tocState: tocState.value ?? null,
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
+        /** Every edit is in the file and no save runs (null: not editing). */
+        isSaved: props.editing?.isSaved?.() ?? null,
         /** The note typed in: all its typing in the document (null: no note is open). */
         noteEditorSettled: inlineNoteEditor.value?.model.isSettled() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
@@ -1582,14 +1623,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     editAsAnotherView: async (edit: FastDocViewEditAction) => { await props.editing?.edit(edit, undefined, {}) },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
-    /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
-    revealScrollBy: (delta: number) => {
-      const viewport = editingHost.value
-      const root = viewport?.querySelector<HTMLElement>('[data-fast-doc-view-text-root]')
-      if (!viewport || !root) return null
-      const lineHeight = lineHeightOf(root)
-      return { ...applyRevealScroll(viewport, delta, lineHeight), lineHeight }
-    },
     /** Editing: the clipboard group's state (a paste running, the last paste's option, the options shown, the painter). */
     clipboardState: () => clipboard ? {
       pasting: clipboard.pasting.value,
@@ -2289,7 +2322,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :can-search-notes="notesVisible && hasNotes"
           @close="closeSearch"
           @focus-text="editingHost?.focus({ preventScroll: true })"
-          @search-notes="searchMode = `commentary-${notesSearchSlot}`"
+          @search-notes="searchNotesInstead"
           @enter="enterVsCodeFind"
         />
         <!-- the book view's floating search bar (same component, same behaviour); editing mode: the notes, and the query of a search result -->
@@ -2429,7 +2462,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               />
               <WindowedScroller
                 :ref="onScrollerMounted"
-                class="fast-doc-view-scroller"
+                class="fast-doc-view-scroller reading-scroller"
                 :class="flowPaper.class"
                 :style="[scrollerEndsStyle, flowPaper.style]"
                 :count="fastDocument.blockCount.value"

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, shallowReactive, computed, watch, nextTick } from 'vue'
+import { ref, shallowReactive, computed, watch, nextTick, toRaw } from 'vue'
 import { useTabStore } from './tabStore'
 import { useSettingsStore } from './settingsStore'
 import { BOOK_FONT_FIELDS, type BookFontField, type BookFontOverrides } from './bookFont'
@@ -77,10 +77,18 @@ export interface DocumentGuard {
   key: string
   title: string
   hasUnsavedChanges: () => boolean
+  /**
+   * The save asked for and not over yet, or null; resolved when it is, however it ends, and what was typed meanwhile counts in `hasUnsavedChanges`.
+   * Rejected when something typed meanwhile was lost (the user was told): its tab stays.
+   */
+  pendingSave: () => Promise<void> | null
   /** True once the file was written. */
   save: () => Promise<boolean>
   discard: () => Promise<void>
 }
+
+/** The replaces a tab's page is at, asked for and not over: `over` never rejects; `stop` ends them with nothing changed (one past its search is made all the same). */
+export interface RunningReplace { over: Promise<void>; stop: () => void }
 
 /** A library search's query as it opened a book, with that search's rules. */
 export interface OpenedLibrarySearch {
@@ -88,6 +96,10 @@ export interface OpenedLibrarySearch {
   maxWordDistance: number
   requireOrdered: boolean
 }
+
+/** A replace not over this long after something waits for it is asked about. */
+const REPLACE_ASKED_AFTER_MS = 1000
+const NEXT_QUESTION_AFTER_MS = 500
 
 export const useBookViewStore = defineStore('bookView', () => {
   const tabStore = useTabStore()
@@ -518,6 +530,10 @@ export const useBookViewStore = defineStore('bookView', () => {
       && !guards.some((other) => other.key === guard.key && !closing.includes(other.tabId)))
   }
 
+  /** The saves still running of what closing `tabIds` would ask about. */
+  const pendingSaves = (tabIds: readonly string[]): Promise<void>[] =>
+    tabIds.flatMap((id) => unsavedDocuments(id, tabIds)).flatMap((guard) => guard.pendingSave() ?? [])
+
   /** The tab closed: `discard` = the reader chose to (what was saved has nothing left to drop). */
   function releaseDocumentGuards(tabId: string, discard: boolean) {
     const dropped = discard ? unsavedDocuments(tabId) : []
@@ -559,6 +575,66 @@ export const useBookViewStore = defineStore('bookView', () => {
     for (const guard of heldDocuments(tabId)) await guard.discard()
   }
 
+  const runningReplaces = shallowReactive(new Map<string, readonly RunningReplace[]>())
+  /** Listed until it is over, whether its page is there or not. */
+  function noteRunningReplace(tabId: string, running: RunningReplace) {
+    runningReplaces.set(tabId, [...runningReplaces.get(tabId) ?? [], running])
+    void running.over.then(() => {
+      const left = runningReplaces.get(tabId)!.filter((one) => one !== running)
+      if (left.length > 0) runningReplaces.set(tabId, left)
+      else runningReplaces.delete(tabId)
+    })
+  }
+  const runningReplacesOf = (tabIds: readonly string[]) => tabIds.flatMap((id) => runningReplaces.get(id) ?? [])
+  const replacingTabIds = () => [...runningReplaces.keys()]
+  /** What waits for the replaces of a tab: all goes on once they are over. */
+  const waitingForReplaces = new Map<string, { goOn: () => void; cancelled?: () => void }[]>()
+  /**
+   * True when a replace runs in one of `tabIds`: `goOn` comes after it. A replace always finishes: in VS Code (findModel.ts replaceAll) and LibreOffice (viewsrch.cxx,
+   * SwWait) the window handles no close, and nothing else, until it is over. One that is not over after a second may have no end, which holds those two up for good:
+   * our own there is to ask, as VS Code does before it closes a terminal with work in it (terminalEditorInput.ts confirm). Stopped, or over by itself while the
+   * question is up: `goOn`. Cancelled: `cancelled`, the replace runs on and nothing else happens.
+   */
+  function afterReplaces(tabIds: readonly string[], goOn: () => void, cancelled?: () => void): boolean {
+    const ids = tabIds.filter((id) => runningReplaces.has(id) || waitingForReplaces.has(id))      // (what waited goes on first, also when the replace is just over)
+    if (ids.length === 0) return false
+    const joined = ids.map((id) => waitingForReplaces.get(id)).find((one) => one)
+    if (joined) {
+      joined.push({ goOn, cancelled })
+      return true
+    }
+    const waiting = [{ goOn, cancelled }]
+    for (const id of ids) waitingForReplaces.set(id, waiting)
+    const forget = () => { for (const id of ids) if (waitingForReplaces.get(id) === waiting) waitingForReplaces.delete(id) }
+    let isAsked = false, question: (typeof pdfClosePendingQueue.value)[number] | null = null
+    let timer: ReturnType<typeof setTimeout>
+    const askSoon = () => { timer = setTimeout(() => {
+      question = {
+        isReplaceRunning: true, tabTitles: [], tabId: ids.length === 1 ? ids[0]! : null,
+        // (asked again when it goes on all the same)
+        proceed: () => { question = null; askSoon(); for (const one of runningReplacesOf(ids)) one.stop() },
+        cancelled: () => { forget(); for (const one of waiting.splice(0)) one.cancelled?.() },
+      }
+      isAsked = true
+      pdfClosePendingQueue.value.push(question)
+    }, REPLACE_ASKED_AFTER_MS) }
+    askSoon()
+    void Promise.all(runningReplacesOf(ids).map((one) => one.over)).then(async () => {
+      clearTimeout(timer)
+      if (question) {
+        pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
+        question.withdrawn?.()
+      }
+      if (isAsked) {
+        // the close may ask about saving next: a click on its way to this question does not answer that one
+        await new Promise((resolve) => setTimeout(resolve, NEXT_QUESTION_AFTER_MS))
+      }
+      forget()
+      for (const one of waiting) one.goOn()
+    })
+    return true
+  }
+
   /**
    * Pending close confirmations, FIFO. tabStore's close paths enqueue instead
    * of closing when a tab has unsaved PDF edits; App.vue renders the head.
@@ -568,15 +644,26 @@ export const useBookViewStore = defineStore('bookView', () => {
    * the first.
    */
   const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void }[]
+    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void; /** The question is about a replace still running (afterReplaces). */ isReplaceRunning?: boolean; /** It went without an answer. */ withdrawn?: () => void }[]
   >([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
 
   /** `tabId` - set when the request is about exactly ONE dirty tab, enabling
-   *  the dialog's Save action (save that tab, then proceed). */
-  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void) {
-    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled })
+   *  the dialog's Save action (save that tab, then `saved`: the close once more, which asks about what came after the save;
+   *  without it, `proceed`). `cancelled`: also when that save did not go through. */
+  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void, saved?: () => void) {
+    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled, saved })
+  }
+
+  /** `goOn` comes after the question that is up, if any, unless that is cancelled or its save fails. */
+  function afterCloseQuestion(goOn: () => void) {
+    const asked = toRaw(pdfClosePendingQueue.value[0])
+    if (!asked) return goOn()
+    const { proceed, saved, withdrawn } = asked, next = () => afterCloseQuestion(goOn)
+    asked.proceed = () => { proceed(); next() }
+    if (saved) asked.saved = () => { saved(); next() }
+    asked.withdrawn = () => { withdrawn?.(); next() }
   }
 
   function resolvePdfCloseConfirm(confirmed: boolean) {
@@ -596,12 +683,18 @@ export const useBookViewStore = defineStore('bookView', () => {
     unsavedPdfTabIds,
     registerDocumentGuard,
     unsavedDocuments,
+    pendingSaves,
     releaseDocumentGuards,
     unsavedTabIds,
     unsavedTitles,
     saveUnsaved,
     discardUnsaved,
     pdfClosePending,
+    noteRunningReplace,
+    runningReplacesOf,
+    replacingTabIds,
+    afterReplaces,
+    afterCloseQuestion,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,
     takePdfClosePending,

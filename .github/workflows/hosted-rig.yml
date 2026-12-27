@@ -13,6 +13,10 @@ on:
         description: 'Also run the live checks for closed GitHub issues (e2e-hosted/issue-checks.mjs)'
         type: boolean
         default: false
+      host_commit:
+        description: 'Take the desktop host (KitveiHakodeshDesktopApp, KitveiHakodeshLib) from this commit: does a check fail without its fix?'
+        type: string
+        default: ''
 
 jobs:
   rig:
@@ -21,6 +25,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      - name: The desktop host of another commit
+        if: inputs.host_commit
+        shell: pwsh
+        env:
+          HOST_COMMIT: ${{ inputs.host_commit }}
+        run: |
+          git fetch --no-recurse-submodules --depth 1 origin $env:HOST_COMMIT
+          if ($LASTEXITCODE) { exit 1 }
+          git checkout FETCH_HEAD -- KitveiHakodesh/CSharpBackend/KitveiHakodeshDesktopApp KitveiHakodesh/CSharpBackend/KitveiHakodeshLib
+          exit $LASTEXITCODE
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
       - uses: actions/setup-node@v4

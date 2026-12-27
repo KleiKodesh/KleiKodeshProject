@@ -1,0 +1,117 @@
+/**
+ * What the two rigs share: run-hosted-rig.mjs (the real desktop app, Windows) and run-linux-rig.mjs (the same page and service code in Chromium
+ * on Linux): the checks and their waits, a page made ready for them, and the editor's scenarios by name.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { runNotebookChecks } from './notebook-scenario.mjs'
+import { runViewSwitch } from './view-switch-scenario.mjs'
+import { runUndoRedraw } from './undo-redraw-scenario.mjs'
+import { runFieldTyping } from './field-typing-scenario.mjs'
+import { runFieldCounters } from './field-counters-scenario.mjs'
+import { runFindExpression } from './find-expression-scenario.mjs'
+
+/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs). */
+export const EDITOR_SCENARIOS = {
+  notebook: runNotebookChecks,
+  'view-switch': runViewSwitch,
+  'undo-redraw': runUndoRedraw,
+  'field-typing': runFieldTyping,
+  'field-counters': runFieldCounters,
+  'find-expression': runFindExpression,
+}
+
+/** The checks of one run: `results` fills as they end, `log` is told of each. */
+export function makeRigTools(log) {
+  const results = []
+  let lastWait = null
+  /** What runs under a check or a try of a wait: `isOver` once it was given up on. It may still be running, and must not touch the page while others do. */
+  const work = new AsyncLocalStorage()
+  const isGivenUp = (one) => !!one && (one.isOver || isGivenUp(one.within))
+  const under = (one, fn) => work.run(Object.assign(one, { isOver: false, within: work.getStore() }), fn)
+  /** Every page call of `browser` (they all go to it through one place) is refused to work given up on. */
+  function refuseGivenUp(browser) {
+    const connection = browser._connection, send = connection?.sendMessageToServer
+    if (typeof send !== 'function') throw new Error('Playwright sends its calls another way now: refuseGivenUp must follow')
+    connection.sendMessageToServer = function (...call) {
+      if (isGivenUp(work.getStore())) return Promise.reject(new Error('this step was given up on'))
+      return send.apply(this, call)
+    }
+  }
+  /** A try that never answers (a page call waiting for the user) ends with the time too: the wait fails by its name, the check does not hang. */
+  async function waitFor(what, fn, timeoutMs = 60_000, stepMs = 200) {
+    const end = Date.now() + timeoutMs
+    lastWait = { what, isOver: false }
+    const wait = lastWait
+    let last
+    while (Date.now() < end) {
+      let timer
+      const attempt = {}
+      const noAnswer = new Promise((_, reject) => { timer = setTimeout(() => { attempt.isOver = true; reject(new Error('a try gave no answer')) }, end - Date.now()) })
+      try { last = await Promise.race([under(attempt, async () => fn()), noAnswer]); if (last) { wait.isOver = true; return last } } catch (e) { last = e } finally { clearTimeout(timer) }
+      await new Promise((r) => setTimeout(r, stepMs))
+    }
+    wait.isOver = true
+    throw new Error(`timed out waiting for ${what}${last instanceof Error ? ': ' + last.message : ''}`)
+  }
+
+  // one check that never settles (a page call left waiting, e.g. a clipboard permission) fails itself after timeoutMs
+  // instead of holding the whole run until the job timeout. A hung check is not cancelled and may still drive the page,
+  // so every later check is reported as skipped rather than run beside it.
+  let hungCheck = null
+  async function check(name, fn, timeoutMs = 180_000) {
+    const t0 = Date.now()
+    if (hungCheck) {
+      results.push({ name, ok: false, detail: `skipped: "${hungCheck}" hung` })
+      log(`FAIL ${name} - skipped: "${hungCheck}" hung`)
+      return
+    }
+    let timer
+    lastWait = null
+    const whole = {}
+    const step = () => !lastWait ? 'before its first wait' : `${lastWait.isOver ? 'after' : 'at'} "${lastWait.what}"`
+    try {
+      const detail = await Promise.race([under(whole, async () => fn()), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; whole.isOver = true; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
+      // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
+      if (detail && typeof detail === 'object' && 'notChecked' in detail) {
+        results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
+        log(`NOT-CHECKED ${name} - ${detail.notChecked}`)
+        return
+      }
+      results.push({ name, ok: true, detail })
+      log(`PASS ${name}${detail ? ' - ' + detail : ''} (${Date.now() - t0} ms)`)
+    } catch (e) {
+      results.push({ name, ok: false, detail: e.message })
+      log(`FAIL ${name} - ${e.message}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** The app's page with its test hooks and without the first-run wizard: its console errors, as they come. */
+  async function readyPage(page, { printsConsole }) {
+    const consoleErrors = []
+    // Errors keep where they came from: a console error its source line, an uncaught one its stack.
+    page.on('console', (m) => { if (m.type() === 'error') { const at = m.location(); consoleErrors.push(m.text() + (at?.url ? `  @ ${at.url}:${at.lineNumber}` : '')) } })
+    page.on('pageerror', (e) => consoleErrors.push(e.stack || String(e)))
+    if (printsConsole) page.on('console', (m) => console.log(`[page ${m.type()}] ${m.text()}`))
+    await waitFor('test hooks', () => page.evaluate(() => !!window.__khTest), 60_000)
+    // a fresh profile shows the first-run wizard over everything: seed the two settings it checks
+    // (settingsStore app.setupDone / app.termsAccepted under the persistence prefix) and reload once
+    const seeded = await page.evaluate(() => {
+      const keys = ['kitvei-hakodesh.app.setupDone', 'kitvei-hakodesh.app.termsAccepted']
+      const missing = keys.filter((k) => localStorage.getItem(k) !== 'true')
+      for (const k of missing) localStorage.setItem(k, 'true')
+      return missing.length
+    })
+    if (seeded) {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await waitFor('test hooks after seeding', () => page.evaluate(() => !!window.__khTest), 60_000)
+      // The reload tore the first page down mid-start (a launch PDF still loading): its errors are
+      // the rig's own doing, not the app's - shown, not counted.
+      for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
+    }
+    return consoleErrors
+  }
+
+  return { check, waitFor, refuseGivenUp, readyPage, results }
+}

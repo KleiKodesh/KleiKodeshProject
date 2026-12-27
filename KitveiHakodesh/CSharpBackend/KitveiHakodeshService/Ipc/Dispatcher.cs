@@ -1096,6 +1096,11 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.StatusAsync(a.Config ?? new(), a.Start, ct)));
                 }
 
+                // The page of a found book's first hit (its search rows have none), asked per book shown.
+                case "hebrewBooksDtSearchHitPage":
+                    return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearch.HitPageAsync(
+                        MsgPack.De<global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHitPageArgs>(req.Args), ct)));
+
                 // Stops our own copy of hbsearch.exe (the page left the DT search); the installed service is never touched.
                 case "hebrewBooksDtSearchStop":
                 {

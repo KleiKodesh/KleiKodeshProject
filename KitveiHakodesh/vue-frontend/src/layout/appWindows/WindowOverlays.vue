@@ -78,7 +78,12 @@ async function pdfCloseSave() {
   if (!pending?.tabId) return
   pdfSaveBusy.value = true
   try {
-    if (await bookViewStore.saveUnsaved(pending.tabId)) pending.proceed()
+    const isSaved = await bookViewStore.saveUnsaved(pending.tabId).catch((error) => {
+      console.error('[unsaved] saving before the close failed', error)
+      return false
+    })
+    const next = isSaved ? pending.saved ?? pending.proceed : pending.cancelled
+    next?.()
   } finally {
     pdfSaveBusy.value = false
   }
@@ -102,13 +107,25 @@ async function pdfCloseSave() {
       @cancel="ownLibraryOffer.answer(false)"
     />
   </template>
+  <!-- Enter keeps the work, as in the question below (VS Code's own answers Terminate) -->
   <ConfirmDialog
-    v-if="showClosePrompt && pdfClosePending"
+    v-if="showClosePrompt && pdfClosePending?.isReplaceRunning"
+    :title="t('app.replaceRunningTitle')"
+    :desc="t('app.replaceRunningDesc')"
+    :confirm-label="t('app.replaceRunningStop')"
+    enter-action="cancel"
+    take-focus
+    @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
+    @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
+  />
+  <ConfirmDialog
+    v-else-if="showClosePrompt && pdfClosePending"
     :title="t('app.unsavedTitle')"
     :desc="pdfCloseDesc"
     :confirm-label="t('app.closeWithoutSaving')"
     :extra-label="pdfClosePending.tabId ? t('app.save') : undefined"
-    enter-action="extra"
+    :enter-action="pdfClosePending.tabId ? 'extra' : 'cancel'"
+    take-focus
     @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
     @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
     @extra="pdfCloseSave"

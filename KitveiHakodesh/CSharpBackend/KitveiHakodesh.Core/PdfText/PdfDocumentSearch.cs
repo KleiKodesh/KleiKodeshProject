@@ -22,7 +22,7 @@ public sealed class PdfDocumentSearchArgs
 }
 
 /// <summary>One bounded step of the in-document PDF search (as FastDocView's): the pages of the scanned range that hold the
-/// query, ascending (0-based), with each page's match count. <see cref="NextPage"/>: where the next step starts;
+/// query, ascending (0-based), with each page's match count (several words found together are one match). <see cref="NextPage"/>: where the next step starts;
 /// <see cref="ReachedEnd"/>: the last page was scanned. <see cref="Words"/>: what a query-language search matched (the
 /// reader marks these, never the typed text); <see cref="Language"/> false for a plain substring search.</summary>
 [MessagePackObject(keyAsPropertyName: true)]
@@ -35,6 +35,18 @@ public sealed class PdfDocumentSearchResult
     public bool ReachedEnd { get; set; }
     public string[] Words { get; set; } = [];
     public bool Language { get; set; }
+    /// <summary>A query-language search: per hit page its matches, per match its words. The reader marks exactly these.</summary>
+    public PdfMatchedWord[][][] HitMatches { get; set; } = [];
+}
+
+/// <summary>A word of a match: its letters, and which of the page's words with those letters it is (0-based) - the reader's own text of
+/// the page (pdf.js) has other offsets, the same words. Both sides split and compare words by one rule: <see cref="PdfDocumentSearch"/>
+/// PageWord / LettersOf here, usePdfDocumentSearch.ts PAGE_WORD / lettersOf there; they must stay the same.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class PdfMatchedWord
+{
+    public string Letters { get; set; } = "";
+    public int Occurrence { get; set; }
 }
 
 /// <summary>
@@ -63,6 +75,7 @@ public static class PdfDocumentSearch
 
         var hits = new List<int>();
         var counts = new List<int>();
+        var hitMatches = new List<PdfMatchedWord[][]>();
         UserSpaceFolderSearchQuery? compiled = language
             ? UserSpaceFolderSearchQuery.TryCompile(query ?? "", maxWordDistance, requireOrdered, collectWords: true)
             : null;
@@ -78,7 +91,11 @@ public static class PdfDocumentSearch
             {
                 int n;
                 if (compiled is not null)
-                    n = compiled.CountMatches(texts[i]) > 0 ? Math.Max(1, compiled.MatchRanges(texts[i]).Length / 2) : 0;
+                {
+                    List<int[]> matches = compiled.MatchWindows(texts[i]);
+                    n = matches.Count;
+                    if (n > 0) hitMatches.Add(WordsOf(texts[i], matches));
+                }
                 else
                 {
                     string text = SeforimDbLineTextScan.PlainSearchText(texts[i]);
@@ -101,7 +118,49 @@ public static class PdfDocumentSearch
             ReachedEnd = next >= pageCount,
             Words = compiled?.TakeWords() ?? [],
             Language = compiled is not null,
+            HitMatches = hitMatches.ToArray(),
         };
+    }
+
+    /// <summary>A word of a page: letters and digits, with the vowel points and quote marks inside it.</summary>
+    private static readonly System.Text.RegularExpressions.Regex PageWord =
+        new("[\\p{L}\\p{N}](?:[\\p{L}\\p{N}\\p{M}\"'\u05F3\u05F4\u2018-\u201F]*[\\p{L}\\p{N}\\p{M}])?", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The matches' words (<see cref="UserSpaceFolderSearchQuery.MatchWindows"/>) by their letters and occurrence on the page.</summary>
+    private static PdfMatchedWord[][] WordsOf(string text, List<int[]> matches)
+    {
+        var starts = new List<int>();
+        var words = new List<PdfMatchedWord>();
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (System.Text.RegularExpressions.Match word in PageWord.Matches(text))
+        {
+            string letters = LettersOf(word.Value);
+            int before = seen.GetValueOrDefault(letters);
+            seen[letters] = before + 1;
+            starts.Add(word.Index);
+            words.Add(new PdfMatchedWord { Letters = letters, Occurrence = before });
+        }
+        var result = new PdfMatchedWord[matches.Count][];
+        for (int m = 0; m < result.Length; m++)
+        {
+            int[] match = matches[m];
+            result[m] = new PdfMatchedWord[match.Length / 3];
+            for (int w = 0; w < result[m].Length; w++)
+            {
+                // the page word the matched word starts in
+                int at = starts.BinarySearch(match[3 * w]);
+                result[m][w] = words[at >= 0 ? at : Math.Max(0, ~at - 1)];
+            }
+        }
+        return result;
+    }
+
+    /// <summary>A word's letters and digits alone (no vowel points or quote marks; presentation forms as plain letters), case ignored.</summary>
+    private static string LettersOf(string word)
+    {
+        var letters = new System.Text.StringBuilder(word.Length);
+        foreach (char c in word.Normalize(System.Text.NormalizationForm.FormKD)) if (char.IsLetterOrDigit(c)) letters.Append(char.ToLowerInvariant(c));
+        return letters.ToString();
     }
 
     /// <summary>The matcher of plain text (its words in order, next to each other); null when there is nothing to match.</summary>

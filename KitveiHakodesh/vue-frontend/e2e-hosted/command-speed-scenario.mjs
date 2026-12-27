@@ -15,14 +15,14 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { writeDocxParts } from './notebook-scenario.mjs'
+import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
 import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
 /** The .docx: 50,000 paragraphs, the places' tables and list items among them, Word's usual styles. */
-function writeDocument(file, scratch) {
+function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -50,7 +50,7 @@ function writeDocument(file, scratch) {
     'word/styles.xml': `${head}<w:styles ${w}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${heading(1, 32)}${heading(2, 28)}${heading(3, 24)}</w:styles>`,
     'word/numbering.xml': `${head}<w:numbering ${w}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>${levels}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
     'word/document.xml': `${head}<w:document ${w}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
-  }, scratch)
+  })
 }
 
 const RANGES = ['word', 'paragraph', 'lines'], PARAGRAPH_SCOPES = ['caret', 'paragraph', 'lines'], TEXT_SCOPES = ['caret', 'word', 'lines']
@@ -202,21 +202,20 @@ function installHands() {
   }
 }
 
+/** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */
 export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
   const [view, place] = part.split('-')
   if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
   const base = PLACES[place]
-  const monaco = fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
+  const monaco = monacoResults !== null && fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
   // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
   const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
   const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
   const docLabels = (pick) => locale('fastDocView').map(pick), bookLabels = (pick) => locale('bookView').map(pick)
   const artifacts = path.resolve(process.env.NOTEBOOK_ARTIFACTS ?? path.join(root, 'notebook-artifacts'))
   fs.mkdirSync(artifacts, { recursive: true })
-  const scratch = path.join(root, 'command-speed-scratch')
-  fs.mkdirSync(scratch, { recursive: true })
   const file = path.join(root, 'command-speed-50k.docx')
-  writeDocument(file, scratch)
+  writeDocument(file)
 
   // the meter's listeners before the page's own, so an event a handler of the app stops is still seen
   await page.addInitScript(installMeter)
@@ -533,6 +532,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         results.push(line)
         shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
         log(`RESULT command-speed ${JSON.stringify(line)}`)
+        if (monacoResults === null) continue
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
         else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
           told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)

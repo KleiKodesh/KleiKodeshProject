@@ -99,6 +99,7 @@
     "grammarPrefix": "Grammatical prefixes",
     "grammarSuffix": "Grammatical suffixes",
     "fuzzy": "Fuzzy search",
+    "fuzzyLevel": "Letters that may differ",
     "spellingVariants": "Expand defective/full spelling",
     "inflections": "Inflections",
     "synonyms": "Synonyms",

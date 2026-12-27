@@ -2,7 +2,7 @@ import { idbGet, idbSet, idbDelete, idbDeleteByPrefix, idbListEntriesWithPrefix,
 import { withSharedLock } from '@/webview-host/sharedData'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import type { FolderSearchChunk, FolderSnippetAnswer } from './folderSearchResults'
-import type { FolderChangeMarker, FolderTextSearchScope, HebrewBooksDtSearchConfig } from '@/webview-host/bridge'
+import type { FolderChangeMarker, FolderTextSearchScope, HebrewBooksDtSearchRequest } from '@/webview-host/bridge'
 
 /**
  * The computer-folder search's results kept in IndexedDB (the library search's cache model, searchCacheStore), BY SEARCH: the same
@@ -36,7 +36,7 @@ export interface FolderSearchDescription {
   /** Common Hebrew OCR misreadings matched too (HebrewBooks search). */
   ocrVariants?: boolean
   /** Searched through the user's DT search (hbsearch.exe), not our index: its own entry, never a focus source of ours. */
-  dt?: HebrewBooksDtSearchConfig
+  dt?: HebrewBooksDtSearchRequest
   /** The scope the results were searched in, and the scopes read in full (a widened filter searches only what is new). */
   folders: string[]
   skipped: string[]
@@ -72,9 +72,9 @@ export interface FolderSearchCacheMeta {
 }
 
 /** The identity of a search: the same query read the same way finds the same hits. */
-export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean, ocrVariants = false, dt?: HebrewBooksDtSearchConfig): string {
+export function folderSearchKey(sent: string, maxWordDistance: number, requireOrdered: boolean, ocrVariants = false, dt?: HebrewBooksDtSearchRequest): string {
   // a DT search's hits are its exe's and library's: another library is another search
-  return `${dt ? `dt|${dt.exePath}|${dt.dataRoot}|` : ''}${maxWordDistance}|${requireOrdered ? 1 : 0}|${ocrVariants ? 'ocr|' : ''}${sent.trim()}`
+  return `${dt ? `dt|${dt.exePath}|${dt.dataRoot}|${JSON.stringify(dt.switches)}|` : ''}${maxWordDistance}|${requireOrdered ? 1 : 0}|${ocrVariants ? 'ocr|' : ''}${sent.trim()}`
 }
 
 function hashOf(key: string): string {

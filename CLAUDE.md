@@ -157,6 +157,12 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   is read as well, and a difference is named.
   Not covered: a crash, text lost through our own error, slowness, or a breach of our own written rules. Those are bugs as
   they stand.
+- What the user sees is never invented (user, 2026-12-27: a coordinator accepted a reviewer's idea that closing a tab stops a
+  running Replace All, without a word to the user; VS Code and LibreOffice both let it finish). Closing, stopping, waiting, asking,
+  messages, defaults, what a key or click does: BEFORE it is built or accepted, open the source of the known app and do as it
+  does (VS Code for tabs, windows, find, editing; LibreOffice for document commands; Word asked through its API). A reviewer's
+  or agent's idea is not a source. No app has the case: take the nearest thing one does, name it, and tell the user it is our choice.
+- What the user started is never dropped silently: it finishes, or the user is asked or told.
 - Every session follows this unreminded: each subagent brief states it, and each QA review treats a
   citation not actually read in this session as a finding.
 - Speed and efficiency in all code: the editor as fast as VS Code / Monaco, measured side by side
@@ -219,6 +225,10 @@ Kitvei HaKodesh - never just "the update" or "the code" (user, 2026-12-24).
 "Take care of issue #N" means the whole loop, no further asking: fix, test (targeted check that
 reproduces the issue, then passes), commit + push, then close the issue with a Hebrew comment that
 says what was fixed, links the fix commit, and asks the user to tell us if it is fixed in the next version.
+Every comment Claude posts on GitHub (issue or PR) says that Claude wrote it, since it goes up under the user's account
+(user, 2026-12-27). Last lines of the body, before posting:
+`---`
+`<sub>תגובה זו נכתבה על ידי Claude (בינה מלאכותית), ולא על ידי המפתח עצמו.</sub>`
 Session title: the issue's own title (in its language), never "issue #N" or "Fix #N".
 
 # Notebook editor (FastDocView editing)

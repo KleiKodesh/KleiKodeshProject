@@ -203,6 +203,8 @@ namespace KitveiHakodeshLib
         private DailyLearningLink _pendingDailyLearning;
         // A taskbar jump list item (a home page history entry) waiting for 'appReady'; only the last is kept.
         private RecentLocationLink _pendingRecentLocation;
+        // A taskbar jump list workspace waiting for 'appReady'; only the last is kept.
+        private WorkspaceLink _pendingWorkspace;
         // A "--calendar" launch (the installer's calendar shortcut) waiting for 'appReady'.
         private bool _pendingCalendarWindow;
         // True once Vue has sent 'appReady' — prevents re-queueing after first mount.
@@ -621,6 +623,25 @@ namespace KitveiHakodeshLib
         private void PushOpenRecentLocation(RecentLocationLink link)
         {
             _bridge.PushEvent(new { @event = "hostOpenRecentLocation", id = link.LocationId });
+        }
+
+        /// <summary>
+        /// Switches to a workspace (a taskbar jump list task, see <see cref="TaskbarJumpList"/>) as a
+        /// click in the page's workspaces menu does. Queued until 'appReady' like
+        /// <see cref="OpenBookFromHost"/>.
+        /// </summary>
+        public void SwitchWorkspaceFromHost(WorkspaceLink link)
+        {
+            if (link == null) return;
+            if (!_appReady)
+                _pendingWorkspace = link;
+            else
+                PushSwitchWorkspace(link);
+        }
+
+        private void PushSwitchWorkspace(WorkspaceLink link)
+        {
+            _bridge.PushEvent(new { @event = "hostSwitchWorkspace", id = link.WorkspaceId });
         }
 
         private void PushOpenDailyLearning(DailyLearningLink link)
