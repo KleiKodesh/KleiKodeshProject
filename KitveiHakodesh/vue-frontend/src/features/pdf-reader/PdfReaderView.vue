@@ -109,6 +109,8 @@ const props = defineProps<{
 /** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
 const emit = defineEmits<{
   loading: [loading: boolean]
+  /** A Save As is about to point the tab at this file, which the view shows already. */
+  savedAs: [filePath: string]
   progress: [percent: number]
   /** Open or close one of the commentary panels around the PDF. */
   toggleCommentary: [slot: CommentarySlot]
@@ -552,6 +554,7 @@ const saving = usePdfSave(pdf, outlineEdit, notes, {
     if (!props.tabId) return null
     const restored = await openLocalFile(filePath)
     adoptedUrl = restored?.url ?? null
+    emit('savedAs', filePath)
     tabStore.updateTabWithoutHistory(props.tabId, {
       localFilePath: filePath,
       localFileName: fileName,

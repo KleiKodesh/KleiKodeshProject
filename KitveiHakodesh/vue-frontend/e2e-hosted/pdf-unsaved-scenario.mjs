@@ -258,6 +258,100 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     return `${notes.length} notes`
   }, 180_000)
 
+  /** The document made of the pages (after the one of the pages taken out) waits before it is given: PDF.js's extractPages. */
+  const holdBuild = () => page.evaluate(() => {
+    const doc = window.__khPdfViewer.pdfDocument, real = doc.extractPages, held = window.__rigBuilding = { builds: 0 }
+    const gate = new Promise((go) => { held.release = go })
+    doc.extractPages = async function (...how) { const at = ++held.builds, made = await real.apply(this, how); if (at === 2) await gate; return made }
+  })
+  const pageCount = async () => (await readPdf(file)).length
+
+  await check('PDF: a note made while pages are deleted stays', async () => {
+    const pages = await pageCount(), tab = await open()
+    must(pages > 1, `a file of ${pages} page`)
+    await holdBuild()
+    await page.evaluate((last) => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(last, true); void pageEdits.remove() }, pages)
+    await waitFor('the pages being made', () => page.evaluate(() => window.__rigBuilding.builds > 1), 30_000)
+    await addNote('בזמן המחיקה', 660)
+    await page.evaluate(() => window.__rigBuilding.release())
+    await waitFor('the page deleted', () => page.evaluate((count) => window.__khPdfViewer.pdfDocument?.numPages === count, pages - 1), 30_000)
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const all = await readPdf(file)
+    must(all.length === pages - 1 && all[0].notes.filter((note) => note === 'בזמן המחיקה').length === 1, `the file: ${all.length} pages, ${JSON.stringify(all[0].notes)}`)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return `${pages} pages, then ${all.length}; the note is there`
+  }, 180_000)
+
+  await check('PDF: a note still in its box when the organizer saves is saved; the viewer takes no input meanwhile, and says so when it takes long', async () => {
+    const tab = await open()
+    const [window_] = await Promise.all([page.context().waitForEvent('page', { timeout: 30_000 }), page.keyboard.press('KeyG')])
+    await window_.locator('.card[data-index="0"]').click({ timeout: 30_000 })
+    await button(window_, organizer.map((l) => l.rotateRight)).click({ timeout: 15_000 })
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    await typeNote('עדיין בתיבה', 200)
+    await holdWrites()
+    await button(window_, organizer.map((l) => l.save)).click({ timeout: 15_000 })
+    await waitFor('the organizer writing', async () => await heldWrites() === 1, 30_000)
+    const bubbles = () => page.locator('.kk-note-bubble').count()
+    const were = await bubbles()
+    await page.locator('.pdf-reader-wait').waitFor({ timeout: 5_000 })
+    // (what a user would try: the note's tool, a click on the page, undo)
+    await page.keyboard.press('Alt+n')
+    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
+    await page.mouse.click(box.x + 200, box.y + 300)
+    await page.keyboard.press('Control+z')
+    must(await page.locator('.kk-note-box').count() === 0 && await bubbles() === were, 'something was made or undone in the document that is given up')
+    await release()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    await page.locator('.pdf-reader-wait').waitFor({ state: 'detached', timeout: 10_000 })
+    must((await readPdf(file))[0].notes.filter((note) => note === 'עדיין בתיבה').length === 1, `the notes in the file: ${JSON.stringify((await readPdf(file))[0].notes)}`)
+    await addNote('אחריה', 420)                          // the viewer takes input again
+    must(await isUnsaved(tab), 'the note after it was not made')
+    await saveKey()
+    await waitFor('saved again', async () => !(await isUnsaved(tab)), 30_000)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return 'saved from its box'
+  }, 180_000)
+
+  // (the host's Save dialog stood in for: SavePdfAs in LocalFileHandler.cs copies the file and writes the section into the copy)
+  await page.exposeFunction('__rigSaveAs', (from, to, offset, tail) => {
+    const was = fs.readFileSync(from)
+    fs.writeFileSync(to, tail ? Buffer.concat([was.subarray(0, offset), Buffer.from(tail, 'base64')]) : was)
+  })
+  await check('PDF: a note made while Save As writes stays, unsaved, in the new file', async () => {
+    const copy = path.join(root, 'עותק.pdf'), before = fs.readFileSync(file), tab = await open()
+    await addNote('בעותק', 500)
+    await page.evaluate((to) => {
+      const real = window.__webviewAction, held = window.__rigHeld = { writes: 0 }
+      const gate = new Promise((go) => { held.release = () => { window.__webviewAction = real; go() } })
+      window.__webviewAction = async (name, args) => {
+        if (name !== 'savePdfAs') return real(name, args)
+        await window.__rigSaveAs(args.sourcePath, to, args.offset, args.tail)
+        held.writes++
+        await gate
+        return { filePath: to, fileName: to.split(/[\\/]/).pop() }
+      }
+    }, copy)
+    await page.keyboard.press('Control+Shift+s')
+    await waitFor('the copy written', async () => await heldWrites() === 1, 30_000)
+    await addNote('אחרי העותק', 580)
+    await release()
+    await waitFor('the tab on the copy', () => page.evaluate(([i, to]) => window.__khTest.tabStore.tabs.find((one) => one.id === i).localFilePath === to, [tab, copy]), 30_000)
+    await sleep(2000)
+    must(await isUnsaved(tab), 'the new file counts as saved')
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const [{ notes }] = await readPdf(copy)
+    must(['בעותק', 'אחרי העותק'].every((one) => notes.filter((note) => note === one).length === 1), `the notes in the copy: ${JSON.stringify(notes)}`)
+    must(before.equals(fs.readFileSync(file)), 'the first file changed')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return `${notes.length} notes in the copy, the first file as it was`
+  }, 180_000)
+
   if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {
     const own = path.join(root, 'תקוע.docx')
     writeDocxParts(own, PARTS)

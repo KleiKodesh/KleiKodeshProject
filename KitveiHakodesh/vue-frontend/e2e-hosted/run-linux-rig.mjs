@@ -53,27 +53,30 @@ const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
 /** The host's opening and writing of a local file (AppViewer's openLocalFile, writePdfFile, writePdfTail), for the one scenario that needs them (pdf-unsaved). */
 async function localFileHost(page, file) {
   const LOCAL = 'http://kitvei-localfile-open/rig/'
+  // each opening has an address of its own: LOCAL and the file's path, in one part
+  const fileOf = (address) => Buffer.from(new URL(address).pathname.split('/').pop().replace(/^\d+-|\.pdf$/g, ''), 'hex').toString()
   await page.route(`${LOCAL}**`, (route) => {
-    const bytes = fs.readFileSync(file), headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Expose-Headers': 'Content-Range' }
+    const bytes = fs.readFileSync(fileOf(route.request().url())), headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Expose-Headers': 'Content-Range' }
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range ?? '') ?? []
     if (from === undefined) return route.fulfill({ body: bytes, contentType: 'application/pdf', headers })
     // in parts, as the app's host serves it (pdfRangeTransport.ts)
     const part = bytes.subarray(Number(from), Number(to) + 1)
     return route.fulfill({ status: 206, body: part, contentType: 'application/pdf', headers: { ...headers, 'Content-Range': `bytes ${from}-${Number(from) + part.length - 1}/${bytes.length}` } })
   })
-  await page.exposeFunction('__rigWritePdf', (to, base64) => { if (to !== file) throw new Error(`not the file: ${to}`); fs.writeFileSync(file, Buffer.from(base64, 'base64')) })
+  const inRoot = (to) => { if (path.dirname(to) !== path.dirname(file)) throw new Error(`not one of the run's files: ${to}`) }
+  await page.exposeFunction('__rigWritePdf', (to, base64) => { inRoot(to); fs.writeFileSync(to, Buffer.from(base64, 'base64')) })
   // (PdfIncrementalSaveWriter.cs WriteTail: refused when the file is not the one that was read)
   await page.exposeFunction('__rigWriteTail', (to, offset, tail, anchor, length) => {
-    if (to !== file) throw new Error(`not the file: ${to}`)
-    const was = fs.readFileSync(file), before = Buffer.from(anchor, 'base64')
+    inRoot(to)
+    const was = fs.readFileSync(to), before = Buffer.from(anchor, 'base64')
     if (was.length !== length || length < offset || before.length === 0 || !was.subarray(offset - before.length, offset).equals(before)) throw new Error('file changed on disk')
-    fs.writeFileSync(file, Buffer.concat([was.subarray(0, offset), Buffer.from(tail, 'base64')]))
+    fs.writeFileSync(to, Buffer.concat([was.subarray(0, offset), Buffer.from(tail, 'base64')]))
   })
   await page.evaluate((local) => {
     const real = window.__webviewAction
     let opened = 0
     window.__webviewAction = async (name, args) => {
-      if (name === 'openLocalFile') return { url: `${local}${++opened}.pdf`, kind: 'pdf', fileName: args.filePath.split(/[\\/]/).pop() }
+      if (name === 'openLocalFile') return { url: `${local}${++opened}-${[...new TextEncoder().encode(args.filePath)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}.pdf`, kind: 'pdf', fileName: args.filePath.split(/[\\/]/).pop() }
       if (name === 'writePdfFile') return window.__rigWritePdf(args.filePath, args.bytes).then(() => ({ ok: true }), (error) => ({ error: String(error) }))
       if (name === 'writePdfTail') return window.__rigWriteTail(args.filePath, args.offset, args.tail, args.anchor, args.length).then(() => ({ ok: true }), (error) => ({ error: String(error) }))
       return real(name, args)
