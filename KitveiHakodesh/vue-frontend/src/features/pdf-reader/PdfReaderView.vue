@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
-import { useEventListener } from '@vueuse/core'
+import { useEventListener, useTimeoutFn } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount, useTemplateRef } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -32,6 +32,7 @@ import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import { stagePageNumbers } from './pdfPageNumberStamp'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
+import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { useTabStore } from '@/stores/tabStore'
@@ -203,14 +204,14 @@ function endQuickHighlightMode() {
 }
 // Click-outside, window-wide: only PDF.js's highlight menu (its edit toolbar and colour
 // picker) keeps the mode.
-const quickHighlightWindow = useHostWindow()
-useEventListener(quickHighlightWindow, 'pointerdown', (e: PointerEvent) => {
+const hostWindow = useHostWindow()
+useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {
   if (!inQuickHighlightMode) return
   if ((e.target as Element | null)?.closest('.editToolbar')) return
   endQuickHighlightMode()
 }, { capture: true })
 // Esc ends it too.
-useEventListener(quickHighlightWindow, 'keydown', (e: KeyboardEvent) => {
+useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   if (inQuickHighlightMode && e.key === 'Escape') endQuickHighlightMode()
 })
 // "Delete highlight" of a highlight saved in the file enters highlight mode for a moment
@@ -408,13 +409,36 @@ function toggleOrganizer() {
 let organizerReopening: Promise<void> | undefined
 /**
  * The organizer writes the whole file, its pages in another order: the document shown here cannot stay after it, so nothing is made in it from the
- * start of the write till the new one is shown (LibreOffice takes no input while it stores: sfxbasemodel.cxx, SfxOwnFramesLocker).
+ * start of the write till the new one is shown (LibreOffice takes no input while it stores: sfxbasemodel.cxx, SfxOwnFramesLocker), and what is
+ * being made then goes in first. A wait that takes long is shown (LibreOffice: a status indicator, objserv.cxx SfxObjectShell::ExecFile_Impl; after 800 ms as at a
+ * quit, unsavedQuitGuard.ts).
  */
 const organizerWrites = ref(false)
-function onOrganizerWriting(isWriting: boolean) {
-  if (isWriting) organizerWrites.value = true
-  else void Promise.resolve(organizerReopening).catch(() => {}).then(() => { organizerWrites.value = false })
+const isWaitShown = ref(false)
+const { start: showWaitSoon, stop: hideWait } = useTimeoutFn(() => { isWaitShown.value = true }, 800, { immediate: false })
+const notesOverlay = ref<InstanceType<typeof PdfNotesOverlay> | null>(null)
+async function onOrganizerWriting(isWriting: boolean) {
+  if (isWriting) {
+    if (notes.box.value) notesOverlay.value?.save()      // (as a click elsewhere does)
+    pdf.editManagers.getUiManager()?.unselectAll()       // (a text or a drawing not finished becomes a mark)
+    organizerWrites.value = true
+    showWaitSoon()
+    return
+  }
+  await organizerReopening?.catch(() => {})
+  hideWait()
+  isWaitShown.value = organizerWrites.value = false
 }
+// (`inert` stops the mouse and what has the focus; the viewer's keys are the window's)
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  const active = hostWindow.document.activeElement
+  if (!organizerWrites.value || !(active === hostWindow.document.body || root.value?.contains(active)) || !root.value?.getClientRects().length) return
+  // the app's own (closing the tab, another tab) are not the viewer's
+  const isViewers = event.altKey ? /^Key/.test(event.code) : event.ctrlKey || event.metaKey ? /^Key[SZY]$/.test(event.code) : !/^F\d+$/.test(event.code)
+  if (!isViewers) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}, { capture: true })
 function onOrganizerSaved() {
   organizerReopening = openFromDisk()
 }
@@ -555,6 +579,8 @@ const pageEdits = usePdfPageEdits(pdf, saving, {
   filePath: () => props.filePath ?? null,
   url: () => props.url ?? null,
 })
+
+if (import.meta.env.VITE_KH_TEST_HOOKS === '1') (globalThis as { __khPdfPages?: unknown }).__khPdfPages = { pageEdits }
 
 // The OCR bar's "add text layer": OCR of the document or a page range into invisible text.
 const ocrTextLayer = usePdfOcrTextLayer(pdf, pageEdits, ocrSourceOf)
@@ -1028,7 +1054,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
       <PdfEditToolbar v-if="editBarVisible" ref="editBar" :editing="editing" :regions="regionTools" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
-      <PdfNotesOverlay :notes="notes" :area="root" />
+      <PdfNotesOverlay ref="notesOverlay" :notes="notes" :area="root" />
       <ReadingSearchBar
         history-key="pdf-reader-search"
         :visible="searchVisible"
@@ -1127,12 +1153,14 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @saved="onOrganizerSaved"
       @writing="onOrganizerWriting"
     />
+    <div v-if="isWaitShown" class="pdf-reader-wait" role="status"><LoadingAnimation :text="$t('pdfOrganizer.saving')" /></div>
   </div>
 </template>
 
 <style scoped>
 /* The frame (reading-frame, readingToolbar.css) places the toolbar at its edge. */
 .pdf-reader {
+  position: relative;
   height: 100%;
 }
 .pdf-reader-row {
@@ -1140,6 +1168,15 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   display: flex;
   min-width: 0;
   min-height: 0;
+}
+.pdf-reader-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
 }
 .pdf-side-empty {
   padding: 10px;

@@ -98,6 +98,7 @@ watch(n.box, async (b) => {
 function save() {
   n.closeBox(text.value ?? '')
 }
+defineExpose({ save })
 /** Enter saves and closes (Shift+Enter: a new line); Esc cancels - closes without saving what was
  *  typed (closeBox(): a new note is dropped, an existing one keeps its text). */
 function onBoxKey(e: KeyboardEvent) {
