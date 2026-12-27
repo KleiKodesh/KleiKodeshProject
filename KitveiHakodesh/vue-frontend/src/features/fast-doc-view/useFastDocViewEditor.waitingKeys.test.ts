@@ -174,7 +174,8 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   let stale = new Set<number>()
   const known = new Map(file.map((line, block) => [block, textOf(line)]))
   /** `redraws`: a paragraph's new drawing goes `in` its old root (the continuous view's v-html), is `another` row, or one that comes a frame after the old went (a page laid out again). */
-  const state = { mountsRows: true, lags: false, redraws: 'another' as 'in' | 'another' | 'later' }
+  /** `afterRedraw`: a row is drawn anew `in` its root; `beforeSplice`: once, an edit is made and not told yet, the rows as they were. */
+  const state = { mountsRows: true, lags: false, redraws: 'another' as 'in' | 'another' | 'later', afterRedraw: null as null | ((block: number) => void), beforeSplice: null as null | (() => void) }
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.tabIndex = 0
@@ -198,8 +199,12 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       if (old && !drawnLetters.has(old) && isSame(rowLetters.get(old), letters)) drawnLetters.set(old, letters)
       if (old && isSame(drawnLetters.get(old), letters) && !(state.redraws !== 'another' && drawnFor.get(old) !== letters)) return
       if (old && state.redraws === 'in') {
-        old.querySelector('p')!.textContent = textOf(letters)
+        editor?.readUntoldSelection()      // (FastDocViewBlock beforeRedraw)
+        const drawn = document.createElement('p')      // (v-html: its paragraph is another one too)
+        drawn.textContent = textOf(letters)
+        old.querySelector('[data-fast-doc-view-text-root]')!.replaceChildren(drawn)
         drawnLetters.set(old, letters)
+        state.afterRedraw?.(block)
         drawnFor.set(old, letters)
         rowLetters.set(old, [...letters])
         return
@@ -258,7 +263,11 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     stale = new Set([...stale].filter((block) => block < first || block > oldLast).map((block) => block > oldLast ? block + shift : block))
     for (let block = first; block <= newLast; block++) stale.add(block)
     count.value = shown.length
+    const { beforeSplice } = state
+    state.beforeSplice = null
+    beforeSplice?.()
     tell(first, oldLast, newLast, true, change, replaced)
+    if (beforeSplice) editor?.readUntoldSelection()
     known.clear()
     hooks!.beforeRedraw()
     void nextTick(render)
@@ -1062,4 +1071,95 @@ it('a selection made backward is backward still once its row is drawn again', as
     expect(ends()).toEqual([from, to])
     expect(getSelection()!.anchorNode).toBe(t.rootOf(0)!.firstChild)
   }
+})
+
+/** Two undos, then a drag: what was dragged is put back behind the second one, and the row it was begun in is drawn again meanwhile. */
+describe('a mouse drag right after two undos', () => {
+  const items = (text: string) => [...text].map((char): Item => ({ char, isDeleted: false }))
+  const tick = (w = 0) => new Promise<void>((r) => setTimeout(r, w))
+  const idle = async (t: ReturnType<typeof setUp>) => { await vi.waitFor(() => expect(t.isIdle()).toBe(true), { timeout: 3000 }); await tick(80) }
+  const pointer = (type: string, init: PointerEventInit = {}) => Object.assign(new Event(type, { bubbles: true }), { pointerId: 1, isPrimary: true, buttons: 1, ...init })
+  const told = () => document.dispatchEvent(new Event('selectionchange'))
+  const move = () => window.dispatchEvent(pointer('pointermove'))
+  const up = () => window.dispatchEvent(pointer('pointerup', { buttons: 0 }))
+  const node = (t: ReturnType<typeof setUp>, b: number) => t.rootOf(b)!.firstChild ?? t.rootOf(b)!
+  /** Where a selection's end is once its row's drawing went. */
+  const gone = (t: ReturnType<typeof setUp>, b: number) => t.rootOf(b)!.parentElement!
+  const cut = async (t: ReturnType<typeof setUp>, from: number, to: number, b: number) => { t.select(from, to, b); t.send('deleteContentBackward'); t.editor.sendPendingTyping(); await idle(t) }
+  /** Its rows drawn again in their own roots, as the continuous view's. */
+  const dragged = (...how: Parameters<typeof setUp>) => { const t = setUp(...how); t.state.redraws = 'in'; return t }
+  for (const [name, row, off, want] of [['text', 2, 2, ['aYij', 'klmn']], ['EMPTY paragraph', 1, 0, ['aY', 'ghij', 'klmn']]] as const) for (const later of [false, true])
+    it(`drag ends in ${name}${later ? ', button still down when put back' : ''}`, async () => {
+      const t = dragged([items('abcdef'), items(''), items('ghij'), items('klmn')], () => tick(40))
+      await cut(t, 3, 4, 3)
+      await cut(t, 4, 6, 0)
+      t.send('historyUndo'); t.send('historyUndo')
+      t.host.dispatchEvent(pointer('pointerdown'))
+      getSelection()!.collapse(node(t, 0), 1); told()
+      await vi.waitFor(() => expect(t.rootOf(0)!.textContent).toBe('abcdef'), { interval: 1 })
+      move()
+      getSelection()!.setBaseAndExtent(gone(t, 0), 0, node(t, row), off); told()
+      if (!later) up()
+      await idle(t)
+      if (later) up()
+      t.send('insertText', { char: 'Y', isDeleted: false }); t.editor.sendPendingTyping(); await idle(t)
+      expect(t.file()).toEqual(want)
+    })
+  it('double click, then dragged backward', async () => {
+    const t = dragged([items('ab cd ef'), items('ghij')], () => tick(40))
+    await cut(t, 3, 4, 1)
+    await cut(t, 6, 8, 0)
+    t.send('historyUndo'); t.send('historyUndo')
+    t.host.dispatchEvent(pointer('pointerdown')); t.host.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 2 }))
+    getSelection()!.setBaseAndExtent(node(t, 0), 3, node(t, 0), 5); told()
+    await vi.waitFor(() => expect(t.rootOf(0)!.textContent).toBe('ab cd ef'), { interval: 1 })
+    move()
+    getSelection()!.setBaseAndExtent(gone(t, 0), 0, node(t, 0), 0); getSelection()!.setBaseAndExtent(gone(t, 0), 0, node(t, 0), 1); told(); up()
+    await idle(t)
+    expect(getSelection()!.toString()).toBe('b cd')
+  })
+  for (const shifts of [false, true]) it(`untold move while a second undo ${shifts ? 'adds a paragraph above' : 'changes the paragraph above'}`, async () => {
+    const t = dragged([items('mn'), items('op'), items('abcdef'), items('ghij')], () => tick(40))
+    if (shifts) { t.host.dispatchEvent(pointer('pointerdown')); getSelection()!.setBaseAndExtent(node(t, 0), 1, node(t, 1), 1); told(); up(); t.send('deleteContentBackward'); await idle(t) }
+    else await cut(t, 0, 1, 1)
+    const b = shifts ? 1 : 2
+    await cut(t, 4, 6, b)
+    t.send('historyUndo'); t.send('historyUndo')
+    t.host.dispatchEvent(pointer('pointerdown'))
+    getSelection()!.collapse(node(t, b), 1); told()
+    await vi.waitFor(() => expect(t.rootOf(b)!.textContent).toBe('abcdef'), { interval: 1 })
+    t.state.beforeSplice = () => { move(); getSelection()!.setBaseAndExtent(gone(t, b), 0, node(t, b + 1), 2) }
+    await vi.waitFor(() => expect(t.state.beforeSplice).toBe(null), { interval: 1 })
+    await Promise.resolve(); told(); up()
+    await idle(t)
+    t.send('insertText', { char: 'Y', isDeleted: false }); t.editor.sendPendingTyping(); await idle(t)
+    expect(t.file()).toEqual(['mn', 'op', 'aYij'])
+  })
+  for (const moves of [false, true]) it(`touch: finger down, row drawn again with its caret, ${moves ? 'finger moves (scroll)' : 'no move'}`, async () => {
+    const t = dragged([items('abcdef'), items('ghij')], () => tick(40))
+    await cut(t, 3, 4, 1)
+    await cut(t, 0, 3, 0)
+    t.click(0, 2)
+    t.send('historyUndo'); t.send('historyUndo')
+    t.host.dispatchEvent(pointer('pointerdown'))
+    t.state.afterRedraw = (b) => { if (b === 0) { t.state.afterRedraw = null; getSelection()!.collapse(node(t, 0), 2); if (moves) move(); told(); window.dispatchEvent(pointer('pointercancel')) } }
+    await idle(t)
+    expect([getSelection()!.toString(), getSelection()!.anchorOffset]).toEqual(['', 5])
+  })
+
+  for (const when of ['before the first row is drawn', 'after it']) it(`END row changed by the second undo, dragged ${when}`, async () => {
+    const t = dragged([items('abcdef'), items('xy'), items('ghij')], () => tick(40))
+    await cut(t, 3, 4, 2)
+    await cut(t, 4, 6, 0)
+    t.send('historyUndo'); t.send('historyUndo')
+    t.host.dispatchEvent(pointer('pointerdown'))
+    getSelection()!.collapse(node(t, 0), 1); told()
+    const drawn = () => vi.waitFor(() => expect(t.rootOf(0)!.textContent).toBe('abcdef'), { interval: 1 })
+    if (when === 'after it') { await drawn(); move(); getSelection()!.setBaseAndExtent(gone(t, 0), 0, node(t, 2), 2) }
+    else { move(); getSelection()!.setBaseAndExtent(node(t, 0), 1, node(t, 2), 2) }
+    told(); up()
+    await idle(t)
+    t.send('insertText', { char: 'Y', isDeleted: false }); t.editor.sendPendingTyping(); await idle(t)
+    expect(t.file()).toEqual(['aYij'])
+  })
 })

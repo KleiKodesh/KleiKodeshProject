@@ -1930,6 +1930,11 @@ export function useFastDocViewEditor(options: {
   // The selection's place is read once for each change and handed to all it concerns (VS Code cursor.ts
   // _emitStateChangedIfNecessary: one state, one event; LibreOffice crsrsh.cxx UpdateCursor: one call of m_aChgLnk).
   useEventListener(hostWindow.document, 'selectionchange', readSelection)
+  /** In a row's text (an empty paragraph too), where the browser puts an end the user selects. One whose drawing went is in the text's root itself, or outside the rows. */
+  function isInText(node: Node): boolean {
+    const row = rowOf(node), root = row && rowTextRoot(row)
+    return !!root && node !== root && root.contains(node) && !!host.value?.contains(row)
+  }
   /** The DOM selection as it was read last. */
   let toldSelection: StaticRange | null = null
   /**
@@ -1945,9 +1950,9 @@ export function useFastDocViewEditor(options: {
       if (keptSelection) keptSelection.dragMoves = dragMoves      // (moved, and nothing else selected by it)
       return
     }
-    // (in the text: what a row drawn again a moment ago left in place of it is in the row's element. The mouse moved since: its own end alone, dragMoved)
+    // (what a row drawn again a moment ago left in place of it is not in the text, isInText. The mouse moved since: its own end alone, dragMoved)
     const isMoved = dragPointer && keptSelection && keptSelection.dragMoves !== dragMoves
-    if ((isMoved ? [hostWindow.getSelection()!.focusNode!] : [now.startContainer, now.endContainer]).every((node) => node.nodeType === Node.TEXT_NODE && root.contains(node) && elementOfNode(node)?.closest(BLOCK_ROW))) readSelection()
+    if ((isMoved ? [hostWindow.getSelection()!.focusNode!] : [now.startContainer, now.endContainer]).every(isInText)) readSelection()
   }
   function readSelection(): void {
     if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
@@ -2315,6 +2320,8 @@ export function useFastDocViewEditor(options: {
   let dragPointer: { id: number; buttons: number } | null = null
   /** Its moves, counted: one since what it selected was read last (keptSelection.dragMoves) may have selected on; nothing else says so, a row drawn again puts a caret back too (FastDocViewBlock). */
   let dragMoves = 0
+  /** How many there were at the press, and the clicks it was the last of (2: a word, 3: a paragraph). */
+  let movesAtPress = 0, clicks = 1
   /** What was selected when it was pressed: a click inside that gives it up only after pointerup (Chromium), so till then it says nothing new. */
   let selectedAtPress: [Place, Place] | null = null
   /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
@@ -2479,21 +2486,30 @@ export function useFastDocViewEditor(options: {
   }
   /**
    * The mouse is down and the row the drag was begun in was drawn again: the browser drags on from that row's start, till the selection is put back. Where the mouse is now is the drag's
-   * moving end, its beginning the kept one's (VS Code: cursorMoveCommands.ts CursorMoveCommands.moveTo in selection mode keeps selectionStart). Null: the mouse has not moved on.
+   * moving end, its beginning the kept one's (VS Code: cursorMoveCommands.ts CursorMoveCommands.moveTo in selection mode keeps selectionStart, after a double or triple click the
+   * whole word or line: `word`, `line`). Null: the mouse has not moved on.
    */
   function dragMoved(): [Place, Place] | null {
     const selection = hostWindow.getSelection(), node = selection?.focusNode, root = host.value
-    // (an end the drawing took with it is in the row's element, before its text; one the mouse put is in the text)
-    if (!dragPointer || !keptSelection || keptSelection.moves !== caretMoves || keptSelection.dragMoves === dragMoves || !root || !node || node.nodeType !== Node.TEXT_NODE || !root.contains(node)) return null
-    const { range, places, isBackward, isBegunElsewhere } = keptSelection
+    if (!dragPointer || !keptSelection || keptSelection.moves !== caretMoves || keptSelection.dragMoves === dragMoves || !root || !node || !isInText(node)) return null
+    const { range, drawn: before, places, isBackward, isBegunElsewhere } = keptSelection
     if (!isBegunElsewhere && root.contains(range.startContainer) && root.contains(range.endContainer)) return null
-    const [from, last] = isBackward ? [places[1], places[0]] : places, to = placeOf(node, selection.focusOffset)
-    if (!to || samePlace(to, last) || undrawnIn(node)) return null
-    const isBefore = inOrder(from, to)[0] !== from
-    const drawn = selectionPlaces(), moved: [Place, Place] = isBefore ? [to, { ...from }] : [{ ...from }, to]
-    if (!drawn) return null
+    const drawnAt = placeOf(node, selection.focusOffset), row = rowOf(node)!
+    if (!drawnAt || undrawnIn(node)) return null
+    // (the rows may have their old numbers yet; its text is known, to find it again when an edit that waits changes it)
+    const to: Place = { ...drawnAt, block: blockShownIn(row), shown: domText(rowTextRoot(row)!) }
+    // (where a place that waits for an undo's change is, is not known yet: where it was)
+    const isAfter = (end: number) => { const { block, offset } = places[end]!.isLost ? before[end]! : places[end]!; return to.block < block || (to.block === block && to.offset < offset) }
+    const last = places[isBackward ? 0 : 1]
+    let from = places[isBackward ? 1 : 0]
+    if (samePlace(to, last)) return null
+    // a word or a paragraph clicked, and the first move from it: all of it stays, whichever way
+    if (clicks > 1 && keptSelection.dragMoves === movesAtPress) from = places[isAfter(0) ? 1 : 0]
+    const at = places.indexOf(from), isBefore = isAfter(at)
+    const ends = (from: Place): [Place, Place] => isBefore ? [to, { ...from }] : [{ ...from }, to]
+    const moved = ends(from)
     letSelectionBe()
-    putBackSoon(moved, drawn, isBefore)
+    putBackSoon(moved, ends(before[at]!), isBefore)
     return moved
   }
   /** The row the user's caret was read in, by the count of their caret moves: a word that waits is drawn in the row it was composed in alone, though another shows its paragraph too. */
@@ -4890,7 +4906,7 @@ export function useFastDocViewEditor(options: {
   useEventListener(listenOn, 'keydown', onKeyDown, { capture: true })
   // a left click selects anew; a right click (the context menu) keeps the selection
   useEventListener(hostWindow.document, 'mousedown', () => { windowPresses++; isHeldOff = isKeyRepeat = false }, { capture: true })
-  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
+  useEventListener(host, 'mousedown', (event: MouseEvent) => { userActs++; clicks = event.detail; if (event.button === 0) { virtual = null; isParagraphClicked = event.detail >= 3 } })
   useEventListener(host, 'dblclick', (event: MouseEvent) => { if (selectClickedField(event, hostWindow.getSelection())) userActs++ })
   useEventListener(listenOn, 'keydown', (event: KeyboardEvent) => { if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab') isParagraphClicked = false }, { capture: true })
   // VS Code sets the cursor from the mouse explicitly: a click or touch puts the caret where it lands, queued keys follow it
@@ -4899,6 +4915,7 @@ export function useFastDocViewEditor(options: {
     userMovedCaret()
     if (dragPointer && dragPointer.id !== id && !isPrimary) return      // (a second finger)
     dragPointer = { id, buttons }
+    movesAtPress = dragMoves
     selectedAtPress = selectionPlaces()
   })
   // A drag ends as VS Code's (globalPointerMoveMonitor.ts startMonitoring): its pointer is up, or moves with other buttons (it went up where nothing told of it). And at a key, onKeyDown.
@@ -4906,7 +4923,7 @@ export function useFastDocViewEditor(options: {
   useEventListener(hostWindow, 'pointermove', (event: PointerEvent) => {
     if (event.pointerId !== dragPointer?.id) return
     if (event.buttons !== dragPointer.buttons) endDrag()
-    else dragMoves++
+    else if (event.pointerType !== 'touch' && event.buttons & 1) dragMoves++      // (a finger scrolls, another button selects nothing)
   }, { capture: true, passive: true })
   function endDrag(): void {
     if (!dragPointer) return
