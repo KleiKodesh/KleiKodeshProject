@@ -137,13 +137,18 @@ export function usePdfSave(
       return null
     }
   }
+  /** The document that takes the shown one's place now is the same, saved. */
+  let isShowingSaved = false
   /**
    * After a write: the file opened again from the disk, its new document clean, unless something was made since `was`: then the document shown stays,
    * unsaved. `source`: the file's address, or its bytes.
    */
   async function showSaved(was: ReturnType<typeof contentNow>, section: SaveSection | null, held: Uint8Array | null, source: string | Uint8Array): Promise<void> {
     const url = typeof source === 'string' ? `${source}${source.includes('?') ? '&' : '?'}kk-saved=${Date.now()}` : null      // (a fresh address: no cached read of the old bytes)
-    if (isStill(was) && await pdf.open(url ?? source, pdf.viewState(), false, () => isStill(was))) return
+    isShowingSaved = true
+    try {
+      if (isStill(was) && await pdf.open(url ?? source, pdf.viewState(), false, () => isStill(was))) return
+    } finally { isShowingSaved = false }
     if (!was.doc || pdf.pdfDocument.value !== was.doc) return
     if (url) pdf.rangeTransport.value?.readFrom(url)
     if (section?.data.length) keptOpen.value = { doc: was.doc, length: section.start + section.data.length, start: section.start, anchor: section.anchor, was: held }
@@ -229,6 +234,8 @@ export function usePdfSave(
 
   /** The run under way, or the last one: over when nothing is written any more. */
   let running: Promise<boolean> = Promise.resolve(true)
+  /** No save, nor Save As, runs. */
+  async function whenIdle(): Promise<void> { while (busy.value) await running }
   async function run(work: () => Promise<boolean>): Promise<boolean> {
     await draftBuild
     if (busy.value) return false
@@ -250,7 +257,7 @@ export function usePdfSave(
 
   /** Save into the open file. No file (a downloaded or embedded document): Save As. True once written. One asked for while it runs joins it. */
   const save = oneSaveAtATime(() => dirty.value, async () => {
-    while (busy.value) await running      // (a copy is being written: this one goes after it)
+    await whenIdle()      // (a copy is being written: this one goes after it)
     return saveNow()
   })
   async function saveNow(): Promise<boolean> {
@@ -428,7 +435,7 @@ export function usePdfSave(
     return isStill(was) && !contentDirty.value && pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was))
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, showFileAgain, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, showFileAgain, whenIdle, isShowingSaved: () => isShowingSaved, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>

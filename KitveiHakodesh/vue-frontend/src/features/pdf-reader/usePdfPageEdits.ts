@@ -57,8 +57,8 @@ export function usePdfPageEdits(
   const allSelected = computed(() => pageCount.value > 0 && size.value >= pageCount.value)
   const someSelected = computed(() => size.value > 0 && size.value < pageCount.value)
 
-  // A new document (an edit, a save, another file): page numbers mean other pages.
-  watch(pdf.pdfDocument, () => { selected.value = new Set() })
+  // A new document (an edit, another file): page numbers mean other pages. Not after a save of this one, whose pages are the same.
+  watch(pdf.pdfDocument, () => { if (!saving.isShowingSaved()) selected.value = new Set() }, { flush: 'sync' })
   // Another file in this view: nothing to paste or undo from the old one.
   watch(file.url, () => {
     setClipboard(null)
@@ -87,7 +87,9 @@ export function usePdfPageEdits(
   }
   // Closing the viewer frees the side documents (copied pages, pages kept for undo): they live in
   // the shared PDF.js worker, which outlives this view.
+  let isGone = false
   onBeforeUnmount(() => {
+    isGone = true
     setClipboard(null)
     setUndo(null)
   })
@@ -134,8 +136,17 @@ export function usePdfPageEdits(
     indices.map((pageIndex, key) => ({ key, source, pageIndex, rotation: 0 }))
   const sortedSelection = () => [...selected.value].sort((a, b) => a - b)
 
-  async function run(work: () => Promise<void>) {
-    if (busy.value || saving.busy.value) return
+  /**
+   * One after the other, and after a save that runs, which opens the file again: what was asked for is made then, of the pages selected (PDF.js makes it at once, beside
+   * the save, pdf_thumbnail_viewer.js #deletePages: its pages are a list of their own till the save). Nothing when the view was closed meanwhile.
+   */
+  let inTurn: Promise<void> = Promise.resolve()
+  function run(work: () => Promise<void>): Promise<void> {
+    return inTurn = inTurn.then(() => runNow(work))
+  }
+  async function runNow(work: () => Promise<void>) {
+    await saving.whenIdle()
+    if (isGone) return
     busy.value = true
     try {
       await work()

@@ -352,6 +352,27 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     return `${notes.length} notes in the copy, the first file as it was`
   }, 180_000)
 
+  await check('PDF: pages deleted while a save writes: deleted once it is over, the pages selected still', async () => {
+    fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
+    const pages = await pageCount(), tab = await open()
+    must(pages > 1, `a file of ${pages} page`)
+    await addNote('נשמרת לפני', 60)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await page.evaluate((last) => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(last, true); void pageEdits.remove() }, pages)
+    await release()
+    await waitFor('the page deleted', () => page.evaluate((count) => window.__khPdfViewer.pdfDocument?.numPages === count, pages - 1), 30_000)
+    must((await readPdf(file)).length === pages && await isUnsaved(tab), 'the deletion is in the file, or counts as saved')
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const all = await readPdf(file)
+    must(all.length === pages - 1 && all[0].notes.filter((note) => note === 'נשמרת לפני').length === 1, `the file: ${all.length} pages, ${JSON.stringify(all[0].notes)}`)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return `${pages} pages, then ${all.length}`
+  }, 180_000)
+
   if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {
     const own = path.join(root, 'תקוע.docx')
     writeDocxParts(own, PARTS)
