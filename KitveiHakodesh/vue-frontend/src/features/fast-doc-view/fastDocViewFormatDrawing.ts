@@ -6,19 +6,22 @@ import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
  * frame (textModel.ts _doApplyEdits, view.ts _scheduleRender).
  *
  * Drawn as the service will (FastDocView: DocxBlockHtmlRenderer.RenderRun, WordRunFormatting.ToCss: a span of what differs from the paragraph,
- * the underline on a span inside it), or not at all: null for whatever the paragraph's HTML does not tell (a field, a note's mark, the size a raised letter
- * has once it is not raised) - then the reply draws it. format-drawing-scenario.mjs holds it against the service on random formats.
+ * the underline on a span inside it), or not at all: null for whatever the paragraph's HTML does not tell (a field, a note's mark) - then the reply draws it. format-drawing-scenario.mjs holds it against the service on random formats.
  * Not told by any HTML, so the reply puts it right: a document whose settings ask for a line under the spaces that end a paragraph (w:ulTrailSpace).
  */
 
-/** Text of one look: its CSS declarations in the service's order, its underline's, and the open tag of the link it is in. A manual line break is a piece of its own ('\n'). */
-interface Piece { text: string; css: string[]; underline: string; link: string }
+/** Text of one look: its CSS declarations in the service's order, its underline's, the open tag of the link it is in, and the size (points) it has
+ * under its raise, where that is not the paragraph's (data-own-size). A manual line break is a piece of its own ('\n'). */
+interface Piece { text: string; css: string[]; underline: string; link: string; ownSize: string }
 const BREAK = '\n'
 
 /** The order WordRunFormatting.ToCss writes them in; a property not here is kept in its place and never put in anew. */
 const ORDER = ['font-weight', 'font-style', 'text-decoration', 'text-decoration-style', 'text-emphasis', 'vertical-align', 'font-size', 'line-height']
 const nameOf = (declaration: string) => declaration.slice(0, declaration.indexOf(':'))
 const declarations = (style: string) => style.split(';').map((one) => one.trim()).filter(Boolean)
+/** What ToCss writes after a run's size; its direction and its ADVANCE shift (RenderRun) too. */
+const AFTER_SIZE = ['color', 'background-color', 'background-image', 'font-family', 'direction', 'unicode-bidi', 'position', 'top']
+const OWN_SIZE = 'data-own-size'
 const SHIFTS = { superscript: 'super', subscript: 'sub' } as const
 
 /** The paragraph's element, its list label and its text in pieces; null: it holds more than text in runs. */
@@ -41,36 +44,42 @@ function read(html: string): Drawing | null {
         if (!readInto(element.childNodes, { ...look, link: tag.outerHTML.slice(0, -'</a>'.length) }, 'link')) return false
         continue
       }
-      const style = element.nodeName === 'SPAN' && element.attributes.length === 1 ? element.getAttribute('style') : null
+      const ownSize = element.getAttribute(OWN_SIZE) ?? ''
+      const style = element.nodeName === 'SPAN' && element.attributes.length === (ownSize ? 2 : 1) ? element.getAttribute('style') : null
       if (style === null) return false
       if (style.startsWith('text-decoration:underline')) { if (!readInto(element.childNodes, { ...look, underline: style }, 'underline')) return false }
-      else if (level !== 'paragraph' || !readInto(element.childNodes, { ...look, css: declarations(style) }, 'run')) return false
+      else if (level !== 'paragraph' || !readInto(element.childNodes, { ...look, css: declarations(style), ownSize }, 'run')) return false
     }
     return true
   }
   const nodes = [...paragraph.childNodes], first = nodes[0]
   const label = first?.nodeType === Node.ELEMENT_NODE && (first as Element).classList.contains('list-marker') ? (nodes.shift() as Element).outerHTML : ''
-  return readInto(nodes, { css: [], underline: '', link: '' }, 'paragraph') ? { paragraph, label, pieces } : null
+  return readInto(nodes, { css: [], underline: '', link: '', ownSize: '' }, 'paragraph') ? { paragraph, label, pieces } : null
 }
 
-const isSameLook = (a: Piece, b: Piece) => a.underline === b.underline && a.link === b.link && a.css.join(';') === b.css.join(';')
+const isSameLook = (a: Piece, b: Piece) => a.underline === b.underline && a.link === b.link && a.ownSize === b.ownSize && a.css.join(';') === b.css.join(';')
+
+/** Neighbours of one look as one. */
+function merged(pieces: readonly Piece[]): Piece[] {
+  const all: Piece[] = []
+  for (const piece of pieces) {
+    const last = all.at(-1)
+    if (!piece.text) continue
+    if (last && isSameLook(last, piece)) last.text += piece.text
+    else all.push({ ...piece })
+  }
+  return all
+}
 
 /** The paragraph's HTML with neighbours of one look in one span. */
 function write({ paragraph, label, pieces }: Drawing): string {
-  const merged: Piece[] = []
-  for (const piece of pieces) {
-    const last = merged.at(-1)
-    if (!piece.text) continue
-    if (last && isSameLook(last, piece)) last.text += piece.text
-    else merged.push({ ...piece })
-  }
   const text = paragraph.ownerDocument.createElement('span')
-  const drawn = merged.map(({ text: own, css, underline, link }) => {
+  const drawn = merged(pieces).map(({ text: own, css, underline, link, ownSize }) => {
     text.textContent = own
     let html = text.innerHTML.replace(/\n/g, '<br>')
     if (underline) html = `<span style="${underline}">${html}</span>`
     if (link) html = `${link}${html}</a>`
-    return css.length ? `<span style="${css.map((one) => `${one};`).join('').replace(/"/g, '&quot;')}">${html}</span>` : html
+    return css.length ? `<span style="${css.map((one) => `${one};`).join('').replace(/"/g, '&quot;')}"${ownSize ? ` ${OWN_SIZE}="${ownSize}"` : ''}>${html}</span>` : html
   })
   const tag = (paragraph.cloneNode(false) as HTMLElement).outerHTML, close = tag.lastIndexOf('</')
   return `${tag.slice(0, close)}${label}${drawn.join('')}${tag.slice(close)}`
@@ -82,11 +91,39 @@ function withStyleInOrder(html: string): string {
     `${before}${declarations(style).sort((a, b) => nameOf(a) < nameOf(b) ? -1 : nameOf(a) > nameOf(b) ? 1 : 0).map((one) => `${one};`).join('')}"`)
 }
 
+/** A line height without a unit, to the thousandth: a paragraph's says 1.15 for a face of 1.1499, or nothing (SetAutoLineHeight), its runs' the face's own. */
+const roundLine = (declaration: string) => /^line-height:[\d.]+$/.test(declaration) ? `line-height:${Number(declaration.slice('line-height:'.length)).toFixed(3)}` : declaration
+const STYLESHEET_LINE = 'line-height:1.150'
+
+/**
+ * The letters of one look and the spaces among them, the letters' line height on the letters alone: whether spaces are a run of their own (which sets no line) is
+ * not told by a paragraph of one size, and does not show, as the letters beside them give the line that height.
+ */
+function lettersApart(piece: Piece, i: number, all: readonly Piece[]): Piece[] {
+  if (!ownLine(piece)) return [piece]
+  if (!/[^\S\t\n]/.test(piece.text)) return [piece]
+  if (/^[^\S\t\n]+$/.test(piece.text)) {
+    // spaces that end the paragraph, in the look of the letters before them
+    const alone = withLine(piece, undefined), last = all[i - 1]
+    return [last && isSameLook(withLine(last, undefined), alone) ? alone : piece]
+  }
+  return piece.text.split(/([^\S\t\n]+)/).map((text, i) => ({ ...(i % 2 ? withLine(piece, undefined) : piece), text }))
+}
+
+/** A paragraph's drawing as it shows, to compare. */
+function shownAs({ paragraph, label, pieces }: Drawing): string {
+  const shown = paragraph.cloneNode(false) as HTMLElement
+  const css = declarations(paragraph.getAttribute('style') ?? '').map(roundLine).filter((one) => one !== STYLESHEET_LINE)
+  if (css.length) shown.setAttribute('style', css.map((one) => `${one};`).join(''))
+  else shown.removeAttribute('style')
+  return withStyleInOrder(write({ paragraph: shown, label: label.replace(/line-height:[\d.]+(?=;)/, roundLine), pieces: merged(pieces.map((piece) => ({ ...piece, css: piece.css.map(roundLine) }))).flatMap(lettersApart) }))
+}
+
 /** Whether two drawings of a paragraph look the same: the runs of a file are cut where nothing shows (Word's rsids), the page's are not. */
 export function isSameDrawing(one: string, other: string): boolean {
   if (one === other || withStyleInOrder(one) === withStyleInOrder(other)) return true
   const a = read(one), b = read(other)
-  return !!a && !!b && withStyleInOrder(write(a)) === withStyleInOrder(write(b))
+  return !!a && !!b && shownAs(a) === shownAs(b)
 }
 
 /** `html`, a paragraph as the service drew it, with `format` on its letters [from, to); the range may come from the paragraph before (`comesFrom`) and go on to the next (`goesOn`). Null: not known here. */
@@ -112,7 +149,7 @@ export function drawRunFormat(html: string, from: number, to: number, format: Fa
   const formatted = (piece: Piece): Piece | null => {
     // what it carries for its paragraph's lines stays before the rest; a raised one has its own
     const height = ownLine(piece)
-    let css = height ? piece.css.slice(1) : piece.css, line = piece.underline
+    let css = height ? piece.css.slice(1) : piece.css, line = piece.underline, { ownSize } = piece
     const set = (name: string, value: string | null) => {
       css = css.filter((one) => nameOf(one) !== name)
       if (value === null) return
@@ -134,33 +171,42 @@ export function drawRunFormat(html: string, from: number, to: number, format: Fa
     }
     if (vertAlign !== undefined) {
       const isShifted = css.some((one) => nameOf(one) === 'vertical-align')
-      // under a raised letter its own size does not show
-      if (isShifted && vertAlign === 'baseline') return null
       if (css.some((one) => nameOf(one) === 'vertical-align' && !/:(super|sub)$/.test(one))) return null
-      if (vertAlign !== 'baseline') { set('vertical-align', SHIFTS[vertAlign]); set('font-size', 'smaller'); set('line-height', '0') }
+      if (vertAlign !== 'baseline') {
+        // its own size shows no more: ToCss writes "smaller" in its place
+        if (!isShifted) ownSize = css.find((one) => nameOf(one) === 'font-size')?.slice('font-size:'.length, -'pt'.length) ?? ''
+        set('vertical-align', SHIFTS[vertAlign]); set('font-size', 'smaller'); set('line-height', '0')
+      } else if (isShifted) {
+        for (const name of ['vertical-align', 'font-size', 'line-height']) set(name, null)
+        if (ownSize) {
+          const after = css.findIndex((one) => AFTER_SIZE.includes(nameOf(one)))
+          css = [...css.slice(0, after < 0 ? css.length : after), `font-size:${ownSize}pt`, ...(after < 0 ? [] : css.slice(after))]
+        }
+        ownSize = ''
+      }
     }
     if (piece.text === BREAK) line = ''
-    return withLine({ ...piece, css, underline: line }, vertAlign === undefined || vertAlign === 'baseline' ? height : undefined)
+    return withLine({ ...piece, css, underline: line, ownSize }, vertAlign === undefined || vertAlign === 'baseline' ? height : undefined)
   }
 
   // a list's label has the look of the paragraph's mark, a character after the text: in a range that goes on, or that is all of the one paragraph (DocxWindowedDocument.Editing.cs mayTakeMark, DocxParagraphMark.IsTakenBy)
   let label = drawing.label
   if (label && (goesOn || !comesFrom && from === 0 && to === text.length)) {
-    // with the level's own look after the mark's: whose a look it has already is, is not told
-    const style = /^(<span class="list-marker" style=")([^"]*)/.exec(label), names = [bold !== undefined && 'font-weight', italic !== undefined && 'font-style',
-      (underline !== undefined || strike !== undefined) && 'text-decoration', vertAlign !== undefined && 'vertical-align', vertAlign !== undefined && 'font-size'].filter(Boolean)
-    const css = style && declarations(style[2]!.replace(/&quot;/g, '"'))
-    if (!css || css.some((one) => names.includes(nameOf(one)))) return null
-    const its = formatted({ text: 'a', css, underline: '', link: '' })
-    if (!its) return null
+    const isUnderline = (one: string) => one.startsWith('text-decoration:underline')
+    const parted = labelParts(label)
+    // a strike beside a line is drawn as a picture behind the text (AppendDecorations), a double line has a style of its own
+    if (!parted || parted.mark.css.some((one) => nameOf(one) === 'background-image' || nameOf(one) === 'text-decoration-style')) return null
+    const line = parted.mark.css.find(isUnderline)
+    const its = formatted({ ...parted.mark, css: parted.mark.css.filter((one) => one !== line), underline: line ? `${line};` : '' })
+    if (!its || its.underline && its.css.some((one) => nameOf(one) === 'text-decoration')) return null
     // its line is on the label itself (WordDecorationOutput.Combined)
     const at = its.css.findIndex((one) => nameOf(one) !== 'line-height' && !['font-weight', 'font-style'].includes(nameOf(one)))
-    const drawnCss = its.underline ? [...its.css.slice(0, at), 'text-decoration:underline', ...its.css.slice(at)] : its.css
-    label = `${style![1]}${drawnCss.map((one) => `${one};`).join('').replace(/"/g, '&quot;')}${label.slice(style![0].length)}`
+    const place = at < 0 ? its.css.length : at
+    label = parted.write({ ...its, css: its.underline ? [...its.css.slice(0, place), 'text-decoration:underline', ...its.css.slice(place)] : its.css })
   }
 
   const parts: Part[] = []
-  const add = (piece: Piece, start: number, isCut: boolean) => { if (piece.text) parts.push({ piece, start, isCut }) }
+  const add = (piece: Piece, start: number, isCut: boolean, wasRaised = false) => { if (piece.text) parts.push({ piece, start, isCut, wasRaised }) }
   let at = 0
   for (const piece of pieces) {
     const start = Math.min(Math.max(from - at, 0), piece.text.length), end = Math.min(Math.max(to - at, 0), piece.text.length)
@@ -173,49 +219,112 @@ export function drawRunFormat(html: string, from: number, to: number, format: Fa
         const one = formatted({ ...piece, text: piece.text.slice(first, last) })
         if (!one) return null
         if (underline && (at + first >= underlinedEnd)) one.underline = ''
-        add(one, at + first, true)
+        add(one, at + first, true, isRaised(piece) && !isRaised(one))
       }
       add({ ...piece, text: piece.text.slice(end) }, at + end, true)
     }
     at += piece.text.length
   }
-  const drawn = withLineHeights(parts, own, contentEnd, from, to)
-  return drawn && write({ paragraph, label, pieces: drawn })
+  const lines = withLineHeights(parts, pieces, label, own, contentEnd, from, to)
+  if (!lines) return null
+  if (lines.paragraphLine !== undefined) paragraph.setAttribute('style', [...own.filter((one) => nameOf(one) !== 'line-height'), lines.paragraphLine].map((one) => `${one};`).join(''))
+  return write({ paragraph, label: lines.label, pieces: lines.pieces })
 }
 
-/** A piece where it starts in the text; `isCut`: the format's start or end is at one of its ends. */
-interface Part { piece: Piece; start: number; isCut: boolean }
+/**
+ * A list label's look in two: the paragraph's mark's (as a piece), and after it the level's own (`data-level-css`: how many declarations; not there: none that could
+ * be the mark's) with the room for the text (`min-width`, WordListLabelHtml.Append). `write`: the label with another look of the mark. Null: another shape.
+ */
+function labelParts(label: string): { mark: Piece; level: string[]; write: (mark: Piece) => string } | null {
+  const tag = /^<span class="list-marker"([^>]*)>/.exec(label)
+  if (!tag) return null
+  const read = (name: string) => new RegExp(` ${name}="([^"]*)"`).exec(tag[1]!)?.[1] ?? ''
+  const all = declarations(read('style').replace(/&quot;/g, '"')), room = all.at(-1)?.startsWith('min-width:') ? 1 : 0
+  const count = Number(read('data-level-css')) + room, css = all.slice(0, all.length - count), level = all.slice(all.length - count)
+  const others = tag[1]!.replace(/ (style|data-own-size)="[^"]*"/g, '')
+  return {
+    mark: { text: 'a', css, underline: '', link: '', ownSize: read(OWN_SIZE) }, level,
+    write: (mark) => {
+      const style = [...mark.css, ...level].map((one) => `${one};`).join('').replace(/"/g, '&quot;')
+      return `<span class="list-marker"${style ? ` style="${style}"` : ''}${others}${mark.ownSize ? ` ${OWN_SIZE}="${mark.ownSize}"` : ''}>${label.slice(tag[0].length)}`
+    },
+  }
+}
+
+/** A piece where it starts in the text; `isCut`: the format's start or end is at one of its ends; `wasRaised`: it was let down by the format. */
+interface Part { piece: Piece; start: number; isCut: boolean; wasRaised: boolean }
 
 const isRaised = ({ css }: Piece) => css.some((one) => one === 'vertical-align:super' || one === 'vertical-align:sub')
 /** The line height a run carries for its paragraph's lines (RenderRun), written before everything else; a raised one has its own. */
 const ownLine = (piece: Piece) => !isRaised(piece) && piece.css[0]?.startsWith('line-height:') ? piece.css[0] : undefined
 const withLine = (piece: Piece, line: string | undefined): Piece => ({ ...piece, css: [...(line ? [line] : []), ...(ownLine(piece) ? piece.css.slice(1) : piece.css)] })
 
+const faceOf = (css: readonly string[]) => css.filter((one) => nameOf(one) === 'font-family').at(-1) ?? ''
+/** Runs of other sizes or faces than the paragraph's among those that set its lines. */
+const isOfSeveral = (letters: readonly Piece[]) => letters.some((piece) => !isRaised(piece) && piece.css.some((one) => /^font-(size|family):/.test(one)))
+
 /**
- * The runs' line heights once a format has cut runs in two (DocxBlockHtmlRenderer.PlanRunLines, RenderRun): a run of spaces alone sets no line, one after the
- * paragraph's last letter has `line-height:0`; runs of several sizes carry each its own. Null: the paragraph would change from one kind to the other.
+ * The runs' line heights once a format has cut runs in two, raised letters or let them down (DocxBlockHtmlRenderer.PlanRunLines, RenderRun): a run of spaces alone
+ * sets no line, one after the paragraph's last letter has `line-height:0`. With runs of several sizes or faces the paragraph's line is 0 and each run (and the list's
+ * label) carries its own, the multiple times its face's line (no unit: times its size); else the paragraph has it. Under exact spacing each run has 0 then.
+ * `paragraphLine`: the paragraph's own from now on, where it changes. Null: a face's line that is not told, or a run whose limits are not.
  */
-function withLineHeights(parts: readonly Part[], own: readonly string[], contentEnd: number, from: number, to: number): Piece[] | null {
-  const line = own.find((one) => nameOf(one) === 'line-height') ?? ''
-  const isAuto = !/pt\)?$/.test(line)      // otherwise exact ("20pt") or at least ("max(1.15em,20pt)")
-  const letters = parts.filter(({ piece }) => piece.text.trim() !== '')
-  const setting = letters.filter(({ piece }) => !isRaised(piece))
-  // several sizes or faces: the paragraph's line is 0 and each run has its own; under exact spacing each run has 0
-  const isMixed = isAuto ? line === 'line-height:0' : parts.some(({ piece }) => ownLine(piece) !== undefined)
-  if (isMixed && !setting.some(({ piece }) => piece.css.some((one) => /^font-(size|family):/.test(one)))) return null
-  if (!isAuto) return parts.map(({ piece }) => piece)
-  const drawn: Piece[] = []
-  for (const { piece, start, isCut } of parts) {
-    const isSpace = piece.text.trim() === ''
-    if (isRaised(piece) || !isSpace) { drawn.push(piece); continue }
-    if (start >= contentEnd) {
-      // a run of its own already, or made one: the format begins in the spaces, or ends before them
-      const isOwn = ownLine(piece) === 'line-height:0' || (start >= to && isCut) || start >= from && from >= contentEnd
-      drawn.push(isOwn ? withLine(piece, setting.length > 0 ? 'line-height:0' : undefined) : piece)
-    } else if (isMixed && isCut && ownLine(piece)) {
-      if (/[\t\n]/.test(piece.text)) { if (/[^\t\n]/.test(piece.text)) return null; drawn.push(piece) }
-      else drawn.push(withLine(piece, undefined))
-    } else drawn.push(piece)
+function withLineHeights(parts: readonly Part[], before: readonly Piece[], label: string, own: readonly string[], contentEnd: number, from: number, to: number): { pieces: Piece[]; label: string; paragraphLine?: string } | null {
+  const line = own.find((one) => nameOf(one) === 'line-height') ?? 'line-height:1.15'      // (the stylesheet's own where none is written: WordParagraphFormatting.SetAutoLineHeight)
+  const isExact = /^line-height:[\d.]+pt$/.test(line), isLeast = !isExact && /pt/.test(line)
+  const hasLetters = (piece: Piece) => piece.text.trim() !== ''
+  if (isLeast) return { pieces: parts.map(({ piece }) => piece), label }
+  const letters = parts.map(({ piece }) => piece).filter(hasLetters), lettersBefore = before.filter(hasLetters)
+  const wasMixed = isExact ? before.some((piece) => ownLine(piece) !== undefined) : line === 'line-height:0', isMixed = isOfSeveral(letters)
+  const isRaisedByPoints = own.some((one) => nameOf(one) === 'vertical-align')
+  if (wasMixed !== isOfSeveral(lettersBefore) && lettersBefore.some((piece) => !isRaised(piece)) || isRaisedByPoints && wasMixed !== isMixed) return null
+  /** The line a run of this face carries among runs of several. */
+  const lineOf = (css: readonly string[]): string | null => {
+    if (isExact) return 'line-height:0'
+    const face = faceOf(css)
+    if (wasMixed) return ownLine(before.find((piece) => ownLine(piece) && ownLine(piece) !== 'line-height:0' && faceOf(piece.css) === face) ?? { text: '', css: [], underline: '', link: '', ownSize: '' }) ?? null
+    // the paragraph's is that of the largest face in it
+    return face === '' && !lettersBefore.some((piece) => faceOf(piece.css)) ? line : null
   }
-  return drawn
+  const isSwitched = wasMixed !== isMixed, isSetting = letters.some((piece) => !isRaised(piece)), wasSetting = lettersBefore.some((piece) => !isRaised(piece))
+  const drawn: Piece[] = []
+  for (const [i, { piece, start, isCut, wasRaised }] of parts.entries()) {
+    if (isRaised(piece)) { drawn.push(piece); continue }
+    const isSpace = !hasLetters(piece), isTabOrBreak = /[\t\n]/.test(piece.text), isNew = isSwitched || wasRaised
+    if (isExact) { drawn.push(isNew ? withLine(piece, isMixed ? 'line-height:0' : undefined) : piece); continue }
+    // whether spaces beside a tab or a break are one run with it is not told, nor whether those after a line under letters are one with them
+    const beside = [parts[i - 1], parts[i + 1]].filter((one) => one !== undefined)
+    if (isSpace && isNew && (isTabOrBreak ? /[^\t\n]/.test(piece.text) : beside.some((one) => /[\t\n]/.test(one.piece.text) && one.piece.css.join() === piece.css.join()))) return null
+    if (isSpace && wasRaised && !isTabOrBreak && beside.some((one) => one.wasRaised && one.piece.underline !== piece.underline && one.piece.css.join() === piece.css.join())) return null
+    if (isSpace && !isTabOrBreak && start >= contentEnd) {
+      // a run of its own already, or made one: the format begins in the spaces, or ends before them
+      // (while no letter set a line, a run of its own had none either: it is one where its look is not that of the letters before it)
+      const last = parts[i - 1], isAlone = !last || last.piece.css.join() !== piece.css.join() || last.piece.link !== piece.link
+      if (!wasSetting && !isAlone && !isCut) return null
+      const isOwn = wasRaised || ownLine(piece) === 'line-height:0' || !wasSetting || (start >= to && isCut) || start >= from && from >= contentEnd
+      const its = isOwn ? isSetting ? 'line-height:0' : undefined : !isSwitched ? ownLine(piece) : isMixed ? lineOf(piece.css) : undefined
+      if (its === null) return null
+      drawn.push(withLine(piece, its))
+    } else if (isSpace && !isTabOrBreak) {
+      drawn.push(isNew || isMixed && isCut && ownLine(piece) ? withLine(piece, undefined) : piece)
+    } else if (isSpace && isCut && isMixed && ownLine(piece) && /[^\t\n]/.test(piece.text)) return null
+    else if (!isNew) drawn.push(piece)
+    else {
+      const its = isMixed ? lineOf(piece.css) : undefined
+      if (its === null) return null
+      drawn.push(withLine(piece, its))
+    }
+  }
+  const parted = label ? labelParts(label) : null
+  if (parted) {
+    const isShifted = [...parted.mark.css, ...parted.level].some((one) => nameOf(one) === 'line-height' && one !== ownLine(parted.mark))
+    const its = isMixed && !isShifted ? ownLine(parted.mark) && !isSwitched ? ownLine(parted.mark)! : lineOf([...parted.mark.css, ...parted.level]) : undefined
+    if (its === null) return null
+    label = parted.write(withLine(parted.mark, its))
+  } else if (label && isSwitched) return null
+  if (!isSwitched || isExact) return { pieces: drawn, label }
+  if (isMixed) return { pieces: drawn, label, paragraphLine: 'line-height:0' }
+  // one size and face again: the paragraph has the line, that of the largest face in it
+  const single = lineOf([])
+  return single === null || letters.some((piece) => faceOf(piece.css)) ? null : { pieces: drawn, label, paragraphLine: single }
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
-import { drawRunFormat } from './fastDocViewFormatDrawing'
+import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
 
 // each as FastDocView draws it (format-drawing-scenario.mjs holds random ones against it)
 const LABEL = (style: string) => `<span class="list-marker" style="${style}"><span>1.</span></span>`
@@ -11,16 +11,35 @@ it.each([
   ['a break has no line under it', '<p>a<br>b</p>', 0, 3, { underline: true }, '<p><span style="text-decoration:underline;">a</span><br><span style="text-decoration:underline;">b</span></p>'],
   ['a run of several sizes keeps its line, before its look', '<p style="line-height:0;"><span style="line-height:1.15;">a b</span><span style="line-height:1.15;font-size:20pt;">c</span></p>', 1, 2, { bold: true },
     '<p style="line-height:0;"><span style="line-height:1.15;">a</span><span style="font-weight:bold;"> </span><span style="line-height:1.15;">b</span><span style="line-height:1.15;font-size:20pt;">c</span></p>'],
-  ['the only other size raised: how the paragraph\'s line is then, is not told', '<p style="line-height:0;"><span style="line-height:1.15;">a</span><span style="line-height:1.15;font-size:20pt;">c</span></p>', 1, 2, { vertAlign: 'superscript' }, null],
+  ['the only other size raised: the paragraph has the line again', '<p style="line-height:0;"><span style="line-height:1.15;">a</span><span style="line-height:1.15;font-size:20pt;">c</span></p>', 1, 2, { vertAlign: 'superscript' }, '<p style="line-height:1.15;">a<span style="vertical-align:super;font-size:smaller;line-height:0;" data-own-size="20">c</span></p>'],
+  ['another face raised, the other size stays', '<p style="line-height:0;"><span style="line-height:0.984;font-family:David;">a</span><span style="line-height:1.15;font-size:20pt;">c</span></p>', 0, 1, { vertAlign: 'superscript' }, '<p style="line-height:0;"><span style="vertical-align:super;font-size:smaller;line-height:0;font-family:David;">a</span><span style="line-height:1.15;font-size:20pt;">c</span></p>'],
   ['a link stays in its run', '<p>a<a href="#x">bc</a></p>', 0, 2, { italic: true }, '<p><span style="font-style:italic;">a</span><span style="font-style:italic;"><a href="#x">b</a></span><a href="#x">c</a></p>'],
   ['a list\'s label with the whole paragraph', `<p>${LABEL('min-width:18pt;')}ab</p>`, 0, 2, { bold: true }, `<p>${LABEL('font-weight:bold;min-width:18pt;')}<span style="font-weight:bold;">ab</span></p>`],
   ['not with a part of it', `<p>${LABEL('min-width:18pt;')}ab</p>`, 0, 1, { bold: true }, `<p>${LABEL('min-width:18pt;')}<span style="font-weight:bold;">a</span>b</p>`],
   ['one strike in place of two', '<p><span style="text-decoration:line-through;text-decoration-style:double;">a</span></p>', 0, 1, { strike: true }, '<p><span style="text-decoration:line-through;">a</span></p>'],
-  ['a raise taken away: the letters\' own size is not told', '<p><span style="vertical-align:super;font-size:smaller;line-height:0;">a</span></p>', 0, 1, { vertAlign: 'baseline' }, null],
+  ['a raise taken away', '<p><span style="vertical-align:super;font-size:smaller;line-height:0;">a</span></p>', 0, 1, { vertAlign: 'baseline' }, '<p>a</p>'],
+  ['a raise taken away among sizes: its own size, and its line', '<p style="line-height:0;"><span style="line-height:1.15;">a</span><span style="line-height:1.15;font-size:20pt;">c</span><span style="vertical-align:super;font-size:smaller;line-height:0;" data-own-size="16">b</span></p>', 2, 3, { vertAlign: 'baseline' }, '<p style="line-height:0;"><span style="line-height:1.15;">a</span><span style="line-height:1.15;font-size:20pt;">c</span><span style="line-height:1.15;font-size:16pt;">b</span></p>'],
+  ['a raise taken away that leaves runs of two sizes: each its line', '<p style="line-height:1.725;">a<span style="vertical-align:super;font-size:smaller;line-height:0;" data-own-size="20">b</span></p>', 1, 2, { vertAlign: 'baseline' }, '<p style="line-height:0;"><span style="line-height:1.725;">a</span><span style="line-height:1.725;font-size:20pt;">b</span></p>'],
+  ['a size under a raise is told on', '<p style="line-height:0;"><span style="line-height:1.725;">a</span><span style="line-height:1.725;font-size:20pt;color:red;">b</span></p>', 1, 2, { vertAlign: 'superscript' }, '<p style="line-height:1.725;">a<span style="vertical-align:super;font-size:smaller;line-height:0;color:red;" data-own-size="20">b</span></p>'],
+  ['a label whose level is bold too: the mark\'s alone goes', '<p><span class="list-marker" style="font-weight:bold;font-weight:bold;min-width:18pt;" data-level-css="1">1.</span>ab</p>', 0, 2, { bold: false }, '<p><span class="list-marker" style="font-weight:bold;min-width:18pt;" data-level-css="1">1.</span>ab</p>'],
 ] as const)('%s', (_, html, from, to, format, drawn) => { expect(drawRunFormat(html, from, to, format)).toBe(drawn) })
 
 it('a label takes the look of a range that goes on, not of one that only ends there', () => {
   const html = `<p>${LABEL('min-width:18pt;')}ab</p>`
   expect(drawRunFormat(html, 1, 2, { bold: true }, { goesOn: true })).toContain(LABEL('font-weight:bold;min-width:18pt;'))
   expect(drawRunFormat(html, 0, 2, { bold: true }, { comesFrom: true })).toContain(LABEL('min-width:18pt;'))
+})
+
+it('a line height that differs by less than shows is the same drawing', () => {
+  const runs = (line: string) => `<p style="line-height:0;"><span style="line-height:${line};">a</span></p>`
+  expect(isSameDrawing(runs('1.15'), runs('1.1499'))).toBe(true)
+  expect(isSameDrawing(runs('1.15'), runs('1.221'))).toBe(false)
+  expect(isSameDrawing('<p style="line-height:1.1499;">a</p>', '<p>a</p>')).toBe(true)
+  // spaces in the letters' look, a run of their own or not
+  const cut = '<p><span style="font-style:italic;">a</span><span style="line-height:0;font-style:italic;"> </span></p>'
+  expect(isSameDrawing(cut, '<p><span style="font-style:italic;">a </span></p>')).toBe(true)
+  expect(isSameDrawing(cut, '<p><span style="font-style:italic;">a</span><span style="font-size:20pt;font-style:italic;"> </span></p>')).toBe(false)
+  // a tab keeps its line after a run of spaces, as it does within one
+  expect(isSameDrawing('<p style="line-height:0;"><span style="line-height:1.1499;font-style:italic;">a \t</span></p>',
+    '<p style="line-height:0;"><span style="line-height:1.1499;font-style:italic;">a</span><span style="font-style:italic;"> </span><span style="line-height:1.1499;font-style:italic;">\t</span></p>')).toBe(true)
 })
