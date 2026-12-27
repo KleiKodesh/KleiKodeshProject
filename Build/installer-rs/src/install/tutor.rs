@@ -26,6 +26,10 @@ pub fn is_installed(layout: &Layout) -> bool {
     page(layout).exists()
 }
 
+pub fn has_desktop_shortcut(layout: &Layout) -> bool {
+    layout.has_shortcut(&SHORTCUT_NAMES, true)
+}
+
 pub fn register(layout: &Layout, desktop_shortcut: bool, english: bool) -> std::io::Result<()> {
     let edge = edge_app::edge_exe().ok_or_else(|| std::io::Error::other("Microsoft Edge was not found"))?;
     let arguments = edge_app::arguments(&page(layout));

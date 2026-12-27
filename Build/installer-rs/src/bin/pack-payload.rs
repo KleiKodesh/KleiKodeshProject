@@ -4,6 +4,7 @@
 //!                --tutor <typing tutor dist folder> --calendar <kleikodesh-calendar.exe>
 //!                --calendar-dll <kleikodesh_calendar.dll>
 //!                --out <KleiKodeshSetup.exe>
+//!   pack-payload --tutor-only --exe <bare exe> --tutor <folder with index.html> --out <setup.exe>
 //!
 //! Core files go to the archive root, the tutor under `TypingTutor\`, the calendar under `Calendar\`,
 //! the calendar library (shared with the service) in the root.
@@ -49,15 +50,17 @@ fn run() -> io::Result<()> {
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {name}")))
     };
-    let (exe, core, tutor, out) = (arg("--exe")?, arg("--core")?, arg("--tutor")?, arg("--out")?);
-    let calendar = arg("--calendar")?;
-    let calendar_dll = arg("--calendar-dll")?;
+    let (exe, tutor, out) = (arg("--exe")?, arg("--tutor")?, arg("--out")?);
+    let tutor_only = args.iter().any(|a| a == "--tutor-only");
 
     let mut files = Vec::new();
-    collect(&core, &core, "", &mut files)?;
+    if !tutor_only {
+        let core = arg("--core")?;
+        collect(&core, &core, "", &mut files)?;
+        files.push((arg("--calendar")?, r"Calendar\kleikodesh-calendar.exe".to_string()));
+        files.push((arg("--calendar-dll")?, "kleikodesh_calendar.dll".to_string()));
+    }
     collect(&tutor, &tutor, "TypingTutor", &mut files)?;
-    files.push((calendar, r"Calendar\kleikodesh-calendar.exe".to_string()));
-    files.push((calendar_dll, "kleikodesh_calendar.dll".to_string()));
     let total_bytes: u64 = files.iter().map(|(source, _)| fs::metadata(source).map(|m| m.len()).unwrap_or(0)).sum();
 
     // One handle from start to finish: copying the exe and reopening it to append lets
@@ -86,7 +89,7 @@ fn run() -> io::Result<()> {
         tar.finish()?;
     }
     let mut target = encoder.finish()?;
-    let footer = format::Footer { offset, total_bytes, file_count: files.len() as u64 };
+    let footer = format::Footer { offset, total_bytes, file_count: files.len() as u64, tutor_only };
     target.write_all(&footer.to_bytes())?;
 
     let size = fs::metadata(&out)?.len();

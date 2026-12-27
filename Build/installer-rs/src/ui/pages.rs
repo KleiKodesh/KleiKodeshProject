@@ -428,11 +428,14 @@ impl<'a> P<'a> {
         v.push(Node::rect().height(if app.updating { 6.0 } else { 12.0 }));
         let blurb_kitvei = self.tr("הספרייה כתוכנה עצמאית, בלי וורד", "The library as its own app, no Word needed");
         let blurb_tutor = self.tr("שיעורים, מקלדת וידיים על המסך", "Lessons, on-screen keyboard and hands");
-        let cards = vec![
+        let mut cards = vec![
             self.product_card(0, "addin", &app.products[0].title, "", &art::ADDIN_SLIDES, 0),
             self.product_card(1, "kitvei", &app.products[1].title, blurb_kitvei, &art::KITVEI_SLIDES, 1),
             self.product_card(2, "tutor", &app.products[2].title, blurb_tutor, &art::TUTOR_SLIDES, 2),
         ];
+        if app.tutor_only {
+            cards.drain(..2);
+        }
         v.push(Node::hbox(12.0, NONE, Align::Center, self.row(cards)).vstretch(0.0));
         if app.kitvei_installed && !app.kitvei_selected {
             v.push(self.kitvei_removal_notice(10.0));
@@ -442,7 +445,8 @@ impl<'a> P<'a> {
             v.push(self.divider());
         }
         v.push(Node::rect().height(if app.updating { 6.0 } else { 10.0 }));
-        if app.updating {
+        // A clean install removes everything: not from the tutor's own setup while other products are installed.
+        if app.updating && !app.beside_others() {
             v.push(self.clean_choice());
             v.push(Node::rect().height(6.0));
         }
@@ -705,9 +709,14 @@ impl<'a> P<'a> {
     fn progress(&self) -> Node<'a> {
         let app = self.app;
         let t = self.t;
-        let mut icons: Vec<Node> = app.products.iter().map(|p| self.icon(p.id, 40.0).opacity(if p.selected || p.installed { 1.0 } else { 0.25 })).collect();
+        let mut icons: Vec<Node> = app
+            .products
+            .iter()
+            .filter(|p| app.offered(p.id))
+            .map(|p| self.icon(p.id, 40.0).opacity(if p.selected || p.installed { 1.0 } else { 0.25 }))
+            .collect();
         // The standalone calendar is a Kitvei Hakodesh option, not a product row: shown when chosen.
-        if app.calendar_selected {
+        if app.calendar_selected && !app.tutor_only {
             icons.push(self.icon(crate::products::Product::CalendarApp.id(), 40.0));
         }
         let (bar, en) = (app.bar, self.en);

@@ -75,11 +75,21 @@ pub fn update_kind(installed: &str, new: &str) -> i32 {
 }
 
 pub fn save(layout: &Layout, products: &HashSet<Product>, version: &str) -> std::io::Result<()> {
+    save_products(layout, products)?;
     let reg = Hkcu::new(layout);
-    let ids: Vec<&str> = ALL.into_iter().filter(|p| products.contains(p)).map(Product::id).collect();
-    reg.set_str(STATE_KEY, "Products", &ids.join(","))?;
     reg.set_str(STATE_KEY, "Version", version)?;
     reg.set_str(STATE_KEY, "InstallerVariant", "AnyCPU")
+}
+
+pub fn has_saved_products(layout: &Layout) -> bool {
+    Hkcu::new(layout).get_str(STATE_KEY, "Products").is_some()
+}
+
+/// The typing tutor was added beside other installed products: only the list changes. Version and the
+/// "Apps & features" entry keep describing the setup that installed the others.
+pub fn save_products(layout: &Layout, products: &HashSet<Product>) -> std::io::Result<()> {
+    let ids: Vec<&str> = ALL.into_iter().filter(|p| products.contains(p)).map(Product::id).collect();
+    Hkcu::new(layout).set_str(STATE_KEY, "Products", &ids.join(","))
 }
 
 /// Names follow the install language.

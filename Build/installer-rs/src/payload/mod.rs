@@ -51,6 +51,11 @@ impl Payload {
         (footer.offset < len).then(|| Self { exe: file, exe_len: len, footer })
     }
 
+    /// This setup carries the typing tutor alone.
+    pub fn tutor_only(&self) -> bool {
+        self.footer.tutor_only
+    }
+
     /// Copies just the setup program (no payload) to `dest`: the small copy kept in the
     /// install folder that "Apps > Modify / Uninstall" runs.
     pub fn write_bare_exe(&self, dest: &Path) -> io::Result<()> {
