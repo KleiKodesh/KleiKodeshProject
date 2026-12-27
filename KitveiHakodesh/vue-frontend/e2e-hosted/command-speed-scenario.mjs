@@ -80,6 +80,8 @@ const COMMANDS = [
   { id: 'zoom in (tab strip)', scopes: ['caret'], strip: 'zoom-in', monaco: 'zoom', undoable: false },
   { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrow', undoable: false },
   { id: 'heading picked (side bar)', scopes: ['caret'], side: 'heading', monaco: 'reveal', undoable: false },
+  // its blocks are read from the file at the click; above they may still be held from the round before (its `calls` tell)
+  { id: 'heading picked, first jump (side bar)', scopes: ['caret'], side: 'heading', isFirstJump: true, monaco: 'reveal', undoable: false },
   { id: 'bold (keys)', scopes: RANGES, key: 'Control+b', monaco: 'mark' },
   { id: 'bold (ribbon)', scopes: ['word'], button: 'bold', monaco: 'mark' },
   { id: 'italic', scopes: RANGES, key: 'Control+i', monaco: 'mark' },
@@ -474,7 +476,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       return await timeCommand({
         page, rounds, type: command.key ? 'keydown' : command.strip === 'zoom-in' ? 'pointerdown' : 'click', firstFrame: command.firstFrame,
         undoable: how === 'undo' && command.undoable !== false, undoesLast: view === 'flow' || how === 'undo',
-        select: async () => { if (command.side) { await scrollTo(top); await settled() } await select(scope) },
+        select: async () => {
+          // a first jump: the page's block cache (800, the farthest from the reader go first) filled from other places
+          if (command.isFirstJump) for (const place of [5_000, 10_000, 15_000, 20_000, 25_000, 30_000]) { await scrollTo(place); await settled() }
+          if (command.side) { await scrollTo(top); await settled() }
+          await select(scope)
+        },
         prepare: press(command, scope),
         beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
         cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : command.strip || command.undoable === false ? cleanups[command.strip] : view === 'pages' ? afterPagesRound(how, top, command.note) : undefined,
