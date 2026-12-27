@@ -8,12 +8,15 @@
  */
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useEventListener } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import ClockWidget from '@/components/ClockWidget.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import ServiceUnavailableBanner from '@/components/ServiceUnavailableBanner.vue'
 import HomePageDateBar from '@/features/home/HomePageDateBar.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useTabStore } from '@/stores/tabStore'
@@ -25,6 +28,8 @@ const SetupWizard = defineAsyncComponent(() => import('@/features/settings/Setup
 
 const { t } = useI18n()
 const windowKey = useAppWindowKey()
+const hostWindow = useHostWindow()
+const shortcuts = useShortcutsStore()
 const settingsStore = useSettingsStore()
 const bookViewStore = useBookViewStore()
 const tabStore = useTabStore()
@@ -60,6 +65,25 @@ const closePromptKey = computed(() => {
   return tabId && visibleKeys.value.includes(key) ? key : focusKey.value
 })
 const longWait = computed(() => bookViewStore.longWaitShown)
+// F6 goes to the strip's button and back (VS Code: navigationActions.ts, Focus Next Part, to the status bar among them); with no strip the key is nobody's.
+const stripButton = ref<HTMLButtonElement | null>(null)
+let focusedBefore: HTMLElement | null = null
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  const button = stripButton.value
+  if (!button || !shortcuts.is('nav.nextPart', event)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const active = hostWindow.document.activeElement as HTMLElement | null
+  if (active === button) focusedBefore?.focus({ preventScroll: true })
+  else {
+    focusedBefore = active
+    button.focus()
+  }
+}, { capture: true })
+function stopWait() {
+  if (hostWindow.document.activeElement === stripButton.value) focusedBefore?.focus({ preventScroll: true })
+  longWait.value?.stop()
+}
 const showClosePrompt = computed(() => !!pdfClosePending.value && closePromptKey.value === windowKey)
 
 const pdfCloseDesc = computed(() => {
@@ -121,26 +145,21 @@ const pdfCloseDesc = computed(() => {
   />
   <div v-if="longWait?.isBeside && focusKey === windowKey" class="long-wait-strip" role="status">
     <span>{{ t(longWait.title === 'saving' ? 'app.savingLong' : 'app.revertingLong') }}</span>
-    <button class="dlg-btn" @click="longWait.stop()">{{ t('components.cancel') }}</button>
+    <!-- Enter here presses this button: not the answer of a question that is up (ConfirmDialog.vue listens on the window). -->
+    <button ref="stripButton" class="dlg-btn" @keydown.enter.stop @click="stopWait">{{ t('components.cancel') }}</button>
   </div>
 </template>
 
 <style scoped>
-/* Over a dialog's backdrop too (DialogShell.vue: 9999), at the window's foot, where it covers no question. */
+/* A row of its own at the window's foot, as the status bar's: the page and a question over it end above it (useAppOverlayArea.ts), however short the window. */
 .long-wait-strip {
-  position: fixed;
-  inset-inline: 0;
-  bottom: 12px;
-  z-index: 10001;
-  width: fit-content;
-  max-width: calc(100vw - 24px);
-  margin-inline: auto;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border-color);
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 12px;

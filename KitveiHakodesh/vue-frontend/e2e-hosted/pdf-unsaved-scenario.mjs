@@ -401,6 +401,56 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
   }, 180_000)
 
   const fresh = () => fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
+  await check('the wait shown at the foot of the window: F6 goes to its Cancel and back, and it covers no question, in a very short window either', async () => {
+    const tab = await open(), size = page.viewportSize()
+    await addNote('לשאלה', 200)
+    await page.evaluate(() => { window.__khTest.bookViewStore.longWait = { title: 'saving', files: [{ asksUser: () => true }], stop: () => { window.__khTest.bookViewStore.longWait = null } } })
+    const strip = page.locator('.long-wait-strip')
+    try {
+      await strip.waitFor({ timeout: 10_000 })
+      const isOnCancel = () => page.evaluate(() => !!document.activeElement?.closest('.long-wait-strip'))
+      await page.locator('.pdf-reader-scroller').focus()
+      await page.keyboard.press('F6')
+      must(await isOnCancel(), 'F6 did not go to it')
+      await page.keyboard.press('F6')
+      must(await page.evaluate(() => document.activeElement?.classList.contains('pdf-reader-scroller')), 'F6 did not go back')
+      await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+      await page.locator('.dlg-card:visible').waitFor({ timeout: 10_000 })
+      for (const [width, height] of [[1280, 800], [320, 240]]) {
+        await page.setViewportSize({ width, height })
+        await sleep(300)
+        const [bar, card] = [await strip.boundingBox(), await page.locator('.dlg-card:visible').boundingBox()]
+        if (process.env.RIG_SHOT) await page.screenshot({ path: `${process.env.RIG_SHOT}-${width}.png` })
+        must(await page.locator('.dlg-card .dlg-btn:visible').evaluateAll((all, top) => all.every((one) => one.getBoundingClientRect().bottom <= top + 1), bar.y), `at ${width}x${height} a button is behind it`)
+        must(card.y + card.height <= bar.y + 1, `at ${width}x${height} it stands over the question: ${JSON.stringify({ bar, card })}`)
+      }
+      await page.keyboard.press('F6')
+      must(await isOnCancel(), 'F6 did not go to it from the question')
+      await page.keyboard.press('Enter')
+      await strip.waitFor({ state: 'detached', timeout: 5_000 })
+      must(await dialog.count() > 0, 'the question went with it')
+      must(await page.evaluate(() => !!document.activeElement?.closest('.dlg-card')), 'the focus did not go back to the question')
+    } finally { await page.setViewportSize(size); await page.evaluate(() => { window.__khTest.bookViewStore.longWait = null }) }
+    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 5_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return 'F6 there and back, no question covered'
+  }, 180_000)
+
+  await check('PDF: "Don\'t save" on two tabs and the file gone meanwhile: both close', async () => {
+    fresh()
+    const other = await page.evaluate(() => window.__khTest.tabStore.openTab({ route: '/settings', title: 'other' }).id)
+    const tab = await open()
+    await addNote('נעלם', 200)
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    fs.renameSync(file, `${file}.away`)
+    try {
+      await page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), [tab, other])
+      await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
+      await waitFor('both closed', async () => !(await isOpen(tab)) && !(await isOpen(other)), 15_000)
+    } finally { fs.renameSync(`${file}.away`, file) }
+    return 'closed'
+  }, 180_000)
+
   const closeTab = async (tab) => {
     await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
     await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)

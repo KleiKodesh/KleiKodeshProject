@@ -416,6 +416,7 @@
     "closeAllTabs": "Close all tabs",
     "navigation": "Navigation",
     "focusTheSearchBar": "Focus the search bar",
+    "focusNextPart": "Move to the message at the foot of the window, and back",
     "rightArrow": "Right arrow",
     "goBackInHistory": "Go back in history",
     "leftArrow": "Left arrow",

@@ -628,6 +628,8 @@ if (props.tabId) {
       organizerDirty.value = false
       await draft.discardDraft()
       await openFromDisk()
+      // (an opening tells of its failure in the page, it does not throw)
+      if (!props.url || pdf.loadError.value) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
     },
     asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {

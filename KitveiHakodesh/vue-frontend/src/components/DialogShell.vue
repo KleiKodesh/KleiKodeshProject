@@ -81,7 +81,8 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   border-radius: 8px;
   padding: 20px 20px 14px;
   max-width: calc(100vw - 32px);
-  max-height: min(80vh, calc(100vh - 32px));
+  /* never past the area an overlay may cover (app-overlay-area), which a very short window makes smaller than these */
+  max-height: min(80vh, calc(100vh - 32px), 100%);
   overflow: auto;
   scrollbar-width: thin;
   box-sizing: border-box;

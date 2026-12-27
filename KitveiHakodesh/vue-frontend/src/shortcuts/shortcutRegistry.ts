@@ -87,6 +87,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'nav.home', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyG'], label: L + 'goToHomePage' },
   { id: 'nav.mainMenu', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyM'], label: L + 'openMainMenu' },
   { id: 'nav.sidebar', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+KeyM'], label: L + 'showHideSidebar' },
+  { id: 'nav.nextPart', group: 'navigation', scope: 'app', defaults: ['F6'], label: L + 'focusNextPart' },
   { id: 'nav.workspaces', group: 'navigation', scope: 'pane', defaults: ['F8'], label: L + 'openWorkspaces' },
   { id: 'workspaces.rename', group: 'navigation', scope: 'workspaceList', defaults: ['F2'], label: L + 'renameWorkspaceInList', fixed: true },
   { id: 'workspaces.delete', group: 'navigation', scope: 'workspaceList', defaults: ['Delete'], label: L + 'deleteWorkspaceInList', fixed: true },

@@ -56,6 +56,7 @@ async function localFileHost(page, file) {
   // each opening has an address of its own: LOCAL and the file's path, in one part
   const fileOf = (address) => Buffer.from(new URL(address).pathname.split('/').pop().replace(/^\d+-|\.pdf$/g, ''), 'hex').toString()
   await page.route(`${LOCAL}**`, (route) => {
+    if (!fs.existsSync(fileOf(route.request().url()))) return route.fulfill({ status: 404, body: '', headers: { 'Access-Control-Allow-Origin': '*' } })
     const bytes = fs.readFileSync(fileOf(route.request().url())), headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Expose-Headers': 'Content-Range' }
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range ?? '') ?? []
     if (from === undefined) return route.fulfill({ body: bytes, contentType: 'application/pdf', headers })
