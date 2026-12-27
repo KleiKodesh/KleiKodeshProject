@@ -105,7 +105,7 @@ const serviceBuildDir = aot || builtDir
 const hostDir = path.join(root, 'host')
 const log = (msg) => console.log(`[rig ${new Date().toISOString().slice(11, 19)}] ${msg}`)
 const started = [] // { name, child }
-const { check, waitFor, refuseGivenUp, connector, readyPage, results } = makeRigTools(log)
+const { check, waitFor, refuseGivenUp, connector, readyPage, runAgainAfterHang, results } = makeRigTools(log)
 let toratFixtures = null // the Torat Emet scenario's fake Documents tree (made in main, before the service starts)
 
 function idle(child) {
@@ -391,7 +391,7 @@ async function main() {
   }
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
-  await attachAndRun(port, async (page, consoleErrors, connectAgain) => {
+  const runAll = async (page, consoleErrors, connectAgain) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), cases: replaceCases(option('--cases', 'plain')), profileTo: option('--profile', null) })
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
@@ -407,7 +407,14 @@ async function main() {
     }
     if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
     if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
+  }
+  let runPort = port
+  if (editorScenario === 'pdf-unsaved') await runAgainAfterHang(() => attachAndRun(runPort, runAll), async () => {
+    stopProcess('host')
+    runPort = await freePort()
+    startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(runPort) })
   })
+  else await attachAndRun(port, runAll)
 
   if (issueChecks) {
     // The app as the reader starts it: test mode alone shows the page host itself, with no window of the page's own.
