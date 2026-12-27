@@ -2,7 +2,8 @@
 /**
  * Word's Columns dialog (Layout > Columns > More Columns, "Apply to: This section"): number of columns, line between, equal column
  * width, and each column's width and the space after it when they are not equal. Lengths in cm (Hebrew) or inches (English), kept in
- * twips. With columns of their own widths a typed one is made up for by its neighbour, as in LibreOffice's Columns dialog (`typed`).
+ * twips. What is typed always fits, as in LibreOffice's Columns dialog (sw/source/ui/frmdlg/column.cxx): no more columns than have room beside the spacing
+ * (`mostColumns`), no more spacing than leaves each column its least width (`mostSpace`), a width typed made up for by its neighbour (`typed`).
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -16,7 +17,6 @@ const { t, locale } = useI18n()
 /** Word's Columns dialog allows 45 (FastDocView DocxSetColumns.MaxColumns); LibreOffice's least column width MINLAY is 23 twips. */
 const MAX_COLUMNS = 45
 const MIN_WIDTH = 23
-const MAX_SPACE = 31680
 const perUnit = computed(() => (locale.value === 'he' ? 1440 / 2.54 : 1440))
 const unit = computed(() => t(locale.value === 'he' ? 'fastDocView.columnsGroup.cm' : 'fastDocView.columnsGroup.inch'))
 const shown = (twips: number) => Math.round((twips / perUnit.value) * 100) / 100
@@ -45,13 +45,20 @@ function evenColumns(n: number, spaceTwips: number) {
 function columnOf(width: number, spaceTwips: number) {
   return { width: shown(width), space: shown(spaceTwips), kept: { width, space: spaceTwips } }
 }
-watch(typedSpace, (typed) => { space.value = Math.max(0, lengthOf(typed, keptSpace)) }, { flush: 'sync' })
-const setSpace = (twips: number) => { keptSpace = space.value = twips; typedSpace.value = shown(twips) }
+/** The most spacing `n` columns leave room for (LibreOffice SwColumnPage::GapModify, nMaxGap). */
+const mostSpace = (n: number) => (n < 2 ? Infinity : Math.max(0, Math.floor((props.textWidth - n * MIN_WIDTH) / (n - 1))))
+/** The file's own spacing stays as it is, one that has no room too. */
+const fitting = (twips: number) => (twips === props.current.space && count.value === props.current.count ? twips : Math.max(0, Math.min(mostSpace(count.value), twips)))
+watch(typedSpace, (typed) => { space.value = fitting(lengthOf(typed, keptSpace)) }, { flush: 'sync' })
+const setSpace = (twips: number) => { keptSpace = space.value = fitting(twips); typedSpace.value = shown(space.value) }
 const showSpace = () => { setSpace(space.value) }
 /** The gap shown first in columns of their own widths: the spacing of what is made of them. */
 const takeFirstGap = () => { setSpace(spaceOf(columns.value[0]!)) }
 
-const countOf = (typed: number) => Math.min(MAX_COLUMNS, Math.max(1, Math.round(typed)))
+/** The most columns there are, by the spacing between them (LibreOffice SwColumnPage::ResetColWidth, m_xCLNrEdt set_max). */
+const mostColumns = computed(() => Math.max(1, Math.min(MAX_COLUMNS, Math.floor(props.textWidth / ((equal.value || count.value < 2 ? space.value : spaceOf(columns.value[0]!)) + MIN_WIDTH)))))
+/** The file's own number is never too many (SwColumnPage::Reset). */
+const countOf = (typed: number) => (Math.round(typed) === props.current.count ? props.current.count : Math.min(mostColumns.value, Math.max(1, Math.round(typed))))
 watch(typedCount, (typed) => { if (typeof typed === 'number' && typed >= 1) count.value = countOf(typed) })
 /** Left: the field shows the count the columns have (LibreOffice's spin field formats what was typed when the focus leaves it). */
 const showCount = () => { typedCount.value = count.value }
@@ -73,11 +80,14 @@ const spaceOf = (column: ColumnFields) => lengthOf(column.space, column.kept.spa
 
 /** The widths and spaces when the field typed in took the focus: each number typed is counted from these, so half a number leaves nothing behind. */
 let before: { widths: number[]; spaces: number[] } | null = null
+const twipsOf = (list: ColumnFields[]) => ({ widths: list.map(widthOf), spaces: list.map(spaceOf) })
 function beginTyping() {
   const widths = columns.value.map(widthOf), spaces = columns.value.map(spaceOf), last = widths.length - 1
   // what the file leaves of the text width, or has too much, is the last column's (LibreOffice sw/source/writerfilter/dmapper/PropertyMap.cxx
   // SectionPropertyMap::ApplyColumnProperties)
   widths[last] = props.textWidth - widths.slice(0, last).reduce((sum, width, i) => sum + width + spaces[i]!, 0)
+  // (a file whose widths leave it nothing: laid out evenly)
+  if (widths[last]! < MIN_WIDTH) { before = twipsOf(evenColumns(last + 1, Math.min(spaces[0]!, mostSpace(last + 1)))); return }
   before = { widths, spaces }
 }
 /**
@@ -122,21 +132,7 @@ const result = computed<FastDocViewColumns>(() => {
   }
 })
 
-const fits = computed(() => {
-  const r = result.value
-  const { current } = props
-  if (r.widths === current.widths || (r.count === current.count && r.space === current.space && r.widths.length + current.widths.length === 0)) return true      // the file's own
-  if (r.count < 1 || r.count > MAX_COLUMNS) return false
-  // no more than a paper side Word writes (FastDocView DocxSetPageSetup.MaxPageSide), but for the file's own
-  if (r.widths.length === 0 && r.space !== props.current.space && r.space > MAX_SPACE) return false
-  if (r.widths.length === 0) return r.count === 1 || (props.textWidth - r.space * (r.count - 1)) / r.count >= MIN_WIDTH
-  if (!r.widths.every((width) => width >= MIN_WIDTH) || !r.spaces.every((s) => s >= 0)) return false
-  // the widths and spaces fill the text width (FastDocView DocxSetColumns.ThrowIfInvalid refuses more, WidthTolerance aside)
-  return r.widths.reduce((sum, width) => sum + width, 0) + r.spaces.reduce((sum, s) => sum + s, 0) <= props.textWidth + MAX_COLUMNS
-})
-
 function ok() {
-  if (!fits.value) return
   emit('apply', result.value)
 }
 </script>
@@ -147,7 +143,7 @@ function ok() {
     <div class="columns-dialog" @keydown.stop @keydown.enter.prevent="!$event.isComposing && ok()">
       <label class="columns-row">
         <span>{{ t('fastDocView.columnsGroup.count') }}</span>
-        <input ref="countField" v-model.number="typedCount" type="number" min="1" :max="MAX_COLUMNS" data-test="columns-count" @change="showCount" @blur="showCount" />
+        <input ref="countField" v-model.number="typedCount" type="number" min="1" :max="Math.max(mostColumns, current.count)" data-test="columns-count" @change="showCount" @blur="showCount" />
       </label>
       <label class="columns-row check">
         <input v-model="separator" type="checkbox" :disabled="count < 2" data-test="columns-separator" />
@@ -160,7 +156,7 @@ function ok() {
       </label>
       <label v-if="equal || count < 2" class="columns-row">
         <span>{{ t('fastDocView.columnsGroup.spacing') }} ({{ unit }})</span>
-        <input v-model.number="typedSpace" type="number" min="0" step="0.01" data-test="columns-spacing" @change="showSpace" @blur="showSpace" />
+        <input v-model.number="typedSpace" type="number" min="0" step="0.01" :disabled="count < 2" data-test="columns-spacing" @change="showSpace" @blur="showSpace" />
       </label>
       <table v-else class="columns-table">
         <thead><tr><th>#</th><th>{{ t('fastDocView.columnsGroup.width') }} ({{ unit }})</th><th>{{ t('fastDocView.columnsGroup.spacing') }} ({{ unit }})</th></tr></thead>
@@ -172,12 +168,11 @@ function ok() {
           </tr>
         </tbody>
       </table>
-      <p v-if="!fits" class="columns-error" role="alert">{{ t('fastDocView.columnsGroup.noFit') }}</p>
     </div>
     <template #actions>
       <div class="dlg-actions">
         <button class="dlg-btn" @click="emit('close')">{{ t('components.cancel') }}</button>
-        <button class="dlg-btn primary" :disabled="!fits" data-test="columns-ok" @click="ok">{{ t('fastDocView.font.ok') }}</button>
+        <button class="dlg-btn primary" data-test="columns-ok" @click="ok">{{ t('fastDocView.font.ok') }}</button>
       </div>
     </template>
   </DialogShell>
@@ -190,5 +185,4 @@ function ok() {
 .columns-row input[type='number'], .columns-table input { width: 80px; height: 26px; box-sizing: border-box; padding: 0 6px; border: 1px solid var(--border-color); border-radius: 4px; background: var(--bg-primary); color: var(--text-primary); }
 .columns-table { width: 100%; border-collapse: collapse; }
 .columns-table th, .columns-table td { padding: 2px 4px; text-align: start; font-weight: normal; }
-.columns-error { margin: 0; font-size: 12px; color: var(--text-secondary); }
 </style>

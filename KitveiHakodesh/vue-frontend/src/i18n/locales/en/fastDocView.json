@@ -535,7 +535,6 @@
     "spacing": "Spacing",
     "width": "Width",
     "cm": "cm",
-    "inch": "in",
-    "noFit": "The columns do not fit in the text width."
+    "inch": "in"
   }
 }

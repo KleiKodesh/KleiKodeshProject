@@ -138,18 +138,37 @@ describe('Layout > Columns > More Columns', () => {
     expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 2, space: 360, widths: [4500, 4500], spaces: [360, 0] }))
   })
 
-  it('keeps the last spacing typed while the field is empty, and refuses one wider than any paper', async () => {
+  it('one column: the spacing and the line are grey, the spacing stays for more columns, as LibreOffice (column.cxx UpdateCols)', async () => {
     const at = await open(columnsOf({ count: 1, space: 700 }))
     await at.more()
-    const field = at.find<HTMLInputElement>('columns-spacing')
-    await at.type(field, '')
-    expect(field.value).toBe('')
+    expect([at.find<HTMLInputElement>('columns-spacing').disabled, at.find<HTMLInputElement>('columns-separator').disabled]).toEqual([true, true])
+    await at.type(at.find<HTMLInputElement>('columns-count'), '2')
+    expect(at.find<HTMLInputElement>('columns-spacing').disabled).toBe(false)
     at.find('columns-ok').click()
     await settle()
-    expect(at.applied.pop()!.columns!.space).toBe(700)
-    await at.more()
-    await at.type(at.find<HTMLInputElement>('columns-spacing'), '99')
-    expect(at.find<HTMLButtonElement>('columns-ok').disabled).toBe(true)
+    expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 2, space: 700 }))
+  })
+
+  it('what is typed always fits: the most columns by the spacing, the most spacing by the columns, as LibreOffice (column.cxx ResetColWidth, GapModify)', async () => {
+    const cases: [Partial<FastDocViewColumns>, string, string, string, Partial<FastDocViewColumns>][] = [
+      [{ count: 2 }, 'columns-spacing', '99', '6.47', { count: 2, space: 9360 - 2 * 23 }],
+      [{ count: 3 }, 'columns-spacing', '99', '3.23', { count: 3, space: Math.floor((9360 - 3 * 23) / 2) }],
+      [{ count: 2 }, 'columns-count', '99', '12', { count: Math.floor(9360 / (720 + 23)) }],
+      [{ count: 2, space: 0 }, 'columns-count', '99', '45', { count: 45, space: 0 }],
+    ]
+    for (const [file, field, typed, shown, asked] of cases) {
+      const at = await open(columnsOf(file))
+      await at.more()
+      const input = at.find<HTMLInputElement>(field)
+      await at.type(input, typed)
+      input.dispatchEvent(new Event('blur'))
+      await settle()
+      expect(input.value).toBe(shown)
+      expect(at.find<HTMLButtonElement>('columns-ok').disabled).toBe(false)
+      at.find('columns-ok').click()
+      await settle()
+      expect(at.applied.pop()!.columns).toEqual(columnsOf(asked))
+    }
   })
 
   it('gives the spacing back when it is deleted a letter at a time, or typed again as it was', async () => {
@@ -170,18 +189,6 @@ describe('Layout > Columns > More Columns', () => {
     at.find('columns-ok').click()
     await settle()
     expect(at.applied.pop()!.columns).toEqual(columnsOf({ count: 3, space: 360, widths: [2880, 2880, 2880], spaces: [360, 360, 0] }))
-  })
-
-  it('keeps a spacing typed at one column when the number goes up again', async () => {
-    const at = await open(columnsOf({ count: 2, space: 720, widths: [6000, 3000], spaces: [360, 0] }))
-    await at.more()
-    const count = at.find<HTMLInputElement>('columns-count')
-    await at.type(count, '1')
-    await at.type(at.find<HTMLInputElement>('columns-spacing'), '1')
-    await at.type(count, '3')
-    at.find('columns-ok').click()
-    await settle()
-    expect(at.applied.pop()!.columns!.spaces).toEqual([1440, 1440, 0])
   })
 
   it.each([[4, 2400], [60, 10]])('takes a line between %i columns the file has %i twips apart, though they do not fit', async (count, space) => {
