@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
 import { useVsCodeFind, wordAt } from './useVsCodeFind'
 import { parseSearch, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
-import { comparePlaces, isEmptyRange, isTableText, JoinedBlocks, linesText, matchesInBlock, nextInBlock, type FindChange, type FindMatch, type FindPlace, type FindRange } from './vsCodeFindPlaces'
+import { comparePlaces, EDGES, isEmptyRange, isTableText, JoinedBlocks, linesText, matchesInBlock, nextInBlock, type FindChange, type FindMatch, type FindPlace, type FindRange } from './vsCodeFindPlaces'
 
 vi.mock('@/composables/detachedWindow/hostWindow', () => ({ useHostWindow: () => ({}) }))
 
 const at = (block: number, offset: number): FindPlace => ({ block, offset })
 const range = (block: number, start: number, end: number, endBlock = block): FindRange => ({ start: at(block, start), end: at(endBlock, end) })
+/** The ends of a block that is a paragraph, a table, or has no text. */
+const edgesOf = (text: string | null) => (text === null ? EDGES.none : isTableText(text) ? EDGES.marks : EDGES.paragraph)
 const stoppedError = new Error('stopped')
 const notReadError = new Error('not read')
 let scope: EffectScope | null = null
@@ -49,7 +51,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
   /** The blocks from `start` to `end` as the service joins them for an expression with a line end in it. */
   const joinedBlocks = (search: VsCodeSearch, start: FindPlace, end: FindPlace) => {
     const joined = new JoinedBlocks(search, start.block, start.offset)
-    for (let block = start.block; block <= Math.min(end.block, doc.blocks.length - 1); block++) joined.add({ text: doc.blocks[block] ?? null, marks: options.marks?.[block] ?? null }, block === end.block ? end.offset : Infinity)
+    for (let block = start.block; block <= Math.min(end.block, doc.blocks.length - 1); block++) joined.add({ text: doc.blocks[block] ?? null, marks: options.marks?.[block] ?? null, edges: edgesOf(doc.blocks[block] ?? null) }, block === end.block ? end.offset : Infinity)
     return joined
   }
   /** A step at the match without an end: what ends it, as its time does in the service. */
@@ -61,10 +63,10 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       if (doc.isFailing || doc.isOpenFailing) throw new Error('no answer')
       doc.reads++
       const texts = doc.blocks.slice(from, from + Math.min(max, options.step ?? Infinity))
-      const next = from + texts.length
+      const next = from + texts.length, edges = texts.map(edgesOf)
       const reachedEnd = next >= doc.blocks.length
       if (containing !== undefined) texts.forEach((text, i) => { if (!text?.toLowerCase().includes(containing.toLowerCase()) && !text?.includes('\u00ad')) texts[i] = null })
-      return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), nextBlock: reachedEnd ? -1 : next, reachedEnd }
+      return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), edges, nextBlock: reachedEnd ? -1 : next, reachedEnd }
     },
     // the service's answers, made with the page's own matcher (the two are held against each other elsewhere)
     plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit, more) => {
@@ -468,8 +470,10 @@ describe('useVsCodeFind', () => {
     find.toggle('isRegex', false)
     await type('one$')
     expect(find.matchCount.value).toBe(4)
+    // a paragraph's end inside a cell alone: none at a cell's, nor right before the table (Word: the same)
     await type('\\n')
-    expect(find.matchCount.value).toBe(2)
+    expect(find.matchCount.value).toBe(1)
+    expect(find.currentMatch.value ?? doc.selection).toMatchObject({ start: at(1, 5), end: at(1, 6) })
     await type('one')
     find.replaceText.value = '1'
     await find.replaceAll()

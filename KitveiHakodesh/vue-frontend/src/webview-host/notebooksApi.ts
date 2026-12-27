@@ -469,13 +469,15 @@ export async function fastDocViewFind(documentId: string, options: FastDocViewFi
 export interface FastDocViewFindTexts {
   texts: (string | null)[]
   marks: (number[] | null)[]
+  /** What stands at each one's ends (vsCodeFindPlaces.ts EDGES). */
+  edges: number[]
   nextBlock: number
   reachedEnd: boolean
 }
 
 /** One bounded step of the page's own find: the texts of up to `maxBlocks` blocks (the service caps it at 2000) from `fromBlock`; with `containing` only those that have it (case aside). */
 export async function fastDocViewFindTexts(documentId: string, fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts> {
-  return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], nextBlock: -1, reachedEnd: true }
+  return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true }
 }
 
 /** A text or an expression to find (a text over lines is sent as an expression); a text with the case aside: only ASCII letters and texts of one case (vsCodeFind.ts `inService`). */

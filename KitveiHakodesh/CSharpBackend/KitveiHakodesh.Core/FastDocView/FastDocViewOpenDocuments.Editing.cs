@@ -377,12 +377,13 @@ public sealed class FastDocViewFindTextsArgs
     public string? Containing { get; set; }
 }
 
-/// <summary>The texts of consecutive blocks (FastDocView DocxFindTexts): null for a block without text to edit; its note marks as [start, end, ...], null for none.</summary>
+/// <summary>The texts of consecutive blocks (FastDocView DocxFindTexts): null for a block without text to edit; its note marks as [start, end, ...], null for none; and what stands at its ends (DocxFindEdges).</summary>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed class FastDocViewFindTexts
 {
     public string?[] Texts { get; set; } = [];
     public int[]?[] Marks { get; set; } = [];
+    public int[] Edges { get; set; } = [];
     public int NextBlock { get; set; }
     public bool ReachedEnd { get; set; }
 }
@@ -1229,7 +1230,7 @@ public sealed partial class FastDocViewOpenDocuments
         Use(args.DocumentId, document =>
         {
             DocxFindTexts found = Editable(document).FindTexts(args.FromBlock, Math.Min(Math.Max(0, args.MaxBlocks), MaxBlocksPerSearch), args.Containing is { Length: > 0 } containing ? containing : null);
-            return new FastDocViewFindTexts { Texts = found.Texts, Marks = found.Marks, NextBlock = found.NextBlock, ReachedEnd = found.ReachedEnd };
+            return new FastDocViewFindTexts { Texts = found.Texts, Marks = found.Marks, Edges = Array.ConvertAll(found.Edges, edges => (int)edges), NextBlock = found.NextBlock, ReachedEnd = found.ReachedEnd };
         });
 
     /// <summary>How long one step of <see cref="FindPlain"/> searches: an edit made meanwhile waits for it.</summary>

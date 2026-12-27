@@ -1244,7 +1244,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** Consecutive blocks' texts for the page's own find, as the edits queued before left them (in the same queue as `find`). */
   function findTexts(fromBlock: number, maxBlocks: number, containing?: string) {
     return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindTexts(id, fromBlock, maxBlocks, containing))).value
-      : { texts: [], marks: [], nextBlock: -1, reachedEnd: true })
+      : { texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true })
   }
 
   /** A step of the page's own find, searched in the service (in the same queue as `find`): over soon (50 ms for a match, whatever it takes), so what is queued behind it goes on. */
@@ -1397,7 +1397,7 @@ export function useNotebookDocument() {
     findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
     findPlain: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore) =>
       shared.value?.findPlain(more?.replaceText === undefined ? finder : `${finder} replace`, find, fromBlock, fromOffset, endBlock, endOffset, limit, more) ?? Promise.resolve({ places: [], nextBlock: -1 }),
-    findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
+    findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
       view.shapeOf = hooks.shapeOf

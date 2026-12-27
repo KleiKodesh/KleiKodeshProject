@@ -33,7 +33,7 @@ import { editTiming } from './editTrail'
 import { escapeRegExpCharacters, escapeReplaceText, parseSearch, propertiesOf, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
 import {
   addChange, changedBlocks, comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
-  firstBlockFrom, samePlace, sameRange, type BlockChange, type FindBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
+  firstBlockFrom, samePlace, sameRange, type BlockChange, type JoinedBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
 } from './vsCodeFindPlaces'
 
 /** findModel.ts MATCHES_LIMIT. */
@@ -154,12 +154,12 @@ export function useVsCodeFind(options: {
   let hasFailed = false
 
   /** The blocks first..last in order, a step at a time; `visit` returning false ends it. */
-  async function eachBlock(first: number, last: number, isCurrent: () => boolean, visit: (block: number, content: FindBlock) => boolean | void, containing: string | null = null): Promise<void> {
+  async function eachBlock(first: number, last: number, isCurrent: () => boolean, visit: (block: number, content: JoinedBlock) => boolean | void, containing: string | null = null): Promise<void> {
     for (let from = first; from <= last;) {
       const step = await options.texts(from, Math.min(BLOCKS_PER_STEP, last - from + 1), containing ?? undefined)
       if (!isCurrent()) throw new Superseded()
       for (let i = 0; i < step.texts.length; i++)
-        if (visit(from + i, { text: step.texts[i] ?? null, marks: step.marks[i] ?? null }) === false) return
+        if (visit(from + i, { text: step.texts[i] ?? null, marks: step.marks[i] ?? null, edges: step.edges[i]! }) === false) return
       if (step.reachedEnd || step.nextBlock <= from) return
       from = step.nextBlock
     }
