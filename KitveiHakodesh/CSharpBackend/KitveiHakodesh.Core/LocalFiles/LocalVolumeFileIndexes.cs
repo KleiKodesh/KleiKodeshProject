@@ -515,7 +515,7 @@ public sealed class LocalVolumeFileIndexes : IDisposable
     /// <summary>
     /// The NTFS change journal path (administrator, NTFS; the volume opened by its GUID, never by its letter): the records since the
     /// saved cursor, worked out by <see cref="LocalFileIndexJournalBatch"/> (only the folders above what changed are looked up, and a
-    /// moved folder is listed). Unavailable without
+    /// moved folder is listed; also one above a chosen folder: when that is renamed, the files of the chosen folder go). Unavailable without
     /// rights. WalkNeeded the first time (no cursor) and when the journal was recreated or wrapped past the cursor: the walk owed
     /// is marked (<paramref name="walkNeededFile"/>) BEFORE a fresh cursor is saved, so a walk cut short is resumed or redone, and
     /// the caller walks it - the windowed walk, never the volume's whole MFT in memory.

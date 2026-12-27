@@ -372,7 +372,12 @@ internal static class LocalFileIndexJournalBatch
         private static bool IsRoot(ulong folder) => (folder & LocalFileIndexMftCrawler.RecordNumber) == LocalFileIndexMftCrawler.RootFrn;
 
         /// <summary>Looks up the folders that the batch needs, all of one depth together in the order of the file table: neighbours come
-        /// from the same clusters. (A folder met later is looked up then.)</summary>
+        /// from the same clusters. (A folder met later is looked up then.)
+        /// <para>Measured on a cold drive with 1.4 million records (a GitHub runner's C:, branch wip/journal-probe-cold): 10,000 anywhere
+        /// with the folders above them took 47 s in this order and 89 s in no order; one read of the whole table, 38 s; the same
+        /// lookups warm, 0.6 s. So only changes in about 10,000 folders all over a cold drive cost more than reading the table. The
+        /// changed entries themselves are not looked up: 10,000 files unpacked into 300 folders are some 300 lookups, a few if the folders are
+        /// new (FileIndexJournalBatchCheck.Sizes).</para></summary>
         public void LookUpAll(List<ChangeRecord> records, bool exact)
         {
             var now = new List<ulong>(ChangedFiles().Select(file => file.Parent));

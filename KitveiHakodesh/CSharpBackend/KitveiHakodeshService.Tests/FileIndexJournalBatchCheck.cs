@@ -471,6 +471,21 @@ internal static class FileIndexJournalBatchCheck
             Check(watch.Elapsed.TotalSeconds < 2 && plan.GoneFolders.Count == 20_000, $"20,000 folders side by side deleted{(exact ? "" : ", an index that may be further")}: worked out in {watch.Elapsed.TotalSeconds:0.00} s");
         }
 
+        foreach (bool folderIsNew in new[] { true, false })
+        {
+            var drive = new Drive(6);
+            Node target = drive.Add(drive.Add(drive.Top, "users", true), "unpacked", true);
+            var folders = new List<Node>();
+            void Folders() { for (int i = 0; i < 300; i++) folders.Add(drive.Add(target, "folder " + i, true)); }
+            if (!folderIsNew) Folders();
+            drive.Start();
+            if (folderIsNew) Folders();
+            for (int i = 0; i < 10_000; i++) drive.Add(folders[i % 300], $"{i}.txt", false);
+            drive.Lookups = 0;
+            drive.Follow(int.MaxValue);
+            Check(drive.Listing().SetEquals(drive.View) && drive.Lookups == (folderIsNew ? 2 : 302), $"10,000 files unpacked into 300 {(folderIsNew ? "new" : "old")} folders: {drive.Lookups} lookups");
+        }
+
         var counts = new List<string>();
         foreach (int files in new[] { 1000, 50_000 })
         {
