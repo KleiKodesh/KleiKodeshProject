@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, kindOf, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const [part, monacoDir, output] = process.argv.slice(2)
 const base = PLACES[part.split('-')[1]]
@@ -136,7 +136,7 @@ try {
       const timed = await timeCommand({
         page, type: 'keydown', firstFrame: how.firstFrame, undoable: how.undoable, cleanup: how.cleanup,
         select: async () => { if (how.scrolls) await show(line); await select(scope); if (how.find) await find() },
-        prepare: async () => () => page.keyboard.press(key), beforeUndo: () => page.evaluate(() => window.editor.focus()),
+        prepare: async () => keyPress(page, key), beforeUndo: () => page.evaluate(() => window.editor.focus()),
       })
       for (const action of ['do', 'undo', 'redo']) {
         if (!timed[action].length) continue

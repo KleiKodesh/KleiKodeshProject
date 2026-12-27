@@ -108,6 +108,28 @@ export function installMeter() {
   }
 }
 
+/**
+ * The timed event is sent as a frame begins, on both sides alike: what is shown in the next frame waits for it, so the same work reads up to a
+ * whole frame more or less by where in the frame the event falls, and a click and a key press fall in other places (their own events before
+ * the timed one each go to the page and back).
+ */
+const frameBegins = (page) => () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())))
+/** A key press whose modifiers are down before the frame, and only the key itself timed. */
+export const keyPress = (page, key) => async (frame) => {
+  const names = key.split('+'), last = names.pop()
+  for (const name of names) await page.keyboard.down(name)
+  await frame?.()
+  await page.keyboard.press(last)
+  for (const name of names.reverse()) await page.keyboard.up(name)
+}
+/** A press of the button where the pointer stands. `type`: the event that is timed. */
+export const mousePress = (page, type) => async (frame) => {
+  if (type === 'pointerdown') await frame?.()
+  await page.mouse.down()
+  if (type !== 'pointerdown') await frame?.()
+  await page.mouse.up()
+}
+
 const median = (values) => [...values].sort((a, b) => a - b)[values.length >> 1]
 export const rounded = (value) => value === null || value === undefined ? null : Math.round(value * 10) / 10
 
@@ -127,15 +149,15 @@ const ROUNDS_END_MS = 60_000, LEAST_ROUNDS = 3
 
 /**
  * One command: a calibration round that learns what the result looks like, then `rounds` of command, undo, redo and an undo that is not
- * timed. `select` puts the selection; `prepare` does what comes before the timed press (a menu opened) and returns the press; `type`: the
- * event the press makes; `firstFrame`: nothing to look for in the text, timed to the first frame drawn; `cleanup`: after each round, told
+ * timed. `select` puts the selection; `prepare` does what comes before the timed press (a menu opened) and returns the press (keyPress,
+ * mousePress); `type`: the event the press makes; `firstFrame`: nothing to look for in the text, timed to the first frame drawn; `cleanup`: after each round, told
  * whether the command is undone already (`undoesLast` false: the last undo of a round is left to it).
  */
 export async function timeCommand({ page, select, prepare, type, firstFrame = false, undoable = true, undoesLast = true, beforeUndo, cleanup, rounds = ROUNDS }) {
   const settled = (quiet) => page.evaluate((ms) => window.__speedMeter.settled(ms), quiet)
   const timed = async (kind, wanted, press) => {
     await page.evaluate(([t, w]) => window.__speedMeter.arm(t, w), [kind, wanted])
-    await press()
+    await press(frameBegins(page))
     const told = await page.evaluate(() => window.__speedMeter.result())
     if (told.failed) throw Object.assign(new Error(told.failed), { told })
     return told
@@ -164,9 +186,9 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
     if (undoable) {
       await settled()
       await beforeUndo?.()
-      out.undo.push(await timed('keydown', before, () => page.keyboard.press('Control+z')))
+      out.undo.push(await timed('keydown', before, keyPress(page, 'Control+z')))
       await settled()
-      out.redo.push(await timed('keydown', after, () => page.keyboard.press('Control+y')))
+      out.redo.push(await timed('keydown', after, keyPress(page, 'Control+y')))
       await settled()
       if (undoesLast) await undo()
     }

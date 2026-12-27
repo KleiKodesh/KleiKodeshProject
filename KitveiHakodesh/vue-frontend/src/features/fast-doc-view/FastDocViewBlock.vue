@@ -57,7 +57,8 @@ onBeforeUpdate(() => {
   const root = textRoot.value
   if (!props.editable || !root) return
   const selection = root.ownerDocument.defaultView?.getSelection()
-  if (!selection?.isCollapsed || !selection.focusNode || !root.contains(selection.focusNode)) return
+  // the caret is in this row, asked of the DOM's own ends: `isCollapsed` lays out the page, once for each row drawn in the same update (a zoom)
+  if (!selection?.focusNode || !root.contains(selection.focusNode) || selection.anchorNode !== selection.focusNode || selection.anchorOffset !== selection.focusOffset) return
   caretOffset = domOffset(root, selection.focusNode, selection.focusOffset)
 })
 onUpdated(() => {

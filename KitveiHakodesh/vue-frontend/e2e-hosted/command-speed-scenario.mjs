@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
-import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
@@ -298,7 +298,15 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   selections.formatted = selections.word
   selections.find = [target(0, 0), target(0, wordAt + WORD.length)]      // on the match, so one press replaces it (useVsCodeFind.ts replaceOne)
   const select = (scope) => page.evaluate((places) => window.__speedMeter.select(...places), selections[scope])
-  const click = (locator) => () => locator.click({ timeout: 10_000 })
+  /**
+   * The press of a timed click: the pointer is brought there first, as a hand does it, and only the button is timed. Playwright's own `click`
+   * looks up what is under the pointer in the page's thread during the press, between the event's time stamp and the app's work: no key
+   * press, Monaco's nor ours, carries that.
+   */
+  const click = async (locator, type = 'click') => {
+    await locator.hover({ timeout: 10_000 })
+    return mousePress(page, type)
+  }
   /** A ribbon control, behind its group's "more" button when the window is too narrow for it. */
   const control = async (test) => {
     const wanted = page.locator(`[data-test="${test}"]`).first()
@@ -341,12 +349,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         await steps.nth(2).waitFor({ timeout: 10_000 })
         return click(steps.nth(2))
       }
-      case 'zoom-in': return click(page.locator('[data-test="ribbon-zoom-in"]'))
+      case 'zoom-in': return click(page.locator('[data-test="ribbon-zoom-in"]'), 'pointerdown')
       case 'toc': return click(page.locator('[data-test="ribbon-toc"]'))
     }
   }
   const press = (command, scope) => async () => {
-    if (command.key) return () => page.keyboard.press(command.key)
+    if (command.key) return keyPress(page, command.key)
     if (command.strip) return stripPress(command.strip)
     if (command.side) {
       await sideShown(true)
