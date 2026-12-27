@@ -98,7 +98,8 @@ export function useBookEditionsChoices(
 
   function openTalmud(other = false) {
     const path = getTalmudPdfPath()
-    if (path) openLocalPdf(path, paneNavigation.activeTab.title, other)
+    // Named after the scan, the tractate: the book may be Rashi or Tosafot on it.
+    if (path) openLocalPdf(path, stripExtension(path.slice(path.lastIndexOf('\\') + 1)), other)
   }
 
   /** Drops an item from the list (the file itself is never touched). */

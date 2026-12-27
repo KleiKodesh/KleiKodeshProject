@@ -458,7 +458,7 @@ defineExpose({ editNote, deleteNote: interactions.deleteNoteFromList, pasteAllIn
     <BookViewPublisherBanner v-if="publisherBanner && atBookStart" :text="publisherBanner" />
     <WindowedScroller
       ref="windowedScroller"
-      class="scroller"
+      class="scroller reading-scroller"
       :count="lines.length"
       :end-padding-em="1"
       :initial-index="initialLineIndex ?? initialScrollIndex"

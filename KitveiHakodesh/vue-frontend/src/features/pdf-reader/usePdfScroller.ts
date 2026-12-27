@@ -10,6 +10,7 @@ import { createPdfEditManagers } from './pdfEditManagers'
 import { createPdfScriptingServices } from './pdfScripting'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePdfPixelSnap } from './usePdfPixelSnap'
+import { usePdfScrollbarWidth } from './usePdfScrollbarWidth'
 import { usePdfPageMemory } from './usePdfPageMemory'
 import { usePdfViewHistory, type StoredView } from './usePdfViewHistory'
 import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
@@ -101,6 +102,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const findController = new PDFFindController({ eventBus, linkService })
   // Page canvases on whole screen pixels: no browser resampling, text as sharp as drawn.
   usePdfPixelSnap(container, eventBus)
+  usePdfScrollbarWidth(container, eventBus)
   /** Signature and comment managers for PDF.js's editors (dialogs: PdfEditDialogs.vue). */
   const editManagers = createPdfEditManagers(eventBus)
   /** Form-script alerts waiting to be shown (the view shows the first in the app's modal). */

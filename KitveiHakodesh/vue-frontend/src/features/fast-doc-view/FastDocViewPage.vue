@@ -820,7 +820,19 @@ const { blockHtml } = useFastDocViewBlockHtml({
 
 onMounted(async () => {
   scrollerElement.value = windowedScroller.value?.scrollerElement ?? null
-  const saved = await tabStore.getTabViewState(tabId)
+  // Opened from a folder search's hit: its place and query become this file's saved state, over what this tab kept before.
+  const hit = paneNavigation.activeTab.fastDocViewInitialHit
+  const hitState = hit && {
+    fastDocViewFile: filePath ?? undefined, fastDocViewPositionFile: undefined, fastDocViewToc: undefined, fastDocViewPendingBookmark: undefined,
+    fastDocViewBlockIndex: hit.blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewPagesView: false,
+    fastDocViewPendingSearch: hit.search,
+  }
+  if (hitState) {
+    tabStore.updateTabWithoutHistory(tabId, { fastDocViewInitialHit: undefined })
+    void patchTabState(hitState)
+  }
+  const stored = await tabStore.getTabViewState(tabId)
+  const saved = hitState ? { ...stored, ...hitState } : stored
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
   if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
@@ -2420,7 +2432,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               />
               <WindowedScroller
                 :ref="onScrollerMounted"
-                class="fast-doc-view-scroller"
+                class="fast-doc-view-scroller reading-scroller"
                 :class="flowPaper.class"
                 :style="[scrollerEndsStyle, flowPaper.style]"
                 :count="fastDocument.blockCount.value"

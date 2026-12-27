@@ -7,7 +7,7 @@ import { useIntervalFn, watchDebounced } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
+import { useOpenSearchResult } from '@/composables/useOpenSearchResult'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { searchPageStateId } from '@/stores/tabStatePersistence'
@@ -26,7 +26,7 @@ import FullTextSearchBar from '@/features/full-text-search/FullTextSearchBar.vue
 import { applyWordOptions } from '@/features/full-text-search/queryWordSyntax'
 import { useFullTextSearch } from '@/features/full-text-search/useFullTextSearch'
 import { useFullTextSearchPanelsClose } from '@/features/full-text-search/useFullTextSearchPanelsClose'
-import { useOptionsPanelBinding, type PageToggle } from '@/features/full-text-search/useOptionsPanelBinding'
+import { useOptionsPanelBinding, type OptionsDialect, type PageToggle } from '@/features/full-text-search/useOptionsPanelBinding'
 import { useSearchResultsKeyboard } from '@/features/full-text-search/useSearchResultsKeyboard'
 import type { FullTextSearchSortOrder } from '@/features/full-text-search/fullTextSearchTypes'
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
@@ -43,6 +43,7 @@ import {
 import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
 import FolderIndexLocationChoice from '@/features/user-space/FolderIndexLocationChoice.vue'
 import HebrewBooksDtSearchChoice from './HebrewBooksDtSearchChoice.vue'
+import { DT_SEARCH_DEFAULTS, DT_WORD_OPTIONS, dtQueryWords, dtSearchQuery, hasDtOperators, type DtSearchOptions } from './dtSearchQuery'
 import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
 
 /**
@@ -53,13 +54,14 @@ import { hebrewBooksSearchOwner } from './hebrewBooksSearchOwner'
  *
  * Or, by the user's choice (first visit, or the index tab at any time): the user's DT search - hbsearch.exe of the HebrewBooks
  * plugin for Otzaria, over their HebrewBooks DT library (often on an external / USB drive). Its hits come in our own hit shape
- * (Core HebrewBooksDtSearch: a PDF page hit per book at its first hit page), so the results look and behave as our index's.
+ * (Core HebrewBooksDtSearch: a PDF page hit per book, at its first hit page once its row shows), so the results look and behave as our index's.
  */
 
 const { t } = useI18n()
 const paneNavigation = usePaneNavigation()
 const hostWindow = useHostWindow()
 const inSidePanel = useIsInNavSidePanel()
+const { placeFor, openSearchResult } = useOpenSearchResult()
 const tabId = paneNavigation.activeTabId
 const stateId = searchPageStateId('hb', tabId, navigatesDestinationsInPlace)
 const tabStore = useTabStore()
@@ -160,13 +162,47 @@ const searched = ref(false)
 const isOptionsOpen = ref(false)
 const isFilterOpen = ref(false)
 // HebrewBooks books are scans: the OCR option also finds a word the scan's text misread (look-alike letters).
+// In DT mode the panel is the DT search's: its switches here (each for the whole query), its word options and signs in `dialect`.
+const DT_SWITCHES = ['firstWord', 'lastWord', 'spelling', 'gematria', 'numberGender', 'aramaic', 'abbreviations'] as const
+const dtOptions = computed<DtSearchOptions>(() => ({ ...DT_SEARCH_DEFAULTS, ...settings.hebrewBooksDtOptions }))
+/** Something in the DT panel is not as it comes: the options button says so. */
+const isDtOptionsActive = computed(() => maxWordDistance.value !== 10 || requireOrdered.value
+  || DT_SWITCHES.some((id) => dtOptions.value[id]) || dtOptions.value.skipPersonal
+  || DT_WORD_OPTIONS.some((option) => allWords.value[option] || !!perWord.value[option]?.length))
+function setDtOptions(changed: Partial<DtSearchOptions>) {
+  settings.hebrewBooksDtOptions = { ...settings.hebrewBooksDtOptions, ...changed }
+}
 const pageToggles = computed<PageToggle[]>(() => [
   { id: 'ocr', label: t('hebrewBooks.fts.ocrLabel'), on: settings.hebrewBooksOcrVariants },
+  ...(dtMode.value ? [
+    ...DT_SWITCHES.map((id) => ({ id, label: t(`hebrewBooks.fts.dt.options.${id}`), on: dtOptions.value[id] })),
+    { id: 'personal', label: t('hebrewBooks.fts.dt.options.personal'), on: !dtOptions.value.skipPersonal },
+  ] : []),
 ])
 function setPageToggle(id: string, on: boolean) {
   if (id === 'ocr') settings.hebrewBooksOcrVariants = on
+  else if (id === 'personal') setDtOptions({ skipPersonal: !on })
+  else setDtOptions({ [id]: on })
 }
-const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery, pageToggles, setPageToggle })
+const dialect = computed<OptionsDialect | undefined>(() => (dtMode.value ? {
+  wordOptions: DT_WORD_OPTIONS,
+  wordsOf: dtQueryWords,
+  labels: { grammarPrefix: t('hebrewBooks.fts.dt.options.prefixes'), inflections: t('hebrewBooks.fts.dt.options.roots') },
+  syntax: [
+    { text: t('hebrewBooks.fts.dt.syntax.wildcard'), examples: ['ישר*', '*לום'] },
+    { text: t('hebrewBooks.fts.dt.syntax.anyLetter'), examples: ['של?ם'] },
+    { text: t('hebrewBooks.fts.dt.syntax.prefixes'), examples: ['+שלום'] },
+    { text: t('hebrewBooks.fts.dt.syntax.roots'), examples: ['#שלום'] },
+    { text: t('hebrewBooks.fts.dt.syntax.asIs'), examples: ['=שלום'] },
+    { text: t('hebrewBooks.fts.dt.syntax.fuzzy'), examples: ['%יצחק', '%%יצחק'] },
+    { text: t('hebrewBooks.fts.dt.syntax.anyOf'), examples: ['(משה אהרן)', 'משה | אהרן'] },
+    { text: t('hebrewBooks.fts.dt.syntax.phrase'), examples: ['"משה רבינו"'] },
+    { text: t('hebrewBooks.fts.dt.syntax.distance'), examples: ['משה 5 אהרן'] },
+    { text: t('hebrewBooks.fts.dt.syntax.operators'), examples: ['AND', 'OR', 'NOT', 'w/5'] },
+  ],
+  fuzzyLevel: dtOptions.value.fuzzyLevel,
+} : undefined))
+const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, allWords, setAllWords, perWord, query: searchQuery, pageToggles, setPageToggle, dialect, setFuzzyLevel: (fuzzyLevel) => setDtOptions({ fuzzyLevel }) })
 const restoring = ref(false)
 // While the index list is still loading the card already shows (no flash of the docked layout first).
 const showOptionsCard = computed(() => (dtMode.value || !indexesLoaded.value || indexReady.value) && !searched.value && !isOptionsOpen.value
@@ -190,14 +226,21 @@ useSearchResultsKeyboard(isSearchActive, onResultsKeydown)
 watch(searchQuery, () => resultsListRef.value?.clearHighlight())
 
 const sortOrder = ref<FullTextSearchSortOrder>('relevance')
-const sortOptions = [
-  { value: 'relevance' as const, label: t('userSpace.folderSearchSortBestMatch') },
-  { value: 'catalogOrder' as const, label: t('userSpace.folderSearchSortArrival') },
-]
+/** The DT search's own orders, by the sort menu's names for them. */
+const DT_SORTS = { relevance: 'hitcount', bookName: 'bookname', authorName: 'author', printPlace: 'place', chronological: 'year', catalogOrder: 'id' } as const
+const sortOptions = computed<{ value: FullTextSearchSortOrder; label: string }[]>(() => (dtMode.value
+  ? (Object.keys(DT_SORTS) as (keyof typeof DT_SORTS)[]).map((value) => ({ value, label: t(`hebrewBooks.fts.dt.sort.${value}`) }))
+  : [
+      { value: 'relevance', label: t('userSpace.folderSearchSortBestMatch') },
+      { value: 'catalogOrder', label: t('userSpace.folderSearchSortArrival') },
+    ]))
+watch(dtMode, () => { sortOrder.value = 'relevance' })
 folderSearch.setOrder('relevance')
 watch(sortOrder, (order) => {
   folderSearch.setOrder(order === 'relevance' ? 'relevance' : 'arrival')
   forgetScroll()   // the rows are in another order: the saved place no longer points at the same hit
+  // hbsearch sorts by what only its catalog knows: the search runs again in that order
+  if (dtMode.value && searched.value && folderSearch.query.value) void startSearch(folderSearch.query.value)
 })
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
@@ -283,11 +326,14 @@ async function onSearch(q: string) {
   await startSearch(q)
 }
 async function startSearch(term: string) {
-  // the DT search has its own query language: the words go as typed (our word options are our engine's)
-  const sent = dtMode.value ? term.trim() : applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
+  // the DT search has its own query language: our word options go in its terms
+  const dt = dtMode.value ? dtSearchQuery(term, allWords.value, perWord.value, dtOptions.value, {
+    sort: DT_SORTS[sortOrder.value], ocrVariants: settings.hebrewBooksOcrVariants, maxWordDistance: maxWordDistance.value,
+  }) : null
+  const sent = dt ? dt.query : applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
   const options = {
     query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value, ocrVariants: settings.hebrewBooksOcrVariants,
-    dt: dtMode.value ? { ...dtConfig.value } : undefined,
+    dt: dt ? { ...dtConfig.value, ...dt.request } : undefined,
   }
   if (!(await folderSearch.admit(term, options))) return
   searched.value = true
@@ -305,7 +351,7 @@ function onClear() {
 
 // An option changed after a search: the same words are searched again under it.
 watchDebounced(
-  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value, settings.hebrewBooksOcrVariants, dtConfig.value] as const,
+  () => [allWords.value, perWord.value, maxWordDistance.value, requireOrdered.value, settings.hebrewBooksOcrVariants, dtConfig.value, dtMode.value ? dtOptions.value : null] as const,
   () => {
     if (searched.value && folderSearch.query.value) void startSearch(folderSearch.query.value)
   },
@@ -317,6 +363,7 @@ const shownHitCount = computed(() => { void folderSearch.version.value; return f
 const bookCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownFiles.size })
 const indexNotice = computed(() => {
   const lines = [...folderSearch.notices.value]
+  if (dtMode.value && searched.value && hasDtOperators(folderSearch.query.value)) lines.push(t('hebrewBooks.fts.dt.operatorsNote'))
   if (folderSearch.unreadableHits.value) lines.push(t('userSpace.folderIndex.unreadableHits', { n: folderSearch.unreadableHits.value }))
   return lines.join(' · ')
 })
@@ -326,23 +373,26 @@ function bookNumber(path: string): string {
   return name.replace(/\.pdf$/i, '')
 }
 
-/** Opens the book's PDF at the hit page, with the search in its search bar; in the results' own tab (Back returns to them). */
-async function openHit(path: string, page: number, _isNote = false, isPdfPage = false, openInNewTab = false) {
+/** Opens the book's PDF at the hit page, with the search in its search bar, at its place (useOpenSearchResult placeFor). */
+function openHit(path: string, page: number, _isNote = false, isPdfPage = false, openInNewTab = false) {
+  const chosen = placeFor(openInNewTab)
+  const place = inSidePanel && chosen === 'current' ? 'tab' : chosen
+  // The results stay beside the opened book (side panel, split view): the reader keeps working in them.
+  const keepFocus = inSidePanel || place === 'split'
+  let shown = true
   try {
-    openInNewTab = searchResultOpensNewTab(openInNewTab)
     const name = path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
     const title = pathDisplay.titleOf(path, false) || bookNumber(path)
-    const searched = folderSearch.searchedWith()
+    const searchedAs = folderSearch.searchedWith()
+    // the book is searched in our own query language
+    const searched = searchedAs?.dt ? { ...searchedAs, query: searchedAs.dt.bookQuery, maxWordDistance: searchedAs.dt.bookDistance } : searchedAs
     const pdf = {
       route: '/pdf-view' as const, title, localFileName: name, localFilePath: path,
-      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: searched ? { ...searched, keepFocus: inSidePanel } : undefined,
+      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: searched ? { ...searched, keepFocus } : undefined,
     }
-    const pdfTabId = inSidePanel || openInNewTab
-      ? paneNavigation.openTab(pdf).id
-      : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)
-    await localFileStore.restoreTab(pdfTabId)
+    shown = openSearchResult(place, pdf, { opened: (id) => void localFileStore.restoreTab(id) })
   } finally {
-    if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+    if (keepFocus && shown) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
   }
 }
 
@@ -450,7 +500,7 @@ onMounted(async () => {
           :filter-count="checkedFilePaths.size"
           :at-filter-count="0"
           :is-options-open="isOptionsOpen"
-          :is-options-active="isOptionsActive"
+          :is-options-active="dtMode ? isDtOptionsActive : isOptionsActive"
           :show-options-toggle="!showOptionsCard"
           :show-filter-toggle="false"
           :disabled="!searchReady"

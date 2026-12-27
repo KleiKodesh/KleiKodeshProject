@@ -50,6 +50,30 @@
   box-sizing: content-box;
 }
 
+/* Hidden scrollbars: the bar's gutter looks like a wider margin on its side, so the same width is left
+   on the other side and the pages are centred in the whole pane. PDF.js's fit-width leaves 40px, so the
+   pages keep their size. --pdf-scrollbar-width: usePdfScrollbarWidth, 0 while there is no bar. */
+:root.scrollbars-hidden .pdf-reader-scroller .pdfViewer:not(.scrollHorizontal) {
+  padding-inline-start: var(--pdf-scrollbar-width, 0px);
+}
+/* Two pages side by side take all but 18px of the width (PDF.js: 40px less the pair's 22px of borders and
+   margins): the pair's own 3.5px side margins are dropped, and the space stays under what is left, or the
+   pair would overflow. */
+:root.scrollbars-hidden .pdf-reader-scroller .pdfViewer:not(.scrollHorizontal):has(> .spread) {
+  padding-inline-start: min(var(--pdf-scrollbar-width, 0px), 17px);
+}
+:root.scrollbars-hidden .pdf-reader-scroller .pdfViewer:not(.scrollHorizontal) > .spread {
+  margin-inline: 0;
+}
+/* ...and their transparent borders (9px, margin -3.5px) would stick out past the pair and scroll sideways:
+   4px of each border becomes margin, so the pages stay where they are. */
+@media not (forced-colors: active) {
+  :root.scrollbars-hidden .pdf-reader-scroller .pdfViewer:not(.scrollHorizontal) > .spread > .page {
+    border-inline-width: 5px;
+    margin-inline: 0.5px;
+  }
+}
+
 /* usePdfPixelSnap: a page's layers move together by under one screen pixel when a right-to-left
    scroller's overflow ends between screen pixels. `translate` composes before PDF.js's own rotate
    transforms, so it stays a screen-space move.

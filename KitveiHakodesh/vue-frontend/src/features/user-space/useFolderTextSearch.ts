@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 import {
-  folderChangeMarker, folderChangeScan, folderIndexSearchStream, hebrewBooksDtSearchStream, folderIndexSnippets, folderIndexStamp, folderIndexUpdateFile, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
-  type FolderChangeMarker, type FolderTextSearchChunk, type FolderTextSearchScope, type HebrewBooksDtSearchConfig,
+  folderChangeMarker, folderChangeScan, folderIndexSearchStream, hebrewBooksDtSearchHitPage, hebrewBooksDtSearchStream, folderIndexSnippets, folderIndexStamp, folderIndexUpdateFile, folderTextSearchCancel, folderTextSearchPoll, folderTextSearchStart,
+  type FolderChangeMarker, type FolderTextSearchChunk, type FolderTextSearchScope, type HebrewBooksDtSearchRequest,
 } from '@/webview-host/bridge'
 import { folderIndexesSettled, splitByIndex } from './useFolderIndexes'
 import { logError, logged } from '@/utils/errorLog'
@@ -35,8 +35,8 @@ export interface FolderWordSearch {
   requireOrdered: boolean
   /** Also match common Hebrew OCR misreadings (HebrewBooks search). */
   ocrVariants?: boolean
-  /** Search through the user's DT search (hbsearch.exe) instead of our index (HebrewBooks search): the query goes as typed. */
-  dt?: HebrewBooksDtSearchConfig
+  /** Search through the user's DT search (hbsearch.exe) instead of our index (HebrewBooks search): the query is in hbsearch's language (dtSearchQuery). */
+  dt?: HebrewBooksDtSearchRequest
 }
 
 /** What one run of the service reads. */
@@ -83,6 +83,7 @@ export function useFolderTextSearch(tabId: string) {
   results.onSnippets = (answer) => {
     if (rowsAreStored && !attachedTo) appendFolderSearchSnippets(tabId, keyOf(query.value, wordSearch), answer)
   }
+  results.pageLoader = async (path, signal) => (wordSearch?.dt ? hebrewBooksDtSearchHitPage(wordSearch.dt, wordOptions(), path, signal) : { page: 0, positions: [] })
   /** The rows are the hits of the tab's stored entry, in its order. False while kept hits are being replaced: the entry is the new search's then. */
   let rowsAreStored = true
   /** The page's scope ended (the tab closed or left the page). */
@@ -820,8 +821,16 @@ export function useFolderTextSearch(tabId: string) {
     }
   }
 
-  /** A search through the user's DT search (hbsearch.exe): its frames carry complete PDF page hits (no snippets to ask for). */
-  async function runDt(dt: HebrewBooksDtSearchConfig, mine: number) {
+  /** What the shown results were searched with, as the service takes it. */
+  function wordOptions() {
+    return {
+      query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false,
+      ocrVariants: wordSearch?.ocrVariants ?? false,
+    }
+  }
+
+  /** A search through the user's DT search (hbsearch.exe): a PDF hit per book, its page asked for when its row shows (`pageLoader`). */
+  async function runDt(dt: HebrewBooksDtSearchRequest, mine: number) {
     running.value = true
     lastComplete = false
     error.value = null
@@ -829,13 +838,9 @@ export function useFolderTextSearch(tabId: string) {
     indexAbort = abort
     let finished = false
     try {
-      const options = {
-        query: wordSearch?.query ?? query.value, maxWordDistance: wordSearch?.maxWordDistance, requireOrdered: wordSearch?.requireOrdered ?? false,
-        ocrVariants: wordSearch?.ocrVariants ?? false,
-      }
       let sentRevision = results.supersedeRevision
       let lastYield = performance.now()
-      for await (const frame of hebrewBooksDtSearchStream(dt, options, abort.signal)) {
+      for await (const frame of hebrewBooksDtSearchStream(dt, wordOptions(), abort.signal)) {
         if (mine !== runToken) return
         if (frame.notices?.length) notices.value = [...notices.value, ...frame.notices]
         if (frame.unreadableHits) unreadableHits.value += frame.unreadableHits
@@ -961,6 +966,8 @@ export function useFolderTextSearch(tabId: string) {
     if (!cached) return null
     // searched with the other engine (the HebrewBooks page's DT search vs our index): not this page's results now
     if (engine && !!cached.meta.search.dt !== engine.dt) return null
+    // a DT search stored before its hits' pages were asked for: every hit says page 1
+    if (cached.meta.search.dt && !cached.meta.search.dt.switches) return null
     const indexed = cached.meta.indexed
     const snippets = indexed ? await loadFolderSearchSnippets(tabId) : []
     reset()
@@ -1003,7 +1010,7 @@ export function useFolderTextSearch(tabId: string) {
     version.value++
   })
 
-  onScopeDispose(() => { disposed = true; detach(); void stopOwn() })
+  onScopeDispose(() => { disposed = true; results.stopPages(); detach(); void stopOwn() })
 
   return {
     results: resultsRef, version, generation, placeKeptIn, running, filesSearched, filesTotal, filesFailed, error, query, interrupted, restored, notices, unreadableHits,

@@ -26,6 +26,8 @@ large, risky or touches core behaviour. In doubt, use one.
    - Every cost, limit, wait or refusal in a report has beside it what its source of truth does, opened in the source or
      measured: Monaco for editing on screen, drawing and speed; LibreOffice for layout and for changes to the file off
      screen; Word for what is saved. Worse than the source = a bug to fix, never "a cost to know about" (user, 2026-12-26).
+   - Every behaviour the user can notice (closing, stopping, asking, messages, keys) has beside it which known app does so, opened in
+     its source. None named = not accepted, whoever proposed it (CLAUDE.md "never invented", user, 2026-12-27).
    - An agent's report is only a claim. The orchestrator opens the code or runs the test itself before accepting it
      or telling the user.
    - Not checked = say "not checked", and build nothing on it.

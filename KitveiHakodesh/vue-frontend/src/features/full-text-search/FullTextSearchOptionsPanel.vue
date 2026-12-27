@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { onClickOutside, useElementBounding, useWindowSize } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
 import { IconDismiss20Regular, IconInfo20Regular } from '@iconify-prerendered/vue-fluent'
 import { WORD_OPTIONS, WRAP_OPTIONS, isWrapOption, optionsConflict, parseQueryWord, splitQuery } from './queryWordSyntax'
 import type { AllWords, PerWord, QueryWord, WordOption } from './queryWordSyntax'
-import type { PageToggle } from './useOptionsPanelBinding'
+import AppPill from '@/components/AppPill.vue'
+import type { OptionsDialect, PageToggle } from './useOptionsPanelBinding'
 
 const props = defineProps<{
   maxWordDistance: number
@@ -24,6 +26,8 @@ const props = defineProps<{
   extraTabLabel?: string
   /** The page's own yes/no options, under the word order row. */
   pageToggles?: PageToggle[]
+  /** The options of the engine the page searches with, when it is not ours. */
+  dialect?: OptionsDialect
   /** Search by meaning on; undefined = the page does not offer it. When offered, the extra tab IS search by
    *  meaning: the options tab searches by words, the extra tab by meaning. */
   searchByMeaning?: boolean
@@ -37,6 +41,7 @@ const emit = defineEmits<{
   'update:perWord': [PerWord]
   setPageToggle: [string, boolean]
   'update:searchByMeaning': [boolean]
+  'update:fuzzyLevel': [number]
   close: []
 }>()
 
@@ -66,7 +71,7 @@ const LABEL_KEYS: Record<WordOption, string> = {
 
 // The search term's words, by their bare text (the '@' book filter is not words); words
 // with syntax beyond the toggles get no toggle.
-const queryWords = computed(() => [...new Set(splitQuery(props.query).tokens
+const queryWords = computed(() => props.dialect?.wordsOf(props.query) ?? [...new Set(splitQuery(props.query).tokens
   .map(parseQueryWord).filter((w): w is QueryWord => w !== null).map((w) => w.core))])
 
 const isAllWords = (option: WordOption) => props.allWords[option]
@@ -121,6 +126,8 @@ const SYNTAX_ROWS: { key: string; examples: string[] }[] = [
   { key: 'syntaxInflections', examples: ['שלום+'] },
   { key: 'syntaxSynonyms', examples: ['שלום=', 'שלום+='] },
 ]
+const { t } = useI18n()
+const syntaxRows = computed(() => props.dialect?.syntax ?? SYNTAX_ROWS.map(({ key, examples }) => ({ text: t(`fullTextSearch.options.${key}`), examples })))
 const syntaxHover = ref(false)
 const syntaxPinned = ref(false)
 const syntaxOpen = computed(() => syntaxHover.value || syntaxPinned.value)
@@ -171,6 +178,12 @@ function onDistanceInput(event: Event) {
   if (!isNaN(value) && value >= 0) emit('update:maxWordDistance', value)
 }
 
+const MAX_FUZZY_LEVEL = 10
+function onFuzzyLevelInput(event: Event) {
+  const value = parseInt((event.target as HTMLInputElement).value, 10)
+  if (value >= 1 && value <= MAX_FUZZY_LEVEL) emit('update:fuzzyLevel', value)
+}
+
 function onContextWordsInput(event: Event) {
   const value = parseInt((event.target as HTMLInputElement).value, 10)
   if (!isNaN(value) && value >= 0) emit('update:contextWords', value)
@@ -218,8 +231,8 @@ function onContextWordsInput(event: Event) {
           @mouseleave="hoverSyntax(false)"
         >
           <div class="syntax-title">{{ $t('fullTextSearch.options.syntax') }}</div>
-          <div v-for="row in SYNTAX_ROWS" :key="row.key" class="syntax-row">
-            <span class="intent">{{ $t(`fullTextSearch.options.${row.key}`) }}</span>
+          <div v-for="row in syntaxRows" :key="row.text" class="syntax-row">
+            <span class="intent">{{ row.text }}</span>
             <span class="usage"><span v-for="ex in row.examples" :key="ex" class="example">{{ ex }}</span></span>
           </div>
         </div>
@@ -246,7 +259,7 @@ function onContextWordsInput(event: Event) {
       </div>
 
       <!-- Context words -->
-      <div class="option-row">
+      <div v-if="!props.dialect" class="option-row">
         <label class="option-label" for="context-words-input">{{ $t('fullTextSearch.options.contextWords') }}</label>
         <input
           id="context-words-input"
@@ -276,8 +289,8 @@ function onContextWordsInput(event: Event) {
         </div>
       </div>
 
-      <!-- The page's own yes/no options -->
-      <div v-for="toggle in props.pageToggles ?? []" :key="toggle.id" class="page-toggle">
+      <!-- The page's own yes/no options (another engine has many: pills, at the end) -->
+      <div v-for="toggle in props.dialect ? [] : props.pageToggles ?? []" :key="toggle.id" class="page-toggle">
         <div class="option-row">
           <span class="option-label">{{ toggle.label }}</span>
           <div class="toggle-group">
@@ -291,9 +304,9 @@ function onContextWordsInput(event: Event) {
       <div class="option-separator" />
 
       <!-- Per-word options: [all words | per word]; per word lists the query's words. -->
-      <div v-for="option in WORD_OPTIONS" :key="option" class="wrap-row">
+      <div v-for="option in props.dialect?.wordOptions ?? WORD_OPTIONS" :key="option" class="wrap-row">
         <div class="option-row">
-          <span class="option-label">{{ $t(`fullTextSearch.options.${LABEL_KEYS[option]}`) }}</span>
+          <span class="option-label">{{ props.dialect?.labels[option] ?? $t(`fullTextSearch.options.${LABEL_KEYS[option]}`) }}</span>
           <div class="toggle-group">
             <button
               v-if="isPerWord(option) && queryWords.some((w) => wordHas(w, option))"
@@ -322,7 +335,26 @@ function onContextWordsInput(event: Event) {
             @click="toggleWord(word, option)"
           >{{ word }}</button>
         </div>
+        <div v-if="option === 'fuzzy' && props.dialect && (isAllWords(option) || isPerWord(option))" class="option-row">
+          <label class="option-label" for="fuzzy-level-input">{{ $t('fullTextSearch.options.fuzzyLevel') }}</label>
+          <input id="fuzzy-level-input" type="number" class="distance-input" :value="props.dialect.fuzzyLevel" min="1" :max="MAX_FUZZY_LEVEL" @input="onFuzzyLevelInput" />
+        </div>
       </div>
+
+      <template v-if="props.dialect">
+        <div class="option-separator" />
+        <div class="toggle-pills">
+          <!-- The space between two pills is what justifying stretches. -->
+          <template v-for="toggle in props.pageToggles ?? []" :key="toggle.id">
+            <AppPill
+              size="large"
+              :active="toggle.on"
+              :aria-pressed="toggle.on"
+              @click="emit('setPageToggle', toggle.id, !toggle.on)"
+            >{{ toggle.label }}</AppPill>{{ ' ' }}
+          </template>
+        </div>
+      </template>
     </div>
 
     <div v-else-if="activeTab === 'extra'" class="extra-tab">
@@ -332,6 +364,16 @@ function onContextWordsInput(event: Event) {
 </template>
 
 <style scoped>
+/* Lines of pills spread to both edges, the last one not: justified text, which flex cannot do. */
+.toggle-pills {
+  text-align: justify;
+  line-height: 34px;
+  word-spacing: 3px;
+}
+.toggle-pills > * {
+  vertical-align: middle;
+  word-spacing: normal;
+}
 .options-panel {
   display: flex;
   flex-direction: column;
