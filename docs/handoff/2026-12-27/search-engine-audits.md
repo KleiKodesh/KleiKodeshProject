@@ -91,3 +91,7 @@ for the user's first message. State: open unless the issue is closed.
 
 No issue: relevance past 1,024 read twice (fixed, 1fd532ac: the complete order goes on from the first scan's hits); a build counting the library's
 lines several times (fixed, 35ebb36c); autocomplete's 1,024 words (the user said ok to leave it).
+
+Changed since the audit, for #79 and #96: engine 007abe70 / tantivy 2ced830 (from the personal folder index session, diff read by the
+coordinator, not in 0.3.5): a closed or rolled-back writer cancels its merges at their next check instead of running them to a refused end;
+`LineIndex::close_wait` waits for them. A writer opened and closed per batch therefore never gets its policy merges (nor before: they were refused).
