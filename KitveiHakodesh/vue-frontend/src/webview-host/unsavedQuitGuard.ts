@@ -9,6 +9,20 @@ import { useBookViewStore } from '@/stores/bookViewStore'
  * 'unsavedQuitConfirmed' is posted (Save done, or Close without saving). Nothing unsaved: 'clean'.
  */
 export function installUnsavedQuitGuard(): void {
+  /** A quit waits for a replace: pressed again, it is the same one. */
+  let isQuitWaiting = false
+  /** A close that waited for the same replace asks about its file first; the quit goes on after its answer (and its save), unless that was Cancel. */
+  function afterCloseQuestion(quit: () => void): void {
+    const bookView = useBookViewStore(), about = bookView.pdfClosePending?.tabId
+    if (!bookView.pdfClosePending) return quit()
+    const stop = watch(() => bookView.pdfClosePending, (pending) => {
+      if (pending) return
+      stop()
+      const unsaved = bookView.unsavedTabIds(), saves = bookView.pendingSaves(unsaved)
+      if (saves.length === 0 && about && unsaved.includes(about)) return
+      void Promise.allSettled(saves).then(quit)
+    })
+  }
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
   // when a tab closes, so a close never depends on this page answering in time.
   const bookViewStore = useBookViewStore()
@@ -22,14 +36,16 @@ export function installUnsavedQuitGuard(): void {
     // A dialog is already up (a second X press): it is the answer.
     if (bookView.pdfClosePending) return 'asked'
     // a replace is waited for, then the rest is asked; nothing unsaved after it: the host may close
-    const askAgain = (): void => {
-      if (!bookView.pdfClosePending) {
+    if (isQuitWaiting) return 'asked'
+    if (bookView.afterReplaces(bookView.replacingTabIds(), () => {
+      isQuitWaiting = false
+      afterCloseQuestion(() => {
         if (window.__khsAskUnsavedBeforeQuit!() === 'clean') window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
-        return
-      }
-      const stop = watch(() => bookView.pdfClosePending, (pending) => { if (!pending) { stop(); askAgain() } })      // a close that waited too asks first
+      })
+    })) {
+      isQuitWaiting = true
+      return 'asked'
     }
-    if (bookView.afterReplaces(bookView.replacingTabIds(), askAgain)) return 'asked'
     // The same list the host's flag came from (every live PDF viewer), not only the tabs of the tab list: a
     // viewer without a tab there (a widget's stand-in tab) must still be asked about, or the host would think
     // "unsaved", the page would answer 'clean' and the window would close over the edits.

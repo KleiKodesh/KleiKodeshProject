@@ -263,7 +263,7 @@ describe('what is asked while a replace runs comes after it', () => {
     tabs.closeTab(second, false, true)
     expect([tabs.tabs.some((one) => one.id === second), isOpen(), question(), stopped]).toEqual([false, true, null, 0])
   })
- it('one that goes on: asked after a second; cancelled, the tab stays and it runs on; asked again by the next close', async () => {
+  it('one that goes on: asked after a second; cancelled, the tab stays and it runs on; asked again by the next close', async () => {
     tabs.closeTab(id, false, true)
     vi.advanceTimersByTime(1000)
     expect(question()).toMatchObject({ isReplaceRunning: true, tabId: id })
@@ -298,12 +298,13 @@ describe('what is asked while a replace runs comes after it', () => {
       expect(question()).toBe(null)
     }
   })
- it('stopped by the answer: then closed as any other, what is unsaved asked about', async () => {
+  it('stopped by the answer: then closed as any other, what is unsaved asked about', async () => {
     documentIn(id)
     tabs.closeTab(id, false, true)
     vi.advanceTimersByTime(1000)
     useBookViewStore().resolvePdfCloseConfirm(true)
     await settle()
+    await vi.advanceTimersByTimeAsync(500)
     expect([isOpen(), stopped, question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, 1, undefined, [`${id}.docx`]])
   })
   it.each([
@@ -325,9 +326,53 @@ describe('what is asked while a replace runs comes after it', () => {
     await vi.advanceTimersByTimeAsync(1000)
     useBookViewStore().resolvePdfCloseConfirm(true)
     await settle()
+    await vi.advanceTimersByTimeAsync(500)
     expect([isOpen(), stopped]).toEqual([false, 1])
   })
- it('the app quits: asked, and told to the host once it is over', async () => {
+  it('a window closed, and a split pane, wait for the replace in the pane too', async () => {
+    const pane = tabs.openSplitPane(id, { route: '/fast-doc-view', title: 'b', localFilePath: 'C:\\b.docx' })
+    expect(pane).toBeTruthy()
+    let endPane = () => {}
+    const paneId = tabs.tabs.find((one) => one.splitOf === id)!.id
+    useBookViewStore().noteRunningReplace(paneId, { over: new Promise<void>((resolve) => { endPane = resolve }), stop: () => {} })
+    tabs.closeSplitPane(id)
+    tabs.switchTab(other)
+    const isPaneOpen = () => tabs.tabs.some((one) => one.id === paneId)
+    end()
+    await settle()
+    expect([isPaneOpen(), tabs.activeTabId]).toEqual([true, id])
+    endPane()
+    await settle()
+    expect([isPaneOpen(), tabs.activeTabId]).toEqual([false, other])
+  })
+  it('the app quits while a close waits too: the close asks first; cancelled, no quit; asked again otherwise', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    const file = documentIn(id)
+    const confirmed = () => posted.filter((one) => one.action === 'unsavedQuitConfirmed').length
+    tabs.closeTab(id, false, true)
+    window.__khsAskUnsavedBeforeQuit!()
+    window.__khsAskUnsavedBeforeQuit!()
+    end()
+    await settle()
+    expect(question()?.tabTitles).toEqual([`${id}.docx`])
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    await settle()
+    expect([question(), confirmed(), isOpen()]).toEqual([null, 0, true])
+    // given up with the close: the quit goes on
+    let over = () => {}
+    useBookViewStore().noteRunningReplace(id, { over: new Promise<void>((resolve) => { over = resolve }), stop: () => {} })
+    tabs.closeTab(id, false, true)
+    window.__khsAskUnsavedBeforeQuit!()
+    over()
+    await settle()
+    file.unsaved = false
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    await settle()
+    expect([question(), confirmed(), isOpen()]).toEqual([null, 1, false])
+  })
+  it('the app quits: asked, and told to the host once it is over', async () => {
     const posted: unknown[] = []
     Object.assign(window, { chrome: { webview: { postMessage: (message: unknown) => posted.push(message) } } })
     installUnsavedQuitGuard()

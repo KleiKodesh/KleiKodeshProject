@@ -596,7 +596,7 @@ export const useBookViewStore = defineStore('bookView', () => {
    * question is up: `goOn`. Cancelled: the replace runs on and nothing else happens.
    */
   function afterReplaces(tabIds: readonly string[], goOn: () => void): boolean {
-    const ids = tabIds.filter((id) => runningReplaces.has(id))
+    const ids = tabIds.filter((id) => runningReplaces.has(id) || waitingForReplaces.has(id))      // (what waited goes on first, also when the replace is just over)
     if (ids.length === 0) return false
     const joined = ids.map((id) => waitingForReplaces.get(id)).find((one) => one)
     if (joined) {
@@ -606,7 +606,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     const waiting = [goOn]
     for (const id of ids) waitingForReplaces.set(id, waiting)
     const forget = () => { for (const id of ids) if (waitingForReplaces.get(id) === waiting) waitingForReplaces.delete(id) }
-    let question: (typeof pdfClosePendingQueue.value)[number] | null = null
+    let isAsked = false, question: (typeof pdfClosePendingQueue.value)[number] | null = null
     let timer: ReturnType<typeof setTimeout>
     const askSoon = () => { timer = setTimeout(() => {
       question = {
@@ -615,13 +615,14 @@ export const useBookViewStore = defineStore('bookView', () => {
         proceed: () => { question = null; askSoon(); for (const one of runningReplacesOf(ids)) one.stop() },
         cancelled: () => { waiting.length = 0; forget() },
       }
+      isAsked = true
       pdfClosePendingQueue.value.push(question)
     }, REPLACE_ASKED_AFTER_MS) }
     askSoon()
     void Promise.all(runningReplacesOf(ids).map((one) => one.over)).then(async () => {
       clearTimeout(timer)
-      if (question) {
-        pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
+      if (question) pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
+      if (isAsked) {
         // the close may ask about saving next: a click on its way to this question does not answer that one
         await new Promise((resolve) => setTimeout(resolve, NEXT_QUESTION_AFTER_MS))
       }

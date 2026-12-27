@@ -429,6 +429,8 @@ provideRibbonTab()
  * window's of the same file, it says so (VS Code tells of a slow save after 3 s, textFileEditorModel.ts doSave; that a replace holds it up cannot happen there).
  */
 const ownTabId = usePaneNavigation().activeTabId
+// the tab was left and is shown again while its replace runs: nothing is drawn before that is over, so the question comes here too
+useBookViewStore().afterReplaces([ownTabId], () => {})
 function saveInTurn<T>(save: (ready: Promise<unknown>) => Promise<T>): Promise<T> {
   const store = useBookViewStore(), own = store.runningReplacesOf([ownTabId])
   if (own.length === 0 && !notebook.isReplacing()) return save(flushEditor())
@@ -463,14 +465,13 @@ async function saveFileAs() {
   const target = await pickDocxSavePath(from)
   if (!target) return
   if (target.toLowerCase() === from.toLowerCase()) {
-    await flushEditor()
-    if (await notebook.saveHeld()) showToast(t('fastDocView.saveFile.saved'))
+    if (await saveInTurn(notebook.saveHeld)) showToast(t('fastDocView.saveFile.saved'))
     return
   }
   savingAs.value = true
   try {
     await nextTick()
-    await flushEditor()
+    await saveInTurn((ready) => ready)
     await notebook.saveAs(target)
   } catch (error) {
     savingAs.value = false

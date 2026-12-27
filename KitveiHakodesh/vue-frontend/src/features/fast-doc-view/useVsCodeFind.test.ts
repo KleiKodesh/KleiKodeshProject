@@ -677,6 +677,33 @@ describe('useVsCodeFind', () => {
     expect([errors, doc.told, doc.actions.length, find.isReplacing.value, find.runningReplace.value]).toEqual([[], 1, 1, false, null])
   })
 
+  it.each([['shorter', 'x', ['xx', 'x ab']], ['longer', 'wxyz', ['wxyzwxyz', 'wxyz ab']]])('Replace and Replace All asked together over a selection of two paragraphs, the new text %s: all in it, nothing past it', async (_, text, after) => {
+    const { find, doc, type, idle, errors } = setup(['abab', 'ab ab'], { plain: true })
+    doc.selection = range(0, 0, 2, 1)
+    await find.takeScope()
+    await type('ab')
+    find.replaceText.value = text
+    await find.replaceOne()      // the first match selected
+    await idle()
+    await Promise.all([find.replaceOne(), find.replaceAll()])
+    await idle()
+    expect([errors, doc.told, doc.blocks]).toEqual([[], 0, after])
+  })
+
+  it('Replace All at once, the caret in the paragraph on which the expression has no end: searched in the service alone, and stopped', async () => {
+    const { find, doc, type, idle, errors, caret, isHeld } = setup(['ab', 'aaaa', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
+    find.isRegex.value = true
+    find.replaceText.value = '$1'
+    await caret(at(1, 2))
+    await type('(a+)+b')
+    const read = doc.reads, all = find.replaceAll()
+    await idle()
+    expect([isHeld(), find.isReplacing.value, doc.actions, doc.reads - read]).toEqual([true, true, [], 0])
+    find.runningReplace.value!.stop()
+    await all
+    expect([errors, doc.told, doc.actions, doc.blocks]).toEqual([[], 1, [], ['ab', 'aaaa', 'ab']])
+  })
+
   it('a Replace not sent yet when its page goes: not made, the user told; one sent is made', async () => {
     const { find, doc, type, idle, errors } = setup(['ab ab', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
     find.isRegex.value = true
@@ -687,7 +714,7 @@ describe('useVsCodeFind', () => {
     await one
     expect([errors, doc.told, doc.actions]).toEqual([[], 1, []])
   })
- it('a Replace that waited for a search: not made of something else typed meanwhile', async () => {
+  it('a Replace that waited for a search: not made of something else typed meanwhile', async () => {
     const { find, doc, type, idle, errors } = setup(['xy keep', 'aaaa', 'ab'], { plain: true, endless: { query: '(a+)+b', block: 1 } })
     find.isRegex.value = true
     await type('(a+)+b')

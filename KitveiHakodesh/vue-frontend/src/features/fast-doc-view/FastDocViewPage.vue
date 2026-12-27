@@ -1209,7 +1209,7 @@ function searchNotesInstead() {
 }
 /** The search button: opens the find bar, or closes it (its replace row is opened inside it, or by Ctrl+H). */
 function toggleSearchBar() {
-  if (searchVisible.value) closeSearch()
+  if (searchVisible.value && !askedMeanwhile.has('close')) closeSearch()
   else openSearch()
 }
 /** Undo and redo in the ribbon's tab strip, and the caret kept over a dialog. */
