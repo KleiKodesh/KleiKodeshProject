@@ -1,0 +1,46 @@
+# Throwaway, on this branch only (never master): the questions of the file index's live updates about NTFS and the engine, by a push.
+name: Journal probe
+on:
+  push:
+    branches: [wip/journal-probe]
+concurrency:
+  group: journal-probe
+  cancel-in-progress: true
+jobs:
+  ntfs:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Lookups in the file table, and the journal
+        shell: pwsh
+        run: |
+          # outside the repository: none of its build settings
+          New-Item -ItemType Directory C:\kkp | Out-Null
+          Copy-Item .github/probe/* C:\kkp
+          @('create vdisk file="C:\kkp\v.vhdx" maximum=1024 type=expandable', 'select vdisk file="C:\kkp\v.vhdx"', 'attach vdisk', 'convert mbr', 'create partition primary', 'format fs=ntfs quick label=KKPROBE', 'assign letter=V') | Set-Content C:\kkp\dp.txt -Encoding ascii
+          diskpart /s C:\kkp\dp.txt; if ($LASTEXITCODE) { throw 'diskpart failed' }
+          fsutil usn createjournal m=134217728 a=8388608 V:; if ($LASTEXITCODE) { throw 'no journal' }
+          Set-Location C:\kkp
+          dotnet run -c Release -- V C
+          if ($LASTEXITCODE) { throw 'an answer was wrong: see WRONG above' }
+  index:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - name: Build the selftests
+        run: dotnet build KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests -c Release -v q -nologo -o C:\kkp\tests
+      - name: Commit, refresh and range queries on 2,000 and 200,000 paths
+        shell: pwsh
+        run: |
+          @('create vdisk file="C:\kkp\v.vhdx" maximum=1024 type=expandable', 'select vdisk file="C:\kkp\v.vhdx"', 'attach vdisk', 'convert mbr', 'create partition primary', 'format fs=ntfs quick label=KKPROBE', 'assign letter=V') | Set-Content C:\kkp\dp.txt -Encoding ascii
+          diskpart /s C:\kkp\dp.txt; if ($LASTEXITCODE) { throw 'diskpart failed' }
+          $env:KHS_DATA_DIR = 'C:\kkp\data'
+          foreach ($folder in 'V:\index', 'C:\kkp\index') { & C:\kkp\tests\KitveiHakodeshService.Tests.exe --file-index-size-probe $folder; if ($LASTEXITCODE) { throw 'failed' } }

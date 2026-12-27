@@ -101,6 +101,7 @@ for (int i = 0; i < args.Length; i++)
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;
         case "--file-index-journal-selftest": return KitveiHakodeshService.Tests.FileIndexJournalCheck.Run() == 0 ? 0 : 1;
+        case "--file-index-size-probe": return KitveiHakodeshService.Tests.FileIndexSizeProbe.Run(args[Array.IndexOf(args, "--file-index-size-probe") + 1]);
         case "--shared-data-selftest": return KitveiHakodeshService.Tests.SharedDataChangesCheck.Run() == 0 ? 0 : 1;
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-notes-selftest": return KitveiHakodeshService.Tests.OtzariaNotesCheck.Run() == 0 ? 0 : 1;
