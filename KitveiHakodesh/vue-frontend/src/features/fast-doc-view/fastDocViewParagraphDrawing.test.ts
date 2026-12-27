@@ -41,3 +41,7 @@ describe('drawParagraphFormat', () => {
     expect(isSameDrawing(mine!, theirs.replace('<p ', '<p data-tabs="36 0 0 0" '))).toBe(false)
   })
 })
+
+it('attributes without a value stay', () => {
+  expect(drawParagraphFormat([{ html: '<p data-keep-next data-tabs="36 0 0 0">a</p>', isListed: false }], { alignment: 'center' }, [])).toEqual(['<p style="text-align:center;" data-keep-next data-tabs="36 0 0 0">a</p>'])
+})

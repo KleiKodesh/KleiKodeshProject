@@ -14,14 +14,15 @@ export interface DrawnParagraph { html: string; isListed: boolean }
 /** Whether a block is one: its number is counted in a list, or it has a label (a bullet). */
 export const isListed = (block: { html: string; list?: number | null }): boolean => block.list != null || block.html.includes('class="list-marker"')
 
-interface Tag { name: string; attributes: [string, string][]; rest: string }
+/** An attribute without a value (`data-keep-next`): null. */
+interface Tag { name: string; attributes: [string, string | null][]; rest: string }
 
 function tagOf(html: string): Tag | null {
-  const tag = /^<(p|h[1-6])((?: [a-z-]+="[^"]*")*)>/.exec(html)
-  return tag && { name: tag[1]!, attributes: [...tag[2]!.matchAll(/ ([a-z-]+)="([^"]*)"/g)].map((one) => [one[1]!, one[2]!]), rest: html.slice(tag[0].length) }
+  const tag = /^<(p|h[1-6])((?: [a-z-]+(?:="[^"]*")?)*)>/.exec(html)
+  return tag && { name: tag[1]!, attributes: [...tag[2]!.matchAll(/ ([a-z-]+)(?:="([^"]*)")?/g)].map((one) => [one[1]!, one[2] ?? null]), rest: html.slice(tag[0].length) }
 }
-const written = ({ name, attributes, rest }: Tag) => `<${name}${attributes.map(([key, value]) => ` ${key}="${value}"`).join('')}>${rest}`
-const attributeOf = (tag: Tag, name: string) => tag.attributes.find(([key]) => key === name)?.[1]
+const written = ({ name, attributes, rest }: Tag) => `<${name}${attributes.map(([key, value]) => value === null ? ` ${key}` : ` ${key}="${value}"`).join('')}>${rest}`
+const attributeOf = (tag: Tag, name: string) => tag.attributes.find(([key]) => key === name)?.[1] ?? undefined
 
 /** `name` set (null: removed), a new one after the attributes the service writes before it. */
 function withAttribute(tag: Tag, name: string, value: string | null, after: readonly string[]): Tag {

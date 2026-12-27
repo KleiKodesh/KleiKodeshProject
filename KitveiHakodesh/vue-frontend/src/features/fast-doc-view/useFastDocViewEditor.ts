@@ -5607,11 +5607,12 @@ export function useFastDocViewEditor(options: {
     }
   }
 
-  /** A character format in each paragraph of a range; one with no letter in it stays (an empty one: its mark shows in its height only, and no format known here changes that). */
+  /** A character format in each paragraph of a range; one the range only ends in, with no letter of it, stays (an empty one's mark shows in its height only, and no format known here changes that). */
   function drawRunFormats(paragraphs: ShownParagraph[], format: FastDocViewRunFormat): string[] | null {
     const drawn: string[] = []
-    for (const { html, from, to } of paragraphs) {
-      const one = from === to ? html : drawRunFormat(html, from, to, format)
+    for (const [i, { html, isListed, from, to }] of paragraphs.entries()) {
+      const goesOn = i < paragraphs.length - 1
+      const one = from === to && !(goesOn && isListed) ? html : drawRunFormat(html, from, to, format, { comesFrom: i > 0, goesOn })
       if (one === null) return null
       drawn.push(one)
     }

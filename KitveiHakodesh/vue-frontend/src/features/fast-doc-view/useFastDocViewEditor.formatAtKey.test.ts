@@ -84,7 +84,7 @@ for (const [what, end] of [['refused', (t: ReturnType<typeof setUp>) => t.refuse
 
 it('left to the answer: a paragraph the page cannot draw among them, letters that have the format, an end not shown, the Pages view', async () => {
   for (const [html, shown] of [
-    [['<p>abcd</p>', '<p><a href="#x">link</a></p>'], [0, 2]],
+    [['<p>abcd</p>', '<p>ef<span class="of-another-kind">gh</span></p>'], [0, 2]],
     [[`<p>${BOLD('abcd')}</p>`, `<p>${BOLD('efgh')}</p>`], [0, 2]],
     [['<p>abcd</p>', '<p>efgh</p>'], [0, 1]],
     [['<p>abcd</p>', '<p>efgh</p>'], null],
