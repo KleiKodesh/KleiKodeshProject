@@ -4,6 +4,7 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
 import { applyRevealScroll, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
@@ -1658,6 +1659,9 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
      * Sends one edit straight to the service, past the editor, and returns its typed error (code + data) as the page got it
      * through the pipe: the live test's proof that a typed error round-trips the AOT service's MessagePack envelope.
      */
+    /** Block `index` as the service draws it now. */
+    blockFromService: async (index: number) => (await fastDocViewApi.blocks(fastDocument.summary.value!.documentId, index, 1)).blocks[0]!.html,
+    drawRunFormat, isSameDrawing,
     serviceEditError: async (edit: FastDocViewEditAction) => {
       const documentId = fastDocument.summary.value?.documentId
       if (!documentId) return { error: 'no document' }

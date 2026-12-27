@@ -9,6 +9,7 @@ import { runUndoRedraw } from './undo-redraw-scenario.mjs'
 import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
+import { runFormatDrawing } from './format-drawing-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
@@ -19,6 +20,7 @@ export const EDITOR_SCENARIOS = {
   'field-typing': runFieldTyping,
   'field-counters': runFieldCounters,
   'pdf-unsaved': runPdfUnsaved,
+  'format-drawing': runFormatDrawing,
   'find-expression': runFindExpression,
 }
 
