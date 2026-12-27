@@ -74,7 +74,7 @@ onUpdated(() => {
 
 <template>
   <div class="reading-column-line fast-doc-view-block" :style="columnStyle">
-    <div :key="redraws" ref="textRoot" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :class="{ editable }" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
+    <div :key="redraws" ref="textRoot" v-fast-doc-view-tabs v-fast-doc-view-fontwork v-fast-doc-view-shape-text v-fast-doc-view-math class="fast-doc-view-block-text word-document" :class="{ editable, 'has-whole-words': html.includes('data-whole-words') }" :style="textStyle" :[FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE]="editable ? '' : undefined" v-html="html" />
   </div>
 </template>
 
@@ -100,6 +100,17 @@ onUpdated(() => {
   color: inherit;
   font-family: inherit;
   line-height: inherit;
+}
+/* Words kept whole beside an object (the library's WordWholeWords) are known to fit a column of 160 pt. A narrower one breaks them again, or they would
+   run over it: the column's own width decides (a narrow window or pane, a set reading width, a large zoom), in the document's points - a container's width
+   is read inside its zoom. A container for these rows only. */
+.fast-doc-view-block-text.has-whole-words {
+  container: fast-doc-view-text / inline-size;
+}
+@container fast-doc-view-text (max-width: 159.99pt) {
+  .fast-doc-view-block-text.has-whole-words :deep([data-whole-words]) {
+    overflow-wrap: anywhere;
+  }
 }
 /* note references in the text: clickable (they open their note in the notes pane) */
 .fast-doc-view-block :deep(.note-reference) {
