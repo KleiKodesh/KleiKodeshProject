@@ -3,6 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { t } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { GivenUp } from '@/utils/inTurn'
 import { savePdfAs } from '@/webview-host/bridge'
 import { PRIMARY_SOURCE, assemblePdf, openPdfSource, type OrganizerPage, type OrganizerSource } from '@/features/pdf-organizer/pdfPageAssembly'
 import { baseName, pdfBlob, saveBlobAs, saveImagesAs } from '@/features/pdf-organizer/organizerFiles'
@@ -59,8 +60,9 @@ export function usePdfPageEdits(
 
   // A new document (an edit, another file): page numbers mean other pages. Not after a save of this one, whose pages are the same.
   watch(saving.pageIds, () => { selected.value = new Set() }, { flush: 'sync' })
-  // Another file in this view: nothing to paste or undo from the old one.
-  watch(file.url, () => {
+  // Another file in this view: nothing to paste or undo from the old one. (Not after Save As, whose copy has the same pages.)
+  watch(saving.pageIds, (now, before) => {
+    if (before.some((id) => now.includes(id))) return
     setClipboard(null)
     setUndo(null)
     undoBar.value = null
@@ -172,11 +174,19 @@ export function usePdfPageEdits(
    */
   let count = 0
   async function run(work: () => Promise<boolean>): Promise<boolean> {
+    saving.finishEditing()      // (it goes in, or the edit would wait for the end of it)
+    const were = saving.pageIds.value
     count++
     busy.value = true
     try {
-      return await saving.inTurn(async () => !isGone && work())
+      return await saving.inTurn(async () => {
+        if (isGone) return false
+        // another file is open in the view by now
+        if (!were.some((id) => saving.pageIds.value.includes(id))) throw new Error(t('pdfReader.pageManage.gone'))
+        return work()
+      })
     } catch (err) {
+      if (err instanceof GivenUp) return false
       console.error('[PdfReader] page edit failed', err)
       showToast(t('pdfReader.pageManage.failed', { error: err instanceof Error ? err.message : String(err) }), { variant: 'error' })
       return false
@@ -225,9 +235,7 @@ export function usePdfPageEdits(
   }
 
   /** Paste the copied / cut pages at `place`. */
-  async function pastePages(place: () => number) {
-    const clip = clipboard.value
-    if (!clip) return false
+  async function pastePages(clip: NonNullable<typeof clipboard.value>, place: () => number) {
     const doc = currentDocument(), index = place(), keep = pdf.viewState()
     const list = allPages()
     list.splice(index, 0, ...pagesOf(clip.ids.map((_, i) => i), SIDE_SOURCE))
@@ -239,8 +247,8 @@ export function usePdfPageEdits(
   }
 
   /** Undo of the bar: leaves paste mode, and brings deleted / cut pages back. */
-  async function undo() {
-    if (undoState && !await bringBack(undoState)) return false
+  async function undo(state: typeof undoState) {
+    if (state && !await bringBack(state)) return false
     dismissUndo()
     return true
   }
@@ -251,8 +259,8 @@ export function usePdfPageEdits(
     const ids = idsOf(list, state.ids), url = file.url()
     // Marks, notes or outline edits made AFTER the page edit are unsaved too: reopening the file
     // would drop them, so that case rebuilds from the open document instead.
-    // Back to the file as it is on disk: reopen it (nothing to build), unless something is made meanwhile.
-    if (!state.edited && !saving.contentDirty.value && url && await saving.showFileAgain(url, ids)) return true
+    // Back to the file as it is on disk: reopen it (nothing to build), unless something is made meanwhile. Not when the page edit was saved since.
+    if (!state.edited && saving.pagesEdited.value && !saving.contentDirty.value && url && await saving.showFileAgain(url, ids)) return true
     const doc = currentDocument()
     return saving.showEditedPages(ids, () => build(doc, list, [[SIDE_SOURCE, state.removed]]))
   }
@@ -356,8 +364,8 @@ export function usePdfPageEdits(
     copy: withSelection(copyPages),
     cut: async () => canDelete.value && withSelection((ids) => deletePages(ids, 'cut'))(),
     remove: async () => canDelete.value && withSelection((ids) => deletePages(ids, 'delete'))(),
-    paste: (index: number) => { const place = placeAt(index); return run(() => pastePages(place)) },
-    undo: () => { clearSelection(); return run(undo) },
+    paste: async (index: number) => { const place = placeAt(index), clip = clipboard.value; return !!clip && run(() => pastePages(clip, place)) },
+    undo: () => { const state = undoState; clearSelection(); return run(() => undo(state)) },
     exportSelected: withSelection(exportPages),
     /** After the last selected page, at the end when none is selected. */
     addImages: async (files: File[]) => { const place = placeAt(size.value ? Math.max(...selected.value) : pageCount.value); return files.length > 0 && run(() => addImagePages(files, place)) },

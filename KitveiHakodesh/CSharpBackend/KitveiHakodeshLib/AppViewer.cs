@@ -437,9 +437,12 @@ namespace KitveiHakodeshLib
             if (_pageGone || IsDisposed || view.IsDisposed || view.CoreWebView2 == null) return QuitAnswer.NoAnswer;
             try
             {
+                // A page that wakes up after the time no longer asks: the host did by then.
+                const int answerMs = 3000;
+                long until = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + answerMs;
                 Task<string> script = view.CoreWebView2.ExecuteScriptAsync(
-                    "typeof window." + pageFunction + "==='function'?window." + pageFunction + "():'none'");
-                Task first = await Task.WhenAny(script, Task.Delay(3000));
+                    "Date.now()<" + until + "&&typeof window." + pageFunction + "==='function'?window." + pageFunction + "():'none'");
+                Task first = await Task.WhenAny(script, Task.Delay(answerMs));
                 if (first != script || script.Status != TaskStatus.RanToCompletion) return QuitAnswer.NoAnswer;
                 string result = script.Result;
                 if (result == "\"asked\"") return QuitAnswer.PageAsked;

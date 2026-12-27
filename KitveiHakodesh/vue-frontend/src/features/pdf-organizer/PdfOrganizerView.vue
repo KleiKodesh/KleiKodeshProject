@@ -45,6 +45,7 @@ import { pageImage } from './pageImages'
 import PdfOrganizerThumb from './PdfOrganizerThumb.vue'
 import PdfOrganizerOptionsDialog, { type ImagesOptions, type SplitOptions } from './PdfOrganizerOptionsDialog.vue'
 import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
+import { GivenUp } from '@/utils/inTurn'
 
 const props = defineProps<{
   document: PDFDocumentProxy
@@ -197,15 +198,21 @@ const { isOpen: readOnlyAsked, answer: answerReadOnly, write: writeAskingReadOnl
 // Asked by a Save from the main window (closing the tab): this window may be behind it.
 watch(readOnlyAsked, (asked) => { if (asked) emit('attention') })
 /** Save: the new file is written over the open one (the host's atomic whole-file write). */
-const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
+let isGone = false
+onBeforeUnmount(() => { isGone = true })
+const saveOnce = oneSaveAtATime(() => organizer.dirty.value, async () => {
   if (!props.filePath) return false
   while (busy.value) await running.catch(() => {})      // (pages are being exported or read: the save goes after it)
   let ok = false
   await run(t('pdfOrganizer.saving'), async () => {
     try {
-      ok = await props.work.write(async () => {
+      ok = await props.work.write(async (isGivenUp) => {
+        // (closed "without saving", or the document given up, while it waited or was built)
+        const isWanted = () => !isGone && !isGivenUp()
         await nextTick()
+        if (!isWanted()) return false
         const bytes = await organizer.assemble()
+        if (!isWanted()) return false
         const outcome = await writeAskingReadOnly((clearReadOnly) => writePdfFile(props.filePath!, bytes, clearReadOnly))
         // A copy: the open file is still without the changes, so this is not "saved". The Save dialog refuses the read-only file's own name.
         if (outcome === 'copy') await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)} (2).pdf`)
@@ -215,11 +222,17 @@ const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
         return true
       })
     } catch (err) {
-      fail(err, 'pdfOrganizer.saveFailed')
+      if (!(err instanceof GivenUp)) fail(err, 'pdfOrganizer.saveFailed')
     }
   })
   return ok
 })
+/** The save that waits or runs. */
+let savingNow: Promise<boolean> | null = null
+function save(): Promise<boolean> {
+  const mine = savingNow = saveOnce().finally(() => { if (savingNow === mine) savingNow = null })
+  return mine
+}
 async function saveCopy(list?: OrganizerPage[], suffix = '') {
   await run(t('pdfOrganizer.saving'), async () => {
     try {
@@ -326,7 +339,9 @@ async function onImagesPicked(event: Event) {
 // -- Closing: ask when there is something unsaved.
 const confirmClose = ref(false)
 function requestClose() {
-  if (organizer.dirty.value) confirmClose.value = true
+  // a save that runs is waited for, then it is asked about what is unsaved still (VS Code: editorGroupView.ts handleCloseConfirmation, joinPendingSave)
+  if (savingNow) void savingNow.catch(() => {}).then(() => { if (!isGone) requestClose() })
+  else if (organizer.dirty.value) confirmClose.value = true
   else emit('close')
 }
 defineExpose({ requestClose, save, asksUser: () => readOnlyAsked.value })

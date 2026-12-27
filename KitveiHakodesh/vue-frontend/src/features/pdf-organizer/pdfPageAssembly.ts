@@ -1,6 +1,6 @@
 import { PDF_RESOURCES_URL } from '@/features/pdf-reader/pdfResources'
 import { getDocument, type PDFDocumentProxy, type PDFWorker } from 'pdfjs-dist'
-import { RANGE_CHUNK_BYTES, rangeTransportFor } from '@/features/pdf-reader/pdfRangeTransport'
+import { RANGE_CHUNK_BYTES, noteTransport, rangeTransportFor } from '@/features/pdf-reader/pdfRangeTransport'
 import { sharedPdfWorkerInUse } from '@/features/pdf-reader/usePdfScroller'
 import { setPageRotations, type PageBox } from './pdfRotationUpdate'
 
@@ -154,7 +154,7 @@ export async function openPdfSource(source: { url: string } | { bytes: Uint8Arra
   // Same decoder files as the viewer (usePdfScroller): scanned pages and Hebrew fonts render blank without them.
   const resources = PDF_RESOURCES_URL
   const range = 'url' in source ? await rangeTransportFor(source.url) : null
-  return getDocument({
+  const doc = await getDocument({
     worker,
     ...('url' in source
       ? (range ? { range, rangeChunkSize: RANGE_CHUNK_BYTES, disableAutoFetch: true, disableStream: true } : { url: source.url })
@@ -165,4 +165,6 @@ export async function openPdfSource(source: { url: string } | { bytes: Uint8Arra
     wasmUrl: `${resources}wasm/`,
     iccUrl: `${resources}iccs/`,
   }).promise
+  noteTransport(doc, range)
+  return doc
 }

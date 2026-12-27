@@ -10,8 +10,8 @@ export interface OrganizerDocumentWork {
   inTurn: <T>(work: () => Promise<T>) => Promise<T>
   /** PDF.js's page editor on it, with the viewer's unsaved marks, notes and outline. */
   extractPages: (doc: PDFDocumentProxy) => Parameters<typeof assemblePdf>[2]
-  /** `work` writes the file, in its turn; true: written. Nothing is made in the viewer meanwhile, and it then shows the file. Over once it does. */
-  write: (work: () => Promise<boolean>) => Promise<boolean>
+  /** `work` writes the file, in its turn, unless the document is given up by then; true: written. Nothing is made in the viewer meanwhile, and it then shows the file. Over once it does. */
+  write: (work: (isGivenUp: () => boolean) => Promise<boolean>) => Promise<boolean>
 }
 
 /** Another PDF's pages are gone from the organizer: its thumbnails and the file are freed. */

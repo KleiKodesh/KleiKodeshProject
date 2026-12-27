@@ -8,7 +8,8 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { savePdfAs, writePdfFile, writePdfTail, type SavePdfAsContent } from '@/webview-host/bridge'
 import { draftAsTail, type PdfDraft } from './pdfDraft'
 import { usePdfReadOnlyPrompt } from './usePdfReadOnlyPrompt'
-import { inTurns } from '@/utils/inTurn'
+import { GivenUp, inTurns } from '@/utils/inTurn'
+import { readingAll } from './pdfRangeTransport'
 import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfOutlineEdit } from './usePdfOutlineEdit'
@@ -66,7 +67,14 @@ export function usePdfSave(
    * draft's build. PDF.js's worker numbers the new objects of a build with one counter for the document, which the first build to end sets back
    * (pdf.worker.mjs saveDocument, resetNewTemporaryRef): two at once would give one number to two objects.
    */
-  const { inTurn, busy } = inTurns()
+  const { inTurn, giveUp: dropWork, busy } = inTurns()
+  /** The host's writing of the file, or the last one. */
+  let writing: Promise<unknown> = Promise.resolve()
+  /** The document is given up, with what is asked for on it: what waits is dropped, and what runs ends without writing. Over when nothing is written any more. */
+  async function giveUp(): Promise<void> {
+    dropWork()
+    await writing
+  }
   const readOnlyPrompt = usePdfReadOnlyPrompt()
   /** The view was closed. */
   let isGone = false
@@ -94,7 +102,9 @@ export function usePdfSave(
    * in the storage at once: they are out again before anything else is made. PDF.js counts everything as saved when a build ENDS, whether or not anything was written
    * (annotationStorage.resetModified): the fork's holdModified keeps it from that. Only a document opened again from the file written is clean (the watch above).
    */
-  async function built<T>(doc: PDFDocumentProxy, build: (outline: EditedOutlineItem[] | null) => Promise<T>): Promise<T> {
+  const built = <T>(doc: PDFDocumentProxy, build: (outline: EditedOutlineItem[] | null) => Promise<T>, others: PDFDocumentProxy[] = []): Promise<T> =>
+    readingAll([doc, ...others], () => buildNow(doc, build))
+  async function buildNow<T>(doc: PDFDocumentProxy, build: (outline: EditedOutlineItem[] | null) => Promise<T>): Promise<T> {
     const storage = doc.annotationStorage, wasDirty = annotationsDirty.value
     storage.holdModified = true
     try {
@@ -194,9 +204,11 @@ export function usePdfSave(
   }
   /**
    * A text typed on the page, or lines drawn, that is no mark yet: PDF.js tells its storage of it only when it is ended (freetext.js commit, draw.js
-   * endDrawing). Unsaved like any other.
+   * endDrawing). Unsaved like any other. `drawn` follows the lines' path; undone, it is empty (draw.js _endDraw, removeLastElement).
    */
   const isMarkUnfinished = shallowRef(false)
+  let drawn: MutationObserver | undefined
+  onScopeDispose(() => drawn?.disconnect())
   const viewerElement = () => (pdf.viewer.value as unknown as { container: HTMLElement } | null)?.container
   const isDrawing = () => (pdf.viewer.value?.annotationEditorMode as unknown as number) === AnnotationEditorType.INK
   function lookAtMark(event: Event) {
@@ -204,7 +216,16 @@ export function usePdfSave(
     if (typing?.isInEditMode?.()) {
       if (event.type === 'input') isMarkUnfinished.value = !typing.isEmpty() || !!pdf.pdfDocument.value?.annotationStorage.has(typing.id)
     } else if (!isDrawing()) isMarkUnfinished.value = false
-    else if (event.type === 'pointerup' && (event.target as Element | null)?.closest?.('.annotationEditorLayer')) isMarkUnfinished.value = true
+    else if (event.type === 'pointerup') {
+      const page = (event.target as Element | null)?.closest?.('.annotationEditorLayer') && (event.target as Element).closest('.page')
+      if (!page) return
+      isMarkUnfinished.value = true
+      drawn?.disconnect()
+      const lines = [...page.querySelectorAll('svg.draw path')].at(-1)
+      if (!lines) return
+      drawn = new hostWindow.MutationObserver(() => { if (isDrawing()) isMarkUnfinished.value = !!lines.getAttribute('d') })
+      drawn.observe(lines, { attributes: true })
+    }
   }
   useEventListener(viewerElement, ['input', 'pointerup'], lookAtMark)
   useEventListener(viewerElement, ['keydown', 'focusout'], (event: Event) => hostWindow.setTimeout(() => lookAtMark(event)))      // (after PDF.js ended it)
@@ -234,7 +255,8 @@ export function usePdfSave(
 
   /** PDF.js's page editor on the document, for assemblePdf. */
   const extractPages = (doc: PDFDocumentProxy) => (infos: Parameters<PDFDocumentProxy['extractPages']>[0]) =>
-    built(doc, (outline) => doc.extractPages(infos, undefined, outline ? { outline } : {}))
+    built(doc, (outline) => doc.extractPages(infos, undefined, outline ? { outline } : {}),
+      infos.flatMap(({ document }) => document && !ArrayBuffer.isView(document) ? [document as unknown as PDFDocumentProxy] : []))
 
   function baseDir(path: string | null): string | undefined {
     if (!path) return undefined
@@ -254,11 +276,12 @@ export function usePdfSave(
   }
 
   /** A save's turn: told of while it waits and runs, and a failure. */
-  async function saving(work: () => Promise<boolean>): Promise<boolean> {
+  async function saving(work: (isGivenUp: () => boolean) => Promise<boolean>): Promise<boolean> {
     showToast(t('pdfReader.saveDoc.saving'), { duration: 0 })
     try {
-      return await inTurn(async () => isGone ? false : work())
+      return await inTurn(async (isGivenUp) => isGone ? false : work(isGivenUp))
     } catch (err) {
+      if (err instanceof GivenUp) return dismissToast(), false
       console.error('[PdfReader] save failed', err)
       showToast(t('pdfReader.saveDoc.failed', { error: err instanceof Error ? err.message : String(err) }))
       return false
@@ -271,7 +294,13 @@ export function usePdfSave(
     finishEditing()
     return saveOnce()
   }
-  async function saveNow(): Promise<boolean> {
+  async function saveNow(isGivenUp: () => boolean): Promise<boolean> {
+    const write = (work: () => Promise<string | null>) => {
+      if (isGivenUp()) throw new GivenUp()
+      const mine = work()
+      writing = mine.catch(() => {})
+      return mine
+    }
     const doc = pdf.pdfDocument.value
     const path = file.filePath()
     const url = file.url()
@@ -286,11 +315,14 @@ export function usePdfSave(
       endDrawing()      // (what is drawn by now is saved)
       was = contentNow()
       // A document built from page edits: the whole file is new.
-      if (pagesEdited.value) return writePdfFile(path, await engineSave<Uint8Array>(current, {}), clearReadOnly)
+      if (pagesEdited.value) {
+        const bytes = await engineSave<Uint8Array>(current, {})
+        return write(() => writePdfFile(path, bytes, clearReadOnly))
+      }
       const section = written = ofFile(await engineSave<SaveSection>(current, { sectionOnly: true }))
       if (!section.data.length) return null
       held = await heldBefore(current, section)
-      return writePdfTail(path, section.start, section.data, section.anchor, section.length, clearReadOnly)
+      return write(() => writePdfTail(path, section.start, section.data, section.anchor, section.length, clearReadOnly))
     }, {
       onAsk: dismissToast,
       onResume: () => showToast(t('pdfReader.saveDoc.saving'), { duration: 0 }),
@@ -432,7 +464,7 @@ export function usePdfSave(
       && await openInPlace(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, was, ids) === 'shown'
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, extractPages, showEditedPages, showFileAgain, pageIds, newPageId, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, giveUp, pagesEdited, extractPages, showEditedPages, showFileAgain, pageIds, newPageId, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>

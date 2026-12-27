@@ -21,6 +21,7 @@ import PdfReadOnlyDialog from './PdfReadOnlyDialog.vue'
 import PdfPrintChoiceDialog from './PdfPrintChoiceDialog.vue'
 import AlertDialog from '@/components/AlertDialog.vue'
 import PdfOrganizerWindow from '@/features/pdf-organizer/PdfOrganizerWindow.vue'
+import type { OrganizerDocumentWork } from '@/features/pdf-organizer/usePdfOrganizer'
 import PdfEditToolbar from './PdfEditToolbar.vue'
 import { usePdfHighlightDelete } from './usePdfHighlightDelete'
 import { usePdfEraser } from './usePdfEraser'
@@ -416,13 +417,13 @@ function toggleOrganizer() {
 const organizerWrites = ref(false)
 const isWaitShown = ref(false)
 const { start: showWaitSoon, stop: hideWait } = useTimeoutFn(() => { isWaitShown.value = true }, 800, { immediate: false })
-async function writeOrganized(work: () => Promise<boolean>): Promise<boolean> {
+async function writeOrganized(work: (isGivenUp: () => boolean) => Promise<boolean>): Promise<boolean> {
   saving.finishEditing()
   organizerWrites.value = true
   showWaitSoon()
   try {
-    return await saving.inTurn(async () => {
-      if (!(await work())) return false
+    return await saving.inTurn(async (isGivenUp) => {
+      if (!(await work(isGivenUp))) return false
       await openFromDisk()
       return true
     })
@@ -576,7 +577,7 @@ const draftOfferDesc = computed(() => {
 
 // Page selection and the thumbnails panel's Manage menu (copy / cut / delete / export selected).
 /** What the organizer does to the document, among the viewer's own work on it. */
-const organizerWork = { inTurn: saving.inTurn, extractPages: saving.extractPages, write: writeOrganized }
+const organizerWork: OrganizerDocumentWork = { inTurn: (work) => { saving.finishEditing(); return saving.inTurn(work) }, extractPages: saving.extractPages, write: writeOrganized }
 const pageEdits = usePdfPageEdits(pdf, saving, {
   fileName: () => props.fileName ?? null,
   filePath: () => props.filePath ?? null,
@@ -627,7 +628,9 @@ if (props.tabId) {
       organizerOpen.value = false
       organizerDirty.value = false
       await draft.discardDraft()
-      if (!await saving.inTurn(openFromDisk)) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
+      // (at once: what still waits or runs on the document given up may take long, or for ever)
+      await saving.giveUp()
+      if (!await openFromDisk()) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
     },
     asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {

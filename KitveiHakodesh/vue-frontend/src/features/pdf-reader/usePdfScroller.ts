@@ -13,7 +13,7 @@ import { usePdfPixelSnap } from './usePdfPixelSnap'
 import { usePdfScrollbarWidth } from './usePdfScrollbarWidth'
 import { usePdfPageMemory } from './usePdfPageMemory'
 import { usePdfViewHistory, type StoredView } from './usePdfViewHistory'
-import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
+import { RANGE_CHUNK_BYTES, noteTransport, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { formatHebrewDateTime } from '@/utils/hebrewDateTime'
@@ -390,6 +390,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       eventBus.on('pagesinit', () => step('pagesinit'), { once: true })
       eventBus.on('pagerendered', (e: { pageNumber: number }) => step('first page drawn', `page ${e.pageNumber}`), { once: true })
       rangeTransport.value = range
+      noteTransport(doc, range)
       openedPassword = password
       pdfDocument.value = doc
       pageCount.value = doc.numPages
