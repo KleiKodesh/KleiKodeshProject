@@ -7,6 +7,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { savePdfAs, writePdfFile, writePdfTail, type SavePdfAsContent } from '@/webview-host/bridge'
 import { draftAsTail, type PdfDraft } from './pdfDraft'
 import { usePdfReadOnlyPrompt } from './usePdfReadOnlyPrompt'
+import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfOutlineEdit } from './usePdfOutlineEdit'
 import type { PdfNotes } from './usePdfNotes'
@@ -139,10 +140,15 @@ export function usePdfSave(
   /** The recovery draft's section build in progress: a Save starts after it (both stage the notes into the same storage keys). */
   let draftBuild: Promise<void> = Promise.resolve()
 
+  /** The run under way, or the last one: over when nothing is written any more. */
+  let running: Promise<boolean> = Promise.resolve(true)
   async function run(work: () => Promise<boolean>): Promise<boolean> {
     await draftBuild
     if (busy.value) return false
     busy.value = true
+    return running = written(work)
+  }
+  async function written(work: () => Promise<boolean>): Promise<boolean> {
     showToast(t('pdfReader.saveDoc.saving'), { duration: 0 })
     try {
       return await work()
@@ -155,8 +161,12 @@ export function usePdfSave(
     }
   }
 
-  /** Save into the open file. No file (a downloaded or embedded document): Save As. True once written. */
-  async function save(): Promise<boolean> {
+  /** Save into the open file. No file (a downloaded or embedded document): Save As. True once written. One asked for while it runs joins it. */
+  const save = oneSaveAtATime(() => dirty.value, async () => {
+    while (busy.value) await running      // (a copy is being written: this one goes after it)
+    return saveNow()
+  })
+  async function saveNow(): Promise<boolean> {
     const doc = pdf.pdfDocument.value
     const path = file.filePath()
     const url = file.url()

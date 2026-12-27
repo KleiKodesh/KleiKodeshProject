@@ -53,7 +53,7 @@ import {
   canGoBack as historyCanGoBack,
   canGoForward as historyCanGoForward,
 } from './navHistory'
-import { useBookViewStore, type DocumentGuard } from './bookViewStore'
+import { useBookViewStore, type UnsavedFile } from './bookViewStore'
 import {
   navigatesDestinationsInPlace,
   hasNativeChromeTabs,
@@ -786,6 +786,49 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** The reader closes several tabs at once: one step for "Reopen closed tab". */
   function closeTabs(ids: string[]) {
+    const closing = withPanes(ids)
+    if (ids.length > 1 && (useBookViewStore().runningReplacesOf(closing).length > 0 || ids.some((id) => tabs.value.some((t) => t.id === id && isUnsaved(t, closing))))) {
+      void allAnswered(ids).then((givenUp) => {
+        if (!givenUp) return
+        for (const id of givenUp) approvedPdfClose.add(id)
+        try { closeTogether(ids) } finally { for (const id of givenUp) approvedPdfClose.delete(id) }
+      }).catch((error) => console.error('[tabs] the tabs stay open', error))
+    } else closeTogether(ids)
+  }
+  /** The tabs, and their second panes, which close with them. */
+  const withPanes = (ids: string[]) => ids.flatMap((id) => [id, splitPaneOf(id)?.id ?? []].flat())
+  /** Something in the tab, or in its second pane, is in no file yet. `closing`: a file that only these have is one. */
+  const isUnsaved = (tab: Tab, closing: string[]) => unsavedIn(tab.id, closing).length > 0
+  function unsavedIn(id: string, closing: string[]): UnsavedFile[] {
+    const { unsavedPdf, unsavedDocuments } = useBookViewStore()
+    return withPanes([id]).flatMap((one) => [...unsavedPdf(one), ...unsavedDocuments(one, closing)])
+  }
+  /**
+   * Asks about each of several tabs closed together, one after the other, before any closes, about a replace that runs in it too. Null at the first Cancel, or
+   * "Save" that left something unsaved: none closes, and what was answered before stays done, saved or taken back to the file (VS Code: editorGroupView.ts
+   * closeEditors, handleCloseConfirmation, doHandleCloseConfirmation, a custom `closeHandler.confirm` among them). Else the tabs whose edits could not be
+   * taken back: they close all the same (there: a soft revert, "a user can always close a dirty editor even when reverting fails").
+   */
+  async function allAnswered(ids: string[]): Promise<Set<string> | null> {
+    const closing = withPanes(ids), bookViewStore = useBookViewStore()
+    // (one file in two of the tabs is one)
+    const nameOf = (file: UnsavedFile) => 'key' in file ? `document ${file.key}` : `pdf ${file.tabId}`
+    const givenUp = new Set<string>(), isGivenUp = (file: UnsavedFile) => givenUp.has(nameOf(file))
+    for (const id of ids) {
+      let goOn = () => {}, stays = () => {}
+      const replaceOver = new Promise<boolean>((answer) => { goOn = () => answer(true); stays = () => answer(false) })
+      if (bookViewStore.afterReplaces(withPanes([id]), goOn, stays) && !(await replaceOver)) return null
+      const tab = tabs.value.find((t) => t.id === id)
+      if (!tab || unsavedIn(id, closing).every(isGivenUp)) continue
+      const pane = splitPaneOf(id)
+      const isAnswered = await new Promise<boolean>((answer) => {
+        if (!guardPdfClose(pane ? [tab, pane] : [tab], () => answer(true), { staysTill: { closing, stays: () => answer(false), gaveUp: (files) => { for (const file of files) givenUp.add(nameOf(file)) } } })) answer(true)
+      })
+      if (!isAnswered) return null
+    }
+    return new Set(closing.filter((id) => [...bookViewStore.unsavedPdf(id), ...bookViewStore.unsavedDocuments(id, closing)].some(isGivenUp)))
+  }
+  function closeTogether(ids: string[]) {
     const group: ClosedTab[] = []
     closingGroup = group
     try {
@@ -1650,7 +1693,7 @@ export const useTabStore = defineStore('tabs', () => {
     const closing = tabsIn(windowKey)
     // Their second panes go too (reconcileSplitPanes): their unsaved PDF edits ask with them.
     const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
-    if (guardPdfClose([...closing, ...panes], () => closeAllTabs(windowKey))) return
+    if (guardPdfClose([...closing, ...panes], () => closeAllTabs(windowKey), { asksAgain: true })) return
     for (const pane of panes) releasePdfCloseState(pane.id)
     for (const tab of closing) {
       releasePdfCloseState(tab.id)
@@ -1682,61 +1725,74 @@ export const useTabStore = defineStore('tabs', () => {
    *
    * The dirty check asks the tab's live PDF viewer (its registered bridge); a tab
    * whose page is not mounted has nothing unsaved.
+   *
+   * After "Save", what is unsaved still (a letter typed meanwhile, a save that failed) keeps the tabs open, with no second question (editorGroupView.ts
+   * doHandleCloseConfirmation: `return editor.isDirty()`). `asksAgain`: Close All alone asks about those (editorActions.ts AbstractCloseAllAction, "Finally close all editors").
+   * `staysTill`: one of several closed together (`closing`), asked before any closes: "Don't save" takes it back to the file, it stays till all are answered; `stays`: it is not closed; `gaveUp`: the files whose edits could not be taken back.
    */
-  function guardPdfClose(candidates: Tab[], retry: () => void, leavingOnly = false): boolean {
+  function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false, staysTill }: { leavingOnly?: boolean; asksAgain?: boolean; staysTill?: { closing: string[]; stays: () => void; gaveUp: (files: UnsavedFile[]) => void } } = {}): boolean {
     const bookViewStore = useBookViewStore()
-    const closing = candidates.map((t) => t.id)
+    const closing = staysTill?.closing ?? candidates.map((t) => t.id)
     // a replace runs in one of the pages, also when the tab is only left: its page unmounts
-    if (bookViewStore.afterReplaces(closing, retry)) return true
+    if (bookViewStore.afterReplaces(candidates.map((t) => t.id), retry, staysTill?.stays)) return true
     // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
-    const documentsOf = (t: Tab): DocumentGuard[] => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
-    const dirty = candidates.filter(
-      (t) => !approvedPdfClose.has(t.id) && (bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0),
-    )
+    const documentsOf = (t: Tab) => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
+    const isDirty = (t: Tab) => bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0
+    const dirty = candidates.filter((t) => !approvedPdfClose.has(t.id) && isDirty(t))
     if (dirty.length === 0) return false
     // the question about them is up already: its answer is this close's too, which then goes on (editorGroupView.ts mapEditorToPendingConfirmation).
     // Not when that one asks only about leaving a PDF and this one closes a .docx held behind it as well.
     const rounds = dirty.map((t) => askedAbout.get(t.id))
     if (rounds.every((round, i) => round && !(round.leavingOnly && documentsOf(dirty[i]!).length > 0))) {
-      rounds.at(-1)!.joined.push(retry)
+      rounds.at(-1)!.joined.push({ goOn: retry, stays: staysTill?.stays })
       return true
     }
     // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
     const named = new Set<string>()
-    const toSave = dirty.map((t) => {
-      const titles = bookViewStore.hasUnsavedPdfChanges(t.id) ? [t.title || t.localFileName || ''] : []
-      for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
-      return { id: t.id, titles }
-    }).filter(({ titles }) => titles.length > 0)
-    const round = { leavingOnly, joined: [] as (() => void)[] }
+    const files = dirty.flatMap((t) => [...bookViewStore.unsavedPdf(t.id), ...documentsOf(t).filter(({ key }) => !named.has(key) && named.add(key))])
+    const round = { leavingOnly, joined: [] as Joined[] }
     for (const t of dirty) askedAbout.set(t.id, round)
     const answered = () => { for (const t of dirty) if (askedAbout.get(t.id) === round) askedAbout.delete(t.id) }
-    const goOn = () => { for (const one of [retry, ...round.joined]) one() }
+    const goOn = () => { for (const one of [retry, ...round.joined.map((joined) => joined.goOn)]) one() }
+    const stay = () => { answered(); for (const one of [staysTill, ...round.joined]) one?.stays?.() }
+    const closeIfSaved = () => { if (asksAgain || !dirty.some(isDirty)) { answered(); goOn() } else stay() }
     bookViewStore.requestPdfCloseConfirm(
-      toSave.flatMap(({ titles }) => titles),
-      () => {
-        answered()
-        for (const t of dirty) approvedPdfClose.add(t.id)
-        try {
-          goOn()
-        } finally {
-          // The re-run is synchronous; anything still approved afterwards was
-          // NOT closed by it (e.g. the tab moved panes while the dialog was
-          // up and the recomputed close set no longer includes it). A stale
-          // approval would let a later dirty close of that tab skip the
-          // prompt entirely — release the whole round.
-          for (const t of dirty) approvedPdfClose.delete(t.id)
-        }
+      files,
+      {
+        proceed: () => {
+          if (staysTill) {
+            void bookViewStore.noteAnswered((async () => {
+              const failed: UnsavedFile[] = []
+              for (const file of files) await file.revert().catch((error) => { failed.push(file); console.error('[tabs] taking the unsaved edits back failed', file.title, error) })
+              if (failed.length === 0) return closeIfSaved()
+              staysTill.gaveUp(failed)
+              answered()
+              goOn()
+            })())
+            return
+          }
+          answered()
+          for (const t of dirty) approvedPdfClose.add(t.id)
+          try {
+            goOn()
+          } finally {
+            // The re-run is synchronous; anything still approved afterwards was
+            // NOT closed by it (e.g. the tab moved panes while the dialog was
+            // up and the recomputed close set no longer includes it). A stale
+            // approval would let a later dirty close of that tab skip the
+            // prompt entirely — release the whole round.
+            for (const t of dirty) approvedPdfClose.delete(t.id)
+          }
+        },
+        saved: closeIfSaved,
+        cancelled: stay,
       },
-      toSave.length === 1 ? toSave[0]!.id : null,
-      answered,
-      // saved: closed as any other, never "without saving" - a letter typed while it was saved is asked about (doHandleCloseConfirmation: SAVE is a veto while dirty)
-      () => { answered(); goOn() },
     )
     return true
   }
   /** The tabs a question about their unsaved edits is up for, and the closes that wait for its answer besides the one that asked. */
-  const askedAbout = new Map<string, { leavingOnly: boolean; joined: (() => void)[] }>()
+  interface Joined { goOn: () => void; stays?: () => void }
+  const askedAbout = new Map<string, { leavingOnly: boolean; joined: Joined[] }>()
 
   /** The tabs whose close waits for a running save. */
   const waitingToClose = new Set<string>()
@@ -1766,12 +1822,12 @@ export const useTabStore = defineStore('tabs', () => {
   /** The same guard for a tab that stays open but leaves its PDF (navigate, Back). */
   function guardPdfLeave(tabId: string, retry: () => void): boolean {
     const tab = tabs.value.find((t) => t.id === tabId)
-    return !!tab && guardPdfClose([tab], retry, true)
+    return !!tab && guardPdfClose([tab], retry, { leavingOnly: true })
   }
 
   /** The same for a tab whose whole page goes, its second pane's with it (another tab shown, the tab moved to another window). */
   function guardPageGone(tabId: string, retry: () => void): boolean {
-    return guardPdfClose(tabs.value.filter((t) => t.id === tabId || t.splitOf === tabId), retry, true)
+    return guardPdfClose(tabs.value.filter((t) => t.id === tabId || t.splitOf === tabId), retry, { leavingOnly: true })
   }
 
   /** Post-close cleanup shared by every close path. */

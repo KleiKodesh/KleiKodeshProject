@@ -31,6 +31,8 @@ const SCENARIOS = {
   'field-typing': { rig: '--field-typing', minutes: 12 },
   // SEQ captions show their new number at once after an edit above them, both views
   'field-counters': { rig: '--field-counters', minutes: 12 },
+  // a PDF with a note and pages turned in the organizer, both unsaved, closed: asked once, both in the file
+  'pdf-unsaved': { rig: '--pdf-unsaved', minutes: 12 },
   // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two

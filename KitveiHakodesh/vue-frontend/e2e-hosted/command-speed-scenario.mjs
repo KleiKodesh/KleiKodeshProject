@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
-import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, kindOf, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
@@ -57,6 +57,7 @@ const RANGES = ['word', 'paragraph', 'lines'], PARAGRAPH_SCOPES = ['caret', 'par
 /**
  * Every command. Its press: `key`; `button` (a ribbon control, on `tab`), then the `item` (its label) or `test` (its data-test) picked in the
  * menu it opens; `style` (a gallery tile); `menu` (an item of the text's right-click menu); `strip` (the tab strip's end); `side` (the side bar).
+ * `oneFrame`: also shown in the first frame, none longer than LONGEST_FRAME_MS (its pair is slow itself: no limit alone); `beside`: another of Monaco's, told for information.
  * `monaco`: its pair in monaco-command-speed.mjs, the reason there; `monacoScope` / `monacoAction` when they differ.
  */
 const COMMANDS = [
@@ -78,7 +79,7 @@ const COMMANDS = [
   { id: 'redo (tab strip)', scopes: ['word'], strip: 'redo', monaco: 'mark', monacoAction: 'redo', undoable: false },
   { id: 'undo 3 steps (tab strip list)', scopes: ['word'], strip: 'undo-list', monaco: 'mark', monacoAction: 'undo', undoable: false },
   { id: 'zoom in (tab strip)', scopes: ['caret'], strip: 'zoom-in', monaco: 'zoom', undoable: false },
-  { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrow', undoable: false },
+  { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrowWrapped', beside: 'narrow', oneFrame: true, undoable: false },
   { id: 'heading picked (side bar)', scopes: ['caret'], side: 'heading', monaco: 'reveal', undoable: false },
   { id: 'bold (keys)', scopes: RANGES, key: 'Control+b', monaco: 'mark' },
   { id: 'bold (ribbon)', scopes: ['word'], button: 'bold', monaco: 'mark' },
@@ -165,6 +166,8 @@ function installHands() {
   meter.window = [0, 0]
   /** Only rows inside the viewport count (a jump: its target is shown once it is on the screen). */
   meter.onScreen = false
+  /** Where the text stands counts too (the side bar moves it over, and wraps none of it where there is room). */
+  meter.isPlaced = false
   /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. */
   meter.near = () => { const [from, to] = meter.window; return meter.rows().filter((row) => row.index >= from && row.index <= to) }
   meter.signature = () => {
@@ -173,7 +176,7 @@ function installHands() {
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
     const top = near.length ? near[0].box.top : 0, left = near.length ? near[0].box.left : 0      // (sideways too: a page moves over when the pages' width settles)
     const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
-    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
+    return marks + (meter.isPlaced ? `at ${Math.round(left)}\n` : '') + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
@@ -202,6 +205,8 @@ function installHands() {
   }
 }
 
+/** 1.2 frames of a display of 60 a second. */
+const LONGEST_FRAME_MS = 1.2 * 1000 / 60
 /** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */
 export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
   const [view, place] = part.split('-')
@@ -296,7 +301,15 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   selections.formatted = selections.word
   selections.find = [target(0, 0), target(0, wordAt + WORD.length)]      // on the match, so one press replaces it (useVsCodeFind.ts replaceOne)
   const select = (scope) => page.evaluate((places) => window.__speedMeter.select(...places), selections[scope])
-  const click = (locator) => () => locator.click({ timeout: 10_000 })
+  /**
+   * The press of a timed click: the pointer is brought there first, as a hand does it, and only the button is timed. Playwright's own `click`
+   * looks up what is under the pointer in the page's thread during the press, between the event's time stamp and the app's work: no key
+   * press, Monaco's nor ours, carries that.
+   */
+  const click = async (locator, type = 'click') => {
+    await locator.hover({ timeout: 10_000 })
+    return mousePress(page, type)
+  }
   /** A ribbon control, behind its group's "more" button when the window is too narrow for it. */
   const control = async (test) => {
     const wanted = page.locator(`[data-test="${test}"]`).first()
@@ -339,12 +352,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         await steps.nth(2).waitFor({ timeout: 10_000 })
         return click(steps.nth(2))
       }
-      case 'zoom-in': return click(page.locator('[data-test="ribbon-zoom-in"]'))
+      case 'zoom-in': return click(page.locator('[data-test="ribbon-zoom-in"]'), 'pointerdown')
       case 'toc': return click(page.locator('[data-test="ribbon-toc"]'))
     }
   }
   const press = (command, scope) => async () => {
-    if (command.key) return () => page.keyboard.press(command.key)
+    if (command.key) return keyPress(page, command.key)
     if (command.strip) return stripPress(command.strip)
     if (command.side) {
       await sideShown(true)
@@ -451,8 +464,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   async function run(command, scope, rounds, how) {
     if ((command.tab ?? 'home') !== tab) { tab = command.tab ?? 'home'; await page.locator(`[data-test="ribbon-tab-${tab}"]`).click() }
     const isLow = ['cell', 'cells', 'lastCell', 'listItem'].includes(scope)      // the table and the list, under the paragraphs
-    await page.evaluate(([range, onScreen]) => Object.assign(window.__speedMeter, { window: range, onScreen }),
-      command.side ? [view === 'pages' ? [heading - 45, heading + 45] : [heading, heading + 1], true] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false])
+    await page.evaluate(([range, onScreen, isPlaced]) => Object.assign(window.__speedMeter, { window: range, onScreen, isPlaced }),
+      command.side ? [view === 'pages' ? [heading - 45, heading + 45] : [heading, heading + 1], true, false] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false, command.strip === 'toc'])
     const top = isLow ? base + 4 : base - 1
     await scrollTo(top)
     await settled()
@@ -507,6 +520,10 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       if ((await pages() !== null) !== (view === 'pages')) throw new Error(`not the ${view} view`)
       let timed
       try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
+        if (monacoResults === null && error.message.startsWith('no menu item Tahoma ')) {      // (the Linux rig)
+          await cleaned(blockCount)
+          return { notChecked: 'no Tahoma on this machine' }
+        }
         failures.push(`${name}: ${error.message.split('\n')[0]}`)
         if (error.told) {      // each row that differs, not the look's beginning
           const want = String(error.told.want).split('\n'), seen = String(error.told.seen).split('\n')
@@ -530,9 +547,11 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
         const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
         results.push(line)
-        shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
+        const beside = command.beside && monaco.results[`${command.beside}|${scope}|${action}`]
+        shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}${beside ? ` (${command.beside} ${beside.ms})` : ''}`)
         log(`RESULT command-speed ${JSON.stringify(line)}`)
         if (monacoResults === null) continue
+        if (command.oneFrame && (ours.frames > 1 || ours.longest > LONGEST_FRAME_MS)) told.push(`${action} shown in frame ${ours.frames}, the longest ${ours.longest} ms (one frame of ${rounded(LONGEST_FRAME_MS)})`)
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
         else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
           told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
