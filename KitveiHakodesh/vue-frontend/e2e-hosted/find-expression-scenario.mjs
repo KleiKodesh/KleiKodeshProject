@@ -169,12 +169,12 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
   const pause = (ms) => page.waitForTimeout(ms)
   const replaceAllButton = page.locator('.fast-doc-view-main [data-test="replace-all"]').first()
   const isReplacing = async () => await replaceAllButton.getAttribute('aria-disabled') === 'true'
-  /** The ms until `done`, 1 s at most: what is stopped goes at once. */
-  async function atOnce(what, done) {
+  /** The ms until `done`, `limit` at most: what is stopped goes at once. */
+  async function atOnce(what, done, limit = 1000) {
     const began = Date.now()
     await waitFor(what, done, 5_000, 20)
     const ms = Date.now() - began
-    if (ms > 1000) throw new Error(`${what}: after ${ms} ms`)
+    if (ms > limit) throw new Error(`${what}: after ${ms} ms`)
     return ms
   }
 
@@ -286,7 +286,7 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     if (await tabOf(file) !== tab || !await isReplacing()) throw new Error('cancelled, but the tab or the Replace All is gone')
     await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), tab)
     await answer('confirm').click({ timeout: 5_000 })
-    const closed = await atOnce('the tab closed', async () => await tabOf(file) === null)
+    const closed = await atOnce('the tab closed', async () => await tabOf(file) === null, 1500)      // (half a second of it is the pause after an answer)
     const began = Date.now()
     await open(file)
     return `closed ${closed} ms after the answer, open for editing again after ${Date.now() - began} ms`
@@ -310,7 +310,7 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     await pause(300)
     await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), tab)
     await answer('confirm').click({ timeout: 5_000 })
-    const closed = await atOnce('the tab closed', async () => await tabOf(file) === null)
+    const closed = await atOnce('the tab closed', async () => await tabOf(file) === null, 1500)      // (half a second of it is the pause after an answer)
     if (other !== tab) await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), other)
     await open(file)
     return `${other === tab ? 'one tab' : 'a new tab'}, closed ${closed} ms after the answer`

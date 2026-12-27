@@ -98,8 +98,6 @@ export function useVsCodeFind(options: {
   replace: (action: ReplaceAction, opens?: number) => Promise<FastDocViewEditResult>
   /** Stops the Replace All sent (or about to be) with this `stopId`, while it still searches. */
   stopReplace?: (stopId: string) => Promise<void>
-  /** The step of plainMatches under way ends now, with what it has. */
-  endFindStep?: () => void
   /** That a replace was refused because it was stopped. */
   isStopped?: (error: unknown) => boolean
   /** A replace the user asked for was stopped, nothing changed. */
@@ -196,7 +194,7 @@ export function useVsCodeFind(options: {
   }
 
   /** Every match in the scope (or the document), in order, at most `limit`. */
-  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind()): Promise<FindMatch[]> {
+  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind(), more?: FastDocViewPlainFindMore): Promise<FindMatch[]> {
     const { start, end } = range
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
     if (search.multiline) {
@@ -204,7 +202,7 @@ export function useVsCodeFind(options: {
       await eachBlock(start.block, end.block, isCurrent, (block, content) => joined.add(content, to(block)))
       return joined.matches(withGroups, limit)
     }
-    const inService = !withGroups && isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent) : null
+    const inService = !withGroups && isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent, more) : null
     if (inService) return inService.matches
     const matches: FindMatch[] = []
     await eachBlock(start.block, end.block, isCurrent, (block, content) => {
@@ -341,7 +339,6 @@ export function useVsCodeFind(options: {
    */
   function research(moveCursor: boolean, isKnownEmpty = false): Promise<void> {
     const mine = ++generation
-    options.endFindStep?.()      // the search before may be at one match without an end
     clearTimeout(slowTimer)
     isSlow.value = false
     slowTimer = setTimeout(() => { isSlow.value = isSearching.value }, SLOW_AFTER_MS)
@@ -367,14 +364,6 @@ export function useVsCodeFind(options: {
       isSearching.value = isSlow.value = false
     })
     return (running = work)
-  }
-  /** The search under way is not wanted now: what is listed is not of the text (it is to be made again). */
-  function endSearch(): void {
-    generation++
-    options.endFindStep?.()
-    clearTimeout(slowTimer)
-    isSearching.value = isSlow.value = false
-    isStale = true
   }
   async function run(mine: number, isKnownEmpty: boolean): Promise<void> {
     const isSameText = textUnchanged()
@@ -639,7 +628,6 @@ export function useVsCodeFind(options: {
   function stopReplaces(): void {
     isStopTold = false
     for (const one of commandsWaiting) one.stop()
-    options.endFindStep?.()
     if (replaceAtWork?.isSent) options.stopReplace?.(replaceAtWork.stopId).catch((caught: unknown) => console.error('[FastDocView] stopping a Replace All failed', caught))
   }
   // the page goes: a replace not sent yet has nothing left to search in, and the user is told
@@ -715,7 +703,7 @@ export function useVsCodeFind(options: {
       const changes: FindChange[] = []
       for (const block of blocks) {
         const part = { start: { block, offset: block === start.block ? start.offset : 0 }, end: { block, offset: block === end.block ? end.offset : Infinity } }
-        const inBlock = await serviceMatches(find, part, Infinity, isCurrent, needsGroups ? { replaceText: replacement.text, preserveCase: replacement.preserveCase } : undefined)
+        const inBlock = await serviceMatches(find, part, Infinity, isCurrent, { replaceText: replacement.text, preserveCase: replacement.preserveCase })      // (with the new text it is the replace's own search, beside the count)
         if (!inBlock) throw new Superseded()      // the service does not read this expression: begun again, searched here
         inBlock.matches.forEach((match, i) => changes.push({ start: match.start, end: match.end, text: inBlock.texts[i] ?? pattern.build(null) }))
       }
@@ -764,12 +752,7 @@ export function useVsCodeFind(options: {
       editTiming('replace all before the edit', began)
       const editing = performance.now()
       const isWholeText = !scope.value
-      // the count goes on to be made after it: the two would end each other's steps
-      if (!isListed) endSearch()
-      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed ? listed.at(0)!.start.block : range.start.block, find, listed, opens).catch((caught: unknown) => {
-        if (!isListed) void research(false)
-        throw caught
-      })
+      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed ? listed.at(0)!.start.block : range.start.block, find, listed, opens)
       editTiming('replace all edit', editing)
       // asked of the same text as what was replaced: the box, its toggles and the scope may have changed meanwhile
       const now = plainFind(), isSameFind = now.query === find.query && now.matchCase === find.matchCase && now.wholeWord === find.wholeWord && now.isRegex === find.isRegex
@@ -779,7 +762,7 @@ export function useVsCodeFind(options: {
     }
     // all of them are known, on this very text: not searched again
     const inService = needsGroups && isInService(search, find) ? await serviceMatches(find, range, Infinity, isSameText, { replaceText: replacement.text, preserveCase: keepsCase }) : null
-    const matches = inService?.matches ?? (!needsGroups && isWholeList ? listed!.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find))
+    const matches = inService?.matches ?? (!needsGroups && isWholeList ? listed!.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find, { replaceText: replacement.text }))
     if (matches.length === 0) return
     const changes = matches.map((match, index) => ({ start: match.start, end: match.end, text: inService?.texts[index] ?? pattern.build(match.groups, keepsCase) }))
     // a line end put in a table's cell makes no new block

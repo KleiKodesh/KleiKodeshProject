@@ -9,6 +9,7 @@ vi.mock('@/webview-host/bridge', () => ({
   isVstoEnvironment: false,
   navigatesDestinationsInPlace: false,
   disposeLocalFileHost: vi.fn(),
+  openLocalFile: vi.fn(async () => null),
   getCaptionAreas: vi.fn(() => Promise.resolve([])),
   getHbLocalFolderFromRegistry: vi.fn(async () => null),
   setHbLocalFolderInRegistry: vi.fn(async () => undefined),
