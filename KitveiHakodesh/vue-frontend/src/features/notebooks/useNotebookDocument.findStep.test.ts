@@ -1,63 +1,56 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-const service = vi.hoisted(() => ({ calls: [] as string[], running: new Map<string, () => void>() }))
+const service = vi.hoisted(() => ({ calls: [] as string[], finders: new Map<string, string>(), looks: new Map<string, number>() }))
 vi.mock('@/webview-host/notebooksApi', async (original) => ({
   ...await original<object>(),
   fastDocViewEdit: vi.fn(async (_id: string, action: { action: string }) => {
     service.calls.push(action.action)
-    return { blockCount: 1, hasEdits: false, recovered: false, droppedEdits: false }
+    return { blockCount: 10, hasEdits: false, recovered: false, droppedEdits: false }
   }),
-  // a step at a match without an end: it answers once it is stopped
-  fastDocViewFindPlain: vi.fn((_id: string, _find: object, fromBlock: number, _from: number, _end: number, _to: number, _limit: number, more: { stopId: string }) => {
-    service.calls.push('find')
-    return new Promise((resolve) => service.running.set(more.stopId, () => resolve({ places: [], nextBlock: fromBlock })))
+  fastDocViewEditHistory: async () => ({ undo: [], redo: [] }),
+  // a slow match: found in the third step of the same finder, each over when its time is
+  fastDocViewFindPlain: vi.fn(async (_id: string, find: { query: string }, fromBlock: number, _from: number, _end: number, _to: number, _limit: number, more: { finder: string }) => {
+    service.calls.push(find.query)
+    service.finders.set(find.query, more.finder)
+    const looks = (service.looks.get(more.finder) ?? 0) + 1
+    service.looks.set(more.finder, looks)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    return looks < 3 ? { places: [], nextBlock: fromBlock } : { places: [fromBlock, 0], nextBlock: -1 }
   }),
-  fastDocViewStop: vi.fn(async (stopId: string) => { service.calls.push('stop'); service.running.get(stopId)?.() }),
+}))
+vi.mock('@/webview-host/fastDocViewApi', async (original) => ({
+  ...await original<object>(),
+  fastDocViewApi: {
+    close: async () => {}, headings: async () => [], scan: async () => ({ knownBlockCount: 10, isIndexComplete: true, footnoteCount: 0, endnoteCount: 0 }),
+    blocks: async (_id: string, first: number, count: number) => ({ version: 0, blockCount: 10, blocks: Array.from({ length: Math.min(count, 10 - first) }, (_, i) => ({ index: first + i, kind: 'paragraph', html: '<p>a</p>', notes: [] })) }),
+  },
 }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
-  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
+  acquireSharedOpen: vi.fn(async () => ({ documentId: 'one', summary: { documentId: 'one', blockCount: 10 }, release: vi.fn(async () => {}), retire: vi.fn(), replace: vi.fn(), tellsChanges: vi.fn(), noteContentChanged: vi.fn() })),
 }))
 
 import { useNotebookDocument } from './useNotebookDocument'
 
-afterEach(() => { service.calls.length = 0; service.running.clear() })
-
-describe('a find step at a match without an end', () => {
-  const find = { query: '(a+)+b', matchCase: false, wholeWord: false, isRegex: true }
-  async function open(name: string) {
-    const notebook = useNotebookDocument()
-    await notebook.load({ folder: '', categoryPath: [], title: name, filePath: `${name}.docx` })
-    await notebook.settled()
+describe('two windows of one notebook, each at a slow match', () => {
+  it('both searches get to their ends, in turn, each known as its own, and an edit goes in between', async () => {
+    const views = [useNotebookDocument(), useNotebookDocument()]
+    for (const view of views) await view.load({ folder: '', categoryPath: [], title: 'one', filePath: 'one.docx' })
+    await views[0]!.settled()
     service.calls.length = 0
-    return notebook
-  }
-
-  it('does not hold up an edit given while it runs, nor one given before it began', async () => {
-    const notebook = await open('edit')
-    const step = notebook.findPlain(find, 3, 0, 9, 9, 10)
-    await vi.waitFor(() => expect(service.calls).toEqual(['find']))
-    await notebook.edit({ action: 'split', block: 0, offset: 0 })
-    expect(service.calls).toEqual(['find', 'stop', 'split'])
-    expect(await step).toEqual({ places: [], nextBlock: 3 })
-    service.calls.length = 0
-    const second = notebook.findPlain(find, 4, 0, 9, 9, 10)
-    await notebook.edit({ action: 'split', block: 0, offset: 0 })
-    expect([service.calls, (await second).nextBlock]).toEqual([['find', 'stop', 'split'], 4])
-    await notebook.close()
-  })
-
-  it('is ended when it is not wanted any more, once; one that is over is not', async () => {
-    const notebook = await open('end')
-    notebook.endFindStep()
-    const step = notebook.findPlain(find, 3, 0, 9, 9, 10)
-    await vi.waitFor(() => expect(service.calls).toEqual(['find']))
-    notebook.endFindStep()
-    notebook.endFindStep()
-    await step
-    notebook.endFindStep()
-    expect(service.calls).toEqual(['find', 'stop'])
-    await notebook.close()
+    const finds = views.map(async (view, i) => {
+      for (let steps = 1; steps < 20; steps++) {
+        const step = await view.findPlain({ query: `find ${i}`, matchCase: false, wholeWord: false, isRegex: true }, 3, 0, 9, 9, 10)
+        if (step.nextBlock < 0) return [steps, step.places]
+      }
+      return 'without an end'
+    })
+    const edit = views[1]!.edit({ action: 'split', block: 0, offset: 0 })
+    expect(await Promise.all(finds)).toEqual([[3, [3, 0]], [3, [3, 0]]])
+    await edit
+    expect(service.calls).toEqual(['find 0', 'find 1', 'split', 'find 0', 'find 1', 'find 0', 'find 1'])
+    expect(service.finders.get('find 0')).not.toBe(service.finders.get('find 1'))
+    for (const view of views) await view.close()
   })
 })

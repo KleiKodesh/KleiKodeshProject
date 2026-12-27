@@ -56,8 +56,6 @@ export interface FastDocViewEditingSession {
   findPlaces?(options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]>
   /** One short step of the page's own find, searched in the service (fastDocViewFindPlain). */
   findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches>
-  /** The findPlain step under way ends now, with what it has. */
-  endFindStep?(): void
   /** Consecutive blocks' texts for the editor's own find (useVsCodeFind), queued as `find`. */
   findTexts?(fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts>
   /** Resolves once every edit queued before is made and its change told to the page. */

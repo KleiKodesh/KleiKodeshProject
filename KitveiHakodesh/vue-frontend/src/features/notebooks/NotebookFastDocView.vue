@@ -196,7 +196,6 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
     findPlaces: (options, blocks) => notebook.findPlaces(options, blocks),
     findPlain: (find, ...range) => notebook.findPlain(find, ...range),
-    endFindStep: () => notebook.endFindStep(),
     findTexts: (fromBlock, maxBlocks, containing) => notebook.findTexts(fromBlock, maxBlocks, containing),
     attachEditor: (editor) => {
       editorHooks = editor

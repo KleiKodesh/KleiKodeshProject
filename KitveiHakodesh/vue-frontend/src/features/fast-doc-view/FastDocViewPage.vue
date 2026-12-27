@@ -1062,7 +1062,6 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
     return result
   },
   stopReplace: fastDocViewStopReplace,
-  endFindStep: () => props.editing?.endFindStep?.(),
   isStopped,
   refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,

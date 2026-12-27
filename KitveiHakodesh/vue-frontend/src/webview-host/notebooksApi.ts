@@ -433,7 +433,7 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved: 
   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
 }
 
-/** Stops what was sent, or is about to be, with this `stopId`: a Replace All (past its search it is made all the same), a find step (it answers with what it has). */
+/** Stops what was sent, or is about to be, with this `stopId`: a Replace All (past its search it is made all the same). */
 export async function fastDocViewStop(stopId: string): Promise<void> {
   await serviceCall('fastDocViewCancelOpen', { openId: stopId })
 }
@@ -484,12 +484,12 @@ export interface FastDocViewPlainFind {
 /**
  * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
  * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
- * `stopId`: fastDocViewStop with it ends the step.
+ * `finder`: who asks, step after step: a slow match is searched on between its steps, until it asks for something else or not at all.
  */
-export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean; stopId?: string }
+export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean; finder?: string }
 
 /**
- * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when it was ended before it
+ * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when its time was up before it
  * got past it (one match may take any time). `lengths` null: all as long as the text.
  * `refused`: nothing was searched, for the service does not read this expression (the page does).
  */
