@@ -621,10 +621,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     askSoon()
     void Promise.all(runningReplacesOf(ids).map((one) => one.over)).then(async () => {
       clearTimeout(timer)
-      if (question) {
-        pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
-        question.withdrawn?.()
-      }
+      if (question) pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
       if (isAsked) {
         // the close may ask about saving next: a click on its way to this question does not answer that one
         await new Promise((resolve) => setTimeout(resolve, NEXT_QUESTION_AFTER_MS))
@@ -644,7 +641,7 @@ export const useBookViewStore = defineStore('bookView', () => {
    * the first.
    */
   const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void; /** The question is about a replace still running (afterReplaces). */ isReplaceRunning?: boolean; /** It went without an answer. */ withdrawn?: () => void }[]
+    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void; /** The question is about a replace still running (afterReplaces). */ isReplaceRunning?: boolean }[]
   >([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
@@ -660,10 +657,9 @@ export const useBookViewStore = defineStore('bookView', () => {
   function afterCloseQuestion(goOn: () => void) {
     const asked = toRaw(pdfClosePendingQueue.value[0])
     if (!asked) return goOn()
-    const { proceed, saved, withdrawn } = asked, next = () => afterCloseQuestion(goOn)
+    const { proceed, saved } = asked, next = () => afterCloseQuestion(goOn)
     asked.proceed = () => { proceed(); next() }
     if (saved) asked.saved = () => { saved(); next() }
-    asked.withdrawn = () => { withdrawn?.(); next() }
   }
 
   function resolvePdfCloseConfirm(confirmed: boolean) {

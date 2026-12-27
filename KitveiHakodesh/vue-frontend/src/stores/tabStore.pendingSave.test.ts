@@ -372,26 +372,6 @@ describe('what is asked while a replace runs comes after it', () => {
     await settle()
     expect([question(), confirmed(), isOpen()]).toEqual([null, 1, false])
   })
-  it('the app quits behind another tab\'s question that goes by itself: the quit goes on', async () => {
-    const posted: { action: string }[] = []
-    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
-    installUnsavedQuitGuard()
-    window.__khsAskUnsavedBeforeQuit!()
-    await vi.advanceTimersByTimeAsync(500)
-    const second = doc('b')
-    let endSecond = () => {}
-    useBookViewStore().noteRunningReplace(second, { over: new Promise<void>((resolve) => { endSecond = resolve }), stop: () => {} })
-    tabs.closeTab(second, false, true)
-    await vi.advanceTimersByTimeAsync(400)
-    end()
-    await settle()
-    expect(posted.some((one) => one.action === 'unsavedQuitConfirmed')).toBe(false)      // the second one runs still
-    await vi.advanceTimersByTimeAsync(1000)
-    endSecond()
-    await settle()
-    await vi.advanceTimersByTimeAsync(1000)
-    expect([question(), posted.filter((one) => one.action === 'unsavedQuitConfirmed').length]).toEqual([null, 1])
-  })
   it('the app quits, and Cancel is answered: nothing closes, and the next quit asks again', async () => {
     const posted: { action: string }[] = []
     Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
