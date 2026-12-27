@@ -6,6 +6,7 @@
  *   #462 a workspace switch leaves the window at its place, size and maximized state (window-place.ps1).
  */
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -44,7 +45,7 @@ function appWindows(hostPid, set = '') {
   return JSON.parse(r.stdout)
 }
 
-export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir, hostPid }) {
+export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir, hostPid, appRoot }) {
   await check('#388 Ctrl+W on every tab leaves the app open with a home tab', async () => {
     let presses = 0
     for (let { count } = await tabsNow(page); count > 0 && presses < 20; presses++) {
@@ -85,16 +86,21 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
 
   await check('#462 a workspace switch keeps the window at its place, size and maximized', async () => {
     const placeText = (w) => `${w.maximized ? 'maximized, free place ' : ''}${w.left},${w.top} ${w.width}x${w.height}`
-    /** Switches the workspace as the menu does; the one window the page opened again. */
+    const logFile = path.join(appRoot, 'logs', 'pdf-open.log')
+    const logLines = () => fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split(/\r?\n/) : []
+    /** Switches the workspace as the menu does; the one window on screen once the page has reloaded, and what the app logged of its windows. */
     const switchTo = async (id) => {
       const before = appWindows(hostPid).map((w) => w.handle)
+      const logged = logLines().length
+      const origin = await page.evaluate(() => performance.timeOrigin)
       await page.evaluate((wanted) => { setTimeout(() => void window.__khTest.switchWorkspaceAndReload(wanted), 0) }, id)
-      await waitFor(`workspace ${id} loaded`, () => page.evaluate((wanted) => window.__khTest?.workspaceStore.activeId === wanted && document.readyState === 'complete', id))
-      let now = []
-      return waitFor('the window opened again', () => {
-        now = appWindows(hostPid)
-        return now.length === 1 && !before.includes(now[0].handle) ? now[0] : false
-      }, 60_000, 500).catch((e) => { throw new Error(`${e.message}; before ${before}, on screen now ${JSON.stringify(now)}`) })
+      await waitFor(`the page reloaded into workspace ${id}`, () => page.evaluate(([wanted, old]) =>
+        performance.timeOrigin !== old && window.__khTest?.workspaceStore.activeId === wanted && window.__khTest.allHostWindows().length > 1, [id, origin]), 30_000)
+      await new Promise((r) => setTimeout(r, 1500)) // the old window may still be closing
+      const now = appWindows(hostPid)
+      const story = logLines().slice(logged).filter((l) => /page window|popup|contentReady|appReady/.test(l)).join(' | ')
+      if (now.length !== 1) throw new Error(`${now.length} windows on screen: ${JSON.stringify(now)}; ${story}`)
+      return { ...now[0], story: `${before.includes(now[0].handle) ? 'the same window' : 'opened again'}; ${story}` }
     }
     const { first, second } = await page.evaluate(async () => {
       const store = window.__khTest.workspaceStore
@@ -105,9 +111,9 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
     for (const [set, to] of [['normal', second], ['maximized', first]]) {
       const [left] = appWindows(hostPid, set)
       const back = await switchTo(to)
-      if (placeText(back) !== placeText(left)) throw new Error(`${set}: was ${placeText(left)}, came back ${placeText(back)}`)
+      if (placeText(back) !== placeText(left)) throw new Error(`${set}: was ${placeText(left)}, came back ${placeText(back)}; ${back.story}`)
       if (back.maximized !== (set === 'maximized')) throw new Error(`${set}: the window was not set (${placeText(back)})`)
-      told.push(placeText(back))
+      told.push(`${placeText(back)} (${back.story})`)
     }
     return told.join('; ')
   })
