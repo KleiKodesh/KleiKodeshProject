@@ -35,6 +35,7 @@ import PdfReadOnlyDialog from '@/features/pdf-reader/PdfReadOnlyDialog.vue'
 import { usePdfReadOnlyPrompt } from '@/features/pdf-reader/usePdfReadOnlyPrompt'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useAskBeforeClose } from '@/composables/detachedWindow/useAskBeforeClose'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { pickLocalFilePath, openLocalFile, writePdfFile } from '@/webview-host/bridge'
@@ -195,7 +196,9 @@ const { isOpen: readOnlyAsked, answer: answerReadOnly, write: writeAskingReadOnl
 // Asked by a Save from the main window (closing the tab): this window may be behind it.
 watch(readOnlyAsked, (asked) => { if (asked) emit('attention') })
 /** Save: the new file is written over the open one (the host's atomic whole-file write). */
-const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
+let isGone = false
+onBeforeUnmount(() => { isGone = true })
+const saveOnce = oneSaveAtATime(() => organizer.dirty.value, async () => {
   if (!props.filePath) return false
   while (busy.value) await running.catch(() => {})      // (pages are being exported or read: the save goes after it)
   let ok = false
@@ -216,6 +219,12 @@ const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
   })
   return ok
 })
+/** The save that waits or runs. */
+let savingNow: Promise<boolean> | null = null
+function save(): Promise<boolean> {
+  const mine = savingNow = saveOnce().finally(() => { if (savingNow === mine) savingNow = null })
+  return mine
+}
 async function saveCopy(list?: OrganizerPage[], suffix = '') {
   await run(t('pdfOrganizer.saving'), async () => {
     try {
@@ -322,7 +331,9 @@ async function onImagesPicked(event: Event) {
 // -- Closing: ask when there is something unsaved.
 const confirmClose = ref(false)
 function requestClose() {
-  if (organizer.dirty.value) confirmClose.value = true
+  // a save that runs is waited for, then it is asked about what is unsaved still (VS Code: editorGroupView.ts handleCloseConfirmation, joinPendingSave)
+  if (savingNow) void savingNow.catch(() => {}).then(() => { if (!isGone) requestClose() })
+  else if (organizer.dirty.value) confirmClose.value = true
   else emit('close')
 }
 defineExpose({ requestClose, save, asksUser: () => readOnlyAsked.value })
@@ -330,12 +341,7 @@ async function saveAndClose() {
   confirmClose.value = false
   if (await save()) emit('close')
 }
-// The window's own close button: the browser's "leave?" question while there are changes.
-useEventListener(hostWindow, 'beforeunload', (e: BeforeUnloadEvent) => {
-  if (!organizer.dirty.value) return
-  e.preventDefault()
-  e.returnValue = ''
-})
+useAskBeforeClose(() => organizer.dirty.value, requestClose)
 
 // -- Keyboard
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {

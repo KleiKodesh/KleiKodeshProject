@@ -28,11 +28,11 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
   const undoStack = ref<OrganizerPage[][]>([])
   const redoStack = ref<OrganizerPage[][]>([])
   /** The order the document has on disk: dirty = anything else. */
-  let savedSignature = ''
+  const savedSignature = ref('')
 
   const signature = (list: OrganizerPage[]) =>
     list.map((p) => `${p.source}:${p.pageIndex}:${p.rotation}:${p.crop?.join('_') ?? ''}:${p.image ? p.key : ''}`).join(',')
-  const dirty = computed(() => signature(pages.value) !== savedSignature)
+  const dirty = computed(() => signature(pages.value) !== savedSignature.value)
 
   /** Start over from the document as it is (on open, and after it was saved and reloaded). */
   function reset(doc: PDFDocumentProxy | null) {
@@ -48,7 +48,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
     anchorKey = null
     undoStack.value = []
     redoStack.value = []
-    savedSignature = signature(pages.value)
+    savedSignature.value = signature(pages.value)
   }
   watch(document, reset, { immediate: true })
 
@@ -198,7 +198,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
   }
   /** After a save: the document as it now is becomes the clean state (until it reloads). */
   function markSaved() {
-    savedSignature = signature(pages.value)
+    savedSignature.value = signature(pages.value)
   }
 
   function dispose() {
