@@ -192,6 +192,11 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 
+- What the user says is CANON (user, 2026-12-27). Carry it out as said: no exceptions, conditions or "only where needed"
+  of your own, not even to save results or speed. Write it into the notes, in English, the same day, and pass it to
+  agents as said. A consequence the user may not have seen is told in one line, while the work goes on as ordered. A way
+  to do more than was ordered is at most an option, off by default. (Cause: the user ordered a cap on the word walk; the
+  coordinator told the agent to skip the cap in some cases.)
 - Do what the user asked. Never swap in another design on your own (e.g. a port instead of the
   index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
 - Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")

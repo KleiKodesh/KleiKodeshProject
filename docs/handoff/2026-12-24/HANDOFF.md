@@ -36,8 +36,9 @@ Sessions kept forgetting this and said "too many words". There is always a cap; 
   ENGINE-REFERENCE.md "Walk cap").
 - **Word pattern inside a line regex**: 50,000 words or 3,000,000 postings (`_regex.rs` CLAUSE_MAX_TERMS,
   CLAUSE_POSTINGS_CAP, Otzaria's values). In v0.3.4 the whole pattern is thrown away at the cap.
-  **User's decision (2026-12-27): as in the wildcard walk, keep the best matches up to the limit, and mark the result
-  truncated.** In work: cut only when no other word pattern narrows the search; distances, `^` and `$` always kept.
+  **CANON (user, 2026-12-27): an FST walk has a limit of best matches, in a line regex exactly as in the wildcard walk**
+  (2,000 by default, the result marked truncated). No exceptions in the default. A way to show more results may be an
+  option, off by default, that Otzaria can choose. In work.
 - **Positions already narrow line regexes** (`_line_shape.rs`: word gaps, `^`, `$` through `line_last`). Never say the
   index doesn't know where a line ends. What it lacks is what stands between words (punctuation, letter counts).
 - **Relevance scoring caps nothing**: it only sets the order; every hit stays reachable.
