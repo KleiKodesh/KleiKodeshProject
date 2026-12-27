@@ -4,7 +4,7 @@
  * service's real code (CSharpBackend/KitveiHakodeshService.LinuxDevHost), in headless Chromium. The scenario files are run-hosted-rig.mjs's.
  *
  *   node e2e-hosted/run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]
- *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, find-expression, page-edge;
+ *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, pdf-unsaved, find-expression, page-edge;
  *               held-enter, replace-speed, command-speed-<flow|pages>-<start|middle|end>: that they do what they should; their times are not judged
  *               (REPLACE_CASES: replace-speed's, by name, or all)
  *     --only:   only the checks whose name matches (a notebook is opened first in any case; another scenario's check may stand on the ones before it)
@@ -50,6 +50,22 @@ const hostProject = path.join(kitveiDir, 'CSharpBackend', 'KitveiHakodeshService
 const bin = path.join(hostProject, 'bin')
 const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
 
+/** The host's opening and writing of a local file (AppViewer's openLocalFile, writePdfFile), for the one scenario that needs them (pdf-unsaved). */
+async function localFileHost(page, file) {
+  const LOCAL = 'http://kitvei-localfile-open/rig/'
+  await page.route(`${LOCAL}**`, (route) => route.fulfill({ body: fs.readFileSync(file), contentType: 'application/pdf', headers: { 'Access-Control-Allow-Origin': '*' } }))
+  await page.exposeFunction('__rigWritePdf', (to, base64) => { if (to !== file) throw new Error(`not the file: ${to}`); fs.writeFileSync(file, Buffer.from(base64, 'base64')) })
+  await page.evaluate((local) => {
+    const real = window.__webviewAction
+    let opened = 0
+    window.__webviewAction = async (name, args) => {
+      if (name === 'openLocalFile') return { url: `${local}${++opened}.pdf`, kind: 'pdf', fileName: args.filePath.split(/[\\/]/).pop() }
+      if (name === 'writePdfFile') return window.__rigWritePdf(args.filePath, args.bytes).then(() => ({ ok: true }), (error) => ({ error: String(error) }))
+      return real(name, args)
+    }
+  }, LOCAL)
+}
+
 /** Scenarios that time the app beside Monaco: here for what they check besides. */
 const TIMED = {
   'held-enter': (tools) => runHeldEnter({ ...tools, monacoResults: null }),
@@ -83,7 +99,7 @@ console.log = (...args) => {
 
 const startedAt = Date.now()
 const log = (message) => console.log(`[rig ${((Date.now() - startedAt) / 1000).toFixed(1)}] ${message}`)
-const { check: checkNamed, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
+const { check: checkNamed, waitFor, refuseGivenUp, connector, readyPage, runAgainAfterHang, results } = makeRigTools(log)
 const only = rest.includes('--only') ? new RegExp(rest[rest.indexOf('--only') + 1]) : null
 /** notebook-scenario.mjs chooses by itself (NB_ONLY). */
 const check = async (name, ...how) => { if (!only || scenario === 'notebook' || only.test(name)) await checkNamed(name, ...how) }
@@ -242,7 +258,7 @@ async function startApp(root, run) {
     await page.setViewportSize({ width: 1280, height: 800 })
     const [consoleErrors] = await Promise.all([readyPage(page, { printsConsole: true }), page.goto(`http://${APP}/index.html`)])
     log('the page is up')
-    await run(page, consoleErrors)
+    await run(page, consoleErrors, connector(chromium, port))
   } finally { await browser.close().catch(() => {}) }
 }
 
@@ -274,8 +290,12 @@ async function main() {
     await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
-  await startApp(root, (page, consoleErrors) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, part: notebookPart,
+  const runScenario = () => startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, part: notebookPart, localFileHost,
+    // the service as one that does not answer: it stands still, its connections open
+    holdService: (isHeld) => { for (const one of started) if (one.name === 'service' && isRunning(one)) one.child.kill(isHeld ? 'SIGSTOP' : 'SIGCONT') },
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))
+  if (scenario === 'pdf-unsaved') await runAgainAfterHang(runScenario, () => stopProcess('browser'))
+  else await runScenario()
 }
 
 let isOver = false

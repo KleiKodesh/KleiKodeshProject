@@ -23,6 +23,8 @@ const props = defineProps<{
   textStyle?: StyleValue
   editable?: boolean
 }>()
+/** The text element is about to be written anew: what is selected in it is there for the last time. */
+const emit = defineEmits<{ beforeRedraw: [] }>()
 
 // Editing: a block drawn again from the file (after typing is saved) replaces its text nodes, which would put the
 // caret back at the paragraph's start - the caret inside it is kept at the same text offset.
@@ -50,11 +52,13 @@ watch([() => props.block, () => props.html] as const, ([block, html], [, before]
 }, { flush: 'post' })
 onBeforeUnmount(() => { if (textRoot.value) rootReplaced(textRoot.value) })
 onBeforeUpdate(() => {
+  if (props.editable) emit('beforeRedraw')
   caretOffset = null
   const root = textRoot.value
   if (!props.editable || !root) return
   const selection = root.ownerDocument.defaultView?.getSelection()
-  if (!selection?.isCollapsed || !selection.focusNode || !root.contains(selection.focusNode)) return
+  // the caret is in this row, asked of the DOM's own ends: `isCollapsed` lays out the page, once for each row drawn in the same update (a zoom)
+  if (!selection?.focusNode || !root.contains(selection.focusNode) || selection.anchorNode !== selection.focusNode || selection.anchorOffset !== selection.focusOffset) return
   caretOffset = domOffset(root, selection.focusNode, selection.focusOffset)
 })
 onUpdated(() => {

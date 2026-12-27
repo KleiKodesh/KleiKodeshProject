@@ -68,7 +68,7 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
 const twoHosts = flag('--two-hosts')
-// --notebook, --view-switch, --undo-redraw, --field-typing, --field-counters, --find-expression: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
+// --notebook, --view-switch, --undo-redraw, --field-typing, --field-counters, --pdf-unsaved, --find-expression: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
 const editorScenario = Object.keys(EDITOR_SCENARIOS).find((name) => flag(`--${name}`)) ?? null
 const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
@@ -105,7 +105,7 @@ const serviceBuildDir = aot || builtDir
 const hostDir = path.join(root, 'host')
 const log = (msg) => console.log(`[rig ${new Date().toISOString().slice(11, 19)}] ${msg}`)
 const started = [] // { name, child }
-const { check, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
+const { check, waitFor, refuseGivenUp, connector, readyPage, runAgainAfterHang, results } = makeRigTools(log)
 let toratFixtures = null // the Torat Emet scenario's fake Documents tree (made in main, before the service starts)
 
 function idle(child) {
@@ -391,12 +391,12 @@ async function main() {
   }
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
-  await attachAndRun(port, async (page, consoleErrors) => {
+  const runAll = async (page, consoleErrors, connectAgain) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), cases: replaceCases(option('--cases', 'plain')), profileTo: option('--profile', null) })
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
+    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, connectAgain, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
@@ -407,7 +407,14 @@ async function main() {
     }
     if (issueChecks) await runIssueChecks({ page, check, waitFor, hostDir, hostAlive: () => started.some((s) => s.name === 'host' && s.child.exitCode == null) })
     if (twoHosts) await runTwoHostsChecks({ page, check, waitFor, root, log, startWordPane: () => startProcess('word-pane', hostExe, [], { ...hostEnv, KH_TEST_WORD_PANE: '1' }) })
+  }
+  let runPort = port
+  if (editorScenario === 'pdf-unsaved') await runAgainAfterHang(() => attachAndRun(runPort, runAll), async () => {
+    stopProcess('host')
+    runPort = await freePort()
+    startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(runPort) })
   })
+  else await attachAndRun(port, runAll)
 
   if (issueChecks) {
     // The app as the reader starts it: test mode alone shows the page host itself, with no window of the page's own.
@@ -504,7 +511,7 @@ async function attachAndRun(port, run) {
     // the notebook run prints the whole page console into the log
     const consoleErrors = await readyPage(page, { printsConsole: !!editorScenario || !!replaceSpeed || heldEnter || !!commandSpeed || semantic || fileEditing || userspace || serviceBanner || !!pdfGlyphDir })
     log(`attached to ${page.url()}`)
-    await run(page, consoleErrors)
+    await run(page, consoleErrors, connector(chromium, port))
   } finally {
     await browser.close().catch(() => {})
   }

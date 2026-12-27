@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using global::KitveiHakodesh.Core.Common;
 using global::KitveiHakodesh.Core.LocalFiles;
 
@@ -54,6 +56,23 @@ internal static class FileIndexJournalCheck
         return ended;
     }
 
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    /// <summary>A file or folder held open as another program may: whatever is done to it meanwhile is allowed.</summary>
+    private static SafeFileHandle Hold(string path)
+    {
+        SafeFileHandle handle = CreateFileW(path, 0x80000000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        return handle.IsInvalid ? throw new IOException($"{path}: cannot be opened: {Marshal.GetLastWin32Error()}") : handle;
+    }
+
+    private static void Records(char drive, LocalFileIndexUsnJournal.Cursor from, string what)
+    {
+        Say($"         the journal, {what}:");
+        foreach (var record in LocalFileIndexUsnJournal.ReadChanges(drive, from, out _))
+            Say($"           {record.Frn:X} in {record.ParentFrn:X} {record.Name} {record.Reason}{(record.IsDirectory ? " folder" : "")}{(record.JustCreated ? " new" : "")}{(record.LinkChanged ? " link" : "")}");
+    }
+
     private static readonly TimeSpan StopsWithin = TimeSpan.FromSeconds(1);
 
     /// <summary>A reader that waits on a drive where nothing is written can be stopped, five times over (something else may write there
@@ -90,8 +109,8 @@ internal static class FileIndexJournalCheck
     /// <summary>One VHD with two NTFS drives: <paramref name="journaled"/> with a change journal, <paramref name="other"/> without.</summary>
     private static void AttachDrives(string folder, string vhd, char journaled, char other)
     {
-        Diskpart(folder, $"create vdisk file=\"{vhd}\" maximum=256 type=expandable", $"select vdisk file=\"{vhd}\"", "attach vdisk", "convert mbr",
-            "create partition primary size=160", "format fs=ntfs quick label=KKUSN", $"assign letter={journaled}",
+        Diskpart(folder, $"create vdisk file=\"{vhd}\" maximum=320 type=expandable", $"select vdisk file=\"{vhd}\"", "attach vdisk", "convert mbr",
+            "create partition primary size=224", "format fs=ntfs quick label=KKUSN", $"assign letter={journaled}",
             "create partition primary", "format fs=ntfs quick label=KKOTHER", $"assign letter={other}");
         foreach (char letter in new[] { journaled, other })
             if (!SpinWait.SpinUntil(() => new DriveInfo(letter.ToString()).IsReady, TimeSpan.FromSeconds(30))) throw new InvalidOperationException($"{letter}: is not ready");
@@ -227,10 +246,6 @@ internal static class FileIndexJournalCheck
             Say($"  drives {drive}: (with a journal, {OtherFiles} files) and {otherDrive}: (without) attached");
             Prepare("closed");
             Prepare("live");
-            var read = Stopwatch.StartNew();
-            var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(drive, new HashSet<ulong>());
-            Say($"  the volume's root folder is {(snapshot.ContainsKey(LocalFileIndexMftCrawler.RootFrn) ? "" : "NOT ")}in FSCTL_ENUM_USN_DATA's list ({snapshot.Count:N0} folders, read in {read.ElapsedMilliseconds} ms)");
-
             var crawls = new List<string>();
             void Build(LocalFileIndex index)
             {
@@ -282,6 +297,240 @@ internal static class FileIndexJournalCheck
                 }
             }
             StopsOnAQuietDrive(drive, wakeFile);
+            LiveRounds();
+            VolumeRounds();
+
+            // the index of single folders of one volume (LocalVolumeFileIndexes): this drive as one that can be pulled out
+            void VolumeRounds()
+            {
+                LocalVolume real = LocalVolumes.Current().First(v => v.Letter == drive);
+                var volume = new LocalVolume { Id = real.Id, Serial = real.Serial, Label = real.Label, Format = real.Format, Type = real.Type, MountRoot = real.MountRoot, AliasRoot = real.AliasRoot, IsHotPluggable = true };
+                var volumes = new List<LocalVolume>();
+                string volumeIndexes = Path.Combine(AppFileLocator.DataRoot, "file-index-journal-volumes");
+                if (Directory.Exists(volumeIndexes)) Directory.Delete(volumeIndexes, true);
+                LocalVolumes.TestVolumes = () => volumes.ToList();
+                LocalVolumeFileIndexes.TestIndexesRoot = volumeIndexes;
+                string[] chosen = { P(@"volume\chosen"), P(@"volume\Temp\chosen") };
+                try
+                {
+                    using var indexes = new LocalVolumeFileIndexes();
+                    void Connected(bool connected)
+                    {
+                        volumes = connected ? new List<LocalVolume> { volume } : new List<LocalVolume>();
+                        indexes.RefreshForTest(reconnect: true);
+                        indexes.WaitIdle();
+                    }
+                    void VolumeRound(string what, Action change, bool walks = false)
+                    {
+                        Connected(false);
+                        change();
+                        LocalVolumeFileIndexes.LastWalkFiles = -1;
+                        Connected(true);
+                        bool walked = LocalVolumeFileIndexes.LastWalkFiles != -1;
+                        var expected = chosen.Where(Directory.Exists).SelectMany(folder => LocalFileIndexDirectoryCrawler.EnumeratePathsUnder(folder)).Order(StringComparer.Ordinal).ToList();
+                        var found = indexes.Search(token, 0, out _).Select(hit => hit.Path.ToLowerInvariant()).Order(StringComparer.Ordinal).ToList();
+                        Check(walked == walks && expected.SequenceEqual(found), $"a volume's folders, {what}{(walked ? " (walked)" : "")}: the index holds the {expected.Count} files that are there ({found.Count})");
+                        foreach (string path in expected.Except(found)) Say("         missing: " + path);
+                        foreach (string path in found.Except(expected)) Say("         not there any more: " + path);
+                    }
+                    void Files(string folder, int count) { for (int i = 0; i < count; i++) Write($@"volume\{folder}\v{i}.txt"); }
+
+                    foreach (string folder in new[] { "one", "two", "three", @"four\deep", "five" }) Files($@"chosen\{folder}", 3);
+                    Files(@"Temp\chosen\inside", 3);
+                    Files("outside", 3);
+                    indexes.Start();
+                    Connected(true);
+                    VolumeRound("the first time", () => indexes.AddFolders(new[] { @"volume\chosen", @"volume\Temp\chosen" }
+                        .Select(folder => new LocalVolumeFolder { VolumeId = volume.Id, VolumeSerial = volume.Serial, VolumeLabel = volume.Label, RelativePath = $@"{token}\{folder}" }).ToList()), walks: true);
+                    VolumeRound("a file deleted and one renamed, then their folder renamed", () =>
+                    {
+                        File.Delete(P(@"volume\chosen\one\v0.txt"));
+                        File.Move(P(@"volume\chosen\one\v1.txt"), P(@"volume\chosen\one\named.txt"));
+                        Directory.Move(P(@"volume\chosen\one"), P(@"volume\chosen\one new"));
+                    });
+                    VolumeRound("a folder deleted in one that is then renamed", () =>
+                    {
+                        Directory.Delete(P(@"volume\chosen\four\deep"), true);
+                        Files(@"chosen\four\other", 2);
+                        Directory.Move(P(@"volume\chosen\four"), P(@"volume\chosen\four new"));
+                    });
+                    VolumeRound("two folders change names", () =>
+                    {
+                        Directory.Move(P(@"volume\chosen\two"), P(@"volume\chosen\x"));
+                        Directory.Move(P(@"volume\chosen\three"), P(@"volume\chosen\two"));
+                        Directory.Move(P(@"volume\chosen\x"), P(@"volume\chosen\three"));
+                        File.Delete(P(@"volume\chosen\three\v2.txt"));
+                    });
+                    VolumeRound("one folder out of the chosen ones and one into them", () =>
+                    {
+                        Directory.Move(P(@"volume\chosen\five"), P(@"volume\five"));
+                        Directory.Move(P(@"volume\outside"), P(@"volume\chosen\was outside"));
+                    });
+                    VolumeRound("a chosen folder in one that is not indexed otherwise", () =>
+                    {
+                        File.Delete(P(@"volume\Temp\chosen\inside\v0.txt"));
+                        Files(@"Temp\chosen\more", 1);
+                    });
+                    VolumeRound("the folder above a chosen one renamed", () => Directory.Move(P(@"volume\Temp"), P(@"volume\not Temp")));
+                    VolumeRound("and named back", () => Directory.Move(P(@"volume\not Temp"), P(@"volume\Temp")));
+                    VolumeRound("nothing", () => { });
+                }
+                finally
+                {
+                    LocalVolumes.TestVolumes = null;
+                    LocalVolumeFileIndexes.TestIndexesRoot = null;
+                    Directory.Delete(P("volume"), true);
+                    if (Directory.Exists(volumeIndexes)) Directory.Delete(volumeIndexes, true);
+                }
+            }
+
+            void LiveRounds()
+            {
+                string? error = null;
+                var index = new LocalFileIndex(indexDir);
+                Build(index);
+                index.StartLiveUpdates(CancellationToken.None, (message, exception) => error ??= message + " " + exception);
+                long Round(string what, Action change)
+                {
+                    long before = LocalFileIndexNtfsEntries.Lookups;
+                    change();
+                    var wait = Stopwatch.StartNew();
+                    while (wait.Elapsed < TimeSpan.FromSeconds(30) && error is null && !Expected().SequenceEqual(Indexed(index))) Thread.Sleep(20);
+                    double seconds = wait.Elapsed.TotalSeconds;
+                    Thread.Sleep(100);   // the records of closing the files come after them
+                    Compare(index, $"live, {what} ({seconds:0.00} s, {LocalFileIndexNtfsEntries.Lookups - before} lookups)");
+                    return LocalFileIndexNtfsEntries.Lookups - before;
+                }
+                void Files(string folder, int count) { for (int i = 0; i < count; i++) Write($@"{folder}\r{i}.txt"); }
+
+                Round("folders with files", () => { Files("swap one", 4); Files("swap two", 6); Files(@"Temp\out", 5); });
+                Round("two folders change names", () =>
+                {
+                    Directory.Move(P("swap one"), P("swap x"));
+                    Directory.Move(P("swap two"), P("swap one"));
+                    Directory.Move(P("swap x"), P("swap two"));
+                });
+                Round("a folder comes out of one that is not indexed", () => Directory.Move(P(@"Temp\out"), P("came out")));
+                Round("a folder goes into one that is not indexed", () => Directory.Move(P("came out"), P(@"Temp\back")));
+                Round("a folder moves into one that is renamed, and a new one takes its name", () =>
+                {
+                    Directory.Move(P("swap one"), P(@"swap two\inside"));
+                    Directory.Move(P("swap two"), P("swap three"));
+                    Files("swap two", 3);
+                    File.Delete(P(@"swap three\inside\r1.txt"));
+                });
+                Round("many folders made and deleted", () =>
+                {
+                    for (int i = 0; i < 200; i++) { Write($@"passing\{i}\x.txt"); Directory.Delete(P($@"passing\{i}"), true); }
+                });
+
+                // deleted while a program holds them open: Windows may keep them in NTFS's own $Extend\$Deleted until they are closed
+                Round("a folder and files to hold", () => { Files("held folder", 2); Files("held files", 3); });
+                LocalFileIndexUsnJournal.Cursor from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                using (Hold(P("held folder")))
+                    Round("a folder deleted while it is held open", () => { Directory.Delete(P("held folder"), true); Records(drive, from, "the folder still open"); });
+                Round("and closed", () => Records(drive, from, "after closing"));
+                from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                using (Hold(P(@"held files\r1.txt")))
+                    Round("a file deleted while it is held open", () => { File.Delete(P(@"held files\r1.txt")); Records(drive, from, "the file still open"); });
+                Round("and closed too", () => Records(drive, from, "after closing"));
+
+                // the records of a handle that was opened before the rename must not bring the old name back
+                from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                Round("a file and a folder renamed while they are open, written after that and closed", () =>
+                {
+                    using (Hold(P("held files")))
+                    using (var open = new FileStream(P(@"held files\r2.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        File.Move(P(@"held files\r2.txt"), P(@"held files\renamed.txt"));
+                        open.Write(new byte[100]);
+                        open.Flush(true);
+                    }
+                    using (Hold(P("held files"))) Directory.Move(P("held files"), P("held files 2"));
+                });
+                Records(drive, from, "renamed while open");
+
+                // a file with two names
+                from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                Round("a file gets a second name", () =>
+                {
+                    Directory.CreateDirectory(P("links"));
+                    if (Command("cmd.exe", $"/c mklink /H \"{P(@"links\second.txt")}\" \"{P(@"held files 2\renamed.txt")}\"", out string said) != 0) throw new InvalidOperationException("mklink /H failed: " + said);
+                });
+                Round("and loses it", () => File.Delete(P(@"links\second.txt")));
+                Records(drive, from, "a second name");
+
+                // a folder that this account may not list, out of a place that is not indexed; the last full crawl is not a day old
+                Round("a folder to refuse", () => { Files(@"Temp\refused", 2); Files("refused later", 2); });
+                foreach (string folder in new[] { @"Temp\refused", "refused later" })
+                    if (Command("icacls.exe", $"\"{P(folder)}\" /deny *S-1-1-0:(RD)", out string told) != 0) throw new InvalidOperationException("icacls failed: " + told);
+                Directory.Move(P(@"Temp\refused"), P("refused"));
+                SpinWait.SpinUntil(() => State() == (LocalFileIndexUsnJournal.CursorState.Exact | LocalFileIndexUsnJournal.CursorState.CrawlDue), 10_000);
+                Check(State().HasFlag(LocalFileIndexUsnJournal.CursorState.CrawlDue), $"a folder that cannot be listed: a crawl is due ({State()})");
+                index.Dispose();
+                Directory.Move(P("refused later"), P("refused later 2"));   // while closed: its files are known, so it is not listed
+                foreach (bool dayOld in new[] { false, true })
+                {
+                    if (dayOld) File.Delete(LocalFileIndex.WalkStatePath(indexDir, drive));
+                    index = new LocalFileIndex(indexDir);
+                    Check(LocalFileIndex.IsBuilt(indexDir), "the index is still a built one");
+                    Build(index);
+                    Check(Crawled() == dayOld, dayOld ? "the last full crawl a day old: a full crawl" : "the last full crawl not a day old: the journal, no full crawl");
+                    int refused = index.Search(token + " refused", null, 0, out _).Count, later = index.Search(token + " later 2", null, 0, out _).Count;
+                    Check(refused == (dayOld ? 4 : 2) && later == 2, $"files of the refused folders in the index: {refused}, of the one renamed while closed: {later}");
+                    if (!dayOld) index.Dispose();
+                }
+                foreach (string folder in new[] { "refused", "refused later 2" }) Command("icacls.exe", $"\"{P(folder)}\" /remove:d *S-1-1-0", out _);
+                index.StartLiveUpdates(CancellationToken.None, (message, exception) => error ??= message + " " + exception);
+                Round("both can be listed again", () => Directory.Delete(P("refused"), true));
+
+                LocalFileIndexUsnJournal.CursorState State() => LocalFileIndexUsnJournal.TryLoadCursor(indexDir, drive, out _, out var state) ? state : LocalFileIndexUsnJournal.CursorState.None;
+
+                // the same changes on 3,000 and on 23,000 files
+                long Ordinary(string size)
+                {
+                    long all = Round($"{size}: a new file", () => Write(@"ordinary\new.txt"));
+                    all += Round($"{size}: a renamed file", () => File.Move(P(@"ordinary\new.txt"), P(@"ordinary\named.txt")));
+                    all += Round($"{size}: a renamed folder", () => Directory.Move(P("ordinary"), P("ordinary 2")));
+                    all += Round($"{size}: a deleted folder", () => Directory.Delete(P("ordinary 2"), true));
+                    return all;
+                }
+                long few = Ordinary("3,000 files");
+                for (int i = 0; i < 20_000; i++)
+                {
+                    string at = $@"{drive}:\more files\{i / 100}";
+                    if (i % 100 == 0) Directory.CreateDirectory(at);
+                    File.WriteAllText($@"{at}\more {i}.txt", "");
+                }
+                // more than a fifth of the index at once: the live reader may ask for a full crawl, as it should
+                index.Dispose();
+                error = null;
+                index = new LocalFileIndex(indexDir);
+                Build(index);
+                index.StartLiveUpdates(CancellationToken.None, (message, exception) => error ??= message + " " + exception);
+                long many = Ordinary("23,000 files");
+                // the records of one change may come in one or in several batches, so not one number: a bound that a table of the drive is far above
+                Check(few <= 200 && many <= 200, $"the lookups of four small changes do not follow the drive: {few} with 3,000 files, {many} with 23,000");
+
+                // stopped after the index was written and before the position was saved: the same records once more
+                string position = LocalFileIndexUsnJournal.CursorPath(indexDir, drive);
+                byte[] older = File.ReadAllBytes(position)[..20];   // marked before the first write: the index may be further
+                Round("changes whose position is then lost", () =>
+                {
+                    Directory.Move(P("swap three"), P("swap four"));
+                    Files("swap three", 2);
+                    Directory.Move(P(@"Temp\back"), P("out again"));
+                });
+                Check(error is null, "live rounds run without an error " + error);
+                index.Dispose();
+                File.WriteAllBytes(position, older);
+                using (index = new LocalFileIndex(indexDir))
+                {
+                    Build(index);
+                    Check(!Crawled(), "the older position: the journal, no full crawl");
+                    Compare(index, "the same records once more");
+                }
+            }
 
             // a cursor saved before issue #461 was fixed (no version after it) is not trusted: the drive is crawled again, once
             string cursorFile = LocalFileIndexUsnJournal.CursorPath(indexDir, drive);
