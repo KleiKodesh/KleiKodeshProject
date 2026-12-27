@@ -77,3 +77,20 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
   `search-memory/issue-75`, `search-memory/next`; tantivy `shared-term-lists`, `next`. All landed.
 - Not readable from here: Otzaria/SeforimLibrary, Otzaria/otzaria-semantic-search (workflows may download from them).
 - Two hourly tasks of the old account watch the issues (Sun-Thu and Friday); set up new ones in the new account.
+
+## Going on in Claude cloud under another user (user, 2026-12-27: after the release)
+Does not move by itself; the new user / session sets it up:
+- **GitHub**: connect the account at claude.ai, with push rights and the Claude GitHub App on: KleiKodesh/KleiKodeshProject,
+  Otzaria/SeforimSearchEngine, KleiKodesh/tantivy, Otzaria/SeforimSemanticSearch (all public; reading works without, pushing does
+  not). KleiKodesh/temp-backup-engine (private) only for the paused semantic audit. The new session attaches the last three
+  with `add_repo`, `access: push`.
+- **Environment** (claude.ai/code): network "trusted", plus the hosts `productionresultssa15.blob.core.windows.net` and
+  `productionresultssa5.blob.core.windows.net` (GitHub Actions logs and artifacts). Setup script: fetch
+  `https://raw.githubusercontent.com/KleiKodesh/KleiKodeshProject/master/.claude/skills/orchestrator/SKILL.md` into `~/.claude/CLAUDE.md`.
+- **Scheduled tasks**: the watch on Otzaria's issues (hourly Sunday-Thursday; Friday until 15:45 Jerusalem), prompt: look at new or
+  updated issues and comments in Otzaria/SeforimSearchEngine, verify each claim in the code, fix as the orchestrator, answer
+  in Hebrew only after the push; nothing new = say nothing. Turn off the two of the old account, or both answer.
+- **Sessions**: the old account's sessions cannot be messaged from the new one. Only one session coordinates the search engine: archive
+  the old one first. "Ask the session ..." in these files then means: read its handoff.
+- **Agents' memory** is lost; everything they know that matters is in this folder, the engine's ENGINE-REFERENCE.md and the wip branches.
+- Clones here may be shallow: `git fetch --unshallow` before a merge of wip branches ("unrelated histories" otherwise).
