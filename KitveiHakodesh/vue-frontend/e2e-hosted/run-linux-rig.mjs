@@ -4,7 +4,7 @@
  * service's real code (CSharpBackend/KitveiHakodeshService.LinuxDevHost), in headless Chromium. The scenario files are run-hosted-rig.mjs's.
  *
  *   node e2e-hosted/run-linux-rig.mjs <scenario> [--only <regular expression>] [--built] [--keep]
- *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, page-edge;
+ *     scenario: notebook, notebook-text, -format, -notes, -breaks, file-editing, view-switch, undo-redraw, field-typing, field-counters, pdf-unsaved, page-edge;
  *               held-enter, replace-speed, command-speed-<flow|pages>-<start|middle|end>: that they do what they should; their times are not judged
  *     --only:   only the checks whose name matches (a notebook is opened first in any case; another scenario's check may stand on the ones before it)
  *     --built:  nothing is built: for scenarios side by side, after one that built (two builds at once would be in each other's way)
@@ -47,6 +47,22 @@ const hostProject = path.join(kitveiDir, 'CSharpBackend', 'KitveiHakodeshService
 // everything written is in the dev host's git-ignored bin
 const bin = path.join(hostProject, 'bin')
 const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
+
+/** The host's opening and writing of a local file (AppViewer's openLocalFile, writePdfFile), for the one scenario that needs them (pdf-unsaved). */
+async function localFileHost(page, file) {
+  const LOCAL = 'http://kitvei-localfile-open/rig/'
+  await page.route(`${LOCAL}**`, (route) => route.fulfill({ body: fs.readFileSync(file), contentType: 'application/pdf', headers: { 'Access-Control-Allow-Origin': '*' } }))
+  await page.exposeFunction('__rigWritePdf', (to, base64) => { if (to !== file) throw new Error(`not the file: ${to}`); fs.writeFileSync(file, Buffer.from(base64, 'base64')) })
+  await page.evaluate((local) => {
+    const real = window.__webviewAction
+    let opened = 0
+    window.__webviewAction = async (name, args) => {
+      if (name === 'openLocalFile') return { url: `${local}${++opened}.pdf`, kind: 'pdf', fileName: args.filePath.split(/[\\/]/).pop() }
+      if (name === 'writePdfFile') return window.__rigWritePdf(args.filePath, args.bytes).then(() => ({ ok: true }), (error) => ({ error: String(error) }))
+      return real(name, args)
+    }
+  }, LOCAL)
+}
 
 /** Scenarios that time the app beside Monaco: here for what they check besides. */
 const TIMED = {
@@ -272,7 +288,7 @@ async function main() {
     await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
-  await startApp(root, (page, consoleErrors) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, part: notebookPart,
+  await startApp(root, (page, consoleErrors) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, part: notebookPart, localFileHost,
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))
 }
 

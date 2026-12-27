@@ -8,14 +8,16 @@ import { runViewSwitch } from './view-switch-scenario.mjs'
 import { runUndoRedraw } from './undo-redraw-scenario.mjs'
 import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
+import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
 
-/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs). */
+/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
   notebook: runNotebookChecks,
   'view-switch': runViewSwitch,
   'undo-redraw': runUndoRedraw,
   'field-typing': runFieldTyping,
   'field-counters': runFieldCounters,
+  'pdf-unsaved': runPdfUnsaved,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */

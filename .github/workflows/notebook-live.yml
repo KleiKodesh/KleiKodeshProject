@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       scenarios:
-        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing field-counters; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
+        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing field-counters; pdf-unsaved; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
         type: string
         default: ''
       command_speed_filter:

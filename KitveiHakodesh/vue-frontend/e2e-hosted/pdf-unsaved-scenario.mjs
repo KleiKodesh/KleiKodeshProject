@@ -1,0 +1,84 @@
+/**
+ * A PDF with something unsaved of both kinds - a note in the viewer and pages turned in the organizer's window - closed with "Save": both are in the
+ * file, and nothing is asked a second time (PdfReaderView.vue `save`, tabStore.ts guardPdfClose).
+ * `localFileHost`: none in the app itself; on Linux (run-linux-rig.mjs) what stands in for its two actions, opening a file and writing it.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+
+const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const SAMPLE = 'word-math/math-v2.pdf'
+const must = (is, why) => { if (!is) throw new Error(why) }
+
+/** Each page's turn, and the texts of the notes on them, as the file on the disk has them. */
+async function readPdf(file) {
+  const document = await getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise
+  try {
+    const pages = []
+    for (let i = 1; i <= document.numPages; i++) {
+      const page = await document.getPage(i)
+      pages.push({ turn: page.rotate, notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean) })
+    }
+    return pages
+  } finally { await document.loadingTask.destroy() }
+}
+
+export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost = null }) {
+  const texts = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
+  const reader = texts('pdfReader'), organizer = texts('pdfOrganizer')
+  const button = (where, names) => where.locator(names.map((name) => `button[title^="${name}"]:visible`).join(', ')).first()
+  const file = path.join(root, 'שינויים בקובץ.pdf')
+  fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
+  if (localFileHost) await localFileHost(page, file)
+  const dialog = page.locator('.dlg-btn:visible')
+  const isOpen = (id) => page.evaluate((i) => window.__khTest.tabStore.tabs.some((one) => one.id === i), id)
+
+  /** The file opened, a note `text` put on its first page, and the page turned in the organizer. */
+  async function change(text) {
+    const tab = await page.evaluate((p) => window.__khTest.openLocalFile(p), file)
+    must(tab, 'no tab opened')
+    await waitFor('the page drawn', () => page.evaluate(() => !!document.querySelector('.pdfViewer .page[data-page-number="1"] canvas')), 60_000)
+    await button(page, reader.map((l) => l.notes.tool)).click({ timeout: 15_000 })
+    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + 60)
+    await page.locator('.kk-note-box textarea').fill(text, { timeout: 15_000 })
+    await page.keyboard.press('Enter')
+    const [window] = await Promise.all([page.context().waitForEvent('page', { timeout: 30_000 }), page.keyboard.press('KeyG')])      // (its button may be in the bar's menu: shortcutRegistry.ts pdf organizer)
+    await window.locator('.card[data-index="0"]').click({ timeout: 30_000 })
+    await button(window, organizer.map((l) => l.rotateRight)).click({ timeout: 15_000 })
+    await waitFor('unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
+    return tab
+  }
+
+  await check('PDF: a note and a page turned in the organizer, closed with "Save": both in the file, asked once', async () => {
+    const [before] = await readPdf(file)
+    const tab = await change('הערה ראשונה')
+    let questions = 0
+    await page.exposeFunction('__rigAsked', () => { questions++ })
+    await page.evaluate(() => {
+      let isUp = false
+      new MutationObserver(() => { const now = !!document.querySelector('.dlg-btn[data-answer="extra"]'); if (now && !isUp) window.__rigAsked(); isUp = now }).observe(document.body, { childList: true, subtree: true })
+      window.__khTest.tabStore.closeTab(window.__khTest.tabStore.activeTabId, false, true)
+    })
+    await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 15_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)) || questions > 1, 60_000)
+    must(questions === 1 && !(await isOpen(tab)), `asked ${questions} times, the tab is ${await isOpen(tab) ? 'open' : 'closed'}`)
+    const [after] = await readPdf(file)
+    must(after.turn === (before.turn + 90) % 360, `the first page is turned ${after.turn}, was ${before.turn}`)
+    must(after.notes.includes('הערה ראשונה'), `the notes in the file: ${JSON.stringify(after.notes)}`)
+    return `turned to ${after.turn}, notes ${JSON.stringify(after.notes)}`
+  }, 180_000)
+
+  await check('PDF: closed without saving, the file stays as it was', async () => {
+    const before = fs.readFileSync(file)
+    const tab = await change('הערה שנזרקת')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    must(await dialog.count() === 0, 'a question is up')
+    must(before.equals(fs.readFileSync(file)), 'the file changed')
+    return 'unchanged'
+  }, 180_000)
+}
