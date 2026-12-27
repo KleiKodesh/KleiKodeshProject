@@ -1638,7 +1638,11 @@ export const useTabStore = defineStore('tabs', () => {
     if (!tab) return
     // The tab shown now in that window unmounts: its unsaved PDF edits ask first.
     const leaving = activeIdIn(windowOf(id))
-    if (leaving && leaving !== id && guardPdfLeave(leaving, () => switchTab(id))) return
+    if (leaving && leaving !== id) {
+      const pane = splitPaneOf(leaving)      // its page unmounts too
+      if (pane && useBookViewStore().afterReplaces([leaving, pane.id], () => switchTab(id))) return
+      if (guardPdfLeave(leaving, () => switchTab(id))) return
+    }
     activeTabId.value = id
   }
 
@@ -1911,8 +1915,14 @@ export const useTabStore = defineStore('tabs', () => {
     // A PDF tab moving to another document or page type: its unsaved edits ask first.
     const leavingPdf =
       tab.route === '/pdf-view' && ((patch.route !== undefined && patch.route !== tab.route) || changesIdentity(tab, patch))
-    const leavesPage = (patch.route !== undefined && patch.route !== tab.route) || changesIdentity(tab, patch)
-    if (leavesPage && useBookViewStore().afterReplaces([tab.id], () => applyTabPatch(tab, patch))) return
+    const remounts = (patch.route !== undefined && patch.route !== tab.route) || patch.navNonce !== undefined || changesIdentity(tab, patch)
+    const isRestoring = restoringLocation
+    if (remounts && useBookViewStore().afterReplaces([tab.id], () => {
+      const now = tabs.value.find((t) => t.id === tab.id)      // (closed meanwhile, or moved to another window: another object)
+      if (!now) return
+      restoringLocation = isRestoring
+      try { applyTabPatch(now, patch) } finally { restoringLocation = false }
+    })) return
     if (leavingPdf && guardPdfLeave(tab.id, () => applyTabPatch(tab, patch))) return
     const navigating = isNavigationPatch(patch)
     if (navigating) leaveLocation(tab.id)
@@ -2086,7 +2096,7 @@ export const useTabStore = defineStore('tabs', () => {
   function hasUnsavedEdits(id: string): boolean {
     const bookViewStore = useBookViewStore()
     const pane = splitPaneOf(id)
-    return [id, ...(pane ? [pane.id] : [])].some((one) => bookViewStore.unsavedTitles(one).length > 0)
+    return [id, ...(pane ? [pane.id] : [])].some((one) => bookViewStore.unsavedTitles(one).length > 0 || bookViewStore.runningReplacesOf([one]).length > 0)
   }
 
   // Home is not unique: every "new tab" gesture gets its own home tab, exactly as a

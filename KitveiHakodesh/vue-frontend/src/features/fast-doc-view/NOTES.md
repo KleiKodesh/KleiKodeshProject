@@ -277,18 +277,21 @@ opening that failed) must leave `located` false, or that view takes the file for
 
 ## Replace and Replace All: what the user notices, and where it comes from
 
-Read 2026-12-27: VS Code main (`findModel.ts`, `findController.ts`, `editorGroupView.ts`, `terminalEditorInput.ts`), LibreOffice master (`viewsrch.cxx`, `findtxt.cxx`).
+Read 2026-12-27: VS Code main (`findModel.ts`, `findController.ts`, `editorGroupView.ts`, `terminalEditorInput.ts`, `textFileEditorModel.ts`), LibreOffice master (`viewsrch.cxx`, `swcrsr.cxx`, `findtxt.cxx`).
+The expressions and new texts (`replacePattern.ts`, `textModelSearch.ts`): FastDocView's NOTES.md.
 
 | What the user notices | Source | Here |
 |---|---|---|
-| A replace always finishes; what is pressed meanwhile (closing the bar or the tab, another tab, quitting) comes after it | VS Code `replaceAll` -> `_largeReplaceAll` / `_regularReplaceAll`: in one go on the window's thread. LibreOffice `SvxSearchCmd::REPLACE_ALL`: under `SwWait` | the same: `useVsCodeFind.ts` `runningReplace`, `bookViewStore.ts` `afterReplaces`, `FastDocViewPage.vue` `waitsForReplace` |
+| A replace always finishes; what is pressed meanwhile (closing the bar or the tab, another tab, quitting) comes after it | VS Code `replaceAll` -> `_largeReplaceAll` / `_regularReplaceAll`: in one go on the window's thread. LibreOffice `SvxSearchCmd::REPLACE_ALL`: under `SwWait` | the same: `useVsCodeFind.ts` `runningReplace`, `bookViewStore.ts` `afterReplaces`, `FastDocViewPage.vue` `waitsForReplace`. Not waited for: a new tab, the tab moved to another window, the edit switch. The page goes at once there, and a replace already sent is made all the same, as the document's edit |
+| It begins at once, without the count of the matches | VS Code: the same | the same for what the service finds and replaces in one step. A single Replace, a new text with a line end, and an expression only the page reads wait for the search; when their page goes first they are not made, and the user is told |
 | Text typed in the find box meanwhile | VS Code: looked for after the replace | the same, for a replace at work. One still waiting for the count of the matches is not made of the new text; the user is told that nothing was replaced |
 | A close, or leaving the page, that waited a second: "Replace is still running. Do you want to stop it?" | none has the case: one without an end holds both apps up for good. The nearest: VS Code asks before it closes a terminal with work in it (`confirm`: "Do you want to terminate running processes?") | OUR CHOICE. Over by itself meanwhile: the question goes, the close goes on. Enter answers Cancel, as in our unsaved question; VS Code's answers Terminate |
-| "Replacing... (Esc to stop)" after a second, and Escape stops it, nothing changed, told by a message | VS Code and LibreOffice: no way out (LibreOffice's search asks nothing while it runs: `findtxt.cxx`). Word: not checked | OUR CHOICE, for one without an end. Before that second Escape closes the bar after the replace, as in VS Code |
-| A save (Ctrl+S) held up by a replace for a second: "The save waits for Replace to finish" | VS Code: cannot happen; it tells of a slow save after 3 s | OUR CHOICE |
+| "Replacing... (Esc to stop)" after a second, and Escape stops it, nothing changed, told by a message | VS Code: no way out. LibreOffice: none by a key; after 60,000 replacements it stops by itself and asks (`swcrsr.cxx` `lcl_FindSelection`, `MaxReplaceArived`: on Yes it goes on without undo). Word: not checked | OUR CHOICE, for one without an end. Before that second Escape closes the bar after the replace, as in VS Code |
+| A save (Ctrl+S) held up by a replace for a second: "The save waits for Replace to finish" | VS Code: cannot happen; it tells of a slow save after 3 s (`doSave`) | OUR CHOICE |
 | "Searching..." after a second; the matches shown until then are of the search before | VS Code: the window stands still meanwhile | OUR CHOICE |
 | A slow find ends when something else is looked for or the bar is closed, and gives way to an edit | VS Code: the next key is handled after it | OUR CHOICE: nothing the user made is lost by it |
 | Groups, `$1`, case kept, whole word, `^` and `$` at paragraphs | VS Code `replacePattern.ts`, `textModelSearch.ts` | the same; the differences are in FastDocView's NOTES.md (expressions) |
 | Matches in locked content controls are left, their number told | Word's data: a locked control is not edited | FastDocView's NOTES.md |
-| One undo takes a Replace All back | both | the same |
+| One undo takes a Replace All back, however many it made | VS Code: the same. LibreOffice: up to 60,000 replacements | VS Code's |
+| The page loaded again (F5, another workspace) while a replace runs | VS Code: handled after it | the browser's own question ("leave the page?"), as with unsaved edits |
 

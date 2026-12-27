@@ -99,6 +99,7 @@ export interface OpenedLibrarySearch {
 
 /** A replace not over this long after something waits for it is asked about. */
 const REPLACE_ASKED_AFTER_MS = 1000
+const NEXT_QUESTION_AFTER_MS = 500
 
 export const useBookViewStore = defineStore('bookView', () => {
   const tabStore = useTabStore()
@@ -574,11 +575,17 @@ export const useBookViewStore = defineStore('bookView', () => {
     for (const guard of heldDocuments(tabId)) await guard.discard()
   }
 
-  const runningReplaces = shallowReactive(new Map<string, RunningReplace>())
-  function setRunningReplace(tabId: string, running: RunningReplace | null) {
-    if (running) runningReplaces.set(tabId, running)
-    else runningReplaces.delete(tabId)
+  const runningReplaces = shallowReactive(new Map<string, readonly RunningReplace[]>())
+  /** Listed until it is over, whether its page is there or not. */
+  function noteRunningReplace(tabId: string, running: RunningReplace) {
+    runningReplaces.set(tabId, [...runningReplaces.get(tabId) ?? [], running])
+    void running.over.then(() => {
+      const left = runningReplaces.get(tabId)!.filter((one) => one !== running)
+      if (left.length > 0) runningReplaces.set(tabId, left)
+      else runningReplaces.delete(tabId)
+    })
   }
+  const runningReplacesOf = (tabIds: readonly string[]) => tabIds.flatMap((id) => runningReplaces.get(id) ?? [])
   const replacingTabIds = () => [...runningReplaces.keys()]
   /** What waits for the replaces of a tab: all goes on once they are over. */
   const waitingForReplaces = new Map<string, (() => void)[]>()
@@ -600,18 +607,25 @@ export const useBookViewStore = defineStore('bookView', () => {
     for (const id of ids) waitingForReplaces.set(id, waiting)
     const forget = () => { for (const id of ids) if (waitingForReplaces.get(id) === waiting) waitingForReplaces.delete(id) }
     let question: (typeof pdfClosePendingQueue.value)[number] | null = null
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout>
+    const askSoon = () => { timer = setTimeout(() => {
       question = {
         isReplaceRunning: true, tabTitles: [], tabId: ids.length === 1 ? ids[0]! : null,
-        proceed: () => { for (const id of ids) runningReplaces.get(id)?.stop() },
+        // (asked again when it goes on all the same)
+        proceed: () => { question = null; askSoon(); for (const one of runningReplacesOf(ids)) one.stop() },
         cancelled: () => { waiting.length = 0; forget() },
       }
       pdfClosePendingQueue.value.push(question)
-    }, REPLACE_ASKED_AFTER_MS)
-    void Promise.all(ids.map((id) => runningReplaces.get(id)!.over)).then(() => {
+    }, REPLACE_ASKED_AFTER_MS) }
+    askSoon()
+    void Promise.all(runningReplacesOf(ids).map((one) => one.over)).then(async () => {
       clearTimeout(timer)
+      if (question) {
+        pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
+        // the close may ask about saving next: a click on its way to this question does not answer that one
+        await new Promise((resolve) => setTimeout(resolve, NEXT_QUESTION_AFTER_MS))
+      }
       forget()
-      if (question) pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
       for (const one of waiting) one()
     })
     return true
@@ -662,7 +676,8 @@ export const useBookViewStore = defineStore('bookView', () => {
     saveUnsaved,
     discardUnsaved,
     pdfClosePending,
-    setRunningReplace,
+    noteRunningReplace,
+    runningReplacesOf,
     replacingTabIds,
     afterReplaces,
     requestPdfCloseConfirm,

@@ -567,14 +567,24 @@ function openSearch() {
   searchKeepsFocus.value = false
   searchVisible.value = true
 }
+/** Closed after a replace: the focus stays where the user has put it meanwhile. */
+function closeSearchAfter() {
+  const { activeElement, body } = hostWindow.document
+  const isHere = !activeElement || activeElement === body || !!vsCodeFindBar.value?.contains(activeElement) || !!editingHost.value?.contains(activeElement)
+  closeSearch()
+  if (!isHere) (activeElement as HTMLElement).focus({ preventScroll: true })
+}
 /** What was asked while a replace runs comes after it, as in VS Code, whose window handles nothing meanwhile. True: it waits. */
 const askedMeanwhile = new Map<string, () => void>()
+let isAskedWaiting = false
 function waitsForReplace(what: string, run: () => void): boolean {
   const running = vsCodeFind?.runningReplace.value
   if (!running) return false
-  const isFirst = askedMeanwhile.size === 0
+  const isFirst = askedMeanwhile.size === 0 && !isAskedWaiting
+  isAskedWaiting = true
   askedMeanwhile.set(what, run)
   if (isFirst) void running.over.then(() => {
+    isAskedWaiting = false
     const later = [...askedMeanwhile.values()]
     askedMeanwhile.clear()
     for (const one of later) one()
@@ -582,7 +592,7 @@ function waitsForReplace(what: string, run: () => void): boolean {
   return true
 }
 function closeSearch() {
-  if (waitsForReplace('close', closeSearch)) return
+  if (waitsForReplace('close', closeSearchAfter)) return
   searchVisible.value = false
   if (findReplace) findReplace.replaceVisible.value = false      // opened again for a search: the search field alone
   vsCodeFind?.close()
@@ -1100,9 +1110,8 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
       : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed')), { variant: 'error', duration: 6000 })
   },
 }) : null
-// leaving the page or closing it waits for a replace (tabStore.ts)
-watch(() => vsCodeFind?.runningReplace.value ?? null, (running) => useBookViewStore().setRunningReplace(tabId, running), { flush: 'sync' })
-onBeforeUnmount(() => useBookViewStore().setRunningReplace(tabId, null))
+// leaving the page or closing it waits for a replace (tabStore.ts); one sent is the document's edit, and stays listed when the page goes
+watch(() => vsCodeFind?.runningReplace.value, (running) => { if (running) useBookViewStore().noteRunningReplace(tabId, running) }, { flush: 'sync' })
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
 useEventListener(editingHost, 'wheel', () => { viewSent++ }, { passive: true })
 const vsCodeFindBar = ref<InstanceType<typeof VsCodeFindBar> | null>(null)
@@ -1122,6 +1131,7 @@ useEventListener(() => hostWindow.document, 'selectionchange', () => {
 function openVsCodeFind(kind: 'find' | 'replace') {
   if (!vsCodeFind || !editor) return
   leaveNoteForFind()
+  askedMeanwhile.delete('close')      // asked for again: the close that waits for a replace is taken back
   const isFresh = !vsCodeFindShown.value
   const held = editor.holdSelection()
   const wasFindFocused = vsCodeFindBar.value?.isFindFocused() ?? false

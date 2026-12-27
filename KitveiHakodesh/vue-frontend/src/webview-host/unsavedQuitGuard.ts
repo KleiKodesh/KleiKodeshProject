@@ -22,9 +22,14 @@ export function installUnsavedQuitGuard(): void {
     // A dialog is already up (a second X press): it is the answer.
     if (bookView.pdfClosePending) return 'asked'
     // a replace is waited for, then the rest is asked; nothing unsaved after it: the host may close
-    if (bookView.afterReplaces(bookView.replacingTabIds(), () => {
-      if (window.__khsAskUnsavedBeforeQuit!() === 'clean') window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
-    })) return 'asked'
+    const askAgain = (): void => {
+      if (!bookView.pdfClosePending) {
+        if (window.__khsAskUnsavedBeforeQuit!() === 'clean') window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
+        return
+      }
+      const stop = watch(() => bookView.pdfClosePending, (pending) => { if (!pending) { stop(); askAgain() } })      // a close that waited too asks first
+    }
+    if (bookView.afterReplaces(bookView.replacingTabIds(), askAgain)) return 'asked'
     // The same list the host's flag came from (every live PDF viewer), not only the tabs of the tab list: a
     // viewer without a tab there (a widget's stand-in tab) must still be asked about, or the host would think
     // "unsaved", the page would answer 'clean' and the window would close over the edits.

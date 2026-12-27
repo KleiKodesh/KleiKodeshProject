@@ -231,7 +231,8 @@ describe('what is asked while a replace runs comes after it', () => {
   let tabs: ReturnType<typeof useTabStore>, id: string, other: string, stopped: number, end: () => void
   const isOpen = () => tabs.tabs.some((one) => one.id === id)
   const question = () => useBookViewStore().pdfClosePending
-  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vi.advanceTimersByTimeAsync(0) }
+  const doc = (title: string) => tabs.openTab({ route: '/fast-doc-view', title, localFilePath: 'C:\\a.docx' }).id
   beforeEach(() => {
     vi.useFakeTimers()
     localStorage.clear()
@@ -240,8 +241,8 @@ describe('what is asked while a replace runs comes after it', () => {
     other = tabs.openTab({ route: '/settings', title: 'other' }).id
     id = tabs.openTab({ route: '/fast-doc-view', title: 'a', localFilePath: 'C:\\a.docx' }).id
     stopped = 0
-    const over = new Promise<void>((resolve) => { end = () => { useBookViewStore().setRunningReplace(id, null); resolve() } })
-    useBookViewStore().setRunningReplace(id, { over, stop: () => { stopped++; end() } })
+    const over = new Promise<void>((resolve) => { end = resolve })
+    useBookViewStore().noteRunningReplace(id, { over, stop: () => { stopped++; end() } })
     return () => vi.useRealTimers()
   })
 
@@ -255,11 +256,14 @@ describe('what is asked while a replace runs comes after it', () => {
     vi.advanceTimersByTime(5000)
     expect([isOpen(), question(), stopped]).toEqual([false, null, 0])
   })
-  it('another tab closed meanwhile, of the same file too: at once, and the replace runs on', async () => {
-    tabs.closeTab(other, false, true)
-    expect([tabs.tabs.some((one) => one.id === other), isOpen(), stopped]).toEqual([false, true, 0])
+  it('another tab of the same file closed meanwhile: at once, and the replace runs on', async () => {
+    const second = doc('a')
+    documentIn(id, 'one')
+    documentIn(second, 'one')
+    tabs.closeTab(second, false, true)
+    expect([tabs.tabs.some((one) => one.id === second), isOpen(), question(), stopped]).toEqual([false, true, null, 0])
   })
-  it('one that goes on: asked after a second; cancelled, the tab stays and it runs on; asked again by the next close', async () => {
+ it('one that goes on: asked after a second; cancelled, the tab stays and it runs on; asked again by the next close', async () => {
     tabs.closeTab(id, false, true)
     vi.advanceTimersByTime(1000)
     expect(question()).toMatchObject({ isReplaceRunning: true, tabId: id })
@@ -272,14 +276,29 @@ describe('what is asked while a replace runs comes after it', () => {
     await settle()
     expect([isOpen(), question()]).toEqual([true, null])
   })
-  it('over while the question is up: the question goes, the close goes on', async () => {
+  it('over while the question is up: the question goes, the close goes on, a click on its way answering nothing', async () => {
+    documentIn(id)
     tabs.closeTab(id, false, true)
     vi.advanceTimersByTime(1000)
     end()
     await settle()
-    expect([isOpen(), question(), stopped]).toEqual([false, null, 0])
+    expect([isOpen(), question(), stopped]).toEqual([true, null, 0])
+    await vi.advanceTimersByTimeAsync(500)
+    expect([isOpen(), question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, undefined, [`${id}.docx`]])
   })
-  it('stopped by the answer: then closed as any other, what is unsaved asked about', async () => {
+  it('stopped, but it goes on: asked again', async () => {
+    const forEver = doc('b')
+    let stops = 0
+    useBookViewStore().noteRunningReplace(forEver, { over: new Promise(() => {}), stop: () => { stops++ } })
+    tabs.closeTab(forEver, false, true)
+    for (let i = 1; i <= 2; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect([question()?.isReplaceRunning, stops]).toEqual([true, i - 1])
+      useBookViewStore().resolvePdfCloseConfirm(true)
+      expect(question()).toBe(null)
+    }
+  })
+ it('stopped by the answer: then closed as any other, what is unsaved asked about', async () => {
     documentIn(id)
     tabs.closeTab(id, false, true)
     vi.advanceTimersByTime(1000)
@@ -287,14 +306,28 @@ describe('what is asked while a replace runs comes after it', () => {
     await settle()
     expect([isOpen(), stopped, question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, 1, undefined, [`${id}.docx`]])
   })
-  it('its page is left for another tab, another page, all closed: after it too', async () => {
-    tabs.switchTab(other)
-    expect(tabs.activeTabId).toBe(id)
+  it.each([
+    ['another tab', () => tabs.switchTab(other), () => tabs.activeTabId === other],
+    ['another page in the tab', () => tabs.updateTab(id, { route: '/settings' }), () => tabs.tabs.find((one) => one.id === id)!.route === '/settings'],
+    ['another hit in the same file', () => tabs.updateTab(id, { navNonce: 77 } as never), () => tabs.tabs.find((one) => one.id === id)!.navNonce === 77],
+    ['all tabs closed', () => tabs.closeAllTabs(), () => !isOpen()],
+  ])('the page left (%s): after it, and nothing asked', async (_, leave, isLeft) => {
+    leave()
+    expect(isLeft()).toBe(false)
     end()
     await settle()
-    expect(tabs.activeTabId).toBe(other)
+    expect([isLeft(), question(), stopped]).toEqual([true, null, 0])
   })
-  it('the app quits: asked, and told to the host once it is over', async () => {
+  it('its page went without waiting (a new tab, moved to another window): a close still finds it, waits and may stop it', async () => {
+    doc('c')
+    tabs.moveTabToWindow(id, null)
+    tabs.closeTab(id, false, true)
+    await vi.advanceTimersByTimeAsync(1000)
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    await settle()
+    expect([isOpen(), stopped]).toEqual([false, 1])
+  })
+ it('the app quits: asked, and told to the host once it is over', async () => {
     const posted: unknown[] = []
     Object.assign(window, { chrome: { webview: { postMessage: (message: unknown) => posted.push(message) } } })
     installUnsavedQuitGuard()

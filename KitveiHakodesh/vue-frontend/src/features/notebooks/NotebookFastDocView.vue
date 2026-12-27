@@ -13,6 +13,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useBookViewStore } from '@/stores/bookViewStore'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
@@ -423,11 +424,26 @@ function endHandOver() {
 
 provideRibbonTab()
 
+/**
+ * What a save asked for by the user waits for: the typing sent, and this window's replaces, one not sent yet too. Held up for a second by a replace, this one's or another
+ * window's of the same file, it says so (VS Code tells of a slow save after 3 s, textFileEditorModel.ts doSave; that a replace holds it up cannot happen there).
+ */
+const ownTabId = usePaneNavigation().activeTabId
+function saveInTurn<T>(save: (ready: Promise<unknown>) => Promise<T>): Promise<T> {
+  const store = useBookViewStore(), own = store.runningReplacesOf([ownTabId])
+  if (own.length === 0 && !notebook.isReplacing()) return save(flushEditor())
+  const told = setTimeout(() => {
+    if (store.runningReplacesOf([ownTabId]).length > 0) showToast(t('fastDocView.findReplace.saveWaits'), { duration: 6000 })
+    else if (notebook.isReplacing()) showToast(t('fastDocView.findReplace.saveWaitsElsewhere'), { duration: 6000 })
+  }, 1000)
+  return save(Promise.all(own.map((one) => one.over)).then(flushEditor)).finally(() => clearTimeout(told))
+}
+
 // ---- A file of the user's own: File > Save / Save As, the AutoSave switch ----
 if (props.location.filePath) provideFileSaving({
   unsaved: notebook.hasUnsavedEdits,
   save: () => {
-    notebook.saveHeld(flushEditor())
+    saveInTurn(notebook.saveHeld)
       .then((saved) => { if (saved) showToast(t('fastDocView.saveFile.saved')) })
       .catch(reportSaveFailed)
   },
@@ -542,9 +558,7 @@ function saveNow(event: KeyboardEvent) {
   const inside = !!rootElement.value?.contains(event.target as Node | null)
   if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
-  // (VS Code tells of a save after 3 s, textFileEditorModel.ts doSave; that a replace holds it up cannot happen there)
-  const waits = setTimeout(() => { if (notebook.isReplacing()) showToast(t('fastDocView.findReplace.saveWaits'), { duration: 6000 }) }, 1000)
-  notebook.save(flushEditor()).catch(reportSaveFailed).finally(() => clearTimeout(waits))
+  saveInTurn(notebook.save).catch(reportSaveFailed)
 }
 </script>
 

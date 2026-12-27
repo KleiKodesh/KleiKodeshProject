@@ -121,7 +121,7 @@ describe('what was typed and not sent', () => {
     await Promise.all([replacing, saved])
     expect([notebook.isReplacing(), saveEdits.mock.calls.length]).toEqual([false, 1])
   })
- it('what a closing view still sends after its edits were given up never lands in the file opened again', async () => {
+  it('what a closing view still sends after its edits were given up never lands in the file opened again', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
     await notebook.edit({ action: 'split', block: 0, offset: 0 })
     edit.mockResolvedValue({ blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false })

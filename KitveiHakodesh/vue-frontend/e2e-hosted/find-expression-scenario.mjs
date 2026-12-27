@@ -292,6 +292,30 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     return `closed ${closed} ms after the answer, open for editing again after ${Date.now() - began} ms`
   }, 120_000)
 
+  await check('a Replace All without an end behind a Next that waits for it, its page gone to a new tab: the close still finds it, asks and stops it', async () => {
+    const file = path.join(root, 'find-endless.docx'), tab = await tabOf(file)
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.press('Control+h')
+    await page.locator(FIND_INPUT).first().waitFor({ timeout: 5_000 })
+    await typeFind(ENDLESS_MATCH)
+    await page.keyboard.press('Enter')
+    await pause(300)
+    await page.evaluate(() => document.querySelector('.fast-doc-view-main [data-test="replace-all"]').click())
+    await page.getByText(REPLACING).first().waitFor({ timeout: 3_000 })
+    await page.keyboard.press('Escape')      // both stopped
+    await atOnce('both stopped', async () => !await page.getByText(REPLACING).first().isVisible())
+    await page.keyboard.press('Escape')
+    await replaceForEver()
+    const other = await page.evaluate(() => window.__khTest.tabStore.openTab({ route: '/settings', title: 'other' }).id)
+    await pause(300)
+    await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), tab)
+    await answer('confirm').click({ timeout: 5_000 })
+    const closed = await atOnce('the tab closed', async () => await tabOf(file) === null)
+    if (other !== tab) await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), other)
+    await open(file)
+    return `${other === tab ? 'one tab' : 'a new tab'}, closed ${closed} ms after the answer`
+  }, 120_000)
+
   await check('a tab closed right after Replace All is pressed: the Replace All is finished, then the close asks to save it', async () => {
     const file = path.join(root, 'find-endless.docx')
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
