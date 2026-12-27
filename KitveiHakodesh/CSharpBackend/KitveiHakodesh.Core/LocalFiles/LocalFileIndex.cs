@@ -459,7 +459,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             if (!readResult.Ok) return false;
             if (!ApplyJournalChanges(driveLetter, changes, cursor, advancedCursor, state, out var plan, progress, ct)) return false;
             state |= LocalFileIndexUsnJournal.CursorState.Exact;
-            if (plan.NotListed.Count == 0) return true;
+            if (plan.NotListed.Count + plan.OnlineOnly.Count == 0) return true;
             ReportNotListed(driveLetter, plan);
             state |= LocalFileIndexUsnJournal.CursorState.CrawlDue;
             return !crawlWhenMissing;   // only a full crawl has those files
@@ -471,6 +471,9 @@ namespace KitveiHakodesh.Core.LocalFiles
             foreach (string folder in plan.NotListed)
                 HandledErrorLog.Report("LocalFileIndex.JournalChanges", new UnauthorizedAccessException(
                     $"{folder} came from a place that is not indexed and cannot be listed: its files are missing until {char.ToUpper(driveLetter)}: is crawled in full (at a start, once a day at most)"));
+            foreach (string folder in plan.OnlineOnly)
+                HandledErrorLog.Report("LocalFileIndex.JournalChanges", new IOException(
+                    $"{folder} was moved and is only online: it is not listed, and its files are missing until {char.ToUpper(driveLetter)}: is crawled in full (at a start, once a day at most)"));
         }
 
         /// <summary>
@@ -518,8 +521,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                    }))
                 plan = LocalFileIndexJournalBatch.Work(char.ToLowerInvariant(driveLetter) + ":", changes, exact, source, scope: null, ct);
 
-            if (exact && !plan.IsEmpty)
-                LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, position, state & ~LocalFileIndexUsnJournal.CursorState.Exact);
+            // on the disk before the index's own files: a power cut keeps no order. Files that go with an online-only folder are not found out again: that too.
+            var before = state & ~LocalFileIndexUsnJournal.CursorState.Exact;
+            if (plan.OnlineOnly.Count > 0) before |= LocalFileIndexUsnJournal.CursorState.CrawlDue;
+            if (before != state && !plan.IsEmpty) LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, position, before, toDisk: true);
             Write(plan, ct);
             return true;
         }
@@ -531,8 +536,9 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// <param name="aliasRoot">"\\?\Volume{...}\": how the stored paths begin.</param>
         /// <param name="folders">The folders that the index holds (lower case, no trailing separator).</param>
         /// <param name="readOn">The journal's records after those.</param>
+        /// <param name="walkOwed">Called before anything is written when files go with a folder that is only online now: only the walk tells whether they are there.</param>
         internal void ApplyVolumeJournalChanges(string aliasRoot, IReadOnlyCollection<string> folders, List<LocalFileIndexUsnJournal.ChangeRecord> changes,
-            Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> readOn, CancellationToken ct)
+            Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> readOn, Action walkOwed, CancellationToken ct)
         {
             Interlocked.Increment(ref _backgroundWrites);
             try
@@ -545,6 +551,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 foreach (string folder in plan.NotListed)
                     HandledErrorLog.Report("LocalFileIndex.VolumeJournalChanges", new UnauthorizedAccessException($"{folder} was moved and cannot be listed"));
                 if (plan.IsEmpty) return;   // the writer is closed (and commits) after each job, so it holds nothing from before
+                if (plan.OnlineOnly.Count > 0) walkOwed();
                 Write(plan, ct);
                 _writer.Commit();
                 _view.RefreshBlocking();
@@ -584,7 +591,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             public IReadOnlyList<LocalFileIndexJournalBatch.Child> ChildrenNow(ulong folder) => _entries.ChildrenNow(folder);
 
-            public bool FileIsThere(string path) => File.Exists(path);
+            public bool IsOnlineOnly(ulong folder) => _entries.IsOnlineOnly(folder);
 
             public IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord> ReadOn() => _readOn();
 
@@ -1444,7 +1451,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                                 return;
                             }
                             state |= LocalFileIndexUsnJournal.CursorState.Exact;
-                            if (plan.NotListed.Count > 0)
+                            if (plan.NotListed.Count + plan.OnlineOnly.Count > 0)
                             {
                                 ReportNotListed(driveLetter, plan);
                                 state |= LocalFileIndexUsnJournal.CursorState.CrawlDue;

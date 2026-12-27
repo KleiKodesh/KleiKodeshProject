@@ -14,7 +14,7 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
 {
     private const uint GenericRead = 0x80000000, ShareAll = 7, OpenExisting = 3, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, ListDirectory = 1;
     private const uint FsctlEnumUsnData = 0x000900B3, FsctlGetNtfsFileRecord = 0x00090068;
-    private const uint Directory = 0x10, RecallOnOpen = 0x00040000;
+    private const uint Directory = 0x10, RecallOnOpen = 0x00040000, ReadAttributes = 0x80, VolumeNameGuid = 1;
     private const ulong Extend = 11;   // the number of NTFS's own folder $Extend
     private const int ErrorHandleEof = 38, ErrorNoMoreFiles = 18, FileIdBothDirectoryInfo = 10;
 
@@ -33,6 +33,15 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int what, byte[] output, int outputSize);
 
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, char[] path, uint size, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindFirstFileW(string path, byte[] findData);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool FindClose(IntPtr find);
+
     /// <summary>Entries read since the program started (selftests: the work of a change does not grow with the drive).</summary>
     internal static long Lookups;
 
@@ -43,6 +52,8 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     private readonly byte[] _record = new byte[16 + 4096];
     // the next entry's number, then one entry with the longest name (584 bytes together): more only makes the drive read on
     private readonly byte[] _entry = new byte[600];
+    // the folders seen in a listing, and whether their contents are only online
+    private readonly Dictionary<ulong, bool> _onlineOnly = new();
 
     /// <param name="device">"\\.\C:", or a volume by its GUID, "\\?\Volume{...}" (no trailing separator).</param>
     public LocalFileIndexNtfsEntries(string device)
@@ -90,9 +101,7 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     }
 
     /// <summary>What is directly in the folder; null when it cannot be opened or read. A link to another folder has nothing of its
-    /// own (it is opened itself, not followed). No file is opened. A folder of a cloud drive (OneDrive) whose contents are not on the
-    /// computer yet has the attribute RECALL_ON_OPEN in its folder's listing: it is left out, for there is nothing in it on the drive,
-    /// and listing it may ask the cloud for its contents (Cloud Files API, CF_POPULATION_POLICY_FULL).</summary>
+    /// own (it is opened itself, not followed). No file is opened.</summary>
     public IReadOnlyList<LocalFileIndexJournalBatch.Child>? ChildrenNow(ulong folder)
     {
         var id = new FileIdDescriptor { Size = (uint)Marshal.SizeOf<FileIdDescriptor>(), Type = 0, FileId = folder };
@@ -107,13 +116,40 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
             {
                 string name = Encoding.Unicode.GetString(output, at + 104, BitConverter.ToInt32(output, at + 60));
                 uint attributes = BitConverter.ToUInt32(output, at + 56);
-                if (name is not ("." or "..") && (attributes & (Directory | RecallOnOpen)) != (Directory | RecallOnOpen))
-                    children.Add(new LocalFileIndexJournalBatch.Child(BitConverter.ToUInt64(output, at + 96), name, (attributes & Directory) != 0));
+                if (name is not ("." or ".."))
+                {
+                    ulong frn = BitConverter.ToUInt64(output, at + 96);
+                    if ((attributes & Directory) != 0) _onlineOnly[frn] = (attributes & RecallOnOpen) != 0;
+                    children.Add(new LocalFileIndexJournalBatch.Child(frn, name, (attributes & Directory) != 0));
+                }
                 int next = BitConverter.ToInt32(output, at);
                 if (next == 0) break;
                 at += next;
             }
         }
         return Marshal.GetLastWin32Error() == ErrorNoMoreFiles ? children : null;
+    }
+
+    /// <summary>A folder of a cloud drive (OneDrive) whose contents are not on the computer: listing it may ask the cloud for them (Cloud Files API,
+    /// CF_POPULATION_POLICY_FULL). Only a listing of the folder it is in tells that (File Attribute Constants: RECALL_ON_OPEN "only appears in directory
+    /// enumeration classes"), so one that was not met in a listing here is asked for there by its name. Not to be told for certain: true.</summary>
+    public bool IsOnlineOnly(ulong folder)
+    {
+        if (_onlineOnly.TryGetValue(folder, out bool known)) return known;
+        var id = new FileIdDescriptor { Size = (uint)Marshal.SizeOf<FileIdDescriptor>(), Type = 0, FileId = folder };
+        using SafeFileHandle handle = OpenFileById(_volume, ref id, ReadAttributes, ShareAll, IntPtr.Zero, BackupSemantics | OpenReparsePoint);
+        if (handle.IsInvalid) return false;   // gone, or not ours to open: its listing says so
+        var path = new char[33_000];
+        var found = new byte[592];            // WIN32_FIND_DATAW: the attributes first
+        for (int tries = 0; tries < 3; tries++)   // (renamed between the two: its name again)
+        {
+            uint length = GetFinalPathNameByHandleW(handle, path, (uint)path.Length, VolumeNameGuid);
+            if (length == 0 || length >= path.Length) return true;
+            IntPtr find = FindFirstFileW(new string(path, 0, (int)length), found);
+            if (find == new IntPtr(-1)) continue;
+            FindClose(find);
+            return (BitConverter.ToUInt32(found, 0) & RecallOnOpen) != 0;
+        }
+        return true;
     }
 }

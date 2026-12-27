@@ -5,5 +5,8 @@
   "replaceRunningStop": "עצור",
   "unsavedTitle": "שינויים שלא נשמרו",
   "closeWithoutSaving": "אל תשמור",
-  "save": "שמירה"
+  "save": "שמירה",
+  "saveAll": "שמירת הכול",
+  "savingLong": "שמירת הקבצים שלא נשמרו נמשכת מעט יותר מהרגיל...",
+  "revertingLong": "ביטול השינויים שלא נשמרו נמשך מעט יותר מהרגיל..."
 }

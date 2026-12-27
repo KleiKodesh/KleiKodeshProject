@@ -255,7 +255,7 @@ internal static class FileIndexJournalBatchCheck
             _exact = false;
         }
         private readonly Dictionary<uint, Node> _byRecord = new();
-        public int NeverWere;
+        public int NeverWere, NotAsked;
 
         /// <summary>The crawl gave these paths too, made of names that were not there together.</summary>
         public void CrawlAheadWith(params string[] paths) { Crawl(); Index.UnionWith(paths); Commit(); _exact = false; }
@@ -277,11 +277,13 @@ internal static class FileIndexJournalBatchCheck
         {
             Meanwhile();
             Listed++;
+            if (!AskedOnline.Contains(folder)) NotAsked++;
             return Listable && _nodes.TryGetValue(folder, out Node? node) ? node.Children.Values.Select(c => new Batch.Child(c.Frn, c.Name, c.IsDirectory)).ToList() : null;
         }
 
         IReadOnlyList<ChangeRecord> Batch.ISource.ReadOn() => _journal.GetRange(_taken, _journal.Count - _taken);
-        bool Batch.ISource.FileIsThere(string path) => Listing().Contains(path);
+        public readonly HashSet<ulong> Online = new(), AskedOnline = new();
+        bool Batch.ISource.IsOnlineOnly(ulong folder) { AskedOnline.Add(folder); return Online.Contains(folder); }
         bool Batch.ISource.AnyIndexed(string folder) { IndexReads++; return Under(View, folder).Any(); }
         IEnumerable<string> Batch.ISource.Indexed(string folder) { foreach (string path in Under(View, folder)) { IndexReads++; yield return path; } }
     }
@@ -426,6 +428,36 @@ internal static class FileIndexJournalBatchCheck
             d.Unlink(file, b, "second.txt"); d.Link(file, a, "third.txt"); d.Move(a, d.Top, "one new");
             d.Follow(1000);
             Check(added && Right(d) && d.View.Count == 11, $"a second name of a file comes and goes{(sure ? "" : ", an index that may be further")}");
+        }
+
+        foreach (bool sure in new[] { true, false })
+        {
+            // the file gets its second name in the batch, and the folder of that name another name after it
+            (d, a, b) = Start();
+            if (!sure) d.CrawlAheadWith();
+            d.Link(a.Children["file 1.txt"], b, "second.txt");
+            int linked = d.Waiting;
+            d.Move(b, d.Top, "two new");
+            d.Follow(linked);
+            d.Follow(1000);
+            Check(Right(d) && d.View.Contains(@"c:\two new\second.txt"), $"a second name in a folder renamed since{(sure ? "" : ", an index that may be further")}");
+        }
+
+        foreach (bool itself in new[] { true, false })
+        {
+            // the folder that moves is only online, or one in it
+            (d, a, b) = Start();
+            if (!itself) { d.Move(b, a, "in"); d.Start(); }
+            d.CrawlAheadWith();
+            d.Online.Add(itself ? a.Frn : b.Frn); d.Listed = d.NotAsked = 0;
+            d.Move(a, d.Top, "moved");
+            plan = d.Follow(1000)!;
+            Check(plan.OnlineOnly.SequenceEqual(new[] { itself ? @"c:\moved" : @"c:\moved\in" }) && d.NotAsked == 0 && d.Listed == (itself ? 0 : 1),
+                $"{(itself ? "a moved folder" : "a folder in a moved one")} that is only online: not listed, and its files that the index had are told of");
+            d.CrawlAheadWith();
+            foreach (string path in d.View.Where(path => path.StartsWith(@"c:\moved") && (itself || path.StartsWith(@"c:\moved\in"))).ToList()) { d.Index.Remove(path); d.View.Remove(path); }
+            d.Move(a, d.Top, "again");
+            Check(d.Follow(1000)!.OnlineOnly.Count == 0, "    and when the index had none of it, not");
         }
 
         (d, a, _) = Start();

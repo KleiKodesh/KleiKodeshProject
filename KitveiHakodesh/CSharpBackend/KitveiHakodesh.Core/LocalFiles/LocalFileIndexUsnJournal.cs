@@ -411,7 +411,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             None = 0,
             /// <summary>The index holds what the drive had at the position, no more and no less.</summary>
             Exact = 1,
-            /// <summary>Files are missing: a folder came from a place that is not indexed and could not be listed.</summary>
+            /// <summary>Files are missing: a folder came from a place that is not indexed and could not be listed, or files went with one that is only online now.</summary>
             CrawlDue = 2,
         }
 
@@ -425,7 +425,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             if (File.Exists(path)) File.WriteAllBytes(path, Array.Empty<byte>());
         }
 
-        internal static void SaveCursor(string indexPath, char driveLetter, Cursor cursor, CursorState state)
+        internal static void SaveCursor(string indexPath, char driveLetter, Cursor cursor, CursorState state, bool toDisk = false)
         {
             string path = CursorPath(indexPath, driveLetter);
             using (var w = new BinaryWriter(File.Open(path, FileMode.Create, FileAccess.Write)))
@@ -434,6 +434,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                 w.Write(cursor.NextUsn);
                 w.Write(CursorVersion);
                 if (state != CursorState.None) w.Write((byte)state);
+                w.Flush();
+                if (toDisk) ((FileStream)w.BaseStream).Flush(flushToDisk: true);
             }
         }
 

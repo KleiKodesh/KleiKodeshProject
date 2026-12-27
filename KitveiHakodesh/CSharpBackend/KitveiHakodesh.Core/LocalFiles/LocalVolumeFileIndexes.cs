@@ -540,6 +540,7 @@ public sealed class LocalVolumeFileIndexes : IDisposable
             WriteCursor(cursorFile, now.Value);
             return JournalOutcome.WalkNeeded;
         }
+        bool walkOwed = false;
         var changes = ToFileIndex(records);
         if (changes.Count > 0)
         {
@@ -548,9 +549,9 @@ public sealed class LocalVolumeFileIndexes : IDisposable
             {
                 index.ApplyVolumeJournalChanges(device, aliasRoots, changes, () => LocalVolumeUsnJournal.TryRead(device, end, out var later, out _)
                     ? ToFileIndex(later)
-                    : throw new InvalidOperationException($"{device}: the USN journal cannot be read on"), token);
+                    : throw new InvalidOperationException($"{device}: the USN journal cannot be read on"), () => { MarkWalkNeeded(walkNeededFile); walkOwed = true; }, token);
             }
-            catch (InvalidOperationException exception)   // the drive and its journal do not agree: the walk is right whatever the index holds
+            catch (InvalidOperationException exception) when (exception is not ObjectDisposedException)   // (that one: closed meanwhile)   the drive and its journal do not agree: the walk is right whatever the index holds
             {
                 HandledErrorLog.Report($"Volume index {entry.Id}: the changes could not be worked out from the journal", exception);
                 MarkWalkNeeded(walkNeededFile);
@@ -559,7 +560,7 @@ public sealed class LocalVolumeFileIndexes : IDisposable
             }
         }
         WriteCursor(cursorFile, next);
-        return JournalOutcome.Done;
+        return walkOwed ? JournalOutcome.WalkNeeded : JournalOutcome.Done;
     }
 
     /// <summary>The records of folders and of files that are indexed, as the file index's own journal reader gives them. Those of a file
