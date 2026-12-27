@@ -100,7 +100,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
-import { documentRefusal, editRefusalReason, isStopped } from './fastDocViewRefusals'
+import { documentRefusal, editRefusalReason, isNotRead, isStopped } from './fastDocViewRefusals'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -1095,6 +1095,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   },
   stopReplace: fastDocViewStopReplace,
   isStopped,
+  isNotRead,
   onStopped: () => showToast(t('fastDocView.findReplace.stopped'), { duration: 6000 }),
   refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,

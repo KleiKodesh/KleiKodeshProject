@@ -140,6 +140,8 @@ public sealed class FastDocViewEditArgs
     public int[][]? PropertyRanges { get; set; }
     /// <summary>"replacePlain": the new text takes the letter case of what it replaces (VS Code's "preserve case").</summary>
     public bool PreserveCase { get; set; }
+    /// <summary>"replaceEach" / "replacePlain": places (the ends of the selection: block and offset for each) to be told where they are after it (<see cref="FastDocViewEditResult.Kept"/>).</summary>
+    public int[]? Keep { get; set; }
     /// <summary>"replacePlain": the page's id for this Replace All: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it stops it while it searches, nothing changed (refused, "Stopped").</summary>
     public string? StopId { get; set; }
     /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
@@ -399,6 +401,10 @@ public sealed class FastDocViewFindPlainArgs
     public int[][]? PropertyRanges { get; set; }
     /// <summary>An expression sees the text before the first place on its line, and past the last (find next); else that part is all there is (find in a selection).</summary>
     public bool SeesLines { get; set; }
+    /// <summary>For an expression with a line end in it: where the range searched begins (a step may begin after it, and a match sees what stands before), and that a match ended where this step begins (<see cref="DocxFindStart"/>).</summary>
+    public int StartBlock { get; set; }
+    public int StartOffset { get; set; }
+    public bool IsGoingOn { get; set; }
     /// <summary>What each match would become is told too (<see cref="FastDocViewPlainMatches.Texts"/>), when it depends on the match.</summary>
     public string? ReplaceText { get; set; }
     public bool PreserveCase { get; set; }
@@ -420,6 +426,10 @@ public sealed class FastDocViewPlainMatches
     public int NextBlock { get; set; }
     /// <summary>Each match's length; null: all as long as the plain text.</summary>
     public int[]? Lengths { get; set; }
+    /// <summary>For an expression with a line end in it, where each match ends: block and offset (no <see cref="Lengths"/> then).</summary>
+    public int[]? Ends { get; set; }
+    /// <summary>A match ended at this offset of <see cref="NextBlock"/>: the next step begins there and is told so (<see cref="FastDocViewFindPlainArgs.IsGoingOn"/>); -1: it begins at the block's start.</summary>
+    public int NextOffset { get; set; } = -1;
     /// <summary>What each match becomes; null: not asked, or one text for all.</summary>
     public string[]? Texts { get; set; }
     /// <summary>Nothing was searched: "FindNotRead" (the page searches this expression itself).</summary>
@@ -485,7 +495,9 @@ public sealed class FastDocViewEditResult
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
     public bool HasNoMatchLeft { get; set; }
-    /// <summary>"replaceEach" / "replacePlain": matches left as they were, in content controls whose text is not the user's to change; the page tells the user.</summary>
+    /// <summary>"replaceEach" / "replacePlain": where the places of <see cref="FastDocViewEditArgs.Keep"/> are now; null: none asked for.</summary>
+    public int[]? Kept { get; set; }
+    /// <summary>"replaceEach" / "replacePlain": matches left as they were, in content controls whose text is not the user's to change, or over the end of a section; the page tells the user.</summary>
     public int LeftOutMatches { get; set; }
     /// <summary>"paragraph" with indent steps: the range holds a list item (changed, or at its first / last level already).</summary>
     public bool HasListItem { get; set; }
@@ -970,7 +982,7 @@ public sealed partial class FastDocViewOpenDocuments
                     var changes = new DocxTextChange[places.Length / 4];
                     for (int i = 0; i < changes.Length; i++)
                         changes[i] = new DocxTextChange(places[4 * i], places[4 * i + 1], places[4 * i + 2], places[4 * i + 3], texts.Length == 1 ? texts[0] : texts[i]);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceEach(args.EndBlock, changes));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceEach(args.EndBlock, changes) { Keep = args.Keep });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 }
@@ -978,7 +990,7 @@ public sealed partial class FastDocViewOpenDocuments
                 {
                     using var stop = new CancellationTokenSource();
                     var replaceAll = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset,
-                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token };
+                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token, Keep = args.Keep };
                     outcome = Cancellable(args.StopId, stop, () => docx.ApplyParagraphEdit(args.Block, replaceAll));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
@@ -1087,7 +1099,7 @@ public sealed partial class FastDocViewOpenDocuments
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset,
                 SelectionStartBlock = undone?.SelectedFrom?.Block, SelectionStartOffset = undone?.SelectedFrom?.Offset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
-                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, LeftOutMatches = outcome.LeftOutMatches,
+                UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
                 HasListItem = outcome.HasListItem, DeletedLength = deletedLength,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
@@ -1238,8 +1250,8 @@ public sealed partial class FastDocViewOpenDocuments
             try
             {
                 DocxPlainMatches found = Editable(document).FindPlain(TextFind(args.Query, args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit,
-                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines, args.Finder);
-                return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock, Lengths = found.Lengths, Texts = found.Texts };
+                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines, args.Finder, new DocxFindStart(args.StartBlock, args.StartOffset, args.IsGoingOn));
+                return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock, NextOffset = found.NextOffset, Lengths = found.Lengths, Ends = found.Ends, Texts = found.Texts };
             }
             catch (DocxEditRefusedException exception) when (exception.Reason is DocxEditRefusal.FindNotRead)
             {

@@ -144,7 +144,7 @@
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
-    "leftOut": "Not replaced: {count} in content controls that cannot be edited",
+    "leftOut": "Not replaced: {count} in content controls that cannot be edited, or across the end of a section",
     "replacing": "Replacing... (Esc to stop)",
     "stopped": "Replace was stopped and was not made",
     "saveWaits": "The save waits for Replace to finish. Press Esc to stop Replace.",

@@ -269,11 +269,12 @@ export class JoinedBlocks {
     return found
   }
 
-  /** The first match from `offset` of the first block on. */
-  next(offset: number): FindMatch | null {
+  /** The first match from `place` on. */
+  next({ block, offset }: FindPlace): FindMatch | null {
     const { search } = this
     const searcher = new Searcher(search)
-    searcher.reset(Math.max(0, (this.searched[0]?.startIn(offset) ?? 0) - this.from))
+    const index = block - this.firstBlock
+    searcher.reset(Math.max(0, (this.starts[index] ?? 0) + (this.searched[index]?.startIn(offset) ?? 0) - (index === 0 ? this.from : 0)))
     for (let match = searcher.next(this.text); match; match = searcher.next(this.text)) {
       const range = this.rangeOf(match.index, match[0].length)
       if (range) return { ...range, groups: this.groupsOf(search, match) }
@@ -433,31 +434,6 @@ export class FoundPlaces {
     }
     return { rows, counts }
   }
-}
-
-/**
- * Where `place` is once `changes` (in order, none overlapping) are made; inside a change: after its text. `isTable`: a line
- * end put in that block leaves it one block.
- */
-export function placeAfterChanges(place: FindPlace, changes: readonly FindChange[], isTable: (block: number) => boolean = () => false): FindPlace {
-  // the end of the last change passed: where it was, and where it is now
-  let old: FindPlace | null = null
-  let now: FindPlace = place
-  const moved = (from: FindPlace): FindPlace =>
-    !old ? from : from.block === old.block ? { block: now.block, offset: now.offset + from.offset - old.offset }
-    : { block: from.block + now.block - old.block, offset: from.offset }
-  for (const change of changes) {
-    const order = comparePlaces(change.start, place)
-    if (order > 0 || (order === 0 && !isEmptyRange(change))) break
-    const start = moved(change.start)
-    const lines = change.text.split(/\r\n|\r|\n/)
-    const end = lines.length === 1 || isTable(change.start.block) ? { block: start.block, offset: start.offset + change.text.length }
-      : { block: start.block + lines.length - 1, offset: lines[lines.length - 1]!.length }
-    old = change.end
-    now = end
-    if (comparePlaces(place, change.end) < 0) return end
-  }
-  return moved(place)
 }
 
 /** A scope edge after its block's text went from `before` to `after` (a decoration that does not grow at its edges). */

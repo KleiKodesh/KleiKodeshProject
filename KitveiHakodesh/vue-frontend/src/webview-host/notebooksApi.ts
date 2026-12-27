@@ -44,8 +44,10 @@ export interface FastDocViewEditResult {
   blocksChanged?: FastDocViewBlocksChange[]
   /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
   hasNoMatchLeft?: boolean
-  /** 'replaceEach' / 'replacePlain': matches left as they were, in locked content controls; tell the user when > 0 */
+  /** 'replaceEach' / 'replacePlain': matches left as they were, in locked content controls or over the end of a section; tell the user when > 0 */
   leftOutMatches?: number
+  /** 'replaceEach' / 'replacePlain': where the places of `keep` are now */
+  kept?: number[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** 'deleteBeside': how much text the key took, a character's length; 0: a field that is a range of text alone, or nothing (a cell's edge) */
@@ -158,15 +160,16 @@ export type FastDocViewEditAction =
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
   /**
    * the editor's own find / replace (useVsCodeFind): `places` holds four numbers a change - block, offset, end block, end offset -
-   * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step
+   * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step. `keep`: as in replacePlain
    */
-  | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
+  | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[]; keep?: number[] }
   /**
    * the editor's own Replace All (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from `offset` of paragraph
-   * `block` to `endOffset` of `endBlock` becomes `text` (no line end in it; with `isRegex` its $1, \u and the like are read, as in VS Code); one undo step.
+   * `block` to `endOffset` of `endBlock` becomes `text` (with `isRegex` its $1, \u and the like are read, as in VS Code; a line end in it starts a new paragraph); one undo step.
+   * `keep`: places (block and offset for each, the ends of the selection) told where they are after it (`kept`).
    * `stopId`: fastDocViewStop with it stops the search, nothing changed (refused, 'Stopped')
    */
-  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; stopId?: string } & FastDocViewPlainFind)
+  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; keep?: number[]; stopId?: string } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
@@ -475,7 +478,7 @@ export async function fastDocViewFindTexts(documentId: string, fromBlock: number
   return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], nextBlock: -1, reachedEnd: true }
 }
 
-/** A text or an expression to find, inside one line; a text with the case aside: only ASCII letters and texts of one case (vsCodeFind.ts `inService`). */
+/** A text or an expression to find (a text over lines is sent as an expression); a text with the case aside: only ASCII letters and texts of one case (vsCodeFind.ts `inService`). */
 export interface FastDocViewPlainFind {
   query: string; matchCase: boolean; wholeWord: boolean; isRegex: boolean
   /** The expression's \p{...} and \P{...}, as written there, and the characters of each: first and last of every range (vsCodeFind.ts propertiesOf). */
@@ -483,16 +486,18 @@ export interface FastDocViewPlainFind {
 }
 /**
  * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
+ * `startBlock`, `startOffset`: for an expression with a line end in it, where the range searched begins, as a step may begin after it; `isGoingOn`: a match ended where the step begins.
  * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
  */
-export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean }
+export interface FastDocViewPlainFindMore { seesLines?: boolean; startBlock?: number; startOffset?: number; isGoingOn?: boolean; replaceText?: string; preserveCase?: boolean }
 
 /**
  * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when its time was up before it
- * got past it (one match may take any time). `lengths` null: all as long as the text.
+ * got past it (one match may take any time); `nextOffset` not -1: a match ended there, and the next step goes on from it. `lengths` null: all as long as the text;
+ * `ends`: for an expression with a line end in it, block and offset of each match's end.
  * `refused`: nothing was searched, for the service does not read this expression (the page does).
  */
-export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; lengths?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | null }
+export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; nextOffset?: number; lengths?: number[] | null; ends?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | null }
 
 /**
  * `finder`: who asks, step after step: a slow match is searched on between its steps, until it asks for something else or not at all.
