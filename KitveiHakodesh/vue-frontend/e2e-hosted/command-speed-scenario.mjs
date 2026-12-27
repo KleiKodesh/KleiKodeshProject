@@ -165,6 +165,8 @@ function installHands() {
   meter.window = [0, 0]
   /** Only rows inside the viewport count (a jump: its target is shown once it is on the screen). */
   meter.onScreen = false
+  /** Where the text stands counts too (the side bar moves it over, and wraps none of it where there is room). */
+  meter.isPlaced = false
   /** The rows around the command as drawn: what is in them, how they look, where they stand against the first. */
   meter.near = () => { const [from, to] = meter.window; return meter.rows().filter((row) => row.index >= from && row.index <= to) }
   meter.signature = () => {
@@ -173,7 +175,7 @@ function installHands() {
     near.sort((a, b) => a.index - b.index || a.box.top - b.box.top)
     const top = near.length ? near[0].box.top : 0, left = near.length ? near[0].box.left : 0      // (sideways too: a page moves over when the pages' width settles)
     const marks = document.querySelector('.fdv-show-marks') ? 'marks\n' : ''
-    return marks + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
+    return marks + (meter.isPlaced ? `at ${Math.round(left)}\n` : '') + near.map(({ text, index, box }) => `${index} ${Math.round(box.left - left)},${Math.round(box.top - top)} ${Math.round(box.width)}x${Math.round(box.height)} ${text.getAttribute('style') ?? ''} ${text.innerHTML.replace(/ data-note-id="\d+"/g, '')}`).join('\n')
   }
   const host = () => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])')
   meter.focusText = () => { if (document.activeElement !== host()) host().focus({ preventScroll: true }) }
@@ -451,8 +453,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   async function run(command, scope, rounds, how) {
     if ((command.tab ?? 'home') !== tab) { tab = command.tab ?? 'home'; await page.locator(`[data-test="ribbon-tab-${tab}"]`).click() }
     const isLow = ['cell', 'cells', 'lastCell', 'listItem'].includes(scope)      // the table and the list, under the paragraphs
-    await page.evaluate(([range, onScreen]) => Object.assign(window.__speedMeter, { window: range, onScreen }),
-      command.side ? [view === 'pages' ? [heading - 45, heading + 45] : [heading, heading + 1], true] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false])
+    await page.evaluate(([range, onScreen, isPlaced]) => Object.assign(window.__speedMeter, { window: range, onScreen, isPlaced }),
+      command.side ? [view === 'pages' ? [heading - 45, heading + 45] : [heading, heading + 1], true, false] : [isLow ? [base + 5, base + 11] : [base - 1, base + 7], false, command.strip === 'toc'])
     const top = isLow ? base + 4 : base - 1
     await scrollTo(top)
     await settled()
@@ -479,8 +481,6 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         beforeUndo: async () => { if (command.note) await page.keyboard.press('Escape'); await page.evaluate(() => window.__speedMeter.focusText()) },
         cleanup: command.id === 'show marks' ? () => keys('Control+Shift+Digit8') : command.strip || command.undoable === false ? cleanups[command.strip] : view === 'pages' ? afterPagesRound(how, top, command.note) : undefined,
       })
-    } catch (error) {
-      throw Object.assign(error, { isSideOpen: await isSideOpen() })      // (the Escape below closes it)
     } finally {
       if (scope === 'find') await page.locator('[data-test="find-close"]').first().click().catch(() => {})
       await page.keyboard.press('Escape')      // a menu a failure left open
@@ -509,12 +509,9 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
       if ((await pages() !== null) !== (view === 'pages')) throw new Error(`not the ${view} view`)
       let timed
       try { timed = await run(command, scope, ROUNDS, how) } catch (error) {
-        // what the Linux rig cannot tell: no Tahoma there; and the side bar only moves the text over, which the meter leaves out
-        const reason = monacoResults !== null ? null : error.message.startsWith('no menu item Tahoma ') ? 'no Tahoma on this machine'
-          : command.strip === 'toc' && error.isSideOpen ? 'the side bar opened and moved the text over, no line wrapped anew: nothing to time' : null
-        if (reason) {
+        if (monacoResults === null && error.message.startsWith('no menu item Tahoma ')) {      // (the Linux rig)
           await cleaned(blockCount)
-          return { notChecked: reason }
+          return { notChecked: 'no Tahoma on this machine' }
         }
         failures.push(`${name}: ${error.message.split('\n')[0]}`)
         if (error.told) {      // each row that differs, not the look's beginning
