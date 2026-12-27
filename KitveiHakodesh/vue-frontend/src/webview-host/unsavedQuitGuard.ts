@@ -17,8 +17,6 @@ const WAIT_SHOWN_AFTER_MS = 800
  * (electron-main/lifecycleMainService.ts `unload`, mapWindowIdToPendingUnload).
  */
 export function installUnsavedQuitGuard(): void {
-  /** A quit waits for a replace: pressed again, it is the same one. */
-  let isQuitWaiting = false
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
   // when a tab closes, so a close never depends on this page answering in time.
   const bookView = useBookViewStore()

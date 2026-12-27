@@ -111,7 +111,8 @@ export function installMeter() {
 /**
  * The timed event is sent as a frame begins, on both sides alike: what is shown in the next frame waits for it, so the same work reads up to a
  * whole frame more or less by where in the frame the event falls, and a click and a key press fall in other places (their own events before
- * the timed one each go to the page and back).
+ * the timed one each go to the page and back). A click's time begins at the button's release: the pointer coming over it, the press and the focus it
+ * moves are before it, for Monaco and for us.
  */
 const frameBegins = (page) => () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())))
 /** A key press whose modifiers are down before the frame, and only the key itself timed. */
