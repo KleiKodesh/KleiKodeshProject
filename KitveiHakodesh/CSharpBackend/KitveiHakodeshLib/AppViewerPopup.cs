@@ -246,16 +246,39 @@ namespace KitveiHakodeshLib
                 if (isAppWindow) ConfigureAppWindowView(popupView.CoreWebView2, form);
                 popupView.CoreWebView2.DocumentTitleChanged += (s, _) =>
                     form.Text = popupView.CoreWebView2.DocumentTitle;
+                bool closingAnswered = false;
                 popupView.CoreWebView2.WindowCloseRequested += (s, _) =>
                 {
+                    closingAnswered = true;
                     PdfOpenLog.Log("close", "popup '" + name + "': the PAGE asked to close it (window.close), no guard on this path");
                     closingByPage?.Invoke();
                     form.Close();
                 };
                 popupView.CoreWebView2.LaunchingExternalUriScheme += OnLaunchingExternalUriScheme;
-                form.FormClosing += (s, _) =>
+                // The reader's own close (its X, Alt+F4): held while the page asks about what is unsaved in it, and gone on with when the page closes the window or
+                // has nothing to ask (VS Code: lifecycleMainService.ts registerWindow, the window's 'close' is prevented and the page asked; a page that does not
+                // answer is not waited for without end: the host asks, as at a quit). An app window asks by itself (PageWindowForm.OnFormClosing).
+                bool askingPage = false;
+                if (!isAppWindow) form.FormClosing += async (s, closing) =>
                 {
-                    if (name.Length == 0) return;
+                    if (closingAnswered || closing.CloseReason != CloseReason.UserClosing || !_pageHasUnsavedPdf) return;
+                    closing.Cancel = true;
+                    if (askingPage) return;
+                    askingPage = true;
+                    try
+                    {
+                        QuitAnswer answer = await PageAskedAsync(popupView, "__khsAskBeforeClose");
+                        PdfOpenLog.Log("close", "popup '" + name + "' closed by the reader: the page answered " + answer);
+                        if (answer == QuitAnswer.PageAsked || form.IsDisposed) return;
+                        if (answer == QuitAnswer.NoAnswer && !AskNativeCloseAnyway(form)) return;
+                    }
+                    finally { askingPage = false; }
+                    closingAnswered = true;
+                    if (!form.IsDisposed) form.Close();
+                };
+                form.FormClosing += (s, closing) =>
+                {
+                    if (name.Length == 0 || closing.Cancel) return;
                     bool normal = form.WindowState == FormWindowState.Normal;
                     Rectangle snapped = Rectangle.Empty, place = form.Bounds;
                     bool isSnapped = SetPopupOwner == null && !hostTitleBar && AppWindow.ScreenDocking.TryGetSnap(form, out snapped, out place);
