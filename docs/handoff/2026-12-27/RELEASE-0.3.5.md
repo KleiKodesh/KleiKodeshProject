@@ -12,9 +12,9 @@ reported at every stage. Whoever works updates this file at the end of each stag
 | 4 | Semantic items left from #55: 149, 161, 134, 211 | DONE, tests pass (library, engine, C#, Dart 215) |
 | 5 | QA review of stages 1-3, fixes | DONE for 1-3 (two rounds, all points fixed). Stage 4 needs its own |
 | 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | DONE. SeforimSemanticSearch `main` afea34b (its CI green); engine `master` 938cf5e8 (version 0.3.5, not released): native-windows green; push-checks green. Open: one Dart test, `second writer: lock error ... (issue #31)`, failed once and then passed 12 full runs of 12; error text lost, cause not known; the lock code is not part of this landing |
-| 7 | Regex speed | LANDED: tantivy `main` 7191a515, engine `master` 1fd532ac. All local tests pass, QA: nothing blocks. Numbers: last table of `speed-035.md` (run 52110839916). Still slower than v0.3.4 on the first page: quote pattern `/רמב"ם פרק [א-י]/` 79 -> 218 ms, `/^(אמר\|תני) רבי/` 38 -> 69 ms. NOW: wait for push-checks 52115768234 and native-windows 52115768216 to be green, then stage 8 |
-| 8 | Release 0.3.5 (`release.yml`) | Version 0.3.5 is set on branch `wip/measure-035` (07767de4, on 7c5cf81e; `check_sync` ok). It goes to master with stage 4's pin; until then push-checks' job `sync` is red on master (ABI 99 with version 0.3.4): expected |
-| 9 | Hebrew comments on #72 and #76 with numbers; Kitvei HaKodesh's pin, branch-check; tell the user | |
+| 7 | Regex speed | LANDED: tantivy `main` 7191a515, engine `master` 1fd532ac. All local tests pass, QA: nothing blocks. Numbers: last table of `speed-035.md` (run 52110839916). Still slower than v0.3.4 on the first page: quote pattern `/רמב"ם פרק [א-י]/` 79 -> 218 ms, `/^(אמר\|תני) רבי/` 38 -> 69 ms. push-checks and native-windows GREEN on 1fd532ac |
+| 8 | Release 0.3.5 (`release.yml`, `publish=true`, on engine master) | READY, not started: waits only for the user's answer on the two pull requests below. Yes: merge them in the order below, move the pin, green checks, release. No: release 1fd532ac as it is |
+| 9 | Hebrew comments on #72 and #76: drafts in `posts-035.md`. Then Kitvei HaKodesh's pin, branch-check; tell the user | |
 
 ## Where the code is
 Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:
