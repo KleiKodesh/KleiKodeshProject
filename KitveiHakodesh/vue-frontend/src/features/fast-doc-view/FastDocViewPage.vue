@@ -428,6 +428,9 @@ const documentFontPx = computed(() => {
   const points = match ? Number(match[1]) : 12
   return (points > 0 ? points : 12) * (96 / 72)
 })
+const READING_COLUMN = { '--fast-doc-view-column-max-width': 'var(--lines-content-max-width, none)' }
+/** One object for each width in the document, at this scale: a new one for each row would draw every row again with each edit. */
+const columnStyles = computed(() => { void textScale.value; return new Map<number, Record<string, string>>() })
 /** The column style of block `index`: its section's width (twips / 15 = CSS px at 96 dpi) at the text's scale. */
 function blockColumnStyle(index: number): Record<string, string> | undefined {
   // The document's own text width is the only margin (plus the page's fixed gutter); the book
@@ -437,9 +440,13 @@ function blockColumnStyle(index: number): Record<string, string> | undefined {
   // A file with no page width of its own (.txt, a web archive without one) takes the book view's
   // reading-column width too, instead of the whole pane.
   const twips = settingsStore.fastDocViewIgnoreMargins ? undefined : fastDocument.textWidthTwipsAt(index)
-  if (twips == null) return { '--fast-doc-view-column-max-width': 'var(--lines-content-max-width, none)' }
-  const widthPx = (twips / 15) * textScale.value
-  return { '--fast-doc-view-column-max-width': `calc(${widthPx.toFixed(1)}px + 2 * var(--fast-doc-view-column-padding))` }
+  if (twips == null) return READING_COLUMN
+  let style = columnStyles.value.get(twips)
+  if (!style) {
+    style = { '--fast-doc-view-column-max-width': `calc(${((twips / 15) * textScale.value).toFixed(1)}px + 2 * var(--fast-doc-view-column-padding))` }
+    columnStyles.value.set(twips, style)
+  }
+  return style
 }
 /**
  * How much larger than the document's own sizes its text is shown. The library writes Word's

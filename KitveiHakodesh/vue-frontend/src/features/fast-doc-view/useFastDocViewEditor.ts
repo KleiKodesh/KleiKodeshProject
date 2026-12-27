@@ -2445,7 +2445,7 @@ export function useFastDocViewEditor(options: {
     const row = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW)
     return row && isHtmlElement(row) ? row : null
   }
-  /** One object for a reading of `block` from the file, whatever number it has since (its notes' list, which `withIndex` keeps); a new one when it is read again. */
+  /** One object for a reading of `block` from the file, whatever number it has since (its notes' list); a new one when it is read again. */
   const readingOf = (block: number) => fastDocument.blockAt(splicing ? movedBlock(splicing, block) : block)?.notes
   /** Not let go (it is read anew when it is shown again), and not read again since, or read and its row not drawn from that yet (the Pages view draws later). */
   function undrawnNow({ block, reading, root, shown }: UndrawnRow): boolean {

@@ -97,11 +97,12 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
   }
 
   /**
-   * An edit made blocks [first, oldLast] into [first, newLast]: the blocks after move with it (renumbered by
-   * `withIndex`), the changed blocks still numbered stay shown but stale, the ones it removed go, and the ones it
+   * An edit made blocks [first, oldLast] into [first, newLast]: the blocks after move with it, the same objects with another
+   * number (VS Code viewLayer.ts RenderedLinesCollection.onLinesInserted keeps its lines so; what is held by the object, a row's
+   * props and its HTML, holds then), the changed blocks still numbered stay shown but stale, the ones it removed go, and the ones it
    * added are missing (fetched). Never empties the cache: the window keeps its rows and heights.
    */
-  splice(first: number, oldLast: number, newLast: number, withIndex: (block: T, index: number) => T): void {
+  splice(first: number, oldLast: number, newLast: number): void {
     const shift = newLast - oldLast
     // the cached blocks in the edited range (a walk over the cache, never over the range: a select-all costs the cache)
     for (const index of [...this.blocks.keys()]) {
@@ -117,7 +118,8 @@ export class FastDocViewBlockCache<T extends { index: number } = FastDocViewBloc
     const movedStale = new Set([...this.stale].filter((index) => index > oldLast))
     for (const [index] of moved) { this.blocks.delete(index); this.stale.delete(index) }
     for (const [index, block] of moved) {
-      this.blocks.set(index + shift, withIndex(block, index + shift))
+      block.index = index + shift
+      this.blocks.set(index + shift, block)
       if (movedStale.has(index)) this.stale.add(index + shift)
     }
   }
