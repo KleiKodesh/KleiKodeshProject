@@ -9,9 +9,6 @@
 //!   --sandbox <dir>                     everything under <dir> + a test registry key
 //!   --close-apps                        silent mode may close Word / the app
 //!
-//! The typing tutor's own releases carry this same program with the tutor's files alone (`pack-payload
-//! --tutor-only`): it offers the tutor, and beside other installed products it changes nothing of theirs.
-//!
 //! Silent mode never shows the admin prompt: the service is not registered (or removed);
 //! the app offers it once at first launch, or runs its own copy.
 //! Silent exit codes: 0 done, 1 failed, 2 programs open (pass --close-apps to close them).
@@ -79,18 +76,14 @@ fn main() {
     let english = i18n::start_in_english(&args, install::state::installed_language_is_english(&layout));
     let payload = Payload::of_current_exe().map(Arc::new);
     let installed = install::state::installed(&layout);
-    // Modify / Uninstall in the tutor's own setup works as from the installed copy, which carries no files:
-    // adding or repairing the other parts asks for the full setup.
-    let manage = flag("--manage") || flag("--uninstall");
-    let no_files = manage && !installed.is_empty() && (flag("--uninstall") || !flag("--silent"));
-    let payload = payload.filter(|p| !(p.tutor_only() && no_files));
 
     if flag("--silent") {
         let code = run_silent(&layout, payload.as_deref(), &installed, flag("--uninstall"), flag("--clean"), flag("--close-apps"), english);
         std::process::exit(code);
     }
 
-    let result = ui::run(ui::Context { layout, payload, installed, start_in_manage: manage, uninstall_only: old_windows }, english);
+    let result =
+        ui::run(ui::Context { layout, payload, installed, start_in_manage: flag("--manage") || flag("--uninstall"), uninstall_only: old_windows }, english);
     if let Err(e) = result {
         log::line(&format!("ui error: {e}"));
     }
@@ -100,17 +93,11 @@ fn main() {
 /// No window: updates exactly what is installed (or installs everything on a fresh machine).
 fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Product>, uninstall: bool, clean: bool, close_apps: bool, english: bool) -> i32 {
     // A fresh silent install brings everything but the opt-in standalone calendar.
-    let products = if payload.is_some_and(Payload::tutor_only) {
-        installed.iter().copied().chain([Product::TypingTutor]).collect()
-    } else if installed.is_empty() {
-        products::ALL.into_iter().filter(|p| *p != Product::CalendarApp).collect()
-    } else {
-        installed.clone()
-    };
+    let products = if installed.is_empty() { products::ALL.into_iter().filter(|p| *p != Product::CalendarApp).collect() } else { installed.clone() };
     let request = Request {
         action: if uninstall { Action::Uninstall } else { Action::Apply },
         products,
-        options: Options::current(layout, payload, english),
+        options: Options::current(layout, english),
         // --clean: the clean install the window offers (CI tests it without the window).
         clean: clean && !uninstall,
         addin_settings: None,

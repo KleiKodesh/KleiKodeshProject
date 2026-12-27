@@ -159,8 +159,6 @@ pub struct App {
     pub version: String,
     pub updating: bool,
     pub update_kind: i32,
-    /// The typing tutor's own setup: only the tutor is offered; other installed products stay as they are.
-    pub tutor_only: bool,
     pub products: Vec<Row>,
     pub launchables: Vec<Row>,
     pub summary: String,
@@ -375,20 +373,10 @@ impl App {
         self.refresh();
     }
 
-    /// Does this setup offer the product (the tutor's own setup: the tutor alone)?
-    pub fn offered(&self, id: &str) -> bool {
-        !self.tutor_only || id == Product::TypingTutor.id()
-    }
-
-    /// The tutor's own setup, with other products of ours installed.
-    pub fn beside_others(&self) -> bool {
-        self.tutor_only && (self.calendar_installed || self.products.iter().any(|p| p.installed && !self.offered(p.id)))
-    }
-
     /// Recompute everything derived from the selection.
     fn refresh(&mut self) {
         let en = self.en;
-        let chosen: Vec<&Row> = self.products.iter().filter(|p| p.selected && self.offered(p.id)).collect();
+        let chosen: Vec<&Row> = self.products.iter().filter(|p| p.selected).collect();
         self.summary = if chosen.is_empty() {
             Text::new("לא נבחר דבר להתקנה", "Nothing selected").get(en).to_string()
         } else {
@@ -399,7 +387,7 @@ impl App {
         self.kitvei_selected = chosen.iter().any(|p| p.id == Product::KitveiApp.id());
         self.apps_selected = chosen.iter().any(|p| p.id != Product::WordAddin.id());
         self.addin_selected = chosen.iter().any(|p| p.id == Product::WordAddin.id());
-        self.kitvei_installed = self.products.iter().any(|p| p.id == Product::KitveiApp.id() && p.installed && self.offered(p.id));
+        self.kitvei_installed = self.products.iter().any(|p| p.id == Product::KitveiApp.id() && p.installed);
         self.has_changes = self.products.iter().any(|p| p.selected != p.installed) || self.calendar_selected != self.calendar_installed;
         self.invalidate();
     }
@@ -692,7 +680,7 @@ fn start_engine(app: &mut App, action: Action) {
         Request {
             action,
             products: ctx.installed.iter().copied().collect(),
-            options: Options::current(&ctx.layout, ctx.payload.as_deref(), english),
+            options: Options::current(&ctx.layout, english),
             clean: false,
             addin_settings: None,
             delete_kitvei_files: false,
@@ -779,14 +767,10 @@ fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>
     app.back_to_manage = from_manage && request.action != Action::Uninstall;
     app.launchables = match (&result, request.action) {
         (Ok(()), Action::Apply | Action::Repair) => {
-            let mut rows: Vec<Row> = app
-                .products
-                .iter()
-                .filter(|p| app.offered(p.id) && Product::from_id(p.id).is_some_and(|prod| request.products.contains(&prod)))
-                .cloned()
-                .collect();
+            let mut rows: Vec<Row> =
+                app.products.iter().filter(|p| Product::from_id(p.id).is_some_and(|prod| request.products.contains(&prod))).cloned().collect();
             // Not in the products list (a Kitvei Hakodesh option), but launchable like the others.
-            if request.products.contains(&Product::CalendarApp) && !app.tutor_only {
+            if request.products.contains(&Product::CalendarApp) {
                 rows.push(calendar_row(english));
             }
             rows
@@ -812,7 +796,7 @@ fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>
         // Only Kitvei Hakodesh gets a Start-menu entry worth pointing at.
         (Ok(()), Action::Apply) => (
             Text::new("הכל מוכן", "You're all set"),
-            if request.products.contains(&Product::KitveiApp) && !app.tutor_only {
+            if request.products.contains(&Product::KitveiApp) {
                 Text::new("כתבי הקודש מופיע גם בתפריט ההתחלה.", "Kitvei Hakodesh is also in the Start menu.")
             } else {
                 Text::new("", "")
@@ -821,7 +805,6 @@ fn finish(app: &mut App, request: &Request, result: Result<(), install::Failure>
     };
     app.webview2_old = result.is_ok()
         && request.action != Action::Uninstall
-        && !app.tutor_only
         && request.products.iter().any(|p| p.needs_core_files())
         && !install::prereqs::webview2_ready(request.products.contains(&Product::KitveiApp));
     taskbar::finish(app.handle(), result.is_err());
@@ -905,12 +888,11 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     let installed = scene.starts_with("welcome-") || scene.starts_with("manage") || scene == "whats-new";
     for row in app.products.iter_mut() {
         row.available = true;
-        let offered = !app.tutor_only || row.id == Product::TypingTutor.id();
-        row.selected = offered && !(scene == "manage-remove" && row.id == Product::KitveiApp.id());
-        row.installed = installed && offered;
+        row.selected = !(scene == "manage-remove" && row.id == Product::KitveiApp.id());
+        row.installed = installed;
     }
-    app.calendar_installed = installed && !app.tutor_only;
-    app.calendar_selected = !app.tutor_only;
+    app.calendar_installed = installed;
+    app.calendar_selected = true;
     app.updating = scene.starts_with("welcome-") || scene == "whats-new";
     app.update_kind = match scene {
         "welcome-update" => 1,
@@ -936,16 +918,8 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.webview2_old = scene == "done-webview2";
     app.back_to_manage = false;
     app.last_run = failed.then_some((Action::Apply, false));
-    app.launchables = if failed {
-        vec![]
-    } else if app.tutor_only {
-        app.products.iter().filter(|p| app.offered(p.id)).cloned().collect()
-    } else {
-        app.products.iter().cloned().chain(std::iter::once(calendar_row(english))).collect()
-    };
-    let (title, text) = if app.tutor_only && !failed {
-        (Text::new("הכל מוכן", "You're all set"), Text::new("", ""))
-    } else if failed {
+    app.launchables = if failed { vec![] } else { app.products.iter().cloned().chain(std::iter::once(calendar_row(english))).collect() };
+    let (title, text) = if failed {
         (Text::new("ההתקנה לא הושלמה", "Setup did not finish"), Text::new("העתקת הקבצים נכשלה.", "Copying the files failed."))
     } else {
         (Text::new("הכל מוכן", "You're all set"), Text::new("כתבי הקודש מופיע גם בתפריט ההתחלה.", "Kitvei Hakodesh is also in the Start menu."))
@@ -1274,9 +1248,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             ctx.installed = ALL.into_iter().collect();
         }
         let word_installed = registry::hklm_exists(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe");
-        let tutor_only = ctx.payload.as_ref().is_some_and(|p| p.tutor_only());
-        // The tutor's own setup installs or updates the tutor, whatever else is installed.
-        let fresh = if tutor_only { !ctx.installed.contains(&Product::TypingTutor) } else { ctx.installed.is_empty() };
+        let fresh = ctx.installed.is_empty();
         // A fresh install offers every program ticked. An update and Modify tick what is installed:
         // a product the user left out (Kitvei Hakodesh, say) never comes back by itself.
         let landing = !ctx.uninstall_only && (fake.is_some() || !(!fresh && (ctx.start_in_manage || ctx.payload.is_none())));
@@ -1288,7 +1260,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
                 Row {
                     id: p.id(),
                     // Uninstall only (Windows < 10): nothing is offered, only what is installed is listed.
-                    selected: available && ((fresh && !ctx.uninstall_only && (!tutor_only || p == Product::TypingTutor)) || ctx.installed.contains(&p)),
+                    selected: available && ((fresh && !ctx.uninstall_only) || ctx.installed.contains(&p)),
                     installed: ctx.installed.contains(&p),
                     available,
                     ..Default::default()
@@ -1304,12 +1276,12 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
         });
         let kind = if let Some(k) = fake_kind {
             k
-        } else if updating && !(tutor_only && ctx.installed.len() > 1) {
+        } else if updating {
             install::state::installed_version(&ctx.layout).map_or(0, |old| install::state::update_kind(&old, install::VERSION))
         } else {
             0
         };
-        let current = Options::current(&ctx.layout, ctx.payload.as_deref(), english);
+        let current = Options::current(&ctx.layout, english);
         let addin_saved = AddinSettings::load(&ctx.layout);
         let shot = crate::shot::folder();
         if let Some(dir) = &shot {
@@ -1325,7 +1297,6 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             version: install::VERSION.into(),
             updating,
             update_kind: kind,
-            tutor_only,
             products,
             launchables: Vec::new(),
             summary: String::new(),

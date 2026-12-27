@@ -85,30 +85,12 @@ jobs:
           Check (-not (Test-Path "$sb\Install\setup.log")) 'still no setup.log'
           Remove-Item 'HKCU:\Software\KleiKodeshSetupSandbox' -Recurse -Force -ErrorAction SilentlyContinue
           if ($failed) { exit 1 }
-      # The setup on the typing tutor's own releases (KleiKodesh/hebrew-typing-tutor): this exe with the tutor alone.
-      - name: The tutor's own setup, alone and beside other installed products (sandboxed)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $page = Join-Path $env:RUNNER_TEMP 'tutor-page'
-          New-Item -ItemType Directory $page -Force | Out-Null
-          Set-Content "$page/index.html" '<!DOCTYPE html>', '<title>new tutor</title>', '<p>tutor</p>'
-          $exe = Join-Path $env:RUNNER_TEMP 'tutor-setup.exe'
-          & target/release/pack-payload.exe --tutor-only --exe target/release/kleikodesh-setup.exe --tutor $page --out $exe
-          if ($LASTEXITCODE) { throw 'pack failed' }
-          ./tests/tutor-setup.ps1 -Setup $exe
-          $shots = Join-Path $env:RUNNER_TEMP 'shots/tutor'
-          New-Item -ItemType Directory $shots -Force | Out-Null
-          $p = Start-Process $exe -ArgumentList '--sandbox', (Join-Path $env:RUNNER_TEMP 'tutor-shots'), '--shot', $shots -PassThru
-          if (-not $p.WaitForExit(300000)) { $p.Kill() }
-          $n = @(Get-ChildItem "$shots/*.bmp").Count
-          if ($n -ne 56) { throw "$n tutor screenshots, expected 56" }
       - name: BMP to PNG
         shell: pwsh
         working-directory: ${{ runner.temp }}/shots
         run: |
           Add-Type -AssemblyName System.Drawing
-          Get-ChildItem -Recurse -Filter *.bmp | ForEach-Object {
+          Get-ChildItem *.bmp | ForEach-Object {
             $img = [System.Drawing.Image]::FromFile($_.FullName)
             $img.Save(($_.FullName -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png)
             $img.Dispose()

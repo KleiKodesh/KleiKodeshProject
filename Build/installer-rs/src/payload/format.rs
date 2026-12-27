@@ -7,8 +7,6 @@
 //! under `TypingTutor\`. The footer sits in the last `FOOTER_LEN` bytes of the exe.
 
 pub const MAGIC: &[u8; 8] = b"KKPAYLD2";
-/// The same shape, holding the typing tutor alone (the setup on the tutor's own releases).
-pub const MAGIC_TUTOR_ONLY: &[u8; 8] = b"KKPAYLT2";
 
 /// Independent xz blocks of 16 MB uncompressed; the dictionary matches (a larger one
 /// can't reach past its block). The setup needs about this much RAM per block it unpacks.
@@ -28,7 +26,6 @@ pub struct Footer {
     /// Total uncompressed size of all files, for the progress bar.
     pub total_bytes: u64,
     pub file_count: u64,
-    pub tutor_only: bool,
 }
 
 impl Footer {
@@ -38,20 +35,16 @@ impl Footer {
         out[0..8].copy_from_slice(&self.offset.to_le_bytes());
         out[8..16].copy_from_slice(&self.total_bytes.to_le_bytes());
         out[16..24].copy_from_slice(&self.file_count.to_le_bytes());
-        out[24..32].copy_from_slice(if self.tutor_only { MAGIC_TUTOR_ONLY } else { MAGIC });
+        out[24..32].copy_from_slice(MAGIC);
         out
     }
 
     #[allow(dead_code)] // used by the setup exe
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != FOOTER_LEN {
-            return None;
-        }
-        let tutor_only = &bytes[24..32] == MAGIC_TUTOR_ONLY;
-        if !tutor_only && &bytes[24..32] != MAGIC {
+        if bytes.len() != FOOTER_LEN || &bytes[24..32] != MAGIC {
             return None;
         }
         let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-        Some(Self { offset: u64_at(0), total_bytes: u64_at(8), file_count: u64_at(16), tutor_only })
+        Some(Self { offset: u64_at(0), total_bytes: u64_at(8), file_count: u64_at(16) })
     }
 }

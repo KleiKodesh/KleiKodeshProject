@@ -50,16 +50,12 @@ pub struct Options {
 impl Options {
     /// What a fresh install offers, or, when already installed, what is set now - so an
     /// update keeps the user's choices.
-    pub fn current(layout: &Layout, payload: Option<&Payload>, english: bool) -> Self {
-        // One choice for all products: Kitvei Hakodesh's shortcut tells it, or the tutor's own when it is not
-        // installed or when the tutor's own setup updates the tutor alone.
-        let tutor_only = payload.is_some_and(Payload::tutor_only);
-        let from_tutor = if tutor_only { tutor::is_installed(layout) } else { !kitvei::is_registered(layout) };
+    pub fn current(layout: &Layout, english: bool) -> Self {
         if state::installed(layout).is_empty() {
             return Self { desktop_shortcut: false, open_with: true, pdf_preview: true, seforim_db: seforim_db::current(layout), english };
         }
         Self {
-            desktop_shortcut: if from_tutor { tutor::has_desktop_shortcut(layout) } else { kitvei::has_desktop_shortcut(layout) },
+            desktop_shortcut: kitvei::has_desktop_shortcut(layout),
             open_with: kitvei::has_open_with(layout),
             pdf_preview: pdf_shell::is_registered(layout),
             seforim_db: seforim_db::current(layout),
@@ -149,13 +145,6 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
     if prereqs::older_than_windows10(layout) {
         return Err(windows_too_old());
     }
-    // The tutor's own setup beside other installed products: it has no files for them, so they stay as they are.
-    if let Some(payload) = payload.filter(|p| p.tutor_only()) {
-        let installed = state::installed(layout);
-        if installed.iter().any(|p| *p != Product::TypingTutor) {
-            return add_tutor(layout, payload, installed, &request.options, reporter);
-        }
-    }
     // A cleanup an earlier uninstall left for the next sign-in must not touch this install.
     // Cancelled first: the clean step and the leftover sweep below schedule their own.
     crate::system::cleanup::cancel(layout);
@@ -232,29 +221,6 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
 
     reporter.step(Text::new("מסיים", "Finishing"));
     finish(layout, payload, wanted, request.options.english)?;
-    reporter.progress(1.0);
-    Ok(())
-}
-
-/// Installs or updates the typing tutor alone, next to products another setup installed. Nothing of theirs is
-/// closed, registered again, removed or cleaned, and their setup copy stays the one Modify / Uninstall runs.
-fn add_tutor(layout: &Layout, payload: &Payload, mut products: HashSet<Product>, options: &Options, reporter: &dyn Reporter) -> Result<(), Failure> {
-    reporter.step(Text::new("בודק רכיבים נדרשים", "Checking requirements"));
-    check_prerequisites(layout, &HashSet::from([Product::TypingTutor]), reporter)?;
-    reporter.step(Text::new("מעתיק קבצים", "Copying files"));
-    let selection = Selection { core: false, kitvei: false, tutor: true, calendar: false };
-    payload
-        .extract(&layout.install_dir, selection, |f| reporter.progress(0.1 + f * 0.6))
-        .map_err(|e| Failure::new(Text::new("העתקת הקבצים נכשלה.", "Copying the files failed."), e.to_string()))?;
-    reporter.step(Text::new("רושם את הרכיבים", "Registering"));
-    tutor::register(layout, options.desktop_shortcut, options.english)
-        .map_err(|e| Failure::new(Text::new("הרישום נכשל.", "Registration failed."), e.to_string()))?;
-    reporter.step(Text::new("מסיים", "Finishing"));
-    products.insert(Product::TypingTutor);
-    // No saved list (an old installer's install): the add-in takes that as "Kitvei Hakodesh is here", and the
-    // tutor is found by its page. A list written now could miss what that installer made.
-    let saved = if state::has_saved_products(layout) { state::save_products(layout, &products) } else { Ok(()) };
-    saved.map_err(|e| Failure::new(Text::new("שמירת פרטי ההתקנה נכשלה.", "Saving the install details failed."), e.to_string()))?;
     reporter.progress(1.0);
     Ok(())
 }
@@ -542,10 +508,8 @@ fn finish(layout: &Layout, payload: Option<&Payload>, wanted: &HashSet<Product>,
     if let Some(payload) = payload {
         payload.write_bare_exe(&layout.installed_setup_exe()).map_err(failed)?;
     }
-    // Without files nothing was updated: the installed version stays.
-    let version = payload.is_none().then(|| state::installed_version(layout)).flatten().unwrap_or_else(|| VERSION.into());
-    state::save(layout, wanted, &version).map_err(failed)?;
-    state::write_uninstall_entry(layout, &version, folder_size_kb(&layout.install_dir), english).map_err(failed)?;
+    state::save(layout, wanted, VERSION).map_err(failed)?;
+    state::write_uninstall_entry(layout, VERSION, folder_size_kb(&layout.install_dir), english).map_err(failed)?;
     state::set_addin_language(layout, english);
     let _ = std::fs::remove_dir_all(layout.install_dir.join("setup-downloads"));
     Ok(())
