@@ -42,14 +42,23 @@ namespace KitveiHakodesh.Core.LocalFiles
             IntPtr lpOutBuffer, uint nOutBufferSize,
             out uint lpBytesReturned, IntPtr lpOverlapped);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(IntPtr hFile, IntPtr lpOverlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetOverlappedResult(
+            IntPtr hFile, IntPtr lpOverlapped, out uint lpNumberOfBytesTransferred, bool bWait);
+
         private const uint GENERIC_READ               = 0x80000000;
         private const uint FILE_SHARE_READ            = 0x00000001;
         private const uint FILE_SHARE_WRITE           = 0x00000002;
         private const uint OPEN_EXISTING              = 3;
         private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+        private const uint FILE_FLAG_OVERLAPPED       = 0x40000000;
         private const uint FSCTL_QUERY_USN_JOURNAL    = 0x000900F4;
         private const uint FSCTL_READ_USN_JOURNAL     = 0x000900BB;
         private const int  ERROR_HANDLE_EOF           = 38;
+        private const int  ERROR_IO_PENDING           = 997;
         private const int  ERROR_JOURNAL_NOT_ACTIVE   = 1179;
         private const int  ERROR_JOURNAL_ENTRY_DELETED = 1181;  // cursor too old — must full-rebuild
         private static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
@@ -309,15 +318,13 @@ namespace KitveiHakodesh.Core.LocalFiles
         }
 
         /// <summary>
-        /// Blocks the calling thread in a kernel wait (zero CPU, ~4 KB buffer) until
-        /// at least one new USN record is available on the specified drive.
+        /// Blocks the calling thread (no CPU) until at least one new USN record is available on the specified drive.
         ///
-        /// Uses <c>FSCTL_READ_USN_JOURNAL</c> with <c>BytesToWaitFor=1</c> — the
-        /// kernel parks the thread until data arrives; no polling, no Sleep loop.
-        ///
-        /// Cancellation is handled by a registered callback that closes the volume
-        /// handle, which causes the blocked <c>DeviceIoControl</c> to return
-        /// immediately with <c>ERROR_OPERATION_ABORTED</c> (error 995).
+        /// Uses <c>FSCTL_READ_USN_JOURNAL</c> with <c>BytesToWaitFor=1</c>: the kernel holds the request until data arrives; no
+        /// polling, no Sleep loop. The request is an overlapped one, so this thread waits for its event or for
+        /// <paramref name="ct"/>, whichever comes first, and cancels it itself (CancelIoEx, then GetOverlappedResult waits for
+        /// its end). Only this thread closes the handle. A synchronous request cannot be ended by closing its handle from
+        /// another thread: on a drive where nothing is written, closing the index hung on that.
         ///
         /// Returns <c>Ok=false</c> on cancellation, journal recreation, or a stale
         /// cursor — the caller must exit the loop or trigger a full rebuild.
@@ -326,73 +333,61 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             char drive = char.ToUpper(driveLetter);
 
+            // The journal's identity through a handle of its own: on an overlapped one every request must be overlapped.
+            try { if (GetCurrentCursor(drive).JournalId != cursor.JournalId) return new WaitResult { Ok = false }; }
+            catch (InvalidOperationException) { return new WaitResult { Ok = false }; }
+
             IntPtr hVol;
-            try { hVol = OpenVolume(drive); }
-            catch { return new WaitResult { Ok = false }; }
+            try { hVol = OpenVolume(drive, FILE_FLAG_OVERLAPPED); }
+            catch (InvalidOperationException) { return new WaitResult { Ok = false }; }
 
-            // Cancellation: close the handle so DeviceIoControl returns immediately.
-            CancellationTokenRegistration reg = ct.Register(() =>
-            {
-                try { CloseHandle(hVol); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexUsnJournal.WaitForChanges", swallowed); }
-            });
-
+            const int BUF = 4096; // minimal — we only need the new USN, not the records
+            IntPtr outBuf  = Marshal.AllocHGlobal(BUF);
+            IntPtr inBuf   = Marshal.AllocHGlobal(Marshal.SizeOf<READ_USN_JOURNAL_DATA>());
+            IntPtr request = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+            using var done = new ManualResetEvent(false);
             try
             {
-                USN_JOURNAL_DATA jd;
-                try { jd = QueryJournal(hVol, drive); }
-                catch { return new WaitResult { Ok = false }; }
-
-                if (jd.UsnJournalID != cursor.JournalId)
-                    return new WaitResult { Ok = false }; // journal recreated
-
-                const int BUF = 4096; // minimal — we only need the new USN, not the records
-                IntPtr outBuf = Marshal.AllocHGlobal(BUF);
-                IntPtr inBuf  = Marshal.AllocHGlobal(Marshal.SizeOf<READ_USN_JOURNAL_DATA>());
-                try
+                Marshal.StructureToPtr(new READ_USN_JOURNAL_DATA
                 {
-                    var req = new READ_USN_JOURNAL_DATA
-                    {
-                        StartUsn          = cursor.NextUsn,
-                        ReasonMask        = USN_REASON_FILE_CREATE     |
-                                            USN_REASON_FILE_DELETE     |
-                                            USN_REASON_RENAME_OLD_NAME |
-                                            USN_REASON_RENAME_NEW_NAME,
-                        ReturnOnlyOnClose = 0,
-                        Timeout           = 0,
-                        BytesToWaitFor    = 1, // ← kernel blocks until ≥1 byte of new data
-                        UsnJournalID      = cursor.JournalId,
-                    };
-                    Marshal.StructureToPtr(req, inBuf, false);
+                    StartUsn          = cursor.NextUsn,
+                    ReasonMask        = USN_REASON_FILE_CREATE     |
+                                        USN_REASON_FILE_DELETE     |
+                                        USN_REASON_RENAME_OLD_NAME |
+                                        USN_REASON_RENAME_NEW_NAME,
+                    ReturnOnlyOnClose = 0,
+                    Timeout           = 0,
+                    BytesToWaitFor    = 1, // ← the request stays open until ≥1 byte of new data
+                    UsnJournalID      = cursor.JournalId,
+                }, inBuf, false);
+                Marshal.StructureToPtr(new NativeOverlapped { EventHandle = done.SafeWaitHandle.DangerousGetHandle() }, request, false);
 
-                    uint bytesOut;
-                    bool ok = DeviceIoControl(
-                        hVol, FSCTL_READ_USN_JOURNAL,
-                        inBuf,  (uint)Marshal.SizeOf<READ_USN_JOURNAL_DATA>(),
-                        outBuf, BUF, out bytesOut, IntPtr.Zero);
+                bool ok = DeviceIoControl(
+                    hVol, FSCTL_READ_USN_JOURNAL,
+                    inBuf,  (uint)Marshal.SizeOf<READ_USN_JOURNAL_DATA>(),
+                    outBuf, BUF, out _, request);
+                int err = ok ? 0 : Marshal.GetLastWin32Error();
 
-                    if (!ok)
-                    {
-                        int err = Marshal.GetLastWin32Error();
-                        if (ct.IsCancellationRequested)         return new WaitResult { Ok = false };
-                        if (err == ERROR_JOURNAL_ENTRY_DELETED) return new WaitResult { Ok = false };
-                        if (err == ERROR_HANDLE_EOF)            return new WaitResult { Ok = true };  // no new data yet — harmless
-                        return new WaitResult { Ok = false };
-                    }
-
-                    return new WaitResult { Ok = true };
-                }
-                finally
+                if (err == ERROR_IO_PENDING)
                 {
-                    Marshal.FreeHGlobal(inBuf);
-                    Marshal.FreeHGlobal(outBuf);
+                    // Cancelled: the request must have ended before its memory is freed and the handle closed. It may
+                    // still have ended by itself (CancelIoEx then finds none); the wait below is right for both.
+                    if (WaitHandle.WaitAny(new[] { done, ct.WaitHandle }) == 1) CancelIoEx(hVol, request);
+                    ok  = GetOverlappedResult(hVol, request, out _, true);
+                    err = ok ? 0 : Marshal.GetLastWin32Error();
                 }
+
+                if (ct.IsCancellationRequested) return new WaitResult { Ok = false };
+                // at the journal's end with no new data yet — harmless; any other error: the cursor is too old, or the
+                // journal is gone
+                return new WaitResult { Ok = ok || err == ERROR_HANDLE_EOF };
             }
             finally
             {
-                reg.Dispose();
-                // Only close the handle if cancellation didn't already do it.
-                if (!ct.IsCancellationRequested)
-                    try { CloseHandle(hVol); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexUsnJournal.WaitForChanges", swallowed); }
+                Marshal.FreeHGlobal(request);
+                Marshal.FreeHGlobal(inBuf);
+                Marshal.FreeHGlobal(outBuf);
+                CloseHandle(hVol);
             }
         }
 
@@ -455,14 +450,14 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         // ── Helpers ───────────────────────────────────────────────────────────────
 
-        private static IntPtr OpenVolume(char drive)
+        private static IntPtr OpenVolume(char drive, uint moreFlags = 0)
         {
             IntPtr h = CreateFileW(
                 $@"\\.\{drive}:",
                 GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 IntPtr.Zero, OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_BACKUP_SEMANTICS | moreFlags,
                 IntPtr.Zero);
 
             if (h == INVALID_HANDLE)
