@@ -40,7 +40,7 @@ function requestClose() {
 async function save(): Promise<boolean> {
   return view.value ? view.value.save() : true
 }
-defineExpose({ requestClose, save })
+defineExpose({ requestClose, save, asksUser: () => !!view.value?.asksUser() })
 
 function onBlocked() {
   emit('close')

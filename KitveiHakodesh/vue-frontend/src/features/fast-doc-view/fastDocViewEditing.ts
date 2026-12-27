@@ -34,6 +34,8 @@ export interface FastDocViewEditingSession {
   isSaved?(): boolean
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */
   noteTyped?(composing: boolean): void
+  /** Inputs wait in the editor, or are being made (a key pressed before its caret landed), and are given to no edit yet; or none does any more. */
+  inputsWait?(areWaiting: boolean): void
   /** No input now (the file is being written under another name). Reactive. */
   isLocked?(): boolean
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
@@ -86,6 +88,8 @@ export interface FastDocViewEditorHooks {
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
+  /** Inputs wait in the editor or are being made (a key pressed before the caret landed, Bold behind it): the owner has not been given their edits. */
+  isBusy?: () => boolean
 }
 
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */

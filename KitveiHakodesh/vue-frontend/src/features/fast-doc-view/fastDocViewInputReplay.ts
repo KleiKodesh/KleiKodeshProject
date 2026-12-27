@@ -13,6 +13,8 @@ export class FastDocViewInputReplay<T> {
     private readonly isBusy: () => boolean,
     private readonly nextFrame: () => Promise<unknown>,
     private readonly type: (input: T) => void,
+    /** Inputs came to wait, or were taken. */
+    private readonly onQueue: () => void = () => {},
   ) {}
 
   /** Inputs still to replay (a new key waits behind them). */
@@ -20,14 +22,22 @@ export class FastDocViewInputReplay<T> {
     return this.queue.length > 0 || this.running
   }
 
+  /** Inputs not taken yet. */
+  get waiting(): boolean {
+    return this.queue.length > 0
+  }
+
   push(...inputs: T[]): void {
     this.queue.push(...inputs)
+    this.onQueue()
     this.drain().catch((error) => console.error('[FastDocView] replaying typed keys failed', error))
   }
 
   /** Takes every input still queued (dropped, or made another way: the page closing). */
   takeAll(): T[] {
-    return this.queue.splice(0)
+    const taken = this.queue.splice(0)
+    this.onQueue()
+    return taken
   }
 
   private async drain(): Promise<void> {
@@ -45,6 +55,7 @@ export class FastDocViewInputReplay<T> {
           console.error('[FastDocView] a replayed key failed; the rest still replay', input, error)
         } finally {
           this.typingNow = false
+          this.onQueue()
         }
       }
     } finally {

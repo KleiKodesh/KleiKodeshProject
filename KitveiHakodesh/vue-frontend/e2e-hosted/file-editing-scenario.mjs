@@ -17,7 +17,7 @@ const must = (cond, msg) => { if (!cond) throw new Error(msg) }
 
 const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-const PARTS = {
+export const PARTS = {
   '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
   '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
   'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${BASE}</w:t></w:r></w:p></w:body></w:document>`,
@@ -181,8 +181,13 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     const closed = (id) => waitFor('the tab closed', async () => !(await tab(id)), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}; the question up: ${JSON.stringify(await dialogButtons.allInnerTexts())}, unsaved: ${JSON.stringify(await unsaved())}, the tab ${id}`) })
     const answer = async (which) => {
-      await page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
-      await waitFor('the dialog closed', async () => await dialogButtons.count() === 0, 15_000)
+      const about = async () => (await page.locator('.dlg-card:visible').allInnerTexts()).join()
+      const button = page.locator(`.dlg-btn[data-answer="${which}"]:visible`)
+      await button.waitFor({ timeout: 15_000 })
+      const asked = await about()
+      await button.click({ timeout: 15_000 })
+      // (the next question, about another file, may be up at once)
+      await waitFor('the dialog closed', async () => await about() !== asked, 15_000)
     }
     const noDialog = async (what) => must(await dialogButtons.count() === 0, `${what}: a dialog is up: ${await dialogButtons.allInnerTexts()}`)
     /** The host's Save dialog answers `picked` (null: cancelled); `playWord`: the conversion waits for `__rigConverted.done()`. */
@@ -409,7 +414,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         await waitFor('the text has the focus again', () => page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]')), 5_000, 20)
         await page.keyboard.type('ארבע', { delay: 20 })      // typed while it saves
         await release()
-        await d.answer('extra')                          // asked again: these are in no file
+        await sleep(500)
+        await d.noDialog('after a save with more typed meanwhile')      // it stays open, as VS Code's (doHandleCloseConfirmation: `return editor.isDirty()`)
+        must(await d.tab(second), 'closed with letters in no file')
+        await d.closeTab(second)
+        await d.answer('extra')                          // these are in no file
         await d.onDisk(held, 'ארבע', 'what was typed after the answer')
         await release()
         await d.closed(second)
@@ -430,6 +439,90 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         await d.closed(third)
         return savedText(held)
       } finally { await page.evaluate(() => { window.fetch = window.__rigRealFetch; window.__rigSaveAnswer?.() }) }
+    })
+    await d.checkAlone('own file: a cut from a file with nothing unsaved, closed in the same moment: asked', async () => {
+      const cut = makeDocx('גזור.docx')
+      const tab = await d.open(cut)
+      await d.drawn(false, 'opened')
+      await d.startEditing()
+      await page.locator('[data-fast-doc-view-text-root]:visible').last().click()
+      await d.idle()
+      await page.keyboard.press('Control+a')
+      await d.idle()
+      must((await d.unsaved()).length === 0, 'unsaved before the cut')
+      // the cut reads its text first: no edit is given yet when the tab closes, and the file counts as unsaved from the key press on
+      await page.evaluate((i) => { window.__rigClosedAtCut = null; window.addEventListener('keydown', function closeAt(event) { if (event.code !== 'KeyX') return; window.removeEventListener('keydown', closeAt, true); setTimeout(() => { window.__rigClosedAtCut = window.__khTest.bookViewStore.unsavedTabIds().length; window.__khTest.tabStore.closeTab(i, false, true) }) }, true) }, tab)
+      await page.keyboard.press('Control+x')
+      await d.answer('confirm')
+      must(await page.evaluate(() => window.__rigClosedAtCut) === 1, 'the file did not count as unsaved at the cut')
+      await d.closed(tab)
+      must(savedText(cut) === BASE, `the file holds "${savedText(cut)}"`)
+      return 'asked, the file as it was'
+    })
+    await d.checkAlone('own file: two unsaved files closed together: Enter answers "Save all", both are written', async () => {
+      const files = [makeDocx('ראשון.docx'), makeDocx('שני.docx')]
+      const tab = await d.open(files[0])
+      await d.drawn(false, 'the first')
+      await d.startEditing()
+      await d.type('אלף')
+      await page.evaluate(([i, p]) => window.__khTest.tabStore.openSplitPane(i, { route: '/fast-doc-view', title: 'שני', localFileName: 'שני.docx', localFilePath: p }), [tab, files[1]])
+      const pane = page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root]):visible')
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+      await waitFor('both in editing mode', async () => await pane.count() === 2, 30_000)
+      // the second pane's text is the one without the first's letters
+      await pane.filter({ hasNotText: 'אלף' }).locator('[data-fast-doc-view-text-root]').first().click()
+      await page.keyboard.press('Control+End')
+      await d.idle()
+      await page.keyboard.type('בית', { delay: 20 })
+      await d.closeTab(tab)
+      const buttons = page.locator('.dlg-btn:visible')
+      await waitFor('the question', async () => await buttons.count() > 0, 15_000)
+      const order = await buttons.evaluateAll((all) => all.map((one) => one.dataset.answer))
+      must(order.join() === 'extra,confirm,cancel', `the buttons: ${order}`)
+      must(await page.evaluate(() => document.activeElement?.dataset.answer) === 'extra', 'the first button does not have the focus')
+      if (process.env.RIG_SHOT) await page.screenshot({ path: process.env.RIG_SHOT })
+      await page.keyboard.press('Enter')
+      await d.closed(tab)
+      const saved = files.map(savedText)
+      must(saved[0].includes('אלף') && saved[1].includes('בית'), `the files hold ${JSON.stringify(saved)}`)
+      await d.nothingUnsaved()
+      return saved.join(' / ')
+    })
+    await d.checkAlone('own file: several tabs closed together: Cancel stops the rest, and none closes', async () => {
+      const files = [makeDocx('אחד מהם.docx'), makeDocx('שני מהם.docx'), makeDocx('שלישי מהם.docx')], ids = []
+      for (const [i, one] of files.entries()) {
+        ids.push(await d.open(one))
+        await d.drawn(false, 'opened')
+        await d.startEditing()
+        await d.type(['ראש', 'אמצע', 'סוף'][i])
+      }
+      const close = () => page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), ids)
+      const question = async (name) => waitFor(`the question about ${name}`, async () => (await page.locator('.confirm-desc:visible').allInnerTexts()).join().includes(name), 15_000)
+      await close()
+      await question('אחד מהם')
+      await d.answer('extra')                            // saved
+      await question('שני מהם')
+      await d.answer('confirm')                          // back to the file
+      await question('שלישי מהם')
+      await d.answer('cancel')
+      await sleep(500)
+      await d.noDialog('after Cancel')
+      for (const one of ids) must(await d.tab(one), 'a tab closed after Cancel')
+      const saved = files.map(savedText)
+      must(saved[0].includes('ראש') && saved[1] === BASE && saved[2] === BASE, `the files hold ${JSON.stringify(saved)}`)
+      must((await d.unsaved()).join() === ids[2], `unsaved: ${await d.unsaved()}, not ${ids[2]} alone`)
+      await d.shows('סוף', 'the third, as it was')
+      await d.show(ids[1])
+      await waitFor('the second shows its file', async () => await d.shownText() === BASE, 15_000)
+      await d.type('שוב')                                // it goes on: unsaved again, and undone with the rest below
+      await close()
+      await question('שני מהם')
+      await d.answer('extra')
+      await question('שלישי מהם')
+      await d.answer('confirm')
+      for (const one of ids) await d.closed(one)
+      must(savedText(files[1]) === `${BASE}שוב` && savedText(files[2]) === BASE, `the files hold ${JSON.stringify(files.map(savedText))}`)
+      return 'saved, back to the file, kept; then all closed'
     })
     await d.checkAlone('own file: opened again while its close still drops the edits: the file as it is on the disk', async () => {
       const dropped = makeDocx('נסגר ונפתח.docx')

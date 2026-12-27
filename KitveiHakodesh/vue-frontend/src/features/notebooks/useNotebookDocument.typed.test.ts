@@ -95,6 +95,39 @@ describe('what was typed and not sent', () => {
     await saved
     await expect(settled).rejects.toThrow('could not be put')
   })
+  it('an input still in the editor: a close waits for it, and only its edit makes the file unsaved', async () => {
+    await notebook.save()
+    let isBusy = true
+    notebook.attachDrawer({ shapeOf: () => ({ before: 1, last: 0 }), beforeRedraw: () => {}, redrawn: () => {}, isBusy: () => isBusy,
+      flush: async () => { isBusy = false; void notebook.edit({ action: 'split', block: 0, offset: 0 }) } })
+    edit.mockResolvedValue({ blockCount: 2, version: 1, hasEdits: true })
+    expect(file.hasUnsavedChanges()).toBe(false)
+    await file.pendingSave()
+    expect([file.hasUnsavedChanges(), file.pendingSave()]).toEqual([true, null])
+  })
+  it('an input the editor told of is unsaved from the key press on, and no more once it is given or its view closed', async () => {
+    await notebook.save()
+    notebook.inputsWait(true)
+    notebook.inputsWait(true)
+    expect(file.hasUnsavedChanges()).toBe(true)
+    notebook.inputsWait(false)
+    expect(file.hasUnsavedChanges()).toBe(false)
+    const again = useNotebookDocument()
+    await again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
+    again.inputsWait(true)
+    await again.close()
+    again.inputsWait(true)
+    expect(file.hasUnsavedChanges()).toBe(false)
+  })
+  it('taken back while its tab stays: the file is shown again, the letters not sent went with the edits, and a letter after it is unsaved again', async () => {
+    const sent: string[] = []
+    edit.mockImplementation(async (_id: string, { action }: { action: string }) => { sent.push(action); return { blockCount: 1, version: 1, hasEdits: action === 'split', recovered: false, droppedEdits: false } })
+    flush = async () => { if (!sent.length) void notebook.edit({ action: 'split', block: 0, offset: 0 }) }
+    await file.revert()
+    expect([sent, file.hasUnsavedChanges(), notebook.summary.value?.documentId]).toEqual([['split', 'revert', 'start'], false, 'one'])
+    notebook.noteTyped(false)
+    expect(file.hasUnsavedChanges()).toBe(true)
+  })
   it('given up and shown again at once: the file as it is on the disk, not an empty page', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
     await notebook.edit({ action: 'split', block: 0, offset: 0 })

@@ -97,6 +97,10 @@ interface NotebookView {
   beforeRedraw: () => void
   /** Everything typed sent, also what waits its turn in the view's editor. */
   flush: () => Promise<void>
+  /** Inputs wait in the view's editor (FastDocViewEditorHooks.isBusy). */
+  isBusy?: () => boolean
+  /** Those that no edit has yet, as the editor told of them (inputsWait). */
+  hasInputsWaiting: boolean
   onSaveError: (error: unknown) => void
   /** Word saved the file while edits are held: true keeps this version (saved over the file), false takes the file's. */
   keepMineOverChangedFile: () => boolean
@@ -158,8 +162,10 @@ export function heldFile(where: NotebookLocation) {
   return {
     hasUnsavedChanges: () => held()?.hasUnsaved() ?? false,
     pendingSave: () => held()?.afterPendingSave() ?? null,
+    savesByItself: () => held()?.savesByItself() ?? false,
     save: async () => await held()?.saveHeld() !== false,
     discard: () => held()?.discard() ?? Promise.resolve(),
+    revert: () => held()?.takeBack() ?? Promise.resolve(),
   }
 }
 
@@ -190,7 +196,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** The replaces among them: they have no limit of time. */
   let replacesWaiting = 0
   const isReplace = (action: FastDocViewEditAction) => action.action === 'replacePlain' || action.action === 'replaceEach'
-  const hasUnsaved = () => hasUnsavedEdits.value || editsWaiting.value > 0 || typed.value > typedSent.value
+  /** Views in whose editor inputs wait (a key pressed before its caret landed): in no file either. */
+  const viewsWaiting = ref(0)
+  function inputsWait(view: NotebookView, areWaiting: boolean): void {
+    if (view.hasInputsWaiting === areWaiting || (areWaiting && (!location.filePath || !views.has(view)))) return
+    view.hasInputsWaiting = areWaiting
+    viewsWaiting.value += areWaiting ? 1 : -1
+  }
+  const hasUnsaved = () => hasUnsavedEdits.value || editsWaiting.value > 0 || viewsWaiting.value > 0 || typed.value > typedSent.value
   /** Drawn edits that failed: what they drew is gone, and the user was told. */
   let editsLost = 0
   /** The view that closed last: it speaks for edits held with no view. */
@@ -266,6 +279,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   function detach(view: NotebookView): Promise<void> {
     views.delete(view)
+    inputsWait(view, false)      // (what waited was given at its flush, before it closed)
     lastView = view
     if (views.size > 0) return Promise.resolve()
     return enqueue(async () => {
@@ -299,7 +313,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!isHeldUnsaved.value) {
       isHeldUnsaved.value = true
       const key = keyOf(location)
-      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, save: async () => await saveHeld() !== false, discard })
+      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: async () => await saveHeld() !== false, discard, revert: takeBack })
     }
     saveAgainLater()
   }
@@ -357,13 +371,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     await Promise.all([...views].map(async (view) => view.flush()))
     sentUpTo(count)
   }
-  /** For a close: the save running now over, and what was typed while it ran in the document too, so `hasUnsaved` is exact. Null: no save runs. */
+  /** For a close: the save running now over, and what waits in the editors in the document too, so `hasUnsaved` is exact. Null: no save runs and nothing waits. */
   function afterPendingSave(): Promise<void> | null {
-    if (!pendingSave) return null
+    if (!pendingSave && ![...views].some((view) => view.isBusy?.())) return null
     const lost = editsLost
-    return pendingSave.then(sendTyped)
+    return Promise.resolve(pendingSave).then(sendTyped)
       .catch((error) => console.error('[notebooks] sending the typing before a close failed', error))
-      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed during the save could not be put in the document.') }))
+      .then(() => enqueue(async () => { if (editsLost !== lost) throw new Error('What was typed could not be put in the document.') }))
   }
 
   /** The last save asked for, until it is over, however it ends (the edit queue runs them one after the other): closing its tab waits for it before it asks. */
@@ -431,6 +445,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       fileStamp = null      // the same file, not the text it was
       await openFile(path)
     })
+  }
+
+  /** The unsaved edits given up, its tab staying: what is shown is the file again. */
+  async function takeBack(): Promise<void> {
+    if (views.size === 0) return discard()
+    // what waits in the editors goes with them, or it would come to the file opened again
+    const count = typed.value
+    await sendTyped().catch((error) => console.error('[notebooks] sending the typing before it is taken back failed', error))
+    await revertToFile()
+    sentUpTo(count)
   }
 
   /**
@@ -1250,10 +1274,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
+    isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, inputsWait, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
     afterPendingSave,
     isSaved: () => !hasUnsaved() && !pendingSave,
@@ -1277,6 +1301,7 @@ export function useNotebookDocument() {
     keptAsCopy: () => {},
     notify: () => {},
     deleted: () => {},
+    hasInputsWaiting: false,
     ahead: 0,
     stale: false,
     failed: false,
@@ -1352,6 +1377,7 @@ export function useNotebookDocument() {
     keepRecovered: () => shared.value?.keepRecovered(),
     rescuedTold: () => shared.value?.rescuedTold(),
     noteTyped: (composing: boolean) => shared.value?.noteTyped(composing),
+    inputsWait: (areWaiting: boolean) => shared.value?.inputsWait(view, areWaiting),
     remove: (permanent: boolean) => shared.value?.remove(permanent) ?? Promise.resolve([]),
     paragraphText: (index: number, keepsCodes?: boolean) => current().paragraphText(view, index, keepsCodes),
     knownText: (index: number) => shared.value?.knownText(view, index),
@@ -1377,11 +1403,12 @@ export function useNotebookDocument() {
       shared.value?.findPlain(more?.replaceText === undefined ? finder : `${finder} replace`, find, fromBlock, fromOffset, endBlock, endOffset, limit, more) ?? Promise.resolve({ places: [], nextBlock: -1 }),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
-    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {
+    attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; shownRange?: NotebookView['shownRange']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {
       view.shapeOf = hooks.shapeOf
       view.shownRange = hooks.shownRange
       view.beforeRedraw = hooks.beforeRedraw
       view.flush = hooks.flush
+      view.isBusy = hooks.isBusy
       view.redrawn = hooks.redrawn
     },
     onSaveFailed: (handler: (error: unknown) => void) => { view.onSaveError = handler },
