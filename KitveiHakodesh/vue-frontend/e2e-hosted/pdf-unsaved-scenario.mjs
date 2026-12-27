@@ -957,6 +957,54 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
     return 'stays, and is saved'
   }, 180_000)
 
+  /** The blur brush drawn over the first line of the first page. */
+  async function paintBlur() {
+    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 15 } })
+    await page.locator('.pdfViewer .annotationEditorLayer.inkEditing').first().waitFor({ timeout: 15_000 })
+    await page.locator('.pdf-reader-scroller').focus()
+    await page.keyboard.press('Escape')                   // (the bar with all its tools)
+    await step('the blur tool', button(page, reader.map((l) => l.edit.blurOverlay.slice(0, 18))).click({ timeout: 10_000 }))
+    const line = await waitFor('the text of the page', () => page.evaluate(() => {
+      const all = [...document.querySelectorAll('.pdfViewer .page[data-page-number="1"] .textLayer span')].filter((one) => one.textContent.trim().length > 2).map((one) => one.getBoundingClientRect())
+      const first = all.find(({ width, height, y }) => width > 20 && height > 5 && y > 150)
+      return first && { x: first.x, y: first.y, width: first.width, height: first.height }
+    }), 15_000)
+    await page.mouse.move(line.x, line.y + line.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2, { steps: 5 })
+    await page.mouse.move(line.x + line.width, line.y + line.height / 2, { steps: 5 })
+    await page.mouse.up()
+  }
+  await check('PDF: a blur painted over a line is a picture over it: the text under it is still in the file', async () => {
+    fresh()
+    const tab = await open()
+    await paintBlur()
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const document = await getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise
+    try {
+      const first = await document.getPage(1), stamps = (await first.getAnnotations()).filter((one) => one.subtype === 'Stamp')
+      const text = (await first.getTextContent()).items.map((one) => one.str).join(' ')
+      must(stamps.length === 1 && text.includes('case'), `${stamps.length} pictures, the text: ${text.slice(0, 80)}`)
+      return `1 picture over the page; the text read under it: ${JSON.stringify(text.slice(0, 40))}`
+    } finally { await document.loadingTask.destroy(); await closeTab(tab) }
+  }, 180_000)
+
+  await check('PDF: a blur whose picture cannot be made: told, nothing counts as covered', async () => {
+    fresh()
+    const tab = await open(), told = reader.map((l) => l.edit.blurFailed)
+    await page.evaluate(() => {
+      const { prototype } = HTMLCanvasElement, real = prototype.toBlob
+      prototype.toBlob = function (done) { prototype.toBlob = real; done(new Blob(['no picture'], { type: 'image/png' })) }
+    })
+    await paintBlur()
+    await waitFor('it told', async () => { const text = await page.locator('body').innerText(); return told.some((one) => text.includes(one)) }, 10_000)
+    must(!(await isUnsaved(tab)), 'counts as something made')
+    await closeTab(tab)
+    return 'told'
+  }, 180_000)
+
   await check('PDF: lines drawn, the pen still in hand, count as unsaved', async () => {
     fresh()
     const tab = await open()

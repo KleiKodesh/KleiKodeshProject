@@ -75,7 +75,7 @@
     "blurOverlay": "Blur overlay brush - paint over an area to cover it with a blurred picture. It is an overlay: the text underneath is not removed and is still in the file. Everything painted in one press is one item.",
     "blurRadius": "Brush radius",
     "blurStrength": "Blur strength",
-    "blurFailed": "Could not make the blur overlay",
+    "blurFailed": "The blur was not made: the area is not covered.",
     "cropThisPage": "Crop this page to the area",
     "cropThisPageShort": "This page",
     "cropAllPages": "Crop every page to the area",

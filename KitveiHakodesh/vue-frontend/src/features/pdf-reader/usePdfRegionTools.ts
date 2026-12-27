@@ -3,7 +3,6 @@ import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { logged } from '@/utils/errorLog'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfEditing } from './usePdfEditing'
 import type { PdfPageEdits } from './usePdfPageEdits'
@@ -181,23 +180,26 @@ export function usePdfRegionTools(pdf: PdfScroller, editing: PdfEditing, pageEdi
     blurInShape(out.getContext('2d')!, s, x0, y0, w, h)
     const blob: Blob | null = await new Promise((resolve) => out.toBlob(resolve, 'image/png'))
     const region = { x0: x0 / cw, y0: y0 / ch, x1: x1 / cw, y1: y1 / ch }
-    const editor = await placePicture(s.index, blob, region)
-    if (!editor) return
     // Done at release: PDF.js selects the new picture, so the bar's delete / comment act on it
     // (its own popup over it is hidden: pdfReaderTheme.css).
-    await pictureReady(editor)
+    const editor = placePicture(s.index, blob, region)
+    if (!editor || !(await isDrawn(editor))) tellBlurFailed()
   }
-  /** A picture editor is ready once its canvas is drawn. */
-  async function pictureReady(editor: Obj) {
-    for (let i = 0; i < 120 && !editor.div?.querySelector('canvas'); i++) await new Promise((r) => hostWindow.requestAnimationFrame(r))
+  /** The reader believes the area is covered: that it is not is always told. */
+  const tellBlurFailed = () => showToast(t('pdfReader.edit.blurFailed'), { variant: 'error' })
+  /** A picture editor is there once its canvas is drawn; one whose picture cannot be read is taken away by PDF.js (stamp.js #getBitmapFetched). */
+  async function isDrawn(editor: Obj): Promise<boolean> {
+    const doc = pdf.pdfDocument.value
+    while (!editor.div?.querySelector('canvas') && pdf.pdfDocument.value === doc) {
+      if (pdf.editManagers.getUiManager()?.getEditor(editor.id) !== editor) return false
+      await new Promise((r) => hostWindow.requestAnimationFrame(r))
+    }
+    return true
   }
   /** The picture over the page as PDF.js's picture editor, at this place and size (a size set before the picture loads is kept). */
-  async function placePicture(index: number, blob: Blob | null, region: Region): Promise<Obj | null> {
+  function placePicture(index: number, blob: Blob | null, region: Region): Obj | null {
     const layer = viewer().getPageView(index)?.annotationEditorLayer?.annotationEditorLayer
-    if (!layer || !blob) {
-      showToast(t('pdfReader.edit.blurFailed'), { variant: 'error' })
-      return null
-    }
+    if (!layer || !blob) return null
     const box: DOMRect = layer.div.getBoundingClientRect()
     const editor = layer.createAndAddNewEditor(
       { offsetX: region.x0 * box.width, offsetY: region.y0 * box.height },
@@ -246,7 +248,7 @@ export function usePdfRegionTools(pdf: PdfScroller, editing: PdfEditing, pageEdi
   useEventListener(hostWindow, ['pointerup', 'pointercancel'], (e: PointerEvent) => {
     if (stroke) {
       // One stroke, one overlay; the blur mode stays on for the next one (the bar's OK ends it).
-      void finishStroke().catch(logged('PdfRegionTools: blur overlay'))
+      void finishStroke().catch((error) => { console.error('[PdfRegionTools] blur overlay', error); tellBlurFailed() })
       return
     }
     const d = drag
