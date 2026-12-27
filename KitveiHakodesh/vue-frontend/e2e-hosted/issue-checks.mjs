@@ -88,6 +88,7 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
     const placeText = (w) => `${w.maximized ? 'maximized, free place ' : ''}${w.left},${w.top} ${w.width}x${w.height}`
     const logFile = path.join(appRoot, 'logs', 'pdf-open.log')
     const logLines = () => fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split(/\r?\n/) : []
+    const windowStory = (from) => logLines().slice(from).filter((l) => /page window|popup|contentReady|appReady|---- start/.test(l)).join(' | ')
     /** Switches the workspace as the menu does; the one window on screen once the page has reloaded, and what the app logged of its windows. */
     const switchTo = async (id) => {
       const before = appWindows(hostPid).map((w) => w.handle)
@@ -95,10 +96,14 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
       const origin = await page.evaluate(() => performance.timeOrigin)
       await page.evaluate((wanted) => { setTimeout(() => void window.__khTest.switchWorkspaceAndReload(wanted), 0) }, id)
       await waitFor(`the page reloaded into workspace ${id}`, () => page.evaluate(([wanted, old]) =>
-        performance.timeOrigin !== old && window.__khTest?.workspaceStore.activeId === wanted && window.__khTest.allHostWindows().length > 1, [id, origin]), 30_000)
+        performance.timeOrigin !== old && window.__khTest?.workspaceStore.activeId === wanted && window.__khTest.allHostWindows().length > 1, [id, origin]), 20_000).catch(async (e) => {
+          const state = await page.evaluate((old) => ({ reloaded: performance.timeOrigin !== old, active: window.__khTest?.workspaceStore.activeId, windows: window.__khTest?.allHostWindows().length,
+            keys: window.__khTest?.tabStore.extraWindowKeys, tabs: window.__khTest?.tabStore.tabs.map((t) => `${t.id}:${t.windowKey ?? ''}:${t.route}`) }), origin)
+          throw new Error(`${e.message}; page ${JSON.stringify(state)}; on screen ${JSON.stringify(appWindows(hostPid))}; since the start: ${windowStory(0)}`)
+        })
       await new Promise((r) => setTimeout(r, 1500)) // the old window may still be closing
       const now = appWindows(hostPid)
-      const story = logLines().slice(logged).filter((l) => /page window|popup|contentReady|appReady/.test(l)).join(' | ')
+      const story = windowStory(logged)
       if (now.length !== 1) throw new Error(`${now.length} windows on screen: ${JSON.stringify(now)}; ${story}`)
       return { ...now[0], story: `${before.includes(now[0].handle) ? 'the same window' : 'opened again'}; ${story}` }
     }
