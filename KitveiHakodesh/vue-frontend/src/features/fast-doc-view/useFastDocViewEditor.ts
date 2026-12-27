@@ -32,6 +32,7 @@ import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_A
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
+import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
@@ -136,10 +137,13 @@ export interface FastDocViewReplayedInput {
   sent?: number
 }
 
+/** A format the page drew at its key: whether its blocks look so still, now the file has answered; and the blocks read from the file again. */
+interface DrawnFormat { isStanding: () => boolean; takeBack: () => void }
+
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'drawFormatLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -5424,6 +5428,11 @@ export function useFastDocViewEditor(options: {
       if (tries === 0 && !target.selected && viewSent() === sent) bringIn(range[0].block, range[0].offset)
       await nextFrame()
     }
+    putSelectionBack(target, range, actsBefore)
+  }
+
+  /** The focus and the selection over `range` again, in the rows as they are drawn now: not over a move of the user's own since (`actsBefore`). */
+  function putSelectionBack(target: CapturedSelection, range: [Place, Place], actsBefore: number): void {
     // the document closed meanwhile: the selection is someone else's
     if (userActs !== actsBefore || !host.value?.isConnected) return
     // another control took the focus meanwhile (an input): it keeps it
@@ -5564,11 +5573,46 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
+   * `format` over `target`, drawn in the page at the key: shown in the next frame, as VS Code's (textModel.ts _doApplyEdits changes the model at the key, view.ts
+   * _scheduleRender draws it in the next frame); the service's reply comes a frame later at best. All the paragraphs of the range that are shown, or none (null):
+   * only with nothing on its way before it, both ends shown, and every paragraph's drawing the file's and known to fastDocViewFormatDrawing.ts.
+   */
+  function drawFormatHere(target: CapturedSelection | null, format: FastDocViewRunFormat): DrawnFormat | null {
+    const shown = fastDocument.shownRange?.()
+    if (!shown || !target?.places || target.selected || compositionStart || pendingInputs > 0 || awaitingCaret > 0 || replay.pending || !isOfThisFile(target)) return null
+    const range = commandRange(target.places), [start, end] = range
+    if (start.isLost || end.isLost || start.block < shown[0] || end.block >= shown[1]) return null
+    const drawn: [number, string][] = []
+    for (let block = start.block; block <= end.block; block++) {
+      const kind = kindAt(block)
+      if (kind === 'other') continue      // no text: the service passes over it
+      const element = kind === 'paragraph' && !isBlockHeld(block) ? blockElement(block) : null
+      const text = element && domText(element), html = fastDocument.blockAt(block)?.html
+      if (text === null || html === undefined || !isDrawnAsFetched(block, text)) return null
+      const from = block === start.block ? start.offset : 0, to = block === end.block ? end.offset : text.length
+      // no letter of it in the range (an empty one: its mark shows in its height only, and no format known here changes that)
+      if (from === to) continue
+      const formatted = drawRunFormat(html, from, to, format)
+      if (formatted === null) return null
+      if (!isSameDrawing(formatted, html)) drawn.push([block, formatted])
+    }
+    if (drawn.length === 0) return null
+    fastDocument.drawFormatLocally(drawn)
+    // the rows are written in this turn's flush, before the frame: what was selected in them goes with their old nodes
+    const acts = userActs
+    void nextTick(() => putSelectionBack(target, range, acts))
+    return {
+      isStanding: () => drawn.every(([block, html]) => fastDocument.isBlockFresh(block) && fastDocument.blockAt(block)?.html === html),
+      takeBack: () => fastDocument.refetchBlocks(drawn.map(([block]) => block)),
+    }
+  }
+
+  /**
    * One format / style edit over `target`, in its turn after the keys still waiting (as typing); the focus and the
    * selection go back where they were (refused or not). `decide`: awaited in that turn, before the action is made.
    */
   function applyFormatEdit(target: CapturedSelection | null, makeAction: (start: Place, end: Place) => FastDocViewEditAction | null,
-                           decide?: (start: Place) => Promise<void>, sent: SentFormat | null = null): void {
+                           decide?: (start: Place) => Promise<void>, sent: SentFormat | null = null, drawnHere: DrawnFormat | null = null): void {
     if (!target) {
       showToast(t('fastDocView.formatBar.noSelection'))
       sent?.done()
@@ -5616,7 +5660,13 @@ export function useFastDocViewEditor(options: {
         } finally {
           // every exit (refused, failed, nothing to do): the selection goes back. Not awaited: the edit's work ends
           // here (a flush never waits for frames)
-          if (range) reselect(target, range, before, acts, viewAtKey)
+          if (drawnHere && !isChanged && range) {
+            // refused, failed or nothing changed in the file: what was drawn at the key is not so
+            before = drawingsOf([range[0].block, range[1].block])
+            drawnHere.takeBack()
+          }
+          // the file's drawing is the one that stands: no row is written again, and the selection was put back when it was drawn
+          if (range && !drawnHere?.isStanding()) reselect(target, range, before, acts, viewAtKey)
           if (answered) answered(isChanged)
           else sent?.done()
         }
@@ -5639,7 +5689,7 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => {
       if (samePlace(start, end)) return null
       return { action: 'format', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', ...format }
-    }, undefined, sent)
+    }, undefined, sent, drawFormatHere(target, format))
   }
 
   /**

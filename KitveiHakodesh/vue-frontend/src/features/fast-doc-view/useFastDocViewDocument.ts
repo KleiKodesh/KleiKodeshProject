@@ -16,6 +16,7 @@ import {
 import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './fastDocViewEditReach'
+import { isSameDrawing } from './fastDocViewFormatDrawing'
 import { isDrawnAsFile } from '@/features/notebooks/notebookDomText'
 import { logged } from '@/utils/errorLog'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
@@ -694,6 +695,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     blocksChanged(first, oldLast, newLast)
   }
 
+  /**
+   * The editor drew a character format itself: `drawn` are those blocks' looks now, [block, html]. The blocks keep their numbers and their text, so
+   * nothing moves and nobody else is told; the edit's reply brings them as the file has them (keepReply), and a refused one reads them again (refetchBlocks).
+   */
+  function drawFormatLocally(drawn: readonly (readonly [number, string])[]) {
+    for (const [index, html] of drawn) {
+      const block = cache.get(index)
+      if (block) cache.store([{ ...block, html, isDrawnHere: true }], [index, index + 1], retainedRanges())
+    }
+  }
+
   /** What was read of the copy shown before is nobody's any more: its fetches still out, their waiting included. */
   function forgetReplies(version: number) {
     copiesShown++
@@ -956,6 +968,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     keepReply(reply, focus, wasIndexComplete)
   }
 
+  /**
+   * A block as the file has it, over the page's own drawing of it: one that looks the same keeps the page's HTML, so its row is not written again
+   * (VS Code viewLine.ts ViewLine.renderLine: a line whose render input is the one it was drawn from is left as it stands).
+   */
+  function asDrawnHere(block: FastDocViewBlock): FastDocViewBlock {
+    const had = cache.get(block.index)
+    return had?.isDrawnHere && isSameDrawing(had.html, block.html) ? { ...block, html: had.html, isDrawnHere: true } : block
+  }
+
   /** The blocks of a reply into the cache, each where it is in the view now. */
   function keepReply(reply: FastDocViewBlocks, focus: readonly [number, number], wasIndexComplete = isIndexComplete.value) {
     const kept: FastDocViewBlock[] = [], old: number[] = []
@@ -968,7 +989,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         old.push(index)
       } else for (const reader of readers) if (!reader.isOvertaken && index >= reader.start && index < reader.end) reader.found.set(index, withIndex(block, index))
       // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
-      if (!isDrawingHeld(index)) kept.push(withIndex(block, index))
+      if (!isDrawingHeld(index)) kept.push(asDrawnHere(withIndex(block, index)))
     }
     cache.store(kept, focus, retainedRanges())
     cache.markStale(old)
@@ -1411,6 +1432,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     reopen,
     /** Editing mode: an Enter or a join the editor drew, into the cache at once. */
     drawLocally,
+    /** Editing mode: a character format the editor drew, into the cache at once. */
+    drawFormatLocally,
     redrawFromFile,
     drawingAgainFailed,
     /** Own drawn edits whose change came back as the whole content (the live test). */
