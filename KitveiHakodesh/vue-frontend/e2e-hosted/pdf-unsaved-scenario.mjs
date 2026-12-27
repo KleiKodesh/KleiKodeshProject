@@ -42,6 +42,9 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
   // (no library on these machines: the app says so over the page's top till the user closes it, ServiceUnavailableBanner.vue)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const dialog = page.locator('.dlg-btn:visible')
+  // The browser's own questions ("leave the page?"): counted, and answered with yes, or both windows stand still. (On Windows the organizer's is not seen here: there it hangs.)
+  let asksOfBrowser = 0
+  page.context().on('dialog', (one) => { asksOfBrowser++; void one.accept().catch(() => {}) })
   /** The windows the app itself shows the organizer in: they are drawn by its page (openDetachedWindow.ts), so the page is asked. */
   const organizersOpen = () => page.evaluate(() => window.__khTest.allHostWindows().filter((one) => one !== window && one.document.querySelector('.card[data-index="0"]')).length)
   /**
@@ -137,6 +140,7 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     const shown = await page.evaluate(async () => { const { pdfDocument } = window.__khPdfViewer, first = await pdfDocument.getPage(1); return { isOld: pdfDocument === window.__rigOldPdf, turn: first.rotate, notes: (await first.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean) } })
     must(!shown.isOld && shown.turn === turn && JSON.stringify(shown.notes) === JSON.stringify(notes), `the viewer shows ${JSON.stringify(shown)}, the file ${JSON.stringify({ turn, notes })}`)
     must(await organizersOpen() === 0, 'the organizer stayed open over the document given up')
+    must(asksOfBrowser === 0, 'after "Don\'t save" the browser asked again, about the organizer\'s window')
     must(before.equals(fs.readFileSync(file)), 'the file changed')
     await page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), [tab, beside])
     await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
@@ -153,6 +157,19 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     must(await dialog.count() === 0, 'a question is up')
     must(before.equals(fs.readFileSync(file)), 'the file changed')
     return 'unchanged'
+  }, 180_000)
+
+  await check('PDF: the organizer closed with "close without saving": asked once, by the app alone', async () => {
+    const tab = await open()
+    await turnFirst()
+    await waitFor('unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
+    await page.keyboard.press('KeyG')
+    await inOrganizer((window) => step('the answer', window.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })))
+    await waitFor('the organizer closed', async () => await organizersOpen() === 0, 15_000)
+    must(asksOfBrowser === 0, 'the browser asked again')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 15_000)
+    return 'closed, nothing asked again'
   }, 180_000)
 
   await check('PDF: the tab closed with "Save", and the app\'s X while it writes: the note is in the file, asked once, and the app closes', async () => {

@@ -58,12 +58,39 @@ export function makeRigTools(log) {
 
   // one check that never settles (a page call left waiting, e.g. a clipboard permission) fails itself after timeoutMs
   // instead of holding the whole run until the job timeout. A hung check is not cancelled and may still drive the page,
-  // so every later check is reported as skipped rather than run beside it.
+  // so every later check is reported as skipped rather than run beside it - or run in the app started again (`runAgainAfterHang`).
   let hungCheck = null
+  /** The checks of a run that begins again: those that have a result already. */
+  let done = new Set()
+  let toldOfHang = () => {}
+  /**
+   * `run`, a scenario whose checks do not need one another: after a hang the app is stopped (`stop`) and started again, and the checks not run yet run
+   * there; twice at most. What stands still with the page (a call of the scenario's own between its checks, the connection's end) is not waited for.
+   */
+  async function runAgainAfterHang(run, stop) {
+    const untilHang = async () => {
+      const hang = new Promise((over) => { toldOfHang = () => setTimeout(over, 5_000) })
+      const whole = run()
+      whole.catch(() => {})
+      await Promise.race([whole, hang])
+    }
+    await untilHang()
+    for (let tries = 0; hungCheck && tries < 2; tries++) {
+      const skipped = results.filter((one) => one.isSkipped)
+      if (!skipped.length) return
+      log(`"${hungCheck}" hung: the app is started again for the ${skipped.length} left`)
+      for (const one of skipped) results.splice(results.indexOf(one), 1)
+      done = new Set(results.map((one) => one.name))
+      hungCheck = null
+      await stop()
+      await untilHang()
+    }
+  }
   async function check(name, fn, timeoutMs = 180_000) {
     const t0 = Date.now()
+    if (done.has(name)) return
     if (hungCheck) {
-      results.push({ name, ok: false, detail: `skipped: "${hungCheck}" hung` })
+      results.push({ name, ok: false, isSkipped: true, detail: `skipped: "${hungCheck}" hung` })
       log(`FAIL ${name} - skipped: "${hungCheck}" hung`)
       return
     }
@@ -72,7 +99,7 @@ export function makeRigTools(log) {
     const whole = {}
     const step = () => !lastWait ? 'before its first wait' : `${lastWait.isOver ? 'after' : 'at'} "${lastWait.what}"`
     try {
-      const detail = await Promise.race([under(whole, async () => fn()), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; whole.isOver = true; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
+      const detail = await Promise.race([under(whole, async () => fn()), new Promise((_, reject) => { timer = setTimeout(() => { hungCheck = name; toldOfHang(); whole.isOver = true; reject(new Error(`no result within ${timeoutMs / 1000} s (check hung ${step()})`)) }, timeoutMs) })])
       // a check that could not run here (no Word, no dictionary on the runner): not a pass, not a failure
       if (detail && typeof detail === 'object' && 'notChecked' in detail) {
         results.push({ name, ok: true, notChecked: true, detail: detail.notChecked })
@@ -122,5 +149,5 @@ export function makeRigTools(log) {
     return connectAgain
   }
 
-  return { check, waitFor, refuseGivenUp, connector, readyPage, results }
+  return { check, waitFor, refuseGivenUp, connector, readyPage, runAgainAfterHang, results }
 }
