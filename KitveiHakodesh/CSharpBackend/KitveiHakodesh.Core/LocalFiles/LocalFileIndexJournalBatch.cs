@@ -11,8 +11,9 @@ namespace KitveiHakodesh.Core.LocalFiles;
 /// now. The files inside a moved folder have no records: the index's own paths tell them. Only a folder that comes out of a place
 /// that is not indexed (the Recycle Bin, a Temp folder) is listed from the disk.</para>
 /// <para>That is for an index that stands exactly where the batch begins. One that may be further (a full crawl saw some of the
-/// changes; a batch was written and its position not saved, or half written) can hold every path the records tell of: all of them
-/// go, and every moved folder is listed from the disk. That is right whatever the index holds of the batch.</para>
+/// changes; a batch was written and its position not saved, or half written) can hold a file under any name and folder it had
+/// meanwhile, and under paths that never were (a crawl reads a folder before it moves and the one above it after). All of them go,
+/// and every moved folder is listed from the disk. That is right whatever the index holds of the batch.</para>
 /// <para>The drive goes on changing meanwhile. Every entry that was looked up must still be as the last record of the batch left it:
 /// when the journal, read on, has such an entry leaving its place (or just made), its records join the batch and it is worked out again.</para>
 /// </summary>
@@ -145,16 +146,21 @@ internal static class LocalFileIndexJournalBatch
 
         void EveryPathOnTheWay()
         {
+            // Any path made of names and folders that entries had at some moment of the batch, not all of them of one moment. Take the
+            // topmost entry in it that is not where it is now: everything above it is, so the path begins with the present path of the
+            // folder it left and the name it left there. Those are all that has to go. What is there now came there in the batch: a
+            // file has a record, a folder is listed below.
             var goneFolders = new HashSet<string>(StringComparer.Ordinal);
-            for (int i = records.Count - 1; i >= 0; i--)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (Leaves(records[i]) && tree.PathBefore(records[i]) is { } path) (records[i].IsDirectory ? goneFolders : goneFiles).Add(path);
-            }
-            plan.GoneFolders.AddRange(goneFolders.Where(source.AnyIndexed));
             seen.Clear();
             foreach (ChangeRecord record in records)
-                if (record.IsDirectory && Leaves(record) && seen.Add(record.Frn) && !tree.IsNew(record.Frn)) arrived.Add(record.Frn);
+            {
+                if (!Leaves(record)) continue;
+                ct.ThrowIfCancellationRequested();
+                if (!(record.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(record.Name)) && tree.FolderNow(record.ParentFrn) is { } folder)
+                    (record.IsDirectory ? goneFolders : goneFiles).Add(folder + "\\" + record.Name.ToLowerInvariant());
+                if (record.IsDirectory && seen.Add(record.Frn) && !tree.IsNew(record.Frn)) arrived.Add(record.Frn);
+            }
+            plan.GoneFolders.AddRange(goneFolders.Where(source.AnyIndexed));
         }
 
         var pending = new Stack<ulong>(arrived);
@@ -191,7 +197,6 @@ internal static class LocalFileIndexJournalBatch
     /// <summary>The tree when the batch began and the tree now, each only as far as it is asked for.</summary>
     private sealed class Trees
     {
-        private const ulong Ordinal = 0x0000FFFFFFFFFFFF;   // a file number without its sequence part
         private readonly string _root;
         private readonly ISource _source;
         private readonly Dictionary<ulong, Entry> _then = new();         // what left its place: the name and folder it had
@@ -235,21 +240,6 @@ internal static class LocalFileIndexJournalBatch
         public string? FilePathNow(ulong frn)
             => !_deleted.Contains(frn) && Now(frn) is { } entry && LocalFileIndexMftCrawler.IsAllowedExtension(entry.Name) ? PathOf(entry, FolderNow) : null;
 
-        /// <summary>The path an entry left with <paramref name="record"/>, by the tree of that moment: to be asked for each record that
-        /// leaves, the newest first.</summary>
-        public string? PathBefore(in ChangeRecord record)
-        {
-            var entry = new Entry(record.Name, record.ParentFrn);
-            if (!record.IsDirectory) return PathOf(entry, Folder);
-            _undone[record.Frn] = entry;
-            _foldersUndone.Clear();
-            return Folder(record.Frn);
-
-            string? Folder(ulong frn) => FolderPath(frn, _foldersUndone, folder => _undone.TryGetValue(folder, out Entry before) ? before : Now(folder));
-        }
-        private readonly Dictionary<ulong, Entry> _undone = new();
-        private readonly Dictionary<ulong, string?> _foldersUndone = new();
-
         /// <summary>The path of a folder; null when it is in (or is) a folder that is not indexed, or was not there.</summary>
         public string? FolderThen(ulong frn)
             => FolderPath(frn, _foldersThen, folder => _new.Contains(folder) ? null : _then.TryGetValue(folder, out Entry entry) ? entry : Now(folder));
@@ -272,7 +262,7 @@ internal static class LocalFileIndexJournalBatch
         {
             var way = new List<(ulong Frn, string Name)>();
             string? path = _root;
-            for (ulong at = frn; (at & Ordinal) != LocalFileIndexMftCrawler.RootFrn;)
+            for (ulong at = frn; (at & LocalFileIndexMftCrawler.RecordNumber) != LocalFileIndexMftCrawler.RootFrn;)
             {
                 if (known.TryGetValue(at, out path)) break;
                 Entry? entry = entryOf(at);

@@ -15,7 +15,6 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
     private const uint GenericRead = 0x80000000, ShareAll = 7, OpenExisting = 3, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, ListDirectory = 1;
     private const uint FsctlEnumUsnData = 0x000900B3, FsctlGetNtfsFileRecord = 0x00090068;
     private const int ErrorHandleEof = 38, ErrorNoMoreFiles = 18, FileIdBothDirectoryInfo = 10;
-    private const ulong Ordinal = 0x0000FFFFFFFFFFFF;   // a number without its sequence part
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
@@ -67,7 +66,7 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
         // enumeration below goes on over unused numbers until one is in use, however many there are.
         BitConverter.TryWriteBytes(_number, frn);
         if (!DeviceIoControl(_volume, FsctlGetNtfsFileRecord, _number, _number.Length, _record, _record.Length, out _, IntPtr.Zero)) throw Failed("FSCTL_GET_NTFS_FILE_RECORD");
-        if ((BitConverter.ToUInt64(_record, 0) & Ordinal) != (frn & Ordinal)) return null;
+        if ((BitConverter.ToUInt64(_record, 0) & LocalFileIndexMftCrawler.RecordNumber) != (frn & LocalFileIndexMftCrawler.RecordNumber)) return null;
 
         BitConverter.TryWriteBytes(_range, frn);
         if (!DeviceIoControl(_volume, FsctlEnumUsnData, _range, _range.Length, _entry, _entry.Length, out int returned, IntPtr.Zero))

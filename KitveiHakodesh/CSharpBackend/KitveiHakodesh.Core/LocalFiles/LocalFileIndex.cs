@@ -364,7 +364,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                     fullCrawlReason?.Invoke($"{letter}: no saved journal cursor (first build, or an earlier run had no journal access)");
                 }
                 // The cursor of a full crawl is taken BEFORE it reads: a file changed while the crawl runs is replayed
-                // from the journal afterwards (replaying what the crawl already saw changes nothing).
+                // from the journal afterwards. That also puts right the paths the crawl made up of a folder's name from before a
+                // rename and another's from after it (LocalFileIndexJournalBatch, for an index that may be further).
                 LocalFileIndexUsnJournal.Cursor? cursorBeforeCrawl = null;
                 try { cursorBeforeCrawl = LocalFileIndexUsnJournal.GetCurrentCursor(letter); }
                 catch { /* no USN access (non-admin / non-NTFS): the folder watcher and the daily walk keep the drive current */ }

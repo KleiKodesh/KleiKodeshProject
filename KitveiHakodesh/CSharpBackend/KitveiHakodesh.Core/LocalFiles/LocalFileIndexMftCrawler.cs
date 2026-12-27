@@ -423,8 +423,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                         uint  recLen = (uint)Marshal.ReadInt32(outBuf, offset);
                         if (recLen < 60) break;
 
-                        ulong frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8)  & 0x0000FFFFFFFFFFFF;
-                        ulong parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16) & 0x0000FFFFFFFFFFFF;
+                        ulong frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8);
+                        ulong parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16);
                         short fnLen  = Marshal.ReadInt16(outBuf, offset + 56);
                         short fnOff  = Marshal.ReadInt16(outBuf, offset + 58);
 
@@ -479,6 +479,10 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// parent chain ends at this number, not at an entry of the snapshot.</summary>
         internal const ulong RootFrn = 5;
 
+        /// <summary>The record's place in the table: a file number without its sequence part (the high 16 bits). Entries are known by
+        /// the whole number, so a file read before its folder was deleted never lands in a new folder that got the same record.</summary>
+        internal const ulong RecordNumber = 0x0000FFFFFFFFFFFF;
+
         /// <summary>
         /// The full path of <paramref name="name"/> in the folder <paramref name="parentFrn"/>, by the folders of
         /// <paramref name="snapshot"/>. Null if a folder on the way is not there (deleted)
@@ -489,7 +493,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             Dictionary<ulong, MftSnapshotEntry> snapshot, string root)
         {
             var parts = new List<string>(8) { name };
-            for (ulong folder = parentFrn; folder != RootFrn;)
+            for (ulong folder = parentFrn; (folder & RecordNumber) != RootFrn;)
             {
                 // the bound only stops a cycle: a path has at most 32,767 characters
                 if (parts.Count > 16_384 || !snapshot.TryGetValue(folder, out MftSnapshotEntry entry)) return null;
