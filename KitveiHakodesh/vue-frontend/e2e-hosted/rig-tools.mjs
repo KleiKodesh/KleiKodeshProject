@@ -11,7 +11,7 @@ import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 
-/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
+/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
   notebook: runNotebookChecks,
   'view-switch': runViewSwitch,
@@ -115,5 +115,12 @@ export function makeRigTools(log) {
     return consoleErrors
   }
 
-  return { check, waitFor, refuseGivenUp, readyPage, results }
+  /** What makes another connection to the browser on `port`, told of every window open by then; `targets`: what the browser itself says it has. */
+  function connector(chromium, port) {
+    const connectAgain = async () => { const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); refuseGivenUp(browser); return browser }
+    connectAgain.targets = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).map(({ type, url, title }) => ({ type, url, title }))
+    return connectAgain
+  }
+
+  return { check, waitFor, refuseGivenUp, connector, readyPage, results }
 }
