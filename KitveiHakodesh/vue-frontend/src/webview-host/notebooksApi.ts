@@ -10,7 +10,7 @@ export interface NotebookFile {
   exists: boolean
 }
 
-/** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed). */
+/** The document after an edit: lay it out again from `blockCount`; the caret goes in `caretBlock` (-1: nothing changed, or the caret stays: a page setup undone). */
 export interface FastDocViewEditResult {
   blockCount: number
   /** The copy's version with this edit in it (FastDocViewBlocks.version) */

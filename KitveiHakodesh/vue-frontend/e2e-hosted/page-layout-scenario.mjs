@@ -448,7 +448,7 @@ export async function runPageLayoutChecks({ page, check, waitFor, root, log, fro
 
   await check('page layout: Word opens the saved docx without repair', async () => {
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
-    if (!r.stdout.includes('yes')) { log('NOT-CHECKED page-layout word-repair: Word is not installed on this runner'); return { notChecked: 'Word is not installed on this runner' } }
+    if (!r.stdout?.includes('yes')) { log('NOT-CHECKED page-layout word-repair: Word is not installed on this runner'); return { notChecked: 'Word is not installed on this runner' } }
     const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
 try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections(1).PageSetup; "ok $($s.PageWidth) $($s.LeftMargin) columns $($s.TextColumns.Count)"; $d.Close($false) } finally { $w.Quit() }`
     const o = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 180_000 })
@@ -522,7 +522,7 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $s = $d.Sections
     }
     // Word's pages for the same document, logged beside ours (when Word is on the runner)
     const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "if (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Winword.exe' -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"], { encoding: 'utf8' })
-    if (r.stdout.includes('yes')) {
+    if (r.stdout?.includes('yes')) {
       const ps = `$w = New-Object -ComObject Word.Application; $w.Visible = $false; $w.DisplayAlerts = 0
 try { $d = $w.Documents.Open('${keepFile}', $false, $true, $false); $d.Repaginate()
 foreach ($i in 1,2) { $t = $d.Tables($i); "WORDTABLE $i before $($t.Range.Previous(4,1).Information(3)) first $($t.Rows(1).Range.Information(3)) last $($t.Rows($t.Rows.Count).Range.Information(3))" }

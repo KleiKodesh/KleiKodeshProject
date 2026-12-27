@@ -470,7 +470,7 @@ public sealed class FastDocViewEditResult
     public int BlockCount { get; set; }
     /// <summary>The copy's version with this edit in it (<see cref="FastDocViewBlocks.Version"/>).</summary>
     public int Version { get; set; }
-    /// <summary>The block the change is in (undo / redo: where it was undone), -1 when nothing changed.</summary>
+    /// <summary>The block the change is in; undo / redo: the caret's. -1: nothing changed, or an undone / redone step that leaves the caret where it is (a page setup, columns).</summary>
     public int CaretBlock { get; set; } = -1;
     /// <summary>"insertTable" / "table" / "splitCell" / "deleteBeside": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
     public int CaretOffset { get; set; }
@@ -1119,7 +1119,7 @@ public sealed partial class FastDocViewOpenDocuments
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
             return new FastDocViewEditResult
             {
-                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset,
+                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret?.Offset ?? outcome.CaretOffset,
                 SelectionStartBlock = undone?.SelectedFrom?.Block, SelectionStartOffset = undone?.SelectedFrom?.Offset, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced,
@@ -1212,7 +1212,7 @@ public sealed partial class FastDocViewOpenDocuments
             }
         }
         undone = all;
-        return all?.Caret.Block ?? -1;
+        return all?.Caret?.Block ?? -1;
 
         bool Made()
         {
