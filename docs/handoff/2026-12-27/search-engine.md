@@ -13,6 +13,8 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
 - Say which program a statement is about: the engine, the code for Otzaria, or Kitvei HaKodesh.
 - **An FST walk has a limit of best matches, everywhere, by default** (2,000 forms a word, 0 = none, one cap for the whole
   index, the closest and the typed word kept, result marked truncated). More results = an option, off by default.
+- **A regex limited to one book is never capped** (user, 2026-12-27): it finds, and performs, as if the regex ran over the
+  book's lines directly. Line regex and word regex alike. A wider scope keeps the limit above.
 - **Hits are never capped or lost by scoring**: it only sets the order; all reachable by scrolling, same total.
 - **Doing the same work twice is a bug.** Cores must not hide work that need not be done.
 - New over old: the old code is deleted in the same change; no fallbacks, no switches.
