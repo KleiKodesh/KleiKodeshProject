@@ -17,15 +17,14 @@ reported at every stage. Whoever works updates this file at the end of each stag
 | 9 | After the release | NEXT, see "What is left" |
 
 ## What is left (in order, one at a time)
-1. Post the Hebrew comments: drafts in `posts-035.md`. Check each point against tag v0.3.5 first. On #72 answer Y-PLONI too:
-   - [18:13 UTC](https://github.com/Otzaria/SeforimSearchEngine/issues/72#issuecomment-8127121512): asked for the library's df78f24 in 0.3.5: it is in.
-   - [18:47 UTC](https://github.com/Otzaria/SeforimSearchEngine/issues/72#issuecomment-8127803497): their decision: notes stay inside the line (`textParts: true`);
-     the cost of `withNotes` in a regex is known and accepted, not blocking. So no work on separate note books.
-   - #76 is closed already; the comment only tells how to use it.
+1. DONE (22:20): posted, each point checked against v0.3.5:
+   [#72](https://github.com/Otzaria/SeforimSearchEngine/issues/72#issuecomment-8129290052) (answers both messages of Y-PLONI) and
+   [#76](https://github.com/Otzaria/SeforimSearchEngine/issues/76#issuecomment-8129290271). Told them plainly: the regex times are of an index
+   without notes in the line, the gain with `textParts: true` is not measured, items 2 and 4 of #72 not measured again, 22 open.
 2. Kitvei HaKodesh: move the pin `KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` from dfc94baa (v0.3.4) to 02984a35, the
    commit with green native-windows (the tag's own commit only adds hashes; no native-windows run was seen on it). Check what the app must
    change for ABI 99 (`scanThreads` removed, one-book regex step), then branch-check, and tell the user.
-3. Watch Otzaria/SeforimSearchEngine for new issues and comments.
+3. Watch Otzaria/SeforimSearchEngine for new issues and comments: hourly task set (Sunday-Thursday), in the session that took over (22:03).
 4. Later, slowly, each discussed with the user first: `search-engine-audits.md`; speed left: the two slower regexes of row 7.
 
 ## Where the code is
