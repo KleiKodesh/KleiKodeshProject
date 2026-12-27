@@ -409,7 +409,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
         await waitFor('the text has the focus again', () => page.evaluate(() => !!document.activeElement?.closest('[contenteditable="true"]')), 5_000, 20)
         await page.keyboard.type('ארבע', { delay: 20 })      // typed while it saves
         await release()
-        await d.answer('extra')                          // asked again: these are in no file
+        await sleep(500)
+        await d.noDialog('after a save with more typed meanwhile')      // it stays open, as VS Code's (doHandleCloseConfirmation: `return editor.isDirty()`)
+        must(await d.tab(second), 'closed with letters in no file')
+        await d.closeTab(second)
+        await d.answer('extra')                          // these are in no file
         await d.onDisk(held, 'ארבע', 'what was typed after the answer')
         await release()
         await d.closed(second)
@@ -449,6 +453,35 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.closed(tab)
       must(savedText(cut) === BASE, `the file holds "${savedText(cut)}"`)
       return 'asked, the file as it was'
+    })
+    await d.checkAlone('own file: two unsaved files closed together: Enter answers "Save all", both are written', async () => {
+      const files = [makeDocx('ראשון.docx'), makeDocx('שני.docx')]
+      const tab = await d.open(files[0])
+      await d.drawn(false, 'the first')
+      await d.startEditing()
+      await d.type('אלף')
+      await page.evaluate(([i, p]) => window.__khTest.tabStore.openSplitPane(i, { route: '/fast-doc-view', title: 'שני', localFileName: 'שני.docx', localFilePath: p }), [tab, files[1]])
+      const pane = page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root]):visible')
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+      await waitFor('both in editing mode', async () => await pane.count() === 2, 30_000)
+      // the second pane's text is the one without the first's letters
+      await pane.filter({ hasNotText: 'אלף' }).locator('[data-fast-doc-view-text-root]').first().click()
+      await page.keyboard.press('Control+End')
+      await d.idle()
+      await page.keyboard.type('בית', { delay: 20 })
+      await d.closeTab(tab)
+      const buttons = page.locator('.dlg-btn:visible')
+      await waitFor('the question', async () => await buttons.count() > 0, 15_000)
+      const order = await buttons.evaluateAll((all) => all.map((one) => one.dataset.answer))
+      must(order.join() === 'extra,confirm,cancel', `the buttons: ${order}`)
+      must(await page.evaluate(() => document.activeElement?.dataset.answer) === 'extra', 'the first button does not have the focus')
+      if (process.env.RIG_SHOT) await page.screenshot({ path: process.env.RIG_SHOT })
+      await page.keyboard.press('Enter')
+      await d.closed(tab)
+      const saved = files.map(savedText)
+      must(saved[0].includes('אלף') && saved[1].includes('בית'), `the files hold ${JSON.stringify(saved)}`)
+      await d.nothingUnsaved()
+      return saved.join(' / ')
     })
     await d.checkAlone('own file: opened again while its close still drops the edits: the file as it is on the disk', async () => {
       const dropped = makeDocx('נסגר ונפתח.docx')

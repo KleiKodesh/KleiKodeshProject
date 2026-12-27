@@ -25,10 +25,10 @@ import { useTabStore } from './tabStore'
 
 /** A .docx whose save the test ends itself. */
 function documentIn(tabId: string, key = `${tabId}.docx`) {
-  const file = { unsaved: true, saving: null as Promise<void> | null, end: () => {}, discarded: () => {} }
+  const file = { unsaved: true, saving: null as Promise<void> | null, end: () => {}, discarded: () => {}, onSave: async () => true }
   useBookViewStore().registerDocumentGuard(tabId, {
     key, title: key, hasUnsavedChanges: () => file.unsaved, pendingSave: () => file.saving,
-    savesByItself: () => false, save: async () => true, discard: async () => { file.discarded(); file.unsaved = false },
+    savesByItself: () => false, save: () => file.onSave(), discard: async () => { file.discarded(); file.unsaved = false },
   })
   return Object.assign(file, {
     /** Ctrl+S: running until `end`; `written`: the file holds everything then. */
@@ -148,17 +148,41 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     expect([isOpen(), isOpen(other), asked()]).toEqual([true, false, true])
   })
 
-  it('Save answered, and a letter typed while it saves: asked again, never thrown away', async () => {
+  const save = () => useBookViewStore().savePdfClosePending()
+  it('Save answered, and a letter typed while it saves: the tab stays, not asked again (doHandleCloseConfirmation: veto while dirty)', async () => {
     const file = documentIn(id)
     const discard = vi.spyOn(file, 'discarded')
     tabs.closeTab(id, false, true)
-    const question = useBookViewStore().takePdfClosePending()!
-    expect(await useBookViewStore().saveUnsaved(question.tabId!)).toBe(true)      // `unsaved` stays: the letter
-    question.saved!()
-    expect([isOpen(), asked(), discard.mock.calls.length]).toEqual([true, true, 0])
+    await save()      // `unsaved` stays: the letter
+    expect([isOpen(), asked(), discard.mock.calls.length]).toEqual([true, false, 0])
+    tabs.closeTab(id, false, true)
     file.unsaved = false
-    useBookViewStore().takePdfClosePending()!.saved!()
+    await save()
     expect([isOpen(), asked(), discard.mock.calls.length]).toEqual([false, false, 0])
+  })
+  it('Close All: "Save all" saves each file, one that fails is asked about alone, and nothing closes before', async () => {
+    const other = tabs.openTab({ route: '/fast-doc-view', title: 'c', localFilePath: 'C:\\c.docx' }).id
+    const [first, second] = [documentIn(id), documentIn(other)]
+    const saves: string[] = []
+    first.onSave = async () => { saves.push('first'); throw new Error('the disk is full') }
+    second.onSave = async () => { saves.push('second'); second.unsaved = false; return true }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    tabs.closeAllTabs()
+    expect(useBookViewStore().pdfClosePending?.tabTitles).toEqual([`${id}.docx`, `${other}.docx`])
+    await save()
+    expect([saves, isOpen(), isOpen(other), useBookViewStore().pdfClosePending?.tabTitles]).toEqual([['first', 'second'], true, true, [`${id}.docx`]])
+    first.onSave = async () => { first.unsaved = false; return true }
+    await save()
+    expect([asked(), tabs.tabs.map((one) => one.route)]).toEqual([false, ['/']])
+  })
+  it('both panes of a split tab: "Save all", and what is unsaved still keeps it open', async () => {
+    tabs.openSplitPane(id, { route: '/fast-doc-view', title: 'b', localFilePath: 'C:\\b.docx' })
+    const [host, pane] = [documentIn(id), documentIn(tabs.splitPaneOf(id)!.id)]
+    host.onSave = async () => { host.unsaved = false; return true }
+    tabs.closeTab(id, false, true)
+    expect(useBookViewStore().pdfClosePending?.tabIds.length).toBe(2)
+    await save()
+    expect([isOpen(), asked(), host.unsaved, pane.unsaved]).toEqual([true, false, false, true])
   })
 
   it('one question for a tab closed again, alone or with others, while it is up', () => {
@@ -181,6 +205,19 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     useBookViewStore().resolvePdfCloseConfirm(true)
     expect([isOpen(), isOpen(other), asked(), tabs.tabs.map((one) => one.route)]).toEqual([false, false, false, ['/']])
   })
+  it('the same close asked twice while the question is up does it once: all tabs, a window', () => {
+    documentIn(id)
+    for (let i = 0; i < 3; i++) tabs.closeAllTabs()
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    expect([asked(), tabs.tabs.map((one) => one.route)]).toEqual([false, ['/']])
+
+    const inWindow = tabs.openTab({ route: '/fast-doc-view', title: 'w', localFilePath: 'C:\\w.docx', windowKey: 'second' }).id
+    const beside = tabs.openTab({ route: '/settings', title: 'x', windowKey: 'second' }).id
+    documentIn(inWindow)
+    for (let i = 0; i < 3; i++) tabs.closeWindow('second')
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    expect([asked(), isOpen(inWindow), isOpen(beside), tabs.tabs.map((one) => one.route)]).toEqual([false, false, false, ['/']])
+  })
   it('the same after Save, and none of them when it is cancelled', async () => {
     const file = documentIn(id)
     tabs.closeTab(id, false, true)
@@ -190,7 +227,7 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     tabs.closeTab(id, false, true)
     tabs.closeAllTabs()
     file.unsaved = false
-    useBookViewStore().takePdfClosePending()!.saved!()
+    await save()
     expect([isOpen(), asked(), tabs.tabs.map((one) => one.route)]).toEqual([false, false, ['/']])
   })
   it('a close behind the question about leaving a PDF asks about a .docx the tab holds too', () => {

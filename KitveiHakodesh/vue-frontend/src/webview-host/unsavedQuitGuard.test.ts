@@ -20,12 +20,7 @@ describe('quitting with unsaved edits', () => {
     })
     return file
   }
-  /** "Save" in the question, as WindowOverlays.vue pdfCloseSave does it. */
-  async function save() {
-    const pending = useBookViewStore().takePdfClosePending()!
-    const isSaved = await useBookViewStore().saveUnsaved(pending.tabId!)
-    ;(isSaved ? pending.saved ?? pending.proceed : pending.cancelled)?.()
-  }
+  const save = () => useBookViewStore().savePdfClosePending()
   beforeEach(() => {
     setActivePinia(createPinia())
     posted = []
@@ -33,17 +28,27 @@ describe('quitting with unsaved edits', () => {
     installUnsavedQuitGuard()
   })
 
-  it('a letter typed while "Save" saves is asked about, not dropped', async () => {
+  it('a letter typed while "Save" saves keeps the app open, not asked again; the next X asks', async () => {
     const file = documentIn('a.docx')
     expect(press()).toBe('asked')
     let saved = save()
     file.end(true)                                // written, and a letter came meanwhile
     await saved
-    expect([asked(), confirmed(), file.discarded]).toEqual([['a.docx'], 0, 0])
+    expect([asked(), confirmed(), file.discarded]).toEqual([null, 0, 0])
+    expect([press(), asked()]).toEqual(['asked', ['a.docx']])
     saved = save()
     file.end(false)
     await saved
     expect([asked(), confirmed(), file.discarded]).toEqual([null, 1, 0])
+  })
+  it('several files: "Save all" saves each, then closes', async () => {
+    const files = [documentIn('a.docx'), documentIn('b.docx')]
+    press()
+    expect(asked()).toEqual(['a.docx', 'b.docx'])
+    const saved = save()
+    for (const file of files) { await vi.waitFor(() => expect(file.saves).toBe(1)); file.end(false) }
+    await saved
+    expect([confirmed(), files.map(({ discarded }) => discarded)]).toEqual([1, [0, 0]])
   })
   it('a save that failed keeps the app open', async () => {
     const file = documentIn('a.docx')

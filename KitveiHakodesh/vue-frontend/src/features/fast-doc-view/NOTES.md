@@ -261,13 +261,14 @@ later. Different odd and even is a command (`w:evenAndOddHeaders`), together wit
 | One editor closed, its save running | `handleCloseConfirmation`: awaits `joinPendingSave()`, no limit of time, nothing drawn; asks then only if still dirty | `tabStore.ts` `waitsForSave`, then `guardPdfClose`; a split tab waits for both panes' saves |
 | The editor left the group meanwhile | `contains(editor, strictEquals)`: nothing more | the tab gone, in another window, or showing something else: nothing more |
 | Closed again meanwhile | each call awaits, one question (`mapEditorToPendingConfirmation`) | the second joins the first; a later close, also of more tabs, waits for the question that is up and goes on after its answer (`askedAbout`) |
-| "Save" answered | `doHandleCloseConfirmation`: `return editor.isDirty()`, not closed while dirty | closed as any other: what was typed while it saved is asked about |
-| A save that takes long | `doSave` shows its progress after 3 s | nothing shows it |
+| "Save" answered, and something typed while it saved, or it failed | `doHandleCloseConfirmation`: `return editor.isDirty()`, stays open, not asked again; Close All alone asks about what is left (`editorActions.ts` `AbstractCloseAllAction`) | the same (`tabStore.ts` `guardPdfClose`, `asksAgain`) |
+| Several files unsaved | `abstractFileDialogService.ts` `showSaveConfirm`: Save All, Don't Save, Cancel; the first is the default (`dialogMainUtils.ts`) | the same (`WindowOverlays.vue`) |
+| A save that takes long | `doSave` shows its progress after 3 s | nothing shows it: open, to be done |
 | A short auto-save delay | `isSaving`: neither waits nor asks | AutoSave on: waits for the save that runs, and asks about what is in none |
 | Several closed at once | `closeEditors`: `waitForSave` only for one | asked without waiting |
 | Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
 | A key pressed just before | in the model at once: dirty | it may wait in the editor for its caret (`FastDocViewEditorHooks.isBusy`): the close waits till it is given, then asks |
-| The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts`: the same, but "Save" that left a letter asks again; a failed one keeps the app open. No quit without a question (hot exit) |
+| The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts`: the same. No quit without a question (hot exit) |
 
 Unsaved is: edits the service told of, edits it has not answered yet, and letters the editor still holds. The letters are counted; a save or a flush
 marks them sent, else a timer a second after the last one, never while a save or an edit is in the way or an IME holds a word.

@@ -21,6 +21,8 @@ const props = defineProps<{
    * 'extra' (its safe, blue action) so a stray Enter never throws the work away.
    */
   enterAction?: 'confirm' | 'extra' | 'cancel'
+  /** The extra button first, then the confirm, Cancel last: the order of VS Code's question about unsaved files (dialogMainUtils.ts: the first button is the default, Cancel the last). */
+  extraFirst?: boolean
   /** The button Enter answers gets the focus (Tab then goes on from it), given back at the end: no key reaches what had it. */
   takeFocus?: boolean
   /** No red אישור button: a message with only the extra and cancel actions (e.g. "נסה שוב" / "סגירה"). */
@@ -68,9 +70,11 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
     <template #actions>
       <!-- Cancel first, then the extra (safe, accent) choice, then the destructive confirm. -->
       <div ref="actions" class="dlg-actions">
+        <button v-if="extraFirst && extraLabel" class="dlg-btn primary" data-answer="extra" @click="emit('extra')">{{ extraLabel }}</button>
+        <button v-if="extraFirst" class="dlg-btn danger" data-answer="confirm" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
         <button class="dlg-btn" data-answer="cancel" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
-        <button v-if="extraLabel" class="dlg-btn primary" data-answer="extra" @click="emit('extra')">{{ extraLabel }}</button>
-        <button v-if="!noConfirm" class="dlg-btn" data-answer="confirm" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
+        <button v-if="extraLabel && !extraFirst" class="dlg-btn primary" data-answer="extra" @click="emit('extra')">{{ extraLabel }}</button>
+        <button v-if="!noConfirm && !extraFirst" class="dlg-btn" data-answer="confirm" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
       </div>
     </template>
   </DialogShell>

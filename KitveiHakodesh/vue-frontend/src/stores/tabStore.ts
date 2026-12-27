@@ -1646,7 +1646,7 @@ export const useTabStore = defineStore('tabs', () => {
     const closing = tabsIn(windowKey)
     // Their second panes go too (reconcileSplitPanes): their unsaved PDF edits ask with them.
     const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
-    if (guardPdfClose([...closing, ...panes], () => closeAllTabs(windowKey))) return
+    if (guardPdfClose([...closing, ...panes], () => closeAllTabs(windowKey), { asksAgain: true })) return
     for (const pane of panes) releasePdfCloseState(pane.id)
     for (const tab of closing) {
       releasePdfCloseState(tab.id)
@@ -1678,15 +1678,17 @@ export const useTabStore = defineStore('tabs', () => {
    *
    * The dirty check asks the tab's live PDF viewer (its registered bridge); a tab
    * whose page is not mounted has nothing unsaved.
+   *
+   * After "Save", what is unsaved still (a letter typed meanwhile, a save that failed) keeps the tabs open, with no second question (editorGroupView.ts
+   * doHandleCloseConfirmation: `return editor.isDirty()`). `asksAgain`: Close All alone asks about those (editorActions.ts AbstractCloseAllAction, "Finally close all editors").
    */
-  function guardPdfClose(candidates: Tab[], retry: () => void, leavingOnly = false): boolean {
+  function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false } = {}): boolean {
     const bookViewStore = useBookViewStore()
     const closing = candidates.map((t) => t.id)
     // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
     const documentsOf = (t: Tab): DocumentGuard[] => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
-    const dirty = candidates.filter(
-      (t) => !approvedPdfClose.has(t.id) && (bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0),
-    )
+    const isDirty = (t: Tab) => bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0
+    const dirty = candidates.filter((t) => !approvedPdfClose.has(t.id) && isDirty(t))
     if (dirty.length === 0) return false
     // the question about them is up already: its answer is this close's too, which then goes on (editorGroupView.ts mapEditorToPendingConfirmation).
     // Not when that one asks only about leaving a PDF and this one closes a .docx held behind it as well.
@@ -1708,24 +1710,25 @@ export const useTabStore = defineStore('tabs', () => {
     const goOn = () => { for (const one of [retry, ...round.joined]) one() }
     bookViewStore.requestPdfCloseConfirm(
       toSave.flatMap(({ titles }) => titles),
-      () => {
-        answered()
-        for (const t of dirty) approvedPdfClose.add(t.id)
-        try {
-          goOn()
-        } finally {
-          // The re-run is synchronous; anything still approved afterwards was
-          // NOT closed by it (e.g. the tab moved panes while the dialog was
-          // up and the recomputed close set no longer includes it). A stale
-          // approval would let a later dirty close of that tab skip the
-          // prompt entirely — release the whole round.
-          for (const t of dirty) approvedPdfClose.delete(t.id)
-        }
+      toSave.map(({ id }) => id),
+      {
+        proceed: () => {
+          answered()
+          for (const t of dirty) approvedPdfClose.add(t.id)
+          try {
+            goOn()
+          } finally {
+            // The re-run is synchronous; anything still approved afterwards was
+            // NOT closed by it (e.g. the tab moved panes while the dialog was
+            // up and the recomputed close set no longer includes it). A stale
+            // approval would let a later dirty close of that tab skip the
+            // prompt entirely — release the whole round.
+            for (const t of dirty) approvedPdfClose.delete(t.id)
+          }
+        },
+        saved: () => { answered(); if (asksAgain || !dirty.some(isDirty)) goOn() },
+        cancelled: answered,
       },
-      toSave.length === 1 ? toSave[0]!.id : null,
-      answered,
-      // saved: closed as any other, never "without saving" - a letter typed while it was saved is asked about (doHandleCloseConfirmation: SAVE is a veto while dirty)
-      () => { answered(); goOn() },
     )
     return true
   }
@@ -1760,7 +1763,7 @@ export const useTabStore = defineStore('tabs', () => {
   /** The same guard for a tab that stays open but leaves its PDF (switch tab, navigate, Back). */
   function guardPdfLeave(tabId: string, retry: () => void): boolean {
     const tab = tabs.value.find((t) => t.id === tabId)
-    return !!tab && guardPdfClose([tab], retry, true)
+    return !!tab && guardPdfClose([tab], retry, { leavingOnly: true })
   }
 
   /** Post-close cleanup shared by every close path. */

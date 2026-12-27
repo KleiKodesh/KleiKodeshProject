@@ -9,8 +9,8 @@ import { useBookViewStore } from '@/stores/bookViewStore'
  * 'unsavedQuitConfirmed' is posted (nothing unsaved any more, or Close without saving). Nothing unsaved: 'clean'.
  *
  * VS Code (electron-browser/workingCopyBackupTracker.ts): `onBeforeShutdownWithModified` saves what AutoSave would save, and asks about what is left;
- * `confirmBeforeShutdown` keeps the app open when "Save" did not save everything. Here "Save" asks once more instead, about what is left
- * (a letter typed while it saved); a save that failed keeps the app open.
+ * `confirmBeforeShutdown` keeps the app open when "Save" did not save everything (a letter typed
+ * while it saved, a save that failed).
  */
 export function installUnsavedQuitGuard(): void {
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
@@ -33,15 +33,13 @@ export function installUnsavedQuitGuard(): void {
     if (bookView.pdfClosePending) return
     bookView.requestPdfCloseConfirm(
       [...new Set(dirtyIds.flatMap((id) => bookView.unsavedTitles(id)))],
-      () => {
+      dirtyIds,
+      { proceed: () => {
         // Closing without saving gives the edits up: their recovery drafts go too (a Save already cleared its own).
         void Promise.all(dirtyIds.map((id) => bookView.discardUnsaved(id)))
           .catch((error) => console.error('[quit] dropping the unsaved edits failed', error))
           .finally(quit)
-      },
-      dirtyIds.length === 1 ? dirtyIds[0]! : null,
-      undefined,
-      ask,
+      }, saved: () => { if (bookView.unsavedTabIds().length === 0) quit() } },
     )
   }
   /** What saves itself is being saved, before anything is asked. */

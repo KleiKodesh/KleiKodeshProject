@@ -2,5 +2,6 @@
   "unsavedDesc": "השינויים לא נשמרו ויאבדו אם תסגור.",
   "unsavedTitle": "שינויים שלא נשמרו",
   "closeWithoutSaving": "אל תשמור",
-  "save": "שמירה"
+  "save": "שמירה",
+  "saveAll": "שמירת הכול"
 }

@@ -55,7 +55,7 @@ const isFocusWindow = computed(() => overlayKey.value === windowKey)
 // (quit) or a tab with no window shows in the focused one. Exactly one window shows it.
 const pdfClosePending = computed(() => bookViewStore.pdfClosePending)
 const closePromptKey = computed(() => {
-  const tabId = pdfClosePending.value?.tabId
+  const { tabIds = [] } = pdfClosePending.value ?? {}, tabId = tabIds.length === 1 ? tabIds[0] : null
   const key = tabId ? (tabStore.tabs.find((tab) => tab.id === tabId)?.windowKey ?? '') : ''
   return tabId && visibleKeys.value.includes(key) ? key : focusKey.value
 })
@@ -66,28 +66,6 @@ const pdfCloseDesc = computed(() => {
   const titles = (pdfClosePending.value?.tabTitles ?? []).filter(Boolean)
   return [...titles.map((title) => `• ${title}`), t('app.unsavedDesc')].join('\n')
 })
-
-// Save from the unsaved-changes dialog: the tab's PDF viewer (a dirty one is mounted) or
-// its held .docx edits. Saved: the close /
-// navigation goes on; not saved (cancelled Save As, failed write): the tab stays as it is.
-const pdfSaveBusy = ref(false)
-
-async function pdfCloseSave() {
-  if (pdfSaveBusy.value) return
-  const pending = bookViewStore.takePdfClosePending()
-  if (!pending?.tabId) return
-  pdfSaveBusy.value = true
-  try {
-    const isSaved = await bookViewStore.saveUnsaved(pending.tabId).catch((error) => {
-      console.error('[unsaved] saving before the close failed', error)
-      return false
-    })
-    const next = isSaved ? pending.saved ?? pending.proceed : pending.cancelled
-    next?.()
-  } finally {
-    pdfSaveBusy.value = false
-  }
-}
 </script>
 
 <template>
@@ -112,12 +90,13 @@ async function pdfCloseSave() {
     :title="t('app.unsavedTitle')"
     :desc="pdfCloseDesc"
     :confirm-label="t('app.closeWithoutSaving')"
-    :extra-label="pdfClosePending.tabId ? t('app.save') : undefined"
-    :enter-action="pdfClosePending.tabId ? 'extra' : 'cancel'"
+    :extra-label="t(pdfClosePending.tabTitles.length > 1 ? 'app.saveAll' : 'app.save')"
+    enter-action="extra"
+    extra-first
     take-focus
     @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
     @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
-    @extra="pdfCloseSave"
+    @extra="bookViewStore.savePdfClosePending()"
   />
 </template>
 

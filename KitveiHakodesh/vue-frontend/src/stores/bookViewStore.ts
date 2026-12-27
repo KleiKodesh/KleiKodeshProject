@@ -589,28 +589,32 @@ export const useBookViewStore = defineStore('bookView', () => {
    * the first.
    */
   const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void }[]
+    { tabTitles: string[]; tabIds: string[]; proceed: () => void; saved: () => void; cancelled: () => void }[]
   >([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
 
-  /** `tabId` - set when the request is about exactly ONE dirty tab, enabling
-   *  the dialog's Save action (save that tab, then `saved`: the close once more, which asks about what came after the save;
-   *  without it, `proceed`). `cancelled`: also when that save did not go through. */
-  function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void, saved?: () => void) {
-    pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled, saved })
+  /**
+   * Asks about `tabTitles`: Save (Save all), Don't save, Cancel (VS Code: abstractFileDialogService.ts showSaveConfirm). `tabIds`: the tabs Save saves; `saved`: they were all tried,
+   * who asked looks what is unsaved still; `proceed`: without saving.
+   */
+  function requestPdfCloseConfirm(tabTitles: string[], tabIds: string[], { proceed, saved, cancelled = () => {} }: { proceed: () => void; saved: () => void; cancelled?: () => void }) {
+    pdfClosePendingQueue.value.push({ tabTitles, tabIds, proceed, saved, cancelled })
   }
 
+  /** The answer to the head: true without saving, false cancelled. */
   function resolvePdfCloseConfirm(confirmed: boolean) {
     const pending = pdfClosePendingQueue.value.shift()
-    if (confirmed && pending) pending.proceed()
-    else pending?.cancelled?.()
+    if (confirmed) pending?.proceed()
+    else pending?.cancelled()
   }
 
-  /** Dequeue the head WITHOUT resolving — the save-as flow needs to hold the
-   *  `proceed` callback across an async save and only then invoke it. */
-  function takePdfClosePending() {
-    return pdfClosePendingQueue.value.shift() ?? null
+  /** The answer Save: each of its tabs saved, one after the other; one that fails tells why itself, and does not stop the others. */
+  async function savePdfClosePending(): Promise<void> {
+    const pending = pdfClosePendingQueue.value.shift()
+    if (!pending) return
+    for (const id of pending.tabIds) await saveUnsaved(id).catch((error) => console.error('[unsaved] saving before the close failed', error))
+    pending.saved()
   }
 
   return {
@@ -628,7 +632,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     pdfClosePending,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,
-    takePdfClosePending,
+    savePdfClosePending,
     toolbarVisible,
     toolbarPosition,
     getToolbarVisible,
