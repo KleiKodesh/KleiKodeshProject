@@ -484,10 +484,16 @@ export const useTabStore = defineStore('tabs', () => {
 
   const activeTabId = computed<string>({
     get: () => activeIdIn(focusedWindow.value) || activeIdIn(''),
+    /**
+     * The one way another tab takes a window's place (a click, a tab just opened, moved in or come from another program). The tab shown there unmounts:
+     * its unsaved PDF edits ask first. After Cancel it stays shown, and a tab just opened waits in the strip.
+     */
     set: (target) => {
       // A split tab's second pane is shown by activating its host.
       const id = tabs.value.find((t) => t.id === target)?.splitOf ?? target
       const windowKey = windowOf(id)
+      const leaving = activeIdIn(windowKey)
+      if (leaving && leaving !== id && guardPageGone(leaving, () => switchTab(id))) return
       activeByWindow.value = { ...activeByWindow.value, [windowKey]: id }
       focusedWindow.value = windowKey
     },
@@ -512,9 +518,9 @@ export const useTabStore = defineStore('tabs', () => {
     const tab = tabs.value.find((t) => t.id === tabId)
     if (!tab) return ''
     const from = tab.windowKey ?? ''
-    const to = toWindow ?? freeWindowKey()
-    if (from === to) return to
+    if (from === toWindow) return from
     if (guardPageGone(tabId, () => moveTabToWindow(tabId, toWindow, position))) return ''
+    const to = toWindow ?? freeWindowKey()
     // One change of the list, never "removed, then added": the tab's file registration (tabFileRegistrations, which
     // sees every change on its own) would take a removal as the tab going away and release its file - a moved PDF
     // tab then got 404 for its own file in the new window.
@@ -530,9 +536,9 @@ export const useTabStore = defineStore('tabs', () => {
     const before = position >= 0 && position < inTarget.length ? inTarget[position] : undefined
     rest.splice(before ? rest.indexOf(before) : rest.length, 0, moved)
     tabs.value = rest
-    if (!(to in activeByWindow.value)) activeByWindow.value = { ...activeByWindow.value, [to]: tabId }      // a new window, there even before it is answered
+    if (!(to in activeByWindow.value)) activeByWindow.value = { ...activeByWindow.value, [to]: tabId }      // (a new window)
     leaveWindowIfEmpty(from, tabId)
-    switchTab(tabId)
+    activeTabId.value = tabId
     return to
   }
 
@@ -1620,8 +1626,8 @@ export const useTabStore = defineStore('tabs', () => {
     if (!('windowKey' in partial) && focusedWindow.value !== '') tab.windowKey = focusedWindow.value
     if (tab.windowKey === '') delete tab.windowKey
     tabs.value.push(tab)
+    activeTabId.value = tab.id
     recordNavigation(tab)
-    switchTab(tab.id)
     return tab
   }
 
@@ -1674,18 +1680,12 @@ export const useTabStore = defineStore('tabs', () => {
     return patch
   }
 
-  /** Every way to another tab comes here (a click, a tab just opened or moved in): "Cancel" stays, and a tab just opened waits in the strip. */
   function switchTab(id: string) {
     // Keep the array in stable tab-strip order — do NOT reorder on switch.
     // Sequential navigation (Ctrl+Tab, swipe) cycles by index, which only works
     // if a tab keeps its position; MRU reordering made "next" oscillate between
     // the two most-recent tabs instead of advancing through the list.
-    const tab = tabs.value.find((t) => t.id === id)
-    if (!tab) return
-    // The tab shown now in that window unmounts: its unsaved PDF edits ask first.
-    const leaving = activeIdIn(windowOf(id))
-    if (leaving && leaving !== id && guardPageGone(leaving, () => switchTab(id))) return
-    activeTabId.value = id
+    if (tabs.value.some((t) => t.id === id)) activeTabId.value = id
   }
 
   function closeAllTabs(windowKey = focusedWindow.value) {
@@ -1819,7 +1819,7 @@ export const useTabStore = defineStore('tabs', () => {
     return true
   }
 
-  /** The same guard for a tab that stays open but leaves its PDF (switch tab, navigate, Back). */
+  /** The same guard for a tab that stays open but leaves its PDF (navigate, Back). */
   function guardPdfLeave(tabId: string, retry: () => void): boolean {
     const tab = tabs.value.find((t) => t.id === tabId)
     return !!tab && guardPdfClose([tab], retry, { leavingOnly: true })
@@ -1827,8 +1827,7 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** The same for a tab whose whole page goes, its second pane's with it (another tab shown, the tab moved to another window). */
   function guardPageGone(tabId: string, retry: () => void): boolean {
-    const going = withPanes([tabId]).flatMap((id) => tabs.value.find((t) => t.id === id) ?? [])
-    return guardPdfClose(going, retry, { leavingOnly: true })
+    return guardPdfClose(tabs.value.filter((t) => t.id === tabId || t.splitOf === tabId), retry, { leavingOnly: true })
   }
 
   /** Post-close cleanup shared by every close path. */
@@ -1973,9 +1972,6 @@ export const useTabStore = defineStore('tabs', () => {
   }
 
   function applyTabPatch(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
-    // A PDF tab moving to another document or page type: its unsaved edits ask first.
-    const leavingPdf =
-      tab.route === '/pdf-view' && ((patch.route !== undefined && patch.route !== tab.route) || changesIdentity(tab, patch))
     const remounts = (patch.route !== undefined && patch.route !== tab.route) || patch.navNonce !== undefined || changesIdentity(tab, patch)
     const isRestoring = restoringLocation
     if (remounts && useBookViewStore().afterReplaces([tab.id], () => {
@@ -1984,7 +1980,8 @@ export const useTabStore = defineStore('tabs', () => {
       restoringLocation = isRestoring
       try { applyTabPatch(now, patch) } finally { restoringLocation = false }
     })) return
-    if (leavingPdf && guardPdfLeave(tab.id, () => applyTabPatch(tab, patch))) return
+    // A PDF tab moving to another document or page type, or showing its file anew (AppPageView.vue pageKey): its unsaved edits ask first.
+    if (remounts && tab.route === '/pdf-view' && guardPdfLeave(tab.id, () => applyTabPatch(tab, patch))) return
     const navigating = isNavigationPatch(patch)
     if (navigating) leaveLocation(tab.id)
     const changesPage = patch.route !== undefined && patch.route !== tab.route
@@ -2147,7 +2144,7 @@ export const useTabStore = defineStore('tabs', () => {
     const before = position >= 0 && position < visible.length ? visible[position] : undefined
     const at = before ? tabs.value.indexOf(before) : tabs.value.length
     tabs.value.splice(at < 0 ? tabs.value.length : at, 0, tab)
-    switchTab(tab.id)
+    activeTabId.value = tab.id
     markAccessed(tab.id)
     if (isHistoryWorthy(tab)) pushLocation(tab.id, locationFromTab(tab, nextRecentStamp(), capturePosition(tab)))
     return tabs.value.find((t) => t.id === tab.id) ?? tab

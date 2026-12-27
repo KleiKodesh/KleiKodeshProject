@@ -472,7 +472,7 @@ describe('what is asked while a replace runs comes after it', () => {
     expect([isOpen(), question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, undefined, [`${id}.docx`]])
   })
   it('stopped, but it goes on: asked again', async () => {
-    end()                                                 // (the first one: a tab shown over it would wait for it)
+    end()                                                 // (the first one: a tab shown in its place would wait for it)
     await settle()
     const forEver = doc('b')
     let stops = 0
@@ -640,12 +640,14 @@ describe('what is asked while a replace runs comes after it', () => {
   })
 })
 
-describe('a PDF with something unsaved is never left without a question: its page goes with what was made in it', () => {
+describe('a PDF with something unsaved: whatever takes its page off the screen asks first', () => {
   let tabs: ReturnType<typeof useTabStore>, id: string, unsaved: Set<string>
   const question = () => useBookViewStore().pdfClosePending
+  const answer = (confirmed: boolean) => useBookViewStore().resolvePdfCloseConfirm(confirmed)
+  const inWindow = (tabId: string) => tabs.tabs.find((one) => one.id === tabId)?.windowKey ?? ''
   const pdfIn = (tabId: string) => {
     unsaved.add(tabId)
-    useBookViewStore().registerPdfBridge(tabId, { outlineEntries: [], navigateToEntry: () => {}, hasUnsavedChanges: () => unsaved.has(tabId), save: async () => { unsaved.delete(tabId); return true }, revert: async () => {}, asksUser: () => false })
+    useBookViewStore().registerPdfBridge(tabId, { outlineEntries: [], navigateToEntry: () => {}, hasUnsavedChanges: () => unsaved.has(tabId), save: async () => { unsaved.delete(tabId); return true } } as never)
   }
   beforeEach(() => {
     localStorage.clear()
@@ -655,47 +657,90 @@ describe('a PDF with something unsaved is never left without a question: its pag
     id = tabs.openTab({ route: '/pdf-view', title: 'a', localFilePath: 'C:\\a.pdf' }).id
     pdfIn(id)
   })
-  it('a new tab: asked first; Cancel stays, the new tab waiting in the strip', () => {
-    const opened = tabs.openTab({ route: '/', title: 'home' }).id
-    expect([tabs.activeTabId, question()?.tabTitles]).toEqual([id, ['a']])
-    useBookViewStore().resolvePdfCloseConfirm(false)
-    expect([tabs.activeTabId, tabs.tabs.some((one) => one.id === opened), question()]).toEqual([id, true, null])
-  })
-  it('a new tab, "Save" or "Don\'t save": then it is shown', async () => {
-    const opened = tabs.openTab({ route: '/', title: 'home' }).id
-    await useBookViewStore().savePdfClosePending()
-    expect([tabs.activeTabId, unsaved.size]).toEqual([opened, 0])
-    tabs.switchTab(id)
-    unsaved.add(id)
-    const second = tabs.openTab({ route: '/', title: 'home' }).id
-    useBookViewStore().resolvePdfCloseConfirm(true)
-    expect(tabs.activeTabId).toBe(second)
-  })
-  it('the tab moved to another window, a new one or an open one', () => {
+
+  const home = { route: '/', title: 'home' } as const
+  const ways: Record<string, () => void> = {
+    'a new tab': () => { tabs.openTab(home) },
+    'a new home tab': () => { tabs.openNewHomeTab() },
+    'a copy of the tab': () => { tabs.duplicateTab(id) },
+    'a tab opened again': () => { tabs.reopenClosedTab() },
+    'a tab from another program': () => { tabs.adoptMovedTab({ id: 'x', ...home }, 0, () => {}) },
+    'a tab moved into its window': () => { tabs.moveTabToWindow(tabs.tabs.find((one) => one.windowKey)!.id, '') },
+    'another tab chosen': () => { tabs.switchTab(tabs.tabs.find((one) => !one.windowKey && one.id !== id)!.id) },
+    'another tab made the active one': () => { tabs.activeTabId = tabs.tabs.find((one) => !one.windowKey && one.id !== id)!.id },
+  }
+  for (const [name, way] of Object.entries(ways)) {
+    it(`${name}: Cancel stays, and nothing opened is dropped; "Don't save" shows it`, () => {
+      // a tab beside it, one in another window, and one that was closed
+      unsaved.clear()
+      const closed = tabs.openTab({ route: '/book-view', title: 'closed', bookId: 5 }).id
+      tabs.closeTab(closed, false, true)
+      tabs.openNewWindow()
+      tabs.switchTab(id)
+      unsaved.add(id)
+      expect([tabs.activeTabId, question()]).toEqual([id, null])
+      const before = tabs.tabs.length
+      way()
+      expect([tabs.activeTabId, question()?.tabTitles]).toEqual([id, ['a']])
+      const after = tabs.tabs.length
+      answer(false)
+      expect([tabs.activeIdIn(''), tabs.tabs.length, question()]).toEqual([id, after, null])
+      expect(after - before).toBe(/new|copy|again|program/.test(name) ? 1 : 0)
+      const waiting = tabs.tabs.find((one) => !one.windowKey && one.id !== id)!.id
+      tabs.switchTab(waiting)
+      answer(true)
+      expect(tabs.activeIdIn('')).toBe(waiting)
+    })
+  }
+  it('it goes to another window, a new one or an open one', () => {
     tabs.openNewWindow()
-    const [key] = tabs.extraWindowKeys
-    for (const to of [null, key!]) {
+    const key = tabs.extraWindowKeys[0]!
+    for (const to of [null, key]) {
       expect(tabs.moveTabToWindow(id, to)).toBe('')
-      expect([tabs.tabs.find((one) => one.id === id)?.windowKey ?? '', question()?.tabTitles]).toEqual(['', ['a']])
-      useBookViewStore().resolvePdfCloseConfirm(false)
+      expect([inWindow(id), question()?.tabTitles]).toEqual(['', ['a']])
+      answer(false)
     }
-    tabs.moveTabToWindow(id, key!)
-    useBookViewStore().resolvePdfCloseConfirm(true)
-    expect([tabs.tabs.find((one) => one.id === id)?.windowKey, tabs.activeIdIn(key!)]).toEqual([key, id])
+    expect(tabs.extraWindowKeys).toEqual([key])
+    tabs.moveTabToWindow(id, key)
+    answer(true)
+    expect([inWindow(id), tabs.activeIdIn(key), tabs.activeTabId]).toEqual([key, id, id])
   })
-  it('a tab moved into its window, or come from another program: that one waits', () => {
-    const key = tabs.openNewWindow(), moved = tabs.tabs.find((one) => one.windowKey === key)!.id
-    tabs.moveTabToWindow(moved, '')
-    expect([tabs.activeIdIn(''), question()?.tabTitles]).toEqual([id, ['a']])
-    useBookViewStore().resolvePdfCloseConfirm(false)
-    tabs.adoptMovedTab({ id: 'x', route: '/', title: 'home' }, 0, () => {})
-    expect([tabs.activeIdIn(''), question()?.tabTitles]).toEqual([id, ['a']])
-  })
-  it('one in the second pane of the tab left', () => {
+  it('in the second pane of the tab left, and nothing in the first', () => {
     unsaved.clear()
     const pane = tabs.openSplitPane(id, { route: '/pdf-view', title: 'beside', localFilePath: 'C:\\b.pdf' })
     pdfIn(pane)
-    tabs.openTab({ route: '/', title: 'home' })
+    tabs.openTab(home)
     expect([tabs.activeTabId, question()?.tabTitles]).toEqual([id, ['beside']])
+    answer(false)
+    expect(tabs.moveTabToWindow(id, null)).toBe('')
+    expect(question()?.tabTitles).toEqual(['beside'])
+  })
+  it('the second pane closed, or shows something else', () => {
+    unsaved.clear()
+    const pane = tabs.openSplitPane(id, { route: '/pdf-view', title: 'beside', localFilePath: 'C:\\b.pdf' })
+    pdfIn(pane)
+    for (const way of [() => tabs.closeSplitPane(id), () => { tabs.openSplitPane(id, home) }, () => { tabs.showBeside(id, home) }]) {
+      way()
+      expect([question()?.tabTitles, tabs.tabs.find((one) => one.id === pane)?.route]).toEqual([['beside'], '/pdf-view'])
+      answer(false)
+    }
+  })
+  it('another page in its tab, and the same file shown anew there (a new navNonce mounts the page again)', () => {
+    for (const patch of [home, { navNonce: tabs.nextNavNonce() }, { route: '/pdf-view', localFilePath: 'C:\\a.pdf', navNonce: tabs.nextNavNonce() }] as const) {
+      const was = tabs.activeTab.navNonce
+      tabs.updateTab(id, patch)
+      expect([question()?.tabTitles, tabs.activeTab.route, tabs.activeTab.navNonce]).toEqual([['a'], '/pdf-view', was])
+      answer(false)
+    }
+  })
+  it('what only changes beside the page asks nothing', () => {
+    tabs.updateTab(id, { title: 'b' })
+    tabs.updateTabWithoutHistory(id, { tocPath: 'x' } as never)
+    tabs.openSplitPane(id, home)
+    tabs.reorderTab(id, 0)
+    tabs.togglePinTab(id)
+    tabs.openNewWindow()
+    tabs.closeSplitPane(id)
+    expect(question()).toBe(null)
   })
 })
