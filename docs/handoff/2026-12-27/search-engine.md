@@ -18,7 +18,8 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
 - **Hits are never capped or lost by scoring**: it only sets the order; all reachable by scrolling, same total.
 - **Doing the same work twice is a bug.** Cores must not hide work that need not be done.
 - New over old: the old code is deleted in the same change; no fallbacks, no switches.
-- Host chooses every folder; no index format change and no cache without the user's OK; Otzaria behaviours opt-in.
+- Host chooses every folder; Otzaria behaviours opt-in. No index format change and no cache without the user's OK; as an option
+  in a discussion a format change is named openly, with its price (user, 2026-12-27).
 - Semantic: NPROBE stays 256, SSD only is considered. Shipping permission is settled (docs/permissions).
 - Positions already narrow line regexes (`_line_shape.rs`: word gaps, `^`, `$` through `line_last`). What the index lacks
   is what stands between words (punctuation, letter counts).
@@ -45,7 +46,7 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
    regex in one book uncapped; the score shares the search's posting lists. In writing; last full unit run 523 of 524.
 2. `wip/notes` (Dart + C#, contains `wip/regex-readers`): lines the texts decide read by at most 4 isolates a library, notes
    read only where there are any, the library counted once a build. Done: 350 Dart tests, C# selftest 38, reviewed.
-3. `wip/book-delete` (planned; the audit session `session_01MWaM7bwnFSitE4AuRyYddA`, which discusses the audits' findings with
+3. Book updates (no code yet, in discussion: `search-engine-audit-session.md`; the audit session `session_01MWaM7bwnFSitE4AuRyYddA`, which discusses the audits' findings with
    the user one by one): a per-book update's delete reads only the book's docs. That session works on wip branches; the
    main search session reviews and lands. Rows 2, 3, 5, 7, 9 of the double-work table wait until 1 and 2 are on master.
 
