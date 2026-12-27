@@ -1,12 +1,15 @@
 # The app's windows on screen, as JSON (issue #462): every visible window of the process with no owner (a new one may
-# have no title yet) and a window's size, its maximized state and its free place. -Set normal|maximized first places the only one.
-# Usage: window-place.ps1 -HostPid <pid> [-Set normal|maximized]
-param([Parameter(Mandatory)][int]$HostPid, [ValidateSet('', 'normal', 'maximized')][string]$Set = '')
+# have no title yet) and a window's size, its maximized state and its free place. `seen` is where it is now (a snapped window's
+# is apart from its free place). -Handle with -Place x,y,w,h [-Maximized] first places that one.
+# Usage: window-place.ps1 -HostPid <pid> [-Handle <window> -Place x,y,w,h [-Maximized]]
+param([Parameter(Mandatory)][int]$HostPid, [long]$Handle = 0, [string]$Place = '', [switch]$Maximized)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class PlaceWindows {
   [StructLayout(LayoutKind.Sequential)] public struct Placement { public int Length, Flags, Show, MinX, MinY, MaxX, MaxY, Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Box box);
   delegate bool Each(IntPtr window, IntPtr data);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
@@ -33,17 +36,20 @@ public static class PlaceWindows {
 }
 '@
 $windows = @([PlaceWindows]::Of($HostPid))
-if ($Set) {
-  if ($windows.Count -ne 1) { throw "$($windows.Count) windows on screen, expected 1" }
-  [void][PlaceWindows]::ShowWindow($windows[0], 9)
-  [void][PlaceWindows]::SetWindowPos($windows[0], [IntPtr]::Zero, 60, 40, 860, 610, 0x14)
-  if ($Set -eq 'maximized') { [void][PlaceWindows]::ShowWindow($windows[0], 3) }
+if ($Handle) {
+  $window = [IntPtr]$Handle
+  $x, $y, $width, $height = $Place.Split(',') | ForEach-Object { [int]$_ }
+  [void][PlaceWindows]::ShowWindow($window, 9)
+  [void][PlaceWindows]::SetWindowPos($window, [IntPtr]::Zero, $x, $y, $width, $height, 0x14)
+  if ($Maximized) { [void][PlaceWindows]::ShowWindow($window, 3) }
   Start-Sleep -Milliseconds 700
 }
 $told = foreach ($window in $windows) {
   $p = New-Object PlaceWindows+Placement
   $p.Length = [Runtime.InteropServices.Marshal]::SizeOf($p)
   [void][PlaceWindows]::GetWindowPlacement($window, [ref]$p)
-  @{ handle = [long]$window; title = [PlaceWindows]::Title($window); maximized = [PlaceWindows]::IsZoomed($window); left = $p.Left; top = $p.Top; width = $p.Right - $p.Left; height = $p.Bottom - $p.Top }
+  $seen = New-Object PlaceWindows+Box
+  [void][PlaceWindows]::GetWindowRect($window, [ref]$seen)
+  @{ handle = [long]$window; title = [PlaceWindows]::Title($window); maximized = [PlaceWindows]::IsZoomed($window); left = $p.Left; top = $p.Top; width = $p.Right - $p.Left; height = $p.Bottom - $p.Top; seen = "$($seen.Left),$($seen.Top) $($seen.Right - $seen.Left)x$($seen.Bottom - $seen.Top)" }
 }
 ConvertTo-Json -Compress -InputObject @($told)

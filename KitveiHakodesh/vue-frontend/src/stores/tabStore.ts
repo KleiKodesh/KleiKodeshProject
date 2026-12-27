@@ -1099,6 +1099,12 @@ export const useTabStore = defineStore('tabs', () => {
     const persistable = tabs.value.filter(
       isPersistedTab,
     )
+    // A window with only unsaved pages (the catalog, a search) comes back too, with a home tab.
+    for (const key of extraWindowKeys.value) {
+      if (persistable.some((t) => t.windowKey === key && !t.splitOf)) continue
+      const id = activeIdIn(key)
+      if (id) persistable.push({ id, title: t('stores.tabTitle.home'), route: '/', windowKey: key })
+    }
     lsSet<PersistedTabList>(tabsListKey(wsId), {
       tabs: persistable.map(withoutTransientFields).map((t) => {
         if (import.meta.env.DEV) assertWatched(t)

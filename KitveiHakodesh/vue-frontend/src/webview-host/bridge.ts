@@ -1581,6 +1581,14 @@ export interface CaptionArea {
   onLeft: boolean
 }
 
+/**
+ * The desktop app, before a reload into another workspace: gives it the layout that workspace's windows were
+ * left in (null: none saved), and returns the layout of the windows open now (AppViewer.SwapWindowLayout).
+ */
+export async function swapWindowLayout(next: string | null): Promise<string> {
+  return (await action<{ current?: string }>('swapWindowLayout', { next })).current ?? ''
+}
+
 /** Every app window's caption-button corner the host knows (a page that loads late asks once). */
 export async function getCaptionAreas(): Promise<CaptionArea[]> {
   if (!hasNativeChromeTabs) return []

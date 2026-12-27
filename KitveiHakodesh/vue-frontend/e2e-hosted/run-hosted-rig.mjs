@@ -421,8 +421,11 @@ async function main() {
     stopProcess('word-pane')
     stopProcess('host')
     const nextPort = await freePort()
-    const host = startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' })
-    await attachAndRun(nextPort, (page) => runIssueWindowChecks({ page, check, waitFor, hostPid: host.pid, appRoot }))
+    const env = { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' }
+    const host = startProcess('host', hostExe, [], env)
+    // a second launch hands its argument to the running app
+    const snapLeft = (n) => { spawnSync(hostExe, [`--debug-snap=screen|${n}|Left`], { cwd: hostDir, env: { ...process.env, ...env }, timeout: 30_000 }) }
+    await attachAndRun(nextPort, (page) => runIssueWindowChecks({ page, check, waitFor, hostPid: host.pid, appRoot, snapLeft }))
   }
 
   if (ownFiles) {

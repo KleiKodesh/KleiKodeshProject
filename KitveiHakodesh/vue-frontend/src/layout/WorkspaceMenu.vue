@@ -10,7 +10,7 @@ import {
 } from '@iconify-prerendered/vue-fluent'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import type { Workspace } from '@/stores/workspaceStore'
-import { switchWorkspaceAndReload } from '@/stores/switchWorkspaceAndReload'
+import { reloadAfterDelete, switchWorkspaceAndReload } from '@/stores/switchWorkspaceAndReload'
 
 const hostWindow = useHostWindow()
 
@@ -304,7 +304,7 @@ async function confirmDelete(id: string) {
   confirmDeleteId.value = null
   // If we deleted the active workspace, the store already switched - reload
   if (!wasActive) return
-  window.location.reload()
+  await reloadAfterDelete()
 }
 
 function startConfirmDelete(id: string) {

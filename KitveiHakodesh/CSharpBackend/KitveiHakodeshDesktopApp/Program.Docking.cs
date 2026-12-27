@@ -154,13 +154,23 @@ namespace KitveiHakodeshDesktopApp
         /// </summary>
         private static readonly Dictionary<MainForm, Action> PageReloadEnded = new Dictionary<MainForm, Action>();
 
-        // Where the windows of a reloading page were, the one worked in last first: the windows it opens
-        // again go there (a workspace switch reloads the page). Empty once the page has drawn.
+        // Where the windows a reloading page opens again go: where they were, the one worked in last first; for a
+        // workspace switch, the layout the workspace was left in. Empty once the page has drawn.
         private static readonly Dictionary<MainForm, List<PagePlace>> PlacesBeforeReload = new Dictionary<MainForm, List<PagePlace>>();
+
+        // The layout of the workspace the page reloads into next (AppViewer.SwapWindowLayout).
+        private static readonly Dictionary<MainForm, string> NextLayout = new Dictionary<MainForm, string>();
 
         private static void KeepPlacesForReload(MainForm main)
         {
             List<PagePlace> places = PlacesBeforeReload[main];
+            if (NextLayout.TryGetValue(main, out string layout))
+            {
+                NextLayout.Remove(main);
+                places.Clear();
+                places.AddRange(ParseLayout(layout));
+                if (places.Count > 0) return;
+            }
             foreach (PageWindowForm window in PageWindows)
             {
                 if (window.PageOwner != main || window.IsDisposed || !window.Visible) continue;
@@ -171,8 +181,8 @@ namespace KitveiHakodeshDesktopApp
         }
 
         /// <summary>
-        /// The place for a window the page opens again after a reload: its own, else (another workspace's
-        /// window) the one worked in last; null when none is left, or the page did not reload.
+        /// The place for a window the page opens again after a reload: its own, else (a workspace
+        /// with no saved layout yet) the one worked in last; null when none is left, or the page did not reload.
         /// </summary>
         private static PagePlace TakePlaceBeforeReload(MainForm main, string windowKey)
         {
@@ -197,6 +207,12 @@ namespace KitveiHakodeshDesktopApp
             bool reloadingWithWindows = false;
             PlacesBeforeReload[main] = new List<PagePlace>();
             main.Viewer.PageDrawn += (s, e) => PlacesBeforeReload[main].Clear();
+            main.Viewer.SwapWindowLayout = next =>
+            {
+                if (next == null) NextLayout.Remove(main);
+                else NextLayout[main] = next;
+                return LayoutOf(main, new List<string>());
+            };
             System.Windows.Forms.Timer guard = null;
             // The page has opened a window again: the reload is over, closing windows is the reader's own doing.
             PageReloadEnded[main] = () =>

@@ -46,6 +46,14 @@ namespace KitveiHakodeshLib.AppWindow
             return true;
         }
 
+        /// <summary>The window is maximized, or minimized and comes back maximized.</summary>
+        public static bool IsMaximizedWhenShown(Form window)
+        {
+            if (window.WindowState != FormWindowState.Minimized || !window.IsHandleCreated) return window.WindowState == FormWindowState.Maximized;
+            var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
+            return GetWindowPlacement(window.Handle, ref placement) && (placement.flags & WPF_RESTORETOMAXIMIZED) != 0;
+        }
+
         /// <summary>
         /// Shows a window snapped where it was in an earlier run. Windows snaps only a window on screen, so
         /// it shows unseen first, on its free place (Windows remembers that as the size it gives back when
