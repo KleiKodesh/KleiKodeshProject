@@ -9,9 +9,9 @@ reported at every stage. Whoever works updates this file at the end of each stag
 | 1 | Engine: regex keeps the 2,000 best a word; a regex in one book has no cap; score shares the lists | DONE, on engine master 7c5cf81e |
 | 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | DONE, on engine master 7c5cf81e (383 Dart tests) |
 | 3 | Notes and line reading (#72 item 3) | DONE, on engine master 35ebb36c |
-| 4 | Semantic items left from #55: 149, 161, 134, 211 | IN WORK on `wip/issue-55-rest` (Otzaria/SeforimSemanticSearch). 211 written, 109 tests + clippy pass. Being written: 134 (`scan_threads` removed), 161 (optional request field: the books of each bonus), 149 (identical text by the line's letters, texts through `need_texts`); their engine edits as a patch |
+| 4 | Semantic items left from #55: 149, 161, 134, 211 | All four written; library tests pass (`wip/issue-55-rest` d415119, engine side `wip/semantic-035` 4fe2f192). The review's points are being fixed, see "Stage 4: review" below |
 | 5 | QA review of stages 1-3, fixes | DONE for 1-3 (two rounds, all points fixed). Stage 4 needs its own |
-| 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | 1-3 pushed: tantivy main 620179b5, engine master 7c5cf81e. Checks running: push-checks 52086995999, native-windows 52086995913, shared-index 52086995867. Stage 4 lands after its review |
+| 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | 1-3 DONE: engine master 7c5cf81e, tantivy main 620179b5; native-windows, shared-index, push-checks green but for `sync` (version number, comes with 0.3.5). Stage 4: library to its `main` first, then the engine with the pin, version 0.3.5 and the speed queries in one push |
 | 7 | Measure before / after in one run (below) | Running: search-speed-vs-otzaria 52087079410, v0.3.4 (what Otzaria uses) against the new code, branch `wip/measure-035` (adds the one-book regex queries; land that commit with the next push). Still to measure: combined search with 40 words, how often `truncated` |
 | 8 | Release 0.3.5 (`release.yml`) | Version 0.3.5 is set on branch `wip/measure-035` (07767de4, on 7c5cf81e; `check_sync` ok). It goes to master with stage 4's pin; until then push-checks' job `sync` is red on master (ABI 99 with version 0.3.4): expected |
 | 9 | Hebrew comments on #72 and #76 with numbers; Kitvei HaKodesh's pin, branch-check; tell the user | |
@@ -37,6 +37,15 @@ take nothing from them. Trap that happened: a patch of a branch that left an old
 No change of the published vector sets, no index format change, no new cache. 149: identical lines of 12-19 letters do not group.
 161: `Best` ignores category and period with a keyed set. 134: `scan_threads` does nothing. 211: old compact / scrub / retire code used
 only by tests. 22 (default weights never measured) stays open: needs graded queries. The texts of the items: issue #55, by number.
+
+## Stage 4: review (2026-12-27), being fixed
+1. 149 (identical short lines) must not cost more scans than before: keep SCAN_AHEAD (_hybrid.rs), rank and key only the window's share of the
+   held candidates; count the scans in a test (window 200: 2, 1,600: 2, all 10,000: 3).
+2. In books / generation order no texts are asked for (it would be up to 20,000 before page 1): there `line_hash` covers it; say so in the docs.
+3. The ABI history line under 99 (`ranking_books`, `scan_threads` gone, `scanThreads` parameters removed in Dart and C#).
+4. After NeedTexts the full-text side is not made again; skipped candidates of rank fusion are not asked for; texts dropped once keyed.
+5. 161 is not to be called 7.6.2 parity (the bonus goes to every line of a named book). Tests: a reader of a retired generation; bounds.
+22 stays open: there is no graded query set in the repos (checked by the agent).
 
 ## Commands
 Tests (no Word, no Windows): set `CARGO_TARGET_DIR` and `OTZARIA_FAISS_DIR` (as in the engine's CONTRIBUTING.md), then
