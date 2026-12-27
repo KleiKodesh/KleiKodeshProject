@@ -7,7 +7,7 @@ reported at every stage. Whoever works updates this file at the end of each stag
 | # | Stage | State |
 |---|---|---|
 | 1 | Engine: regex keeps the 2,000 best a word; a regex in one book has no cap; score shares the lists | Written, on `wip/regex-cap`; the engine's full tests pass (18 groups) |
-| 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | Being written, on top of 1 |
+| 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | Written, saved on `wip/regex-cap` (c366e4c9), `dart analyze` clean; its tests wait for the built library |
 | 3 | Notes and line reading (#72 item 3) | Done: 350 Dart tests, 38 C# checks. Already joined into `wip/regex-cap` |
 | 4 | Semantic items left from #55: 149, 161, 134, 211 | Paused. Half of 211 on `wip/issue-55-rest` of Otzaria/SeforimSemanticSearch, never compiled |
 | 5 | QA review of stages 1-4, fixes | |
