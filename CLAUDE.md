@@ -254,6 +254,6 @@ and do the whole handoff it describes in one pass. Not auto-loaded, to save toke
 
 @docs/SEMANTIC-CLOUD-HANDOFF.md
 
-# Search engine / Otzaria issues: paused handoff (2026-12-24)
+# Search engine / Otzaria issues: handoff (2026-12-27)
 
-@docs/handoff/2026-12-24/HANDOFF.md
+@docs/handoff/2026-12-27/search-engine.md
