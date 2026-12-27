@@ -36,12 +36,19 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
   const texts = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
   const reader = texts('pdfReader'), organizer = texts('pdfOrganizer')
   const button = (where, names) => where.locator(names.map((name) => `button[title^="${name}"]:visible`).join(', ')).first()
-  const file = path.join(root, 'שינויים בקובץ.pdf')
+  // (begun again after a hang, the app offers the draft of the file it was killed over: another name each time)
+  let file = path.join(root, 'שינויים בקובץ.pdf')
+  for (let i = 2; fs.existsSync(file); i++) file = path.join(root, `שינויים בקובץ ${i}.pdf`)
   fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
   if (localFileHost) await localFileHost(page, file)
   // (no library on these machines: the app says so over the page's top till the user closes it, ServiceUnavailableBanner.vue)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const dialog = page.locator('.dlg-btn:visible')
+  /** The questions and waits on the screen, by their words. */
+  const shown = async () => JSON.stringify(await page.locator('.dlg-card:visible, .long-wait-strip:visible').allInnerTexts())
+  // (and the tabs it had open come back)
+  await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.closeTabs(tabStore.tabs.filter((one) => one.route !== '/').map((one) => one.id)) })
+  await waitFor('nothing over the page', async () => await dialog.count() === 0, 15_000).catch(async (error) => { throw new Error(`${error.message}: ${await shown()}`) })
   // The browser's own questions ("leave the page?"): counted, and answered with yes, or both windows stand still. (On Windows the organizer's is not seen here: there it hangs.)
   let asksOfBrowser = 0
   page.context().on('dialog', (one) => { asksOfBrowser++; void one.accept().catch(() => {}) })
@@ -164,7 +171,8 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await turnFirst()
     await waitFor('unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
     await page.keyboard.press('KeyG')
-    await inOrganizer((window) => step('the answer', window.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })))
+    // (the click is not told to be over when the window goes with it)
+    await inOrganizer((window) => step('the answer', window.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 }).catch((error) => { if (!/has been closed/.test(error.message)) throw error })))
     await waitFor('the organizer closed', async () => await organizersOpen() === 0, 15_000)
     must(asksOfBrowser === 0, 'the browser asked again')
     await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
@@ -179,15 +187,21 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await save.waitFor({ timeout: 15_000 })
     // (what the host does at the X: AppViewer.cs PageAskedAboutUnsavedPdfAsync, and the message it closes at)
     const answers = await page.evaluate(() => {
+      // (all but the message it closes at goes to the host: the write itself does, in the app)
       const { chrome } = window, had = chrome.webview
       window.__rigQuits = 0
-      chrome.webview = { postMessage: (message) => { if (message.action === 'unsavedQuitConfirmed') { window.__rigQuits++; chrome.webview = had } } }
+      const postMessage = (message) => { if (message.action === 'unsavedQuitConfirmed') { window.__rigQuits++; chrome.webview = had } else had?.postMessage(message) }
+      chrome.webview = new Proxy(had ?? {}, { get: (host, name) => name === 'postMessage' ? postMessage : typeof host[name] === 'function' ? host[name].bind(host) : host[name] })
+      // (a slow disk: the wait for it is shown, after 0.8 s)
+      const write = window.__webviewAction
+      window.__webviewAction = async (name, args) => { if (/^writePdf/.test(name)) { window.__webviewAction = write; await new Promise((go) => setTimeout(go, 1500)) } return write(name, args) }
       document.querySelector('.dlg-btn[data-answer="extra"]').click()
       return [window.__khsAskUnsavedBeforeQuit(), window.__khsAskUnsavedBeforeQuit()]
     })
     must(answers.join() === 'asked,asked', `the page answered ${answers}`)
-    await waitFor('the app told to close', async () => await dialog.count() > 0 || await page.evaluate(() => window.__rigQuits > 0), 60_000)
-    must(await dialog.count() === 0, 'a second question is up')
+    // (a wait shown for a slow write is no question)
+    await waitFor('the app told to close', async () => await save.count() > 0 || await page.evaluate(() => window.__rigQuits > 0), 60_000).catch(async (error) => { throw new Error(`${error.message}; on the screen: ${await shown()}`) })
+    must(await save.count() === 0, `a second question is up: ${await shown()}`)
     must(!(await isOpen(tab)), 'the tab is open')
     const [{ notes }] = await readPdf(file)
     must(notes.includes('הערה ביציאה'), `the notes in the file: ${JSON.stringify(notes)}`)
