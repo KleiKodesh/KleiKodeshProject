@@ -5,30 +5,80 @@ using global::KitveiHakodesh.Core.LocalFiles;
 namespace KitveiHakodeshService.Tests;
 
 /// <summary>
-/// --file-index-journal-selftest: the file index follows the NTFS change journal (issue #461). Needs admin (the journal). Crawls the
-/// system drive into an index in the data folder, changes files in a scratch folder at the drive's root, and after each round
-/// compares what the index finds there with a plain folder walk: first caught up by a reopened index, then live. No round may
-/// fall back to a full crawl, which would hide a journal bug.
+/// --file-index-journal-selftest: the file index follows the NTFS change journal (issue #461). Needs admin (the journal, the drives).
+/// Crawls two small NTFS drives of its own (one VHD, attached for the test) into an index in the data folder, changes files in a scratch
+/// folder at the first one's root, and after each round compares what the index finds there with a plain folder walk: first caught up by
+/// a reopened index, then live. No round may fall back to a full crawl, which would hide a journal bug. The second drive has no journal,
+/// so every build crawls it beside the first. Not the computer's own drives: every crawl and every caught-up change reads a drive's
+/// whole file table, which took 3 to 51 seconds on the runner's system drive, five times or more in a run.
 /// </summary>
 internal static class FileIndexJournalCheck
 {
     private static int _failures;
+    private static readonly Stopwatch Clock = Stopwatch.StartNew();
+
+    /// <summary>Files on the first drive beside the scratch folder's: more than one read of the file table holds (512 KB), and enough that
+    /// a round's changes stay under the share of the index from which a full crawl is taken instead (a fifth).</summary>
+    private const int OtherFiles = 3000;
 
     private static void Check(bool ok, string what)
     {
-        Console.WriteLine((ok ? "  ok   " : "  FAIL ") + what);
+        Say((ok ? "  ok   " : "  FAIL ") + what);
         if (!ok) _failures++;
+    }
+
+    private static void Say(string line) => Console.WriteLine($"{Clock.Elapsed.TotalSeconds,6:0.0} s{line}");
+
+    private static int Command(string program, string arguments, out string said)
+    {
+        using var process = Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })!;
+        said = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
+    private static void Diskpart(string folder, params string[] lines)
+    {
+        string script = Path.Combine(folder, "diskpart.txt");
+        File.WriteAllLines(script, lines);
+        if (Command("diskpart.exe", $"/s \"{script}\"", out string said) != 0) throw new InvalidOperationException("diskpart failed: " + string.Join("; ", lines) + "\n" + said);
+    }
+
+    /// <summary>One VHD with two NTFS drives: <paramref name="journaled"/> with a change journal, <paramref name="other"/> without.</summary>
+    private static void AttachDrives(string folder, string vhd, char journaled, char other)
+    {
+        Diskpart(folder, $"create vdisk file=\"{vhd}\" maximum=256 type=expandable", $"select vdisk file=\"{vhd}\"", "attach vdisk", "convert mbr",
+            "create partition primary size=160", "format fs=ntfs quick label=KKUSN", $"assign letter={journaled}",
+            "create partition primary", "format fs=ntfs quick label=KKOTHER", $"assign letter={other}");
+        foreach (char letter in new[] { journaled, other })
+            if (!SpinWait.SpinUntil(() => new DriveInfo(letter.ToString()).IsReady, TimeSpan.FromSeconds(30))) throw new InvalidOperationException($"{letter}: is not ready");
+        for (int i = 0; i < OtherFiles; i++)
+        {
+            string at = $@"{journaled}:\other files\{i / 100}";
+            if (i % 100 == 0) Directory.CreateDirectory(at);
+            File.WriteAllText($@"{at}\{new string('n', 100)}{i}.txt", "");
+        }
+        // the journal after them: a round's records are its own
+        if (Command("fsutil.exe", $"usn createjournal m=8388608 a=1048576 {journaled}:", out string said) != 0) throw new InvalidOperationException("no change journal: " + said);
+        Command("fsutil.exe", $"usn deletejournal /d {other}:", out _);   // it may have none: then this fails, and that is right
     }
 
     public static int Run()
     {
         _failures = 0;
-        char drive = char.ToUpperInvariant(Environment.SystemDirectory[0]);
+        char system = char.ToUpperInvariant(Environment.SystemDirectory[0]);
+        Check(LocalFileIndexMftCrawler.GetNtfsDrives().Any(d => char.ToUpperInvariant(d.Name[0]) == system), $"the system drive {system}: is one of the drives the index crawls");
+        string used = string.Concat(Environment.GetLogicalDrives().Select(name => char.ToUpperInvariant(name[0])));
+        string free = string.Concat("ZYXWVUTSRQPONMLKJIHGFED".Except(used));
+        char drive = free[0], otherDrive = free[1];
         string token = "kkusn" + Guid.NewGuid().ToString("N")[..12];
         string root = drive + @":\" + token;
         string rootFile = drive + @":\" + token + "-rootfile.docx";
         string indexDir = Path.Combine(AppFileLocator.DataRoot, "file-index-journal-selftest");
         if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
+        string otherDriveFile = otherDrive + @":\" + token + "-otherdrive.docx";
+        string vhdFolder = Path.Combine(AppFileLocator.DataRoot, "file-index-journal-drives"), vhd = Path.Combine(vhdFolder, token + ".vhdx");
+        Directory.CreateDirectory(vhdFolder);
 
         string P(string relative) => Path.Combine(root, relative);
         void Write(string relative)
@@ -39,7 +89,8 @@ internal static class FileIndexJournalCheck
         List<string> Expected()
         {
             var paths = LocalFileIndexDirectoryCrawler.EnumeratePathsUnder(root).ToList();
-            if (File.Exists(rootFile)) paths.Add(rootFile.ToLowerInvariant());
+            foreach (string file in new[] { rootFile, otherDriveFile })
+                if (File.Exists(file)) paths.Add(file.ToLowerInvariant());
             paths.Sort(StringComparer.Ordinal);
             return paths;
         }
@@ -54,15 +105,13 @@ internal static class FileIndexJournalCheck
             var expected = Expected();
             var indexed = Indexed(index);
             Check(expected.SequenceEqual(indexed), $"{what}: the index holds the {expected.Count} files that are there ({indexed.Count})");
-            foreach (string path in expected.Except(indexed)) Console.WriteLine("         missing: " + path);
-            foreach (string path in indexed.Except(expected)) Console.WriteLine("         not there any more: " + path);
+            foreach (string path in expected.Except(indexed)) Say("         missing: " + path);
+            foreach (string path in indexed.Except(expected)) Say("         not there any more: " + path);
         }
 
         static void Junction(string link, string target)
         {
-            using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })!;
-            process.WaitForExit();
-            if (process.ExitCode != 0) throw new InvalidOperationException("mklink /J failed: " + link);
+            if (Command("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"", out _) != 0) throw new InvalidOperationException("mklink /J failed: " + link);
         }
 
         // Every kind of change, in names of the round's own.
@@ -128,11 +177,15 @@ internal static class FileIndexJournalCheck
 
         try
         {
+            AttachDrives(vhdFolder, vhd, drive, otherDrive);
+            LocalFileIndexMftCrawler.TestDrives = () => new List<DriveInfo> { new(drive.ToString()), new(otherDrive.ToString()) };
+            File.WriteAllText(otherDriveFile, "x");
+            Say($"  drives {drive}: (with a journal, {OtherFiles} files) and {otherDrive}: (without) attached");
             Prepare("closed");
             Prepare("live");
             var read = Stopwatch.StartNew();
             var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(drive, new HashSet<ulong>());
-            Console.WriteLine($"  the volume's root folder is {(snapshot.ContainsKey(LocalFileIndexMftCrawler.RootFrn) ? "" : "NOT ")}in FSCTL_ENUM_USN_DATA's list ({snapshot.Count:N0} folders, read in {read.ElapsedMilliseconds} ms)");
+            Say($"  the volume's root folder is {(snapshot.ContainsKey(LocalFileIndexMftCrawler.RootFrn) ? "" : "NOT ")}in FSCTL_ENUM_USN_DATA's list ({snapshot.Count:N0} folders, read in {read.ElapsedMilliseconds} ms)");
 
             var crawls = new List<string>();
             void Build(LocalFileIndex index)
@@ -140,9 +193,13 @@ internal static class FileIndexJournalCheck
                 crawls.Clear();
                 var watch = Stopwatch.StartNew();
                 index.Build(fullCrawlReason: crawls.Add);
-                Console.WriteLine($"  build {watch.Elapsed.TotalSeconds:0.0} s, {index.Count():N0} files; full crawls: {(crawls.Count == 0 ? "none" : string.Join("; ", crawls))}");
+                Say($"  build {watch.Elapsed.TotalSeconds:0.0} s, {index.Count():N0} files; full crawls: {(crawls.Count == 0 ? "none" : string.Join("; ", crawls))}");
             }
-            bool Crawled() => crawls.Any(reason => char.ToUpperInvariant(reason[0]) == drive);
+            bool Crawled()
+            {
+                Check(crawls.Any(reason => char.ToUpperInvariant(reason[0]) == otherDrive), $"{otherDrive}:, without a journal, crawled in full beside it");
+                return crawls.Any(reason => char.ToUpperInvariant(reason[0]) == drive);
+            }
 
             using (var index = new LocalFileIndex(indexDir))
             {
@@ -164,8 +221,8 @@ internal static class FileIndexJournalCheck
                 Change("live");
                 File.Delete(rootFile);
                 var wait = Stopwatch.StartNew();
-                while (wait.Elapsed < TimeSpan.FromSeconds(90) && error is null && !Expected().SequenceEqual(Indexed(index))) Thread.Sleep(250);
-                Console.WriteLine($"  live changes in the index after {wait.Elapsed.TotalSeconds:0.0} s");
+                while (wait.Elapsed < TimeSpan.FromSeconds(90) && error is null && !Expected().SequenceEqual(Indexed(index))) Thread.Sleep(50);
+                Say($"  live changes in the index after {wait.Elapsed.TotalSeconds:0.0} s");
                 Check(error is null, "live updates run without an error " + error);
                 Compare(index, "live changes");
             }
@@ -195,14 +252,15 @@ internal static class FileIndexJournalCheck
         }
         finally
         {
+            LocalFileIndexMftCrawler.TestDrives = null;
             // a scanner may still hold a file: not this test's failure
             try
             {
-                if (Directory.Exists(root)) Directory.Delete(root, true);
-                File.Delete(rootFile);
+                if (File.Exists(vhd)) Diskpart(vhdFolder, $"select vdisk file=\"{vhd}\"", "detach vdisk");
+                Directory.Delete(vhdFolder, true);
                 if (Directory.Exists(indexDir)) Directory.Delete(indexDir, true);
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { Console.WriteLine("  not cleaned up: " + exception.Message); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException) { Say("  not cleaned up: " + exception.Message); }
         }
         Console.WriteLine(_failures == 0 ? "file-index journal selftest: PASS" : $"file-index journal selftest: {_failures} FAILED");
         return _failures;
