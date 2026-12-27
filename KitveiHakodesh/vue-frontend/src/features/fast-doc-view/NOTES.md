@@ -265,13 +265,17 @@ later. Different odd and even is a command (`w:evenAndOddHeaders`), together wit
 | Several files unsaved | `abstractFileDialogService.ts` `showSaveConfirm`: Save All, Don't Save, Cancel; the first is the default (`dialogMainUtils.ts`) | the same (`WindowOverlays.vue`) |
 | A save that takes long | `doSave` shows its progress after 3 s | nothing shows it: open, to be done |
 | A short auto-save delay | `isSaving`: neither waits nor asks | AutoSave on: waits for the save that runs, and asks about what is in none |
-| Several closed at once | `closeEditors`: `waitForSave` only for one | asked without waiting |
+| Several closed at once | `closeEditors`: `waitForSave` only for one; `handleCloseConfirmation` asks about each in turn before any closes, the first Cancel (or a save that left something) stops: all stay, those answered before are saved or reverted | the same (`tabStore.ts` `allAnswered`); the tab asked about is named, not switched to |
 | Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
 | A key pressed just before | in the model at once: dirty | it may wait in the editor for its caret (`FastDocViewEditorHooks.isBusy`): the close waits till it is given, then asks |
 | The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts`: the same. No quit without a question (hot exit) |
 
 Unsaved is: edits the service told of, edits it has not answered yet, and letters the editor still holds. The letters are counted; a save or a flush
 marks them sent, else a timer a second after the last one, never while a save or an edit is in the way or an IME holds a word.
+
+A drag over a row drawn again meanwhile (right after an undo) keeps its start, and the mouse has its moving end (`useFastDocViewEditor.ts` `dragMoved`,
+`readUntoldSelection`; VS Code `mouseHandler.ts` `MouseDownOperation`). Open: after a double or triple click such a drag goes on by letters, not by words or
+paragraphs (`cursorMoveCommands.ts` `word`, `line`): Chromium forgets that once a selection is put by script.
 
 A file opened again while its close still runs (`textFileEditorModelManager.ts`, main, read 2026-12-27): VS Code's `resolve` waits for a pending
 resolve, and `doResolve` disposes a model whose first resolve failed, so the next one starts anew. Here the notebook of a file stays in its registry

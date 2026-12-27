@@ -6,6 +6,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { writeDocxParts } from './docx-files.mjs'
+import { PARTS } from './file-editing-scenario.mjs'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -69,6 +71,35 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     must(after.turn === (before.turn + 90) % 360, `the first page is turned ${after.turn}, was ${before.turn}`)
     must(after.notes.includes('הערה ראשונה'), `the notes in the file: ${JSON.stringify(after.notes)}`)
     return `turned to ${after.turn}, notes ${JSON.stringify(after.notes)}`
+  }, 180_000)
+
+  await check('PDF: closed with another tab: "Don\'t save", then Cancel for the other: it stays, and shows its file again', async () => {
+    const before = fs.readFileSync(file), [{ turn, notes }] = await readPdf(file)
+    const other = path.join(root, 'לידו.docx')
+    writeDocxParts(other, PARTS)
+    const beside = await page.evaluate((p) => window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: 'לידו', localFileName: 'לידו.docx', localFilePath: p }).id, other)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 30_000 })
+    await page.locator('[contenteditable="true"] [data-fast-doc-view-text-root]:visible').first().click({ timeout: 30_000 })
+    await page.keyboard.type('מילה', { delay: 20 })
+    await waitFor('the document unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), beside), 10_000)
+    const tab = await change('הערה שחוזרת לקובץ')
+    const drawnAgain = await page.evaluate(() => window.__khPdfViewer.pdfDocument.fingerprints[0] && (window.__rigOldPdf = window.__khPdfViewer.pdfDocument, true))
+    must(drawnAgain, 'no document open')
+    await page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), [tab, beside])
+    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
+    await waitFor('the question about the other', async () => (await page.locator('.confirm-desc:visible').allInnerTexts()).join().includes('לידו'), 30_000)
+    await page.locator('.dlg-btn[data-answer="cancel"]:visible').click({ timeout: 15_000 })
+    must(await isOpen(tab) && await isOpen(beside), 'a tab closed after Cancel')
+    const unsaved = await page.evaluate(() => window.__khTest.bookViewStore.unsavedTabIds())
+    must(unsaved.join() === beside, `unsaved: ${unsaved}, not ${beside} alone`)
+    const shown = await page.evaluate(async () => { const { pdfDocument } = window.__khPdfViewer, first = await pdfDocument.getPage(1); return { isOld: pdfDocument === window.__rigOldPdf, turn: first.rotate, notes: (await first.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean) } })
+    must(!shown.isOld && shown.turn === turn && JSON.stringify(shown.notes) === JSON.stringify(notes), `the viewer shows ${JSON.stringify(shown)}, the file ${JSON.stringify({ turn, notes })}`)
+    must(page.context().pages().every((one) => one === page || one.isClosed()), 'the organizer stayed open over the document given up')
+    must(before.equals(fs.readFileSync(file)), 'the file changed')
+    await page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), [tab, beside])
+    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
+    await waitFor('both closed', async () => !(await isOpen(tab)) && !(await isOpen(beside)), 30_000)
+    return `turned ${shown.turn}, notes ${JSON.stringify(shown.notes)}`
   }, 180_000)
 
   await check('PDF: closed without saving, the file stays as it was', async () => {

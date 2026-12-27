@@ -16,7 +16,7 @@ describe('quitting with unsaved edits', () => {
     useBookViewStore().registerDocumentGuard(tabId, {
       key: tabId, title: tabId, hasUnsavedChanges: () => file.unsaved, pendingSave: () => null, savesByItself: () => savesByItself,
       save: () => new Promise((done) => { file.saves++; file.end = (leaves, isSaved = true) => { file.unsaved = leaves; done(isSaved) } }),
-      discard: async () => { file.discarded++; file.unsaved = false },
+      discard: async () => { file.discarded++; file.unsaved = false }, revert: async () => {},
     })
     return file
   }

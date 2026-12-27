@@ -777,6 +777,36 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** The reader closes several tabs at once: one step for "Reopen closed tab". */
   function closeTabs(ids: string[]) {
+    if (ids.length > 1 && ids.some((id) => tabs.value.some((t) => t.id === id && isUnsaved(t)))) {
+      void allAnswered(ids).then((isClosing) => { if (isClosing) closeTogether(ids) })
+        .catch((error) => console.error('[tabs] the tabs stay open', error))
+    } else closeTogether(ids)
+  }
+  /** Something in the tab, or in its second pane, is in no file yet. */
+  function isUnsaved(tab: Tab, closing?: string[]): boolean {
+    const { hasUnsavedPdfChanges, unsavedDocuments } = useBookViewStore()
+    return [tab, splitPaneOf(tab.id)].some((t) => t && (hasUnsavedPdfChanges(t.id) || unsavedDocuments(t.id, closing).length > 0))
+  }
+  /**
+   * Asks about each of several tabs closed together, one after the other, before any closes. False at the first Cancel, or "Save" that left something
+   * unsaved: none closes, and what was answered before stays done, saved or taken back to the file (VS Code: editorGroupView.ts closeEditors,
+   * handleCloseConfirmation, doHandleCloseConfirmation).
+   */
+  async function allAnswered(ids: string[]): Promise<boolean> {
+    // (their second panes close with them)
+    const closing = ids.flatMap((id) => [id, splitPaneOf(id)?.id ?? []].flat())
+    for (const id of ids) {
+      const tab = tabs.value.find((t) => t.id === id)
+      if (!tab || !isUnsaved(tab, closing)) continue
+      const pane = splitPaneOf(id)
+      const isAnswered = await new Promise<boolean>((answer) => {
+        if (!guardPdfClose(pane ? [tab, pane] : [tab], () => answer(true), { staysTill: { closing, stays: () => answer(false) } })) answer(true)
+      })
+      if (!isAnswered) return false
+    }
+    return true
+  }
+  function closeTogether(ids: string[]) {
     const group: ClosedTab[] = []
     closingGroup = group
     try {
@@ -1681,10 +1711,11 @@ export const useTabStore = defineStore('tabs', () => {
    *
    * After "Save", what is unsaved still (a letter typed meanwhile, a save that failed) keeps the tabs open, with no second question (editorGroupView.ts
    * doHandleCloseConfirmation: `return editor.isDirty()`). `asksAgain`: Close All alone asks about those (editorActions.ts AbstractCloseAllAction, "Finally close all editors").
+   * `staysTill`: one of several closed together (`closing`), asked before any closes: "Don't save" takes it back to the file, it stays till all are answered; `stays`: it is not closed.
    */
-  function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false } = {}): boolean {
+  function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false, staysTill }: { leavingOnly?: boolean; asksAgain?: boolean; staysTill?: { closing: string[]; stays: () => void } } = {}): boolean {
     const bookViewStore = useBookViewStore()
-    const closing = candidates.map((t) => t.id)
+    const closing = staysTill?.closing ?? candidates.map((t) => t.id)
     // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
     const documentsOf = (t: Tab): DocumentGuard[] => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
     const isDirty = (t: Tab) => bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0
@@ -1694,7 +1725,7 @@ export const useTabStore = defineStore('tabs', () => {
     // Not when that one asks only about leaving a PDF and this one closes a .docx held behind it as well.
     const rounds = dirty.map((t) => askedAbout.get(t.id))
     if (rounds.every((round, i) => round && !(round.leavingOnly && documentsOf(dirty[i]!).length > 0))) {
-      rounds.at(-1)!.joined.push(retry)
+      rounds.at(-1)!.joined.push({ goOn: retry, stays: staysTill?.stays })
       return true
     }
     // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
@@ -1704,15 +1735,22 @@ export const useTabStore = defineStore('tabs', () => {
       for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
       return { id: t.id, titles }
     }).filter(({ titles }) => titles.length > 0)
-    const round = { leavingOnly, joined: [] as (() => void)[] }
+    const round = { leavingOnly, joined: [] as Joined[] }
     for (const t of dirty) askedAbout.set(t.id, round)
     const answered = () => { for (const t of dirty) if (askedAbout.get(t.id) === round) askedAbout.delete(t.id) }
-    const goOn = () => { for (const one of [retry, ...round.joined]) one() }
+    const goOn = () => { for (const one of [retry, ...round.joined.map((joined) => joined.goOn)]) one() }
+    const stay = () => { answered(); for (const one of [staysTill, ...round.joined]) one?.stays?.() }
+    const closeIfSaved = () => { if (asksAgain || !dirty.some(isDirty)) { answered(); goOn() } else stay() }
     bookViewStore.requestPdfCloseConfirm(
       toSave.flatMap(({ titles }) => titles),
       toSave.map(({ id }) => id),
       {
         proceed: () => {
+          if (staysTill) {
+            void (async () => { for (const { id } of dirty) await bookViewStore.revertUnsaved(id) })()
+              .catch((error) => console.error('[tabs] taking the unsaved edits back failed', error)).then(closeIfSaved)
+            return
+          }
           answered()
           for (const t of dirty) approvedPdfClose.add(t.id)
           try {
@@ -1726,14 +1764,15 @@ export const useTabStore = defineStore('tabs', () => {
             for (const t of dirty) approvedPdfClose.delete(t.id)
           }
         },
-        saved: () => { answered(); if (asksAgain || !dirty.some(isDirty)) goOn() },
-        cancelled: answered,
+        saved: closeIfSaved,
+        cancelled: stay,
       },
     )
     return true
   }
   /** The tabs a question about their unsaved edits is up for, and the closes that wait for its answer besides the one that asked. */
-  const askedAbout = new Map<string, { leavingOnly: boolean; joined: (() => void)[] }>()
+  interface Joined { goOn: () => void; stays?: () => void }
+  const askedAbout = new Map<string, { leavingOnly: boolean; joined: Joined[] }>()
 
   /** The tabs whose close waits for a running save. */
   const waitingToClose = new Set<string>()

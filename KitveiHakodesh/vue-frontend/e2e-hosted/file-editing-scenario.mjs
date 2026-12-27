@@ -17,7 +17,7 @@ const must = (cond, msg) => { if (!cond) throw new Error(msg) }
 
 const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-const PARTS = {
+export const PARTS = {
   '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
   '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationships}/officeDocument" Target="word/document.xml"/></Relationships>`,
   'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>${BASE}</w:t></w:r></w:p></w:body></w:document>`,
@@ -482,6 +482,42 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       must(saved[0].includes('אלף') && saved[1].includes('בית'), `the files hold ${JSON.stringify(saved)}`)
       await d.nothingUnsaved()
       return saved.join(' / ')
+    })
+    await d.checkAlone('own file: several tabs closed together: Cancel stops the rest, and none closes', async () => {
+      const files = [makeDocx('אחד מהם.docx'), makeDocx('שני מהם.docx'), makeDocx('שלישי מהם.docx')], ids = []
+      for (const [i, one] of files.entries()) {
+        ids.push(await d.open(one))
+        await d.drawn(false, 'opened')
+        await d.startEditing()
+        await d.type(['ראש', 'אמצע', 'סוף'][i])
+      }
+      const close = () => page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), ids)
+      const question = async (name) => waitFor(`the question about ${name}`, async () => (await page.locator('.confirm-desc:visible').allInnerTexts()).join().includes(name), 15_000)
+      await close()
+      await question('אחד מהם')
+      await d.answer('extra')                            // saved
+      await question('שני מהם')
+      await d.answer('confirm')                          // back to the file
+      await question('שלישי מהם')
+      await d.answer('cancel')
+      await sleep(500)
+      await d.noDialog('after Cancel')
+      for (const one of ids) must(await d.tab(one), 'a tab closed after Cancel')
+      const saved = files.map(savedText)
+      must(saved[0].includes('ראש') && saved[1] === BASE && saved[2] === BASE, `the files hold ${JSON.stringify(saved)}`)
+      must((await d.unsaved()).join() === ids[2], `unsaved: ${await d.unsaved()}, not ${ids[2]} alone`)
+      await d.shows('סוף', 'the third, as it was')
+      await d.show(ids[1])
+      await waitFor('the second shows its file', async () => await d.shownText() === BASE, 15_000)
+      await d.type('שוב')                                // it goes on: unsaved again, and undone with the rest below
+      await close()
+      await question('שני מהם')
+      await d.answer('extra')
+      await question('שלישי מהם')
+      await d.answer('confirm')
+      for (const one of ids) await d.closed(one)
+      must(savedText(files[1]) === `${BASE}שוב` && savedText(files[2]) === BASE, `the files hold ${JSON.stringify(files.map(savedText))}`)
+      return 'saved, back to the file, kept; then all closed'
     })
     await d.checkAlone('own file: opened again while its close still drops the edits: the file as it is on the disk', async () => {
       const dropped = makeDocx('נסגר ונפתח.docx')

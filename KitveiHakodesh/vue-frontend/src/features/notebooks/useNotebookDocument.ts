@@ -161,6 +161,7 @@ export function heldFile(where: NotebookLocation) {
     savesByItself: () => held()?.savesByItself() ?? false,
     save: async () => await held()?.saveHeld() !== false,
     discard: () => held()?.discard() ?? Promise.resolve(),
+    revert: () => held()?.takeBack() ?? Promise.resolve(),
   }
 }
 
@@ -297,7 +298,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     if (!isHeldUnsaved.value) {
       isHeldUnsaved.value = true
       const key = keyOf(location)
-      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: async () => await saveHeld() !== false, discard })
+      useBookViewStore().registerDocumentGuard(`notebook\n${key}`, { key, title: location.title, hasUnsavedChanges: () => isHeldUnsaved.value, pendingSave: afterPendingSave, savesByItself, save: async () => await saveHeld() !== false, discard, revert: takeBack })
     }
     saveAgainLater()
   }
@@ -429,6 +430,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       fileStamp = null      // the same file, not the text it was
       await openFile(path)
     })
+  }
+
+  /** The unsaved edits given up, its tab staying: what is shown is the file again. */
+  async function takeBack(): Promise<void> {
+    if (views.size === 0) return discard()
+    // what waits in the editors goes with them, or it would come to the file opened again
+    const count = typed.value
+    await sendTyped().catch((error) => console.error('[notebooks] sending the typing before it is taken back failed', error))
+    await revertToFile()
+    sentUpTo(count)
   }
 
   /**
@@ -1246,7 +1257,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
     afterPendingSave,
     isSaved: () => !hasUnsaved() && !pendingSave,

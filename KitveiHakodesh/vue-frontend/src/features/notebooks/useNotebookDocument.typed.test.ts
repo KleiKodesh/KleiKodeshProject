@@ -105,6 +105,15 @@ describe('what was typed and not sent', () => {
     await file.pendingSave()
     expect([file.hasUnsavedChanges(), file.pendingSave()]).toEqual([true, null])
   })
+  it('taken back while its tab stays: the file is shown again, the letters not sent went with the edits, and a letter after it is unsaved again', async () => {
+    const sent: string[] = []
+    edit.mockImplementation(async (_id: string, { action }: { action: string }) => { sent.push(action); return { blockCount: 1, version: 1, hasEdits: action === 'split', recovered: false, droppedEdits: false } })
+    flush = async () => { if (!sent.length) void notebook.edit({ action: 'split', block: 0, offset: 0 }) }
+    await file.revert()
+    expect([sent, file.hasUnsavedChanges(), notebook.summary.value?.documentId]).toEqual([['split', 'revert', 'start'], false, 'one'])
+    notebook.noteTyped(false)
+    expect(file.hasUnsavedChanges()).toBe(true)
+  })
   it('given up and shown again at once: the file as it is on the disk, not an empty page', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
     await notebook.edit({ action: 'split', block: 0, offset: 0 })

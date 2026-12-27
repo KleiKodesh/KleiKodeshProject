@@ -66,6 +66,8 @@ export interface PdfBridge extends OutlineBridge {
   save: () => Promise<boolean>
   /** The edits were given up (closed without saving): the recovery draft of them goes too. */
   discardDraft?: () => void
+  /** The edits given up, the tab staying: the file as it is on the disk is shown again. */
+  revert: () => Promise<void>
 }
 
 /**
@@ -87,6 +89,8 @@ export interface DocumentGuard {
   /** True once the file was written. */
   save: () => Promise<boolean>
   discard: () => Promise<void>
+  /** The edits given up, its tab staying: it shows the file as it is on the disk. */
+  revert: () => Promise<void>
 }
 
 /** A library search's query as it opened a book, with that search's rules. */
@@ -580,6 +584,12 @@ export const useBookViewStore = defineStore('bookView', () => {
     for (const guard of heldDocuments(tabId)) await guard.discard()
   }
 
+  /** Gives up what the tab has unsaved, and the tab stays (VS Code: editor.revert). */
+  async function revertUnsaved(tabId: string): Promise<void> {
+    if (hasUnsavedPdfChanges(tabId)) await getPdfBridge(tabId)?.revert()
+    for (const guard of heldDocuments(tabId)) await guard.revert()
+  }
+
   /**
    * Pending close confirmations, FIFO. tabStore's close paths enqueue instead
    * of closing when a tab has unsaved PDF edits; App.vue renders the head.
@@ -629,6 +639,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     saveUnsaved,
     saveWhatSavesItself,
     discardUnsaved,
+    revertUnsaved,
     pdfClosePending,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,
