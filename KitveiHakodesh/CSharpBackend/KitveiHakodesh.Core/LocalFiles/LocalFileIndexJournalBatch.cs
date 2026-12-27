@@ -34,14 +34,14 @@ internal static class LocalFileIndexJournalBatch
         /// null when it is gone.</summary>
         Entry? Now(ulong frn);
 
-        /// <summary>What is directly in the folder now; null when it cannot be listed. A link's and an online-only folder's contents are not there.</summary>
+        /// <summary>What is directly in the folder now; null when it cannot be listed. A link's contents are not there.</summary>
         IReadOnlyList<Child>? ChildrenNow(ulong folder);
+
+        /// <summary>The folder's contents are not on the computer (a cloud drive's folder): it is not to be listed. Asked before a moved folder, or one in it, is.</summary>
+        bool IsOnlineOnly(ulong folder);
 
         /// <summary>The journal's records from the batch's last one to its end now.</summary>
         IReadOnlyList<ChangeRecord> ReadOn();
-
-        /// <summary>There is a file with this path now (asked only for a file that got or lost one of several names).</summary>
-        bool FileIsThere(string path);
 
         /// <summary>The index holds a file somewhere under the folder.</summary>
         bool AnyIndexed(string folder);
@@ -58,6 +58,9 @@ internal static class LocalFileIndexJournalBatch
         public readonly List<string> Files = new();
         /// <summary>Folders that came out of a place that is not indexed and could not be listed: only a full crawl has their files.</summary>
         public readonly List<string> NotListed = new();
+        /// <summary>Online-only folders, not listed, of which the index had files that go here with the folders they were in: only a crawl knows whether they
+        /// are still there.</summary>
+        public readonly List<string> OnlineOnly = new();
 
         /// <summary>How often the batch was worked out: more than once when something it looked up had changed meanwhile.</summary>
         public int Rounds;
@@ -111,9 +114,12 @@ internal static class LocalFileIndexJournalBatch
             if (exact && !tree.IsNew(record.Frn) && tree.FilesThen(record.ParentFrn) is { } then) goneFiles.Add(PathIn(then, record.Name));
             if (!Leaves(record) && tree.FilesNow(record.ParentFrn) is { } now)
             {
-                // A file with several names got or lost this one; the record does not say which.
+                // A file with several names got or lost this one; the record does not say which. The folder tells, by its number: it or one above it may have
+                // another name by now.
                 string path = PathIn(now, record.Name);
-                if (source.FileIsThere(path)) files.Add(path); else goneFiles.Add(path);
+                if (tree.ChildrenNow(record.ParentFrn) is not { } there) { if (!plan.NotListed.Contains(now)) plan.NotListed.Add(now); }
+                else if (there.Contains(new Child(record.Frn, record.Name, false))) files.Add(path);
+                else goneFiles.Add(path);
             }
         }
         foreach (Entry file in tree.ChangedFiles())
@@ -187,6 +193,7 @@ internal static class LocalFileIndexJournalBatch
         }
 
         var pending = new Stack<ulong>(arrived);
+        var onlineOnly = new List<(ulong Frn, string Path)>();
         seen.Clear();
         while (pending.Count > 0)
         {
@@ -194,12 +201,31 @@ internal static class LocalFileIndexJournalBatch
             ulong folder = pending.Pop();
             // each once: listed while folders were moved into one another, they can be in a circle (then the later records tell)
             if (!seen.Add(folder) || tree.FolderNow(folder) is not { } path) continue;
+            if (tree.IsOnlineOnly(folder)) { onlineOnly.Add((folder, path)); continue; }
             if (tree.ChildrenNow(folder) is not { } children) { plan.NotListed.Add(path); continue; }
             foreach (Child child in children)
             {
                 if (child.IsDirectory) pending.Push(child.Frn);
                 else if (LocalFileIndexMftCrawler.IsAllowedExtension(child.Name) && tree.FilesNow(folder) is not null) files.Add(PathIn(path, child.Name));
             }
+        }
+
+        // (an exact index had none: only a folder out of a place that is not indexed is listed)
+        if (!exact && onlineOnly.Count > 0) OnlineOnlyWithFiles();
+
+        // The files of the index under a folder that goes, on whose way there is a folder of any name that the online-only one had.
+        void OnlineOnlyWithFiles()
+        {
+            var had = new HashSet<string>(StringComparer.Ordinal);   // the names of the folders with files that go
+            foreach (string gone in plan.GoneFolders)
+            {
+                ct.ThrowIfCancellationRequested();
+                foreach (string path in source.Indexed(gone))
+                    foreach (string above in ParentsOf(path).TakeWhile(above => above.Length >= gone.Length)) had.Add(above[(above.LastIndexOf('\\') + 1)..]);
+            }
+            var names = records.Where(record => record.IsDirectory).ToLookup(record => record.Frn, record => record.Name.ToLowerInvariant());
+            foreach (var (frn, path) in onlineOnly)
+                if (had.Contains(path[(path.LastIndexOf('\\') + 1)..]) || names[frn].Any(had.Contains)) plan.OnlineOnly.Add(path);
         }
 
         var goneWith = plan.GoneFolders.ToHashSet(StringComparer.Ordinal);
@@ -231,6 +257,7 @@ internal static class LocalFileIndexJournalBatch
         // as the drive had them when they were read
         private readonly Dictionary<ulong, Entry?> _read = new();
         private readonly Dictionary<ulong, IReadOnlyList<Child>?> _listed = new();
+        private readonly Dictionary<ulong, bool> _onlineOnly = new();
         // of the records after the batch
         private readonly Dictionary<ulong, Entry> _laterLeft = new();
         private readonly HashSet<ulong> _laterNew = new(), _laterDeleted = new();
@@ -309,8 +336,15 @@ internal static class LocalFileIndexJournalBatch
             return true;
         }
 
+        public bool IsOnlineOnly(ulong folder)
+        {
+            if (_listed.ContainsKey(folder)) return false;
+            if (!_onlineOnly.TryGetValue(folder, out bool onlineOnly)) _onlineOnly.Add(folder, onlineOnly = _source.IsOnlineOnly(folder));
+            return onlineOnly;
+        }
+
         /// <summary>What is directly in a folder after the batch; null when it cannot be listed.</summary>
-        public IEnumerable<Child>? ChildrenNow(ulong folder)
+        public IReadOnlyCollection<Child>? ChildrenNow(ulong folder)
         {
             if (!_listed.TryGetValue(folder, out IReadOnlyList<Child>? listed)) _listed.Add(folder, listed = _source.ChildrenNow(folder));
             if (listed is null && !_laterDeleted.Contains(folder)) return null;
