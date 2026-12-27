@@ -29,7 +29,7 @@ export function useFastDocViewPagedEditing(options: {
   /** The Pages view's scrolling element (null while the continuous view shows, or before the pages opened). */
   host: Ref<HTMLElement | null>
   /** The editor: its caret put back after a page is drawn again; a block with typing not sent keeps its copy. */
-  editor: () => { keepCaret(): void; isBlockHeld(index: number): boolean; composedBlock(): number | null; composedRoot(): Element | null; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
+  editor: () => { keepCaret(): void; readUntoldSelection(): void; isBlockHeld(index: number): boolean; composedBlock(): number | null; composedRoot(): Element | null; typedText(): { block: number; text: string; root: HTMLElement | null } | null } | null
   /** The Pages view, told of every block change. */
   pages: () => {
     blocksChanged(first: number, oldLast: number, newLast: number, reach: PagedEditReach, keep: HTMLElement | null, drawnHtml?: string): Promise<unknown>
@@ -196,6 +196,7 @@ export function useFastDocViewPagedEditing(options: {
 
   /** A page drawn: its blocks are text roots, the rest locked; the caret put back if its page was the one drawn again. */
   function pageFilled(page: HTMLElement): void {
+    options.editor()?.readUntoldSelection()      // (the page it replaces is still there: pagedView.ts attachRow)
     for (const child of page.children) if (!child.classList.contains('paged-page-body')) child.setAttribute('contenteditable', 'false')
     for (const block of page.querySelectorAll<HTMLElement>(PAGE_BLOCK)) {
       // an endnote drawn after the text (withEndnotes: block bodyBlocks + k) is not a body paragraph: never a text root

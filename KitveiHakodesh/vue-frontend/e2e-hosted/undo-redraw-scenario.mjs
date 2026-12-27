@@ -415,6 +415,55 @@ export async function runUndoRedraw({ page, check, waitFor, root }) {
         return '4 times'
       }, 120_000)
       await holdRows(false)
+      // The undo is answered, or the row it draws again, at every event of the drag in turn. `told`: the row comes when the browser has done what the event does and
+      // has not told of it yet (selectionchange is a task of its own); not: it is all over before the next event.
+      const answerUndo = () => page.evaluate(() => { window.__fdvEditGate = undefined; window.__rigUndoAnswer?.() })
+      for (const [what, isRow, isTold] of [['the undo is answered', false, true], ['the row is drawn again', true, true], ['the row is drawn again, the selection not told,', true, false]]) await check(`undo redraw: ${view}, a mouse drag ${way}, ${what} at each event of it`, async () => {
+        const above = lineText(reselected), below = lineText(reselected + 1), [last] = stops.slice(-1)
+        const over = last[0] === 1 ? [above, below.slice(0, 1) + 'ש' + below.slice(4)] : [above.slice(0, 2) + 'ש' + below.slice(4)]
+        const wrong = []
+        let events = 1
+        for (let at = 0; at < events; at++) {
+          await wordBack(reselected + 1)
+          const [start, ...ends] = await Promise.all([from, ...stops].map(([line, offset]) => inBlock(reselected + line, edgeOf, offset)))
+          const path = [start, ...ends].flatMap((end, i, all) => i === 0 ? [] : [1, 2, 3].map((step) => ({ x: all[i - 1].x + (end.x - all[i - 1].x) * step / 3, y: all[i - 1].y + (end.y - all[i - 1].y) * step / 3 })))
+          const drag = [['mousedown', () => page.mouse.down()], ...path.map(({ x, y }) => ['mousemove', () => page.mouse.move(x, y)]), ['mouseup', () => page.mouse.up()]]
+          events = drag.length
+          if (isRow) await holdRows(true)
+          else await page.evaluate(() => { window.__fdvEditGate = new Promise((go) => { window.__rigUndoAnswer = go }) })
+          try {
+            await page.keyboard.press('Control+z')
+            if (isRow) await waitFor('the undo told', () => page.evaluate(() => window.__fastDocViewTest.heldRowAsks() > 0), 10_000, 5)
+            await page.mouse.move(start.x, start.y)
+            for (const [i, [type, make]] of drag.entries()) {
+              if (i === at && !isTold) {      // and the moves after it with it, no time between (not the letting go: sent so, Chromium tells it before the moves)
+                await page.evaluate((event) => window.__fastDocViewTest.holdRows(false, event), type)
+                await Promise.all(drag.slice(at, -1).map(([, next]) => next()))
+                await page.mouse.up()
+                break
+              }
+              await make()
+              if (i !== at || !isTold) continue
+              if (isRow) await holdRows(false)
+              else await answerUndo()
+              await waitFor('the paragraph drawn again', async () => await textOf(reselected + 1) === below, 10_000, 5)
+            }
+          } finally {
+            if (isRow) await holdRows(false)
+            else await answerUndo()
+          }
+          await page.keyboard.type('ש')
+          await settled()
+          const shown = await Promise.all(over.map((_, line) => textOf(reselected + line)))
+          if (shown.join('|') !== over.join('|')) wrong.push(`${drag[at][0]} ${at} of ${events}: "${shown.join('|')}", not "${over.join('|')}"`)
+          await page.keyboard.press('Control+z')
+          await settled()
+          const back = [await textOf(reselected), await textOf(reselected + 1)]
+          must(back[0] === above && back[1] === below, `event ${at}, the letter undone: "${back.join('|')}" (${wrong.join('; ')})`)
+        }
+        must(wrong.length === 0, wrong.join('; '))
+        return `${events} events`
+      }, 120_000)
     }
   }
 

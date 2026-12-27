@@ -1546,8 +1546,17 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     pictureSourceCount: () => pictures.sourceCount(),
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
-    /** Rows stay as they are drawn: every reading of blocks waits till false. */
-    holdRows: (on: boolean) => {
+    /**
+     * Rows stay as they are drawn: every reading of blocks is answered at false, or, `atEvent`, right after the next mouse event of that type did what it does in the
+     * browser: before its `selectionchange` is told (a task of its own).
+     */
+    holdRows: (on: boolean, atEvent?: 'mousedown' | 'mousemove' | 'mouseup') => {
+      if (!on && atEvent) {
+        const channel = new MessageChannel()
+        channel.port1.onmessage = () => { heldRows?.letGo(); heldRows = null }
+        hostWindow.addEventListener(atEvent, () => channel.port2.postMessage(null), { once: true, capture: true })
+        return
+      }
       heldRows?.letGo()
       heldRows = null
       if (!on) return
@@ -1555,7 +1564,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       let release!: () => void
       const released = new Promise<void>((resolve) => { release = resolve })
       const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; release() } }
-      fastDocViewApi.blocks = async (...asked) => { held.asks++; await released; return blocks(...asked) }
+      fastDocViewApi.blocks = async (...asked) => { held.asks++; return (await Promise.all([blocks(...asked), released]))[0] }
     },
     /** The readings that wait so. */
     heldRowAsks: () => heldRows?.asks ?? 0,
@@ -2438,6 +2447,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :html="blockHtml(index)"
                     :block="fastDocument.isBlockFresh(index) ? fastDocument.blockAt(index) : undefined"
                     :editable="isEditable"
+                    @before-redraw="editor?.readUntoldSelection()"
                   />
                 </template>
               </WindowedScroller>
