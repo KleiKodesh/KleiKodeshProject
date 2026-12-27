@@ -396,7 +396,7 @@ async function main() {
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, connectAgain, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
+    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, connectAgain, closeByX: (title) => closeWindowsOf(started.findLast((one) => one.name === 'host').child.pid, title), serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
@@ -469,8 +469,11 @@ async function main() {
   }
 }
 
-/** Asks every visible window of process `pid` to close as its X does (WM_SYSCOMMAND / SC_CLOSE; a bare WM_CLOSE is Task Manager's to WinForms, and is never held). */
-function closeWindowsOf(pid) {
+/**
+ * Asks every visible window of process `pid` to close as its X does (WM_SYSCOMMAND / SC_CLOSE; a bare WM_CLOSE is Task Manager's to WinForms, and is never held).
+ * `title`: only the one that has it, also a window owned by another (a popup).
+ */
+function closeWindowsOf(pid, title = '') {
   const ps = `Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
 public static class RigWindows {
@@ -480,18 +483,24 @@ public static class RigWindows {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
-  public static int Close(uint wanted) {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int size);
+  static bool IsWanted(IntPtr window, string title) {
+    if (title.Length == 0) return GetWindow(window, 4) == IntPtr.Zero;
+    var text = new System.Text.StringBuilder(512); GetWindowText(window, text, 512);
+    return text.ToString().Contains(title);
+  }
+  public static int Close(uint wanted, string title) {
     int asked = 0;
     EnumWindows((window, data) => {
       uint pid; GetWindowThreadProcessId(window, out pid);
-      if (pid == wanted && IsWindowVisible(window) && GetWindow(window, 4) == IntPtr.Zero) { PostMessage(window, 0x112, (IntPtr)0xF060, IntPtr.Zero); asked++; }
+      if (pid == wanted && IsWindowVisible(window) && IsWanted(window, title)) { PostMessage(window, 0x112, (IntPtr)0xF060, IntPtr.Zero); asked++; }
       return true;
     }, IntPtr.Zero);
     return asked;
   }
 }
 '@
-[RigWindows]::Close(${pid})`
+[RigWindows]::Close(${pid}, '${title.replaceAll("'", "''")}')`
   const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8' })
   if (!(Number(r.stdout.trim()) > 0)) throw new Error(`no window of the app to close: ${r.stdout}${r.stderr}`)
   log(`asked ${r.stdout.trim()} window(s) of the app to close`)
