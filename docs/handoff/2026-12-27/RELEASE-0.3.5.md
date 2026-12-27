@@ -13,8 +13,20 @@ reported at every stage. Whoever works updates this file at the end of each stag
 | 5 | QA review of stages 1-3, fixes | DONE for 1-3 (two rounds, all points fixed). Stage 4 needs its own |
 | 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | DONE. SeforimSemanticSearch `main` afea34b (its CI green); engine `master` 938cf5e8 (version 0.3.5, not released): native-windows green; push-checks green. Open: one Dart test, `second writer: lock error ... (issue #31)`, failed once and then passed 12 full runs of 12; error text lost, cause not known; the lock code is not part of this landing |
 | 7 | Regex speed | LANDED: tantivy `main` 7191a515, engine `master` 1fd532ac. All local tests pass, QA: nothing blocks. Numbers: last table of `speed-035.md` (run 52110839916). Still slower than v0.3.4 on the first page: quote pattern `/רמב"ם פרק [א-י]/` 79 -> 218 ms, `/^(אמר\|תני) רבי/` 38 -> 69 ms. push-checks and native-windows GREEN on 1fd532ac |
-| 8 | Release 0.3.5 (`release.yml`, `publish=true`, on engine master) | User said yes to the two pull requests; Y-PLONI merged both (engine 1e2b7c38, library df78f24e, CI green). Engine pin moved: 02984a35. its checks are green. RUNNING: release run 52155429666 (publish=true); do not start a second one. When v0.3.5 is published: stage 9 |
-| 9 | Hebrew comments on #72 and #76: drafts in `posts-035.md`. Then Kitvei HaKodesh's pin, branch-check; tell the user | |
+| 8 | Release 0.3.5 | DONE. [v0.3.5](https://github.com/Otzaria/SeforimSearchEngine/releases/tag/v0.3.5) published, run 52155429666 all green, 17 files; built from 02984a35 (both pull requests of the Otzaria team in, library df78f24e), tag a4748615 |
+| 9 | After the release | NEXT, see "What is left" |
+
+## What is left (in order, one at a time)
+1. Post the Hebrew comments: drafts in `posts-035.md`. Check each point against tag v0.3.5 first. On #72 answer Y-PLONI too:
+   - [18:13 UTC](https://github.com/Otzaria/SeforimSearchEngine/issues/72#issuecomment-8127121512): asked for the library's df78f24 in 0.3.5: it is in.
+   - [18:47 UTC](https://github.com/Otzaria/SeforimSearchEngine/issues/72#issuecomment-8127803497): their decision: notes stay inside the line (`textParts: true`);
+     the cost of `withNotes` in a regex is known and accepted, not blocking. So no work on separate note books.
+   - #76 is closed already; the comment only tells how to use it.
+2. Kitvei HaKodesh: move the pin `KitveiHakodesh/CSharpBackend/SeforimLibrarySearchEngine` from dfc94baa (v0.3.4) to 02984a35, the
+   commit with green native-windows (the tag's own commit only adds hashes; no native-windows run was seen on it). Check what the app must
+   change for ABI 99 (`scanThreads` removed, one-book regex step), then branch-check, and tell the user.
+3. Watch Otzaria/SeforimSearchEngine for new issues and comments.
+4. Later, slowly, each discussed with the user first: `search-engine-audits.md`; speed left: the two slower regexes of row 7.
 
 ## Where the code is
 Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:
@@ -58,7 +70,7 @@ Release (stage 8): version in Cargo.lock (seforim-engine), engine/src/Cargo.toml
 kitveihakodesh/lib/KitveiHakodesh.Search.csproj; `check_sync.py`; `release.yml` publish=true. Notes: past the first 1,024 a relevance stream
 does not complete by itself (`pull(0, 0)` or ask for all).
 
-## Two pull requests of the Otzaria team (2026-12-27, 14:56 Jerusalem): wait for the user's yes
+## Two pull requests of the Otzaria team (2026-12-27): MERGED, both in v0.3.5
 - [SeforimSemanticSearch #3](https://github.com/Otzaria/SeforimSemanticSearch/pull/3): a catalogue may name the models' new address
   (this repository, beside the archived one) and move `baseUrl`; files stay pinned by size and SHA-256. Read in full: right; CI green.
 - [SeforimSearchEngine #77](https://github.com/Otzaria/SeforimSearchEngine/pull/77): the test mirror's name from the submodule, docs.
