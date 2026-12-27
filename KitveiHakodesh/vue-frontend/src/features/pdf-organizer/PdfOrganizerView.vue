@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { EditedOutlineItem } from '@/features/pdf-reader/usePdfOutlineEdit'
 import IconBlankPage from './icons/IconBlankPage.vue'
 /**
  * Organize pages: a grid of page thumbnails to select, reorder (drag and drop), turn,
@@ -7,7 +6,7 @@ import IconBlankPage from './icons/IconBlankPage.vue'
  * files or images. Save writes the document (the viewer then reloads it); Save a copy
  * writes a new file. Every change can be undone until then.
  */
-import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -35,35 +34,39 @@ import PdfReadOnlyDialog from '@/features/pdf-reader/PdfReadOnlyDialog.vue'
 import { usePdfReadOnlyPrompt } from '@/features/pdf-reader/usePdfReadOnlyPrompt'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useAskBeforeClose } from '@/composables/detachedWindow/useAskBeforeClose'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { pickLocalFilePath, openLocalFile, writePdfFile } from '@/webview-host/bridge'
-import { usePdfOrganizer } from './usePdfOrganizer'
+import { usePdfOrganizer, type OrganizerDocumentWork } from './usePdfOrganizer'
 import { PRIMARY_SOURCE, openPdfSource, type OrganizerPage } from './pdfPageAssembly'
 import { baseName, pdfBlob, pickOutputFolder, saveBlobAs, saveImagesAs } from './organizerFiles'
 import { pageImage } from './pageImages'
 import PdfOrganizerThumb from './PdfOrganizerThumb.vue'
 import PdfOrganizerOptionsDialog, { type ImagesOptions, type SplitOptions } from './PdfOrganizerOptionsDialog.vue'
 import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
+import { GivenUp } from '@/utils/inTurn'
 
 const props = defineProps<{
   document: PDFDocumentProxy
+  /** Its pages, each by a number that stays when the viewer saves or edits pages (usePdfSave). */
+  pageIds: readonly number[]
   fileName: string | null
   filePath: string | null
-  /** Runs the page editor with the viewer's unsaved marks / notes / outline staged in, so a built file keeps them. */
-  stageEdits?: <T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>) => Promise<T>
+  work: OrganizerDocumentWork
 }>()
-const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean]; attention: [] }>()
+const emit = defineEmits<{ close: []; dirty: [value: boolean]; attention: [] }>()
 
 const hostWindow = useHostWindow()
-const organizer = usePdfOrganizer(toRef(props, 'document'))
+const organizer = usePdfOrganizer(toRef(props, 'document'), toRef(props, 'pageIds'), (doc) => props.work.extractPages(doc))
 // The viewer's close / leave guard needs to know there are unsaved page changes here.
 watch(organizer.dirty, (value) => emit('dirty', value), { immediate: true })
 onBeforeUnmount(() => emit('dirty', false))
-/** The PDF of the given pages, with the viewer's unsaved edits in it. */
-function assembleWithEdits(list?: OrganizerPage[]): Promise<Uint8Array> {
-  return props.stageEdits ? props.stageEdits(props.document, (options) => organizer.assemble(list, options)) : organizer.assemble(list)
-}
+/** The PDF of the given pages, in its turn. */
+const assembleInTurn = (list?: OrganizerPage[]) => props.work.inTurn(async () => {
+  await nextTick()      // (what ran before may have opened the document again)
+  return organizer.assemble(list)
+})
 onBeforeUnmount(() => organizer.dispose())
 
 const { pages, selected } = organizer
@@ -195,31 +198,45 @@ const { isOpen: readOnlyAsked, answer: answerReadOnly, write: writeAskingReadOnl
 // Asked by a Save from the main window (closing the tab): this window may be behind it.
 watch(readOnlyAsked, (asked) => { if (asked) emit('attention') })
 /** Save: the new file is written over the open one (the host's atomic whole-file write). */
-const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
+let isGone = false
+onBeforeUnmount(() => { isGone = true })
+const saveOnce = oneSaveAtATime(() => organizer.dirty.value, async () => {
   if (!props.filePath) return false
   while (busy.value) await running.catch(() => {})      // (pages are being exported or read: the save goes after it)
   let ok = false
   await run(t('pdfOrganizer.saving'), async () => {
     try {
-      const bytes = await assembleWithEdits()
-      const outcome = await writeAskingReadOnly((clearReadOnly) => writePdfFile(props.filePath!, bytes, clearReadOnly))
-      // A copy: the open file is still without the changes, so this is not "saved". The Save dialog refuses the read-only file's own name.
-      if (outcome === 'copy') await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)} (2).pdf`)
-      if (outcome !== 'written') return
-      organizer.markSaved()
-      emit('saved')
-      showToast(t('pdfOrganizer.saved'))
-      ok = true
+      ok = await props.work.write(async (isGivenUp) => {
+        // (closed "without saving", or the document given up, while it waited or was built)
+        const isWanted = () => !isGone && !isGivenUp()
+        await nextTick()
+        if (!isWanted()) return false
+        const bytes = await organizer.assemble()
+        if (!isWanted()) return false
+        const outcome = await writeAskingReadOnly((clearReadOnly) => writePdfFile(props.filePath!, bytes, clearReadOnly))
+        // A copy: the open file is still without the changes, so this is not "saved". The Save dialog refuses the read-only file's own name.
+        if (outcome === 'copy') await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)} (2).pdf`)
+        if (outcome !== 'written') return false
+        organizer.markSaved()
+        showToast(t('pdfOrganizer.saved'))
+        return true
+      })
     } catch (err) {
-      fail(err, 'pdfOrganizer.saveFailed')
+      if (!(err instanceof GivenUp)) fail(err, 'pdfOrganizer.saveFailed')
     }
   })
   return ok
 })
+/** The save that waits or runs. */
+let savingNow: Promise<boolean> | null = null
+function save(): Promise<boolean> {
+  const mine = savingNow = saveOnce().finally(() => { if (savingNow === mine) savingNow = null })
+  return mine
+}
 async function saveCopy(list?: OrganizerPage[], suffix = '') {
   await run(t('pdfOrganizer.saving'), async () => {
     try {
-      const bytes = await assembleWithEdits(list)
+      const bytes = await assembleInTurn(list)
       await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)}${suffix}.pdf`)
     } catch (err) {
       fail(err, 'pdfOrganizer.saveFailed')
@@ -273,7 +290,7 @@ async function split(o: SplitOptions) {
       let first = 1
       for (const part of parts) {
         const last = first + part.length - 1
-        const bytes = await assembleWithEdits(part)
+        const bytes = await assembleInTurn(part)
         const range = first === last ? `${first}` : `${first}-${last}`
         await write(`${base} - ${range}.pdf`, pdfBlob(bytes))
         first = last + 1
@@ -322,7 +339,9 @@ async function onImagesPicked(event: Event) {
 // -- Closing: ask when there is something unsaved.
 const confirmClose = ref(false)
 function requestClose() {
-  if (organizer.dirty.value) confirmClose.value = true
+  // a save that runs is waited for, then it is asked about what is unsaved still (VS Code: editorGroupView.ts handleCloseConfirmation, joinPendingSave)
+  if (savingNow) void savingNow.catch(() => {}).then(() => { if (!isGone) requestClose() })
+  else if (organizer.dirty.value) confirmClose.value = true
   else emit('close')
 }
 defineExpose({ requestClose, save, asksUser: () => readOnlyAsked.value })
@@ -330,12 +349,7 @@ async function saveAndClose() {
   confirmClose.value = false
   if (await save()) emit('close')
 }
-// The window's own close button: the browser's "leave?" question while there are changes.
-useEventListener(hostWindow, 'beforeunload', (e: BeforeUnloadEvent) => {
-  if (!organizer.dirty.value) return
-  e.preventDefault()
-  e.returnValue = ''
-})
+useAskBeforeClose(() => organizer.dirty.value, requestClose)
 
 // -- Keyboard
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {

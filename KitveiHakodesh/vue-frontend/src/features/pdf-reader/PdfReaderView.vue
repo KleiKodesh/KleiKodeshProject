@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useUiChromeVisibility } from '@/composables/useUiChromeVisibility'
-import { useEventListener } from '@vueuse/core'
+import { useEventListener, useTimeoutFn } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount, useTemplateRef } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -21,6 +21,7 @@ import PdfReadOnlyDialog from './PdfReadOnlyDialog.vue'
 import PdfPrintChoiceDialog from './PdfPrintChoiceDialog.vue'
 import AlertDialog from '@/components/AlertDialog.vue'
 import PdfOrganizerWindow from '@/features/pdf-organizer/PdfOrganizerWindow.vue'
+import type { OrganizerDocumentWork } from '@/features/pdf-organizer/usePdfOrganizer'
 import PdfEditToolbar from './PdfEditToolbar.vue'
 import { usePdfHighlightDelete } from './usePdfHighlightDelete'
 import { usePdfEraser } from './usePdfEraser'
@@ -32,6 +33,7 @@ import { usePdfEditing } from './usePdfEditing'
 import { usePdfNotes } from './usePdfNotes'
 import { stagePageNumbers } from './pdfPageNumberStamp'
 import PdfNotesOverlay from './PdfNotesOverlay.vue'
+import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { cancelPrintPdfFile, openUrlInSystemBrowser, printPdfFile, openLocalFile } from '@/webview-host/bridge'
 import { onWebviewEvent } from '@/webview-host/seforimDb'
 import { useTabStore } from '@/stores/tabStore'
@@ -108,6 +110,8 @@ const props = defineProps<{
 /** True while the document is being opened (not after it failed): PdfReaderPage shows the one loading bar for it. */
 const emit = defineEmits<{
   loading: [loading: boolean]
+  /** A Save As is about to point the tab at this file, which the view shows already. */
+  savedAs: [filePath: string]
   progress: [percent: number]
   /** Open or close one of the commentary panels around the PDF. */
   toggleCommentary: [slot: CommentarySlot]
@@ -162,7 +166,7 @@ async function compressFolder() {
 function onCompressClosed(changed: boolean) {
   const own = !!props.filePath && !!compressPaths.value?.some((p) => p.toLowerCase() === props.filePath!.toLowerCase())
   compressPaths.value = null
-  if (changed && own) onOrganizerSaved()
+  if (changed && own) void saving.inTurn(openFromDisk)
 }
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
 // OCR runs in the service: it reads the file itself while the view shows it unchanged, else the document's bytes.
@@ -203,14 +207,14 @@ function endQuickHighlightMode() {
 }
 // Click-outside, window-wide: only PDF.js's highlight menu (its edit toolbar and colour
 // picker) keeps the mode.
-const quickHighlightWindow = useHostWindow()
-useEventListener(quickHighlightWindow, 'pointerdown', (e: PointerEvent) => {
+const hostWindow = useHostWindow()
+useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {
   if (!inQuickHighlightMode) return
   if ((e.target as Element | null)?.closest('.editToolbar')) return
   endQuickHighlightMode()
 }, { capture: true })
 // Esc ends it too.
-useEventListener(quickHighlightWindow, 'keydown', (e: KeyboardEvent) => {
+useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   if (inQuickHighlightMode && e.key === 'Escape') endQuickHighlightMode()
 })
 // "Delete highlight" of a highlight saved in the file enters highlight mode for a moment
@@ -404,14 +408,44 @@ function toggleOrganizer() {
   if (organizerOpen.value) organizerWindow.value?.requestClose()
   else organizerOpen.value = true
 }
-// The organizer wrote the file: show it from disk (a fresh URL: no cached read of the old bytes).
-let organizerReopening: Promise<void> | undefined
-function onOrganizerSaved() {
-  organizerReopening = openFromDisk()
+/**
+ * The organizer writes the whole file, its pages in another order: the document shown here cannot stay after it, so nothing is made in it from the
+ * start of the write till the new one is shown (LibreOffice takes no input while it stores: sfxbasemodel.cxx, SfxOwnFramesLocker), and what is
+ * being made then goes in first. A wait that takes long is shown (LibreOffice: a status indicator, objserv.cxx SfxObjectShell::ExecFile_Impl; after 800 ms as at a
+ * quit, unsavedQuitGuard.ts).
+ */
+const organizerWrites = ref(false)
+const isWaitShown = ref(false)
+const { start: showWaitSoon, stop: hideWait } = useTimeoutFn(() => { isWaitShown.value = true }, 800, { immediate: false })
+async function writeOrganized(work: (isGivenUp: () => boolean) => Promise<boolean>): Promise<boolean> {
+  saving.finishEditing()
+  organizerWrites.value = true
+  showWaitSoon()
+  try {
+    return await saving.inTurn(async (isGivenUp) => {
+      if (!(await work(isGivenUp))) return false
+      await openFromDisk()
+      return true
+    })
+  } finally {
+    hideWait()
+    isWaitShown.value = organizerWrites.value = false
+  }
 }
-async function openFromDisk(): Promise<void> {
+// (`inert` stops the mouse and what has the focus; the viewer's keys are the window's)
+useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
+  const active = hostWindow.document.activeElement
+  if (!organizerWrites.value || !(active === hostWindow.document.body || root.value?.contains(active)) || !root.value?.getClientRects().length) return
+  // the app's own (closing the tab, another tab) are not the viewer's
+  const isViewers = event.altKey ? /^Key/.test(event.code) : event.ctrlKey || event.metaKey ? /^Key[SZY]$/.test(event.code) : !/^F\d+$/.test(event.code)
+  if (!isViewers) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}, { capture: true })
+/** The file as it is on the disk now, in place of the document shown; false: it could not be opened, and the page tells so. */
+async function openFromDisk(): Promise<boolean> {
   const url = props.url
-  if (url) await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState())
+  return !!url && await pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-saved=${Date.now()}`, pdf.viewState()) === 'shown'
 }
 
 // Search: the book view's ReadingSearchBar, driving the service's search (docSearch).
@@ -519,6 +553,7 @@ const saving = usePdfSave(pdf, outlineEdit, notes, {
     if (!props.tabId) return null
     const restored = await openLocalFile(filePath)
     adoptedUrl = restored?.url ?? null
+    emit('savedAs', filePath)
     tabStore.updateTabWithoutHistory(props.tabId, {
       localFilePath: filePath,
       localFileName: fileName,
@@ -541,11 +576,15 @@ const draftOfferDesc = computed(() => {
 })
 
 // Page selection and the thumbnails panel's Manage menu (copy / cut / delete / export selected).
+/** What the organizer does to the document, among the viewer's own work on it. */
+const organizerWork: OrganizerDocumentWork = { inTurn: (work) => { saving.finishEditing(); return saving.inTurn(work) }, extractPages: saving.extractPages, write: writeOrganized }
 const pageEdits = usePdfPageEdits(pdf, saving, {
   fileName: () => props.fileName ?? null,
   filePath: () => props.filePath ?? null,
   url: () => props.url ?? null,
 })
+
+if (import.meta.env.VITE_KH_TEST_HOOKS === '1') (globalThis as { __khPdfPages?: unknown }).__khPdfPages = { pageEdits }
 
 // The OCR bar's "add text layer": OCR of the document or a page range into invisible text.
 const ocrTextLayer = usePdfOcrTextLayer(pdf, pageEdits, ocrSourceOf)
@@ -589,19 +628,16 @@ if (props.tabId) {
       organizerOpen.value = false
       organizerDirty.value = false
       await draft.discardDraft()
-      await openFromDisk()
+      // (at once: what still waits or runs on the document given up may take long, or for ever)
+      await saving.giveUp()
+      if (!await openFromDisk()) throw new Error(`the file could not be opened again: ${pdf.loadError.value ?? 'no address'}`)
     },
     asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
-      await organizerReopening?.catch(() => {})      // (its file is written already, and holds the marks still told of as unsaved)
+      saving.finishEditing()
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
       // Its file already holds the viewer's marks, notes and outline (staged into the build): nothing is left to save.
-      // Saved once the file is open again: until then the old document's marks still count as unsaved, and a close would ask about them.
-      if (organizerDirty.value) {
-        const isSaved = (await organizerWindow.value?.save()) === true
-        if (isSaved) await organizerReopening
-        return isSaved
-      }
+      if (organizerDirty.value) return (await organizerWindow.value?.save()) === true
       if (!saving.dirty.value) return true
       return saving.save()
     }),
@@ -911,7 +947,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
 </script>
 
 <template>
-  <div ref="root" class="pdf-reader reading-frame" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
+  <div ref="root" class="pdf-reader reading-frame" :class="`toolbar-at-${toolbarPosition}`" data-local-history :inert="organizerWrites">
     <PdfReaderToolbar
       v-if="toolbarVisible"
       :commentary-panels="commentaryPanels ?? null"
@@ -1110,19 +1146,21 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       v-if="organizerOpen && pdf.pdfDocument.value"
       ref="organizerWindow"
       :document="pdf.pdfDocument.value"
+      :page-ids="saving.pageIds.value"
       :file-name="fileName ?? null"
       :file-path="filePath ?? null"
-      :stage-edits="saving.withEditsStaged"
+      :work="organizerWork"
       @close="organizerOpen = false"
       @dirty="organizerDirty = $event"
-      @saved="onOrganizerSaved"
     />
+    <div v-if="isWaitShown" class="pdf-reader-wait" role="status"><LoadingAnimation :text="$t('pdfOrganizer.saving')" /></div>
   </div>
 </template>
 
 <style scoped>
 /* The frame (reading-frame, readingToolbar.css) places the toolbar at its edge. */
 .pdf-reader {
+  position: relative;
   height: 100%;
 }
 .pdf-reader-row {
@@ -1130,6 +1168,15 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
   display: flex;
   min-width: 0;
   min-height: 0;
+}
+.pdf-reader-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg-primary) 70%, transparent);
 }
 .pdf-side-empty {
   padding: 10px;

@@ -327,7 +327,7 @@ export function usePdfRegionTools(pdf: PdfScroller, editing: PdfEditing, pageEdi
     if (!p || !v || !doc) return
     cancelCrop()
     editing.toggleRegionTool('crop') // the tool is done: back to reading
-    const boxes = new Map<number, [number, number, number, number]>()
+    const boxes = new Map<number, [number, number, number, number]>(), ids = pageEdits.pageIds.value      // (each page by its own number: the crop may wait its turn)
     const indices = allPages ? Array.from({ length: doc.numPages }, (_, i) => i) : [p.pageIndex]
     for (const i of indices) {
       const page = await doc.getPage(i + 1)
@@ -335,7 +335,7 @@ export function usePdfRegionTools(pdf: PdfScroller, editing: PdfEditing, pageEdi
       const viewport = page.getViewport({ scale: 1, rotation: (page.rotate + v.pagesRotation) % 360 })
       const a = viewport.convertToPdfPoint(p.region.x0 * viewport.width, p.region.y0 * viewport.height)
       const b = viewport.convertToPdfPoint(p.region.x1 * viewport.width, p.region.y1 * viewport.height)
-      boxes.set(i, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])])
+      boxes.set(ids[i]!, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])])
     }
     await pageEdits.crop(boxes)
   }

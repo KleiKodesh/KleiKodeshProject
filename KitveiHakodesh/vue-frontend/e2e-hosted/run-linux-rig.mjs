@@ -50,17 +50,42 @@ const hostProject = path.join(kitveiDir, 'CSharpBackend', 'KitveiHakodeshService
 const bin = path.join(hostProject, 'bin')
 const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
 
-/** The host's opening and writing of a local file (AppViewer's openLocalFile, writePdfFile), for the one scenario that needs them (pdf-unsaved). */
+/** In place of the host's part when the reader closes a popup of the page (AppViewerPopup.cs, FormClosing): the page is asked, and the window goes when it has nothing to ask. */
+const closeByX = (page, title) => page.evaluate((wanted) => {
+  const popup = window.__khTest.allHostWindows().find((one) => one !== window && one.document.title.includes(wanted))
+  if (popup.__khsAskBeforeClose?.() !== 'asked') popup.close()
+}, title)
+
+/** The host's opening and writing of a local file (AppViewer's openLocalFile, writePdfFile, writePdfTail), for the one scenario that needs them (pdf-unsaved). */
 async function localFileHost(page, file) {
   const LOCAL = 'http://kitvei-localfile-open/rig/'
-  await page.route(`${LOCAL}**`, (route) => route.fulfill({ body: fs.readFileSync(file), contentType: 'application/pdf', headers: { 'Access-Control-Allow-Origin': '*' } }))
-  await page.exposeFunction('__rigWritePdf', (to, base64) => { if (to !== file) throw new Error(`not the file: ${to}`); fs.writeFileSync(file, Buffer.from(base64, 'base64')) })
+  // each opening has an address of its own: LOCAL and the file's path, in one part
+  const fileOf = (address) => Buffer.from(new URL(address).pathname.split('/').pop().replace(/^\d+-|\.pdf$/g, ''), 'hex').toString()
+  await page.route(`${LOCAL}**`, (route) => {
+    if (!fs.existsSync(fileOf(route.request().url()))) return route.fulfill({ status: 404, body: '', headers: { 'Access-Control-Allow-Origin': '*' } })
+    const bytes = fs.readFileSync(fileOf(route.request().url())), headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Range', 'Access-Control-Expose-Headers': 'Content-Range' }
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range ?? '') ?? []
+    if (from === undefined) return route.fulfill({ body: bytes, contentType: 'application/pdf', headers })
+    // in parts, as the app's host serves it (pdfRangeTransport.ts)
+    const part = bytes.subarray(Number(from), Number(to) + 1)
+    return route.fulfill({ status: 206, body: part, contentType: 'application/pdf', headers: { ...headers, 'Content-Range': `bytes ${from}-${Number(from) + part.length - 1}/${bytes.length}` } })
+  })
+  const inRoot = (to) => { if (path.dirname(to) !== path.dirname(file)) throw new Error(`not one of the run's files: ${to}`) }
+  await page.exposeFunction('__rigWritePdf', (to, base64) => { inRoot(to); fs.writeFileSync(to, Buffer.from(base64, 'base64')) })
+  // (PdfIncrementalSaveWriter.cs WriteTail: refused when the file is not the one that was read)
+  await page.exposeFunction('__rigWriteTail', (to, offset, tail, anchor, length) => {
+    inRoot(to)
+    const was = fs.readFileSync(to), before = Buffer.from(anchor, 'base64')
+    if (was.length !== length || length < offset || before.length === 0 || !was.subarray(offset - before.length, offset).equals(before)) throw new Error('file changed on disk')
+    fs.writeFileSync(to, Buffer.concat([was.subarray(0, offset), Buffer.from(tail, 'base64')]))
+  })
   await page.evaluate((local) => {
     const real = window.__webviewAction
     let opened = 0
     window.__webviewAction = async (name, args) => {
-      if (name === 'openLocalFile') return { url: `${local}${++opened}.pdf`, kind: 'pdf', fileName: args.filePath.split(/[\\/]/).pop() }
+      if (name === 'openLocalFile') return { url: `${local}${++opened}-${[...new TextEncoder().encode(args.filePath)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}.pdf`, kind: 'pdf', fileName: args.filePath.split(/[\\/]/).pop() }
       if (name === 'writePdfFile') return window.__rigWritePdf(args.filePath, args.bytes).then(() => ({ ok: true }), (error) => ({ error: String(error) }))
+      if (name === 'writePdfTail') return window.__rigWriteTail(args.filePath, args.offset, args.tail, args.anchor, args.length).then(() => ({ ok: true }), (error) => ({ error: String(error) }))
       return real(name, args)
     }
   }, LOCAL)
@@ -290,7 +315,7 @@ async function main() {
     await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
-  const runScenario = () => startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, part: notebookPart, localFileHost,
+  const runScenario = () => startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, closeByX: (title) => closeByX(page, title), part: notebookPart, localFileHost,
     // the service as one that does not answer: it stands still, its connections open
     holdService: (isHeld) => { for (const one of started) if (one.name === 'service' && isRunning(one)) one.child.kill(isHeld ? 'SIGSTOP' : 'SIGCONT') },
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))

@@ -75,7 +75,7 @@ watch(cardNote, async () => {
 
 // ---- box ----
 const boxEl = ref<HTMLElement | null>(null)
-const { textarea: input, input: text } = useTextareaAutosize({ input: '' })
+const { textarea: input, input: text } = useTextareaAutosize({ input: n.boxText })
 const textDir = useInputDir(() => text.value ?? '')
 let boxLast: Place | null = null
 const BOX_WIDTH = 300
@@ -88,16 +88,11 @@ const boxNote = computed(() => (n.box.value ? n.noteOf(n.box.value.key) : null))
 const isNew = computed(() => !!n.box.value && !n.notes.value.some((x) => x.key === n.box.value!.key))
 watch(n.box, async (b) => {
   if (!b) return
-  text.value = n.noteOf(b.key)?.text ?? ''
   await nextTick()
   if (boxEl.value) boxHeight.value = boxEl.value.offsetHeight
   input.value?.focus()
   input.value?.setSelectionRange(text.value.length, text.value.length)
 })
-/** Close the box keeping what was typed (empty: closeBox drops the note). */
-function save() {
-  n.closeBox(text.value ?? '')
-}
 /** Enter saves and closes (Shift+Enter: a new line); Esc cancels - closes without saving what was
  *  typed (closeBox(): a new note is dropped, an existing one keeps its text). */
 function onBoxKey(e: KeyboardEvent) {
@@ -108,7 +103,7 @@ function onBoxKey(e: KeyboardEvent) {
   } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault()
     e.stopPropagation()
-    save()
+    n.finishBox()
   }
 }
 function deleteFromBox() {
@@ -123,7 +118,7 @@ function deleteFromBox() {
 useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {
   const target = e.target as Element | null
   if (n.box.value) {
-    if (!target?.closest('.kk-note-box')) save()
+    if (!target?.closest('.kk-note-box')) n.finishBox()
     return
   }
   if (!n.card.value?.pinned) return
@@ -136,7 +131,7 @@ useEventListener(hostWindow, 'pointerdown', (e: PointerEvent) => {
   <Teleport :to="hostWindow.document.body">
     <!-- The editor is modal: a backdrop over the PDF reader while it is open - the PDF takes no clicks,
          and a click on the backdrop closes the editor (keeping what was typed; empty: dropped). -->
-    <ModalBackdrop v-if="n.box.value" :area="readerArea" @dismiss="save()" />
+    <ModalBackdrop v-if="n.box.value" :area="readerArea" @dismiss="n.finishBox()" />
     <div
       v-if="cardNote && cardPos && !n.box.value"
       ref="cardEl"

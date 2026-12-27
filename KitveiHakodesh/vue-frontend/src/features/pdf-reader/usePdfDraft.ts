@@ -34,9 +34,15 @@ export function usePdfDraft(
   /** Bumped by every clear(): a write that began before it must not leave a draft behind. */
   let epoch = 0
 
+  /** Other work on the document runs, or ran while this was built: the draft gives way, and is made once it is over. */
+  let isPutOff = false
+  watch(saving.busy, (busy) => { if (!busy && isPutOff) void write() })
   async function write() {
     const path = filePath()
     if (!path || !saving.contentDirty.value) return
+    if (isPutOff = saving.busy.value) return
+    // (saved as another file meanwhile: the draft of the first is saved there)
+    if (writtenFor && writtenFor !== path) void deletePdfDrafts(writtenFor, (d) => d.sessionId === sessionId)
     const started = epoch
     const section = await saving.draftSection()
     // The state may have moved on while the section was built (saved, closed, discarded).
@@ -76,6 +82,9 @@ export function usePdfDraft(
     first = hostWindow.setTimeout(() => void write(), FIRST_WRITE_MS)
     repeat = hostWindow.setInterval(() => void write(), REPEAT_WRITE_MS)
   })
+
+  // The file was written and the document shown stays (something was made meanwhile): the draft kept is of the file as it was.
+  watch(saving.keptOpen, (kept) => { if (kept) void write() })
 
   // The file just opened: is there a draft of it from an earlier session?
   onDocumentInit(() => {

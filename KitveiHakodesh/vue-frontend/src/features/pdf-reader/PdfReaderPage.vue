@@ -44,6 +44,13 @@ function outlinePlace(): readonly string[] | null {
   }
   return path
 }
+/** The file the panels were made for. A Save As goes on in the same viewer with what is in it: its new file (`onSavedAs`) starts nothing anew. */
+const panelsFile = ref('')
+let savedAsPath: string | null = null
+const onSavedAs = (filePath: string) => { savedAsPath = filePath }
+watch(() => paneNavigation.activeTab.localFilePath ?? paneNavigation.activeTab.localFileName ?? '', (file) => {
+  if (file !== savedAsPath) panelsFile.value = file
+}, { immediate: true, flush: 'sync' })
 /** Why this tab's HebrewBooks download failed (or hung): shown in a popup on this page, Try again / Close. */
 const downloadFailure = computed(() => (url.value ? null : localFileStore.downloadFailures[paneNavigation.activeTab.id] ?? null))
 
@@ -153,7 +160,7 @@ useIntervalFn(() => {
   <div class="pdf-reader-page">
   <!-- One per tab and file: a new file starts with its own panels (the tab drops the old ones). -->
   <DocumentCommentaryShell
-    :key="`${paneNavigation.activeTab.id}|${paneNavigation.activeTab.localFilePath ?? paneNavigation.activeTab.localFileName ?? ''}`"
+    :key="`${paneNavigation.activeTab.id}|${panelsFile}`"
     :tab-id="paneNavigation.activeTab.id"
     :default-book-name="defaultBookName"
     :default-book-id="paneNavigation.activeTab.pdfSourceBookId ?? null"
@@ -176,6 +183,7 @@ useIntervalFn(() => {
     :outline-target="outlineTarget"
     :initial-page="initialPage"
     :initial-search="initialSearch"
+    @saved-as="onSavedAs"
     @loading="viewerLoading = $event"
     @progress="viewerPercent = $event"
   />

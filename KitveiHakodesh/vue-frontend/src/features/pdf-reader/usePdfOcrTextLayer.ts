@@ -69,7 +69,8 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits, source
     running.value = true
     const run = (abort = new AbortController())
     progress.value = { done: 0, total: indices.length, page: 0 }
-    const results: OcrPageText[] = []
+    // Each page by its own number: a save or a page edit meanwhile puts another document in the place of this one, with the same pages, or most of them.
+    const results = new Map<number, OcrPageText>(), ids = edits.pageIds.value
     try {
       // Only-missing: pages with readable text of their own are skipped (counted as done at once).
       let pages = indices
@@ -77,7 +78,9 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits, source
         pages = []
         for (const index of indices) {
           if (run.signal.aborted) break
-          const page = await doc.getPage(index + 1)
+          const now = edits.pageIds.value.indexOf(ids[index]!)
+          if (now < 0) continue      // (deleted meanwhile)
+          const page = await pdf.pdfDocument.value!.getPage(now + 1)
           const readable = await hasReadableText(page).catch(logged('usePdfOcrTextLayer: text check', false))
           page.cleanup() // the text content read for the check is not kept
           if (!readable) pages.push(index)
@@ -85,30 +88,30 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits, source
         progress.value = { ...progress.value, done: indices.length - pages.length }
       }
       if (pages.length && !run.signal.aborted) {
-        const source = await sourceOf(doc)
-        for await (const page of ocrTextLayerPages(source, pages, store.script, OCR_DPI[quality], run.signal)) {
+        const now = edits.pageIds.value, places = pages.map((index) => now.indexOf(ids[index]!)).filter((place) => place >= 0)
+        const source = await sourceOf(pdf.pdfDocument.value!)
+        for await (const page of ocrTextLayerPages(source, places, store.script, OCR_DPI[quality], run.signal)) {
           const [ox = 0, oy = 0, xx = 0, xy = 0, yx = 0, yy = 0] = page.corners
-          if (page.pdf?.length) results.push({ pageIndex: page.pageIndex, pdf: page.pdf, corners: { origin: [ox, oy], xEnd: [xx, xy], yEnd: [yx, yy] } })
+          if (page.pdf?.length) results.set(now[page.pageIndex]!, { pageIndex: page.pageIndex, pdf: page.pdf, corners: { origin: [ox, oy], xEnd: [xx, xy], yEnd: [yx, yy] } })
           progress.value = { ...progress.value, done: progress.value.done + 1 }
         }
       }
-      results.sort((a, b) => a.pageIndex - b.pageIndex)
       if (run.signal.aborted) {
         showToast(t('pdfViewer.ocr.layer.cancelled'))
         return
       }
-      if (!results.length) {
+      if (!results.size) {
         showToast(t('pdfViewer.ocr.layer.nothing'))
         return
       }
-      // Pages were edited, or another file opened, while reading: the page numbers would not fit.
-      if (pdf.pdfDocument.value !== doc) {
+      // Another file was opened while reading, or all its pages were deleted.
+      if (!edits.pageIds.value.some((id) => results.has(id))) {
         showToast(t('pdfViewer.ocr.layer.changed'), { variant: 'error' })
         return
       }
       // "Overwrite" on (not only-missing): the old invisible text of these pages goes, the new takes its place.
-      await edits.textLayer(results, !onlyMissing)
-      showToast(t('pdfViewer.ocr.layer.done', { count: results.length }))
+      if (!await edits.textLayer(results, !onlyMissing)) return      // (told already)
+      showToast(t('pdfViewer.ocr.layer.done', { count: results.size }))
     } catch (err) {
       if (run.signal.aborted) {
         showToast(t('pdfViewer.ocr.layer.cancelled'))
