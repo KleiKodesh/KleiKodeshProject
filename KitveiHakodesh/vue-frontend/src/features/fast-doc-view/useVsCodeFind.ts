@@ -97,6 +97,8 @@ export function useVsCodeFind(options: {
   replace: (action: ReplaceAction, opens?: number) => Promise<FastDocViewEditResult>
   /** Stops the Replace All sent (or about to be) with this `stopId`, while it still searches. */
   stopReplace?: (stopId: string) => Promise<void>
+  /** The step of plainMatches under way ends now, with what it has. */
+  endFindStep?: () => void
   /** That a replace was refused because it was stopped. */
   isStopped?: (error: unknown) => boolean
   /** The block for which a replace was refused; null: another error, or not told. */
@@ -336,6 +338,7 @@ export function useVsCodeFind(options: {
    */
   function research(moveCursor: boolean, isKnownEmpty = false): Promise<void> {
     const mine = ++generation
+    options.endFindStep?.()      // the search before may be at one match without an end
     clearTimeout(slowTimer)
     isSlow.value = false
     slowTimer = setTimeout(() => { isSlow.value = isSearching.value }, SLOW_AFTER_MS)
@@ -584,6 +587,7 @@ export function useVsCodeFind(options: {
     if (!underWay) return false
     if (underWay.isStopped) return false      // pressed again: the bar goes too
     underWay.isStopped = true
+    options.endFindStep?.()
     options.stopReplace?.(underWay.stopId).catch((caught: unknown) => console.error('[FastDocView] stopping a Replace All failed', caught))
     return !isSearching.value
   }

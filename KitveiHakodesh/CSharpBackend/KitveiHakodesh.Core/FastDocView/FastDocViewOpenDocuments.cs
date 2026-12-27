@@ -482,7 +482,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         _documents.Close(documentId);
     }
 
-    /// <summary>Runs work the page can stop by <paramref name="id"/> (<see cref="CancelOpen"/>): an open, a Replace All.</summary>
+    /// <summary>Runs work the page can stop by <paramref name="id"/> (<see cref="CancelOpen"/>): an open, a Replace All, a find step.</summary>
     private T Cancellable<T>(string? id, CancellationTokenSource source, Func<T> work)
     {
         bool isRegistered = !string.IsNullOrEmpty(id) && _pendingOpens.TryAdd(id!, source);
@@ -491,7 +491,7 @@ public sealed partial class FastDocViewOpenDocuments : IDisposable
         finally { if (isRegistered) _pendingOpens.TryRemove(id!, out _); }
     }
 
-    /// <summary>Stops the open or the Replace All the page started with <paramref name="openId"/>, if it is still running. False when none is.</summary>
+    /// <summary>Stops the open, the Replace All or the find step the page started with <paramref name="openId"/>, if it is still running. False when none is.</summary>
     public bool CancelOpen(string openId)
     {
         if (string.IsNullOrEmpty(openId)) return false;

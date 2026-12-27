@@ -5,8 +5,8 @@ namespace KitveiHakodeshService.Tests;
 
 /// <summary>
 ///   --fastdocview-stop-selftest: what the page stops by its id (fastDocViewCancelOpen), at an expression whose one match never ends: a Replace All (refused as
-///   "Stopped", nothing changed or to undo), also when the stop comes first. A find's steps there end by themselves, so the paragraphs on the screen are given
-///   meanwhile, and the document is searched and edited on after all of it.
+///   "Stopped", nothing changed or to undo), a find step (it answers with the matches up to there), either also when the stop comes first. A find step gives way
+///   to a request for the paragraphs on the screen, and the document is searched and edited on after all of it.
 /// </summary>
 public static class FastDocViewStopCheck
 {
@@ -41,9 +41,9 @@ public static class FastDocViewStopCheck
         {
             DocumentId = id, Action = "replacePlain", Block = 0, Offset = 0, EndBlock = 2, EndOffset = int.MaxValue, Query = query, IsRegex = true, MatchCase = true, Text = text, StopId = stopId,
         });
-        FastDocViewPlainMatches Find(string query, int fromBlock = 0) => documents.FindPlain(new FastDocViewFindPlainArgs
+        FastDocViewPlainMatches Find(string query, string? stopId, int fromBlock = 0) => documents.FindPlain(new FastDocViewFindPlainArgs
         {
-            DocumentId = id, Query = query, IsRegex = true, MatchCase = true, FromBlock = fromBlock, EndBlock = 2, EndOffset = int.MaxValue, Limit = 100, Finder = "view",
+            DocumentId = id, Query = query, IsRegex = true, MatchCase = true, FromBlock = fromBlock, EndBlock = 2, EndOffset = int.MaxValue, Limit = 100, StopId = stopId,
         });
         string[] Texts() => [.. documents.FindTexts(new FastDocViewFindTextsArgs { DocumentId = id, FromBlock = 0, MaxBlocks = 3 }).Texts.Select(text => text ?? "")];
         var watch = new System.Diagnostics.Stopwatch();
@@ -68,30 +68,27 @@ public static class FastDocViewStopCheck
             FastDocViewEditResult undone = documents.Edit(new FastDocViewEditArgs { DocumentId = id, Action = "undo" });
             Expect(Texts().SequenceEqual(texts) && undone is { CanUndo: false, CanRedo: false, HasEdits: false }, "nothing changed, nothing to undo");
         }
-        // an endless find, step after step: each short, and what is asked for between them is not held up
+        foreach (bool isEarly in new[] { false, true })
         {
-            long longest = 0, given = 0;
-            FastDocViewPlainMatches step = Find(endless);
-            bool isRight = step.Places.SequenceEqual([0, 0]) && step is { NextBlock: 1, Refused: null };
-            for (var all = System.Diagnostics.Stopwatch.StartNew(); all.ElapsedMilliseconds < 3000;)
-            {
-                Task<FastDocViewPlainMatches> finding = Task.Run(() => Find(endless, 1));
-                watch.Restart();
-                isRight &= documents.Blocks(id, 0, 3).Blocks.Count == 3;
-                given = Math.Max(given, watch.ElapsedMilliseconds);
-                step = finding.Result;
-                isRight &= step is { Places.Length: 0, NextBlock: 1 };
-                longest = Math.Max(longest, watch.ElapsedMilliseconds);
-            }
-            Expect(isRight && longest < 1000 && given < 1000, $"an endless find: its longest step {longest} ms, the paragraphs on the screen given in {given} ms at most meanwhile");
+            string when = isEarly ? "before it began" : "at work", stopId = $"find {isEarly}";
+            if (isEarly) documents.CancelOpen(stopId);
+            Task<FastDocViewPlainMatches> finding = Task.Run(() => Find(endless, stopId));
+            long took = isEarly ? (finding.Wait(10_000) ? 0 : -1) : Took(() => documents.CancelOpen(stopId), finding);
+            Expect(took is >= 0 and < 3000 && finding.Result.Places.SequenceEqual([0, 0]) && finding.Result is { NextBlock: 1, Refused: null },
+                $"a find step stopped {when}: {(finding.IsCompleted ? $"{finding.Result.Places.Length / 2} match, on from block {finding.Result.NextBlock}" : "still at work")}, {took} ms after");
+        }
+        {
+            Task<FastDocViewPlainMatches> finding = Task.Run(() => Find(endless, null));
+            long took = Took(() => Expect(documents.Blocks(id, 0, 3).Blocks.Count == 3, "the paragraphs on the screen are given while an endless find runs"), finding);
+            Expect(took is >= 0 and < 3000 && finding.Result.NextBlock == 1, $"the find step gave way, {took} ms after");
         }
         // step by step, as the page asks: one may end after its 50 ms with a part of them
         var found = new List<int>();
         int steps = 0;
         watch.Restart();
-        for (int next = 0; next >= 0 && watch.ElapsedMilliseconds < 5000; steps++)
+        for (int next = 0; next >= 0 && steps < 20; steps++)
         {
-            FastDocViewPlainMatches step = Find("a+b", next);
+            FastDocViewPlainMatches step = Find("a+b", null, next);
             found.AddRange(step.Places);
             next = step.NextBlock;
         }
