@@ -77,6 +77,9 @@ export function usePdfDraft(
     repeat = hostWindow.setInterval(() => void write(), REPEAT_WRITE_MS)
   })
 
+  // The file was written and the document shown stays (something was made meanwhile): the draft kept is of the file as it was.
+  watch(saving.keptOpen, (kept) => { if (kept) void write() })
+
   // The file just opened: is there a draft of it from an earlier session?
   onDocumentInit(() => {
     const path = filePath()

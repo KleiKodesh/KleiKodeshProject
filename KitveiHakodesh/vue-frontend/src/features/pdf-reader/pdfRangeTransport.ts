@@ -17,11 +17,16 @@ const RANGE_RETRIES = 4
 export const RANGE_CHUNK_BYTES = 64 * 1024
 
 export class PdfRangeTransport extends PDFDataRangeTransport {
-  private readonly url: string
+  private url: string
   private readonly aborter = new AbortController()
 
   constructor(url: string, length: number, initialData: Uint8Array) {
     super(length, initialData)
+    this.url = url
+  }
+
+  /** The parts not read yet come from `url`: the same file under another address (a Save As, whose copy begins with the same bytes). */
+  readFrom(url: string) {
     this.url = url
   }
 

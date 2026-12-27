@@ -13,6 +13,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SAMPLE = 'word-math/math-v2.pdf'
+const sleep = (ms) => new Promise((go) => setTimeout(go, ms))
 const must = (is, why) => { if (!is) throw new Error(why) }
 
 /** Each page's turn, and the texts of the notes on them, as the file on the disk has them. */
@@ -22,7 +23,7 @@ async function readPdf(file) {
     const pages = []
     for (let i = 1; i <= document.numPages; i++) {
       const page = await document.getPage(i)
-      pages.push({ turn: page.rotate, notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean) })
+      pages.push({ turn: page.rotate, notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length })
     }
     return pages
   } finally { await document.loadingTask.destroy() }
@@ -40,16 +41,25 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
   const dialog = page.locator('.dlg-btn:visible')
   const isOpen = (id) => page.evaluate((i) => window.__khTest.tabStore.tabs.some((one) => one.id === i), id)
 
-  /** The file opened, a note `text` put on its first page, and the page turned in the organizer. */
-  async function change(text) {
+  /** The file opened, and its first page drawn. */
+  async function open() {
     const tab = await page.evaluate((p) => window.__khTest.openLocalFile(p), file)
     must(tab, 'no tab opened')
     await waitFor('the page drawn', () => page.evaluate(() => !!document.querySelector('.pdfViewer .page[data-page-number="1"] canvas')), 60_000)
+    return tab
+  }
+  /** A note's box opened on the first page, `down` from its top, and `text` typed in it. */
+  async function typeNote(text, down = 60) {
     await button(page, reader.map((l) => l.notes.tool)).click({ timeout: 15_000 })
     const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
-    await page.mouse.click(box.x + box.width / 2, box.y + 60)
+    await page.mouse.click(box.x + box.width / 2, box.y + down)
     await page.locator('.kk-note-box textarea').fill(text, { timeout: 15_000 })
-    await page.keyboard.press('Enter')
+  }
+  async function addNote(text, down) { await typeNote(text, down); await page.keyboard.press('Enter') }
+  /** The file opened, a note `text` put on its first page, and the page turned in the organizer. */
+  async function change(text) {
+    const tab = await open()
+    await addNote(text)
     const [window] = await Promise.all([page.context().waitForEvent('page', { timeout: 30_000 }), page.keyboard.press('KeyG')])      // (its button may be in the bar's menu: shortcutRegistry.ts pdf organizer)
     await window.locator('.card[data-index="0"]').click({ timeout: 30_000 })
     await button(window, organizer.map((l) => l.rotateRight)).click({ timeout: 15_000 })
@@ -136,6 +146,116 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     const [{ notes }] = await readPdf(file)
     must(notes.includes('הערה ביציאה'), `the notes in the file: ${JSON.stringify(notes)}`)
     return `closed, notes ${JSON.stringify(notes)}`
+  }, 180_000)
+
+  /** The writes of the file wait till `release`. */
+  const holdWrites = () => page.evaluate(() => {
+    const real = window.__webviewAction, held = window.__rigHeld = { writes: 0 }
+    const gate = new Promise((go) => { held.release = () => { window.__webviewAction = real; go() } })
+    window.__webviewAction = async (name, args) => {
+      if (/^writePdf/.test(name)) { held.writes++; await gate }
+      return real(name, args)
+    }
+  })
+  const heldWrites = () => page.evaluate(() => window.__rigHeld.writes)
+  const release = () => page.evaluate(() => window.__rigHeld.release())
+  const isUnsaved = (tab) => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab)
+  const saveKey = async () => { await page.keyboard.press('Control+s') }
+
+  await check('PDF: a note and a drawing made while the save writes stay, unsaved, and the next save has them', async () => {
+    const tab = await open()
+    await addNote('לפני השמירה', 60)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await addNote('בזמן השמירה', 160)
+    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 15 } })       // (ink)
+    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
+    await page.mouse.move(box.x + 80, box.y + 220)
+    await page.mouse.down()
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + 80 + i * 12, box.y + 220 + (i % 2) * 14)
+    await page.mouse.up()
+    await release()
+    await waitFor('the first note in the file', async () => (await readPdf(file))[0].notes.includes('לפני השמירה'), 30_000)
+    await sleep(3000)                                    // (a reopening of the file would be over)
+    const [first] = await readPdf(file)
+    must(!first.notes.includes('בזמן השמירה') && first.drawings === 0, `the first save holds what came after it: ${JSON.stringify(first)}`)
+    must(await isUnsaved(tab), 'the file counts as saved')
+    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 0 } })
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const [second] = await readPdf(file)
+    must(['לפני השמירה', 'בזמן השמירה'].every((one) => second.notes.filter((note) => note === one).length === 1) && second.drawings === 1, `the file after the second save: ${JSON.stringify(second)}`)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return `notes ${JSON.stringify(second.notes)}, ${second.drawings} drawing`
+  }, 180_000)
+
+  await check('PDF: a note still being typed when the save ends stays in its box', async () => {
+    const tab = await open()
+    await addNote('שמורה', 260)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await typeNote('באמצע הכתיבה', 360)
+    await release()
+    await waitFor('the note in the file', async () => (await readPdf(file))[0].notes.includes('שמורה'), 30_000)
+    await sleep(3000)
+    must(await page.locator('.kk-note-box textarea').inputValue({ timeout: 1000 }) === 'באמצע הכתיבה', 'the box is empty')
+    await page.keyboard.press('Enter')
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const [{ notes }] = await readPdf(file)
+    must(['שמורה', 'באמצע הכתיבה'].every((one) => notes.filter((note) => note === one).length === 1), `the notes in the file: ${JSON.stringify(notes)}`)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return JSON.stringify(notes)
+  }, 180_000)
+
+  await check('PDF: undone after a save that went on beside it, all of it: unsaved still, and the next save gives the file back what it held', async () => {
+    const before = await readPdf(file), tab = await open()
+    await addNote('יוחזר', 460)
+    await holdWrites()
+    await saveKey()
+    await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
+    await addNote('יוחזר גם', 560)
+    await release()
+    await waitFor('the note in the file', async () => (await readPdf(file))[0].notes.includes('יוחזר'), 30_000)
+    await sleep(2000)
+    for (let i = 0; i < 2; i++) await page.keyboard.press('Control+z')
+    await waitFor('both notes undone', async () => await page.locator('.kk-note-bubble').count() === before[0].notes.length, 10_000)
+    must(await isUnsaved(tab), 'counts as saved, and the file has the note')
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    must(JSON.stringify(await readPdf(file)) === JSON.stringify(before), `the file: ${JSON.stringify(await readPdf(file))}, was ${JSON.stringify(before)}`)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return `${before[0].notes.length} notes, as before`
+  }, 180_000)
+
+  await check('PDF: a note made while the saved file is being opened again stays', async () => {
+    const tab = await open()
+    await addNote('לפני הפתיחה', 460)
+    // the file opened again waits at its first bytes
+    await page.evaluate(() => {
+      const real = window.fetch, held = window.__rigOpening = { isAsked: false }
+      const gate = new Promise((go) => { held.release = () => { window.fetch = real; go() } })
+      window.fetch = async (...call) => { if (String(call[0]?.url ?? call[0]).includes('kk-saved=')) { held.isAsked = true; await gate } return real(...call) }
+    })
+    await saveKey()
+    await waitFor('the file being opened again', () => page.evaluate(() => window.__rigOpening.isAsked), 30_000)
+    await addNote('בזמן הפתיחה', 560)
+    await page.evaluate(() => window.__rigOpening.release())
+    await sleep(3000)
+    must(await isUnsaved(tab), 'the file counts as saved')
+    must(!(await readPdf(file))[0].notes.includes('בזמן הפתיחה'), 'the note is in the file already')
+    await saveKey()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const [{ notes }] = await readPdf(file)
+    must(['לפני הפתיחה', 'בזמן הפתיחה'].every((one) => notes.filter((note) => note === one).length === 1), `the notes in the file: ${JSON.stringify(notes)}`)
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return `${notes.length} notes`
   }, 180_000)
 
   if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {

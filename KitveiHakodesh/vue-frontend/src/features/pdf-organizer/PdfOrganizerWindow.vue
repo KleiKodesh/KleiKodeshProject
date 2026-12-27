@@ -24,7 +24,7 @@ const props = defineProps<{
   /** The viewer's unsaved edits staged into the page editor (PdfOrganizerView.stageEdits). */
   stageEdits?: <T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>) => Promise<T>
 }>()
-const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean] }>()
+const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean]; writing: [isWriting: boolean] }>()
 
 const ORGANIZER_SIZE = { width: 980, height: 720 }
 const detachedWindow = ref<InstanceType<typeof DetachedWindow> | null>(null)
@@ -68,6 +68,7 @@ function onBlocked() {
       @close="emit('close')"
       @saved="emit('saved')"
       @dirty="emit('dirty', $event)"
+      @writing="emit('writing', $event)"
       @attention="detachedWindow?.focus()"
     />
   </DetachedWindow>

@@ -406,6 +406,15 @@ function toggleOrganizer() {
 }
 // The organizer wrote the file: show it from disk (a fresh URL: no cached read of the old bytes).
 let organizerReopening: Promise<void> | undefined
+/**
+ * The organizer writes the whole file, its pages in another order: the document shown here cannot stay after it, so nothing is made in it from the
+ * start of the write till the new one is shown (LibreOffice takes no input while it stores: sfxbasemodel.cxx, SfxOwnFramesLocker).
+ */
+const organizerWrites = ref(false)
+function onOrganizerWriting(isWriting: boolean) {
+  if (isWriting) organizerWrites.value = true
+  else void Promise.resolve(organizerReopening).catch(() => {}).then(() => { organizerWrites.value = false })
+}
 function onOrganizerSaved() {
   organizerReopening = openFromDisk()
 }
@@ -911,7 +920,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
 </script>
 
 <template>
-  <div ref="root" class="pdf-reader reading-frame" :class="`toolbar-at-${toolbarPosition}`" data-local-history>
+  <div ref="root" class="pdf-reader reading-frame" :class="`toolbar-at-${toolbarPosition}`" data-local-history :inert="organizerWrites">
     <PdfReaderToolbar
       v-if="toolbarVisible"
       :commentary-panels="commentaryPanels ?? null"
@@ -1116,6 +1125,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @close="organizerOpen = false"
       @dirty="organizerDirty = $event"
       @saved="onOrganizerSaved"
+      @writing="onOrganizerWriting"
     />
   </div>
 </template>

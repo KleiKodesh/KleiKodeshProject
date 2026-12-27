@@ -120,6 +120,8 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   const viewer = shallowRef<PDFViewer | null>(null)
   const pdfDocument = shallowRef<PDFDocumentProxy | null>(null)
   let loadingTask: PDFDocumentLoadingTask | null = null
+  /** The document shown while another is opened that may not take its place (`isWanted`). */
+  let shownTask: PDFDocumentLoadingTask | null = null
   /** This view's hold on the shared PDF.js worker (taken at the first open, given back on unmount). */
   let pdfWorker: PDFWorker | null = null
 
@@ -230,12 +232,16 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
    */
   /** The password that opened the shown document: a reopen in place (keep, e.g. after a save) reuses it. */
   let openedPassword: string | null = null
-  async function open(source: string | Uint8Array, keep?: ViewState, placeElsewhere = false) {
+  /**
+   * `isWanted`: asked once the new document is there; no: the one shown stays as it is, with what was made in it meanwhile, and false is returned.
+   */
+  async function open(source: string | Uint8Array, keep?: ViewState, placeElsewhere = false, isWanted?: () => boolean): Promise<boolean> {
     viewTop = null
     const v = ensureViewer()
     const generation = ++openGeneration
     loadError.value = null
     loadFailure.value = null
+    const openedBefore = lastOpen
     lastOpen = { source, keep, placeElsewhere }
     if (typeof source === 'string') address = source
     if (!keep) jumpHistory.reset()
@@ -314,13 +320,15 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         v.setDocument(null as never)
         linkService.setDocument(null)
       }
-      void loadingTask?.destroy()
+      if (isWanted && !shownTask) shownTask = loadingTask
+      else void loadingTask?.destroy()
+      if (!isWanted) letShownGo()
       if (!pdfWorker) pdfWorker = acquirePdfWorker()
       step('worker ready')
       // Random access: only the parts the shown pages need are read, never the whole file
       // (pdfRangeTransport.ts). Hosts without Range answers: the file by url.
       const range = typeof source === 'string' ? await rangeTransportFor(source) : null
-      if (generation !== openGeneration) return
+      if (generation !== openGeneration) return true
       step('range transport', range ? `size ${range.size}` : 'none (the file by url)')
       loadingTask = getDocument({
         worker: pdfWorker,
@@ -362,7 +370,17 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         }
       }
       const doc = await loadingTask.promise
-      if (generation !== openGeneration) return
+      if (generation !== openGeneration) return true
+      if (isWanted && !isWanted()) {
+        step('not wanted: the document shown was changed')
+        void loadingTask.destroy()
+        loadingTask = shownTask
+        shownTask = null
+        lastOpen = openedBefore
+        loading.value = false
+        return false
+      }
+      letShownGo()
       step('document loaded', `${doc.numPages} pages`)
       eventBus.on('pagesinit', () => step('pagesinit'), { once: true })
       eventBus.on('pagerendered', (e: { pageNumber: number }) => step('first page drawn', `page ${e.pageNumber}`), { once: true })
@@ -413,7 +431,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         eventBus.dispatch('documentinit', { source: null })
       }, { once: true })
     } catch (err) {
-      if (generation !== openGeneration) return
+      if (generation !== openGeneration) return true
       step('FAILED', err instanceof Error ? `${err.name}: ${err.message}` : String(err))
       loading.value = false
       passwordRequest.value = null
@@ -421,6 +439,11 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       loadFailure.value = classifyPdfLoadError(err, passwordCancelled)
       reportPdfLoadFailure(typeof source === 'string' ? source : null, err, loadFailure.value)
     }
+    return true
+  }
+  function letShownGo() {
+    void shownTask?.destroy()
+    shownTask = null
   }
   /** The shown file's address; a reopen from bytes (a save) is still that file. */
   let address: string | null = null
@@ -514,6 +537,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     // The document first, then this view's hold on the shared worker.
     const task = loadingTask
     loadingTask = null
+    letShownGo()
     const held = pdfWorker
     pdfWorker = null
     void (task ? task.destroy().catch(logged('usePdfScroller: task.destroy')) : Promise.resolve()).finally(() => { if (held) releasePdfWorker() })

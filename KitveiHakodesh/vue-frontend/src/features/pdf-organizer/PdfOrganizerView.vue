@@ -53,7 +53,7 @@ const props = defineProps<{
   /** Runs the page editor with the viewer's unsaved marks / notes / outline staged in, so a built file keeps them. */
   stageEdits?: <T>(doc: PDFDocumentProxy, work: (options: { outline?: EditedOutlineItem[] | null }) => Promise<T>) => Promise<T>
 }>()
-const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean]; attention: [] }>()
+const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean]; attention: []; writing: [isWriting: boolean] }>()
 
 const hostWindow = useHostWindow()
 const organizer = usePdfOrganizer(toRef(props, 'document'))
@@ -200,6 +200,7 @@ const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
   while (busy.value) await running.catch(() => {})      // (pages are being exported or read: the save goes after it)
   let ok = false
   await run(t('pdfOrganizer.saving'), async () => {
+    emit('writing', true)
     try {
       const bytes = await assembleWithEdits()
       const outcome = await writeAskingReadOnly((clearReadOnly) => writePdfFile(props.filePath!, bytes, clearReadOnly))
@@ -212,6 +213,8 @@ const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
       ok = true
     } catch (err) {
       fail(err, 'pdfOrganizer.saveFailed')
+    } finally {
+      emit('writing', false)
     }
   })
   return ok

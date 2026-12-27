@@ -374,6 +374,8 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
   }
 
   // ---- saving ----
+  /** What a save would write of them, to see whether two moments are alike. */
+  const unsavedText = () => JSON.stringify(notes.value.filter((n) => (n.ref ? n.deleted || n.text !== n.fileText : !n.deleted)).map((n) => [n.key, n.pageIndex, n.rect, n.text, !!n.deleted]))
   /**
    * Puts the notes' changes into the document's annotationStorage, so PDF.js's saveDocument()
    * writes them in its own update section (our fork saves AnnotationType.TEXT entries as sticky
@@ -401,7 +403,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
 
   return {
     notes: visible, dirty, noteMode, setNoteMode, toggleNoteMode, draft, box, card, layoutTick,
-    loadAll, noteAtSelection, noteAtPoint, pin, openEdit, closeBox, deleteNote, noteOf, bubbleEl, stage,
+    loadAll, noteAtSelection, noteAtPoint, pin, openEdit, closeBox, deleteNote, noteOf, bubbleEl, stage, unsavedText,
     closeCard: () => { card.value = null },
   }
 }
