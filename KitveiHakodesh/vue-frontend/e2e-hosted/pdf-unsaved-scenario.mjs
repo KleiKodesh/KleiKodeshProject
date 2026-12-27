@@ -1,6 +1,7 @@
 /**
  * A PDF with something unsaved of both kinds - a note in the viewer and pages turned in the organizer's window - closed with "Save": both are in the
  * file, and nothing is asked a second time (PdfReaderView.vue `save`, tabStore.ts guardPdfClose).
+ * And the app's X when the service does not answer (`holdService`, on Linux only): it can be closed all the same (unsavedQuitGuard.ts).
  * `localFileHost`: none in the app itself; on Linux (run-linux-rig.mjs) what stands in for its two actions, opening a file and writing it.
  */
 import fs from 'node:fs'
@@ -27,7 +28,7 @@ async function readPdf(file) {
   } finally { await document.loadingTask.destroy() }
 }
 
-export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost = null }) {
+export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost = null, holdService = null }) {
   const texts = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
   const reader = texts('pdfReader'), organizer = texts('pdfOrganizer')
   const button = (where, names) => where.locator(names.map((name) => `button[title^="${name}"]:visible`).join(', ')).first()
@@ -136,4 +137,49 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     must(notes.includes('הערה ביציאה'), `the notes in the file: ${JSON.stringify(notes)}`)
     return `closed, notes ${JSON.stringify(notes)}`
   }, 180_000)
+
+  if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {
+    const own = path.join(root, 'תקוע.docx')
+    writeDocxParts(own, PARTS)
+    const tab = await page.evaluate((p) => window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: 'תקוע', localFileName: 'תקוע.docx', localFilePath: p }).id, own)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 30_000 })
+    await page.locator('[contenteditable="true"] [data-fast-doc-view-text-root]:visible').first().click({ timeout: 30_000 })
+    await page.keyboard.type('מילה', { delay: 20 })
+    await waitFor('the document unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
+    const pressX = () => page.evaluate(() => window.__khsAskUnsavedBeforeQuit())
+    const answers = () => dialog.evaluateAll((all) => all.map((one) => one.dataset.answer).join())
+    const question = (up) => waitFor(up === 'cancel' ? 'the wait shown' : 'the question', async () => await answers() === up, 15_000)
+    const press = (which) => page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
+    await page.evaluate(() => {
+      const { chrome } = window, had = window.__rigHadHost = chrome.webview
+      window.__rigQuits = 0
+      chrome.webview = { postMessage: (message) => { if (message.action === 'unsavedQuitConfirmed') window.__rigQuits++; else had?.postMessage(message) } }
+    })
+    holdService(true)
+    try {
+      const steps = []
+      must(await pressX() === 'asked', 'the page did not ask')
+      await question('extra,confirm,cancel')
+      await press('extra')                               // "Save": it hangs
+      let since = Date.now()
+      await question('cancel')
+      steps.push(`the save's wait shown after ${Date.now() - since} ms`)
+      await press('cancel')
+      await waitFor('the wait gone', async () => await answers() === '', 5_000)
+      must(await page.evaluate(() => window.__rigQuits) === 0 && await isOpen(tab), 'the app closed over a save that was stopped')
+      must(await pressX() === 'asked', 'the page did not ask again')
+      await question('cancel')                           // the save that hangs is waited for first
+      await press('cancel')
+      await question('extra,confirm,cancel')
+      since = Date.now()
+      await press('confirm')                             // "Don't save": it waits behind the save
+      await question('cancel')
+      await press('cancel')
+      await waitFor('the app told to close', () => page.evaluate(() => window.__rigQuits === 1), 5_000)
+      return [...steps, `"Don't save" to the app closed ${Date.now() - since} ms`].join('; ')
+    } finally {
+      holdService(false)
+      await page.evaluate(() => { window.chrome.webview = window.__rigHadHost })
+    }
+  }, 120_000)
 }

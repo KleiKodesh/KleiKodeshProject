@@ -11,7 +11,8 @@
  *   snippet          a note or a table put in at the caret, the caret then inside it (snippetSession.ts)
  *   insertLine*, deleteLine, join   a table row in, out; two cells into one (linesOperations.ts)
  *   showMarks        the marks shown = whitespace rendered (the renderWhitespace option)
- *   zoom             a bigger font (Editor Font Zoom In, fontZoom.ts); narrow: the editor laid out narrower, as when a side bar opens
+ *   zoom             a bigger font (Editor Font Zoom In, fontZoom.ts); narrow: the editor laid out narrower, as when a side bar opens;
+ *                    narrowWrapped: the same with word wrap on, so that its text is wrapped again as a page's is
  *   reveal           a line far away shown with the caret on it, as an outline entry picked (editor.revealLineNearTop)
  *   the rest         the same command in both
  */
@@ -118,11 +119,13 @@ try {
     ['showMarks', ['caret'], chord('w'), { ...back(() => window.editor.updateOptions({ renderWhitespace: 'selection' })), marks: true }],
     ['zoom', ['caret'], chord('z'), back(() => window.editor.trigger('rig', 'editor.action.fontZoomReset', null))],
     ['narrow', ['caret'], chord('l'), back(() => window.editor.layout({ width: 1200, height: 700 }))],
+    ['narrowWrapped', ['caret'], chord('l'), { ...back(() => window.editor.layout({ width: 1200, height: 700 })), wraps: true }],
     ['reveal', ['caret'], chord('r'), { undoable: false, scrolls: true }],
   ]
   for (const [name, scopes, key, how = {}] of commands) for (const scope of scopes) {
     try {
       const line = scope === 'table' ? table : first
+      await page.evaluate((wordWrap) => window.editor.updateOptions({ wordWrap }), how.wraps ? 'on' : 'off')
       await page.evaluate(([range, marks]) => Object.assign(window.__speedMeter, { window: range, marks }), [how.scrolls ? [away, away + 1] : [line - 1, line + 7], !!how.marks])
       await show(line)
       if (how.clip) { await select(how.clip); await page.keyboard.press('Control+c'); await page.waitForTimeout(200) }

@@ -57,6 +57,7 @@ const RANGES = ['word', 'paragraph', 'lines'], PARAGRAPH_SCOPES = ['caret', 'par
 /**
  * Every command. Its press: `key`; `button` (a ribbon control, on `tab`), then the `item` (its label) or `test` (its data-test) picked in the
  * menu it opens; `style` (a gallery tile); `menu` (an item of the text's right-click menu); `strip` (the tab strip's end); `side` (the side bar).
+ * `oneFrame`: also shown in the first frame, none longer than LONGEST_FRAME_MS (its pair is slow itself: no limit alone); `beside`: another of Monaco's, told for information.
  * `monaco`: its pair in monaco-command-speed.mjs, the reason there; `monacoScope` / `monacoAction` when they differ.
  */
 const COMMANDS = [
@@ -78,7 +79,7 @@ const COMMANDS = [
   { id: 'redo (tab strip)', scopes: ['word'], strip: 'redo', monaco: 'mark', monacoAction: 'redo', undoable: false },
   { id: 'undo 3 steps (tab strip list)', scopes: ['word'], strip: 'undo-list', monaco: 'mark', monacoAction: 'undo', undoable: false },
   { id: 'zoom in (tab strip)', scopes: ['caret'], strip: 'zoom-in', monaco: 'zoom', undoable: false },
-  { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrow', undoable: false },
+  { id: 'side bar opened (tab strip)', scopes: ['caret'], strip: 'toc', monaco: 'narrowWrapped', beside: 'narrow', oneFrame: true, undoable: false },
   { id: 'heading picked (side bar)', scopes: ['caret'], side: 'heading', monaco: 'reveal', undoable: false },
   { id: 'bold (keys)', scopes: RANGES, key: 'Control+b', monaco: 'mark' },
   { id: 'bold (ribbon)', scopes: ['word'], button: 'bold', monaco: 'mark' },
@@ -204,6 +205,8 @@ function installHands() {
   }
 }
 
+/** 1.2 frames of a display of 60 a second. */
+const LONGEST_FRAME_MS = 1.2 * 1000 / 60
 /** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */
 export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
   const [view, place] = part.split('-')
@@ -544,9 +547,11 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         const ours = summary(timed[action]), theirs = monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`] ?? null
         const line = { view, place, command: command.id, scope, action, ours, monaco: theirs, monacoCommand: command.monaco, ratio: theirs && rounded(ours.ms / theirs.ms), long: longFrame(timed[action]), calls: callsOf(timed[action]) }
         results.push(line)
-        shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}`)
+        const beside = command.beside && monaco.results[`${command.beside}|${scope}|${action}`]
+        shown.push(`${action} ${ours.ms}/${theirs?.ms ?? '?'}${beside ? ` (${command.beside} ${beside.ms})` : ''}`)
         log(`RESULT command-speed ${JSON.stringify(line)}`)
         if (monacoResults === null) continue
+        if (command.oneFrame && (ours.frames > 1 || ours.longest > LONGEST_FRAME_MS)) told.push(`${action} shown in frame ${ours.frames}, the longest ${ours.longest} ms (one frame of ${rounded(LONGEST_FRAME_MS)})`)
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
         else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
           told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)

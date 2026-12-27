@@ -522,6 +522,23 @@ describe('what is asked while a replace runs comes after it', () => {
     await settle()
     expect([question(), posted.at(-1)?.action]).toEqual([null, 'unsavedQuitConfirmed'])
   })
+  it('the app quits while one tab replaces, another that replaces too is closed, and both end by themselves: closed once', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    const beside = doc('b')
+    let endBeside = () => {}
+    useBookViewStore().noteRunningReplace(beside, { over: new Promise<void>((resolve) => { endBeside = resolve }), stop: () => {} })
+    window.__khsAskUnsavedBeforeQuit!()
+    await vi.advanceTimersByTimeAsync(500)
+    tabs.closeTab(beside, false, true)
+    await vi.advanceTimersByTimeAsync(400)
+    end()
+    await vi.advanceTimersByTimeAsync(1000)
+    endBeside()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([question(), posted.filter((one) => one.action === 'unsavedQuitConfirmed').length]).toEqual([null, 1])
+  })
   it('the app quits, and Cancel is answered: nothing closes, and the next quit asks again', async () => {
     const posted: { action: string }[] = []
     Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })

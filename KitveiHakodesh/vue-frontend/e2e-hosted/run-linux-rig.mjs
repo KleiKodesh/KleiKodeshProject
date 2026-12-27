@@ -291,6 +291,8 @@ async function main() {
     return
   }
   await startApp(root, (page, consoleErrors) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, part: notebookPart, localFileHost,
+    // the service as one that does not answer: it stands still, its connections open
+    holdService: (isHeld) => { for (const one of started) if (one.name === 'service' && isRunning(one)) one.child.kill(isHeld ? 'SIGSTOP' : 'SIGCONT') },
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))
 }
 
