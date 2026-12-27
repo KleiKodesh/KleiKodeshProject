@@ -106,6 +106,9 @@ namespace KitveiHakodesh.Core.LocalFiles
             public string Name;
             public bool   IsDirectory;
             public ChangeReason Reason;
+            /// <summary>The record of the creation itself. The later records of the same open file repeat the creation's flag beside
+            /// theirs (the journal adds up the reasons until the last close), so those do not tell that it is new.</summary>
+            public bool   JustCreated;
         }
 
         /// <summary>
@@ -271,7 +274,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                                             ParentFrn   = parent,
                                             Name        = name,
                                             IsDirectory = isDir,
-                                            Reason      = ReasonFromFlags(reason)
+                                            Reason      = ReasonFromFlags(reason),
+                                            JustCreated = reason == USN_REASON_FILE_CREATE
                                         });
                                     }
                                 }
