@@ -3,6 +3,7 @@
  * file, and nothing is asked a second time (PdfReaderView.vue `save`, tabStore.ts guardPdfClose).
  * And the app's X when the service does not answer (`holdService`, on Linux only): it can be closed all the same (unsavedQuitGuard.ts).
  * `connectAgain`: another connection to the app's browser (rig-tools.mjs).
+ * `closeByX`: a window closed as by its X; on Linux with a stand-in for the host.
  * `localFileHost`: none in the app itself; on Linux (run-linux-rig.mjs) what stands in for its two actions, opening a file and writing it.
  */
 import fs from 'node:fs'
@@ -32,7 +33,7 @@ async function readPdf(file) {
   } finally { await document.loadingTask.destroy() }
 }
 
-export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, localFileHost = null, holdService = null }) {
+export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, closeByX, localFileHost = null, holdService = null }) {
   const texts = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
   const reader = texts('pdfReader'), organizer = texts('pdfOrganizer')
   const button = (where, names) => where.locator(names.map((name) => `button[title^="${name}"]:visible`).join(', ')).first()
@@ -180,6 +181,43 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
     await waitFor('the tab closed', async () => !(await isOpen(tab)), 15_000)
     return 'closed, nothing asked again'
+  }, 180_000)
+
+  await check('PDF: the organizer closed by its own X with a page turned: the app asks there; Cancel, "Save" and "Don\'t save" do as they say', async () => {
+    const tab = await open(), [{ turn }] = await readPdf(file)
+    const unsaved = () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab)
+    const pressX = async () => {
+      const title = await page.evaluate(() => window.__khTest.allHostWindows().find((one) => one.document.querySelector('.card[data-index="0"]')).document.title)
+      await closeByX(title)
+    }
+    const answer = (which) => inOrganizer((window) => step(`the question's ${which}`, window.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 10_000 }).catch((error) => { if (!/has been closed/.test(error.message)) throw error })))
+    const isGone = () => waitFor('the organizer closed', async () => await organizersOpen() === 0, 30_000)
+    await turnFirst()
+    await waitFor('unsaved', unsaved, 10_000)
+    await pressX()
+    await sleep(1500)
+    must(await organizersOpen() === 1 && await unsaved(), 'closed over the turned page, and nothing asked')
+    await answer('cancel')
+    must(await organizersOpen() === 1 && await unsaved(), 'Cancel did not keep it')
+    await pressX()
+    await answer('extra')
+    await isGone()
+    await waitFor('saved', async () => !(await unsaved()), 30_000)
+    must((await readPdf(file))[0].turn === (turn + 90) % 360, 'the page is not turned in the file')
+    await turnFirst()
+    await waitFor('unsaved again', unsaved, 10_000)
+    await pressX()
+    await answer('confirm')
+    await isGone()
+    must(!(await unsaved()) && (await readPdf(file))[0].turn === (turn + 90) % 360, 'given up, and still there')
+    must(asksOfBrowser === 0, 'the browser asked too')
+    await page.keyboard.press('KeyG')
+    await waitFor('the organizer', organizersOpen, 30_000)
+    await pressX()
+    await isGone()
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 15_000)
+    return 'asked each time, and not with nothing unsaved'
   }, 180_000)
 
   await check('PDF: the tab closed with "Save", and the app\'s X while it writes: the note is in the file, asked once, and the app closes', async () => {

@@ -50,6 +50,12 @@ const hostProject = path.join(kitveiDir, 'CSharpBackend', 'KitveiHakodeshService
 const bin = path.join(hostProject, 'bin')
 const builtHost = path.join(bin, 'host'), builtPage = path.join(bin, 'page')
 
+/** In place of the host's part when the reader closes a popup of the page (AppViewerPopup.cs, FormClosing): the page is asked, and the window goes when it has nothing to ask. */
+const closeByX = (page, title) => page.evaluate((wanted) => {
+  const popup = window.__khTest.allHostWindows().find((one) => one !== window && one.document.title.includes(wanted))
+  if (popup.__khsAskBeforeClose?.() !== 'asked') popup.close()
+}, title)
+
 /** The host's opening and writing of a local file (AppViewer's openLocalFile, writePdfFile, writePdfTail), for the one scenario that needs them (pdf-unsaved). */
 async function localFileHost(page, file) {
   const LOCAL = 'http://kitvei-localfile-open/rig/'
@@ -309,7 +315,7 @@ async function main() {
     await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
-  const runScenario = () => startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, part: notebookPart, localFileHost,
+  const runScenario = () => startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, closeByX: (title) => closeByX(page, title), part: notebookPart, localFileHost,
     // the service as one that does not answer: it stands still, its connections open
     holdService: (isHeld) => { for (const one of started) if (one.name === 'service' && isRunning(one)) one.child.kill(isHeld ? 'SIGSTOP' : 'SIGCONT') },
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))
