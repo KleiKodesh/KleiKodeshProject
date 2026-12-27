@@ -33,6 +33,7 @@ import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
+import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParagraphDrawing'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
@@ -139,6 +140,8 @@ export interface FastDocViewReplayedInput {
 
 /** A format the page drew at its key: whether its blocks look so still, now the file has answered; and the blocks read from the file again. */
 interface DrawnFormat { isStanding: () => boolean; takeBack: () => void }
+/** A shown paragraph of a format's range, with the letters of it in the range. */
+interface ShownParagraph { block: number; html: string; isListed: boolean; from: number; to: number }
 
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
@@ -5573,30 +5576,27 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * `format` over `target`, drawn in the page at the key: shown in the next frame, as VS Code's (textModel.ts _doApplyEdits changes the model at the key, view.ts
+   * A format over `target`, drawn in the page at the key (`draw`: each paragraph's new HTML, null = not known here): shown in the next frame, as VS Code's (textModel.ts _doApplyEdits changes the model at the key, view.ts
    * _scheduleRender draws it in the next frame); the service's reply comes a frame later at best. All the paragraphs of the range that are shown, or none (null):
-   * only with nothing on its way before it, both ends shown, and every paragraph's drawing the file's and known to fastDocViewFormatDrawing.ts.
+   * only with nothing on its way before it, both ends shown, and every paragraph's drawing the file's and known to `draw`.
    */
-  function drawFormatHere(target: CapturedSelection | null, format: FastDocViewRunFormat): DrawnFormat | null {
+  function drawFormatHere(target: CapturedSelection | null, draw: (paragraphs: ShownParagraph[]) => string[] | null): DrawnFormat | null {
     const shown = fastDocument.shownRange?.()
     if (!shown || !target?.places || target.selected || compositionStart || pendingInputs > 0 || awaitingCaret > 0 || replay.pending || !isOfThisFile(target)) return null
     const range = commandRange(target.places), [start, end] = range
     if (start.isLost || end.isLost || start.block < shown[0] || end.block >= shown[1]) return null
-    const drawn: [number, string][] = []
+    const paragraphs: ShownParagraph[] = []
     for (let block = start.block; block <= end.block; block++) {
       const kind = kindAt(block)
       if (kind === 'other') continue      // no text: the service passes over it
       const element = kind === 'paragraph' && !isBlockHeld(block) ? blockElement(block) : null
-      const text = element && domText(element), html = fastDocument.blockAt(block)?.html
-      if (text === null || html === undefined || !isDrawnAsFetched(block, text)) return null
-      const from = block === start.block ? start.offset : 0, to = block === end.block ? end.offset : text.length
-      // no letter of it in the range (an empty one: its mark shows in its height only, and no format known here changes that)
-      if (from === to) continue
-      const formatted = drawRunFormat(html, from, to, format)
-      if (formatted === null) return null
-      if (!isSameDrawing(formatted, html)) drawn.push([block, formatted])
+      const text = element && domText(element), held = fastDocument.blockAt(block)
+      if (text === null || !held || !isDrawnAsFetched(block, text)) return null
+      paragraphs.push({ block, html: held.html, isListed: isListed(held), from: block === start.block ? start.offset : 0, to: block === end.block ? end.offset : text.length })
     }
-    if (drawn.length === 0) return null
+    const formatted = draw(paragraphs)
+    const drawn = formatted?.map((html, i): [number, string] => [paragraphs[i]!.block, html]).filter(([, html], i) => !isSameDrawing(html, paragraphs[i]!.html))
+    if (!drawn?.length) return null
     fastDocument.drawFormatLocally(drawn)
     // the rows are written in this turn's flush, before the frame: what was selected in them goes with their old nodes
     const acts = userActs
@@ -5605,6 +5605,25 @@ export function useFastDocViewEditor(options: {
       isStanding: () => drawn.every(([block, html]) => fastDocument.isBlockFresh(block) && fastDocument.blockAt(block)?.html === html),
       takeBack: () => fastDocument.refetchBlocks(drawn.map(([block]) => block)),
     }
+  }
+
+  /** A character format in each paragraph of a range; one with no letter in it stays (an empty one: its mark shows in its height only, and no format known here changes that). */
+  function drawRunFormats(paragraphs: ShownParagraph[], format: FastDocViewRunFormat): string[] | null {
+    const drawn: string[] = []
+    for (const { html, from, to } of paragraphs) {
+      const one = from === to ? html : drawRunFormat(html, from, to, format)
+      if (one === null) return null
+      drawn.push(one)
+    }
+    return drawn
+  }
+
+  /** The paragraph `block` as the file draws it, for what stands beside a range; null: no paragraph there, undefined: not known. */
+  function paragraphBeside(block: number): string | null | undefined {
+    if (block < 0 || block >= fastDocument.blockCount.value) return null
+    const kind = kindAt(block)
+    if (kind !== undefined && kind !== 'paragraph') return null
+    return kind && fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.html : undefined
   }
 
   /**
@@ -5689,7 +5708,7 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => {
       if (samePlace(start, end)) return null
       return { action: 'format', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', ...format }
-    }, undefined, sent, drawFormatHere(target, format))
+    }, undefined, sent, drawFormatHere(target, (paragraphs) => drawRunFormats(paragraphs, format)))
   }
 
   /**
@@ -5822,12 +5841,21 @@ export function useFastDocViewEditor(options: {
     })
   }
 
-  /** Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). */
-  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat | ((start: Place) => Promise<FastDocViewParagraphFormat>)): void {
+  /**
+   * Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). `drawnAs`: what a format read in its
+   * turn will be, by the direction the first paragraph is drawn in.
+   */
+  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat | ((start: Place) => Promise<FastDocViewParagraphFormat>),
+                                drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat): void {
     let decided = typeof format === 'function' ? null : format
     applyFormatEdit(target,
       (start, end) => decided && { action: 'paragraph', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', ...decided },
-      typeof format === 'function' ? async (start) => { decided = await format(start) } : undefined)
+      typeof format === 'function' ? async (start) => { decided = await format(start) } : undefined, null,
+      drawFormatHere(target, (paragraphs) => {
+        const first = paragraphs[0]
+        const known = !first ? null : typeof format === 'function' ? drawnAs?.(isRightToLeft(first.html)) : format
+        return known ? drawParagraphFormat(paragraphs, known, [paragraphBeside(first!.block - 1), paragraphBeside(first!.block + 1)]) : null
+      }))
   }
 
   /** More > Sort: the selected paragraphs in order of their text. */

@@ -133,9 +133,9 @@ export function useFastDocViewParagraph(options: {
    * shown, which comes a moment after the caret. LibreOffice the same: txtnum.cxx SwTextShell::ExecEnterNum asks
    * SelectionHasBullet / SelectionHasNumber in the command itself, not the button's state.
    */
-  function applyFrom(decide: (look: FastDocViewParagraphLooks | null) => FastDocViewParagraphFormat) {
+  function applyFrom(decide: (look: FastDocViewParagraphLooks | null) => FastDocViewParagraphFormat, drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat) {
     editor.applyParagraphFormat(editor.captureFormatTarget(), async (start) =>
-      decide(options.looksOf ? await options.looksOf(start.block, (await editor.placeToLookAt(start)).offset) : null))
+      decide(options.looksOf ? await options.looksOf(start.block, (await editor.placeToLookAt(start)).offset) : null), drawnAs)
     commandSent()
   }
 
@@ -152,7 +152,8 @@ export function useFastDocViewParagraph(options: {
     if (visual === 'center') return apply({ alignment: 'center' })
     if (visual === 'justify') return apply({ alignment: 'both' })
     // left / right visual: the start side is left in a left-to-right paragraph, right in a right-to-left one
-    applyFrom((look) => ({ alignment: (visual === 'left') !== (look?.rightToLeft ?? true) ? 'left' : 'right' }))
+    const logical = (isRightToLeft: boolean): FastDocViewParagraphFormat => ({ alignment: (visual === 'left') !== isRightToLeft ? 'left' : 'right' })
+    applyFrom((look) => logical(look?.rightToLeft ?? true), logical)
   }
 
   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }

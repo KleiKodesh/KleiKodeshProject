@@ -696,7 +696,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   }
 
   /**
-   * The editor drew a character format itself: `drawn` are those blocks' looks now, [block, html]. The blocks keep their numbers and their text, so
+   * The editor drew a character or paragraph format itself: `drawn` are those blocks' looks now, [block, html]. The blocks keep their numbers and their text, so
    * nothing moves and nobody else is told; the edit's reply brings them as the file has them (keepReply), and a refused one reads them again (refetchBlocks).
    */
   function drawFormatLocally(drawn: readonly (readonly [number, string])[]) {
@@ -1432,7 +1432,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     reopen,
     /** Editing mode: an Enter or a join the editor drew, into the cache at once. */
     drawLocally,
-    /** Editing mode: a character format the editor drew, into the cache at once. */
+    /** Editing mode: a format the editor drew, into the cache at once. */
     drawFormatLocally,
     redrawFromFile,
     drawingAgainFailed,

@@ -5,6 +5,7 @@ import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
+import { drawParagraphFormat, isListed } from './fastDocViewParagraphDrawing'
 import { applyRevealScroll, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
@@ -1661,7 +1662,13 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
      */
     /** Block `index` as the service draws it now. */
     blockFromService: async (index: number) => (await fastDocViewApi.blocks(fastDocument.summary.value!.documentId, index, 1)).blocks[0]!.html,
-    drawRunFormat, isSameDrawing,
+    /** Paragraphs [first, end) as the service draws them now; null: outside the document, or no paragraph. */
+    paragraphsFromService: async (first: number, end: number) => {
+      const from = Math.max(first, 0), { blocks } = await fastDocViewApi.blocks(fastDocument.summary.value!.documentId, from, end - from)
+      return Array.from({ length: end - first }, (_, i) => blocks.find((one) => one.index === first + i))
+        .map((block) => block?.kind === 'paragraph' ? { html: block.html, isListed: isListed(block) } : null)
+    },
+    drawRunFormat, drawParagraphFormat, isSameDrawing,
     serviceEditError: async (edit: FastDocViewEditAction) => {
       const documentId = fastDocument.summary.value?.documentId
       if (!documentId) return { error: 'no document' }

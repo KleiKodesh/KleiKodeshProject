@@ -11,6 +11,8 @@ import type { FastDocViewParagraphFormat } from '@/webview-host/notebooksApi'
 
 /** A block as the page has it: its HTML, and whether it is an item of a list. */
 export interface DrawnParagraph { html: string; isListed: boolean }
+/** Whether a block is one: its number is counted in a list, or it has a label (a bullet). */
+export const isListed = (block: { html: string; list?: number | null }): boolean => block.list != null || block.html.includes('class="list-marker"')
 
 interface Tag { name: string; attributes: [string, string][]; rest: string }
 
@@ -26,7 +28,7 @@ function withAttribute(tag: Tag, name: string, value: string | null, after: read
   const attributes = tag.attributes.filter(([key]) => key !== name)
   if (value !== null) {
     const had = tag.attributes.findIndex(([key]) => key === name)
-    attributes.splice(had >= 0 ? had : attributes.findLastIndex(([key]) => after.includes(key)) + 1, 0, [name, value])
+    attributes.splice(had >= 0 ? had : attributes.map(([key]) => after.includes(key)).lastIndexOf(true) + 1, 0, [name, value])
   }
   return { ...tag, attributes }
 }
@@ -37,7 +39,7 @@ function withDeclaration(tag: Tag, name: string, value: string | null, after: re
   const css = (attributeOf(tag, 'style') ?? '').split(';').filter(Boolean)
   const had = css.findIndex((one) => nameIn(one) === name)
   if (had >= 0) css.splice(had, 1, ...(value === null ? [] : [`${name}:${value}`]))
-  else if (value !== null) css.splice(css.findLastIndex((one) => after.includes(nameIn(one))) + 1, 0, `${name}:${value}`)
+  else if (value !== null) css.splice(css.map((one) => after.includes(nameIn(one))).lastIndexOf(true) + 1, 0, `${name}:${value}`)
   return withAttribute(tag, 'style', css.length ? css.map((one) => `${one};`).join('') : null, ['class', 'dir'])
 }
 

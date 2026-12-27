@@ -102,7 +102,7 @@ export interface FastDocViewBlock {
   levels?: number
   /** A field in it read other blocks. With the list: what an edit elsewhere is checked against (isReached). */
   readsOtherBlocks?: boolean
-  /** `html` is the page's own drawing of a character format (useFastDocViewDocument.ts drawFormatLocally); never the service's word. */
+  /** `html` is the page's own drawing of a format (useFastDocViewDocument.ts drawFormatLocally); never the service's word. */
   isDrawnHere?: boolean
   /** A counted field (SEQ, AUTONUM, LISTNUM) in it. */
   showsCounter?: boolean

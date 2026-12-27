@@ -47,9 +47,10 @@ function setUp(html: string[], shown: readonly [number, number] | null = [0, htm
   host.focus()
   const select = (first: number, start: number, last: number, end: number) => getSelection()!.setBaseAndExtent(rows[first]!.firstChild!.firstChild!, start, rows[last]!.firstChild!.firstChild!, end)
   const bold = () => editor.applyRunFormat(editor.captureFormatTarget(), { bold: true })
+  const paragraph = (...format: Parameters<typeof editor.applyParagraphFormat> extends [unknown, ...infer F] ? F : never) => editor.applyParagraphFormat(editor.captureFormatTarget(), ...format)
   const shows = () => rows.map((root) => root.innerHTML)
   const sent = () => vi.waitFor(() => expect(session.edit).toHaveBeenCalled())
-  return { select, bold, shows, sent, session, fastDocument, refetchBlocks, answer: (changed?: boolean) => answer(changed), refuse: (error: unknown) => refuse(error) }
+  return { select, bold, paragraph, shows, sent, session, fastDocument, refetchBlocks, answer: (changed?: boolean) => answer(changed), refuse: (error: unknown) => refuse(error) }
 }
 const BOLD = (text: string) => `<span style="font-weight:bold;">${text}</span>`
 
@@ -95,4 +96,26 @@ it('left to the answer: a paragraph the page cannot draw among them, letters tha
     await t.sent()
     stop()
   }
+})
+
+it('an alignment and an indent at a caret are drawn at the key: the first by the paragraph\'s direction, the second by its neighbours', async () => {
+  const t = setUp(['<p style="margin-inline-start:20pt;" data-tabs="36 20 0 0">abcd</p>', '<p dir="rtl">efgh</p>'])
+  t.select(1, 2, 1, 2)
+  t.paragraph(async () => ({ alignment: 'right' }), (isRightToLeft) => ({ alignment: isRightToLeft ? 'right' : 'left' }))
+  expect(t.shows()[1]).toBe('<p dir="rtl" style="text-align:left;">efgh</p>')
+  await nextTick()
+  expect([getSelection()!.anchorNode!.textContent, getSelection()!.anchorOffset, getSelection()!.isCollapsed]).toEqual(['efgh', 2, true])
+  stop()
+  const other = setUp(['<p style="margin-inline-start:20pt;" data-tabs="36 20 0 0">abcd</p>', '<p dir="rtl">efgh</p>'])
+  other.select(1, 0, 1, 0)
+  other.paragraph({ indentSteps: 1 })
+  expect(other.shows()[1]).toBe('<p dir="rtl" style="margin-inline-start:20pt;" data-tabs="36 20 0 0">efgh</p>')
+})
+
+it('a paragraph format read in its turn, with nothing told of what it will be, is left to the answer', async () => {
+  const t = setUp(['<p>abcd</p>'])
+  t.select(0, 1, 0, 1)
+  t.paragraph(async () => ({ alignment: 'center' }))
+  expect(t.fastDocument.drawFormatLocally).not.toHaveBeenCalled()
+  await t.sent()
 })

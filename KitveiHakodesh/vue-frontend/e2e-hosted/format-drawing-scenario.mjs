@@ -1,6 +1,7 @@
 /**
  * `--format-drawing` scenario of the hosted rig: what the page draws of a character format by itself (fastDocViewFormatDrawing.ts), held
  * against what the service draws after the same edit: random formats on random letters of paragraphs of every kind of run. Equal, or the page says it does not know.
+ * Paragraph formats (alignment, indent: fastDocViewParagraphDrawing.ts) the same way, on paragraphs of every kind of indent, border and list.
  * Then the editor's own keys, over one paragraph and several: drawn at the key, while the service has not answered, its rows not written again when it has.
  */
 import path from 'node:path'
@@ -36,6 +37,39 @@ function writeDocument(file, random) {
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     'word/styles.xml': `${head}<w:styles xmlns:w="${main}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${style('Heading1', 'heading 1', 'paragraph', '<w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>')}${style('Slanted', 'Slanted', 'paragraph', '<w:basedOn w:val="Normal"/><w:rPr><w:i/><w:iCs/></w:rPr>')}${style('Strong', 'Strong', 'character', '<w:rPr><w:b/><w:bCs/></w:rPr>')}</w:styles>`,
     'word/document.xml': `${head}<w:document xmlns:w="${main}"><w:body>${Array.from({ length: PARAGRAPHS }, (_, i) => paragraph(i)).join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  })
+}
+
+const FORMAT_PARAGRAPHS = 80
+const PARAGRAPH_KEYS = [['Control+e'], ['Control+r'], ['Control+l'], ['Control+j'], ['Control+m'], ['Control+Shift+m']]
+/** Paragraphs of every kind the paragraph formats meet: indents of odd twips too, tab stops, borders, lists, spacing by the style, breaks, a table. */
+function writeParagraphDocument(file, random) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', main = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
+  const one = (...all) => all[random(all.length)]
+  const indent = () => one('', '', '', '<w:ind w:left="720"/>', '<w:ind w:left="357"/>', '<w:ind w:left="1000" w:right="300"/>', '<w:ind w:left="567" w:hanging="283"/>', '<w:ind w:firstLine="720"/>', '<w:ind w:firstLine="333"/>', '<w:ind w:left="400" w:firstLine="200"/>', '<w:ind w:left="-200"/>', '<w:ind w:hanging="360"/>')
+  const paragraph = (i) => {
+    // (the schema's order: pStyle, keepNext, numPr, pBdr, tabs, bidi, spacing, ind, contextualSpacing, jc)
+    const list = random(9) === 0 ? `<w:numPr><w:ilvl w:val="${random(2)}"/><w:numId w:val="1"/></w:numPr>` : ''
+    const border = random(9) === 0 ? '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr>' : ''
+    const properties = one('', '', '<w:pStyle w:val="Indented"/>', '<w:pStyle w:val="Heading1"/>') + one('', '', '<w:keepNext/>') + list + border
+      + one('', '', '', '<w:tabs><w:tab w:val="left" w:pos="1000"/><w:tab w:val="decimal" w:pos="3001"/></w:tabs>') + one('<w:bidi/>', '<w:bidi/>', '')
+      + one('', '', '<w:spacing w:before="120" w:after="160"/>', '<w:spacing w:before="100" w:beforeAutospacing="1" w:after="100" w:afterAutospacing="1"/>') + indent() + one('', '', '<w:contextualSpacing/>')
+      + one('', '', '<w:jc w:val="center"/>', '<w:jc w:val="both"/>', '<w:jc w:val="right"/>')
+    const inside = one('<w:r><w:t>מן הספר</w:t></w:r>', '<w:r><w:t>words</w:t></w:r>', '<w:r><w:tab/><w:t>סוף</w:t></w:r>', '<w:r><w:t>שורה</w:t><w:br/><w:t>שנייה</w:t></w:r>', '')
+    const table = random(16) === 0 ? '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>תא</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' : ''
+    return `${table}<w:p><w:pPr>${properties}</w:pPr>${random(12) ? `<w:r><w:t xml:space="preserve">שורה ${i} </w:t></w:r>${inside}` : ''}</w:p>`
+  }
+  const level = (i) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%${i + 1}."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (i + 1)}" w:hanging="360"/></w:pPr></w:lvl>`
+  const override = (part, kind) => `<Override PartName="/word/${part}.xml" ContentType="${type}.${kind}+xml"/>`, link = (id, kind) => `<Relationship Id="rId${id}" Type="${rel}/${kind}" Target="${kind}.xml"/>`
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${override('document', 'document.main')}${override('styles', 'styles')}${override('numbering', 'numbering')}</Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${link(1, 'styles')}${link(2, 'numbering')}</Relationships>`,
+    'word/styles.xml': `${head}<w:styles xmlns:w="${main}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Indented"><w:name w:val="Indented"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="425" w:firstLine="100"/><w:jc w:val="center"/></w:pPr></w:style></w:styles>`,
+    'word/numbering.xml': `${head}<w:numbering xmlns:w="${main}"><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/>${Array.from({ length: 9 }, (_, i) => level(i)).join('')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+    'word/document.xml': `${head}<w:document xmlns:w="${main}"><w:body>${Array.from({ length: FORMAT_PARAGRAPHS }, (_, i) => paragraph(i)).join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   })
 }
 
@@ -77,7 +111,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     return `${told.drawn} of ${EDITS} drawn by the page, all as the service draws them; left to it: ${JSON.stringify(told.left)}`
   }, 240_000)
   await check('format drawing: a format by its key is drawn before the service answers, and its rows are not written again when it does', async () => {
-    const keys = [['Control+b', 'b'], ['Control+i', 'i'], ['Control+u', 'u'], ['Control+Shift+Equal', 'sup']]
+    const keys = [['Control+b'], ['Control+i'], ['Control+u'], ['Control+Shift+Equal'], ...PARAGRAPH_KEYS]
     // the file was changed behind the page's back above: read again
     await page.evaluate(() => window.__fastDocViewTest.reloadAll())
     await waitFor('the edits taken in', async () => (await page.evaluate(() => window.__fastDocViewTest.state()))?.editorIdle !== false, 30_000)
@@ -139,5 +173,41 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     if (wrong.length) throw new Error(`${wrong.length} faults in ${KEY_ROUNDS} formats: ${JSON.stringify(wrong.reduce((sum, { why }) => ({ ...sum, [why]: (sum[why] ?? 0) + 1 }), {}))}`)
     if (drawn < KEY_ROUNDS / 5) throw new Error(`only ${drawn} of ${KEY_ROUNDS} drawn at the key`)
     return `${drawn} of ${KEY_ROUNDS} drawn in the key's first frame, no row of them written again`
+  }, 240_000)
+  await check('format drawing: the page draws an alignment and an indent as the service does, or leaves them to the service', async () => {
+    const other = path.join(root, 'paragraph-drawing.docx')
+    writeParagraphDocument(other, random)
+    await page.evaluate((p) => { const name = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }) }, other)
+    await waitFor('the second document', () => page.evaluate(() => window.__fastDocViewTest?.state()?.isIndexComplete === true && [...document.querySelectorAll('[data-fast-doc-view-text-root], .fast-doc-view-block')].length > 0), 60_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    const edits = Array.from({ length: EDITS }, () => ({
+      first: random(FORMAT_PARAGRAPHS), more: random(3) === 0 ? 1 + random(3) : 0,
+      format: [{ alignment: 'left' }, { alignment: 'center' }, { alignment: 'right' }, { alignment: 'both' }, { indentSteps: 1 }, { indentSteps: 1 }, { indentSteps: -1 }, { indentSteps: -1 }][random(8)],
+    }))
+    const told = await page.evaluate(async ({ all, count }) => {
+      const hook = window.__fastDocViewTest, wrong = [], left = {}
+      let drawn = 0, skipped = 0
+      for (const { first, more, format } of all) {
+        const last = Math.min(first + more, count - 1), read = await hook.paragraphsFromService(first - 1, last + 2), range = read.slice(1, -1), name = JSON.stringify(format)
+        if (range.includes(null)) { skipped++; continue }
+        const beside = [read[0], read[2] ?? null].map((one) => one && one.html)
+        const mine = hook.drawParagraphFormat(range, format, beside)
+        const { error } = await hook.serviceEdit({ action: 'paragraph', block: first, offset: 0, endBlock: last, endOffset: 0, ...format })
+        if (error) { wrong.push({ name, error }); continue }
+        if (mine === null) { left[name] = (left[name] ?? 0) + 1; continue }
+        drawn++
+        const theirs = await hook.paragraphsFromService(first - 1, last + 2)
+        const at = mine.findIndex((html, i) => !hook.isSameDrawing(html, theirs[i + 1].html))
+        if (at >= 0) wrong.push({ name, first, last, at, html: range[at].html, mine: mine[at], theirs: theirs[at + 1].html, beside })
+        // what stands beside the range is drawn as before: nothing but the range changes at the key
+        else if ([0, theirs.length - 1].some((i) => theirs[i]?.html !== read[i]?.html)) wrong.push({ name: `${name} beside`, first, last, before: [read[0], read.at(-1)], after: [theirs[0], theirs.at(-1)] })
+      }
+      return { drawn, skipped, left, wrong: wrong.length, kinds: wrong.reduce((sum, one) => ({ ...sum, [one.name]: (sum[one.name] ?? 0) + 1 }), {}), first: wrong.slice(0, 8) }
+    }, { all: edits, count: FORMAT_PARAGRAPHS })
+    for (const one of told.first) log(`DIFFERS ${JSON.stringify(one, null, 1)}`)
+    if (told.wrong) throw new Error(`${told.wrong} of ${told.drawn} drawn otherwise than the service: ${JSON.stringify(told.kinds)}`)
+    if (told.drawn < EDITS / 3) throw new Error(`only ${told.drawn} of ${EDITS} drawn by the page`)
+    return `${told.drawn} of ${EDITS} drawn by the page, all as the service draws them; ${told.skipped} over a table; left to it: ${JSON.stringify(told.left)}`
   }, 240_000)
 }
