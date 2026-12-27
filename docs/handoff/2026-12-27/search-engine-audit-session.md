@@ -47,3 +47,26 @@ not a firm decision.
 
 ## Not discussed yet
 Every other row of the three audit tables. No code exists: `wip/book-delete` is empty and was never pushed.
+
+## Added after reading that session's conversation from 10:06 to its end at 10:33 (the start holds the audits, filed in `search-engine-audits.md`)
+More about item 1 (its statements, not checked again):
+- The measurement continued: 200,000 lines: 13 / 13 / 23 / 61 ms for 0 / 1 / 10 / 50 books. About 17 ms a book at 4M lines; about 33 ms a
+  book at 7.9M is a calculation. After six updates of 40 books with the merge not finished, 212 of 800 books lay in more than one segment.
+- The user pointed out two things that a design must hold: after an update, before the sort has run, a book's lines are not
+  together (it was right: see the pieces above); and an update may change only certain lines, not the whole book.
+- Option (b) in detail, proposed, NOT accepted: the first delete in a segment writes down every stretch of every book, later deletes
+  read only those; one list shared with the search's `book_docs` instead of a second one, so searches in a book also skip the other
+  books' lines. Open in it: deletes also run on new segments the search does not see yet, so when is a list thrown away.
+- A fourth way named: the app keeps a short fingerprint of each line in a file of its own and compares (storage, and the
+  book's texts are read).
+- Must stay: a delete removes only lines added before it ("delete the book, then add its new lines"); an update that is cut off
+  leaves whole books only.
+- Rejected by the user: leaving it because it is small ("bad implemantion and neds to be doen right now").
+
+Autocomplete: only the C# library has it here; the Dart package does not.
+
+**A question the user never answered**: may this rule go into CLAUDE.md? "Before saying the engine lacks something or why it is slow,
+search the code for an existing mechanism and cite file:line. Not found or not checked: say so, and propose nothing on it.
+Simplifying for the user must not change the facts."
+
+Nothing else is left in that session: no code, no branch, no run. It can be archived.
