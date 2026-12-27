@@ -248,6 +248,9 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         // ── Public API ────────────────────────────────────────────────────────────
 
+        /// <summary>Selftests: the drives to report instead of the computer's (a small drive of the test's own).</summary>
+        internal static Func<List<DriveInfo>> TestDrives;
+
         /// <summary>
         /// Returns all ready FIXED, not hot-pluggable NTFS drives: the drives the shared file index crawls whole. Removable and external drives (USB sticks, SD
         /// cards, even NTFS ones) are not crawled whole: only the folders the user added to user space are, by volume identity, in
@@ -255,6 +258,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// </summary>
         public static List<DriveInfo> GetNtfsDrives()
         {
+            if (TestDrives != null) return TestDrives();
             var list = new List<DriveInfo>();
             foreach (var d in DriveInfo.GetDrives())
                 if (d.DriveType == DriveType.Fixed && d.IsReady && d.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase)
