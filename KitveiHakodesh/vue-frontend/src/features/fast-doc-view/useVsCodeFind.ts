@@ -194,7 +194,7 @@ export function useVsCodeFind(options: {
   }
 
   /** Every match in the scope (or the document), in order, at most `limit`. */
-  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind()): Promise<FindMatch[]> {
+  async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind(), more?: FastDocViewPlainFindMore): Promise<FindMatch[]> {
     const { start, end } = range
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
     if (search.multiline) {
@@ -202,7 +202,7 @@ export function useVsCodeFind(options: {
       await eachBlock(start.block, end.block, isCurrent, (block, content) => joined.add(content, to(block)))
       return joined.matches(withGroups, limit)
     }
-    const inService = !withGroups && isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent) : null
+    const inService = !withGroups && isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent, more) : null
     if (inService) return inService.matches
     const matches: FindMatch[] = []
     await eachBlock(start.block, end.block, isCurrent, (block, content) => {
@@ -762,7 +762,7 @@ export function useVsCodeFind(options: {
     }
     // all of them are known, on this very text: not searched again
     const inService = needsGroups && isInService(search, find) ? await serviceMatches(find, range, Infinity, isSameText, { replaceText: replacement.text, preserveCase: keepsCase }) : null
-    const matches = inService?.matches ?? (!needsGroups && isWholeList ? listed!.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find))
+    const matches = inService?.matches ?? (!needsGroups && isWholeList ? listed!.all() : await allMatches(search, needsGroups, Infinity, isSameText, range, find, { replaceText: replacement.text }))
     if (matches.length === 0) return
     const changes = matches.map((match, index) => ({ start: match.start, end: match.end, text: inService?.texts[index] ?? pattern.build(match.groups, keepsCase) }))
     // a line end put in a table's cell makes no new block
