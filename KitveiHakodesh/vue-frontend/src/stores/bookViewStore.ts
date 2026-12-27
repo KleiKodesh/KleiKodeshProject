@@ -588,22 +588,22 @@ export const useBookViewStore = defineStore('bookView', () => {
   const runningReplacesOf = (tabIds: readonly string[]) => tabIds.flatMap((id) => runningReplaces.get(id) ?? [])
   const replacingTabIds = () => [...runningReplaces.keys()]
   /** What waits for the replaces of a tab: all goes on once they are over. */
-  const waitingForReplaces = new Map<string, (() => void)[]>()
+  const waitingForReplaces = new Map<string, { goOn: () => void; cancelled?: () => void }[]>()
   /**
    * True when a replace runs in one of `tabIds`: `goOn` comes after it. A replace always finishes: in VS Code (findModel.ts replaceAll) and LibreOffice (viewsrch.cxx,
    * SwWait) the window handles no close, and nothing else, until it is over. One that is not over after a second may have no end, which holds those two up for good:
    * our own there is to ask, as VS Code does before it closes a terminal with work in it (terminalEditorInput.ts confirm). Stopped, or over by itself while the
-   * question is up: `goOn`. Cancelled: the replace runs on and nothing else happens.
+   * question is up: `goOn`. Cancelled: `cancelled`, the replace runs on and nothing else happens.
    */
-  function afterReplaces(tabIds: readonly string[], goOn: () => void): boolean {
+  function afterReplaces(tabIds: readonly string[], goOn: () => void, cancelled?: () => void): boolean {
     const ids = tabIds.filter((id) => runningReplaces.has(id) || waitingForReplaces.has(id))      // (what waited goes on first, also when the replace is just over)
     if (ids.length === 0) return false
     const joined = ids.map((id) => waitingForReplaces.get(id)).find((one) => one)
     if (joined) {
-      joined.push(goOn)
+      joined.push({ goOn, cancelled })
       return true
     }
-    const waiting = [goOn]
+    const waiting = [{ goOn, cancelled }]
     for (const id of ids) waitingForReplaces.set(id, waiting)
     const forget = () => { for (const id of ids) if (waitingForReplaces.get(id) === waiting) waitingForReplaces.delete(id) }
     let isAsked = false, question: (typeof pdfClosePendingQueue.value)[number] | null = null
@@ -613,7 +613,7 @@ export const useBookViewStore = defineStore('bookView', () => {
         isReplaceRunning: true, tabTitles: [], tabId: ids.length === 1 ? ids[0]! : null,
         // (asked again when it goes on all the same)
         proceed: () => { question = null; askSoon(); for (const one of runningReplacesOf(ids)) one.stop() },
-        cancelled: () => { waiting.length = 0; forget() },
+        cancelled: () => { forget(); for (const one of waiting.splice(0)) one.cancelled?.() },
       }
       isAsked = true
       pdfClosePendingQueue.value.push(question)
@@ -627,7 +627,7 @@ export const useBookViewStore = defineStore('bookView', () => {
         await new Promise((resolve) => setTimeout(resolve, NEXT_QUESTION_AFTER_MS))
       }
       forget()
-      for (const one of waiting) one()
+      for (const one of waiting) one.goOn()
     })
     return true
   }
@@ -651,6 +651,15 @@ export const useBookViewStore = defineStore('bookView', () => {
    *  without it, `proceed`). `cancelled`: also when that save did not go through. */
   function requestPdfCloseConfirm(tabTitles: string[], proceed: () => void, tabId?: string | null, cancelled?: () => void, saved?: () => void) {
     pdfClosePendingQueue.value.push({ tabTitles, proceed, tabId: tabId ?? null, cancelled, saved })
+  }
+
+  /** `goOn` comes after the question that is up, if any, unless that is cancelled or its save fails. */
+  function afterCloseQuestion(goOn: () => void) {
+    const asked = toRaw(pdfClosePendingQueue.value[0])
+    if (!asked) return goOn()
+    const { proceed, saved } = asked, next = () => afterCloseQuestion(goOn)
+    asked.proceed = () => { proceed(); next() }
+    if (saved) asked.saved = () => { saved(); next() }
   }
 
   function resolvePdfCloseConfirm(confirmed: boolean) {
@@ -681,6 +690,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     runningReplacesOf,
     replacingTabIds,
     afterReplaces,
+    afterCloseQuestion,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,
     takePdfClosePending,

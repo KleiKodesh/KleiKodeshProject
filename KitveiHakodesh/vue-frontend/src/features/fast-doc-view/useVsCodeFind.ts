@@ -368,6 +368,14 @@ export function useVsCodeFind(options: {
     })
     return (running = work)
   }
+  /** The search under way is not wanted now: what is listed is not of the text (it is to be made again). */
+  function endSearch(): void {
+    generation++
+    options.endFindStep?.()
+    clearTimeout(slowTimer)
+    isSearching.value = isSlow.value = false
+    isStale = true
+  }
   async function run(mine: number, isKnownEmpty: boolean): Promise<void> {
     const isSameText = textUnchanged()
     foundOpens = options.opens?.()
@@ -756,7 +764,12 @@ export function useVsCodeFind(options: {
       editTiming('replace all before the edit', began)
       const editing = performance.now()
       const isWholeText = !scope.value
-      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed ? listed.at(0)!.start.block : range.start.block, find, listed, opens)
+      // the count goes on to be made after it: the two would end each other's steps
+      if (!isListed) endSearch()
+      const isNoneLeft = await replaceAllPlain(search, pattern, replacement, selection, isSameText, range, listed ? listed.at(0)!.start.block : range.start.block, find, listed, opens).catch((caught: unknown) => {
+        if (!isListed) void research(false)
+        throw caught
+      })
       editTiming('replace all edit', editing)
       // asked of the same text as what was replaced: the box, its toggles and the scope may have changed meanwhile
       const now = plainFind(), isSameFind = now.query === find.query && now.matchCase === find.matchCase && now.wholeWord === find.wholeWord && now.isRegex === find.isRegex

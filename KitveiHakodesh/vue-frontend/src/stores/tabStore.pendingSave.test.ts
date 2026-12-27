@@ -329,7 +329,7 @@ describe('what is asked while a replace runs comes after it', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect([isOpen(), stopped]).toEqual([false, 1])
   })
-  it('a window closed, and a split pane, wait for the replace in the pane too', async () => {
+  it('a split pane closed, and its tab left, wait for the replace in the pane too', async () => {
     const pane = tabs.openSplitPane(id, { route: '/fast-doc-view', title: 'b', localFilePath: 'C:\\b.docx' })
     expect(pane).toBeTruthy()
     let endPane = () => {}
@@ -371,6 +371,21 @@ describe('what is asked while a replace runs comes after it', () => {
     useBookViewStore().resolvePdfCloseConfirm(true)
     await settle()
     expect([question(), confirmed(), isOpen()]).toEqual([null, 1, false])
+  })
+  it('the app quits, and Cancel is answered: nothing closes, and the next quit asks again', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    window.__khsAskUnsavedBeforeQuit!()
+    await vi.advanceTimersByTimeAsync(1000)
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    expect([window.__khsAskUnsavedBeforeQuit!(), question()]).toEqual(['asked', null])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(question()?.isReplaceRunning).toBe(true)
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    end()
+    await settle()
+    expect([window.__khsAskUnsavedBeforeQuit!(), posted.some((one) => one.action === 'unsavedQuitConfirmed')]).toEqual(['clean', false])
   })
   it('the app quits: asked, and told to the host once it is over', async () => {
     const posted: unknown[] = []

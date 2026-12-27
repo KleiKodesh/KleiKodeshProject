@@ -468,10 +468,11 @@ async function saveFileAs() {
     if (await saveInTurn(notebook.saveHeld)) showToast(t('fastDocView.saveFile.saved'))
     return
   }
+  await saveInTurn((ready) => ready)      // before the page takes no input: Escape may be needed to stop a replace
   savingAs.value = true
   try {
     await nextTick()
-    await saveInTurn((ready) => ready)
+    await flushEditor()
     await notebook.saveAs(target)
   } catch (error) {
     savingAs.value = false

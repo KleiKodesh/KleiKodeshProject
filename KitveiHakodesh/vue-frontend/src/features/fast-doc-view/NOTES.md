@@ -286,7 +286,7 @@ The expressions and new texts (`replacePattern.ts`, `textModelSearch.ts`): FastD
 | It begins at once, without the count of the matches | VS Code: the same | the same for what the service finds and replaces in one step. A single Replace, a new text with a line end, and an expression only the page reads wait for the search; when their page goes first they are not made, and the user is told |
 | Text typed in the find box meanwhile | VS Code: looked for after the replace | the same, for a replace at work. One still waiting for the count of the matches is not made of the new text; the user is told that nothing was replaced |
 | A close, or leaving the page, that waited a second: "Replace is still running. Do you want to stop it?" | none has the case: one without an end holds both apps up for good. The nearest: VS Code asks before it closes a terminal with work in it (`confirm`: "Do you want to terminate running processes?") | OUR CHOICE. Over by itself meanwhile: the question goes, the close goes on. Enter answers Cancel, as in our unsaved question; VS Code's answers Terminate |
-| "Replacing... (Esc to stop)" after a second, and Escape stops it, nothing changed, told by a message | VS Code: no way out. LibreOffice: none by a key; after 60,000 replacements it stops by itself and asks (`swcrsr.cxx` `lcl_FindSelection`, `MaxReplaceArived`: on Yes it goes on without undo). Word: not checked | OUR CHOICE, for one without an end. Before that second Escape closes the bar after the replace, as in VS Code |
+| "Replacing... (Esc to stop)" after a second, and Escape stops it, nothing changed, told by a message | VS Code: no way out. LibreOffice: none by a key; after 60,000 replacements, not after a time, it asks (`swcrsr.cxx` `lcl_FindSelection` -> `viscrs.cxx` `SwShellCursor::MaxReplaceArived`): Yes goes on and throws the undo history away, else it ends there, and what was replaced up to there stays, as one undo step (`findtxt.cxx` `EndUndo`). Word: not checked | OUR CHOICE, for one without an end. Before that second Escape closes the bar after the replace, as in VS Code |
 | A save (Ctrl+S) held up by a replace for a second: "The save waits for Replace to finish" | VS Code: cannot happen; it tells of a slow save after 3 s (`doSave`) | OUR CHOICE |
 | "Searching..." after a second; the matches shown until then are of the search before | VS Code: the window stands still meanwhile | OUR CHOICE |
 | A slow find ends when something else is looked for or the bar is closed, and gives way to an edit | VS Code: the next key is handled after it | OUR CHOICE: nothing the user made is lost by it |
@@ -295,3 +295,13 @@ The expressions and new texts (`replacePattern.ts`, `textModelSearch.ts`): FastD
 | One undo takes a Replace All back, however many it made | VS Code: the same. LibreOffice: up to 60,000 replacements | VS Code's |
 | The page loaded again (F5, another workspace) while a replace runs | VS Code: handled after it | the browser's own question ("leave the page?"), as with unsaved edits |
 
+Every way out of the page while a replace runs (VS Code: each comes after it, for the window stands still):
+
+| Way out | What becomes of the replace |
+|---|---|
+| The tab or its second pane closed, all tabs, a window, "close page" | waited for, asked about after a second (`tabStore.ts` `closeTab`, `closeSplitPane`, `guardPdfClose`) |
+| Another tab, Back or Forward, another page or file in the tab, another hit in the same file | the same (`switchTab`, `guardPdfLeave`, `applyTabPatch`) |
+| The app closed | the same, then what is unsaved is asked about (`unsavedQuitGuard.ts`) |
+| A new tab (Ctrl+T, a book opened in one), the tab moved to another window, the edit switch | not waited for. Sent already: made; shown again meanwhile, the page asks after a second. Not sent yet: not made, and the user is told |
+| The page loaded again (F5), another workspace | the browser's own question (`App.vue` beforeunload); left all the same, one not over is lost with the page's queue or finished by the service |
+| The service gone meanwhile | the file is opened again with the edits of its journal and the replace is made on it (`useNotebookDocument.ts` `onOpenCopy`), else the user is told that it failed. Read in the code, not tested |

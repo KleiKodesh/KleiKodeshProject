@@ -11,18 +11,6 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 export function installUnsavedQuitGuard(): void {
   /** A quit waits for a replace: pressed again, it is the same one. */
   let isQuitWaiting = false
-  /** A close that waited for the same replace asks about its file first; the quit goes on after its answer (and its save), unless that was Cancel. */
-  function afterCloseQuestion(quit: () => void): void {
-    const bookView = useBookViewStore(), about = bookView.pdfClosePending?.tabId
-    if (!bookView.pdfClosePending) return quit()
-    const stop = watch(() => bookView.pdfClosePending, (pending) => {
-      if (pending) return
-      stop()
-      const unsaved = bookView.unsavedTabIds(), saves = bookView.pendingSaves(unsaved)
-      if (saves.length === 0 && about && unsaved.includes(about)) return
-      void Promise.allSettled(saves).then(quit)
-    })
-  }
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
   // when a tab closes, so a close never depends on this page answering in time.
   const bookViewStore = useBookViewStore()
@@ -39,10 +27,11 @@ export function installUnsavedQuitGuard(): void {
     if (isQuitWaiting) return 'asked'
     if (bookView.afterReplaces(bookView.replacingTabIds(), () => {
       isQuitWaiting = false
-      afterCloseQuestion(() => {
+      // (a close that waited for the same replace asks about its file first)
+      bookView.afterCloseQuestion(() => {
         if (window.__khsAskUnsavedBeforeQuit!() === 'clean') window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
       })
-    })) {
+    }, () => { isQuitWaiting = false })) {
       isQuitWaiting = true
       return 'asked'
     }

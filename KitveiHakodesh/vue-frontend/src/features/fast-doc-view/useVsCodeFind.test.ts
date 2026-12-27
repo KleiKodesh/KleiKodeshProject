@@ -702,6 +702,9 @@ describe('useVsCodeFind', () => {
     find.runningReplace.value!.stop()
     await all
     expect([errors, doc.told, doc.actions, doc.blocks]).toEqual([[], 1, [], ['ab', 'aaaa', 'ab']])
+    // the count it ended is made again
+    await idle()
+    expect([isHeld(), find.isSearching.value]).toEqual([true, true])
   })
 
   it('a Replace not sent yet when its page goes: not made, the user told; one sent is made', async () => {
