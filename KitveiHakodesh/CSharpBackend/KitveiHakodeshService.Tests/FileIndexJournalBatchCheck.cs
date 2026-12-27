@@ -63,6 +63,7 @@ internal static class FileIndexJournalBatchCheck
             var node = new Node { Frn = (ulong)sequence << 48 | record, Name = name, Parent = parent, IsDirectory = isDirectory };
             parent.Children.Add(name, node);
             _nodes.Add(node.Frn, node);
+            _byRecord.Add(record, node);
             Write(node, Create);
             if (Random.Next(3) > 0) Write(node, Create | Close);
             return node;
@@ -73,6 +74,7 @@ internal static class FileIndexJournalBatchCheck
             foreach (Node child in node.Children.Values.ToList()) Remove(child);
             node.Parent!.Children.Remove(node.Name);
             _nodes.Remove(node.Frn);
+            _byRecord.Remove((uint)node.Frn);
             _freed.Push(((uint)node.Frn, (uint)(node.Frn >> 48) + 1));
             Write(node, Delete | Close);
         }
@@ -185,8 +187,29 @@ internal static class FileIndexJournalBatchCheck
         public bool Behind => _taken < _journal.Count;
         public void Start() { _taken = _journal.Count; Crawl(); _exact = true; }
 
-        /// <summary>A full crawl whose position was taken before it: the index has changes that the next batch tells of again.</summary>
-        public void CrawlAhead() { Crawl(); _exact = false; }
+        /// <summary>A full crawl whose position was taken before it: record after record of the table, the drive changing meanwhile, then
+        /// the paths out of what was read. The index has changes that the next batch tells of again, and paths that never were.</summary>
+        public void CrawlAhead()
+        {
+            var read = new Dictionary<ulong, LocalFileIndexMftCrawler.MftSnapshotEntry>();
+            for (uint record = 0; record < _nextRecord; record++)
+            {
+                if (Random.Next(6) == 0) Change();
+                if (!_byRecord.TryGetValue(record, out Node? node)) continue;
+                read[node.Frn] = new() { Frn = node.Frn, ParentFrn = node.Parent!.Frn, Name = node.Name, IsDirectory = node.IsDirectory };
+            }
+            Index.Clear();
+            foreach (var entry in read.Values)
+                if (!entry.IsDirectory && LocalFileIndexMftCrawler.IsAllowedExtension(entry.Name)
+                    && LocalFileIndexMftCrawler.ResolvePath(entry.Name, entry.ParentFrn, read, "c:") is { } path) Index.Add(path.ToLowerInvariant());
+            NeverWere += Index.Except(Listing()).Count();
+            _exact = false;
+        }
+        private readonly Dictionary<uint, Node> _byRecord = new();
+        public int NeverWere;
+
+        /// <summary>The crawl gave these paths too, made of names that were not there together.</summary>
+        public void CrawlAheadWith(params string[] paths) { Crawl(); Index.UnionWith(paths); _exact = false; }
         private void Crawl() { Index.Clear(); Index.UnionWith(Listing()); }
         private bool _exact;
 
@@ -230,7 +253,7 @@ internal static class FileIndexJournalBatchCheck
     private static void RandomRounds(string what, double changing)
     {
         const int Drives = 6000;
-        int batches = 0, compared = 0, again = 0, moved = 0, listed = 0;
+        int batches = 0, compared = 0, again = 0, moved = 0, listed = 0, other = 0;
         for (int seed = 0; seed < Drives; seed++)
         {
             var drive = new Drive(seed);
@@ -249,7 +272,7 @@ internal static class FileIndexJournalBatchCheck
                     for (int i = 0; i < cuts; i++) if (drive.Follow(drive.Random.Next(1, 30), stopped: drive.Random.Next(4) == 0) is { } plan) { batches++; if (plan.GoneFolders.Count > 0) moved++; }
                     drive.Changing = 0;
                     // the position of a crawl is the journal's end: the crawl is ahead by what changes until it has read
-                    if (drive.Random.Next(8) == 0) { drive.ToEnd(); for (int i = drive.Random.Next(6); i > 0; i--) drive.Change(); drive.CrawlAhead(); for (int i = drive.Random.Next(3); i > 0; i--) drive.Change(); drive.Follow(int.MaxValue); }
+                    if (drive.Random.Next(8) == 0) { drive.ToEnd(); drive.CrawlAhead(); for (int i = drive.Random.Next(3); i > 0; i--) drive.Change(); drive.Follow(int.MaxValue); }
                     if (drive.Random.Next(3) == 0) continue;
                     while (drive.Behind) { drive.Follow(drive.Random.Next(1, 30)); batches++; }
                     var fresh = drive.Listing();
@@ -261,12 +284,13 @@ internal static class FileIndexJournalBatchCheck
             catch (Exception exception) { wrong = exception.ToString(); }
             again += drive.WorkedAgain;
             listed += drive.Listed;
+            other += drive.NeverWere;
             if (wrong is null) continue;
             Check(false, $"{what}: drive {seed}, {wrong}");
             foreach (string batch in drive.LastBatches) Console.WriteLine(batch);
             return;
         }
-        Check(moved > 1000 && listed > 1000 && again > 1000, $"{what}: the rounds hold what they are for: {moved:N0} batches moved folders, {listed:N0} folders listed, {again:N0} batches worked out again");
+        Check(moved > 1000 && listed > 1000 && again > 1000, $"{what}: the rounds hold what they are for: {moved:N0} batches moved folders, {listed:N0} folders listed, {again:N0} batches worked out again, {other:N0} paths of crawls not (any more) there");
         Check(true, $"{what}: {Drives:N0} drives, {batches:N0} batches, the index equal to a fresh listing {compared:N0} times");
     }
 
@@ -292,6 +316,14 @@ internal static class FileIndexJournalBatchCheck
         d.Move(a, b, "in"); d.Move(b, d.Top, "three"); d.Remove(a.Children["file 3.txt"]); d.Move(a.Children["file 4.txt"], d.Top, "top.txt");
         d.Follow(1000);
         Check(Right(d), "a folder moved into one that is renamed, a file of it deleted, another moved out");
+
+        // the crawl read "in" while it was in "one", then "one" by its new name: a path that never was
+        (d, a, b) = Start();
+        d.Move(b, a, "in"); d.ToEnd();
+        d.Move(b, d.Top, "out"); d.Move(a, d.Top, "one new");
+        d.CrawlAheadWith(@"c:\one new\in\other 1.txt");
+        d.Follow(1000);
+        Check(Right(d), "a crawl's path of a folder's old place under a new name goes with the batch after it");
 
         (d, a, _) = Start();
         Node bin = d.Add(d.Top, "$Recycle.Bin", true);
