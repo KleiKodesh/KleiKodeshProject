@@ -99,7 +99,7 @@ console.log = (...args) => {
 
 const startedAt = Date.now()
 const log = (message) => console.log(`[rig ${((Date.now() - startedAt) / 1000).toFixed(1)}] ${message}`)
-const { check: checkNamed, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
+const { check: checkNamed, waitFor, refuseGivenUp, connector, readyPage, results } = makeRigTools(log)
 const only = rest.includes('--only') ? new RegExp(rest[rest.indexOf('--only') + 1]) : null
 /** notebook-scenario.mjs chooses by itself (NB_ONLY). */
 const check = async (name, ...how) => { if (!only || scenario === 'notebook' || only.test(name)) await checkNamed(name, ...how) }
@@ -258,7 +258,7 @@ async function startApp(root, run) {
     await page.setViewportSize({ width: 1280, height: 800 })
     const [consoleErrors] = await Promise.all([readyPage(page, { printsConsole: true }), page.goto(`http://${APP}/index.html`)])
     log('the page is up')
-    await run(page, consoleErrors)
+    await run(page, consoleErrors, connector(chromium, port))
   } finally { await browser.close().catch(() => {}) }
 }
 
@@ -290,7 +290,7 @@ async function main() {
     await startApp(root, (page, consoleErrors) => ownFiles.afterSecondCrash(page, consoleErrors, { closeApp: null }))      // no window of the app here
     return
   }
-  await startApp(root, (page, consoleErrors) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, part: notebookPart, localFileHost,
+  await startApp(root, (page, consoleErrors, connectAgain) => (TIMED[scenario] ?? EDITOR_SCENARIOS[scenario])({ page, check, waitFor, root, log, consoleErrors, connectAgain, part: notebookPart, localFileHost,
     // the service as one that does not answer: it stands still, its connections open
     holdService: (isHeld) => { for (const one of started) if (one.name === 'service' && isRunning(one)) one.child.kill(isHeld ? 'SIGSTOP' : 'SIGCONT') },
     serviceErrors: () => started.filter((one) => one.name === 'service').map((one) => one.errors).join('') }))

@@ -105,7 +105,7 @@ const serviceBuildDir = aot || builtDir
 const hostDir = path.join(root, 'host')
 const log = (msg) => console.log(`[rig ${new Date().toISOString().slice(11, 19)}] ${msg}`)
 const started = [] // { name, child }
-const { check, waitFor, refuseGivenUp, readyPage, results } = makeRigTools(log)
+const { check, waitFor, refuseGivenUp, connector, readyPage, results } = makeRigTools(log)
 let toratFixtures = null // the Torat Emet scenario's fake Documents tree (made in main, before the service starts)
 
 function idle(child) {
@@ -391,12 +391,12 @@ async function main() {
   }
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
-  await attachAndRun(port, async (page, consoleErrors) => {
+  await attachAndRun(port, async (page, consoleErrors, connectAgain) => {
     if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), cases: replaceCases(option('--cases', 'plain')), profileTo: option('--profile', null) })
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
+    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, connectAgain, serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })
@@ -504,7 +504,7 @@ async function attachAndRun(port, run) {
     // the notebook run prints the whole page console into the log
     const consoleErrors = await readyPage(page, { printsConsole: !!editorScenario || !!replaceSpeed || heldEnter || !!commandSpeed || semantic || fileEditing || userspace || serviceBanner || !!pdfGlyphDir })
     log(`attached to ${page.url()}`)
-    await run(page, consoleErrors)
+    await run(page, consoleErrors, connector(chromium, port))
   } finally {
     await browser.close().catch(() => {})
   }
