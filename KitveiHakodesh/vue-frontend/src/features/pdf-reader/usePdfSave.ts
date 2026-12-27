@@ -1,5 +1,5 @@
 import type { EditedOutlineItem } from './usePdfOutlineEdit'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { AnnotationEditorType, type PDFDocumentProxy } from 'pdfjs-dist'
 import { t } from '@/i18n'
 import { showToast, dismissToast } from '@/composables/useToast'
@@ -61,6 +61,15 @@ export function usePdfSave(
   const annotationsDirty = shallowRef(false)
   const busy = shallowRef(false)
   const readOnlyPrompt = usePdfReadOnlyPrompt()
+  /** The view was closed. */
+  let isGone = false
+  onScopeDispose(() => { isGone = true })
+
+  /**
+   * The document shown stayed after its file was written (something was made meanwhile): how long the file is now, and what it held where the section was
+   * written, `was`. The file has what is undone here since, so the document is unsaved till it is written again.
+   */
+  const keptOpen = shallowRef<{ doc: PDFDocumentProxy; length: number; start: number; anchor: Uint8Array; was: Uint8Array | null } | null>(null)
 
   watch(pdf.pdfDocument, (doc) => {
     annotationsDirty.value = false
@@ -85,24 +94,23 @@ export function usePdfSave(
     const startedOn = pdf.pdfDocument.value
     // The fork's holdModified: while true, annotationStorage.resetModified() leaves the modified state alone.
     const storage = startedOn?.annotationStorage
-    const wasHeld = storage?.holdModified ?? false
+    const wasHeld = storage?.holdModified ?? false, hash = storage?.serializable.hash
     if (storage) storage.holdModified = true
     try {
       return await work()
     } finally {
       if (storage) storage.holdModified = wasHeld
-      // Staging notes into the storage and taking them out again must not leave it "modified" either.
+      // Staging notes into the storage and taking them out again must not leave it "modified" either; a mark made meanwhile does.
       // Not when another document is open now (a Save finished and reopened the file while this ran, e.g. the
       // periodic draft build): the flag belongs to the new, clean document and must not be put back.
-      if (pdf.pdfDocument.value === startedOn) annotationsDirty.value = before
+      if (pdf.pdfDocument.value === startedOn && !before) {
+        const isChanged = storage?.serializable.hash !== hash
+        if (!isChanged) storage?.resetModified()      // (it tells of the next mark then)
+        annotationsDirty.value = isChanged
+      }
     }
   }
 
-  /**
-   * The document shown stayed after its file was written (something was made meanwhile): how long the file is now, and what it held where the section was
-   * written, `was`. The file has what is undone here since, so the document is unsaved till it is written again.
-   */
-  const keptOpen = shallowRef<{ doc: PDFDocumentProxy; length: number; start: number; anchor: Uint8Array; was: Uint8Array | null } | null>(null)
   const keptNow = () => (keptOpen.value && keptOpen.value.doc === pdf.pdfDocument.value ? keptOpen.value : null)
   const isKeptOpen = computed(() => !!keptNow())
   /** The section as the file on the disk takes it. */
@@ -146,11 +154,14 @@ export function usePdfSave(
     const doc = pdf.pdfDocument.value
     return { doc, content: doc && [doc.annotationStorage.serializable.hash, notes.unsavedText(), JSON.stringify(outlineEdit.buildSaveOutline())].join('\n') }
   }
-  /** Nothing was made since `was`, and nothing is being made now: a note's box open, a text being typed, a line being drawn. */
+  /** Something is being made: a note's box is open, a text is typed, a line is drawn. */
+  function isMaking(): boolean {
+    return !!notes.box.value || !!pdf.editManagers.getUiManager()?.getActive()?.isInEditMode?.()
+      || !!(pdf.viewer.value as unknown as { container: HTMLElement } | null)?.container.querySelector('.annotationEditorLayer.drawing')
+  }
+  /** Nothing was made since `was`, and nothing is being made now. */
   function isStill(was: ReturnType<typeof contentNow>): boolean {
-    if (notes.box.value || pdf.pdfDocument.value !== was.doc) return false
-    const ui = pdf.editManagers.getUiManager()
-    if (ui?.getActive()?.isInEditMode?.() || (pdf.viewer.value as unknown as { container: HTMLElement } | null)?.container.querySelector('.annotationEditorLayer.drawing')) return false
+    if (pdf.pdfDocument.value !== was.doc || isMaking()) return false
     endDrawing()
     return contentNow().content === was.content
   }
@@ -394,13 +405,30 @@ export function usePdfSave(
       }
     })
   }
-  /** Show a document built by page edits where the reader was; `edited` = it differs from the file. */
-  async function showEditedPages(bytes: Uint8Array, edited = true, keep = pdf.viewState()) {
-    await pdf.open(bytes, keep)
-    pagesEditedDoc.value = edited ? pdf.pdfDocument.value : null
+  /**
+   * Shows a document built from the one shown (page edits) where the reader was, `keep`: unsaved, it is in no file yet. It takes the place of all that
+   * is shown: something made while it was built, or while it was opened, is not in it, and it is built again (`build`), after what is still being made.
+   */
+  async function showEditedPages(build: () => Promise<Uint8Array>, keep: () => ReturnType<typeof pdf.viewState> = pdf.viewState) {
+    const doc = pdf.pdfDocument.value
+    for (;;) {
+      while (isMaking() && !isGone) await new Promise((resolve) => setTimeout(resolve, 50))
+      endDrawing()
+      const was = contentNow()
+      const bytes = await build()
+      if (isGone || pdf.pdfDocument.value !== doc) return false      // another file is shown now, or none
+      if (isStill(was) && await pdf.open(bytes, keep(), false, () => isStill(was))) break
+    }
+    pagesEditedDoc.value = pdf.pdfDocument.value
+    return true
+  }
+  /** The file as it is on the disk, in place of a document with nothing unsaved but its pages' edits; false: something was made meanwhile, it stays. */
+  async function showFileAgain(url: string): Promise<boolean> {
+    const was = contentNow()
+    return isStill(was) && !contentDirty.value && pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was))
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, showFileAgain, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>
