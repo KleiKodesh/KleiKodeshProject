@@ -13,7 +13,7 @@ of; never dropped silently. Checked by live scenarios, on Linux while working an
 - `wip/library-banner-row-1-trial`: 68fd5d790. That plus -1 at 3e70a1486, a trial, not for landing: 34 checks pass, 2 red (below).
 - `wip/pdf-leave-asks-live`: 19bec7b2c. Only for the Windows run of the Ctrl+T check (green, run 52074911710). Not to land; done with.
 - `wip/linux-live-2` 5db6c0c0d (landed on master) and `wip/pdf-save-keeps-1` eb3fa8a92 (contained in -1): done with.
-- f1940598b (the organizer's own X) was being put on master by itself: when it is there, merge master into -1, keep -1's newer files.
+- The organizer's own X is on master by itself (with parts of -1 it needs): merge master into -1, keep -1's newer files.
 
 ## Done, and how it was checked (87aa244c5)
 Linux: pdf-unsaved 39 of 39; file-editing 29 green, 1 not checked; vitest exit code 0 (2277); type check clean.

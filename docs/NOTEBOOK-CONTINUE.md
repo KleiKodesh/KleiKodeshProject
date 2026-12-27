@@ -31,7 +31,7 @@ file or another handoff names them. Something found there: one line to the user,
 - Replies: English, short, plain words, answer first.
 
 ## On master
-App f4e3b507d and later (2ad0f9c8b);
+App f4e3b507d and later, with the page organizer's own X (it asks, and waits for a save; Windows run 52077727380 green);
 FDV 3bd3d219, scroller dd600143. In since 26 Dec: find and Replace All by expressions, file index repairs, unsaved PDF work asked about at every way of
 leaving it (new tab confirmed on Windows, run 52074911710), Save all, one question at a close, the freeze cure, live tests on Linux
 (`node KitveiHakodesh/vue-frontend/e2e-hosted/run-linux-rig.mjs <scenario>`), one open Word run for all.
@@ -71,7 +71,7 @@ Told to the user, no answer yet: the PDF blur leaves the text in the file (selec
 NOT PART OF THIS SESSION'S WORK, kept so that nothing is lost; only if the user gives it to somebody:
 - PDF package, app wip/pdf-nothing-lost-1 21545883f (docs/handoff/2026-12-27/pdf-package.md): its last two code commits need a reader; its branch check is
   green (52076713167); pdf-unsaved and file-editing on Windows green too (52076711351).
-- A release: offered on 27 Dec, the user first wanted the organizer's X. The user decides.
+- A release: offered on 27 Dec, the user first wanted the organizer's X, which is on master now. The user decides.
 - Search engine: docs/handoff/2026-12-27/search-engine.md, its own session.
 
 Older steps, after B-G:
