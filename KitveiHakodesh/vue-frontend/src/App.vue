@@ -51,7 +51,7 @@ onMounted(() => { void userSpaceStore.claimDefaultFolders() })
 // WebView2 host closing its window does not run beforeunload — that needs a
 // FormClosing hook on the C# side (documented follow-up).
 useEventListener(window, 'beforeunload', (e: BeforeUnloadEvent) => {
-  if (bookViewStore.unsavedTabIds().length > 0) {
+  if (bookViewStore.unsavedTabIds().length > 0 || bookViewStore.replacingTabIds().length > 0) {
     e.preventDefault()
     e.returnValue = ''
   }

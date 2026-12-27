@@ -38,7 +38,7 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewStop, fastDocViewStopReplace, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewStop, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
@@ -185,6 +185,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   const sentUpTo = (count: number) => { typedSent.value = Math.max(typedSent.value, count) }
   /** Edits given and not answered yet (an Enter, a paste, bold): in no file, so unsaved, from the moment they are made. */
   const editsWaiting = ref(0)
+  /** The replaces among them: they have no limit of time. */
+  let replacesWaiting = 0
+  const isReplace = (action: FastDocViewEditAction) => action.action === 'replacePlain' || action.action === 'replaceEach'
   const hasUnsaved = () => hasUnsavedEdits.value || editsWaiting.value > 0 || typed.value > typedSent.value
   /** Drawn edits that failed: what they drew is gone, and the user was told. */
   let editsLost = 0
@@ -382,12 +385,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return saving
   }
 
-  /** The Replace Alls by an expression that are asked for and not over (their stopId). */
-  const replacesUnderWay = new Set<string>()
   /** The unsaved edits given up, the file left as it is on the disk. */
   function discard(): Promise<void> {
-    // a Replace All has no limit of time, and what it makes is not wanted: it is not waited for
-    for (const stopId of replacesUnderWay) fastDocViewStopReplace(stopId).catch((error: unknown) => console.error('[notebooks] stopping a Replace All failed', error))
     for (const view of views) view.discarded = true      // now: a view that closes may be gone when its turn comes, what it sent still waiting
     return enqueue(drop)
   }
@@ -809,8 +808,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const waited = { view, touched: [] as number[] }
     if (place) waitingEdits.add(waited)
     editsWaiting.value++
-    const stopId = action.action === 'replacePlain' ? action.stopId : undefined
-    if (stopId) replacesUnderWay.add(stopId)
+    if (isReplace(action)) replacesWaiting++
+    const asked = action
     return enqueue(async () => {
       waitingEdits.delete(waited)
       if (!drawn) editTiming(`waited in the edit queue ${action.action}`, queued)
@@ -845,7 +844,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         throw error
       } finally {
         editsWaiting.value--
-        if (stopId) replacesUnderWay.delete(stopId)
+        if (isReplace(asked)) replacesWaiting--
         if (drawn) view.ahead--
         // the file has caught up with this view: drawn whole when another view's edit changed blocks meanwhile
         if (view.ahead === 0 && view.stale && views.has(view) && summary.value)
@@ -1274,6 +1273,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     filePath: () => path,
     afterPendingSave,
     isSaved: () => !hasUnsaved() && !pendingSave,
+    isReplacing: () => replacesWaiting > 0,
     opens: () => opens,
   }
 }
@@ -1355,6 +1355,8 @@ export function useNotebookDocument() {
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
     isSaved: () => shared.value?.isSaved() ?? true,
+    /** A replace is asked for and not over: what is asked after it waits. */
+    isReplacing: () => shared.value?.isReplacing() ?? false,
     save: (ready?: Promise<unknown>) => shared.value?.save(ready) ?? Promise.resolve(ready).then(() => {}),
     /** Whether the file holds every edit now. */
     saveHeld: async (ready?: Promise<unknown>) => await (shared.value?.saveHeld(ready) ?? ready) === 'written',

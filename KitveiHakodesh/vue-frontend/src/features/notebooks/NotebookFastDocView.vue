@@ -542,7 +542,9 @@ function saveNow(event: KeyboardEvent) {
   const inside = !!rootElement.value?.contains(event.target as Node | null)
   if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
-  notebook.save(flushEditor()).catch(reportSaveFailed)
+  // (VS Code tells of a save after 3 s, textFileEditorModel.ts doSave; that a replace holds it up cannot happen there)
+  const waits = setTimeout(() => { if (notebook.isReplacing()) showToast(t('fastDocView.findReplace.saveWaits'), { duration: 6000 }) }, 1000)
+  notebook.save(flushEditor()).catch(reportSaveFailed).finally(() => clearTimeout(waits))
 }
 </script>
 

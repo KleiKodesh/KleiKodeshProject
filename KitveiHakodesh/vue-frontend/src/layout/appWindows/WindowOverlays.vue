@@ -107,8 +107,19 @@ async function pdfCloseSave() {
       @cancel="ownLibraryOffer.answer(false)"
     />
   </template>
+  <!-- Enter keeps the work, as in the question below (VS Code's own answers Terminate) -->
   <ConfirmDialog
-    v-if="showClosePrompt && pdfClosePending"
+    v-if="showClosePrompt && pdfClosePending?.isReplaceRunning"
+    :title="t('app.replaceRunningTitle')"
+    :desc="t('app.replaceRunningDesc')"
+    :confirm-label="t('app.replaceRunningStop')"
+    enter-action="cancel"
+    take-focus
+    @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
+    @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
+  />
+  <ConfirmDialog
+    v-else-if="showClosePrompt && pdfClosePending"
     :title="t('app.unsavedTitle')"
     :desc="pdfCloseDesc"
     :confirm-label="t('app.closeWithoutSaving')"

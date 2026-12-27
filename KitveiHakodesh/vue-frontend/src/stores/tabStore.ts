@@ -660,6 +660,7 @@ export const useTabStore = defineStore('tabs', () => {
   function closeSplitPane(hostId: string, hasWaited = false) {
     const pane = splitPaneOf(hostId)
     if (!pane) return
+    if (useBookViewStore().afterReplaces([pane.id], () => closeSplitPane(hostId, hasWaited))) return
     if (!hasWaited && waitsForSave([pane], () => closeSplitPane(hostId, true))) return
     if (guardPdfClose([pane], () => closeSplitPane(hostId, true))) return
     // The host remembers what the pane showed; the pane itself is disposed.
@@ -1682,6 +1683,8 @@ export const useTabStore = defineStore('tabs', () => {
   function guardPdfClose(candidates: Tab[], retry: () => void, leavingOnly = false): boolean {
     const bookViewStore = useBookViewStore()
     const closing = candidates.map((t) => t.id)
+    // a replace runs in one of the pages, also when the tab is only left: its page unmounts
+    if (bookViewStore.afterReplaces(closing, retry)) return true
     // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
     const documentsOf = (t: Tab): DocumentGuard[] => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
     const dirty = candidates.filter(
@@ -1781,6 +1784,8 @@ export const useTabStore = defineStore('tabs', () => {
     // Its second pane closes with it (reconcileSplitPanes), so its unsaved PDF edits ask too.
     const pane = splitPaneOf(id)
     const closing = pane ? [tab, pane] : [tab]
+    // (before the save, which waits behind it)
+    if (useBookViewStore().afterReplaces(closing.map((t) => t.id), () => closeTab(id, withWindow, byReader, hasWaited))) return
     if (!hasWaited && waitsForSave(closing, () => closeTab(id, withWindow, byReader, true))) return
     if (guardPdfClose(closing, () => closeTab(id, withWindow, byReader, true))) return
     if (pane) releasePdfCloseState(pane.id)
@@ -1906,6 +1911,8 @@ export const useTabStore = defineStore('tabs', () => {
     // A PDF tab moving to another document or page type: its unsaved edits ask first.
     const leavingPdf =
       tab.route === '/pdf-view' && ((patch.route !== undefined && patch.route !== tab.route) || changesIdentity(tab, patch))
+    const leavesPage = (patch.route !== undefined && patch.route !== tab.route) || changesIdentity(tab, patch)
+    if (leavesPage && useBookViewStore().afterReplaces([tab.id], () => applyTabPatch(tab, patch))) return
     if (leavingPdf && guardPdfLeave(tab.id, () => applyTabPatch(tab, patch))) return
     const navigating = isNavigationPatch(patch)
     if (navigating) leaveLocation(tab.id)

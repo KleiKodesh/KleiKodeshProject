@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, shallowReactive, computed, watch, nextTick } from 'vue'
+import { ref, shallowReactive, computed, watch, nextTick, toRaw } from 'vue'
 import { useTabStore } from './tabStore'
 import { useSettingsStore } from './settingsStore'
 import { BOOK_FONT_FIELDS, type BookFontField, type BookFontOverrides } from './bookFont'
@@ -87,12 +87,18 @@ export interface DocumentGuard {
   discard: () => Promise<void>
 }
 
+/** The replaces a tab's page is at, asked for and not over: `over` never rejects; `stop` ends them with nothing changed (one past its search is made all the same). */
+export interface RunningReplace { over: Promise<void>; stop: () => void }
+
 /** A library search's query as it opened a book, with that search's rules. */
 export interface OpenedLibrarySearch {
   query: string
   maxWordDistance: number
   requireOrdered: boolean
 }
+
+/** A replace not over this long after something waits for it is asked about. */
+const REPLACE_ASKED_AFTER_MS = 1000
 
 export const useBookViewStore = defineStore('bookView', () => {
   const tabStore = useTabStore()
@@ -568,6 +574,49 @@ export const useBookViewStore = defineStore('bookView', () => {
     for (const guard of heldDocuments(tabId)) await guard.discard()
   }
 
+  const runningReplaces = shallowReactive(new Map<string, RunningReplace>())
+  function setRunningReplace(tabId: string, running: RunningReplace | null) {
+    if (running) runningReplaces.set(tabId, running)
+    else runningReplaces.delete(tabId)
+  }
+  const replacingTabIds = () => [...runningReplaces.keys()]
+  /** What waits for the replaces of a tab: all goes on once they are over. */
+  const waitingForReplaces = new Map<string, (() => void)[]>()
+  /**
+   * True when a replace runs in one of `tabIds`: `goOn` comes after it. A replace always finishes: in VS Code (findModel.ts replaceAll) and LibreOffice (viewsrch.cxx,
+   * SwWait) the window handles no close, and nothing else, until it is over. One that is not over after a second may have no end, which holds those two up for good:
+   * our own there is to ask, as VS Code does before it closes a terminal with work in it (terminalEditorInput.ts confirm). Stopped, or over by itself while the
+   * question is up: `goOn`. Cancelled: the replace runs on and nothing else happens.
+   */
+  function afterReplaces(tabIds: readonly string[], goOn: () => void): boolean {
+    const ids = tabIds.filter((id) => runningReplaces.has(id))
+    if (ids.length === 0) return false
+    const joined = ids.map((id) => waitingForReplaces.get(id)).find((one) => one)
+    if (joined) {
+      joined.push(goOn)
+      return true
+    }
+    const waiting = [goOn]
+    for (const id of ids) waitingForReplaces.set(id, waiting)
+    const forget = () => { for (const id of ids) if (waitingForReplaces.get(id) === waiting) waitingForReplaces.delete(id) }
+    let question: (typeof pdfClosePendingQueue.value)[number] | null = null
+    const timer = setTimeout(() => {
+      question = {
+        isReplaceRunning: true, tabTitles: [], tabId: ids.length === 1 ? ids[0]! : null,
+        proceed: () => { for (const id of ids) runningReplaces.get(id)?.stop() },
+        cancelled: () => { waiting.length = 0; forget() },
+      }
+      pdfClosePendingQueue.value.push(question)
+    }, REPLACE_ASKED_AFTER_MS)
+    void Promise.all(ids.map((id) => runningReplaces.get(id)!.over)).then(() => {
+      clearTimeout(timer)
+      forget()
+      if (question) pdfClosePendingQueue.value = pdfClosePendingQueue.value.filter((one) => toRaw(one) !== question)
+      for (const one of waiting) one()
+    })
+    return true
+  }
+
   /**
    * Pending close confirmations, FIFO. tabStore's close paths enqueue instead
    * of closing when a tab has unsaved PDF edits; App.vue renders the head.
@@ -577,7 +626,7 @@ export const useBookViewStore = defineStore('bookView', () => {
    * the first.
    */
   const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void }[]
+    { tabTitles: string[]; proceed: () => void; tabId: string | null; cancelled?: () => void; saved?: () => void; /** The question is about a replace still running (afterReplaces). */ isReplaceRunning?: boolean }[]
   >([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
@@ -613,6 +662,9 @@ export const useBookViewStore = defineStore('bookView', () => {
     saveUnsaved,
     discardUnsaved,
     pdfClosePending,
+    setRunningReplace,
+    replacingTabIds,
+    afterReplaces,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,
     takePdfClosePending,

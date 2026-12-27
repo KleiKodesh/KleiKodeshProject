@@ -20,6 +20,7 @@ vi.mock('@/utils/persistence', async (importOriginal) => ({
   dbGet: async () => null, dbSet: async () => undefined, dbDelete: async () => undefined,
 }))
 
+import { installUnsavedQuitGuard } from '@/webview-host/unsavedQuitGuard'
 import { useBookViewStore } from './bookViewStore'
 import { useTabStore } from './tabStore'
 
@@ -223,5 +224,85 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     pane.end()
     await over()
     expect([isOpen(), tabs.splitPaneOf(id) ?? null, asked()]).toEqual([false, null, false])
+  })
+})
+
+describe('what is asked while a replace runs comes after it', () => {
+  let tabs: ReturnType<typeof useTabStore>, id: string, other: string, stopped: number, end: () => void
+  const isOpen = () => tabs.tabs.some((one) => one.id === id)
+  const question = () => useBookViewStore().pdfClosePending
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    localStorage.clear()
+    setActivePinia(createPinia())
+    tabs = useTabStore()
+    other = tabs.openTab({ route: '/settings', title: 'other' }).id
+    id = tabs.openTab({ route: '/fast-doc-view', title: 'a', localFilePath: 'C:\\a.docx' }).id
+    stopped = 0
+    const over = new Promise<void>((resolve) => { end = () => { useBookViewStore().setRunningReplace(id, null); resolve() } })
+    useBookViewStore().setRunningReplace(id, { over, stop: () => { stopped++; end() } })
+    return () => vi.useRealTimers()
+  })
+
+  it('an ordinary one: the close waits, asks nothing, and never stops it', async () => {
+    tabs.closeTab(id, false, true)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(900)
+    expect([isOpen(), question()]).toEqual([true, null])
+    end()
+    await settle()
+    vi.advanceTimersByTime(5000)
+    expect([isOpen(), question(), stopped]).toEqual([false, null, 0])
+  })
+  it('another tab closed meanwhile, of the same file too: at once, and the replace runs on', async () => {
+    tabs.closeTab(other, false, true)
+    expect([tabs.tabs.some((one) => one.id === other), isOpen(), stopped]).toEqual([false, true, 0])
+  })
+  it('one that goes on: asked after a second; cancelled, the tab stays and it runs on; asked again by the next close', async () => {
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    expect(question()).toMatchObject({ isReplaceRunning: true, tabId: id })
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    expect([question()?.isReplaceRunning, stopped]).toEqual([true, 0])
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    end()
+    await settle()
+    expect([isOpen(), question()]).toEqual([true, null])
+  })
+  it('over while the question is up: the question goes, the close goes on', async () => {
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    end()
+    await settle()
+    expect([isOpen(), question(), stopped]).toEqual([false, null, 0])
+  })
+  it('stopped by the answer: then closed as any other, what is unsaved asked about', async () => {
+    documentIn(id)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    await settle()
+    expect([isOpen(), stopped, question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, 1, undefined, [`${id}.docx`]])
+  })
+  it('its page is left for another tab, another page, all closed: after it too', async () => {
+    tabs.switchTab(other)
+    expect(tabs.activeTabId).toBe(id)
+    end()
+    await settle()
+    expect(tabs.activeTabId).toBe(other)
+  })
+  it('the app quits: asked, and told to the host once it is over', async () => {
+    const posted: unknown[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: unknown) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    expect(posted).toEqual([expect.objectContaining({ action: 'unsavedPdfState', dirty: true })])
+    expect(window.__khsAskUnsavedBeforeQuit!()).toBe('asked')
+    end()
+    await settle()
+    expect(posted.at(-1)).toMatchObject({ action: 'unsavedQuitConfirmed' })
+    expect(stopped).toBe(0)
   })
 })

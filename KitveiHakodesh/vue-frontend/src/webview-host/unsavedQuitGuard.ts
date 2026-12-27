@@ -13,19 +13,23 @@ export function installUnsavedQuitGuard(): void {
   // when a tab closes, so a close never depends on this page answering in time.
   const bookViewStore = useBookViewStore()
   watch(
-    () => bookViewStore.unsavedTabIds().length > 0,
+    () => bookViewStore.unsavedTabIds().length > 0 || bookViewStore.replacingTabIds().length > 0,
     (dirty) => window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedPdfState', dirty }),
     { immediate: true, flush: 'sync' },
   )
   window.__khsAskUnsavedBeforeQuit = () => {
     const bookView = useBookViewStore()
+    // A dialog is already up (a second X press): it is the answer.
+    if (bookView.pdfClosePending) return 'asked'
+    // a replace is waited for, then the rest is asked; nothing unsaved after it: the host may close
+    if (bookView.afterReplaces(bookView.replacingTabIds(), () => {
+      if (window.__khsAskUnsavedBeforeQuit!() === 'clean') window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
+    })) return 'asked'
     // The same list the host's flag came from (every live PDF viewer), not only the tabs of the tab list: a
     // viewer without a tab there (a widget's stand-in tab) must still be asked about, or the host would think
     // "unsaved", the page would answer 'clean' and the window would close over the edits.
     const dirtyIds = bookView.unsavedTabIds()
     if (dirtyIds.length === 0) return 'clean'
-    // A dialog is already up (a second X press): it is the answer.
-    if (bookView.pdfClosePending) return 'asked'
     bookView.requestPdfCloseConfirm(
       [...new Set(dirtyIds.flatMap((id) => bookView.unsavedTitles(id)))],
       () => {

@@ -71,3 +71,4 @@ Opened: findModel.ts _largeReplaceAll, _findMatches; textModelSearch.ts _doFindM
 - Replace All beside Monaco, run 52019751176, ms shown (ours / Monaco): plain 440-527 / 561-605, keepCase 428-477 / 523-537, regex 430-480 / 579-588, groups 475-519 / 539-603,
   words 493-584 / 747-784, property 500-566 / 862-1189. The page's own route, still slower: pageOnly 2724-3464 / 553-602, lineEnd 2791-3119 / 575-590.
 - Next: B, line ends in the service.
+- A replace always finishes (VS Code, LibreOffice): closing the bar, the tab or the app waits for it, and asks after a second. What the user notices, each with its source: vue-frontend/src/features/fast-doc-view/NOTES.md, "Replace and Replace All".

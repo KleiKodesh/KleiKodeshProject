@@ -3,12 +3,14 @@
  * paragraph with a field and one with a note's mark: a match runs over them and takes them, one undo brings all back. An expression only the page's
  * engine reads finds and replaces the same way. Continuous and Pages view; the saved file keeps the field and the note that stayed.
  * Then an expression whose one match never ends: a Replace All is stopped by Escape with nothing changed, a find by a new expression, by an edit for as
- * long as the edit takes, and by closing the bar; a tab closed without saving stops its Replace All.
+ * long as the edit takes, and by closing the bar; a tab closed meanwhile waits for its Replace All, and asks before it stops one without an end.
  */
 import path from 'node:path'
-import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
+import { readDocx, saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 const PARAGRAPHS = 400
+/** What the bar and a waiting save tell (src/i18n/locales). */
+const REPLACING = /Esc לעצירה|Esc to stop/, SAVE_WAITS = /השמירה ממתינה|The save waits/
 /** Two words, one word in three cases, a number between two words, a note between two words. */
 const PAIR = 3, CASES = 5, NUMBER = 7, NOTE = 9
 const FIND_INPUT = '.fast-doc-view-main [data-test="find-input"]', REPLACE_INPUT = '.fast-doc-view-main [data-test="replace-input"]'
@@ -214,6 +216,7 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     if (!await isReplacing()) throw new Error('the Replace All is over: nothing to stop')
     await page.keyboard.press('Escape')
     const ms = await atOnce('the Replace All stopped', async () => !await isReplacing())
+    await page.getByText(/ההחלפה נעצרה|Replace was stopped/).first().waitFor({ timeout: 3_000 })
     if (await page.locator(FIND_INPUT).first().isHidden()) throw new Error('the find bar closed')
     await pause(500)
     await shows(0, 'ab first')
@@ -255,9 +258,10 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     return `the next one found after ${next} ms, the edit in after ${edited} ms, closed after ${closed} ms`
   }, 120_000)
 
-  await check('a tab closed while a Replace All is at a match without an end: closed at once, the file opened again as it was', async () => {
-    const file = path.join(root, 'find-endless.docx')
-    const tab = await page.evaluate((p) => window.__khTest.tabStore.tabs.find((one) => one.localFilePath === p).id, file)
+  const tabOf = (file) => page.evaluate((p) => window.__khTest.tabStore.tabs.find((one) => one.localFilePath === p)?.id ?? null, file)
+  const answer = (which) => page.locator(`.dlg-btn[data-answer="${which}"]:visible`)
+  /** The endless document's Replace All, running. */
+  async function replaceForEver() {
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
     await page.keyboard.press('Control+h')
     await page.locator(FIND_INPUT).first().waitFor({ timeout: 5_000 })
@@ -266,17 +270,47 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
     await waitFor('as many matches as are listed', async () => { const s = await searchState(); return s.resultsQuery === query && !s.isSearching && s.matchCount === 19_999 }, 15_000)
     await page.locator(REPLACE_INPUT).first().fill('x')
     await replaceAllButton.click()
-    await pause(1500)
-    if (!await isReplacing()) throw new Error('the Replace All is over: nothing to stop')
+    await waitFor('the Replace All at work', isReplacing, 5_000, 20)
+  }
+
+  await check('a Replace All without an end: closing the bar and the tab wait for it, a save says so, and the close asks before it stops it', async () => {
+    const file = path.join(root, 'find-endless.docx'), tab = await tabOf(file)
+    await replaceForEver()
+    await page.locator('.fast-doc-view-main [data-test="find-close"]').first().click()
+    await page.keyboard.press('Control+s')
+    await page.getByText(REPLACING).first().waitFor({ timeout: 3_000 })
+    await page.getByText(SAVE_WAITS).first().waitFor({ timeout: 3_000 })
     await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), tab)
-    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 5_000 })      // without saving
-    const closed = await atOnce('the tab closed', async () => !await page.evaluate((id) => window.__khTest.tabStore.tabs.some((one) => one.id === id), tab))
+    await answer('cancel').click({ timeout: 5_000 })
+    await pause(500)
+    if (await tabOf(file) !== tab || !await isReplacing()) throw new Error('cancelled, but the tab or the Replace All is gone')
+    await page.evaluate((id) => window.__khTest.tabStore.closeTab(id, false, true), tab)
+    await answer('confirm').click({ timeout: 5_000 })
+    const closed = await atOnce('the tab closed', async () => await tabOf(file) === null)
     const began = Date.now()
     await open(file)
-    const opened = Date.now() - began
-    if (opened > 10_000) throw new Error(`opened again after ${opened} ms`)
-    return `closed after ${closed} ms, open for editing again after ${opened} ms`
+    return `closed ${closed} ms after the answer, open for editing again after ${Date.now() - began} ms`
   }, 120_000)
+
+  await check('a tab closed right after Replace All is pressed: the Replace All is finished, then the close asks to save it', async () => {
+    const file = path.join(root, 'find-endless.docx')
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
+    await page.keyboard.press('Control+h')
+    await page.locator(FIND_INPUT).first().waitFor({ timeout: 5_000 })
+    await typeFind('a(b)')
+    await waitFor('the matches', async () => { const s = await searchState(); return s.resultsQuery === 'a(b)' && !s.isSearching && s.matchCount > 0 }, 15_000)
+    await page.locator(REPLACE_INPUT).first().fill('<$1>')
+    await page.evaluate((id) => {
+      document.querySelector('.fast-doc-view-main [data-test="replace-all"]').click()
+      window.__khTest.tabStore.closeTab(id, false, true)
+    }, await tabOf(file))
+    await answer('extra').click({ timeout: 10_000 })
+    await waitFor('the tab closed', async () => await tabOf(file) === null, 15_000)
+    const { paragraphs } = readDocx(file)
+    if (paragraphs[0] !== '<b> first' && paragraphs[0] !== '&lt;b&gt; first') throw new Error(`the file has "${paragraphs[0]}"`)
+    if (paragraphs.some((text) => /ab/.test(text))) throw new Error('a match is left in the file')
+    return `${paragraphs.length} paragraphs, none left`
+  }, 60_000)
 
   await check('find by an expression: no console errors', async () => {
     const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary/.test(e))

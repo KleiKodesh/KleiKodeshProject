@@ -14,8 +14,9 @@
  * - Which of the two engines reads an expression is decided by the expression alone, before any text is read (DocxExpressionFind's constructor).
  *   JavaScript's cannot be stopped inside a match, as in VS Code, whose find runs on the window's own thread too (findModel.ts research -> textModel.ts
  *   findMatches): an expression that never ends holds the page up. In the service neither a match nor a search has a limit, and nothing waits for one that is
- *   not wanted any more: a find ends when the bar is closed (Escape), when something else is looked for, and gives way to an edit; a Replace All by Escape or by
- *   closing the bar (stopReplace), a new expression typed meanwhile being looked for after it, as in VS Code.
+ *   not wanted any more: a find ends when the bar is closed (Escape), when something else is looked for, and gives way to an edit. A replace always finishes,
+ *   and what is asked meanwhile comes after it, as in VS Code, where the window handles nothing until it is over (findModel.ts replaceAll): closing the bar, the
+ *   tab or the app waits for it (`runningReplace`). Our own, for one that never ends: once it is told as slow it can be stopped, nothing changed, and the user is told.
  * - Not VS Code's: find in selection has no button, it is Word's way (user): text the user selected is what is searched,
  *   exactly as selected; nothing selected, the whole document. A match the find selected is no selection of the user's.
  */
@@ -101,6 +102,8 @@ export function useVsCodeFind(options: {
   endFindStep?: () => void
   /** That a replace was refused because it was stopped. */
   isStopped?: (error: unknown) => boolean
+  /** A replace the user asked for was stopped, nothing changed. */
+  onStopped?: () => void
   /** The block for which a replace was refused; null: another error, or not told. */
   refusedBlock: (error: unknown) => number | null
   /** How often the file was opened again: the places read before are not known to be the same text's after. */
@@ -464,11 +467,9 @@ export function useVsCodeFind(options: {
   const COMMAND_TRIES = 5
   /** User commands one after the other: each starts from where the one before left the selection. */
   let commands: Promise<unknown> = Promise.resolve()
-  /** The page is gone: no command begins, or starts over, any more. */
-  let isOver = false
   function command(what: string, work: () => Promise<void>): Promise<void> {
     const attempt = async () => {
-      for (let tries = 1; !isOver; tries++) {
+      for (let tries = 1; ; tries++) {
         try { return await work() } catch (caught) {
           if (caught instanceof Stopped) return
           if (!(caught instanceof Superseded)) throw caught
@@ -499,7 +500,8 @@ export function useVsCodeFind(options: {
     for (;;) {
       if (isStale || foundOpens !== options.opens?.()) void research(owesMove)
       const seen = running
-      await seen
+      await (underWay ? Promise.race([seen, underWay.whenStopped]) : seen)      // (the search goes on: it is the box's)
+      if (underWay?.isStopped) throw new Stopped()
       // a search that failed is not made again here: an open that fails counts too, so it would never end
       if (seen === running && (hasFailed || (!isStale && foundOpens === options.opens?.()))) return
     }
@@ -570,26 +572,54 @@ export function useVsCodeFind(options: {
       throw caught
     } finally { isApplying = false }
   }
-  const replacing = (what: string, work: () => Promise<void>) => command(what, async () => {
-    isReplacing.value = true
-    const mine = (underWay = { stopId: `replace-${crypto.randomUUID()}`, isStopped: false })
-    try { await work() } catch (caught) {
-      if (!mine.isStopped || !(caught instanceof Superseded || options.isStopped?.(caught))) throw caught
-    } finally {
-      underWay = null
-      isReplacing.value = false
-    }
-  })
+  interface Replace { stopId: string; isStopped: boolean; whenStopped: Promise<void>; stopped: () => void }
+  /** The replaces asked for and not over: the one at work and those behind it. */
+  const asked = new Set<Replace>()
+  /** They, for what waits for them; null: none. `over` never rejects. */
+  const runningReplace = shallowRef<{ over: Promise<void>; stop: () => void } | null>(null)
+  /** They take long: told, and Escape stops them. */
+  const isReplaceSlow = ref(false)
+  let slowReplaceTimer: ReturnType<typeof setTimeout> | undefined
+  onScopeDispose(() => clearTimeout(slowReplaceTimer))
+  function replacing(what: string, work: () => Promise<void>): Promise<void> {
+    let stopped = () => {}
+    const whenStopped = new Promise<void>((resolve) => { stopped = resolve })
+    const mine: Replace = { stopId: `replace-${crypto.randomUUID()}`, isStopped: false, whenStopped, stopped }
+    if (asked.size === 0) slowReplaceTimer = setTimeout(() => { isReplaceSlow.value = true }, SLOW_AFTER_MS)
+    asked.add(mine)
+    const done = command(what, async () => {
+      if (mine.isStopped) return
+      isReplacing.value = true
+      underWay = mine
+      try { await work() } catch (caught) {
+        // stopped, or something else was typed before it began (Stopped): never dropped without a word
+        if (!(caught instanceof Stopped || options.isStopped?.(caught) || (mine.isStopped && caught instanceof Superseded))) throw caught
+        options.onStopped?.()
+      } finally {
+        underWay = null
+        isReplacing.value = false
+      }
+    }).then(() => {
+      asked.delete(mine)
+      if (asked.size > 0) return
+      clearTimeout(slowReplaceTimer)
+      isReplaceSlow.value = false
+      runningReplace.value = null
+    })
+    runningReplace.value = { over: done, stop: stopReplaces }
+    return done
+  }
   /** The replace at work. */
-  let underWay: { stopId: string; isStopped: boolean } | null = null
-  /** The way out of a long Replace All, which has no time limit: what still searches ends with nothing changed; false: none is at work, or it waits for the find itself, which goes with the bar. */
-  function stopReplace(): boolean {
-    if (!underWay) return false
-    if (underWay.isStopped) return false      // pressed again: the bar goes too
-    underWay.isStopped = true
+  let underWay: Replace | null = null
+  /** Our own way out of a replace that has no end: what still searches ends with nothing changed; one past its search is made all the same. */
+  function stopReplaces(): void {
+    for (const one of asked) {
+      one.isStopped = true
+      one.stopped()
+    }
+    if (!underWay) return
     options.endFindStep?.()
     options.stopReplace?.(underWay.stopId).catch((caught: unknown) => console.error('[FastDocView] stopping a Replace All failed', caught))
-    return !isSearching.value
   }
 
   /** The groups of a match the service found (vsCodeFindWords.ts, DocxScriptExpression.cs: both sides find the same). */
@@ -800,12 +830,7 @@ export function useVsCodeFind(options: {
     if (!owesMove) takeStartPosition(true).catch((caught: unknown) => options.onError('search', caught))
     void researchSoon()
   }))
-  onScopeDispose(() => {
-    isOver = true
-    stopReplace()      // it may be at a match without an end, and the document's saving and closing wait for it
-    generation++
-    textVersion++
-  })
+  onScopeDispose(() => { generation++; textVersion++ })
 
   // ── the box and its toggles ──
   let isOwnQueryChange = false
@@ -874,7 +899,6 @@ export function useVsCodeFind(options: {
   }
 
   function close() {
-    stopReplace()
     scope.value = null
     scopeNumber++
     isReplaceVisible.value = false
@@ -971,7 +995,7 @@ export function useVsCodeFind(options: {
   return {
     matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, isSlow, error,
     matchCount, isLimited, found: readonly(found), position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
-    findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close, stopReplace,
+    findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close, runningReplace, isReplaceSlow,
   }
 }
 

@@ -3,10 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
 const saveEdits = vi.hoisted(() => vi.fn())
-const stopReplace = vi.hoisted(() => vi.fn())
 /** What an opening waits for, or fails with, before it answers. */
 const opening = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewStopReplace: stopReplace, fastDocViewEditHistory: async () => ({ undo: [], redo: [] }), fastDocViewKeptVersions: async () => [] }))
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewEditHistory: async () => ({ undo: [], redo: [] }), fastDocViewKeptVersions: async () => [] }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: async () => await opening() ?? ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: async () => {}, retire: () => {}, replace: () => {}, tellsChanges: () => {}, noteContentChanged: () => {} }),
@@ -107,24 +106,22 @@ describe('what was typed and not sent', () => {
     await Promise.all([given, closed])
     expect([again.summary.value?.documentId, file.hasUnsavedChanges()]).toEqual(['one', false])
   })
-  it('the edits given up while a Replace All is at a match without an end: it is stopped, not waited for', async () => {
-    let refuse = () => {}
+  it('a Replace All is a running edit until it is over: unsaved, told as a replace, a save and a close behind it', async () => {
+    let end = () => {}
     edit.mockImplementation(async (_id: string, { action }: { action: string }) => {
-      if (action === 'replacePlain') await new Promise<void>((_, reject) => { refuse = () => reject(new Error('stopped')) })
-      return { blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false }
+      if (action === 'replacePlain') await new Promise<void>((resolve) => { end = resolve })
+      return { blockCount: 1, version: 1, hasEdits: true, recovered: false, droppedEdits: false }
     })
-    stopReplace.mockImplementation(async () => refuse())
-    const replace = (stopId: string) => notebook.edit({ action: 'replacePlain', stopId, block: 0, offset: 0, endBlock: 0, endOffset: 9, text: 'x', preserveCase: false, query: '(a+)+b', matchCase: true, wholeWord: false, isRegex: true })
-    const replacing = expect(replace('one')).rejects.toThrow('stopped')
+    saveEdits.mockClear()
+    const replacing = notebook.edit({ action: 'replacePlain', stopId: 'one', block: 0, offset: 0, endBlock: 0, endOffset: 9, text: 'x', preserveCase: false, query: 'a+b', matchCase: true, wholeWord: false, isRegex: true })
     await vi.waitFor(() => expect(edit).toHaveBeenLastCalledWith('one', expect.objectContaining({ action: 'replacePlain' })))
-    expect(file.hasUnsavedChanges()).toBe(true)
-    await file.discard()
-    await replacing
-    expect([stopReplace.mock.calls, file.hasUnsavedChanges()]).toEqual([[['one']], false])
-    await file.discard()
-    expect(stopReplace.mock.calls.length).toBe(1)
+    const saved = notebook.save()
+    expect([file.hasUnsavedChanges(), notebook.isReplacing(), saveEdits.mock.calls.length]).toEqual([true, true, 0])
+    end()
+    await Promise.all([replacing, saved])
+    expect([notebook.isReplacing(), saveEdits.mock.calls.length]).toEqual([false, 1])
   })
-  it('what a closing view still sends after its edits were given up never lands in the file opened again', async () => {
+ it('what a closing view still sends after its edits were given up never lands in the file opened again', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
     await notebook.edit({ action: 'split', block: 0, offset: 0 })
     edit.mockResolvedValue({ blockCount: 1, version: 0, hasEdits: false, recovered: false, droppedEdits: false })
