@@ -2,7 +2,7 @@
 name: Journal probe
 on:
   push:
-    branches: [wip/journal-probe]
+    branches: [wip/journal-selftest]   # the branch that is there already: a new one would start every workflow that has only paths
 concurrency:
   group: journal-probe
   cancel-in-progress: true
