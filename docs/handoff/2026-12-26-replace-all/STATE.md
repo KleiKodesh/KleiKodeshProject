@@ -49,7 +49,8 @@ Opened: findModel.ts _largeReplaceAll, _findMatches; textModelSearch.ts _doFindM
 
 ## State after the first piece of the next session (2026-12-27)
 - The 2 s limit is gone (FastDocView NOTES.md, "How a match without an end is stopped"): a match is looked for again for twice as long until a stop is asked, and who asked
-  does not wait for it. A find step ends for whatever is queued behind it (useNotebookDocument.ts endFindStep). `FindTooSlow` and `tooSlow` are deleted; the bar says "Searching..." after 1 s.
+  does not wait for it. A find step ends by itself (50 ms, or another request), its search
+  goes on and the same view's next step takes it up (FastDocView `HeldFind`), so nothing on the page ends it. `FindTooSlow` and `tooSlow` are deleted; the bar says "Searching..." after 1 s.
 - Passed here: --undo-range, --sidecar-edits, --find-replace; net48 builds; vitest useVsCodeFind, notebooks, refusals; type-check; the service built for real
   (EnableWindowsTargeting) and `--fastdocview-stop-selftest` run on Linux. In GitHub on 33c732c8e: branch check, find-expression.
 - Not run: the two new live checks of find-expression-scenario.mjs (a match without an end).
