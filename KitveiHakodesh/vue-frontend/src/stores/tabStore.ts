@@ -53,7 +53,7 @@ import {
   canGoBack as historyCanGoBack,
   canGoForward as historyCanGoForward,
 } from './navHistory'
-import { useBookViewStore } from './bookViewStore'
+import { useBookViewStore, type UnsavedFile } from './bookViewStore'
 import {
   navigatesDestinationsInPlace,
   hasNativeChromeTabs,
@@ -778,34 +778,47 @@ export const useTabStore = defineStore('tabs', () => {
 
   /** The reader closes several tabs at once: one step for "Reopen closed tab". */
   function closeTabs(ids: string[]) {
-    if (ids.length > 1 && ids.some((id) => tabs.value.some((t) => t.id === id && isUnsaved(t)))) {
-      void allAnswered(ids).then((isClosing) => { if (isClosing) closeTogether(ids) })
-        .catch((error) => console.error('[tabs] the tabs stay open', error))
+    const closing = withPanes(ids)
+    if (ids.length > 1 && (useBookViewStore().runningReplacesOf(closing).length > 0 || ids.some((id) => tabs.value.some((t) => t.id === id && isUnsaved(t, closing))))) {
+      void allAnswered(ids).then((givenUp) => {
+        if (!givenUp) return
+        for (const id of givenUp) approvedPdfClose.add(id)
+        try { closeTogether(ids) } finally { for (const id of givenUp) approvedPdfClose.delete(id) }
+      }).catch((error) => console.error('[tabs] the tabs stay open', error))
     } else closeTogether(ids)
   }
-  /** Something in the tab, or in its second pane, is in no file yet. */
-  function isUnsaved(tab: Tab, closing?: string[]): boolean {
-    const { hasUnsavedPdfChanges, unsavedDocuments } = useBookViewStore()
-    return [tab, splitPaneOf(tab.id)].some((t) => t && (hasUnsavedPdfChanges(t.id) || unsavedDocuments(t.id, closing).length > 0))
+  /** The tabs, and their second panes, which close with them. */
+  const withPanes = (ids: string[]) => ids.flatMap((id) => [id, splitPaneOf(id)?.id ?? []].flat())
+  /** Something in the tab, or in its second pane, is in no file yet. `closing`: a file that only these have is one. */
+  const isUnsaved = (tab: Tab, closing: string[]) => unsavedIn(tab.id, closing).length > 0
+  function unsavedIn(id: string, closing: string[]): UnsavedFile[] {
+    const { unsavedPdf, unsavedDocuments } = useBookViewStore()
+    return withPanes([id]).flatMap((one) => [...unsavedPdf(one), ...unsavedDocuments(one, closing)])
   }
   /**
-   * Asks about each of several tabs closed together, one after the other, before any closes. False at the first Cancel, or "Save" that left something
-   * unsaved: none closes, and what was answered before stays done, saved or taken back to the file (VS Code: editorGroupView.ts closeEditors,
-   * handleCloseConfirmation, doHandleCloseConfirmation).
+   * Asks about each of several tabs closed together, one after the other, before any closes, about a replace that runs in it too. Null at the first Cancel, or
+   * "Save" that left something unsaved: none closes, and what was answered before stays done, saved or taken back to the file (VS Code: editorGroupView.ts
+   * closeEditors, handleCloseConfirmation, doHandleCloseConfirmation, a custom `closeHandler.confirm` among them). Else the tabs whose edits could not be
+   * taken back: they close all the same (there: a soft revert, "a user can always close a dirty editor even when reverting fails").
    */
-  async function allAnswered(ids: string[]): Promise<boolean> {
-    // (their second panes close with them)
-    const closing = ids.flatMap((id) => [id, splitPaneOf(id)?.id ?? []].flat())
+  async function allAnswered(ids: string[]): Promise<Set<string> | null> {
+    const closing = withPanes(ids), bookViewStore = useBookViewStore()
+    // (one file in two of the tabs is one)
+    const nameOf = (file: UnsavedFile) => 'key' in file ? `document ${file.key}` : `pdf ${file.tabId}`
+    const givenUp = new Set<string>(), isGivenUp = (file: UnsavedFile) => givenUp.has(nameOf(file))
     for (const id of ids) {
+      let goOn = () => {}, stays = () => {}
+      const replaceOver = new Promise<boolean>((answer) => { goOn = () => answer(true); stays = () => answer(false) })
+      if (bookViewStore.afterReplaces(withPanes([id]), goOn, stays) && !(await replaceOver)) return null
       const tab = tabs.value.find((t) => t.id === id)
-      if (!tab || !isUnsaved(tab, closing)) continue
+      if (!tab || unsavedIn(id, closing).every(isGivenUp)) continue
       const pane = splitPaneOf(id)
       const isAnswered = await new Promise<boolean>((answer) => {
-        if (!guardPdfClose(pane ? [tab, pane] : [tab], () => answer(true), { staysTill: { closing, stays: () => answer(false) } })) answer(true)
+        if (!guardPdfClose(pane ? [tab, pane] : [tab], () => answer(true), { staysTill: { closing, stays: () => answer(false), gaveUp: (files) => { for (const file of files) givenUp.add(nameOf(file)) } } })) answer(true)
       })
-      if (!isAnswered) return false
+      if (!isAnswered) return null
     }
-    return true
+    return new Set(closing.filter((id) => [...bookViewStore.unsavedPdf(id), ...bookViewStore.unsavedDocuments(id, closing)].some(isGivenUp)))
   }
   function closeTogether(ids: string[]) {
     const group: ClosedTab[] = []
@@ -1716,9 +1729,9 @@ export const useTabStore = defineStore('tabs', () => {
    *
    * After "Save", what is unsaved still (a letter typed meanwhile, a save that failed) keeps the tabs open, with no second question (editorGroupView.ts
    * doHandleCloseConfirmation: `return editor.isDirty()`). `asksAgain`: Close All alone asks about those (editorActions.ts AbstractCloseAllAction, "Finally close all editors").
-   * `staysTill`: one of several closed together (`closing`), asked before any closes: "Don't save" takes it back to the file, it stays till all are answered; `stays`: it is not closed.
+   * `staysTill`: one of several closed together (`closing`), asked before any closes: "Don't save" takes it back to the file, it stays till all are answered; `stays`: it is not closed; `gaveUp`: the files whose edits could not be taken back.
    */
-  function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false, staysTill }: { leavingOnly?: boolean; asksAgain?: boolean; staysTill?: { closing: string[]; stays: () => void } } = {}): boolean {
+  function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false, staysTill }: { leavingOnly?: boolean; asksAgain?: boolean; staysTill?: { closing: string[]; stays: () => void; gaveUp: (files: UnsavedFile[]) => void } } = {}): boolean {
     const bookViewStore = useBookViewStore()
     const closing = staysTill?.closing ?? candidates.map((t) => t.id)
     // a replace runs in one of the pages, also when the tab is only left: its page unmounts
@@ -1749,8 +1762,14 @@ export const useTabStore = defineStore('tabs', () => {
       {
         proceed: () => {
           if (staysTill) {
-            void (async () => { for (const file of files) await file.revert() })()
-              .catch((error) => console.error('[tabs] taking the unsaved edits back failed', error)).then(closeIfSaved)
+            void bookViewStore.noteAnswered((async () => {
+              const failed: UnsavedFile[] = []
+              for (const file of files) await file.revert().catch((error) => { failed.push(file); console.error('[tabs] taking the unsaved edits back failed', file.title, error) })
+              if (failed.length === 0) return closeIfSaved()
+              staysTill.gaveUp(failed)
+              answered()
+              goOn()
+            })())
             return
           }
           answered()

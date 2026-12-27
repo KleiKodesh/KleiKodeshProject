@@ -194,6 +194,76 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
       expect([titles(), open()]).toEqual([null, [true, true, true, true]])
     })
   })
+  describe('two tabs closed together', () => {
+    let twin: string, first: ReturnType<typeof documentIn>, second: ReturnType<typeof documentIn>
+    const question = () => useBookViewStore().pdfClosePending
+    const open = () => [isOpen(), isOpen(twin)]
+    const both = (secondKey = 'same.docx') => {
+      twin = tabs.openTab({ route: '/fast-doc-view', title: 'twin', localFilePath: 'C:\\a.docx' }).id
+      first = documentIn(id, 'same.docx')
+      second = documentIn(twin, secondKey)
+    }
+    it('one file in both, the only one unsaved: asked before either closes, and Cancel keeps both', async () => {
+      both()
+      tabs.closeTabs([id, twin])
+      await over()
+      expect([question()?.tabTitles, open()]).toEqual([['same.docx'], [true, true]])
+      useBookViewStore().resolvePdfCloseConfirm(false)
+      await over()
+      expect([question(), open()]).toEqual([null, [true, true]])
+    })
+    it('a replace runs in the second: asked about it before the first closes', async () => {
+      vi.useFakeTimers()
+      try {
+        both('other.docx')
+        first.unsaved = second.unsaved = false
+        let end = () => {}
+        useBookViewStore().noteRunningReplace(twin, { over: new Promise<void>((done) => { end = done }), stop: () => {} })
+        tabs.closeTabs([id, twin])
+        await vi.advanceTimersByTimeAsync(1000)
+        expect([question()?.isReplaceRunning, open()]).toEqual([true, [true, true]])
+        useBookViewStore().resolvePdfCloseConfirm(false)
+        await over()
+        expect(open()).toEqual([true, true])
+        tabs.closeTabs([id, twin])
+        end()
+        await vi.advanceTimersByTimeAsync(1000)
+        expect([question(), open()]).toEqual([null, [false, false]])
+      } finally { vi.useRealTimers() }
+    })
+    it('edits that cannot be taken back: the next is asked about, and both close', async () => {
+      both('other.docx')
+      const store = useBookViewStore()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      store.registerDocumentGuard(id, { ...store.unsavedDocuments(id)[0]!, revert: async () => { throw new Error('the service is gone') } })
+      tabs.closeTabs([id, twin])
+      expect(question()?.tabTitles).toEqual(['same.docx'])
+      useBookViewStore().resolvePdfCloseConfirm(true)
+      await over()
+      expect([question()?.tabTitles, open()]).toEqual([['other.docx'], [true, true]])
+      useBookViewStore().resolvePdfCloseConfirm(true)
+      await over()
+      expect([question(), open(), second.reverted]).toEqual([null, [false, false], 1])
+    })
+    it('the app quits while the edits are taken back: not asked about them again', async () => {
+      both('other.docx')
+      second.unsaved = false
+      const posted: { action: string }[] = []
+      Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+      installUnsavedQuitGuard()
+      let end = () => {}
+      const store = useBookViewStore()
+      store.registerDocumentGuard(id, { ...store.unsavedDocuments(id)[0]!, revert: () => new Promise((done) => { end = () => { first.unsaved = false; done() } }) })
+      tabs.closeTabs([id, twin])
+      store.resolvePdfCloseConfirm(true)
+      window.__khsAskUnsavedBeforeQuit!()
+      await over()
+      expect(question()).toBeNull()
+      end()
+      await over()
+      expect([question(), posted.at(-1)?.action]).toEqual([null, 'unsavedQuitConfirmed'])
+    })
+  })
   it('one file in two of the tabs closed together is asked about once', async () => {
     const twin = tabs.openTab({ route: '/fast-doc-view', title: 'twin', localFilePath: 'C:\\a.docx' }).id
     const [first, second] = [documentIn(id, 'same.docx'), documentIn(twin, 'same.docx')]

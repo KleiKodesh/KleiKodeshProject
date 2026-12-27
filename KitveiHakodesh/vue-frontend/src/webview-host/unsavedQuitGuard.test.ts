@@ -189,12 +189,16 @@ describe('quitting with unsaved edits', () => {
       press()
       expect(asked()).toEqual(['a.docx'])
     })
-    it('not shown over a save that asks for a place itself', async () => {
+    it('beside a file that asks for a place: shown all the same, as a strip that covers no question, and it can be stopped', async () => {
       pdfIn('new.pdf', true)
+      documentIn('a.docx')
       press()
       void save()
-      await vi.advanceTimersByTimeAsync(2000)
-      expect([wait(), confirmed()]).toEqual([null, 0])
+      await vi.advanceTimersByTimeAsync(800)
+      expect([wait()?.title, wait()?.isBeside]).toEqual(['saving', true])
+      wait()!.stop()
+      await over()
+      expect([wait(), confirmed(), press()]).toEqual([null, 0, 'asked'])
     })
   })
   it('two files of one name are both named', () => {

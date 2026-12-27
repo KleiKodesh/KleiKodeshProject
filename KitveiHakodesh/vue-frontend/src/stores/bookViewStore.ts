@@ -711,23 +711,28 @@ export const useBookViewStore = defineStore('bookView', () => {
     else pending?.cancelled()
   }
 
-  /** The saves answered to questions and not over yet. */
+  /** What the answers to questions began and is not over yet. */
   const answeredSaves = new Set<Promise<void>>()
+  /** What an answer began, a save or the edits taken back: the app's quit waits for it. */
+  function noteAnswered(work: Promise<void>): Promise<void> {
+    const over = work.finally(() => { answeredSaves.delete(over) })
+    answeredSaves.add(over)
+    return over
+  }
   /** The answer Save. */
   async function savePdfClosePending(): Promise<void> {
     const pending = takeQuestion()
     if (!pending) return
-    const saving = pending.save()
-    answeredSaves.add(saving)
-    try { await saving } finally { answeredSaves.delete(saving) }
+    await noteAnswered(pending.save())
   }
 
   /**
    * What the app's quit waits for, once it takes long: shown with a Cancel that stops the waiting, not the work (VS Code: electron-browser/workingCopyBackupTracker.ts
-   * withProgressAndCancellation). Not while one of the files asks the user something itself.
+   * withProgressAndCancellation). `isBeside`: one of the files asks the user something itself, a place for it or about a read-only one: a strip then, which covers no question
+   * (there: ProgressLocation.Window, the status bar, when an untitled one is among them), but never nothing: a save that hangs would leave an app that cannot be closed.
    */
   const longWait = shallowRef<{ title: 'saving' | 'reverting'; files: readonly UnsavedFile[]; stop: () => void } | null>(null)
-  const longWaitShown = computed(() => longWait.value && !longWait.value.files.some((file) => file.asksUser?.()) ? longWait.value : null)
+  const longWaitShown = computed(() => longWait.value && { ...longWait.value, isBeside: longWait.value.files.some((file) => file.asksUser?.()) })
 
   return {
     hasUnsavedPdfChanges,
@@ -752,6 +757,7 @@ export const useBookViewStore = defineStore('bookView', () => {
     resolvePdfCloseConfirm,
     savePdfClosePending,
     answeredSaves,
+    noteAnswered,
     longWait,
     longWaitShown,
     toolbarVisible,

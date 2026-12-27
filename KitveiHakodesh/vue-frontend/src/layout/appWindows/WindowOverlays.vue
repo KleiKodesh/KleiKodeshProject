@@ -112,16 +112,39 @@ const pdfCloseDesc = computed(() => {
   />
   <!-- The app quits, and what it waits for takes long (unsavedQuitGuard.ts). -->
   <ConfirmDialog
-    v-if="longWait && focusKey === windowKey"
+    v-if="longWait && !longWait.isBeside && focusKey === windowKey"
     :title="t(longWait.title === 'saving' ? 'app.savingLong' : 'app.revertingLong')"
     no-confirm
     enter-action="cancel"
     take-focus
     @cancel="longWait.stop()"
   />
+  <div v-if="longWait?.isBeside && focusKey === windowKey" class="long-wait-strip" role="status">
+    <span>{{ t(longWait.title === 'saving' ? 'app.savingLong' : 'app.revertingLong') }}</span>
+    <button class="dlg-btn" @click="longWait.stop()">{{ t('components.cancel') }}</button>
+  </div>
 </template>
 
 <style scoped>
+/* Over a dialog's backdrop too (DialogShell.vue: 9999), at the window's foot, where it covers no question. */
+.long-wait-strip {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 12px;
+  z-index: 10001;
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
 .window-status-bar {
   flex-shrink: 0;
 }
