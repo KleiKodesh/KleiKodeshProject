@@ -1,3 +1,9 @@
+# Speed, v0.3.4 -> `wip/regex-speed` e6e47890 (run 52104529476, full library v44, one runner)
+
+The one-book rows of the engine columns now include the book step.
+
+| query | hits | Dart warm (max) | C# warm (max) | Otzaria warm | Dart cold | C# cold | Otzaria cold | engine warm: engine-first / text / locate; total; count without hits |
+
 # Speed, v0.3.4 -> `wip/regex-speed` 162da4ef (run 52096629186, full library v44, one runner)
 
 Without the later review fixes. Same hits but for regexes. Open: regex-line-quote, regex-line-alt, regex-book-line-big (Dart), relevance-words.
