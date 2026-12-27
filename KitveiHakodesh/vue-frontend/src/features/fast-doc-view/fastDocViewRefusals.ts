@@ -6,10 +6,14 @@ type Translate = (key: string, named?: Record<string, unknown>) => string
 
 /** Why a place is not edited, as the page names it (DocxEditRefusal); any other is 'Other'. */
 const PLACE_REASONS = ['Field', 'TrackedChange', 'Style', 'StyleName', 'NotRectangle', 'TooManyColumns'] as const
-/** Why the document is not edited anywhere: each its own sentence. */
-const DOCUMENT_REASONS = new Map<unknown, string>([['ChangedOutside', 'changedOutside'], ['Indexing', 'indexing'], ['WaitingEdits', 'waitingEdits'], ['TooBig', 'tooBig']])
+/** Why nothing is edited, whatever the place: the document, or what is looked for; each its own sentence. */
+const DOCUMENT_REASONS = new Map<unknown, string>([['ChangedOutside', 'changedOutside'], ['Indexing', 'indexing'], ['WaitingEdits', 'waitingEdits'], ['TooBig', 'tooBig'],
+  ['FindNotRead', 'findNotRead']])
 
 const reasonOf = (error: unknown): unknown => isEditRefused(error) ? typedServiceError(error)!.data.reason : undefined
+
+/** A Replace All the user stopped: nothing to tell. */
+export const isStopped = (error: unknown) => reasonOf(error) === 'Stopped'
 
 /** The place's reason of a refusal. */
 export function editRefusalReason(error: unknown): (typeof PLACE_REASONS)[number] | 'Other' {

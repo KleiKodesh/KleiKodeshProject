@@ -34,6 +34,7 @@ import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
+import { replaceCases } from './replace-speed-cases.mjs'
 import { runHeldEnter } from './held-enter-scenario.mjs'
 import { runUserSpaceChecks, runServiceBannerChecks, cleanupSetupStub } from './userspace-scenario.mjs'
 import { runSemanticChecks } from './semantic-scenario.mjs'
@@ -67,7 +68,7 @@ const pdfOnly = flag('--pdf-only')
 const issueChecks = flag('--issue-checks')
 // --two-hosts: after the other checks, a second host process as the Word pane on the same profile (two-hosts-scenario.mjs)
 const twoHosts = flag('--two-hosts')
-// --notebook, --view-switch, --undo-redraw, --field-typing, --field-counters, --pdf-unsaved: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
+// --notebook, --view-switch, --undo-redraw, --field-typing, --field-counters, --pdf-unsaved, --find-expression: one of the editor's scenarios (EDITOR_SCENARIOS in rig-tools.mjs); the host starts with no file
 const editorScenario = Object.keys(EDITOR_SCENARIOS).find((name) => flag(`--${name}`)) ?? null
 const notebookPart = option('--notebook-part', null)     // only the checks of this part (notebook-parts.mjs)
 // --file-editing: the user's own .docx edited, saved, recovered after a crash (file-editing-scenario.mjs); alone, or after --notebook
@@ -81,7 +82,7 @@ const hostConfig = option('--host-config', 'Debug')
 // --pdf-glyph <dir>: the PDF reader's PDFium glyph checks on the test PDFs in <dir> (pdf-glyph/pdf-glyph-desktop.mjs)
 const pdfGlyphOpt = option('--pdf-glyph', null)
 const pdfGlyphDir = pdfGlyphOpt && path.resolve(pdfGlyphOpt)
-// --replace-speed <file.docx> [--find <text> --replace <text>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
+// --replace-speed <file.docx> [--cases <names>] [--profile <file.cpuprofile>]: Replace All, undo, redo timed (replace-speed-scenario.mjs)
 const replaceSpeed = option('--replace-speed', null)
 if (flag('--replace-speed') && !replaceSpeed) throw new Error('--replace-speed needs a .docx')
 // --held-enter --monaco <results.json>: Enter held at the top of 50,000 paragraphs, beside Monaco's (held-enter-scenario.mjs)
@@ -391,7 +392,7 @@ async function main() {
   startProcess('host', hostExe, noFileLaunch ? [] : [api ? launchPdf : textDoc], hostEnv)
   const ownFiles = fileEditing ? fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: serviceBuildDir }) : null
   await attachAndRun(port, async (page, consoleErrors) => {
-    if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), find: option('--find', 'שבת'), replace: option('--replace', 'קקק'), profileTo: option('--profile', null) })
+    if (replaceSpeed) await runReplaceSpeed({ page, check, waitFor, root, log, doc: path.resolve(replaceSpeed), cases: replaceCases(option('--cases', 'plain')), profileTo: option('--profile', null) })
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })

@@ -32,6 +32,7 @@ SELFTESTS = [
     ('--notebook-set-aside-selftest', [], 'ALL PASSED'),
     ('--fastdocview-renumber-selftest', [], 'ALL PASSED'),
     ('--fastdocview-refusal-selftest', [], 'ALL PASSED'),
+    ('--fastdocview-stop-selftest', [], 'ALL PASSED'),
 ]
 
 

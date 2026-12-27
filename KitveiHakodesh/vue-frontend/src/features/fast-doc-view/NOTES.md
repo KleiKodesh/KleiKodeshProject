@@ -269,7 +269,7 @@ later. Different odd and even is a command (`w:evenAndOddHeaders`), together wit
 | Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
 | A key pressed just before | in the model at once: dirty | it may wait in the editor for its caret: counted as unsaved from the press on (`inputsWait`), and the close, the app's too, waits till it is given, then asks |
 | The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts` `mayQuit`: the same. No quit without a question (hot exit) |
-| The app's X again meanwhile | electron-main/`lifecycleMainService.ts` `unload`: one unload at a time, a second press gets its promise | one quit, from the first press to the last save. A tab's question that is up is answered first (one dialog after the other), and saves that run are waited for before the question, as at a tab's close |
+| The app's X again meanwhile | electron-main/`lifecycleMainService.ts` `unload`: one unload at a time, a second press gets its promise | one quit, from the first press to the last save. A replace that runs, and a tab's question that is up, come first; the quit goes on after any answer, or when the question goes by itself (`dialog.contribution.ts` `processDialogs`: one dialog after the other), and saves that run are waited for before the question, as at a tab's close |
 | The quit's saves take long | `withProgressAndCancellation`: after 800 ms a dialog with Cancel, which stops the waiting, not the save; then asked about what is unsaved. "Don't Save" the same, and the app closes | the same (`waitedFor`, `bookViewStore.longWait`). Not shown over a save that asks something itself |
 | What "Save" saves | `AbstractCloseAllAction`: the editors the question named; `editorService.ts` `save`: those with a file side by side, those that ask for a place one after the other, till one is cancelled | the same (`bookViewStore.ts` `saveFiles`): a tab's PDF alone when only it was named, not a .docx held behind it |
 | Saved again while a save runs | `textFileEditorModel.ts` `doSave`: the same version joins it, a newer one is saved after it | `oneSaveAtATime.ts` (PDF, organizer); a .docx: its edit queue |
@@ -286,3 +286,34 @@ A file opened again while its close still runs (`textFileEditorModelManager.ts`,
 resolve, and `doResolve` disposes a model whose first resolve failed, so the next one starts anew. Here the notebook of a file stays in its registry
 until the close is over, and the view that opens it waits its turn in the edit queue (`attach`). Whatever leaves nothing open (the edits given up, an
 opening that failed) must leave `located` false, or that view takes the file for a notebook not made yet and stays blank.
+
+## Replace and Replace All: what the user notices, and where it comes from
+
+Read 2026-12-27: VS Code main (`findModel.ts`, `findController.ts`, `editorGroupView.ts`, `terminalEditorInput.ts`, `textFileEditorModel.ts`), LibreOffice master (`viewsrch.cxx`, `swcrsr.cxx`, `findtxt.cxx`).
+The expressions and new texts (`replacePattern.ts`, `textModelSearch.ts`): FastDocView's NOTES.md.
+
+| What the user notices | Source | Here |
+|---|---|---|
+| A replace always finishes; what is pressed meanwhile (closing the bar or the tab, another tab, quitting) comes after it | VS Code `replaceAll` -> `_largeReplaceAll` / `_regularReplaceAll`: in one go on the window's thread. LibreOffice `SvxSearchCmd::REPLACE_ALL`: under `SwWait` | the same: `useVsCodeFind.ts` `runningReplace`, `bookViewStore.ts` `afterReplaces`, `FastDocViewPage.vue` `waitsForReplace`. Not waited for: a new tab, the tab moved to another window, the edit switch. The page goes at once there, and a replace already sent is made all the same, as the document's edit. The bar closed right after a single Replace may close before the next match is selected; VS Code selects it first |
+| It begins at once, without the count of the matches | VS Code: the same | the same for what the service finds and replaces in one step. A single Replace, a new text with a line end, and an expression only the page reads wait for the search; when their page goes first they are not made, and the user is told |
+| Text typed in the find box meanwhile | VS Code: looked for after the replace | the same, for a replace at work. One still waiting for the count of the matches is not made of the new text; the user is told that nothing was replaced |
+| A close, or leaving the page, that waited a second: "Replace is still running. Do you want to stop it?" | none has the case: one without an end holds both apps up for good. The nearest: VS Code asks before it closes a terminal with work in it (`confirm`: "Do you want to terminate running processes?") | OUR CHOICE. Over by itself meanwhile: the question goes, the close goes on. Enter answers Cancel, as in our unsaved question; VS Code's answers Terminate |
+| "Replacing... (Esc to stop)" after a second, and Escape stops it, nothing changed, told by a message | VS Code: no way out. LibreOffice: none by a key; after 60,000 replacements, not after a time, it asks (`swcrsr.cxx` `lcl_FindSelection` -> `viscrs.cxx` `SwShellCursor::MaxReplaceArived`): Yes goes on and throws the undo history away, else it ends there, and what was replaced up to there stays, as one undo step (`findtxt.cxx` `EndUndo`). Word: not checked | OUR CHOICE, for one without an end. Before that second Escape closes the bar after the replace, as in VS Code |
+| A save (Ctrl+S) held up by a replace for a second: "The save waits for Replace to finish" | VS Code: cannot happen; it tells of a slow save after 3 s (`doSave`) | OUR CHOICE |
+| "Searching..." after a second; the matches shown until then are of the search before | VS Code: the window stands still meanwhile | OUR CHOICE |
+| A slow find ends when something else is looked for or the bar is closed, and gives way to an edit | VS Code: the next key is handled after it | OUR CHOICE: nothing the user made is lost by it |
+| Groups, `$1`, case kept, whole word, `^` and `$` at paragraphs | VS Code `replacePattern.ts`, `textModelSearch.ts` | the same; the differences are in FastDocView's NOTES.md (expressions) |
+| Matches in locked content controls are left, their number told | Word's data: a locked control is not edited | FastDocView's NOTES.md |
+| One undo takes a Replace All back, however many it made | VS Code: the same. LibreOffice: up to 60,000 replacements | VS Code's |
+| The page loaded again (F5, another workspace) while a replace runs | VS Code: handled after it | the browser's own question ("leave the page?"), as with unsaved edits |
+
+Every way out of the page while a replace runs (VS Code: each comes after it, for the window stands still):
+
+| Way out | What becomes of the replace |
+|---|---|
+| The tab or its second pane closed, all tabs, a window, "close page" | waited for, asked about after a second (`tabStore.ts` `closeTab`, `closeSplitPane`, `guardPdfClose`) |
+| Another tab, Back or Forward, another page or file in the tab, another hit in the same file | the same (`switchTab`, `guardPdfLeave`, `applyTabPatch`) |
+| The app closed | the same, then what is unsaved is asked about (`unsavedQuitGuard.ts`) |
+| A new tab (Ctrl+T, a book opened in one), the tab moved to another window, the edit switch | not waited for. Sent already: made; shown again meanwhile, the page asks after a second. Not sent yet: not made, and the user is told |
+| The page loaded again (F5), another workspace | the browser's own question (`App.vue` beforeunload); left all the same, one not over is lost with the page's queue or finished by the service |
+| The service gone meanwhile | the file is opened again with the edits of its journal (`useNotebookDocument.ts` `onOpenCopy`); the replace, given for the text before, is not made on it (`useFastDocViewEditor.ts` `isForText`), and the user is told that the text changed. Read in the code, not tested |

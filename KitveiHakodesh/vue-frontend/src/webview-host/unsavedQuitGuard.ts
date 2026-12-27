@@ -17,18 +17,22 @@ const WAIT_SHOWN_AFTER_MS = 800
  * (electron-main/lifecycleMainService.ts `unload`, mapWindowIdToPendingUnload).
  */
 export function installUnsavedQuitGuard(): void {
+  /** A quit waits for a replace: pressed again, it is the same one. */
+  let isQuitWaiting = false
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
   // when a tab closes, so a close never depends on this page answering in time.
   const bookView = useBookViewStore()
+  /** Something is unsaved, or a replace still runs. */
+  const isHeld = () => bookView.unsavedTabIds().length > 0 || bookView.replacingTabIds().length > 0
   watch(
-    () => bookView.unsavedTabIds().length > 0,
+    isHeld,
     (dirty) => window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedPdfState', dirty }),
     { immediate: true, flush: 'sync' },
   )
   let quitting: Promise<void> | null = null
   window.__khsAskUnsavedBeforeQuit = () => {
     if (quitting) return 'asked'
-    if (bookView.unsavedTabIds().length === 0) return 'clean'
+    if (!isHeld()) return 'clean'
     const over: Promise<void> = mayQuit(() => over)
       .then((isQuitting) => { if (isQuitting) window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' }) })
       .catch((error) => console.error('[quit] the app stays open', error))      // (what was typed was lost, and the user told)
@@ -39,14 +43,13 @@ export function installUnsavedQuitGuard(): void {
 
   /** False: the app stays open. `quit`: this quit, till it is over. */
   async function mayQuit(quit: () => Promise<void>): Promise<boolean> {
+    if (isAnyUp() && !(await othersOver())) return false
     const own = bookView.filesSavedByThemselves()
     let running: Promise<void>[] = own.length > 0 ? [bookView.saveFiles(own)] : []
-    // a tab's question is up: it is answered first (VS Code: dialogHandler.ts shows one dialog after the other), then what it saves, and any save that runs, is waited for,
-    // as for an editor that closes (editorGroupView.ts handleCloseConfirmation, joinPendingSave)
-    if (bookView.pdfClosePending) await questionsAnswered()
+    // then what the answers save, and any save that runs, is waited for, as for an editor that closes (editorGroupView.ts handleCloseConfirmation, joinPendingSave)
     running.push(...bookView.answeredSaves, ...bookView.runningSaves())
     while (running.length > 0 && await waitedFor(Promise.all(running), 'saving', bookView.unsavedFiles())) {
-      if (bookView.pdfClosePending) await questionsAnswered()      // (a tab was closed meanwhile)
+      if (isAnyUp() && !(await othersOver())) return false      // (a tab was closed meanwhile)
       running = [...bookView.answeredSaves]
     }
     // The same list the host's flag came from (every live PDF viewer), not only the tabs of the tab list: a
@@ -62,6 +65,19 @@ export function installUnsavedQuitGuard(): void {
     // Closing without saving gives the edits up: their recovery drafts go too. One that cannot, or that the user does not wait for, does not hold the app
     // (confirmBeforeShutdown, ConfirmResult.DONT_SAVE).
     await waitedFor(Promise.all(files.map((file) => file.discard())).catch((error) => console.error('[quit] dropping the unsaved edits failed', error)), 'reverting', files)
+    return true
+  }
+  const isAnyUp = () => bookView.replacingTabIds().length > 0 || !!bookView.pdfClosePending
+  /**
+   * The replaces that run are over, and the questions of tabs that close answered, or gone by themselves: this quit's own comes after them, whatever the answer was
+   * (VS Code: dialog.contribution.ts processDialogs shows one dialog after the other). False: Cancel at the question about a replace this quit waits for.
+   */
+  async function othersOver(): Promise<boolean> {
+    while (isAnyUp()) {
+      const isOver = await new Promise<boolean>((over) => { if (!bookView.afterReplaces(bookView.replacingTabIds(), () => over(true), () => over(false))) over(true) })
+      if (!isOver) return false
+      if (bookView.pdfClosePending) await questionsAnswered()
+    }
     return true
   }
   /** No question is up. */

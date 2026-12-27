@@ -47,6 +47,8 @@ function titled(key: string, id: string) {
 /** _updateMatchesCount. */
 function countText() {
   const { matchCount, position, isLimited } = props.find
+  if (props.find.isReplaceSlow.value) return t('fastDocView.findReplace.replacing')
+  if (props.find.isSlow.value) return t('fastDocView.findReplace.searching')
   if (matchCount.value === 0) return t('fastDocView.findReplace.noResults')
   return t('fastDocView.findReplace.position', { position: position.value || '?', count: `${matchCount.value}${isLimited.value ? '+' : ''}` })
 }

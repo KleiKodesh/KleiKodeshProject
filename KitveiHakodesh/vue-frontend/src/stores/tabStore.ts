@@ -660,6 +660,7 @@ export const useTabStore = defineStore('tabs', () => {
   function closeSplitPane(hostId: string, hasWaited = false) {
     const pane = splitPaneOf(hostId)
     if (!pane) return
+    if (useBookViewStore().afterReplaces([pane.id], () => closeSplitPane(hostId, hasWaited))) return
     if (!hasWaited && waitsForSave([pane], () => closeSplitPane(hostId, true))) return
     if (guardPdfClose([pane], () => closeSplitPane(hostId, true))) return
     // The host remembers what the pane showed; the pane itself is disposed.
@@ -1667,7 +1668,11 @@ export const useTabStore = defineStore('tabs', () => {
     if (!tab) return
     // The tab shown now in that window unmounts: its unsaved PDF edits ask first.
     const leaving = activeIdIn(windowOf(id))
-    if (leaving && leaving !== id && guardPdfLeave(leaving, () => switchTab(id))) return
+    if (leaving && leaving !== id) {
+      const pane = splitPaneOf(leaving)      // its page unmounts too
+      if (pane && useBookViewStore().afterReplaces([leaving, pane.id], () => switchTab(id))) return
+      if (guardPdfLeave(leaving, () => switchTab(id))) return
+    }
     activeTabId.value = id
   }
 
@@ -1716,6 +1721,8 @@ export const useTabStore = defineStore('tabs', () => {
   function guardPdfClose(candidates: Tab[], retry: () => void, { leavingOnly = false, asksAgain = false, staysTill }: { leavingOnly?: boolean; asksAgain?: boolean; staysTill?: { closing: string[]; stays: () => void } } = {}): boolean {
     const bookViewStore = useBookViewStore()
     const closing = staysTill?.closing ?? candidates.map((t) => t.id)
+    // a replace runs in one of the pages, also when the tab is only left: its page unmounts
+    if (bookViewStore.afterReplaces(candidates.map((t) => t.id), retry, staysTill?.stays)) return true
     // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
     const documentsOf = (t: Tab) => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
     const isDirty = (t: Tab) => bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0
@@ -1818,6 +1825,8 @@ export const useTabStore = defineStore('tabs', () => {
     // Its second pane closes with it (reconcileSplitPanes), so its unsaved PDF edits ask too.
     const pane = splitPaneOf(id)
     const closing = pane ? [tab, pane] : [tab]
+    // (before the save, which waits behind it)
+    if (useBookViewStore().afterReplaces(closing.map((t) => t.id), () => closeTab(id, withWindow, byReader, hasWaited))) return
     if (!hasWaited && waitsForSave(closing, () => closeTab(id, withWindow, byReader, true))) return
     if (guardPdfClose(closing, () => closeTab(id, withWindow, byReader, true))) return
     if (pane) releasePdfCloseState(pane.id)
@@ -1943,6 +1952,14 @@ export const useTabStore = defineStore('tabs', () => {
     // A PDF tab moving to another document or page type: its unsaved edits ask first.
     const leavingPdf =
       tab.route === '/pdf-view' && ((patch.route !== undefined && patch.route !== tab.route) || changesIdentity(tab, patch))
+    const remounts = (patch.route !== undefined && patch.route !== tab.route) || patch.navNonce !== undefined || changesIdentity(tab, patch)
+    const isRestoring = restoringLocation
+    if (remounts && useBookViewStore().afterReplaces([tab.id], () => {
+      const now = tabs.value.find((t) => t.id === tab.id)      // (closed meanwhile, or moved to another window: another object)
+      if (!now) return
+      restoringLocation = isRestoring
+      try { applyTabPatch(now, patch) } finally { restoringLocation = false }
+    })) return
     if (leavingPdf && guardPdfLeave(tab.id, () => applyTabPatch(tab, patch))) return
     const navigating = isNavigationPatch(patch)
     if (navigating) leaveLocation(tab.id)
@@ -2116,7 +2133,7 @@ export const useTabStore = defineStore('tabs', () => {
   function hasUnsavedEdits(id: string): boolean {
     const bookViewStore = useBookViewStore()
     const pane = splitPaneOf(id)
-    return [id, ...(pane ? [pane.id] : [])].some((one) => bookViewStore.unsavedTitles(one).length > 0)
+    return [id, ...(pane ? [pane.id] : [])].some((one) => bookViewStore.unsavedTitles(one).length > 0 || bookViewStore.runningReplacesOf([one]).length > 0)
   }
 
   // Home is not unique: every "new tab" gesture gets its own home tab, exactly as a

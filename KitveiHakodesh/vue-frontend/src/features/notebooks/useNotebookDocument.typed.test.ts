@@ -139,6 +139,21 @@ describe('what was typed and not sent', () => {
     await Promise.all([given, closed])
     expect([again.summary.value?.documentId, file.hasUnsavedChanges()]).toEqual(['one', false])
   })
+  it('a Replace All is a running edit until it is over: unsaved, told as a replace, a save and a close behind it', async () => {
+    let end = () => {}
+    edit.mockImplementation(async (_id: string, { action }: { action: string }) => {
+      if (action === 'replacePlain') await new Promise<void>((resolve) => { end = resolve })
+      return { blockCount: 1, version: 1, hasEdits: true, recovered: false, droppedEdits: false }
+    })
+    saveEdits.mockClear()
+    const replacing = notebook.edit({ action: 'replacePlain', stopId: 'one', block: 0, offset: 0, endBlock: 0, endOffset: 9, text: 'x', preserveCase: false, query: 'a+b', matchCase: true, wholeWord: false, isRegex: true })
+    await vi.waitFor(() => expect(edit).toHaveBeenLastCalledWith('one', expect.objectContaining({ action: 'replacePlain' })))
+    const saved = notebook.save()
+    expect([file.hasUnsavedChanges(), notebook.isReplacing(), saveEdits.mock.calls.length]).toEqual([true, true, 0])
+    end()
+    await Promise.all([replacing, saved])
+    expect([notebook.isReplacing(), saveEdits.mock.calls.length]).toEqual([false, 1])
+  })
   it('what a closing view still sends after its edits were given up never lands in the file opened again', async () => {
     edit.mockResolvedValue({ blockCount: 1, version: 1, hasEdits: true })
     await notebook.edit({ action: 'split', block: 0, offset: 0 })

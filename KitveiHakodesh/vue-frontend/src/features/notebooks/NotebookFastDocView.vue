@@ -13,6 +13,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useBookViewStore } from '@/stores/bookViewStore'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
@@ -198,6 +199,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     find: (options, fromBlock, maxBlocks) => notebook.find(options, fromBlock, maxBlocks),
     findPlaces: (options, blocks) => notebook.findPlaces(options, blocks),
     findPlain: (find, ...range) => notebook.findPlain(find, ...range),
+    endFindStep: () => notebook.endFindStep(),
     findTexts: (fromBlock, maxBlocks, containing) => notebook.findTexts(fromBlock, maxBlocks, containing),
     attachEditor: (editor) => {
       editorHooks = editor
@@ -423,11 +425,28 @@ function endHandOver() {
 
 provideRibbonTab()
 
+/**
+ * What a save asked for by the user waits for: the typing sent, and this window's replaces, one not sent yet too. Held up for a second by a replace, this one's or another
+ * window's of the same file, it says so (VS Code tells of a slow save after 3 s, textFileEditorModel.ts doSave; that a replace holds it up cannot happen there).
+ */
+const ownTabId = usePaneNavigation().activeTabId
+// the tab was left and is shown again while its replace runs: nothing is drawn before that is over, so the question comes here too
+useBookViewStore().afterReplaces([ownTabId], () => {})
+function saveInTurn<T>(save: (ready: Promise<unknown>) => Promise<T>): Promise<T> {
+  const store = useBookViewStore(), own = store.runningReplacesOf([ownTabId])
+  if (own.length === 0 && !notebook.isReplacing()) return save(flushEditor())
+  const told = setTimeout(() => {
+    if (store.runningReplacesOf([ownTabId]).length > 0) showToast(t('fastDocView.findReplace.saveWaits'), { duration: 6000 })
+    else if (notebook.isReplacing()) showToast(t('fastDocView.findReplace.saveWaitsElsewhere'), { duration: 6000 })
+  }, 1000)
+  return save(Promise.all(own.map((one) => one.over)).then(flushEditor)).finally(() => clearTimeout(told))
+}
+
 // ---- A file of the user's own: File > Save / Save As, the AutoSave switch ----
 if (props.location.filePath) provideFileSaving({
   unsaved: notebook.hasUnsavedEdits,
   save: () => {
-    notebook.saveHeld(flushEditor())
+    saveInTurn(notebook.saveHeld)
       .then((saved) => { if (saved) showToast(t('fastDocView.saveFile.saved')) })
       .catch(reportSaveFailed)
   },
@@ -447,10 +466,10 @@ async function saveFileAs() {
   const target = await pickDocxSavePath(from)
   if (!target) return
   if (target.toLowerCase() === from.toLowerCase()) {
-    await flushEditor()
-    if (await notebook.saveHeld()) showToast(t('fastDocView.saveFile.saved'))
+    if (await saveInTurn(notebook.saveHeld)) showToast(t('fastDocView.saveFile.saved'))
     return
   }
+  await saveInTurn((ready) => ready)      // before the page takes no input: Escape may be needed to stop a replace
   savingAs.value = true
   try {
     await nextTick()
@@ -542,7 +561,7 @@ function saveNow(event: KeyboardEvent) {
   const inside = !!rootElement.value?.contains(event.target as Node | null)
   if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
-  notebook.save(flushEditor()).catch(reportSaveFailed)
+  saveInTurn(notebook.save).catch(reportSaveFailed)
 }
 </script>
 

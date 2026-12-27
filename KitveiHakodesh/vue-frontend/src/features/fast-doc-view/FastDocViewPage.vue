@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fastDocViewEdit, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, fastDocViewStopReplace, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
@@ -100,7 +100,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
-import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
+import { documentRefusal, editRefusalReason, isStopped } from './fastDocViewRefusals'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -567,7 +567,32 @@ function openSearch() {
   searchKeepsFocus.value = false
   searchVisible.value = true
 }
+/** Closed after a replace: the focus stays where the user has put it meanwhile. */
+function closeSearchAfter() {
+  const { activeElement, body } = hostWindow.document
+  const isHere = !activeElement || activeElement === body || !!vsCodeFindBar.value?.contains(activeElement) || !!editingHost.value?.contains(activeElement)
+  closeSearch()
+  if (!isHere) (activeElement as HTMLElement).focus({ preventScroll: true })
+}
+/** What was asked while a replace runs comes after it, as in VS Code, whose window handles nothing meanwhile. True: it waits. */
+const askedMeanwhile = new Map<string, () => void>()
+let isAskedWaiting = false
+function waitsForReplace(what: string, run: () => void): boolean {
+  const running = vsCodeFind?.runningReplace.value
+  if (!running) return false
+  const isFirst = askedMeanwhile.size === 0 && !isAskedWaiting
+  isAskedWaiting = true
+  askedMeanwhile.set(what, run)
+  if (isFirst) void running.over.then(() => {
+    isAskedWaiting = false
+    const later = [...askedMeanwhile.values()]
+    askedMeanwhile.clear()
+    for (const one of later) one()
+  })
+  return true
+}
 function closeSearch() {
+  if (waitsForReplace('close', closeSearchAfter)) return
   searchVisible.value = false
   if (findReplace) findReplace.replaceVisible.value = false      // opened again for a search: the search field alone
   vsCodeFind?.close()
@@ -1063,7 +1088,15 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
-  replace: (action, opens) => editor!.replaceMatches(action, opens),
+  replace: async (action, opens) => {
+    const result = await editor!.replaceMatches(action, opens)
+    if (result.leftOutMatches) showToast(t('fastDocView.findReplace.leftOut', { count: result.leftOutMatches }), { duration: 6000 })
+    return result
+  },
+  stopReplace: fastDocViewStopReplace,
+  endFindStep: () => props.editing?.endFindStep?.(),
+  isStopped,
+  onStopped: () => showToast(t('fastDocView.findReplace.stopped'), { duration: 6000 }),
   refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
@@ -1077,6 +1110,8 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
       : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed')), { variant: 'error', duration: 6000 })
   },
 }) : null
+// leaving the page or closing it waits for a replace (tabStore.ts); one sent is the document's edit, and stays listed when the page goes
+watch(() => vsCodeFind?.runningReplace.value, (running) => { if (running) useBookViewStore().noteRunningReplace(tabId, running) }, { flush: 'sync' })
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
 useEventListener(editingHost, 'wheel', () => { viewSent++ }, { passive: true })
 const vsCodeFindBar = ref<InstanceType<typeof VsCodeFindBar> | null>(null)
@@ -1096,6 +1131,7 @@ useEventListener(() => hostWindow.document, 'selectionchange', () => {
 function openVsCodeFind(kind: 'find' | 'replace') {
   if (!vsCodeFind || !editor) return
   leaveNoteForFind()
+  askedMeanwhile.delete('close')      // asked for again: the close that waits for a replace is taken back
   const isFresh = !vsCodeFindShown.value
   const held = editor.holdSelection()
   const wasFindFocused = vsCodeFindBar.value?.isFindFocused() ?? false
@@ -1168,9 +1204,12 @@ function openReplace() {
     if (search.query.value.trim()) replaceInputRef.value?.focus()
   })
 }
+function searchNotesInstead() {
+  if (!waitsForReplace('notes', searchNotesInstead)) searchMode.value = `commentary-${notesSearchSlot.value}`
+}
 /** The search button: opens the find bar, or closes it (its replace row is opened inside it, or by Ctrl+H). */
 function toggleSearchBar() {
-  if (searchVisible.value) closeSearch()
+  if (searchVisible.value && !askedMeanwhile.has('close')) closeSearch()
   else openSearch()
 }
 /** Undo and redo in the ribbon's tab strip, and the caret kept over a dialog. */
@@ -1353,6 +1392,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const focused = hostWindow.document.activeElement
   if (!vsCodeFindBar.value?.contains(focused) && !editingHost.value?.contains(focused)) return
   event.preventDefault()
+  if (vsCodeFind!.isReplaceSlow.value) { vsCodeFind!.runningReplace.value?.stop(); return }      // the way out the bar tells of; it stays open
   closeSearch()
 })
 // Ctrl+Arrow, as in the book view (RTL: Ctrl+Left = next). On the text, outside inputs.
@@ -2292,7 +2332,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :can-search-notes="notesVisible && hasNotes"
           @close="closeSearch"
           @focus-text="editingHost?.focus({ preventScroll: true })"
-          @search-notes="searchMode = `commentary-${notesSearchSlot}`"
+          @search-notes="searchNotesInstead"
           @enter="enterVsCodeFind"
         />
         <!-- the book view's floating search bar (same component, same behaviour); editing mode: the notes, and the query of a search result -->

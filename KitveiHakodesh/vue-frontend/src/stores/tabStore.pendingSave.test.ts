@@ -20,6 +20,7 @@ vi.mock('@/utils/persistence', async (importOriginal) => ({
   dbGet: async () => null, dbSet: async () => undefined, dbDelete: async () => undefined,
 }))
 
+import { installUnsavedQuitGuard } from '@/webview-host/unsavedQuitGuard'
 import { useBookViewStore } from './bookViewStore'
 import { useTabStore } from './tabStore'
 
@@ -338,5 +339,214 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     pane.end()
     await over()
     expect([isOpen(), tabs.splitPaneOf(id) ?? null, asked()]).toEqual([false, null, false])
+  })
+})
+
+describe('what is asked while a replace runs comes after it', () => {
+  let tabs: ReturnType<typeof useTabStore>, id: string, other: string, stopped: number, end: () => void
+  const isOpen = () => tabs.tabs.some((one) => one.id === id)
+  const question = () => useBookViewStore().pdfClosePending
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await vi.advanceTimersByTimeAsync(0) }
+  const doc = (title: string) => tabs.openTab({ route: '/fast-doc-view', title, localFilePath: 'C:\\a.docx' }).id
+  beforeEach(() => {
+    vi.useFakeTimers()
+    localStorage.clear()
+    setActivePinia(createPinia())
+    tabs = useTabStore()
+    other = tabs.openTab({ route: '/settings', title: 'other' }).id
+    id = tabs.openTab({ route: '/fast-doc-view', title: 'a', localFilePath: 'C:\\a.docx' }).id
+    stopped = 0
+    const over = new Promise<void>((resolve) => { end = resolve })
+    useBookViewStore().noteRunningReplace(id, { over, stop: () => { stopped++; end() } })
+    return () => vi.useRealTimers()
+  })
+
+  it('an ordinary one: the close waits, asks nothing, and never stops it', async () => {
+    tabs.closeTab(id, false, true)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(900)
+    expect([isOpen(), question()]).toEqual([true, null])
+    end()
+    await settle()
+    vi.advanceTimersByTime(5000)
+    expect([isOpen(), question(), stopped]).toEqual([false, null, 0])
+  })
+  it('another tab of the same file closed meanwhile: at once, and the replace runs on', async () => {
+    const second = doc('a')
+    documentIn(id, 'one')
+    documentIn(second, 'one')
+    tabs.closeTab(second, false, true)
+    expect([tabs.tabs.some((one) => one.id === second), isOpen(), question(), stopped]).toEqual([false, true, null, 0])
+  })
+  it('one that goes on: asked after a second; cancelled, the tab stays and it runs on; asked again by the next close', async () => {
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    expect(question()).toMatchObject({ isReplaceRunning: true, tabIds: [id] })
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    expect([question()?.isReplaceRunning, stopped]).toEqual([true, 0])
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    end()
+    await settle()
+    expect([isOpen(), question()]).toEqual([true, null])
+  })
+  it('over while the question is up: the question goes, the close goes on, a click on its way answering nothing', async () => {
+    documentIn(id)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    end()
+    await settle()
+    expect([isOpen(), question(), stopped]).toEqual([true, null, 0])
+    await vi.advanceTimersByTimeAsync(500)
+    expect([isOpen(), question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, undefined, [`${id}.docx`]])
+  })
+  it('stopped, but it goes on: asked again', async () => {
+    const forEver = doc('b')
+    let stops = 0
+    useBookViewStore().noteRunningReplace(forEver, { over: new Promise(() => {}), stop: () => { stops++ } })
+    tabs.closeTab(forEver, false, true)
+    for (let i = 1; i <= 2; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect([question()?.isReplaceRunning, stops]).toEqual([true, i - 1])
+      useBookViewStore().resolvePdfCloseConfirm(true)
+      expect(question()).toBe(null)
+    }
+  })
+  it('stopped by the answer: then closed as any other, what is unsaved asked about', async () => {
+    documentIn(id)
+    tabs.closeTab(id, false, true)
+    vi.advanceTimersByTime(1000)
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    await settle()
+    await vi.advanceTimersByTimeAsync(500)
+    expect([isOpen(), stopped, question()?.isReplaceRunning, question()?.tabTitles]).toEqual([true, 1, undefined, [`${id}.docx`]])
+  })
+  it.each([
+    ['another tab', () => tabs.switchTab(other), () => tabs.activeTabId === other],
+    ['another page in the tab', () => tabs.updateTab(id, { route: '/settings' }), () => tabs.tabs.find((one) => one.id === id)!.route === '/settings'],
+    ['another hit in the same file', () => tabs.updateTab(id, { navNonce: 77 } as never), () => tabs.tabs.find((one) => one.id === id)!.navNonce === 77],
+    ['all tabs closed', () => tabs.closeAllTabs(), () => !isOpen()],
+  ])('the page left (%s): after it, and nothing asked', async (_, leave, isLeft) => {
+    leave()
+    expect(isLeft()).toBe(false)
+    end()
+    await settle()
+    expect([isLeft(), question(), stopped]).toEqual([true, null, 0])
+  })
+  it('its page went without waiting (a new tab, moved to another window): a close still finds it, waits and may stop it', async () => {
+    doc('c')
+    tabs.moveTabToWindow(id, null)
+    tabs.closeTab(id, false, true)
+    await vi.advanceTimersByTimeAsync(1000)
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    await settle()
+    await vi.advanceTimersByTimeAsync(500)
+    expect([isOpen(), stopped]).toEqual([false, 1])
+  })
+  it('a split pane closed, and its tab left, wait for the replace in the pane too', async () => {
+    const pane = tabs.openSplitPane(id, { route: '/fast-doc-view', title: 'b', localFilePath: 'C:\\b.docx' })
+    expect(pane).toBeTruthy()
+    let endPane = () => {}
+    const paneId = tabs.tabs.find((one) => one.splitOf === id)!.id
+    useBookViewStore().noteRunningReplace(paneId, { over: new Promise<void>((resolve) => { endPane = resolve }), stop: () => {} })
+    tabs.closeSplitPane(id)
+    tabs.switchTab(other)
+    const isPaneOpen = () => tabs.tabs.some((one) => one.id === paneId)
+    end()
+    await settle()
+    expect([isPaneOpen(), tabs.activeTabId]).toEqual([true, id])
+    endPane()
+    await settle()
+    expect([isPaneOpen(), tabs.activeTabId]).toEqual([false, other])
+  })
+  it('the app quits while a close waits too: the close asks first, then the quit, whatever the answer was (VS Code: dialog.contribution.ts processDialogs)', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    const file = documentIn(id)
+    const confirmed = () => posted.filter((one) => one.action === 'unsavedQuitConfirmed').length
+    tabs.closeTab(id, false, true)
+    window.__khsAskUnsavedBeforeQuit!()
+    window.__khsAskUnsavedBeforeQuit!()
+    end()
+    await settle()
+    expect(question()?.tabTitles).toEqual([`${id}.docx`])
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    await settle()
+    expect([question()?.tabTitles, confirmed(), isOpen()]).toEqual([[`${id}.docx`], 0, true])
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    await settle()
+    expect([question(), confirmed(), isOpen()]).toEqual([null, 0, true])
+    // given up with the close: the quit goes on
+    let over = () => {}
+    useBookViewStore().noteRunningReplace(id, { over: new Promise<void>((resolve) => { over = resolve }), stop: () => {} })
+    tabs.closeTab(id, false, true)
+    window.__khsAskUnsavedBeforeQuit!()
+    over()
+    await settle()
+    file.unsaved = false
+    useBookViewStore().resolvePdfCloseConfirm(true)
+    await settle()
+    expect([question(), confirmed(), isOpen()]).toEqual([null, 1, false])
+  })
+  it('the app quits while the question about a tab\'s replace is up, and it goes by itself: the tab closes, then the app', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    tabs.closeTab(id, false, true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(question()?.isReplaceRunning).toBe(true)
+    window.__khsAskUnsavedBeforeQuit!()
+    end()
+    await settle()
+    await vi.advanceTimersByTimeAsync(500)
+    expect([isOpen(), question(), stopped, posted.at(-1)?.action]).toEqual([false, null, 0, 'unsavedQuitConfirmed'])
+  })
+  it('the app quits behind another tab\'s question, and a replace begun meanwhile: it goes on after both', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    const beside = doc('b'), file = documentIn(beside)
+    tabs.closeTab(beside, false, true)
+    window.__khsAskUnsavedBeforeQuit!()
+    end()
+    await settle()
+    let endLater = () => {}
+    useBookViewStore().noteRunningReplace(id, { over: new Promise<void>((resolve) => { endLater = resolve }), stop: () => {} })
+    file.onSave = async () => { file.unsaved = false; return true }
+    await useBookViewStore().savePdfClosePending()
+    await settle()
+    expect(posted.some((one) => one.action === 'unsavedQuitConfirmed')).toBe(false)
+    endLater()
+    await settle()
+    expect([question(), posted.at(-1)?.action]).toEqual([null, 'unsavedQuitConfirmed'])
+  })
+  it('the app quits, and Cancel is answered: nothing closes, and the next quit asks again', async () => {
+    const posted: { action: string }[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: { action: string }) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    window.__khsAskUnsavedBeforeQuit!()
+    await vi.advanceTimersByTimeAsync(1000)
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    await settle()
+    expect([window.__khsAskUnsavedBeforeQuit!(), question()]).toEqual(['asked', null])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(question()?.isReplaceRunning).toBe(true)
+    useBookViewStore().resolvePdfCloseConfirm(false)
+    end()
+    await settle()
+    expect([window.__khsAskUnsavedBeforeQuit!(), posted.some((one) => one.action === 'unsavedQuitConfirmed')]).toEqual(['clean', false])
+  })
+  it('the app quits: asked, and told to the host once it is over', async () => {
+    const posted: unknown[] = []
+    Object.assign(window, { chrome: { webview: { postMessage: (message: unknown) => posted.push(message) } } })
+    installUnsavedQuitGuard()
+    expect(posted).toEqual([expect.objectContaining({ action: 'unsavedPdfState', dirty: true })])
+    expect(window.__khsAskUnsavedBeforeQuit!()).toBe('asked')
+    end()
+    await settle()
+    expect(posted.at(-1)).toMatchObject({ action: 'unsavedQuitConfirmed' })
+    expect(stopped).toBe(0)
   })
 })
