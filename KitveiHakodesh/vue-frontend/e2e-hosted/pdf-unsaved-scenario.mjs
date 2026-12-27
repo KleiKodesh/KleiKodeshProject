@@ -34,6 +34,8 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
   const file = path.join(root, 'שינויים בקובץ.pdf')
   fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
   if (localFileHost) await localFileHost(page, file)
+  // (no library on these machines: the app says so over the page's top till the user closes it, ServiceUnavailableBanner.vue)
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const dialog = page.locator('.dlg-btn:visible')
   const isOpen = (id) => page.evaluate((i) => window.__khTest.tabStore.tabs.some((one) => one.id === i), id)
 
@@ -111,5 +113,27 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     must(await dialog.count() === 0, 'a question is up')
     must(before.equals(fs.readFileSync(file)), 'the file changed')
     return 'unchanged'
+  }, 180_000)
+
+  await check('PDF: the tab closed with "Save", and the app\'s X while it writes: the note is in the file, asked once, and the app closes', async () => {
+    const tab = await change('הערה ביציאה')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    const save = page.locator('.dlg-btn[data-answer="extra"]:visible')
+    await save.waitFor({ timeout: 15_000 })
+    // (what the host does at the X: AppViewer.cs PageAskedAboutUnsavedPdfAsync, and the message it closes at)
+    const answers = await page.evaluate(() => {
+      const { chrome } = window, had = chrome.webview
+      window.__rigQuits = 0
+      chrome.webview = { postMessage: (message) => { if (message.action === 'unsavedQuitConfirmed') { window.__rigQuits++; chrome.webview = had } } }
+      document.querySelector('.dlg-btn[data-answer="extra"]').click()
+      return [window.__khsAskUnsavedBeforeQuit(), window.__khsAskUnsavedBeforeQuit()]
+    })
+    must(answers.join() === 'asked,asked', `the page answered ${answers}`)
+    await waitFor('the app told to close', async () => await dialog.count() > 0 || await page.evaluate(() => window.__rigQuits > 0), 60_000)
+    must(await dialog.count() === 0, 'a second question is up')
+    must(!(await isOpen(tab)), 'the tab is open')
+    const [{ notes }] = await readPdf(file)
+    must(notes.includes('הערה ביציאה'), `the notes in the file: ${JSON.stringify(notes)}`)
+    return `closed, notes ${JSON.stringify(notes)}`
   }, 180_000)
 }

@@ -296,6 +296,16 @@ describe('closing a tab while its .docx is being saved (VS Code editorGroupView.
     expect([isOpen(), asked()]).toEqual([true, true])
   })
 
+  it('"Save" about leaving a PDF saves the PDF alone, not a .docx the tab holds behind it, which the question did not name', async () => {
+    const file = documentIn(id)
+    const saved = vi.spyOn(file, 'onSave')
+    let isPdfDirty = true, left = 0
+    useBookViewStore().registerPdfBridge(id, { outlineEntries: [], navigateToEntry: () => {}, hasUnsavedChanges: () => isPdfDirty, save: async () => { isPdfDirty = false; return true }, revert: async () => {}, asksUser: () => false })
+    tabs.guardPdfLeave(id, () => { left++ })
+    expect(useBookViewStore().pdfClosePending?.tabTitles).toEqual(['a'])
+    await save()
+    expect([left, saved.mock.calls.length, file.unsaved]).toEqual([1, 0, true])
+  })
   it('stays when it shows something else after the save, or what was typed meanwhile was lost', async () => {
     const file = documentIn(id)
     file.save()

@@ -1,5 +1,8 @@
 import { watch } from 'vue'
-import { useBookViewStore } from '@/stores/bookViewStore'
+import { useBookViewStore, type UnsavedFile } from '@/stores/bookViewStore'
+
+/** The user waits this long before the wait is shown (VS Code: withProgressAndCancellation, `delay`). */
+const WAIT_SHOWN_AFTER_MS = 800
 
 /**
  * The desktop host's window close (the X of the last window, Alt+F4, the taskbar) never reaches
@@ -10,51 +13,74 @@ import { useBookViewStore } from '@/stores/bookViewStore'
  *
  * VS Code (electron-browser/workingCopyBackupTracker.ts): `onBeforeShutdownWithModified` saves what AutoSave would save, and asks about what is left;
  * `confirmBeforeShutdown` keeps the app open when "Save" did not save everything (a letter typed
- * while it saved, a save that failed).
+ * while it saved, a save that failed). One quit runs at a time, from the first press to the last save, and a press meanwhile is part of it
+ * (electron-main/lifecycleMainService.ts `unload`, mapWindowIdToPendingUnload).
  */
 export function installUnsavedQuitGuard(): void {
   // The host keeps the page's unsaved state (AppViewer 'unsavedPdfState'): pushed on every change, also
   // when a tab closes, so a close never depends on this page answering in time.
-  const bookViewStore = useBookViewStore()
+  const bookView = useBookViewStore()
   watch(
-    () => bookViewStore.unsavedTabIds().length > 0,
+    () => bookView.unsavedTabIds().length > 0,
     (dirty) => window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedPdfState', dirty }),
     { immediate: true, flush: 'sync' },
   )
-  const quit = () => window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' })
-  const ask = () => {
-    const bookView = useBookViewStore()
+  let quitting: Promise<void> | null = null
+  window.__khsAskUnsavedBeforeQuit = () => {
+    if (quitting) return 'asked'
+    if (bookView.unsavedTabIds().length === 0) return 'clean'
+    const over: Promise<void> = mayQuit(() => over)
+      .then((isQuitting) => { if (isQuitting) window.chrome?.webview?.postMessage({ id: '0', action: 'unsavedQuitConfirmed' }) })
+      .catch((error) => console.error('[quit] the app stays open', error))      // (what was typed was lost, and the user told)
+      .finally(() => { quitting = null })
+    quitting = over
+    return 'asked'
+  }
+
+  /** False: the app stays open. `quit`: this quit, till it is over. */
+  async function mayQuit(quit: () => Promise<void>): Promise<boolean> {
+    const own = bookView.filesSavedByThemselves()
+    let running: Promise<void>[] = own.length > 0 ? [bookView.saveFiles(own)] : []
+    // a tab's question is up: it is answered first (VS Code: dialogHandler.ts shows one dialog after the other), then what it saves, and any save that runs, is waited for,
+    // as for an editor that closes (editorGroupView.ts handleCloseConfirmation, joinPendingSave)
+    if (bookView.pdfClosePending) await questionsAnswered()
+    running.push(...bookView.answeredSaves, ...bookView.runningSaves())
+    while (running.length > 0 && await waitedFor(Promise.all(running), 'saving', bookView.unsavedFiles())) {
+      if (bookView.pdfClosePending) await questionsAnswered()      // (a tab was closed meanwhile)
+      running = [...bookView.answeredSaves]
+    }
     // The same list the host's flag came from (every live PDF viewer), not only the tabs of the tab list: a
     // viewer without a tab there (a widget's stand-in tab) must still be asked about, or the host would think
     // "unsaved", the page would answer 'clean' and the window would close over the edits.
-    const dirtyIds = bookView.unsavedTabIds()
-    if (dirtyIds.length === 0) return quit()
-    // A dialog came up meanwhile: it is the answer.
-    if (bookView.pdfClosePending) return
-    bookView.requestPdfCloseConfirm(
-      [...new Set(dirtyIds.flatMap((id) => bookView.unsavedTitles(id)))],
-      dirtyIds,
-      { proceed: () => {
-        // Closing without saving gives the edits up: their recovery drafts go too (a Save already cleared its own).
-        void Promise.all(dirtyIds.map((id) => bookView.discardUnsaved(id)))
-          .catch((error) => console.error('[quit] dropping the unsaved edits failed', error))
-          .finally(quit)
-      }, saved: () => { if (bookView.unsavedTabIds().length === 0) quit() } },
-    )
+    const files = bookView.unsavedFiles()
+    if (files.length === 0) return true
+    const answer = await new Promise<{ saving: Promise<void> } | 'discard' | 'cancel'>((answered) => bookView.requestPdfCloseConfirm(files, {
+      proceed: () => answered('discard'), cancelled: () => answered('cancel'), save: () => { answered({ saving: bookView.saveFiles(files) }); return quit() },
+    }))
+    if (answer === 'cancel') return false
+    if (answer !== 'discard') return await waitedFor(answer.saving, 'saving', files) && bookView.unsavedFiles().length === 0
+    // Closing without saving gives the edits up: their recovery drafts go too. One that cannot, or that the user does not wait for, does not hold the app
+    // (confirmBeforeShutdown, ConfirmResult.DONT_SAVE).
+    await waitedFor(Promise.all(files.map((file) => file.discard())).catch((error) => console.error('[quit] dropping the unsaved edits failed', error)), 'reverting', files)
+    return true
   }
-  /** What saves itself is being saved, before anything is asked. */
-  let isSaving = false
-  window.__khsAskUnsavedBeforeQuit = () => {
-    const bookView = useBookViewStore()
-    if (bookView.unsavedTabIds().length === 0) return 'clean'
-    // A dialog is already up, or the first X press still saves: that is the answer to a second one too.
-    if (bookView.pdfClosePending || isSaving) return 'asked'
-    const saving = bookView.saveWhatSavesItself()
-    if (saving) {
-      isSaving = true
-      void saving.finally(() => { isSaving = false }).then(ask)
-    } else ask()
-    return 'asked'
+  /** No question is up. */
+  const questionsAnswered = () => new Promise<void>((answered) => {
+    const stop = watch(() => bookView.pdfClosePending, (question) => { if (!question) { stop(); answered() } }, { flush: 'sync' })
+  })
+  /** `work` over: true. A long one is shown, and the user can stop waiting for it: false, and it goes on. */
+  function waitedFor(work: Promise<unknown>, title: 'saving' | 'reverting', files: readonly UnsavedFile[]): Promise<boolean> {
+    return new Promise((done, failed) => {
+      let isOver = false
+      const ended = () => {
+        if (isOver) return      // (stopped before: what is shown now is another's)
+        isOver = true
+        clearTimeout(shown)
+        bookView.longWait = null
+      }
+      const shown = setTimeout(() => { bookView.longWait = { title, files, stop: () => { ended(); done(false) } } }, WAIT_SHOWN_AFTER_MS)
+      work.then(() => { ended(); done(true) }, (error) => { ended(); failed(error) })
+    })
   }
 }
 

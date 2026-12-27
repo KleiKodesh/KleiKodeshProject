@@ -59,6 +59,7 @@ const closePromptKey = computed(() => {
   const key = tabId ? (tabStore.tabs.find((tab) => tab.id === tabId)?.windowKey ?? '') : ''
   return tabId && visibleKeys.value.includes(key) ? key : focusKey.value
 })
+const longWait = computed(() => bookViewStore.longWaitShown)
 const showClosePrompt = computed(() => !!pdfClosePending.value && closePromptKey.value === windowKey)
 
 const pdfCloseDesc = computed(() => {
@@ -97,6 +98,15 @@ const pdfCloseDesc = computed(() => {
     @confirm="bookViewStore.resolvePdfCloseConfirm(true)"
     @cancel="bookViewStore.resolvePdfCloseConfirm(false)"
     @extra="bookViewStore.savePdfClosePending()"
+  />
+  <!-- The app quits, and what it waits for takes long (unsavedQuitGuard.ts). -->
+  <ConfirmDialog
+    v-if="longWait && focusKey === windowKey"
+    :title="t(longWait.title === 'saving' ? 'app.savingLong' : 'app.revertingLong')"
+    no-confirm
+    enter-action="cancel"
+    take-focus
+    @cancel="longWait.stop()"
   />
 </template>
 

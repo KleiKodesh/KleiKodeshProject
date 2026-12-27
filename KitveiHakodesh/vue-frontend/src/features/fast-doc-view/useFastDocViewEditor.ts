@@ -1319,6 +1319,8 @@ export function useFastDocViewEditor(options: {
   /** A notebook just made: its start caret not placed yet (keys wait in the replay, as for a caret landing). */
   let startPending = !!session.startCaret
   let pendingInputs = 0
+  /** Told to who holds the document, so what waits here is counted as unsaved from the key press on. */
+  const tellInputsWait = () => session.inputsWait?.(pendingInputs > 0 || replay.waiting)
 
   /**
    * The reader scrolled (the bar, touch, the middle button, keys). While an edit's caret is on its way, a scroll that leaves the
@@ -1457,7 +1459,7 @@ export function useFastDocViewEditor(options: {
       }
     }), type === 'insertText' || type === 'insertReplacementText', { places: at, selected }, selected ? opensOf(selected) : input.opens ?? opensOf(null), input.sent)
   }
-  const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed)
+  const replay = new FastDocViewInputReplay<FastDocViewReplayedInput>(() => startPending || awaitingCaret > 0 || pendingInputs > 0, () => new Promise((resolve) => hostWindow.requestAnimationFrame(resolve)), typeReplayed, () => tellInputsWait())
   /** Puts an input behind the ones that wait, with the count of the user's caret moves it is pressed at. `at`: its places, moved while it waits. */
   function queue(input: FastDocViewReplayedInput, at?: WaitingRange | null): void {
     if (!at) { replay.push({ moves: caretMoves, ...input }); return }
@@ -2858,6 +2860,7 @@ export function useFastDocViewEditor(options: {
     sendTyping()
     lastTyping = null
     pendingInputs++
+    tellInputsWait()
     let workEnded!: () => void
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
     const inTurn = async () => {
@@ -2884,6 +2887,7 @@ export function useFastDocViewEditor(options: {
       return runNow(inTurn, workEnded, moves, sent).finally(() => { if (selectionMade.value === held) selectionMade.value = null })
     }).finally(() => {
       pendingInputs--
+      tellInputsWait()
       forgetKept()
       workEnded()
       waiting.delete(at)
@@ -5591,6 +5595,7 @@ export function useFastDocViewEditor(options: {
         // counted as a queued input once chained (not before: the replay waits while inputs are pending): the keys typed
         // meanwhile queue behind it and take it (the model-path run below)
         pendingInputs++
+        tellInputsWait()
         inputs = inputs.then(() => {
           try {
             // (the user moved the caret since: for the keys pressed after it and before that)
@@ -5601,7 +5606,7 @@ export function useFastDocViewEditor(options: {
           } catch (error) {
             console.error('[FastDocView] setting the caret format after the queued keys failed', error)
           }
-        }).finally(() => { pendingInputs--; waiting.delete(at); isSet() })
+        }).finally(() => { pendingInputs--; tellInputsWait(); waiting.delete(at); isSet() })
       }, false, isSet, at)
       return true
     }

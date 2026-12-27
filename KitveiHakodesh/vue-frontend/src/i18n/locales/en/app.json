@@ -3,5 +3,7 @@
   "unsavedTitle": "Unsaved changes",
   "closeWithoutSaving": "Don't save",
   "save": "Save",
-  "saveAll": "Save all"
+  "saveAll": "Save all",
+  "savingLong": "Saving files with unsaved changes is taking a bit longer...",
+  "revertingLong": "Giving up the unsaved changes is taking a bit longer..."
 }

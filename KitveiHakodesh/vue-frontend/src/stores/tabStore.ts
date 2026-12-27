@@ -53,7 +53,7 @@ import {
   canGoBack as historyCanGoBack,
   canGoForward as historyCanGoForward,
 } from './navHistory'
-import { useBookViewStore, type DocumentGuard } from './bookViewStore'
+import { useBookViewStore } from './bookViewStore'
 import {
   navigatesDestinationsInPlace,
   hasNativeChromeTabs,
@@ -1717,7 +1717,7 @@ export const useTabStore = defineStore('tabs', () => {
     const bookViewStore = useBookViewStore()
     const closing = staysTill?.closing ?? candidates.map((t) => t.id)
     // A .docx's edits stay held while the tab shows something else: only closing the tab asks about them.
-    const documentsOf = (t: Tab): DocumentGuard[] => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
+    const documentsOf = (t: Tab) => leavingOnly ? [] : bookViewStore.unsavedDocuments(t.id, closing)
     const isDirty = (t: Tab) => bookViewStore.hasUnsavedPdfChanges(t.id) || documentsOf(t).length > 0
     const dirty = candidates.filter((t) => !approvedPdfClose.has(t.id) && isDirty(t))
     if (dirty.length === 0) return false
@@ -1730,11 +1730,7 @@ export const useTabStore = defineStore('tabs', () => {
     }
     // One file in several of the tabs is named (and saved) once; the answer still holds for each of them.
     const named = new Set<string>()
-    const toSave = dirty.map((t) => {
-      const titles = bookViewStore.hasUnsavedPdfChanges(t.id) ? [t.title || t.localFileName || ''] : []
-      for (const document of documentsOf(t)) if (!named.has(document.key)) { named.add(document.key); titles.push(document.title) }
-      return { id: t.id, titles }
-    }).filter(({ titles }) => titles.length > 0)
+    const files = dirty.flatMap((t) => [...bookViewStore.unsavedPdf(t.id), ...documentsOf(t).filter(({ key }) => !named.has(key) && named.add(key))])
     const round = { leavingOnly, joined: [] as Joined[] }
     for (const t of dirty) askedAbout.set(t.id, round)
     const answered = () => { for (const t of dirty) if (askedAbout.get(t.id) === round) askedAbout.delete(t.id) }
@@ -1742,12 +1738,11 @@ export const useTabStore = defineStore('tabs', () => {
     const stay = () => { answered(); for (const one of [staysTill, ...round.joined]) one?.stays?.() }
     const closeIfSaved = () => { if (asksAgain || !dirty.some(isDirty)) { answered(); goOn() } else stay() }
     bookViewStore.requestPdfCloseConfirm(
-      toSave.flatMap(({ titles }) => titles),
-      toSave.map(({ id }) => id),
+      files,
       {
         proceed: () => {
           if (staysTill) {
-            void (async () => { for (const { id } of dirty) await bookViewStore.revertUnsaved(id) })()
+            void (async () => { for (const file of files) await file.revert() })()
               .catch((error) => console.error('[tabs] taking the unsaved edits back failed', error)).then(closeIfSaved)
             return
           }

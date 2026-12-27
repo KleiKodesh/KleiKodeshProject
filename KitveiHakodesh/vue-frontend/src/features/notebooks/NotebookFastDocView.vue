@@ -183,6 +183,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     save: () => notebook.save().catch(reportSaveFailed),
     isSaved: () => notebook.isSaved(),
     noteTyped: (composing) => notebook.noteTyped(composing),
+    inputsWait: (areWaiting) => notebook.inputsWait(areWaiting),
     isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),
     recoverCopy: (documentId) => notebook.recover(documentId),

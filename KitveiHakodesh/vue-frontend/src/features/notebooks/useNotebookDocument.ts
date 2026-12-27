@@ -99,6 +99,8 @@ interface NotebookView {
   flush: () => Promise<void>
   /** Inputs wait in the view's editor (FastDocViewEditorHooks.isBusy). */
   isBusy?: () => boolean
+  /** Those that no edit has yet, as the editor told of them (inputsWait). */
+  hasInputsWaiting: boolean
   onSaveError: (error: unknown) => void
   /** Word saved the file while edits are held: true keeps this version (saved over the file), false takes the file's. */
   keepMineOverChangedFile: () => boolean
@@ -189,7 +191,14 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   const sentUpTo = (count: number) => { typedSent.value = Math.max(typedSent.value, count) }
   /** Edits given and not answered yet (an Enter, a paste, bold): in no file, so unsaved, from the moment they are made. */
   const editsWaiting = ref(0)
-  const hasUnsaved = () => hasUnsavedEdits.value || editsWaiting.value > 0 || typed.value > typedSent.value
+  /** Views in whose editor inputs wait (a key pressed before its caret landed): in no file either. */
+  const viewsWaiting = ref(0)
+  function inputsWait(view: NotebookView, areWaiting: boolean): void {
+    if (view.hasInputsWaiting === areWaiting || (areWaiting && (!location.filePath || !views.has(view)))) return
+    view.hasInputsWaiting = areWaiting
+    viewsWaiting.value += areWaiting ? 1 : -1
+  }
+  const hasUnsaved = () => hasUnsavedEdits.value || editsWaiting.value > 0 || viewsWaiting.value > 0 || typed.value > typedSent.value
   /** Drawn edits that failed: what they drew is gone, and the user was told. */
   let editsLost = 0
   /** The view that closed last: it speaks for edits held with no view. */
@@ -265,6 +274,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    */
   function detach(view: NotebookView): Promise<void> {
     views.delete(view)
+    inputsWait(view, false)      // (what waited was given at its flush, before it closed)
     lastView = view
     if (views.size > 0) return Promise.resolve()
     return enqueue(async () => {
@@ -1254,7 +1264,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   return {
     summary, hasUnsavedEdits, isLoading,
-    isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
+    isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, inputsWait, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
     attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
@@ -1280,6 +1290,7 @@ export function useNotebookDocument() {
     keptAsCopy: () => {},
     notify: () => {},
     deleted: () => {},
+    hasInputsWaiting: false,
     ahead: 0,
     stale: false,
     failed: false,
@@ -1351,6 +1362,7 @@ export function useNotebookDocument() {
     keepRecovered: () => shared.value?.keepRecovered(),
     rescuedTold: () => shared.value?.rescuedTold(),
     noteTyped: (composing: boolean) => shared.value?.noteTyped(composing),
+    inputsWait: (areWaiting: boolean) => shared.value?.inputsWait(view, areWaiting),
     remove: (permanent: boolean) => shared.value?.remove(permanent) ?? Promise.resolve([]),
     paragraphText: (index: number, keepsCodes?: boolean) => current().paragraphText(view, index, keepsCodes),
     knownText: (index: number) => shared.value?.knownText(view, index),

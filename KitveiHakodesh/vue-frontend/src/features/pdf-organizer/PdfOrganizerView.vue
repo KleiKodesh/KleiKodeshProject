@@ -44,6 +44,7 @@ import { baseName, pdfBlob, pickOutputFolder, saveBlobAs, saveImagesAs } from '.
 import { pageImage } from './pageImages'
 import PdfOrganizerThumb from './PdfOrganizerThumb.vue'
 import PdfOrganizerOptionsDialog, { type ImagesOptions, type SplitOptions } from './PdfOrganizerOptionsDialog.vue'
+import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 
 const props = defineProps<{
   document: PDFDocumentProxy
@@ -181,22 +182,22 @@ function fail(err: unknown, key: string) {
   console.error('[PdfOrganizer]', key, err)
   showToast(t(key), { variant: 'error' })
 }
+/** The work under way, or the last one. */
+let running: Promise<void> = Promise.resolve()
 async function run(label: string, work: () => Promise<void>) {
   if (busy.value) return
   busy.value = label
-  try {
-    await work()
-  } finally {
-    busy.value = null
-  }
+  running = work().finally(() => { busy.value = null })
+  await running
 }
 
 const { isOpen: readOnlyAsked, answer: answerReadOnly, write: writeAskingReadOnly } = usePdfReadOnlyPrompt()
 // Asked by a Save from the main window (closing the tab): this window may be behind it.
 watch(readOnlyAsked, (asked) => { if (asked) emit('attention') })
 /** Save: the new file is written over the open one (the host's atomic whole-file write). */
-async function save(): Promise<boolean> {
+const save = oneSaveAtATime(() => organizer.dirty.value, async () => {
   if (!props.filePath) return false
+  while (busy.value) await running.catch(() => {})      // (pages are being exported or read: the save goes after it)
   let ok = false
   await run(t('pdfOrganizer.saving'), async () => {
     try {
@@ -214,7 +215,7 @@ async function save(): Promise<boolean> {
     }
   })
   return ok
-}
+})
 async function saveCopy(list?: OrganizerPage[], suffix = '') {
   await run(t('pdfOrganizer.saving'), async () => {
     try {
@@ -324,7 +325,7 @@ function requestClose() {
   if (organizer.dirty.value) confirmClose.value = true
   else emit('close')
 }
-defineExpose({ requestClose, save })
+defineExpose({ requestClose, save, asksUser: () => readOnlyAsked.value })
 async function saveAndClose() {
   confirmClose.value = false
   if (await save()) emit('close')

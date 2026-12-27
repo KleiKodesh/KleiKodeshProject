@@ -175,7 +175,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
   const known = new Map(file.map((line, block) => [block, textOf(line)]))
   /** `redraws`: a paragraph's new drawing goes `in` its old root (the continuous view's v-html), is `another` row, or one that comes a frame after the old went (a page laid out again). */
   /** `afterRedraw`: a row is drawn anew `in` its root; `beforeSplice`: once, an edit is made and not told yet, the rows as they were. */
-  const state = { mountsRows: true, lags: false, redraws: 'another' as 'in' | 'another' | 'later', afterRedraw: null as null | ((block: number) => void), beforeSplice: null as null | (() => void) }
+  const state = { mountsRows: true, lags: false, redraws: 'another' as 'in' | 'another' | 'later', afterRedraw: null as null | ((block: number) => void), beforeSplice: null as null | (() => void), saysInputsWait: false }
   const host = document.createElement('div')
   host.contentEditable = 'true'
   host.tabIndex = 0
@@ -377,6 +377,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     knownText: (block: number) => known.get(block),
     save: vi.fn(), reloadAll: vi.fn(async () => { throw new Error('drawn whole') }), selectionText: vi.fn(async () => ''), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
+    inputsWait: (areWaiting: boolean) => { state.saysInputsWait = areWaiting },
   }
   /** One object for each reading of a paragraph, as the app's cache has. */
   const readings = new WeakMap<Item[], object>()
@@ -543,6 +544,8 @@ async function play(seed: number, acts: Act[], withSaves = false) {
         if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
       }
     }
+    // (counted as unsaved from the press on: a close in this very moment asks, useNotebookDocument.ts inputsWait)
+    if (t.editor.pendingInputs() > 0 && !t.state.saysInputsWait) throw new Error('an input waits and is not told of')
     if (turnsRows) { t.state.mountsRows = !t.state.mountsRows; told.push(t.state.mountsRows ? 'rows drawn' : 'rows wait'); t.refresh() }
     if (waits) told.push(`${waits} ticks`)
     // (a user's next event is a task of its own)
@@ -560,8 +563,8 @@ async function play(seed: number, acts: Act[], withSaves = false) {
   const toasts = vi.mocked(showToast).mock.calls.map(([message]) => message), toldCuts = toasts.filter((message) => message === i18n('notebooks.nothingLeftToCut')).length
   return {
     story: told.join(' | '),
-    editor: { file: t.file(), rows: [...t.host.children].map((row) => row.textContent), caret: t.caret(), refused: toasts.length - toldCuts, falseCuts: Math.max(0, toldCuts - emptyCuts) },
-    plain: { file: model.texts(), rows: model.texts(), caret: model.place(), refused: 0, falseCuts: 0 },
+    editor: { file: t.file(), rows: [...t.host.children].map((row) => row.textContent), caret: t.caret(), refused: toasts.length - toldCuts, falseCuts: Math.max(0, toldCuts - emptyCuts), saysInputsWait: t.state.saysInputsWait },
+    plain: { file: model.texts(), rows: model.texts(), caret: model.place(), refused: 0, falseCuts: 0, saysInputsWait: false },
   }
 }
 

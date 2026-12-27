@@ -68,10 +68,10 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
     <!-- Extra choices the answer carries (e.g. the app reset's "also delete" boxes). -->
     <slot />
     <template #actions>
-      <!-- Cancel first, then the extra (safe, accent) choice, then the destructive confirm. -->
+      <!-- Cancel first, then the extra (safe, accent) choice, then the confirm; `extraFirst`: extra, confirm, Cancel. -->
       <div ref="actions" class="dlg-actions">
         <button v-if="extraFirst && extraLabel" class="dlg-btn primary" data-answer="extra" @click="emit('extra')">{{ extraLabel }}</button>
-        <button v-if="extraFirst" class="dlg-btn danger" data-answer="confirm" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
+        <button v-if="!noConfirm && extraFirst" class="dlg-btn" data-answer="confirm" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>
         <button class="dlg-btn" data-answer="cancel" @click="emit('cancel')">{{ cancelLabel ?? $t('components.cancel') }}</button>
         <button v-if="extraLabel && !extraFirst" class="dlg-btn primary" data-answer="extra" @click="emit('extra')">{{ extraLabel }}</button>
         <button v-if="!noConfirm && !extraFirst" class="dlg-btn" data-answer="confirm" :class="safe ? 'primary' : 'danger'" @click="emit('confirm')">{{ confirmLabel ?? $t('components.ok') }}</button>

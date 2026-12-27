@@ -83,6 +83,7 @@ import type { CommentaryPanelsControls } from '@/features/book-view/commentary/c
 import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
+import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
@@ -582,7 +583,7 @@ if (props.tabId) {
       if (node) onOutlineSelect(node)
     },
     hasUnsavedChanges: () => saving.dirty.value || organizerDirty.value,
-    discardDraft: () => void draft.discardDraft(),
+    discardDraft: () => draft.discardDraft(),
     revert: async () => {
       // (the organizer's pages are of the document given up)
       organizerOpen.value = false
@@ -590,7 +591,9 @@ if (props.tabId) {
       await draft.discardDraft()
       await openFromDisk()
     },
-    save: async () => {
+    asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
+    save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
+      await organizerReopening?.catch(() => {})      // (its file is written already, and holds the marks still told of as unsaved)
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
       // Its file already holds the viewer's marks, notes and outline (staged into the build): nothing is left to save.
       // Saved once the file is open again: until then the old document's marks still count as unsaved, and a close would ask about them.
@@ -600,8 +603,8 @@ if (props.tabId) {
         return isSaved
       }
       if (!saving.dirty.value) return true
-      return props.filePath ? saving.save() : saving.saveAs()
-    },
+      return saving.save()
+    }),
   })
   onBeforeUnmount(() => bookViewStore.unregisterPdfBridge(tabId))
 }

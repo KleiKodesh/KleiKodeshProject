@@ -34,6 +34,8 @@ export interface FastDocViewEditingSession {
   isSaved?(): boolean
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */
   noteTyped?(composing: boolean): void
+  /** Inputs wait in the editor, or are being made (a key pressed before its caret landed), and are given to no edit yet; or none does any more. */
+  inputsWait?(areWaiting: boolean): void
   /** No input now (the file is being written under another name). Reactive. */
   isLocked?(): boolean
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */

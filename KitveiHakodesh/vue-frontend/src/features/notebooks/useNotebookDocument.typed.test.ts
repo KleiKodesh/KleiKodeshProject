@@ -105,6 +105,20 @@ describe('what was typed and not sent', () => {
     await file.pendingSave()
     expect([file.hasUnsavedChanges(), file.pendingSave()]).toEqual([true, null])
   })
+  it('an input the editor told of is unsaved from the key press on, and no more once it is given or its view closed', async () => {
+    await notebook.save()
+    notebook.inputsWait(true)
+    notebook.inputsWait(true)
+    expect(file.hasUnsavedChanges()).toBe(true)
+    notebook.inputsWait(false)
+    expect(file.hasUnsavedChanges()).toBe(false)
+    const again = useNotebookDocument()
+    await again.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
+    again.inputsWait(true)
+    await again.close()
+    again.inputsWait(true)
+    expect(file.hasUnsavedChanges()).toBe(false)
+  })
   it('taken back while its tab stays: the file is shown again, the letters not sent went with the edits, and a letter after it is unsaved again', async () => {
     const sent: string[] = []
     edit.mockImplementation(async (_id: string, { action }: { action: string }) => { sent.push(action); return { blockCount: 1, version: 1, hasEdits: action === 'split', recovered: false, droppedEdits: false } })

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, shallowReactive, computed, watch, nextTick } from 'vue'
+import { ref, shallowReactive, shallowRef, computed, watch, nextTick } from 'vue'
 import { useTabStore } from './tabStore'
 import { useSettingsStore } from './settingsStore'
 import { BOOK_FONT_FIELDS, type BookFontField, type BookFontOverrides } from './bookFont'
@@ -62,10 +62,12 @@ export interface OutlineBridge {
 export interface PdfBridge extends OutlineBridge {
   /** Edits not yet in the file (annotations, outline). */
   hasUnsavedChanges: () => boolean
-  /** Save in place (Save As when the tab has no file). Resolves true once the file was written. */
+  /** Save in place (Save As when the tab has no file). Resolves true once the file was written. While one runs it is joined, and what changed since is saved after it. */
   save: () => Promise<boolean>
+  /** Its save asks the user something: a place for a file that has none, or it asks right now about a read-only one. */
+  asksUser: () => boolean
   /** The edits were given up (closed without saving): the recovery draft of them goes too. */
-  discardDraft?: () => void
+  discardDraft?: () => Promise<void> | void
   /** The edits given up, the tab staying: the file as it is on the disk is shown again. */
   revert: () => Promise<void>
 }
@@ -92,6 +94,19 @@ export interface DocumentGuard {
   /** The edits given up, its tab staying: it shows the file as it is on the disk. */
   revert: () => Promise<void>
 }
+
+/** A file with unsaved edits as a question names it, and what its answer does to it. */
+export interface UnsavedFile {
+  tabId: string
+  title: string
+  hasUnsavedChanges: () => boolean
+  asksUser?: () => boolean
+  save: () => Promise<boolean>
+  discard: () => Promise<void>
+  revert: () => Promise<void>
+}
+/** A question about unsaved files; `tabIds`: whose they are. */
+interface CloseQuestion { tabTitles: string[]; tabIds: string[]; proceed: () => void; save: () => Promise<void>; cancelled: () => void }
 
 /** A library search's query as it opened a book, with that search's rules. */
 export interface OpenedLibrarySearch {
@@ -523,12 +538,12 @@ export const useBookViewStore = defineStore('bookView', () => {
   }
 
   /** The tab's files that no tab outside `closing` has open. */
-  function documentsClosed(tabId: string, closing: readonly string[]): DocumentGuard[] {
+  function documentsClosed(tabId: string, closing: readonly string[]): (DocumentGuard & UnsavedFile)[] {
     const guards = [...documentGuards.values()]
     return guards.filter((guard) => guard.tabId === tabId && !guards.some((other) => other.key === guard.key && !closing.includes(other.tabId)))
   }
   /** Those of them with unsaved edits. */
-  const unsavedDocuments = (tabId: string, closing: readonly string[] = [tabId]): DocumentGuard[] =>
+  const unsavedDocuments = (tabId: string, closing: readonly string[] = [tabId]): (DocumentGuard & UnsavedFile)[] =>
     documentsClosed(tabId, closing).filter((guard) => guard.hasUnsavedChanges())
 
   /** What closing `tabIds` waits for before it is known what to ask: running saves, and inputs still in the editor (also of a file with nothing unsaved yet). */
@@ -556,39 +571,49 @@ export const useBookViewStore = defineStore('bookView', () => {
 
   const heldDocuments = (tabId: string) => [...documentGuards.values()].filter((guard) => guard.tabId === tabId && guard.hasUnsavedChanges())
 
-  /** What the tab has unsaved, by name (the quit prompt): the tab may show another page than its held files. */
-  function unsavedTitles(tabId: string): string[] {
+  const pdfTitle = (tabId: string) => {
     const tab = tabStore.tabs.find((one) => one.id === tabId)
-    return [...(hasUnsavedPdfChanges(tabId) ? [tab?.title || tab?.localFileName || tabId] : []), ...heldDocuments(tabId).map((guard) => guard.title)]
+    return tab?.title || tab?.localFileName || tabId
+  }
+  /** What the tab has unsaved, by name: the tab may show another page than its held files. */
+  function unsavedTitles(tabId: string): string[] {
+    return [...(hasUnsavedPdfChanges(tabId) ? [pdfTitle(tabId)] : []), ...heldDocuments(tabId).map((guard) => guard.title)]
   }
 
-  /** Saves what the tab has unsaved; false when something was not written. */
-  async function saveUnsaved(tabId: string): Promise<boolean> {
+  /** The PDF of the tab's viewer, when it has unsaved edits. */
+  function unsavedPdf(tabId: string): UnsavedFile[] {
     const bridge = getPdfBridge(tabId)
-    if (bridge?.hasUnsavedChanges() && !(await bridge.save())) return false
-    for (const guard of heldDocuments(tabId)) if (!(await guard.save())) return false
-    return true
+    if (!bridge?.hasUnsavedChanges()) return []
+    return [{
+      tabId, title: pdfTitle(tabId), hasUnsavedChanges: bridge.hasUnsavedChanges, asksUser: bridge.asksUser, save: bridge.save, revert: bridge.revert,
+      discard: async () => { await bridge.discardDraft?.() },
+    }]
+  }
+  /** Every file with unsaved edits, each once (one .docx in two tabs too): what the app's quit asks about. */
+  function unsavedFiles(): UnsavedFile[] {
+    const named = new Set<string>()
+    const documents = [...documentGuards.values()].filter((guard) => guard.hasUnsavedChanges() && !named.has(guard.key) && named.add(guard.key))
+    return [...unsavedPdfTabIds().flatMap(unsavedPdf), ...documents]
   }
 
-  /** The app quits: what AutoSave would save is saved now. Resolved when it is over, whatever could not be saved (its save told why); null: there is nothing of the kind. */
-  function saveWhatSavesItself(): Promise<void> | null {
+  /**
+   * Saves these files, whatever becomes of each (a save that fails tells why itself). VS Code: editorService.ts save: side by side, but those that ask for a place one after
+   * the other, and the first of them that is cancelled ends those.
+   */
+  async function saveFiles(files: readonly UnsavedFile[]): Promise<void> {
+    const saved = (file: UnsavedFile) => file.save().catch((error) => { console.error('[unsaved] saving failed', file.title, error); return false })
+    const asking = files.filter((file) => file.asksUser?.())
+    await Promise.all(files.filter((file) => !asking.includes(file)).map(saved))
+    for (const file of asking) if (file.hasUnsavedChanges() && !(await saved(file))) break
+  }
+
+  /** The app quits: the files AutoSave would save, to be saved now. */
+  const filesSavedByThemselves = () => {
     const guards = [...documentGuards.values()].filter((guard) => guard.hasUnsavedChanges() && guard.savesByItself())
-    const files = [...new Map(guards.map((guard) => [guard.key, guard])).values()]
-    if (files.length === 0) return null
-    return Promise.all(files.map((guard) => guard.save().catch((error) => console.error('[documents] saving before the app quits failed', error)))).then(() => {})
+    return [...new Map(guards.map((guard) => [guard.key, guard])).values()]
   }
-
-  /** Gives up what the tab has unsaved (the app quits without saving). */
-  async function discardUnsaved(tabId: string): Promise<void> {
-    getPdfBridge(tabId)?.discardDraft?.()
-    for (const guard of heldDocuments(tabId)) await guard.discard()
-  }
-
-  /** Gives up what the tab has unsaved, and the tab stays (VS Code: editor.revert). */
-  async function revertUnsaved(tabId: string): Promise<void> {
-    if (hasUnsavedPdfChanges(tabId)) await getPdfBridge(tabId)?.revert()
-    for (const guard of heldDocuments(tabId)) await guard.revert()
-  }
+  /** The saves that run, and inputs still in an editor, of every file (`pendingSaves`: of the tabs that close). */
+  const runningSaves = (): Promise<void>[] => [...documentGuards.values()].flatMap((guard) => guard.pendingSave() ?? [])
 
   /**
    * Pending close confirmations, FIFO. tabStore's close paths enqueue instead
@@ -598,34 +623,48 @@ export const useBookViewStore = defineStore('bookView', () => {
    * chrome-tabs strip, which the web dialog does not block) must not evaporate
    * the first.
    */
-  const pdfClosePendingQueue = ref<
-    { tabTitles: string[]; tabIds: string[]; proceed: () => void; saved: () => void; cancelled: () => void }[]
-  >([])
+  const pdfClosePendingQueue = shallowRef<readonly CloseQuestion[]>([])
 
   const pdfClosePending = computed(() => pdfClosePendingQueue.value[0] ?? null)
 
   /**
-   * Asks about `tabTitles`: Save (Save all), Don't save, Cancel (VS Code: abstractFileDialogService.ts showSaveConfirm). `tabIds`: the tabs Save saves; `saved`: they were all tried,
-   * who asked looks what is unsaved still; `proceed`: without saving.
+   * Asks about `files`: Save (Save all), Don't save, Cancel (VS Code: abstractFileDialogService.ts showSaveConfirm). What the question names is what the answer is about, no other
+   * file of the same tab. `saved`: they were all tried, who asked looks what is unsaved still; `proceed`: without saving. `save`: who asked saves them itself.
    */
-  function requestPdfCloseConfirm(tabTitles: string[], tabIds: string[], { proceed, saved, cancelled = () => {} }: { proceed: () => void; saved: () => void; cancelled?: () => void }) {
-    pdfClosePendingQueue.value.push({ tabTitles, tabIds, proceed, saved, cancelled })
+  function requestPdfCloseConfirm(files: readonly UnsavedFile[], { proceed, saved = () => {}, cancelled = () => {}, save = async () => { await saveFiles(files); saved() } }: { proceed: () => void; saved?: () => void; cancelled?: () => void; save?: () => Promise<void> }) {
+    const tabIds = [...new Set(files.map((file) => file.tabId))]
+    pdfClosePendingQueue.value = [...pdfClosePendingQueue.value, { tabTitles: files.map((file) => file.title), tabIds, proceed, save, cancelled }]
+  }
+  function takeQuestion(): CloseQuestion | undefined {
+    const [asked, ...rest] = pdfClosePendingQueue.value
+    pdfClosePendingQueue.value = rest
+    return asked
   }
 
   /** The answer to the head: true without saving, false cancelled. */
   function resolvePdfCloseConfirm(confirmed: boolean) {
-    const pending = pdfClosePendingQueue.value.shift()
+    const pending = takeQuestion()
     if (confirmed) pending?.proceed()
     else pending?.cancelled()
   }
 
-  /** The answer Save: each of its tabs saved, one after the other; one that fails tells why itself, and does not stop the others. */
+  /** The saves answered to questions and not over yet. */
+  const answeredSaves = new Set<Promise<void>>()
+  /** The answer Save. */
   async function savePdfClosePending(): Promise<void> {
-    const pending = pdfClosePendingQueue.value.shift()
+    const pending = takeQuestion()
     if (!pending) return
-    for (const id of pending.tabIds) await saveUnsaved(id).catch((error) => console.error('[unsaved] saving before the close failed', error))
-    pending.saved()
+    const saving = pending.save()
+    answeredSaves.add(saving)
+    try { await saving } finally { answeredSaves.delete(saving) }
   }
+
+  /**
+   * What the app's quit waits for, once it takes long: shown with a Cancel that stops the waiting, not the work (VS Code: electron-browser/workingCopyBackupTracker.ts
+   * withProgressAndCancellation). Not while one of the files asks the user something itself.
+   */
+  const longWait = shallowRef<{ title: 'saving' | 'reverting'; files: readonly UnsavedFile[]; stop: () => void } | null>(null)
+  const longWaitShown = computed(() => longWait.value && !longWait.value.files.some((file) => file.asksUser?.()) ? longWait.value : null)
 
   return {
     hasUnsavedPdfChanges,
@@ -636,14 +675,18 @@ export const useBookViewStore = defineStore('bookView', () => {
     releaseDocumentGuards,
     unsavedTabIds,
     unsavedTitles,
-    saveUnsaved,
-    saveWhatSavesItself,
-    discardUnsaved,
-    revertUnsaved,
+    unsavedPdf,
+    unsavedFiles,
+    saveFiles,
+    filesSavedByThemselves,
+    runningSaves,
     pdfClosePending,
     requestPdfCloseConfirm,
     resolvePdfCloseConfirm,
     savePdfClosePending,
+    answeredSaves,
+    longWait,
+    longWaitShown,
     toolbarVisible,
     toolbarPosition,
     getToolbarVisible,

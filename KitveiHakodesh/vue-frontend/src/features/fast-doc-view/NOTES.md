@@ -267,15 +267,20 @@ later. Different odd and even is a command (`w:evenAndOddHeaders`), together wit
 | A short auto-save delay | `isSaving`: neither waits nor asks | AutoSave on: waits for the save that runs, and asks about what is in none |
 | Several closed at once | `closeEditors`: `waitForSave` only for one; `handleCloseConfirmation` asks about each in turn before any closes, the first Cancel (or a save that left something) stops: all stay, those answered before are saved or reverted | the same (`tabStore.ts` `allAnswered`); the tab asked about is named, not switched to |
 | Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
-| A key pressed just before | in the model at once: dirty | it may wait in the editor for its caret (`FastDocViewEditorHooks.isBusy`): the close waits till it is given, then asks |
-| The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts`: the same. No quit without a question (hot exit) |
+| A key pressed just before | in the model at once: dirty | it may wait in the editor for its caret: counted as unsaved from the press on (`inputsWait`), and the close, the app's too, waits till it is given, then asks |
+| The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts` `mayQuit`: the same. No quit without a question (hot exit) |
+| The app's X again meanwhile | electron-main/`lifecycleMainService.ts` `unload`: one unload at a time, a second press gets its promise | one quit, from the first press to the last save. A tab's question that is up is answered first (one dialog after the other), and saves that run are waited for before the question, as at a tab's close |
+| The quit's saves take long | `withProgressAndCancellation`: after 800 ms a dialog with Cancel, which stops the waiting, not the save; then asked about what is unsaved. "Don't Save" the same, and the app closes | the same (`waitedFor`, `bookViewStore.longWait`). Not shown over a save that asks something itself |
+| What "Save" saves | `AbstractCloseAllAction`: the editors the question named; `editorService.ts` `save`: those with a file side by side, those that ask for a place one after the other, till one is cancelled | the same (`bookViewStore.ts` `saveFiles`): a tab's PDF alone when only it was named, not a .docx held behind it |
+| Saved again while a save runs | `textFileEditorModel.ts` `doSave`: the same version joins it, a newer one is saved after it | `oneSaveAtATime.ts` (PDF, organizer); a .docx: its edit queue |
 
 Unsaved is: edits the service told of, edits it has not answered yet, and letters the editor still holds. The letters are counted; a save or a flush
 marks them sent, else a timer a second after the last one, never while a save or an edit is in the way or an IME holds a word.
 
 A drag over a row drawn again meanwhile (right after an undo) keeps its start, and the mouse has its moving end (`useFastDocViewEditor.ts` `dragMoved`,
-`readUntoldSelection`; VS Code `mouseHandler.ts` `MouseDownOperation`). Open: after a double or triple click such a drag goes on by letters, not by words or
-paragraphs (`cursorMoveCommands.ts` `word`, `line`): Chromium forgets that once a selection is put by script.
+`readUntoldSelection`; VS Code `mouseHandler.ts` `MouseDownOperation`). Open: after a double or triple click such a drag keeps the first word or
+paragraph at its first move only, then goes on by letters (VS Code keeps the whole first range and moves by words: `cursorMoveCommands.ts` `moveTo`, `cursorCommon.ts`
+`_computeSelection`). Chromium forgets the unit once a selection is put by script, so every later move of the mouse would have to be put again by us.
 
 A file opened again while its close still runs (`textFileEditorModelManager.ts`, main, read 2026-12-27): VS Code's `resolve` waits for a pending
 resolve, and `doResolve` disposes a model whose first resolve failed, so the next one starts anew. Here the notebook of a file stays in its registry
