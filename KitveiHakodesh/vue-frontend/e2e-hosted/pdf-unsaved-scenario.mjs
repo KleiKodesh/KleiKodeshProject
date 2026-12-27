@@ -400,6 +400,30 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     return `${pages} pages, then ${all.length}`
   }, 180_000)
 
+  const fresh = () => fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
+  const closeTab = async (tab) => {
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+  }
+
+  await check('PDF: a note unsaved and a new tab opened (Ctrl+T): asked first; Cancel stays at the note, "Save" has it in the file', async () => {
+    fresh()
+    const tab = await open()
+    await addNote('ולשונית חדשה', 200)
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    await page.keyboard.press('Control+t')
+    await step('the question', page.locator('.dlg-btn[data-answer="cancel"]:visible').click({ timeout: 10_000 }))
+    must(await isUnsaved(tab) && await page.evaluate(() => window.__khTest.tabStore.activeTabId) === tab, 'the note is not there after Cancel')
+    must(await page.locator('.kk-note-bubble').count() > 0, 'the note is not drawn')
+    await page.keyboard.press('Control+t')
+    await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 10_000 })
+    await waitFor('the new tab shown', () => page.evaluate((i) => window.__khTest.tabStore.activeTabId !== i, tab), 30_000)
+    const [{ notes }] = await readPdf(file)
+    must(notes.includes('ולשונית חדשה'), `the notes in the file: ${JSON.stringify(notes)}`)
+    await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.closeTabs(tabStore.tabs.map((one) => one.id)) })
+    return JSON.stringify(notes)
+  }, 60_000)
+
   if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {
     const own = path.join(root, 'תקוע.docx')
     writeDocxParts(own, PARTS)
