@@ -1961,8 +1961,8 @@ function landPagedNote(element: HTMLElement) {
   if (!found || element.dataset.noteKind !== 'footnote') return
   const page = element.closest<HTMLElement>('.paged-page')
   const note = page?.querySelector<HTMLElement>(`.paged-note[data-note-block="${found.block}"][data-note-ordinal="${found.ordinal}"]`)
-  // scrolled to smoothly, no highlight
-  note?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  // at once, no highlight (VS Code: editorOptions.ts smoothScrolling is false, viewLayout.ts _configureSmoothScrollDuration then sets 0 ms)
+  note?.scrollIntoView({ behavior: 'instant', block: 'nearest' })
 }
 /** A click on a footnote's number at a page's foot (Pages view): scroll back to its reference in the text of that page. */
 function landPagedNoteReference(event: MouseEvent): boolean {
@@ -1973,7 +1973,7 @@ function landPagedNoteReference(event: MouseEvent): boolean {
   const row = page.querySelector<HTMLElement>(`.paged-block[data-block="${note.dataset.noteBlock}"]`)
   const reference = (row ? blockNoteReferences(row, 'footnote') : [])[Number(note.dataset.noteOrdinal)]
   if (!reference) return false
-  reference.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  reference.scrollIntoView({ behavior: 'instant', block: 'nearest' })
   return true
 }
 function onContentClick(event: MouseEvent) {
