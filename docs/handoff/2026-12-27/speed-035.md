@@ -1,3 +1,52 @@
+# Speed, v0.3.4 -> `wip/regex-speed` 162da4ef (run 52096629186, full library v44, one runner)
+
+Without the later review fixes. Same hits but for regexes. Open: regex-line-quote, regex-line-alt, regex-book-line-big (Dart), relevance-words.
+
+| query | hits before / after | Dart warm before / after | engine first before / after | all hits before / after | count before / after | Otzaria warm |
+|---|---|---|---|---|---|---|
+| and-common | 130,535 / 130,535 | 6 ms / 7 ms | 5 ms / 5 ms | 50 ms / 49 ms | 27 ms / 27 ms | 9 ms |
+| and-medium | 21,446 / 21,446 | 5 ms / 6 ms | 5 ms / 5 ms | 13 ms / 13 ms | 15 ms / 9 ms | 3 ms |
+| and-rare | 157 / 157 | 7 ms / 8 ms | 4 ms / 4 ms | 7 ms / 6 ms | 12 ms / 4 ms | 6 ms |
+| phrase-common | 69,717 / 69,717 | 14 ms / 15 ms | 13 ms / 13 ms | 74 ms / 73 ms | 73 ms / 73 ms | 24 ms |
+| phrase-medium | 5,316 / 5,316 | 14 ms / 16 ms | 12 ms / 13 ms | 23 ms / 24 ms | 22 ms / 22 ms | 10 ms |
+| phrase-rare | 67 / 67 | 13 ms / 14 ms | 10 ms / 10 ms | 12 ms / 12 ms | 10 ms / 10 ms | 10 ms |
+| dist-ordered-common | 82,895 / 82,895 | 13 ms / 15 ms | 13 ms / 13 ms | 76 ms / 77 ms | 77 ms / 76 ms | 57 ms |
+| dist-ordered-medium | 11,300 / 11,300 | 13 ms / 13 ms | 11 ms / 11 ms | 23 ms / 23 ms | 23 ms / 23 ms | 16 ms |
+| dist-ordered-rare | 68 / 68 | 13 ms / 14 ms | 10 ms / 10 ms | 12 ms / 12 ms | 10 ms / 10 ms | 10 ms |
+| fuzzy2-common | 3,316,425 / 3,316,425 | 42 ms / 42 ms | 40 ms / 39 ms | 147 ms / 142 ms | 76 ms / 73 ms | 64 ms |
+| fuzzy2-medium | 850,549 / 850,549 | 23 ms / 25 ms | 24 ms / 23 ms | 52 ms / 51 ms | 38 ms / 37 ms | 51 ms |
+| fuzzy2-rare | 170,498 / 170,498 | 18 ms / 18 ms | 17 ms / 16 ms | 27 ms / 26 ms | 26 ms / 24 ms | 50 ms |
+| fuzzy2-long-common | 188,106 / 188,106 | 23 ms / 23 ms | 21 ms / 21 ms | 32 ms / 32 ms | 31 ms / 30 ms | 65 ms |
+| fuzzy2-long-rare | 2,289 / 2,289 | 22 ms / 22 ms | 21 ms / 19 ms | 23 ms / 21 ms | 28 ms / 20 ms | 75 ms |
+| regex-common | 1,148,481 / 1,148,481 | 5 ms / 7 ms | 6 ms / 5 ms | 47 ms / 49 ms | 21 ms / 22 ms | n/a |
+| regex-medium | 127,126 / 127,126 | 4 ms / 6 ms | 4 ms / 4 ms | 12 ms / 13 ms | 12 ms / 8 ms | n/a |
+| regex-rare | 404 / 404 | 5 ms / 6 ms | 4 ms / 4 ms | 6 ms / 5 ms | 11 ms / 4 ms | n/a |
+| regex-line-common | 21,724 / 21,724 | 15 ms / 15 ms | 6 ms / 7 ms | 46 ms / 49 ms | 45 ms / 49 ms | n/a |
+| regex-line-medium | 7,844 / 7,844 | 10 ms / 14 ms | 8 ms / 13 ms | 19 ms / 21 ms | 18 ms / 20 ms | n/a |
+| regex-line-rare | 46 / 46 | 5 ms / 7 ms | 4 ms / 5 ms | 5 ms / 6 ms | 4 ms / 5 ms | n/a |
+| regex-line-scan | 2,247,837 / 2,247,837 | 27 ms / 28 ms | 5 ms / 6 ms | 101 ms / 102 ms | 130 ms / 133 ms | n/a |
+| regex-line-alt | 22,331 / 22,331 | 33 ms / 55 ms | 19 ms / 41 ms | 66 ms / 91 ms | 66 ms / 90 ms | n/a |
+| regex-line-gap | 4,117 / 4,117 | 28 ms / 32 ms | 20 ms / 21 ms | 96 ms / 98 ms | 94 ms / 97 ms | n/a |
+| regex-line-words | 307,370 / 307,370 | 137 ms / 123 ms | 16 ms / 17 ms | 189 ms / 195 ms | 193 ms / 200 ms | n/a |
+| regex-line-partial | 2,206 / 2,206 | 13 ms / 16 ms | 9 ms / 11 ms | 27 ms / 29 ms | 27 ms / 29 ms | n/a |
+| regex-line-end | 1,377 / 1,377 | 147 ms / 150 ms | 17 ms / 17 ms | 140 ms / 138 ms | 140 ms / 135 ms | n/a |
+| regex-line-class | 5,315 / 5,315 | 27 ms / 30 ms | 21 ms / 22 ms | 67 ms / 67 ms | 66 ms / 67 ms | n/a |
+| regex-line-long | 671 / 671 | 0.02 min / 0.02 min | 0.02 min / 0.02 min | 0.02 min / 0.02 min | 0.02 min / 0.02 min | n/a |
+| regex-line-quote | 4,953 / 3,923 | 56 ms / 404 ms | 25 ms / 220 ms | 45 ms / 411 ms | 43 ms / 411 ms | n/a |
+| regex-line-letters | 653,269 / 7 | 0.18 min / 885 ms | 0.03 min / 917 ms | 0.03 min / 917 ms | 0.03 min / 908 ms | n/a |
+| same-section-common | 495,270 / 495,270 | 32 ms / 36 ms | 36 ms / 33 ms | 52 ms / 49 ms | 46 ms / 44 ms | 41 ms |
+| same-section-medium | 82,144 / 82,144 | 17 ms / 18 ms | 21 ms / 15 ms | 26 ms / 20 ms | 29 ms / 18 ms | 15 ms |
+| same-section-rare | 278 / 278 | 12 ms / 10 ms | 13 ms / 7 ms | 15 ms / 9 ms | 20 ms / 7 ms | 8 ms |
+| regex-book-word-big | 133,274 / 152,275 | 0.03 min / 689 ms | 0.03 min / 0.02 min | 0.03 min / 0.02 min | 0.03 min / 616 ms | n/a |
+| regex-book-word-small | 969 / 1,415 | 0.03 min / 43 ms | 0.03 min / 0.02 min | 0.03 min / 0.02 min | 0.03 min / 594 ms | n/a |
+| regex-book-words-small | 1,584 / 1,584 | 838 ms / 33 ms | 829 ms / 27 ms | 830 ms / 28 ms | 833 ms / 27 ms | n/a |
+| regex-book-line-big | 29 / 45 | 688 ms / 0.02 min | 666 ms / 622 ms | 667 ms / 623 ms | 660 ms / 602 ms | n/a |
+| regex-book-line-small | 1,584 / 1,584 | 268 ms / 30 ms | 284 ms / 20 ms | 285 ms / 21 ms | 271 ms / 21 ms | n/a |
+| relevance-words-common | 130,535 / 130,535 | 9 ms / 18 ms | 8 ms / 16 ms | 56 ms / 77 ms | 27 ms / 28 ms | n/a |
+| relevance-words-medium | 21,446 / 21,446 | 7 ms / 17 ms | 7 ms / 14 ms | 28 ms / 35 ms | 15 ms / 10 ms | n/a |
+| relevance-words-rare | 157 / 157 | 20 ms / 13 ms | 19 ms / 9 ms | 21 ms / 11 ms | 12 ms / 4 ms | n/a |
+
+
 # Speed of the regexes, v0.3.4 -> engine master 7c5cf81e (run 52087079410, full library v44, one runner)
 
 "Hits" of a line regex are the candidates that go to the text check. The slower ones are being fixed (stage 7 in RELEASE-0.3.5.md).
