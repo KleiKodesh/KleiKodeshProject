@@ -1150,6 +1150,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       v-if="organizerOpen && pdf.pdfDocument.value"
       ref="organizerWindow"
       :document="pdf.pdfDocument.value"
+      :pages-id="saving.pagesId.value"
       :file-name="fileName ?? null"
       :file-path="filePath ?? null"
       :stage-edits="saving.withEditsStaged"

@@ -456,6 +456,25 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
   }
 
+  await check('PDF: pages turned in the organizer stay so, unsaved, when a note is saved in the viewer', async () => {
+    fresh()
+    const [{ turn }] = await readPdf(file), tab = await open()
+    await turnFirst()
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    await addNote('בצד הסידור', 200)
+    await saveKey()
+    await waitFor('the note in the file', async () => (await readPdf(file))[0].notes.includes('בצד הסידור'), 30_000)
+    await sleep(2500)
+    must(await isUnsaved(tab), 'the turned page counts as saved')
+    must((await readPdf(file))[0].turn === turn, 'the page is turned in the file already')
+    await saveOrganizer()
+    await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+    const [after] = await readPdf(file)
+    must(after.turn === (turn + 90) % 360 && after.notes.filter((note) => note === 'בצד הסידור').length === 1, `the file: turned ${after.turn}, notes ${JSON.stringify(after.notes)}`)
+    await closeTab(tab)
+    return `turned ${after.turn}, with the note`
+  }, 180_000)
+
   await check('PDF: a note unsaved and a new tab opened (Ctrl+T): asked first; Cancel stays at the note, "Save" has it in the file', async () => {
     fresh()
     const tab = await open()

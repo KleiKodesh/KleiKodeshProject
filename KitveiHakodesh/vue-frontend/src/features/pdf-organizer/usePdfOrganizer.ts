@@ -17,7 +17,7 @@ function closeSource(doc: PDFDocumentProxy) {
  * of other files), the selection, and undo / redo. Nothing touches the document until the
  * pages are assembled (assemble) and written.
  */
-export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
+export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pagesId: Ref<number>) {
   let nextKey = 1
   let nextSource = PRIMARY_SOURCE + 1
   const sources = shallowRef(new Map<number, OrganizerSource>())
@@ -34,7 +34,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
     list.map((p) => `${p.source}:${p.pageIndex}:${p.rotation}:${p.crop?.join('_') ?? ''}:${p.image ? p.key : ''}`).join(',')
   const dirty = computed(() => signature(pages.value) !== savedSignature)
 
-  /** Start over from the document as it is (on open, and after it was saved and reloaded). */
+  /** Start over from the document as it is (on open, and after these pages were written). */
   function reset(doc: PDFDocumentProxy | null) {
     for (const [id, s] of sources.value) if (id !== PRIMARY_SOURCE) closeSource(s.doc)
     const map = new Map<number, OrganizerSource>()
@@ -50,7 +50,11 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>) {
     redoStack.value = []
     savedSignature = signature(pages.value)
   }
-  watch(document, reset, { immediate: true })
+  watch([document, pagesId] as const, ([doc, id], [, before]) => {
+    // The viewer saved its marks: the pages are the same, and what was done with them here stays, on the document that is open now.
+    if (doc && id === before) sources.value = new Map(sources.value).set(PRIMARY_SOURCE, { id: PRIMARY_SOURCE, doc, name: '' })
+    else reset(doc)
+  }, { immediate: true })
 
   // -- Undo / redo: a snapshot of the page list before each change.
   const clone = (list: OrganizerPage[]) => list.map((p) => ({ ...p }))

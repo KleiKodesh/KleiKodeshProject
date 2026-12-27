@@ -139,6 +139,9 @@ export function usePdfSave(
   }
   /** The document that takes the shown one's place now is the same, saved. */
   let isShowingSaved = false
+  /** Which pages the document shown has: the same number after a save of it, another for any other document. */
+  const pagesId = shallowRef(0)
+  watch(pdf.pdfDocument, () => { if (!isShowingSaved) pagesId.value++ }, { flush: 'sync' })
   /**
    * After a write: the file opened again from the disk, its new document clean, unless something was made since `was`: then the document shown stays,
    * unsaved. `source`: the file's address, or its bytes.
@@ -435,7 +438,7 @@ export function usePdfSave(
     return isStill(was) && !contentDirty.value && pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was))
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, showFileAgain, whenIdle, isShowingSaved: () => isShowingSaved, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, showFileAgain, whenIdle, isShowingSaved: () => isShowingSaved, pagesId, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>

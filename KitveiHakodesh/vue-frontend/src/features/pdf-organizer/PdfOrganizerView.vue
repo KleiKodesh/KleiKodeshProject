@@ -48,6 +48,8 @@ import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
 
 const props = defineProps<{
   document: PDFDocumentProxy
+  /** The same number for another document with the same pages: this one after the viewer saved it (usePdfSave). */
+  pagesId: number
   fileName: string | null
   filePath: string | null
   /** Runs the page editor with the viewer's unsaved marks / notes / outline staged in, so a built file keeps them. */
@@ -56,7 +58,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: []; dirty: [value: boolean]; attention: []; writing: [isWriting: boolean] }>()
 
 const hostWindow = useHostWindow()
-const organizer = usePdfOrganizer(toRef(props, 'document'))
+const organizer = usePdfOrganizer(toRef(props, 'document'), toRef(props, 'pagesId'))
 // The viewer's close / leave guard needs to know there are unsaved page changes here.
 watch(organizer.dirty, (value) => emit('dirty', value), { immediate: true })
 onBeforeUnmount(() => emit('dirty', false))
