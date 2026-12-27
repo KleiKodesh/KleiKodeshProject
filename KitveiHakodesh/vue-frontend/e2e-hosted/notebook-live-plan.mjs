@@ -31,10 +31,12 @@ const SCENARIOS = {
   'field-typing': { rig: '--field-typing', minutes: 12 },
   // SEQ captions show their new number at once after an edit above them, both views
   'field-counters': { rig: '--field-counters', minutes: 12 },
+  // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
+  'find-expression': { rig: '--find-expression', minutes: 12 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
-  // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text
-  'replace-speed': { rig: `--replace-speed ${sample} --profile "$env:RUNNER_TEMP/replace.cpuprofile"`, after: `monaco-replace-speed.mjs ${sample} $monaco`, chromium: true, names: true, minutes: 20 },
+  // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
+  'replace-speed': { rig: `--replace-speed ${sample} --cases "$env:REPLACE_CASES" --profile "$env:RUNNER_TEMP/replace.cpuprofile"`, after: `monaco-replace-speed.mjs ${sample} $monaco "$env:REPLACE_CASES"`, chromium: true, names: true, minutes: 40 },
   // timing: every small command on 50,000 paragraphs, where the user stands (command_speed_filter: only the commands it matches)
   ...Object.fromEntries(['flow-start', 'flow-middle', 'flow-end', 'pages-start', 'pages-middle', 'pages-end'].map((place) => [`command-speed-${place}`, {
     before: `monaco-command-speed.mjs ${place} $monaco "$env:RUNNER_TEMP/monaco-command-speed.json"`,

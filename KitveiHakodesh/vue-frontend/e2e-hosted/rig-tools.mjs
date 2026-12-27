@@ -8,6 +8,7 @@ import { runViewSwitch } from './view-switch-scenario.mjs'
 import { runUndoRedraw } from './undo-redraw-scenario.mjs'
 import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
+import { runFindExpression } from './find-expression-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -16,6 +17,7 @@ export const EDITOR_SCENARIOS = {
   'undo-redraw': runUndoRedraw,
   'field-typing': runFieldTyping,
   'field-counters': runFieldCounters,
+  'find-expression': runFindExpression,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */

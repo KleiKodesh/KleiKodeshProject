@@ -1,5 +1,8 @@
 {
   "unsavedDesc": "The changes were not saved and will be lost if you close.",
+  "replaceRunningTitle": "Replace is still running",
+  "replaceRunningDesc": "Do you want to stop it? If you do, nothing will be replaced.",
+  "replaceRunningStop": "Stop",
   "unsavedTitle": "Unsaved changes",
   "closeWithoutSaving": "Don't save",
   "save": "Save"

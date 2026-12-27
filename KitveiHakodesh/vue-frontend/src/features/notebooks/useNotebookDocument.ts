@@ -38,8 +38,8 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewNoteText, type FastDocViewSaveResult,
+  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewStop, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
 
@@ -185,6 +185,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   const sentUpTo = (count: number) => { typedSent.value = Math.max(typedSent.value, count) }
   /** Edits given and not answered yet (an Enter, a paste, bold): in no file, so unsaved, from the moment they are made. */
   const editsWaiting = ref(0)
+  /** The replaces among them: they have no limit of time. */
+  let replacesWaiting = 0
+  const isReplace = (action: FastDocViewEditAction) => action.action === 'replacePlain' || action.action === 'replaceEach'
   const hasUnsaved = () => hasUnsavedEdits.value || editsWaiting.value > 0 || typed.value > typedSent.value
   /** Drawn edits that failed: what they drew is gone, and the user was told. */
   let editsLost = 0
@@ -206,9 +209,22 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /** Edits given by any view so far: a text asked for before one is older than what it leaves in the cache. */
   let editsGiven = 0
 
+  /** Queued and not begun. */
+  let waiting = 0
+  /** The find step under way: one match of an expression may take any time, so what is queued behind it ends it (it answers with what it has, and the find goes on after). */
+  let findStep: string | null = null
+  function endFindStep(): void {
+    if (!findStep) return
+    fastDocViewStop(findStep).catch((error: unknown) => console.error('[notebook] ending a find step failed', error))
+    findStep = null
+  }
+
   /** Runs `work` after every edit queued before it. */
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = queue.then(work, work)
+    waiting++
+    endFindStep()
+    const begin = () => { waiting--; return work() }
+    const run = queue.then(begin, begin)
     queue = run.catch(() => undefined)
     return run
   }
@@ -792,6 +808,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const waited = { view, touched: [] as number[] }
     if (place) waitingEdits.add(waited)
     editsWaiting.value++
+    if (isReplace(action)) replacesWaiting++
+    const asked = action
     return enqueue(async () => {
       waitingEdits.delete(waited)
       if (!drawn) editTiming(`waited in the edit queue ${action.action}`, queued)
@@ -826,6 +844,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         throw error
       } finally {
         editsWaiting.value--
+        if (isReplace(asked)) replacesWaiting--
         if (drawn) view.ahead--
         // the file has caught up with this view: drawn whole when another view's edit changed blocks meanwhile
         if (view.ahead === 0 && view.stale && views.has(view) && summary.value)
@@ -1217,9 +1236,16 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : { texts: [], marks: [], nextBlock: -1, reachedEnd: true })
   }
 
-  /** A step of the page's own find for a plain text, searched in the service (in the same queue as `find`). */
-  function findPlain(find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) {
-    return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, find, ...range))).value : { places: [], nextBlock: -1 })
+  /** A step of the page's own find, searched in the service (in the same queue as `find`). */
+  function findPlain(find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore]) {
+    const [fromBlock, fromOffset, endBlock, endOffset, limit, more] = range
+    return enqueue(async () => {
+      if (!summary.value) return { places: [], nextBlock: -1 }
+      const stopId = findStep = `find-${crypto.randomUUID()}`
+      const step = onOpenCopy((id) => fastDocViewFindPlain(id, find, fromBlock, fromOffset, endBlock, endOffset, limit, { ...more, stopId }))
+      if (waiting > 0) endFindStep()
+      try { return (await step).value } finally { if (findStep === stopId) findStep = null }
+    })
   }
 
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
@@ -1243,10 +1269,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, endFindStep, findTexts, settled,
     filePath: () => path,
     afterPendingSave,
     isSaved: () => !hasUnsaved() && !pendingSave,
+    isReplacing: () => replacesWaiting > 0,
     opens: () => opens,
   }
 }
@@ -1328,6 +1355,8 @@ export function useNotebookDocument() {
     drawLocally: (first: number, removed: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, texts),
     isSaved: () => shared.value?.isSaved() ?? true,
+    /** A replace is asked for and not over: what is asked after it waits. */
+    isReplacing: () => shared.value?.isReplacing() ?? false,
     save: (ready?: Promise<unknown>) => shared.value?.save(ready) ?? Promise.resolve(ready).then(() => {}),
     /** Whether the file holds every edit now. */
     saveHeld: async (ready?: Promise<unknown>) => await (shared.value?.saveHeld(ready) ?? ready) === 'written',
@@ -1358,7 +1387,8 @@ export function useNotebookDocument() {
     find: (options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number) =>
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),
     findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
-    findPlain: (find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number]) => shared.value?.findPlain(find, ...range) ?? Promise.resolve({ places: [], nextBlock: -1 }),
+    findPlain: (find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore]) => shared.value?.findPlain(find, ...range) ?? Promise.resolve({ places: [], nextBlock: -1 }),
+    endFindStep: () => shared.value?.endFindStep(),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {
