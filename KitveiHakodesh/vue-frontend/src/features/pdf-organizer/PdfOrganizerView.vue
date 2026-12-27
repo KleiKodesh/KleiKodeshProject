@@ -35,6 +35,7 @@ import PdfReadOnlyDialog from '@/features/pdf-reader/PdfReadOnlyDialog.vue'
 import { usePdfReadOnlyPrompt } from '@/features/pdf-reader/usePdfReadOnlyPrompt'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useAskBeforeClose } from '@/composables/detachedWindow/useAskBeforeClose'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { pickLocalFilePath, openLocalFile, writePdfFile } from '@/webview-host/bridge'
@@ -335,12 +336,7 @@ async function saveAndClose() {
   confirmClose.value = false
   if (await save()) emit('close')
 }
-// The window's own close button: the browser's "leave?" question while there are changes.
-useEventListener(hostWindow, 'beforeunload', (e: BeforeUnloadEvent) => {
-  if (!organizer.dirty.value) return
-  e.preventDefault()
-  e.returnValue = ''
-})
+useAskBeforeClose(() => organizer.dirty.value, requestClose)
 
 // -- Keyboard
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
