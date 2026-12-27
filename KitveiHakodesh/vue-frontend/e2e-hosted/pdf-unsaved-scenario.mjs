@@ -14,6 +14,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SAMPLE = 'word-math/math-v2.pdf'
 const sleep = (ms) => new Promise((go) => setTimeout(go, ms))
+/** What failed is told with the step it was. */
+const step = (name, work) => work.catch((error) => { throw new Error(`${name}: ${error.message}`) })
 const must = (is, why) => { if (!is) throw new Error(why) }
 
 /** Each page's turn, and the texts of the notes on them, as the file on the disk has them. */
@@ -39,6 +41,23 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
   // (no library on these machines: the app says so over the page's top till the user closes it, ServiceUnavailableBanner.vue)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const dialog = page.locator('.dlg-btn:visible')
+  /**
+   * The windows that show the organizer now. Looked for by what they show, not taken from the event of a new page: the app's host puts the page's
+   * popup into a window of its own (AppViewerPopup.cs), and the page told of first need not be the one that stays.
+   */
+  async function organizers() {
+    const found = []
+    for (const one of page.context().browser().contexts().flatMap((context) => context.pages()))
+      if (one !== page && !one.isClosed() && await one.locator('.card[data-index="0"]').count().catch(() => 0)) found.push(one)
+    return found
+  }
+  async function openOrganizer() {
+    await page.keyboard.press('KeyG')                                    // (its button may be in the bar's menu: shortcutRegistry.ts pdf organizer)
+    return waitFor('the organizer', async () => (await organizers())[0], 30_000).catch((error) => {
+      const pages = page.context().browser().contexts().flatMap((context) => context.pages()).map((one) => `${one === page ? 'the app, ' : ''}${one.isClosed() ? 'closed' : one.url()}`)
+      throw new Error(`${error.message}; the pages: ${pages.join(' | ')}`)
+    })
+  }
   const isOpen = (id) => page.evaluate((i) => window.__khTest.tabStore.tabs.some((one) => one.id === i), id)
 
   /** The file opened, and its first page drawn. */
@@ -50,7 +69,7 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
   }
   /** A note's box opened on the first page, `down` from its top, and `text` typed in it. */
   async function typeNote(text, down = 60) {
-    await button(page, reader.map((l) => l.notes.tool)).click({ timeout: 15_000 })
+    await step('the note tool', button(page, reader.map((l) => l.notes.tool)).click({ timeout: 15_000 }))
     const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
     await page.mouse.click(box.x + box.width / 2, box.y + down)
     await page.locator('.kk-note-box textarea').fill(text, { timeout: 15_000 })
@@ -60,8 +79,8 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
   async function change(text) {
     const tab = await open()
     await addNote(text)
-    const [window] = await Promise.all([page.context().waitForEvent('page', { timeout: 30_000 }), page.keyboard.press('KeyG')])      // (its button may be in the bar's menu: shortcutRegistry.ts pdf organizer)
-    await window.locator('.card[data-index="0"]').click({ timeout: 30_000 })
+    const window = await openOrganizer()
+    await step('the first page in the organizer', window.locator('.card[data-index="0"]').click({ timeout: 30_000 }))
     await button(window, organizer.map((l) => l.rotateRight)).click({ timeout: 15_000 })
     await waitFor('unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
     return tab
@@ -107,7 +126,7 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
     must(unsaved.join() === beside, `unsaved: ${unsaved}, not ${beside} alone`)
     const shown = await page.evaluate(async () => { const { pdfDocument } = window.__khPdfViewer, first = await pdfDocument.getPage(1); return { isOld: pdfDocument === window.__rigOldPdf, turn: first.rotate, notes: (await first.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean) } })
     must(!shown.isOld && shown.turn === turn && JSON.stringify(shown.notes) === JSON.stringify(notes), `the viewer shows ${JSON.stringify(shown)}, the file ${JSON.stringify({ turn, notes })}`)
-    must(page.context().pages().every((one) => one === page || one.isClosed()), 'the organizer stayed open over the document given up')
+    must((await organizers()).length === 0, 'the organizer stayed open over the document given up')
     must(before.equals(fs.readFileSync(file)), 'the file changed')
     await page.evaluate((all) => window.__khTest.tabStore.closeTabs(all), [tab, beside])
     await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })
@@ -286,8 +305,8 @@ export async function runPdfUnsaved({ page, check, waitFor, root, localFileHost 
 
   await check('PDF: a note still in its box when the organizer saves is saved; the viewer takes no input meanwhile, and says so when it takes long', async () => {
     const tab = await open()
-    const [window_] = await Promise.all([page.context().waitForEvent('page', { timeout: 30_000 }), page.keyboard.press('KeyG')])
-    await window_.locator('.card[data-index="0"]').click({ timeout: 30_000 })
+    const window_ = await openOrganizer()
+    await step('the first page in the organizer', window_.locator('.card[data-index="0"]').click({ timeout: 30_000 }))
     await button(window_, organizer.map((l) => l.rotateRight)).click({ timeout: 15_000 })
     await waitFor('unsaved', () => isUnsaved(tab), 10_000)
     await typeNote('עדיין בתיבה', 200)
