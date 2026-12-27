@@ -196,6 +196,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             await _buildGate.WaitAsync(ct);
             try
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 current = _index;
                 if (current is not null) return current;
                 // Run the (potentially slow) build on a thread-pool thread so we
@@ -391,7 +392,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             // Reset and rebuild: dispose the stale index, clear state, kick off a fresh build.
             _ = Task.Run(async () =>
             {
-                try { await ReindexAsync(CancellationToken.None, "live update failed: " + message); }
+                try { await ReindexAsync(CancellationToken.None, "live update failed: " + message, fullCrawl: false); }
                 catch (Exception rebuildEx)
                 {
                     _log(LocalFileIndexLogLevel.Error, "[LocalFileIndex] Rebuild after live-update failure failed", rebuildEx);
@@ -703,6 +704,7 @@ public sealed class LocalFileIndexCoordinator : IDisposable
                 detached = index;
                 _index = null;
                 _buildTask = null;
+                _buildIsFullCrawl = false;
             }
 
             // Disposed while still holding the build gate, so a concurrent search's rebuild
@@ -719,24 +721,43 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     }
 
     /// <summary>
-    /// Wipe the index and trigger a full rebuild. Fire-and-forget — the rebuild
-    /// runs in the background; searches meanwhile wait only for the new index to open.
+    /// The user's reset: crawl every drive in full, whatever the saved journal cursors say. Fire-and-forget — the crawl
+    /// runs in the background; searches meanwhile see the files indexed before.
     /// </summary>
+    public Task ReindexAsync(CancellationToken ct) => ReindexAsync(ct, "reindex requested", fullCrawl: true);
+
+    // A reset asked for while a journal catch-up was running: it starts when that build ends.
+    private int _fullCrawlQueued;
+
+    // The current build crawls everything from the start (a reset's build). Under _buildGate.
+    private bool _buildIsFullCrawl;
+
+    private volatile bool _disposed;
+
+    /// <summary>Reopens the index and reruns its build in the background: a journal catch-up per drive (a full crawl where
+    /// that is impossible), or always a full crawl when <paramref name="fullCrawl"/>.</summary>
     /// <param name="reason">Why, for the log and the status (<see cref="LastBuildReason"/>).</param>
-    public async Task ReindexAsync(CancellationToken ct, string reason = "reindex requested")
+    private async Task ReindexAsync(CancellationToken ct, string reason, bool fullCrawl)
     {
         // Dispose the current index so the writer lock is released, then rebuild.
         await _buildGate.WaitAsync(ct);
         try
         {
+            if (_disposed) return;
             var oldBuild = _buildTask;
             bool buildRunning = oldBuild is not null && !oldBuild.IsCompleted;
 
-            // A reindex only reruns Build (journal catch-up, else full crawl per drive), which is
-            // exactly what a running build already does: drop the request. Never cancelling and
-            // restarting also means repeated triggers cannot loop.
+            // A build already runs: a catch-up is what it does, so that request is dropped. Never cancelling and
+            // restarting also means repeated triggers cannot loop. A reset is dropped only when that build crawls
+            // everything from the start (a reset's); otherwise it runs once, after it.
             if (buildRunning)
             {
+                if (fullCrawl && !_buildIsFullCrawl)
+                {
+                    if (Interlocked.Exchange(ref _fullCrawlQueued, 1) == 0)
+                        _ = RunQueuedFullCrawlAsync(oldBuild!, reason);
+                    return;
+                }
                 _log(LocalFileIndexLogLevel.Information, "[LocalFileIndex] build already running - reindex request ignored: " + reason, null);
                 return;
             }
@@ -749,6 +770,12 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             lock (_useLock) { old = _index; _index = null; _generation++; }
             old?.Dispose();
             _buildTask = null;
+            _buildIsFullCrawl = false;
+            if (fullCrawl)
+            {
+                LocalFileIndex.RequireFullCrawl(IndexPath);
+                _buildIsFullCrawl = true;
+            }
             // Stale the moment the index it described is gone. The rebuild republishes as
             // it crawls; until then the status carries no detail, only "building".
             _buildStatusMessage = null;
@@ -765,6 +792,15 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             try { await EnsureIndexAsync(CancellationToken.None); }
             catch (Exception ex) { _log(LocalFileIndexLogLevel.Error, "[LocalFileIndex] Rebuild after reindex failed", ex); }
         });
+    }
+
+    private async Task RunQueuedFullCrawlAsync(Task runningBuild, string reason)
+    {
+        try { await runningBuild; } catch { /* reported by the build itself */ }
+        Volatile.Write(ref _fullCrawlQueued, 0);
+        try { await ReindexAsync(CancellationToken.None, reason, fullCrawl: true); }
+        catch (ObjectDisposedException) { /* shut down meanwhile */ }
+        catch (Exception ex) { _log(LocalFileIndexLogLevel.Error, "[LocalFileIndex] Queued reset failed", ex); }
     }
 
     /// <summary>A crawled index is on disk (see <see cref="LocalFileIndex.IsBuilt"/>).</summary>
@@ -791,6 +827,8 @@ public sealed class LocalFileIndexCoordinator : IDisposable
 
     public void Dispose()
     {
+        // First: a queued reset wakes when the build below is cancelled, and must not open the index again.
+        _disposed = true;
         Volumes.Dispose();
         try { _buildCts?.Cancel(); } catch (ObjectDisposedException) { }
         // Let a running build reach its next cancellation check before the writer is closed

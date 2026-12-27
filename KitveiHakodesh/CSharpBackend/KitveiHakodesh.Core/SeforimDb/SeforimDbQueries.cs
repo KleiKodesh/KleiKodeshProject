@@ -2751,6 +2751,17 @@ namespace KitveiHakodesh.Core.SeforimDb
             return rows;
         }
 
+        /// <summary>Whether the library has a book of exactly this title. Opened with the corpus read policy.</summary>
+        internal static bool HasBookTitled(string databasePath, string title)
+        {
+            using var connection = SqliteConnectionFactory.OpenCorpusRead(databasePath);
+            using var command = connection.CreateCommand();
+            command.CommandText = SeforimDbSqlStrings.GetBookIdByExactTitle;
+            command.Parameters.AddWithValue("@title", title);
+            using var reader = command.ExecuteReader();
+            return reader.Read();
+        }
+
         // ── Line anchors (SeforimDbLineAnchorLookup.cs) ──────────────────────────────────
 
         /// <summary>The lines of bookId in [fromIndex, toIndex], in index order, streamed: (lineIndex

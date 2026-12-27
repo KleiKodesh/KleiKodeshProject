@@ -10,6 +10,7 @@ import {
 } from '@iconify-prerendered/vue-fluent'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import type { Workspace } from '@/stores/workspaceStore'
+import { switchWorkspaceAndReload } from '@/stores/switchWorkspaceAndReload'
 
 const hostWindow = useHostWindow()
 
@@ -290,10 +291,7 @@ async function switchTo(id: string) {
     emit('close')
     return
   }
-  await wsStore.switchWorkspace(id)
-  // The whole page, on purpose (not this window): every window's tabs belong to the workspace, and the
-  // page host closes and reopens its windows across a reload (PageReloading).
-  window.location.reload()
+  await switchWorkspaceAndReload(id)
 }
 
 async function confirmDelete(id: string) {

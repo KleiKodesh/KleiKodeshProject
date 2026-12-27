@@ -10,6 +10,8 @@ import concurrent.futures, os, re, shutil, subprocess, sys, tempfile, time
 MINUTES = 10
 # name, what follows it, the line its end is known by; the longest first (seconds in run 52015914570: 23, 22, 14, 13, the others 1 to 2)
 SELFTESTS = [
+    # The file index follows the NTFS journal on the runner's own system drive: renames, moves, deletes, closed and live (issue #461)
+    ('--file-index-journal-selftest', [], 'file-index journal selftest: PASS'),
     # The full-text index on small synthetic libraries: the index folder shared with a second process (the engine's update lock, a reset in place, another
     # library's commit, read-only), book order, Otzaria's index used for Otzaria's library (same lines as the own index, windows for shown rows only, updates), scopes, notes books
     ('--fts-shared-selftest', [], 'fts shared-folder selftest: PASS'),

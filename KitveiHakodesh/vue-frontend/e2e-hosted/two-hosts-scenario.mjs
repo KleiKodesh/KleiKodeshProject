@@ -38,11 +38,19 @@ export async function runTwoHostsChecks({ page: app, check, waitFor, root, log, 
       return `${Date.now() - t0} ms`
     })
     await check(`two hosts: a setting and the theme changed in the ${from} show in the ${to}`, async () => {
-      const [size, theme] = from === 'app' ? [133, 'default-dark'] : [121, 'default-light']
+      const [spacing, theme, size] = from === 'app' ? [1.9, 'default-dark', 133] : [1.4, 'default-light', 121]
       const t0 = Date.now()
-      await source.evaluate(([s, t]) => { window.__khTest.settingsStore.fontSize = s; window.__khTest.themeStore.themePreset = t }, [size, theme])
-      await waitFor('the values', () => target().evaluate(([s, t]) => window.__khTest.settingsStore.fontSize === s && window.__khTest.themeStore.themePreset === t, [size, theme]), 10_000, 50)
-      return `${Date.now() - t0} ms`
+      await source.evaluate(([l, t, s]) => {
+        const { settingsStore, themeStore } = window.__khTest
+        settingsStore.fontSize = s
+        settingsStore.linePadding = l
+        themeStore.themePreset = t
+      }, [spacing, theme, size])
+      await waitFor('the values', () => target().evaluate(([l, t]) => window.__khTest.settingsStore.linePadding === l && window.__khTest.themeStore.themePreset === t, [spacing, theme]), 10_000, 50)
+      const ms = Date.now() - t0
+      // The Word pane keeps a text size of its own (settingsStore SETTINGS_FONT_SIZE); saved before the line spacing, it would be here by now.
+      must(await target().evaluate((s) => window.__khTest.settingsStore.fontSize !== s, size), `the text size of the ${from} reached the ${to}`)
+      return `${ms} ms, each its own text size`
     })
   }
 

@@ -136,8 +136,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         /// <summary>
         /// Queries the current journal state and returns a cursor pointing to the
-        /// end of the journal (i.e. "no changes yet"). Call this after a full MFT
-        /// build to establish the baseline for future incremental updates.
+        /// end of the journal (i.e. "no changes yet"). Call this before a full
+        /// crawl reads: what changes while it runs is then replayed.
         /// </summary>
         public static Cursor GetCurrentCursor(char driveLetter)
         {
@@ -405,6 +405,22 @@ namespace KitveiHakodesh.Core.LocalFiles
         public static string CursorPath(string indexPath, char driveLetter)
             => Path.Combine(indexPath, $"usn_cursor_{char.ToUpper(driveLetter)}.bin");
 
+        /// <summary>Written after the position. A cursor without it (or with another) is not used, so the drive is crawled in
+        /// full once: before 2, new and renamed files were dropped while the cursor moved past them (issue #461).</summary>
+        private const int CursorVersion = 2;
+
+        private const int CursorFileBytes = 8 + 8 + 4;
+
+        /// <summary>Cheap check that a cursor file is one this version saved (an older or a forgotten one is shorter).</summary>
+        internal static bool IsCursorFileCurrent(string path) => new FileInfo(path).Length == CursorFileBytes;
+
+        /// <summary>Empties a drive's saved cursor, if it has one: the next build crawls that drive in full.</summary>
+        internal static void ForgetCursor(string indexPath, char driveLetter)
+        {
+            string path = CursorPath(indexPath, driveLetter);
+            if (File.Exists(path)) File.WriteAllBytes(path, Array.Empty<byte>());
+        }
+
         public static void SaveCursor(string indexPath, char driveLetter, Cursor cursor)
         {
             string path = CursorPath(indexPath, driveLetter);
@@ -412,11 +428,12 @@ namespace KitveiHakodesh.Core.LocalFiles
             {
                 w.Write(cursor.JournalId);
                 w.Write(cursor.NextUsn);
+                w.Write(CursorVersion);
             }
         }
 
         /// <summary>
-        /// Loads the saved cursor. Returns false if no cursor file exists
+        /// Loads the saved cursor. Returns false if no cursor file of this <see cref="CursorVersion"/> exists
         /// (first run — caller should do a full MFT build).
         /// </summary>
         public static bool TryLoadCursor(string indexPath, char driveLetter, out Cursor cursor)
@@ -430,8 +447,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     cursor.JournalId = r.ReadUInt64();
                     cursor.NextUsn   = r.ReadInt64();
+                    return r.ReadInt32() == CursorVersion;   // an older file ends here: the read throws
                 }
-                return true;
             }
             catch { return false; }
         }

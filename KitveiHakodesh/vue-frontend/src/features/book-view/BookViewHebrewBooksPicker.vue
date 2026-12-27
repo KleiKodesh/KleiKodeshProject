@@ -67,11 +67,18 @@ function isOther(event: MouseEvent): boolean {
         </div>
       </template>
 
-      <button v-if="talmudPdfPath" class="hb-card" :title="talmudPdfPath" @click="openTalmud(isOther($event))">
-        <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
+      <button v-if="talmudPdfPath" class="hb-card talmud" :title="talmudPdfPath" @click="openTalmud(isOther($event))">
+        <span class="hb-title-line">
+          <IconCheckmarkCircle16Filled class="hb-on-disk" :title="$t('bookView.hebrewBooks.onDisk')" :aria-label="$t('bookView.hebrewBooks.onDisk')" />
+          <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
+          <span class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
+        </span>
       </button>
-      <button v-else-if="talmudPdfDownloadable" class="hb-card" @click="emit('picked'); emit('download-talmud')">
-        <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
+      <button v-else-if="talmudPdfDownloadable" class="hb-card talmud" @click="emit('picked'); emit('download-talmud')">
+        <span class="hb-title-line">
+          <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
+          <span class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
+        </span>
         <span class="hb-meta">{{ $t('bookView.hebrewBooks.talmudNotOnDisk') }}</span>
       </button>
 
@@ -94,7 +101,8 @@ function isOther(event: MouseEvent): boolean {
               :aria-label="$t('bookView.hebrewBooks.onDisk')"
             />
             <span class="hb-title">{{ edition.title }}</span>
-            <span v-if="edition.isBest" class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
+            <!-- One recommendation in the list: the tractate's scan, when it is offered. -->
+            <span v-if="edition.isBest && !talmudPdfPath && !talmudPdfDownloadable" class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
             <span v-if="!edition.isCertain" class="hb-pill">{{ $t('bookView.hebrewBooks.possibleMatch') }}</span>
           </span>
           <span v-if="detailsFor(edition)" class="hb-meta">{{ detailsFor(edition) }}</span>
@@ -169,6 +177,19 @@ function isOther(event: MouseEvent): boolean {
 }
 .hb-card:hover {
   background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+/* Otzaria's tractate: an offer that stands out, not a heading over the list. */
+.hb-card.talmud {
+  min-height: 32px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
+}
+.hb-card.talmud:hover {
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+}
+.hb-card.talmud .hb-meta,
+.hb-card.talmud .hb-pill {
+  font-weight: 400;
 }
 .hb-card.shown {
   box-shadow: inset -2px 0 0 var(--accent-color);

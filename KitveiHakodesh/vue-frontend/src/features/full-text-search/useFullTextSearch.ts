@@ -381,7 +381,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       // chronology: author year -> work -> era folder -> library order) and the hits then sort by
       // their book's rank, stable, so lines within a book stay in document order. A notes book
       // sorts with its source. Guard against a newer pick landing while we awaited.
-      const picked = sortOrder.value
+      // ('printPlace' is the DT search's own, never offered here)
+      const picked = sortOrder.value as Exclude<FullTextSearchSortOrder, 'relevance' | 'printPlace'>
       const distinct = [...new Set(streamedOrder.map((r) => sourceBookOf(r.bookId)))]
       const ordered = await orderBooks(distinct, picked)
       if (sortOrder.value !== picked) return
