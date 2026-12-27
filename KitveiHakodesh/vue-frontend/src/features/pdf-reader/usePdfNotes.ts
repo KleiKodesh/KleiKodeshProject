@@ -71,6 +71,10 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
   const draft = shallowRef<{ pageIndex: number; rect: number[] } | null>(null)
   /** The note box: a note's key, or the draft's. */
   const box = shallowRef<{ key: string } | null>(null)
+  /** What is typed in it: unsaved like the notes themselves. */
+  const boxText = ref('')
+  watch(box, (open) => { boxText.value = (open && noteOf(open.key)?.text) || '' }, { flush: 'sync' })
+  const isTyping = computed(() => !!box.value && boxText.value.trim() !== (noteOf(box.value.key)?.text ?? ''))
   /** The card: shown on hover, pinned by a click. */
   const card = shallowRef<{ key: string; pinned: boolean } | null>(null)
   const noteMode = ref(false)
@@ -80,7 +84,7 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
   let loadingAll: Promise<void> | null = null
   let nextId = 0
 
-  const dirty = computed(() => notes.value.some((n) => (n.ref ? n.deleted || n.text !== n.fileText : !n.deleted)))
+  const dirty = computed(() => isTyping.value || notes.value.some((n) => (n.ref ? n.deleted || n.text !== n.fileText : !n.deleted)))
 
   watch(pdf.pdfDocument, () => {
     notes.value = []
@@ -363,6 +367,9 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
     else deleteNote(b.key)
   }
 
+  /** The box closed, what was typed in it kept (as a click elsewhere does). */
+  const finishBox = () => closeBox(boxText.value)
+
   /** The note with this key (the draft too). */
   function noteOf(key: string): { key: string; text: string; date: Date | null; author?: string } | null {
     if (key === DRAFT_KEY) return draft.value ? { key, text: '', date: null } : null
@@ -402,8 +409,8 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
   }
 
   return {
-    notes: visible, dirty, noteMode, setNoteMode, toggleNoteMode, draft, box, card, layoutTick,
-    loadAll, noteAtSelection, noteAtPoint, pin, openEdit, closeBox, deleteNote, noteOf, bubbleEl, stage, unsavedText,
+    notes: visible, dirty, noteMode, setNoteMode, toggleNoteMode, draft, box, boxText, card, layoutTick,
+    loadAll, noteAtSelection, noteAtPoint, pin, openEdit, closeBox, finishBox, deleteNote, noteOf, bubbleEl, stage, unsavedText,
     closeCard: () => { card.value = null },
   }
 }

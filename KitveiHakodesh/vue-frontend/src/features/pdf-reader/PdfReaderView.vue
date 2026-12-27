@@ -418,11 +418,9 @@ let organizerReopening: Promise<void> | undefined
 const organizerWrites = ref(false)
 const isWaitShown = ref(false)
 const { start: showWaitSoon, stop: hideWait } = useTimeoutFn(() => { isWaitShown.value = true }, 800, { immediate: false })
-const notesOverlay = ref<InstanceType<typeof PdfNotesOverlay> | null>(null)
 async function onOrganizerWriting(isWriting: boolean) {
   if (isWriting) {
-    if (notes.box.value) notesOverlay.value?.save()      // (as a click elsewhere does)
-    pdf.editManagers.getUiManager()?.unselectAll()       // (a text or a drawing not finished becomes a mark)
+    saving.finishEditing()
     organizerWrites.value = true
     showWaitSoon()
     return
@@ -633,6 +631,7 @@ if (props.tabId) {
     },
     asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
+      saving.finishEditing()
       await organizerReopening?.catch(() => {})      // (its file is written already, and holds the marks still told of as unsaved)
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
       // Its file already holds the viewer's marks, notes and outline (staged into the build): nothing is left to save.
@@ -1059,7 +1058,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
     <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
       <PdfEditToolbar v-if="editBarVisible" ref="editBar" :editing="editing" :regions="regionTools" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
-      <PdfNotesOverlay ref="notesOverlay" :notes="notes" :area="root" />
+      <PdfNotesOverlay :notes="notes" :area="root" />
       <ReadingSearchBar
         history-key="pdf-reader-search"
         :visible="searchVisible"

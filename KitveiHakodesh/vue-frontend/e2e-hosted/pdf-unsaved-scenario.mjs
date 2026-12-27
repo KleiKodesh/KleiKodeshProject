@@ -26,7 +26,7 @@ async function readPdf(file) {
     const pages = []
     for (let i = 1; i <= document.numPages; i++) {
       const page = await document.getPage(i)
-      pages.push({ turn: page.rotate, notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length })
+      pages.push({ turn: page.rotate, notes: (await page.getAnnotations()).map((one) => one.contentsObj?.str).filter(Boolean), drawings: (await page.getAnnotations()).filter((one) => one.subtype === 'Ink').length, texts: (await page.getAnnotations()).filter((one) => one.subtype === 'FreeText').map((one) => one.contentsObj?.str) })
     }
     return pages
   } finally { await document.loadingTask.destroy() }
@@ -90,6 +90,15 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await page.locator('.kk-note-box textarea').fill(text, { timeout: 15_000 })
   }
   async function addNote(text, down) { await typeNote(text, down); await page.keyboard.press('Enter') }
+  async function drawLine() {
+    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 15 } })       // (ink)
+    await page.locator('.pdfViewer .page[data-page-number="1"] .annotationEditorLayer.inkEditing').waitFor({ timeout: 15_000 })
+    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
+    await page.mouse.move(box.x + 80, box.y + 220)
+    await page.mouse.down()
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + 80 + i * 12, box.y + 220 + (i % 2) * 14)
+    await page.mouse.up()
+  }
   /** The file opened, a note `text` put on its first page, and the page turned in the organizer. */
   async function change(text) {
     const tab = await open()
@@ -164,7 +173,8 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await turnFirst()
     await waitFor('unsaved', () => page.evaluate((i) => window.__khTest.bookViewStore.unsavedTabIds().includes(i), tab), 10_000)
     await page.keyboard.press('KeyG')
-    await inOrganizer((window) => step('the answer', window.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 })))
+    // (the click is not told to be over when the window goes with it)
+    await inOrganizer((window) => step('the answer', window.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 15_000 }).catch((error) => { if (!/has been closed/.test(error.message)) throw error })))
     await waitFor('the organizer closed', async () => await organizersOpen() === 0, 15_000)
     must(asksOfBrowser === 0, 'the browser asked again')
     await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
@@ -215,12 +225,7 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await saveKey()
     await waitFor('the save writing', async () => await heldWrites() === 1, 30_000)
     await addNote('בזמן השמירה', 160)
-    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 15 } })       // (ink)
-    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
-    await page.mouse.move(box.x + 80, box.y + 220)
-    await page.mouse.down()
-    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + 80 + i * 12, box.y + 220 + (i % 2) * 14)
-    await page.mouse.up()
+    await drawLine()
     await release()
     await waitFor('the first note in the file', async () => (await readPdf(file))[0].notes.includes('לפני השמירה'), 30_000)
     await sleep(3000)                                    // (a reopening of the file would be over)
@@ -509,6 +514,46 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
     await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.closeTabs(tabStore.tabs.map((one) => one.id)) })
     return JSON.stringify(notes)
   }, 60_000)
+
+  await check('PDF: a note still in its box counts as unsaved: closed by a key, it is asked about', async () => {
+    fresh()
+    const tab = await open()
+    await typeNote('עוד לא סגורה', 200)
+    must(await isUnsaved(tab), 'counts as saved')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 5_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    must((await readPdf(file))[0].notes.includes('עוד לא סגורה'), 'the note is not in the file')
+    return 'asked, saved with the note'
+  }, 180_000)
+
+  await check('PDF: a text still being typed on the page counts as unsaved', async () => {
+    fresh()
+    const tab = await open()
+    await page.evaluate(() => { window.__khPdfViewer.annotationEditorMode = { mode: 3 } })       // (a text on the page)
+    const box = await page.locator('.pdfViewer .page[data-page-number="1"]').boundingBox()
+    await page.mouse.click(box.x + 300, box.y + 250)
+    await page.locator('.freeTextEditor .internal[contenteditable="true"]').waitFor({ timeout: 15_000 })
+    await page.keyboard.type('typed', { delay: 20 })
+    must(await isUnsaved(tab), 'counts as saved')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 5_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    must((await readPdf(file))[0].texts.includes('typed'), 'the text is not in the file')
+    return 'asked, saved with the text'
+  }, 180_000)
+
+  await check('PDF: lines drawn, the pen still in hand, count as unsaved', async () => {
+    fresh()
+    const tab = await open()
+    await drawLine()
+    must(await isUnsaved(tab), 'count as saved')
+    await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+    await page.locator('.dlg-btn[data-answer="extra"]:visible').click({ timeout: 5_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    must((await readPdf(file))[0].drawings === 1, 'the drawing is not in the file')
+    return 'asked, saved with the drawing'
+  }, 180_000)
 
   if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {
     const own = path.join(root, 'תקוע.docx')

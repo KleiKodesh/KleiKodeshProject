@@ -1,5 +1,6 @@
 import type { EditedOutlineItem } from './usePdfOutlineEdit'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
 import { AnnotationEditorType, type PDFDocumentProxy } from 'pdfjs-dist'
 import { t } from '@/i18n'
 import { showToast, dismissToast } from '@/composables/useToast'
@@ -46,7 +47,7 @@ type ForkSave = {
 export function usePdfSave(
   pdf: PdfScroller,
   outlineEdit: PdfOutlineEdit,
-  notes: Pick<PdfNotes, 'dirty' | 'stage' | 'box' | 'unsavedText'>,
+  notes: Pick<PdfNotes, 'dirty' | 'stage' | 'box' | 'finishBox' | 'unsavedText'>,
   file: {
     filePath: () => string | null
     fileName: () => string | null
@@ -173,16 +174,39 @@ export function usePdfSave(
     endDrawing()
     return contentNow().content === was.content
   }
+  /**
+   * A text typed on the page, or lines drawn, that is no mark yet: PDF.js tells its storage of it only when it is ended (freetext.js commit, draw.js
+   * endDrawing). Unsaved like any other.
+   */
+  const isMarkUnfinished = shallowRef(false)
+  const viewerElement = () => (pdf.viewer.value as unknown as { container: HTMLElement } | null)?.container
+  const isDrawing = () => (pdf.viewer.value?.annotationEditorMode as unknown as number) === AnnotationEditorType.INK
+  function lookAtMark(event: Event) {
+    const typing = pdf.editManagers.getUiManager()?.getActive()
+    if (typing?.isInEditMode?.()) {
+      if (event.type === 'input') isMarkUnfinished.value = !typing.isEmpty() || !!pdf.pdfDocument.value?.annotationStorage.has(typing.id)
+    } else if (!isDrawing()) isMarkUnfinished.value = false
+    else if (event.type === 'pointerup' && (event.target as Element | null)?.closest?.('.annotationEditorLayer')) isMarkUnfinished.value = true
+  }
+  useEventListener(viewerElement, ['input', 'pointerup'], lookAtMark)
+  useEventListener(viewerElement, ['keydown', 'focusout'], (event: Event) => hostWindow.setTimeout(() => lookAtMark(event)))      // (after PDF.js ended it)
+  watch(pdf.pdfDocument, () => { isMarkUnfinished.value = false })
+  /** What is being typed or drawn goes in, as before PDF.js's own save (app.js _downloadOrSave: endCurrentEditing). */
+  function finishEditing() {
+    notes.finishBox()
+    pdf.editManagers.getUiManager()?.endCurrentEditing()
+    isMarkUnfinished.value = false
+  }
   /** Lines drawn and not made a mark yet become one (PDF.js keeps them apart till the pen is put down). */
   function endDrawing() {
-    if ((pdf.viewer.value?.annotationEditorMode as unknown as number) === AnnotationEditorType.INK) pdf.editManagers.getUiManager()?.unselectAll()
+    if (isDrawing()) pdf.editManagers.getUiManager()?.unselectAll()
   }
 
   /** The open document came from page edits (deleted / pasted pages), not from the file. */
   const pagesEditedDoc = shallowRef<PDFDocumentProxy | null>(null)
   const pagesEdited = computed(() => !!pagesEditedDoc.value && pagesEditedDoc.value === pdf.pdfDocument.value)
   /** Unsaved edits on the pages' content (marks, notes, outline) - the ones only PDF.js's save writes. */
-  const contentDirty = computed(() => annotationsDirty.value || notes.dirty.value || outlineEdit.dirty.value || isKeptOpen.value)
+  const contentDirty = computed(() => annotationsDirty.value || isMarkUnfinished.value || notes.dirty.value || outlineEdit.dirty.value || isKeptOpen.value)
   const dirty = computed(() => contentDirty.value || pagesEdited.value)
   const canSave = computed(() => !!pdf.pdfDocument.value && !!file.filePath() && dirty.value && !busy.value)
   const canSaveAs = computed(() => !!pdf.pdfDocument.value && !busy.value)
@@ -259,10 +283,14 @@ export function usePdfSave(
   }
 
   /** Save into the open file. No file (a downloaded or embedded document): Save As. True once written. One asked for while it runs joins it. */
-  const save = oneSaveAtATime(() => dirty.value, async () => {
+  const saveInTurn = oneSaveAtATime(() => dirty.value, async () => {
     await whenIdle()      // (a copy is being written: this one goes after it)
     return saveNow()
   })
+  function save(): Promise<boolean> {
+    finishEditing()
+    return saveInTurn()
+  }
   async function saveNow(): Promise<boolean> {
     const doc = pdf.pdfDocument.value
     const path = file.filePath()
@@ -305,6 +333,7 @@ export function usePdfSave(
   async function saveAs(): Promise<boolean> {
     const doc = pdf.pdfDocument.value
     if (!doc) return false
+    finishEditing()
     return run(async () => {
       const path = file.filePath()
       // From the file on disk: only PDF.js's update section (if anything changed) travels.
@@ -438,7 +467,7 @@ export function usePdfSave(
     return isStill(was) && !contentDirty.value && pdf.open(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, pdf.viewState(), false, () => isStill(was))
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, withEditsStaged, showEditedPages, showFileAgain, whenIdle, isShowingSaved: () => isShowingSaved, pagesId, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, canSaveAs, save, saveAs, finishEditing, withEditsStaged, showEditedPages, showFileAgain, whenIdle, isShowingSaved: () => isShowingSaved, pagesId, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>
