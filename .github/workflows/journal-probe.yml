@@ -1,0 +1,21 @@
+# Throwaway, on this branch only (never master): 10,000 folders looked up on a cold drive, against one read of the whole table.
+name: Journal probe
+on:
+  push:
+    branches: [wip/journal-selftest]   # the branch that is there already: a new one would start every workflow that has only paths
+concurrency:
+  group: journal-probe
+  cancel-in-progress: true
+jobs:
+  cold:
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [sorted, unsorted, table]   # each on a fresh runner: what comes first there is cold
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - run: dotnet run -c Release --project .github/probe -- C ${{ matrix.first }}
