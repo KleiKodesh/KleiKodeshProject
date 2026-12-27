@@ -42,6 +42,16 @@ internal static class FileIndexJournalBatchCheck
         /// <summary>How often the drive changes under a lookup, and whether its folders can be listed.</summary>
         public double Changing;
         public bool Listable = true;
+        /// <summary>The folders that the index holds; null: the whole drive.</summary>
+        public string[]? Scope;
+
+        private bool IsIndexed(string path)
+        {
+            if (Scope is null) return true;
+            foreach (string folder in Scope)
+                if (path.StartsWith(folder + "\\", StringComparison.Ordinal) && !path[(folder.Length + 1)..].Split('\\')[..^1].Any(LocalFileIndexMftCrawler.IsSkippedDirectoryName)) return true;
+            return false;
+        }
 
         // ── the drive ──
 
@@ -142,11 +152,12 @@ internal static class FileIndexJournalBatchCheck
         public SortedSet<string> Listing()
         {
             var paths = new SortedSet<string>(StringComparer.Ordinal);
+            void Found(string path) { if (IsIndexed(path)) paths.Add(path); }
             void Walk(Node folder, string path)
             {
                 foreach (Node child in folder.Children.Values)
-                    if (!child.IsDirectory) { if (LocalFileIndexMftCrawler.IsAllowedExtension(child.Name)) paths.Add(path + "\\" + child.Name.ToLowerInvariant()); }
-                    else if (!LocalFileIndexMftCrawler.IsSkippedDirectoryName(child.Name)) Walk(child, path + "\\" + child.Name.ToLowerInvariant());
+                    if (!child.IsDirectory) { if (LocalFileIndexMftCrawler.IsAllowedExtension(child.Name)) Found(path + "\\" + child.Name.ToLowerInvariant()); }
+                    else if (Scope is not null || !LocalFileIndexMftCrawler.IsSkippedDirectoryName(child.Name)) Walk(child, path + "\\" + child.Name.ToLowerInvariant());
             }
             Walk(Top, "c:");
             return paths;
@@ -161,7 +172,7 @@ internal static class FileIndexJournalBatchCheck
             if (count == 0) return null;
             int from = _taken;
             _taken += count;
-            Batch.Plan plan = Batch.Work('C', _journal.GetRange(from, count), _exact, this);
+            Batch.Plan plan = Batch.Work("c:", _journal.GetRange(from, count), _exact, this, Scope);
             if (plan.Rounds > 1) WorkedAgain++;
             Note(from, plan);
             if (stopped)
@@ -180,12 +191,12 @@ internal static class FileIndexJournalBatchCheck
             }
             Write(plan, int.MaxValue);
             if (!plan.IsEmpty || !_exact) Commit();
-            _exact = true;
+            _exact = Scope is null;
             return plan;
         }
 
         /// <summary>Works all that is there out, and writes nothing.</summary>
-        public Batch.Plan Work() => Batch.Work('C', _journal.GetRange(_taken, _journal.Count - _taken), _exact, this);
+        public Batch.Plan Work() => Batch.Work("c:", _journal.GetRange(_taken, _journal.Count - _taken), _exact, this, Scope);
 
         private void Commit() { View.Clear(); View.UnionWith(Index); }
 
@@ -211,7 +222,7 @@ internal static class FileIndexJournalBatchCheck
         public void ToEnd() => _taken = _journal.Count;
         public int Waiting => _journal.Count - _taken;
         public bool Behind => _taken < _journal.Count;
-        public void Start() { _taken = _journal.Count; Crawl(); _exact = true; }
+        public void Start() { _taken = _journal.Count; Crawl(); _exact = Scope is null; }
 
         /// <summary>A full crawl whose position was taken before it: record after record of the table, the drive changing meanwhile, then
         /// the paths out of what was read. The index has changes that the next batch tells of again, and paths that never were.</summary>
@@ -227,7 +238,18 @@ internal static class FileIndexJournalBatchCheck
             Index.Clear();
             foreach (var entry in read.Values)
                 if (!entry.IsDirectory && LocalFileIndexMftCrawler.IsAllowedExtension(entry.Name)
-                    && LocalFileIndexMftCrawler.ResolvePath(entry.Name, entry.ParentFrn, read, "c:") is { } path) Index.Add(path.ToLowerInvariant());
+                    && (Scope is null ? LocalFileIndexMftCrawler.ResolvePath(entry.Name, entry.ParentFrn, read, "c:") : PathIn(entry)) is { } path && IsIndexed(path.ToLowerInvariant())) Index.Add(path.ToLowerInvariant());
+
+            string? PathIn(LocalFileIndexMftCrawler.MftSnapshotEntry entry)   // whatever the folders are called
+            {
+                string path = entry.Name;
+                for (int i = 0; entry.ParentFrn != Root; i++)
+                {
+                    if (i > 1000 || !read.TryGetValue(entry.ParentFrn, out entry)) return null;
+                    path = entry.Name + "\\" + path;
+                }
+                return @"c:\" + path;
+            }
             NeverWere += Index.Except(Listing()).Count();
             Commit();
             _exact = false;
@@ -270,6 +292,10 @@ internal static class FileIndexJournalBatchCheck
         var watch = Stopwatch.StartNew();
         RandomRounds("the drive still while a batch is worked out", 0);
         RandomRounds("the drive changing under the lookups", 0.03);
+        // of one volume the folders that the user chose, one of them in a folder that is not indexed otherwise
+        RandomRounds("an index of three folders", 0, new[] { @"c:\a", @"c:\temp\b", @"c:\b\a b" });
+        RandomRounds("an index of three folders, the drive changing", 0.03, new[] { @"c:\a", @"c:\temp\b", @"c:\b\a b" });
+        RandomRounds("an index of a whole volume by its root folder", 0.03, new[] { "c:" });
         Cases();
         Sizes();
         Console.WriteLine($"  {watch.Elapsed.TotalSeconds:0.0} s");
@@ -277,13 +303,13 @@ internal static class FileIndexJournalBatchCheck
         return _failures;
     }
 
-    private static void RandomRounds(string what, double changing)
+    private static void RandomRounds(string what, double changing, string[]? scope = null)
     {
         const int Drives = 6000;
         int batches = 0, compared = 0, again = 0, moved = 0, listed = 0, other = 0;
         for (int seed = 0; seed < Drives; seed++)
         {
-            var drive = new Drive(seed);
+            var drive = new Drive(seed) { Scope = scope };
             for (int i = 0; i < 40; i++) drive.Change();
             drive.Start();
             string? wrong = null;

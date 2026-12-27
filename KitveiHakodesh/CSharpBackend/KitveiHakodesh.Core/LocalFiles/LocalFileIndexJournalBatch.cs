@@ -68,10 +68,15 @@ internal static class LocalFileIndexJournalBatch
     /// <summary>Works <paramref name="records"/> (oldest first) out.
     /// <paramref name="exact"/>: the index is as the drive was before the first record. If not, the records must reach at least as
     /// far as the index may be (the journal read to its end does). Reads only; throws when the drive and its
-    /// journal do not agree (then only a full crawl is right).</summary>
-    internal static Plan Work(char driveLetter, List<ChangeRecord> records, bool exact, ISource source, CancellationToken ct = default)
+    /// journal do not agree (then only a full crawl is right).
+    /// <para><paramref name="root"/>: how the index spells the drive's root (lower case, no trailing separator).
+    /// <paramref name="scope"/>: the folders that the index holds, spelled so, instead of the whole drive; only for an index that may
+    /// be further.</para></summary>
+    internal static Plan Work(string root, List<ChangeRecord> records, bool exact, ISource source, IReadOnlyCollection<string>? scope = null, CancellationToken ct = default)
     {
-        var tree = new Trees(char.ToLowerInvariant(driveLetter) + ":", records, source, ct);
+        // the files of a folder that moves in or out of the scope are not worked out from the index's own paths
+        if (exact && scope is not null) throw new ArgumentException("an index of some folders is never taken to be exact", nameof(exact));
+        var tree = new Trees(root, scope, records, source, ct);
         for (int rounds = 1, readsKnown = 0; ; rounds++)
         {
             Plan plan = WorkOnce(records, exact, tree, source, ct);
@@ -83,7 +88,7 @@ internal static class LocalFileIndexJournalBatch
                 readsKnown = tree.Reads;
                 if (tree.ReadOn(source.ReadOn())) continue;
             }
-            if (tree.Missing is { } frn) throw new InvalidOperationException($"{driveLetter}: folder {frn:X} is neither in the file table nor in the journal");
+            if (tree.Missing is { } frn) throw new InvalidOperationException($"{root} folder {frn:X} is neither in the file table nor in the journal");
             return plan;
         }
     }
@@ -103,8 +108,8 @@ internal static class LocalFileIndexJournalBatch
         {
             if (record.IsDirectory || !(Leaves(record) || record.LinkChanged)) continue;
             // By the path of then under every name the file left: one that it got in the batch was no path of the index.
-            if (exact && !tree.IsNew(record.Frn) && tree.FolderThen(record.ParentFrn) is { } then) goneFiles.Add(PathIn(then, record.Name));
-            if (!Leaves(record) && tree.FolderNow(record.ParentFrn) is { } now)
+            if (exact && !tree.IsNew(record.Frn) && tree.FilesThen(record.ParentFrn) is { } then) goneFiles.Add(PathIn(then, record.Name));
+            if (!Leaves(record) && tree.FilesNow(record.ParentFrn) is { } now)
             {
                 // A file with several names got or lost this one; the record does not say which.
                 string path = PathIn(now, record.Name);
@@ -112,7 +117,7 @@ internal static class LocalFileIndexJournalBatch
             }
         }
         foreach (Entry file in tree.ChangedFiles())
-            if (tree.FolderNow(file.Parent) is { } folder) files.Add(PathIn(folder, file.Name));
+            if (tree.FilesNow(file.Parent) is { } folder) files.Add(PathIn(folder, file.Name));
         if (exact) MovedFolders();
         else EveryPathOnTheWay();
 
@@ -169,9 +174,13 @@ internal static class LocalFileIndexJournalBatch
             {
                 if (!Leaves(record)) continue;
                 ct.ThrowIfCancellationRequested();
-                if (!(record.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(record.Name)) && tree.FolderNow(record.ParentFrn) is { } folder)
-                    (record.IsDirectory ? goneFolders : goneFiles).Add(PathIn(folder, record.Name));
-                if (record.IsDirectory && seen.Add(record.Frn) && !tree.IsNew(record.Frn)) arrived.Add(record.Frn);
+                if (!record.IsDirectory)
+                {
+                    if (tree.FilesNow(record.ParentFrn) is { } folder) goneFiles.Add(PathIn(folder, record.Name));
+                    continue;
+                }
+                if (tree.FolderNow(record.ParentFrn, record.Name) is { } gone) goneFolders.Add(gone);
+                if (seen.Add(record.Frn) && !tree.IsNew(record.Frn)) arrived.Add(record.Frn);
             }
             // The index is not asked whether it holds any: after a failed commit it does not show what its writer still holds.
             plan.GoneFolders.AddRange(goneFolders.Where(folder => !ParentsOf(folder).Any(goneFolders.Contains)));
@@ -189,7 +198,7 @@ internal static class LocalFileIndexJournalBatch
             foreach (Child child in children)
             {
                 if (child.IsDirectory) pending.Push(child.Frn);
-                else if (LocalFileIndexMftCrawler.IsAllowedExtension(child.Name)) files.Add(PathIn(path, child.Name));
+                else if (LocalFileIndexMftCrawler.IsAllowedExtension(child.Name) && tree.FilesNow(folder) is not null) files.Add(PathIn(path, child.Name));
             }
         }
 
@@ -211,6 +220,7 @@ internal static class LocalFileIndexJournalBatch
     private sealed class Trees
     {
         private readonly string _root;
+        private readonly HashSet<string>? _scope, _aboveScope;
         private readonly ISource _source;
         private readonly CancellationToken _ct;
         // of the batch's records: what left its place (the name and folder it had when the batch began), and the changed folders at its end
@@ -225,11 +235,20 @@ internal static class LocalFileIndexJournalBatch
         private readonly Dictionary<ulong, Entry> _laterLeft = new();
         private readonly HashSet<ulong> _laterNew = new(), _laterDeleted = new();
         private readonly Dictionary<ulong, List<ChangeRecord>> _laterIn = new();
-        private readonly Dictionary<ulong, string?> _foldersThen = new(), _foldersNow = new();
+        private readonly Dictionary<ulong, Place> _foldersThen = new(), _foldersNow = new();
 
-        public Trees(string root, List<ChangeRecord> records, ISource source, CancellationToken ct)
+        /// <summary>A folder's path, null when neither it nor anything below it is indexed; and whether its own files are (they are
+        /// not in a folder above one of the scope).</summary>
+        private readonly record struct Place(string? Path, bool Indexed);
+
+        public Trees(string root, IReadOnlyCollection<string>? scope, List<ChangeRecord> records, ISource source, CancellationToken ct)
         {
             (_root, _source, _ct) = (root, source, ct);
+            if (scope is not null)
+            {
+                _scope = scope.ToHashSet(StringComparer.Ordinal);
+                _aboveScope = scope.SelectMany(ParentsOf).ToHashSet(StringComparer.Ordinal);
+            }
             var left = new HashSet<(ulong, Entry)>();
             foreach (ChangeRecord record in records)
             {
@@ -307,11 +326,32 @@ internal static class LocalFileIndexJournalBatch
             return children;
         }
 
-        /// <summary>The path of a folder when the batch began; null when it is in (or is) a folder that is not indexed, or was not there.</summary>
-        public string? FolderThen(ulong frn) => FolderPath(frn, _foldersThen, Then);
+        /// <summary>The path of a folder when the batch began; null when nothing in it is indexed, or it was not there.</summary>
+        public string? FolderThen(ulong frn) => FolderPlace(frn, _foldersThen, Then).Path;
 
         /// <summary>The same after the batch.</summary>
-        public string? FolderNow(ulong frn) => FolderPath(frn, _foldersNow, Now);
+        public string? FolderNow(ulong frn) => FolderPlace(frn, _foldersNow, Now).Path;
+
+        /// <summary>The path that a folder of this name in the folder has.</summary>
+        public string? FolderNow(ulong parent, string name) => Below(FolderPlace(parent, _foldersNow, Now), name).Path;
+
+        /// <summary>The path of a folder whose own files are indexed.</summary>
+        public string? FilesThen(ulong frn) => FolderPlace(frn, _foldersThen, Then) is { Indexed: true } place ? place.Path : null;
+
+        /// <summary>The same after the batch.</summary>
+        public string? FilesNow(ulong frn) => FolderPlace(frn, _foldersNow, Now) is { Indexed: true } place ? place.Path : null;
+
+        private Place Below(Place above, string name)
+        {
+            if (above.Path is null) return default;
+            string path = PathIn(above.Path, name);
+            // A folder of the scope is indexed whatever its own name and those above it are (the user chose it), as the walk has it.
+            bool indexed = above.Indexed && !LocalFileIndexMftCrawler.IsSkippedDirectoryName(name) || _scope?.Contains(path) == true;
+            return indexed || _aboveScope?.Contains(path) == true ? new Place(path, indexed) : default;
+        }
+
+        /// <summary>Nothing under a folder of this name is indexed, wherever it is.</summary>
+        private bool EndsTheWay(string name) => _scope is null && LocalFileIndexMftCrawler.IsSkippedDirectoryName(name);
 
         private Entry? Then(ulong folder) => _new.Contains(folder) ? null : _then.TryGetValue(folder, out Entry entry) ? entry : Now(folder);
 
@@ -360,32 +400,33 @@ internal static class LocalFileIndexJournalBatch
                     foreach (ulong folder in folders.Where(folder => !IsRoot(folder) && !IsNtfsOwn(folder) && seen.Add(folder)).OrderBy(folder => folder & LocalFileIndexMftCrawler.RecordNumber))
                     {
                         _ct.ThrowIfCancellationRequested();
-                        if (entryOf(folder) is { } entry && !LocalFileIndexMftCrawler.IsSkippedDirectoryName(entry.Name)) above.Add(entry.Parent);
+                        if (entryOf(folder) is { } entry && !EndsTheWay(entry.Name)) above.Add(entry.Parent);
                     }
                     folders = above;
                 }
             }
         }
 
-        private string? FolderPath(ulong frn, Dictionary<ulong, string?> known, Func<ulong, Entry?> entryOf)
+        private Place FolderPlace(ulong frn, Dictionary<ulong, Place> known, Func<ulong, Entry?> entryOf)
         {
             var way = new List<(ulong Frn, string Name)>();
-            string? path = _root;
+            var root = new Place(_root, _scope is null || _scope.Contains(_root));
+            Place place = root;
             for (ulong at = frn; !IsRoot(at);)
             {
-                if (IsNtfsOwn(at)) { path = null; break; }
-                if (known.TryGetValue(at, out path)) break;
+                if (IsNtfsOwn(at)) { place = default; break; }
+                if (known.TryGetValue(at, out place)) break;
                 Entry? entry = entryOf(at);
                 if (entry is null && !_new.Contains(at) && !_laterNew.Contains(at) && !_changedFolders.ContainsKey(at)) Missing ??= at;
                 // looked up while folders were moved into one another, the way can close in a circle: such a tree never was
                 if (entry is not null && way.Count > 16_384) { Missing ??= at; entry = null; }
-                way.Add((at, entry?.Name ?? ""));
-                if (entry is null || LocalFileIndexMftCrawler.IsSkippedDirectoryName(entry.Value.Name)) { path = null; break; }
+                if (entry is null || EndsTheWay(entry.Value.Name)) { known[at] = place = default; break; }
+                way.Add((at, entry.Value.Name));
                 at = entry.Value.Parent;
-                path = _root;
+                place = root;
             }
-            for (int i = way.Count - 1; i >= 0; i--) known[way[i].Frn] = path = path is null ? null : PathIn(path, way[i].Name);
-            return path;
+            for (int i = way.Count - 1; i >= 0; i--) known[way[i].Frn] = place = Below(place, way[i].Name);
+            return place;
         }
     }
 }

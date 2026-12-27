@@ -298,6 +298,91 @@ internal static class FileIndexJournalCheck
             }
             StopsOnAQuietDrive(drive, wakeFile);
             LiveRounds();
+            VolumeRounds();
+
+            // the index of single folders of one volume (LocalVolumeFileIndexes): this drive as one that can be pulled out
+            void VolumeRounds()
+            {
+                LocalVolume real = LocalVolumes.Current().First(v => v.Letter == drive);
+                var volume = new LocalVolume { Id = real.Id, Serial = real.Serial, Label = real.Label, Format = real.Format, Type = real.Type, MountRoot = real.MountRoot, AliasRoot = real.AliasRoot, IsHotPluggable = true };
+                var volumes = new List<LocalVolume>();
+                string volumeIndexes = Path.Combine(AppFileLocator.DataRoot, "file-index-journal-volumes");
+                if (Directory.Exists(volumeIndexes)) Directory.Delete(volumeIndexes, true);
+                LocalVolumes.TestVolumes = () => volumes.ToList();
+                LocalVolumeFileIndexes.TestIndexesRoot = volumeIndexes;
+                string[] chosen = { P(@"volume\chosen"), P(@"volume\Temp\chosen") };
+                try
+                {
+                    using var indexes = new LocalVolumeFileIndexes();
+                    void Connected(bool connected)
+                    {
+                        volumes = connected ? new List<LocalVolume> { volume } : new List<LocalVolume>();
+                        indexes.RefreshForTest(reconnect: true);
+                        indexes.WaitIdle();
+                    }
+                    void VolumeRound(string what, Action change, bool walks = false)
+                    {
+                        Connected(false);
+                        change();
+                        LocalVolumeFileIndexes.LastWalkFiles = -1;
+                        Connected(true);
+                        bool walked = LocalVolumeFileIndexes.LastWalkFiles != -1;
+                        var expected = chosen.Where(Directory.Exists).SelectMany(folder => LocalFileIndexDirectoryCrawler.EnumeratePathsUnder(folder)).Order(StringComparer.Ordinal).ToList();
+                        var found = indexes.Search(token, 0, out _).Select(hit => hit.Path.ToLowerInvariant()).Order(StringComparer.Ordinal).ToList();
+                        Check(walked == walks && expected.SequenceEqual(found), $"a volume's folders, {what}{(walked ? " (walked)" : "")}: the index holds the {expected.Count} files that are there ({found.Count})");
+                        foreach (string path in expected.Except(found)) Say("         missing: " + path);
+                        foreach (string path in found.Except(expected)) Say("         not there any more: " + path);
+                    }
+                    void Files(string folder, int count) { for (int i = 0; i < count; i++) Write($@"volume\{folder}\v{i}.txt"); }
+
+                    foreach (string folder in new[] { "one", "two", "three", @"four\deep", "five" }) Files($@"chosen\{folder}", 3);
+                    Files(@"Temp\chosen\inside", 3);
+                    Files("outside", 3);
+                    indexes.Start();
+                    Connected(true);
+                    VolumeRound("the first time", () => indexes.AddFolders(new[] { @"volume\chosen", @"volume\Temp\chosen" }
+                        .Select(folder => new LocalVolumeFolder { VolumeId = volume.Id, VolumeSerial = volume.Serial, VolumeLabel = volume.Label, RelativePath = $@"{token}\{folder}" }).ToList()), walks: true);
+                    VolumeRound("a file deleted and one renamed, then their folder renamed", () =>
+                    {
+                        File.Delete(P(@"volume\chosen\one\v0.txt"));
+                        File.Move(P(@"volume\chosen\one\v1.txt"), P(@"volume\chosen\one\named.txt"));
+                        Directory.Move(P(@"volume\chosen\one"), P(@"volume\chosen\one new"));
+                    });
+                    VolumeRound("a folder deleted in one that is then renamed", () =>
+                    {
+                        Directory.Delete(P(@"volume\chosen\four\deep"), true);
+                        Files(@"chosen\four\other", 2);
+                        Directory.Move(P(@"volume\chosen\four"), P(@"volume\chosen\four new"));
+                    });
+                    VolumeRound("two folders change names", () =>
+                    {
+                        Directory.Move(P(@"volume\chosen\two"), P(@"volume\chosen\x"));
+                        Directory.Move(P(@"volume\chosen\three"), P(@"volume\chosen\two"));
+                        Directory.Move(P(@"volume\chosen\x"), P(@"volume\chosen\three"));
+                        File.Delete(P(@"volume\chosen\three\v2.txt"));
+                    });
+                    VolumeRound("one folder out of the chosen ones and one into them", () =>
+                    {
+                        Directory.Move(P(@"volume\chosen\five"), P(@"volume\five"));
+                        Directory.Move(P(@"volume\outside"), P(@"volume\chosen\was outside"));
+                    });
+                    VolumeRound("a chosen folder in one that is not indexed otherwise", () =>
+                    {
+                        File.Delete(P(@"volume\Temp\chosen\inside\v0.txt"));
+                        Files(@"Temp\chosen\more", 1);
+                    });
+                    VolumeRound("the folder above a chosen one renamed", () => Directory.Move(P(@"volume\Temp"), P(@"volume\not Temp")));
+                    VolumeRound("and named back", () => Directory.Move(P(@"volume\not Temp"), P(@"volume\Temp")));
+                    VolumeRound("nothing", () => { });
+                }
+                finally
+                {
+                    LocalVolumes.TestVolumes = null;
+                    LocalVolumeFileIndexes.TestIndexesRoot = null;
+                    Directory.Delete(P("volume"), true);
+                    if (Directory.Exists(volumeIndexes)) Directory.Delete(volumeIndexes, true);
+                }
+            }
 
             void LiveRounds()
             {

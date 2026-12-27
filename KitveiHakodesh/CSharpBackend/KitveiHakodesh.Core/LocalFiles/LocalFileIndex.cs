@@ -511,11 +511,49 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             progress?.Invoke($"Applying {distinctChanges.Count:N0} change(s) for {driveLetter}:…");
 
-            using (var source = new JournalBatchSource(this, driveLetter, end))
-                plan = LocalFileIndexJournalBatch.Work(driveLetter, changes, exact, source, ct);
+            using (var source = new JournalBatchSource(this, $@"\\.\{char.ToUpperInvariant(driveLetter)}:", () =>
+                   {
+                       var later = new List<LocalFileIndexUsnJournal.ChangeRecord>(LocalFileIndexUsnJournal.ReadChanges(driveLetter, end, out var result));
+                       return result.Ok ? later : throw new InvalidOperationException($"{driveLetter}: the USN journal cannot be read on");
+                   }))
+                plan = LocalFileIndexJournalBatch.Work(char.ToLowerInvariant(driveLetter) + ":", changes, exact, source, scope: null, ct);
 
             if (exact && !plan.IsEmpty)
                 LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, position, state & ~LocalFileIndexUsnJournal.CursorState.Exact);
+            Write(plan, ct);
+            return true;
+        }
+
+        /// <summary>
+        /// A per-volume index: applies its volume's journal records (oldest first, to the journal's end) and commits. The index may hold
+        /// some of the changes already (a walk read them, or its last job stopped before it saved how far it came).
+        /// </summary>
+        /// <param name="aliasRoot">"\\?\Volume{...}\": how the stored paths begin.</param>
+        /// <param name="folders">The folders that the index holds (lower case, no trailing separator).</param>
+        /// <param name="readOn">The journal's records after those.</param>
+        internal void ApplyVolumeJournalChanges(string aliasRoot, IReadOnlyCollection<string> folders, List<LocalFileIndexUsnJournal.ChangeRecord> changes,
+            Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> readOn, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _backgroundWrites);
+            try
+            {
+                string device = aliasRoot.TrimEnd('\\');
+                LocalFileIndexJournalBatch.Plan plan;
+                using (var source = new JournalBatchSource(this, device, readOn))
+                    plan = LocalFileIndexJournalBatch.Work(device.ToLowerInvariant(), changes, exact: false, source, folders, ct);
+                // no walk for these: it lists folders with the same rights
+                foreach (string folder in plan.NotListed)
+                    HandledErrorLog.Report("LocalFileIndex.VolumeJournalChanges", new UnauthorizedAccessException($"{folder} was moved and cannot be listed"));
+                if (plan.IsEmpty) return;   // the writer is closed (and commits) after each job, so it holds nothing from before
+                Write(plan, ct);
+                _writer.Commit();
+                _view.RefreshBlocking();
+            }
+            finally { Interlocked.Decrement(ref _backgroundWrites); }
+        }
+
+        private void Write(LocalFileIndexJournalBatch.Plan plan, CancellationToken ct)
+        {
             foreach (string folder in plan.GoneFolders) _writer.DeleteQuery(FolderRangeQuery(folder));
             foreach (string path in plan.GoneFiles) _writer.DeletePath(path);
             foreach (string path in plan.Files)
@@ -523,7 +561,6 @@ namespace KitveiHakodesh.Core.LocalFiles
                 ct.ThrowIfCancellationRequested();
                 _writer.UpdateDocument(path, DocumentParts.Of(path, null));
             }
-            return true;
         }
 
         /// <summary>What <see cref="LocalFileIndexJournalBatch"/> asks: the drive entry by entry, its journal, and the index as of the
@@ -531,17 +568,14 @@ namespace KitveiHakodesh.Core.LocalFiles
         private sealed class JournalBatchSource : LocalFileIndexJournalBatch.ISource, IDisposable
         {
             private readonly LocalFileIndex _index;
-            private readonly char _drive;
             private readonly LocalFileIndexNtfsEntries _entries;
-            private readonly LocalFileIndexUsnJournal.Cursor _end;
+            private readonly Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> _readOn;
 
-            /// <param name="end">The position after the batch's last record.</param>
-            public JournalBatchSource(LocalFileIndex index, char drive, LocalFileIndexUsnJournal.Cursor end)
+            public JournalBatchSource(LocalFileIndex index, string device, Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> readOn)
             {
                 _index = index;
-                _drive = drive;
-                _end = end;
-                _entries = new LocalFileIndexNtfsEntries(drive);
+                _readOn = readOn;
+                _entries = new LocalFileIndexNtfsEntries(device);
             }
 
             public void Dispose() => _entries.Dispose();
@@ -552,12 +586,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             public bool FileIsThere(string path) => File.Exists(path);
 
-            public IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord> ReadOn()
-            {
-                var records = new List<LocalFileIndexUsnJournal.ChangeRecord>(LocalFileIndexUsnJournal.ReadChanges(_drive, _end, out var result));
-                if (!result.Ok) throw new InvalidOperationException($"{_drive}: the USN journal cannot be read on");
-                return records;
-            }
+            public IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord> ReadOn() => _readOn();
 
             public bool AnyIndexed(string folder)
             {

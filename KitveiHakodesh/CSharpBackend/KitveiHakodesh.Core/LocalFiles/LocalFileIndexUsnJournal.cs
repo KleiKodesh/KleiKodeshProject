@@ -271,16 +271,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                                     bool isDir = (attrs & 0x10) != 0;
                                     if (isDir || LocalFileIndexMftCrawler.IsAllowedExtension(name))
                                     {
-                                        records.Add(new ChangeRecord
-                                        {
-                                            Frn         = frn,
-                                            ParentFrn   = parent,
-                                            Name        = name,
-                                            IsDirectory = isDir,
-                                            Reason      = ReasonFromFlags(reason),
-                                            JustCreated = reason == USN_REASON_FILE_CREATE,
-                                            LinkChanged = (reason & USN_REASON_HARD_LINK_CHANGE) != 0
-                                        });
+                                        records.Add(RecordOf(frn, parent, name, isDir, reason));
                                     }
                                 }
                             }
@@ -512,6 +503,18 @@ namespace KitveiHakodesh.Core.LocalFiles
             }
             finally { Marshal.FreeHGlobal(buf); }
         }
+
+        /// <summary>A record by its raw USN reason flags.</summary>
+        internal static ChangeRecord RecordOf(ulong frn, ulong parentFrn, string name, bool isDirectory, uint reason) => new()
+        {
+            Frn = frn,
+            ParentFrn = parentFrn,
+            Name = name,
+            IsDirectory = isDirectory,
+            Reason = ReasonFromFlags(reason),
+            JustCreated = reason == USN_REASON_FILE_CREATE,
+            LinkChanged = (reason & USN_REASON_HARD_LINK_CHANGE) != 0,
+        };
 
         private static ChangeReason ReasonFromFlags(uint reason)
         {
