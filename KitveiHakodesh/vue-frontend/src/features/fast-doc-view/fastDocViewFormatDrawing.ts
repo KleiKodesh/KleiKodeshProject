@@ -1,3 +1,4 @@
+import { withoutHalfMark } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 
 /**
@@ -77,6 +78,8 @@ function withStyleInOrder(html: string): string {
 
 /** Whether two drawings of a paragraph look the same: the runs of a file are cut where nothing shows (Word's rsids), the page's are not. */
 export function isSameDrawing(one: string, other: string): boolean {
+  one = withoutHalfMark(one)
+  other = withoutHalfMark(other)
   if (one === other || withStyleInOrder(one) === withStyleInOrder(other)) return true
   const a = read(one), b = read(other)
   return !!a && !!b && withStyleInOrder(write(a.paragraph, a.pieces)) === withStyleInOrder(write(b.paragraph, b.pieces))

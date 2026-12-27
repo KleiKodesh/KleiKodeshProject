@@ -34,6 +34,7 @@ const SCENARIOS = {
   // a PDF with a note and pages turned in the organizer, both unsaved, closed: asked once, both in the file
   'pdf-unsaved': { rig: '--pdf-unsaved', minutes: 12 },
   'format-drawing': { rig: '--format-drawing', minutes: 10 },
+  'enter-space': { rig: '--enter-space', minutes: 10 },
   // Replace All by expressions: groups, the case kept, over a field and a note's mark, both views; a match without an end stopped
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two

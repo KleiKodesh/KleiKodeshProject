@@ -259,12 +259,33 @@ describe('a page or column break (one character of the text, as the service coun
     expect(isDrawnAsFile(first) && isDrawnAsFile(second)).toBe(true)
   })
 
-  it('an Enter in a style with contextual spacing: the second half has the space the file gives it, and so has a half of that', () => {
-    const [first, second] = splitDrawnParagraph(draw('<p style="margin-top:10pt;margin-bottom:8pt" data-enter-space="-8pt">abc</p>'), 1)!
-    expect(draw(first).querySelector('p')!.style.marginTop).toBe('10pt')
-    expect(draw(second).querySelector('p')!.style.marginTop).toBe('-8pt')
-    expect(draw(splitDrawnParagraph(draw(second), 1)![1]).querySelector('p')!.style.marginTop).toBe('-8pt')
-    expect(isDrawnAsFile(second)).toBe(true)
+  const CLOSE = '<p style="margin-top:10pt;margin-bottom:8pt" data-enter-space="none">abcd</p>'
+  const spacesOf = (html: string) => { const { style } = draw(html).querySelector('p')!; return [style.marginTop, style.marginBottom] }
+
+  it('an Enter in a style with contextual spacing: no space between the halves, and none between those of a half', () => {
+    const [first, second] = splitDrawnParagraph(draw(CLOSE), 2)!
+    expect([spacesOf(first), spacesOf(second)]).toEqual([['10pt', ''], ['', '8pt']])
+    expect(splitDrawnParagraph(draw(first), 1)!.map(spacesOf)).toEqual([['10pt', ''], ['', '']])
+    expect(splitDrawnParagraph(draw(second), 1)!.map(spacesOf)).toEqual([['', ''], ['', '8pt']])
+    expect([first, second].every((half) => half.includes('data-enter-space="none"') && isDrawnAsFile(half))).toBe(true)
+  })
+
+  it('an Enter at the end of one whose style names the next: nothing is taken, the file tells', () => {
+    const [first, second] = splitDrawnParagraph(draw(CLOSE.replace('<p ', '<p data-enter-read="end" ')), 4)!
+    expect([spacesOf(first), spacesOf(second)]).toEqual([['10pt', '8pt'], ['10pt', '8pt']])
+    expect(isDrawnAsFile(second)).toBe(false)
+  })
+
+  it('the halves joined again have the paragraph\'s spaces, in any order; one joined with another paragraph is read from the file', () => {
+    const [first, second] = splitDrawnParagraph(draw(CLOSE), 2)!, [third, fourth] = splitDrawnParagraph(draw(second), 1)!
+    const join = (a: string, b: string) => joinDrawnParagraphs(draw(a), draw(b))!
+    for (const joined of [join(first, second), join(join(first, third!), fourth!), join(first, join(third!, fourth!))]) {
+      expect([draw(joined).textContent, spacesOf(joined), isDrawnAsFile(joined)]).toEqual(['abcd', ['10pt', '8pt'], true])
+    }
+    expect(spacesOf(join(first, third!))).toEqual(['10pt', ''])
+    expect(isDrawnAsFile(join(first, CLOSE))).toBe(false)
+    expect(isDrawnAsFile(join(second, splitDrawnParagraph(draw(CLOSE), 2)![0]))).toBe(false)
+    expect(isDrawnAsFile(join('<p>ab</p>', CLOSE))).toBe(true)
   })
 
   it('an Enter only the file can draw is one to read again: a box, an empty line after a heading, a break in the paragraph', () => {

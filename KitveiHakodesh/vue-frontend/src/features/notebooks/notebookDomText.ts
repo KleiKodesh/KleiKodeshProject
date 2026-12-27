@@ -440,13 +440,50 @@ export const isDrawnAsFile = (html: string) => !html.includes('note-reference') 
 /** What stays with the first half of a paragraph that says it itself (FastDocView DocxParagraphEditor.WithoutKept; LibreOffice ndtxt.cxx SwTextNode::MakeNewTextNode). */
 const PAGINATION = ['keep-next', 'keep-lines', 'page-break-before']
 
-/** The second half of a paragraph gets its own place on the page: what `data-enter-*` says it has otherwise than the first. */
-function givePlaceAfterEnter(second: HTMLElement): void {
-  const pagination = second.getAttribute('data-enter-pagination'), space = second.getAttribute('data-enter-space')
+/**
+ * `data-enter-space="none"` (FastDocView, DocxBlockHtmlRenderer.AfterEnterAttributes): contextual spacing, no space between the halves of an Enter in it. Both keep it.
+ */
+const NO_SPACE_BETWEEN_HALVES = 'data-enter-space'
+/** On the halves of an Enter drawn here that lost the space between them: which paragraph they are halves of, so that a join gives it back (giveSpaceOfJoined). */
+const HALF_OF_ATTRIBUTE = 'data-half-of'
+const halfOf = new RegExp(` ${HALF_OF_ATTRIBUTE}="[^"]*"`)
+/** A drawing without what only the page's own halves carry. */
+export const withoutHalfMark = (html: string): string => html.replace(halfOf, '')
+let paragraphsHalved = 0
+
+function takeMargin(paragraph: HTMLElement, side: 'margin-top' | 'margin-bottom'): void {
+  paragraph.style.removeProperty(side)
+  if (paragraph.getAttribute('style') === '') paragraph.removeAttribute('style')
+}
+
+/** The halves of a paragraph get their own places on the page: what `data-enter-*` says they have otherwise than the paragraph. */
+function givePlaceAfterEnter(first: HTMLElement, second: HTMLElement): void {
+  const pagination = second.getAttribute('data-enter-pagination')
   if (pagination !== null) for (const name of PAGINATION) second.toggleAttribute(`data-${name}`, pagination.split(' ').includes(name))
-  if (space !== null) second.style.marginTop = space
   second.removeAttribute('data-enter-pagination')
-  second.removeAttribute('data-enter-space')
+  // an empty second half gets the style's next one, which only the file tells
+  if (first.getAttribute(NO_SPACE_BETWEEN_HALVES) !== 'none' || isStyledAnew(second)) return
+  // (a half of a half is the same paragraph's still)
+  const mark = first.getAttribute(HALF_OF_ATTRIBUTE) ?? String(++paragraphsHalved)
+  for (const half of [first, second]) half.setAttribute(HALF_OF_ATTRIBUTE, mark)
+  takeMargin(first, 'margin-bottom')
+  takeMargin(second, 'margin-top')
+}
+
+/** The second half of an Enter at the end of a paragraph whose style names another for the one after it. */
+const isStyledAnew = (second: HTMLElement) => second.textContent === '' && second.getAttribute(READ_FROM_FILE_ATTRIBUTE) === 'end'
+
+/**
+ * `into` holds the text of `from`, the paragraph after it, too: what stood between them is gone, and its space after is told by what stands after `from`. Halves of
+ * one paragraph have the same spaces of their own: `from`'s is it. Of others only the file tells; until it does, `from`'s stands where `into` has none.
+ */
+function giveSpaceOfJoined(into: HTMLElement, from: HTMLElement): void {
+  if (!into.hasAttribute(NO_SPACE_BETWEEN_HALVES)) return
+  const mark = into.getAttribute(HALF_OF_ATTRIBUTE)
+  const isHalved = mark !== null && mark === from.getAttribute(HALF_OF_ATTRIBUTE)
+  if (!isHalved) into.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
+  if (from.style.marginBottom && (isHalved || !into.style.marginBottom)) into.style.marginBottom = from.style.marginBottom
+  else if (isHalved) takeMargin(into, 'margin-bottom')
 }
 
 /**
@@ -510,13 +547,13 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   const second = paragraph.cloneNode(false) as HTMLElement
   second.removeAttribute('id')
   second.append(range.extractContents())
-  givePlaceAfterEnter(second)
+  givePlaceAfterEnter(paragraph, second)
   for (const half of [paragraph, second]) {
     // only blanks, in runs that carry the lines: the file draws them as a line of the paragraph's
     if (half.textContent !== '' && half.textContent!.trim() === '' && Number.parseFloat(half.style.lineHeight) === 0) isKnown = false
     if (!giveLineOfRun(half)) isKnown = false
   }
-  if (second.textContent === '' && second.getAttribute(READ_FROM_FILE_ATTRIBUTE) === 'end') isKnown = false
+  if (isStyledAnew(second)) isKnown = false
   if (!isKnown) second.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
   // a new list item has no label until the file draws it: the keys typed meanwhile know it by this (a half of a half keeps it)
   if (paragraph.querySelector('.list-marker')) second.setAttribute(UNLABELLED_ITEM_ATTRIBUTE, '')
@@ -544,6 +581,7 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
   into.append(...from.childNodes)
+  giveSpaceOfJoined(into, from)
   takeOwnLine(into)
   return into.outerHTML
 }
@@ -554,6 +592,7 @@ export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): st
   const from = drawnParagraph(drawnCopy(second))
   if (!into || !from) return null
   into.append(...from.childNodes)
+  giveSpaceOfJoined(into, from)
   takeOwnLine(into)
   return into.outerHTML
 }
