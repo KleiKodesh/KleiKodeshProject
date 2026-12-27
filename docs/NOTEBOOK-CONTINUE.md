@@ -52,7 +52,8 @@ B. PAGES VIEW (pages-view.md, pages-view-app.md, review-pages-view.md): FDV wip/
    4. Pictures beside columns and tables, Hebrew: 7-9 of 64 (review 2); missing notes (review 3). Same verification first.
    5. Take over the repair of "seed 28" (one page too few, long footnotes: pagedLayout.ts planBlocksChanged) from FDV wip/layout-tab-2.
    6. Document 2's two table places; then a new recording, compare, --write, the reviewer's verdict, full live on Windows, landing.
-C. EDITOR COMMAND SPEED: app and scroller wip/command-speed-3 (command-speed.md on that branch). Windows run of flow-start on f22e90041: 52077147851
+C. EDITOR COMMAND SPEED: app and scroller wip/command-speed-3 (command-speed.md), app tip c91018f8;
+   its 5 red undo-redraw checks are cured by wip/strip-landing-3 380cce1ca: merge that.. Windows run of flow-start on f22e90041: 52077147851
    (read it). Before it: show marks 16 ms against Monaco's 17, heading 18/17, bold 27/18, indent 28/22. Next: formats drawn at once in the page.
 D. REPLACE ALL OVER LINE ENDS: app 17efe7af0, FDV 1eec279b, wip/replace-all-2 (replace-all.md, review-replace-all.md). MAY NOT LAND: the review was stopped
    with no verdict. Windows on 2e8aafe31 / 1ea55e1e: branch check green, find-expression green, replace-speed (123,007 paragraphs; Replace All /
@@ -69,7 +70,7 @@ Told to the user, no answer yet: the PDF blur leaves the text in the file (selec
 "remove text" tool later.
 NOT PART OF THIS SESSION'S WORK, kept so that nothing is lost; only if the user gives it to somebody:
 - PDF package, app wip/pdf-nothing-lost-1 21545883f (docs/handoff/2026-12-27/pdf-package.md): its last two code commits need a reader; its branch check is
-  green (52076713167); its Windows run is 52076711351 (read it).
+  green (52076713167); pdf-unsaved and file-editing on Windows green too (52076711351).
 - A release: offered on 27 Dec, the user first wanted the organizer's X. The user decides.
 - Search engine: docs/handoff/2026-12-27/search-engine.md, its own session.
 
