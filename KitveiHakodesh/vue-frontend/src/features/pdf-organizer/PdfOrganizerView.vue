@@ -37,7 +37,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useAskBeforeClose } from '@/composables/detachedWindow/useAskBeforeClose'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { pickLocalFilePath, openLocalFile, writePdfFile } from '@/webview-host/bridge'
+import { pickLocalFilePath, openLocalFile } from '@/webview-host/bridge'
 import { usePdfOrganizer, type OrganizerDocumentWork } from './usePdfOrganizer'
 import { PRIMARY_SOURCE, openPdfSource, type OrganizerPage } from './pdfPageAssembly'
 import { baseName, pdfBlob, pickOutputFolder, saveBlobAs, saveImagesAs } from './organizerFiles'
@@ -206,14 +206,14 @@ const saveOnce = oneSaveAtATime(() => organizer.dirty.value, async () => {
   let ok = false
   await run(t('pdfOrganizer.saving'), async () => {
     try {
-      ok = await props.work.write(async (isGivenUp) => {
+      ok = await props.work.write(async (isGivenUp, writeFile) => {
         // (closed "without saving", or the document given up, while it waited or was built)
         const isWanted = () => !isGone && !isGivenUp()
         await nextTick()
         if (!isWanted()) return false
         const bytes = await organizer.assemble()
         if (!isWanted()) return false
-        const outcome = await writeAskingReadOnly((clearReadOnly) => writePdfFile(props.filePath!, bytes, clearReadOnly))
+        const outcome = await writeAskingReadOnly((clearReadOnly) => writeFile(bytes, clearReadOnly))
         // A copy: the open file is still without the changes, so this is not "saved". The Save dialog refuses the read-only file's own name.
         if (outcome === 'copy') await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)} (2).pdf`)
         if (outcome !== 'written') return false
@@ -239,7 +239,7 @@ async function saveCopy(list?: OrganizerPage[], suffix = '') {
       const bytes = await assembleInTurn(list)
       await saveBlobAs(hostWindow, pdfBlob(bytes), `${baseName(props.fileName)}${suffix}.pdf`)
     } catch (err) {
-      fail(err, 'pdfOrganizer.saveFailed')
+      if (!(err instanceof GivenUp)) fail(err, 'pdfOrganizer.saveFailed')
     }
   })
 }
@@ -297,7 +297,7 @@ async function split(o: SplitOptions) {
       }
       showToast(t('pdfOrganizer.split.done', { count: parts.length }))
     } catch (err) {
-      fail(err, 'pdfOrganizer.exportFailed')
+      if (!(err instanceof GivenUp)) fail(err, 'pdfOrganizer.exportFailed')
     }
   })
 }

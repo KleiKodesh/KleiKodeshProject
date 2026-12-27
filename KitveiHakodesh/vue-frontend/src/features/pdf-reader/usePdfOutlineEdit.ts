@@ -306,7 +306,12 @@ export function usePdfOutlineEdit(
     return convert(outline.roots())
   }
 
+  /** `doc`, just shown, has its list in another order than it should: `how` puts it right, as an edit of it. */
+  const arrange = (doc: PDFDocumentProxy, how: (roots: PdfOutlineEntry[]) => PdfOutlineEntry[]) =>
+    outline.arrange(doc, (roots) => { dirty.value = true; return how(roots) })
+
   return {
+    roots: outline.roots, arrange,
     dirty, canEdit, generating, progress, generatingGroupId, unsureOffer,
     rename, generateFromHeaders, addAfter, addChild, remove, retarget, moveSibling, indent, outdent, canDrop, moveTo,
     buildSaveOutline,

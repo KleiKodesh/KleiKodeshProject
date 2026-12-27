@@ -120,7 +120,16 @@ export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNum
     commit()
   }
 
+  /** The document `roots` is of, and what to make of the list of one that is not read yet. */
+  let readOf: PDFDocumentProxy | null = null, waiting: { doc: PDFDocumentProxy; how: (roots: PdfOutlineEntry[]) => PdfOutlineEntry[] } | null = null
+  /** The list of `doc` as `how` has it, before it is shown when it is not read yet. */
+  function arrange(doc: PDFDocumentProxy, how: (roots: PdfOutlineEntry[]) => PdfOutlineEntry[]) {
+    if (readOf !== doc) return void (waiting = { doc, how })
+    roots = how(roots)
+    commit()
+  }
   watch(pdfDocument, async (doc) => {
+    readOf = null
     roots = []
     rowCache = new Map()
     nodes.value = []
@@ -129,6 +138,9 @@ export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNum
     if (pdfDocument.value !== doc) return
     roots = build(outline)
     stampSources(roots)
+    readOf = doc
+    if (waiting?.doc === doc) roots = waiting.how(roots)
+    waiting = null
     commit()
     await until(loading).toBe(false)
     void resolvePages(doc)
@@ -152,6 +164,7 @@ export function usePdfOutline(pdfDocument: Ref<PDFDocumentProxy | null>, pageNum
     /** The editable tree (read it fresh each time: a new document replaces it). */
     roots: () => roots,
     newId: () => nextId++,
+    arrange,
     commit,
   }
 }

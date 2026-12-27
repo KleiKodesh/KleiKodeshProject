@@ -75,6 +75,18 @@ export function usePdfSave(
     dropWork()
     await writing
   }
+  /** `work` writes the file, unless the document was given up by then. */
+  async function writeFile<T>(isGivenUp: () => boolean, work: () => Promise<T>): Promise<T> {
+    if (isGivenUp()) throw new GivenUp()
+    const mine = work()
+    writing = mine.catch(() => {})
+    return mine
+  }
+  /** One more each time the file is written with pages that may be others, from the start of the write: what counts on its pages as they were looks here. */
+  const pagesWritten = shallowRef(0)
+  /** The whole file anew. An error's message, or null: written. */
+  const writeWhole = (isGivenUp: () => boolean, path: string, bytes: Uint8Array, clearReadOnly: boolean) =>
+    writeFile(isGivenUp, () => { pagesWritten.value++; return writePdfFile(path, bytes, clearReadOnly) })
   const readOnlyPrompt = usePdfReadOnlyPrompt()
   /** The view was closed. */
   let isGone = false
@@ -162,25 +174,31 @@ export function usePdfSave(
   const pageIds = shallowRef<readonly number[]>([])
   let lastPageId = 0
   const newPageId = () => ++lastPageId
-  /** The pages of the document that takes the shown one's place now, when they are known ones. */
+  /** The pages of the document that takes the shown one's place in this very moment, when they are known ones. */
   let nextPageIds: readonly number[] | null = null
   watch(pdf.pdfDocument, (doc) => {
     pageIds.value = !doc ? [] : nextPageIds?.length === doc.numPages ? nextPageIds : Array.from({ length: doc.numPages }, newPageId)
+    nextPageIds = null
   }, { flush: 'sync', immediate: true })
-  /** `source` in place of the document shown, its pages being `ids`, as long as that one is `was` still. */
-  async function openInPlace(source: string | Uint8Array, was: ReturnType<typeof contentNow>, ids: readonly number[], keep = pdf.viewState()) {
-    nextPageIds = ids
-    try {
-      return await pdf.open(source, keep, false, () => isStill(was))
-    } finally { nextPageIds = null }
+  /** `source` in place of the document shown, its pages being `ids`, as long as that one is `was` still and is not given up. 'superseded': another opening took over meanwhile. */
+  async function openInPlace(isGivenUp: () => boolean, source: string | Uint8Array, was: ReturnType<typeof contentNow>, ids: readonly number[], keep = pdf.viewState()) {
+    let isTaken = false
+    const outcome = await pdf.open(source, keep, false, () => {
+      if (isGivenUp() || !isStill(was)) return false
+      isTaken = true
+      nextPageIds = ids      // (usePdfScroller.ts open puts the document in place right after it asked)
+      return true
+    })
+    return outcome === 'shown' && !isTaken ? 'superseded' : outcome
   }
   /**
    * After a write: the file opened again from the disk, its new document clean, unless something was made since `was`, or it cannot be read just now: then the document shown stays,
    * unsaved. `source`: the file's address, or its bytes.
    */
-  async function showSaved(was: ReturnType<typeof contentNow>, section: SaveSection | null, held: Uint8Array | null, source: string | Uint8Array): Promise<void> {
+  async function showSaved(isGivenUp: () => boolean, was: ReturnType<typeof contentNow>, section: SaveSection | null, held: Uint8Array | null, source: string | Uint8Array): Promise<void> {
     const url = typeof source === 'string' ? `${source}${source.includes('?') ? '&' : '?'}kk-saved=${Date.now()}` : null      // (a fresh address: no cached read of the old bytes)
-    if (isStill(was) && await openInPlace(url ?? source, was, pageIds.value) === 'shown') return
+    if (isGivenUp()) return      // (the file is opened again by what gave it up)
+    if (isStill(was) && /shown|superseded/.test(await openInPlace(isGivenUp, url ?? source, was, pageIds.value))) return
     if (!was.doc || pdf.pdfDocument.value !== was.doc) return
     if (url) pdf.rangeTransport.value?.readFrom(url)
     if (section?.data.length) keptOpen.value = { doc: was.doc, length: section.start + section.data.length, start: section.start, anchor: section.anchor, was: held }
@@ -295,17 +313,11 @@ export function usePdfSave(
     return saveOnce()
   }
   async function saveNow(isGivenUp: () => boolean): Promise<boolean> {
-    const write = (work: () => Promise<string | null>) => {
-      if (isGivenUp()) throw new GivenUp()
-      const mine = work()
-      writing = mine.catch(() => {})
-      return mine
-    }
     const doc = pdf.pdfDocument.value
     const path = file.filePath()
     const url = file.url()
     if (!doc) return dismissToast(), false
-    if (!path || !url) return saveAsNow()
+    if (!path || !url) return saveAsNow(isGivenUp)
     if (!dirty.value) return dismissToast(), true      // (what waited before it took care of it)
     let was = contentNow(), written: SaveSection | null = null, held: Uint8Array | null = null
     // Built anew for each attempt: what changed while the read-only question was open is in it.
@@ -317,19 +329,19 @@ export function usePdfSave(
       // A document built from page edits: the whole file is new.
       if (pagesEdited.value) {
         const bytes = await engineSave<Uint8Array>(current, {})
-        return write(() => writePdfFile(path, bytes, clearReadOnly))
+        return writeWhole(isGivenUp, path, bytes, clearReadOnly)
       }
       const section = written = ofFile(await engineSave<SaveSection>(current, { sectionOnly: true }))
       if (!section.data.length) return null
       held = await heldBefore(current, section)
-      return write(() => writePdfTail(path, section.start, section.data, section.anchor, section.length, clearReadOnly))
+      return writeFile(isGivenUp, () => writePdfTail(path, section.start, section.data, section.anchor, section.length, clearReadOnly))
     }, {
       onAsk: dismissToast,
       onResume: () => showToast(t('pdfReader.saveDoc.saving'), { duration: 0 }),
     })
-    if (outcome === 'copy') return saveAsNow()
+    if (outcome === 'copy') return saveAsNow(isGivenUp)
     if (outcome !== 'written') return false
-    await showSaved(was, written, held, url)
+    await showSaved(isGivenUp, was, written, held, url)
     showToast(t('pdfReader.saveDoc.saved'))
     return true
   }
@@ -340,7 +352,7 @@ export function usePdfSave(
     finishEditing()
     return saving(saveAsNow)
   }
-  async function saveAsNow(): Promise<boolean> {
+  async function saveAsNow(isGivenUp: () => boolean): Promise<boolean> {
     const doc = pdf.pdfDocument.value
     if (!doc) return dismissToast(), false
     const path = file.filePath()
@@ -363,8 +375,9 @@ export function usePdfSave(
       showToast(t('pdfReader.saveDoc.saved'))
       return true
     }
+    if (!fromDisk) pagesWritten.value++
     const newUrl = await file.onSavedAs(result.filePath, result.fileName)
-    await showSaved(was, section, held, newUrl ?? bytes ?? (await engineSave<Uint8Array>(doc, {})))
+    await showSaved(isGivenUp, was, section, held, newUrl ?? bytes ?? (await engineSave<Uint8Array>(doc, {})))
     showToast(t('pdfReader.saveDoc.saved'))
     return true
   }
@@ -440,17 +453,19 @@ export function usePdfSave(
    * is shown: something made while it was built, or while it was opened, is not in it, and it is built again (`build`), after what is still being made.
    * `ids`: its pages.
    */
-  async function showEditedPages(ids: readonly number[], build: () => Promise<Uint8Array>, keep: () => ReturnType<typeof pdf.viewState> = pdf.viewState) {
+  async function showEditedPages(isGivenUp: () => boolean, ids: readonly number[], build: () => Promise<Uint8Array>, keep: () => ReturnType<typeof pdf.viewState> = pdf.viewState) {
     const doc = pdf.pdfDocument.value
+    const isOver = () => isGone || isGivenUp() || pdf.pdfDocument.value !== doc      // (another file is shown now, or none)
     for (;;) {
-      while (isMaking() && !isGone) await new Promise((resolve) => setTimeout(resolve, 50))      // (a save asked for meanwhile ends it: finishEditing)
-      if (isGone) return false
+      while (isMaking() && !isOver()) await new Promise((resolve) => setTimeout(resolve, 50))      // (a save asked for meanwhile ends it: finishEditing)
+      if (isOver()) return false
       endDrawing()
       const was = contentNow()
       const bytes = await build()
-      if (isGone || pdf.pdfDocument.value !== doc) return false      // another file is shown now, or none
+      if (isOver()) return false
       if (!isStill(was)) continue
-      const outcome = await openInPlace(bytes, was, ids, keep())
+      const outcome = await openInPlace(isGivenUp, bytes, was, ids, keep())
+      if (outcome === 'superseded') return false
       if (outcome === 'failed') throw new Error('the pages that were built cannot be opened')
       if (outcome === 'shown') break
     }
@@ -458,13 +473,13 @@ export function usePdfSave(
     return true
   }
   /** The file as it is on the disk, in place of a document with nothing unsaved but its pages' edits; false: something was made meanwhile, it stays. */
-  async function showFileAgain(url: string, ids: readonly number[]): Promise<boolean> {
+  async function showFileAgain(isGivenUp: () => boolean, url: string, ids: readonly number[]): Promise<boolean> {
     const was = contentNow()
     return isStill(was) && !contentDirty.value
-      && await openInPlace(`${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, was, ids) === 'shown'
+      && await openInPlace(isGivenUp, `${url}${url.includes('?') ? '&' : '?'}kk-undo=${Date.now()}`, was, ids) === 'shown'
   }
 
-  return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, giveUp, pagesEdited, extractPages, showEditedPages, showFileAgain, pageIds, newPageId, draftSection, saveRecoveredCopy, readOnlyPrompt }
+  return { dirty, contentDirty, keptOpen, busy, canSave, save, saveAs, finishEditing, inTurn, giveUp, writeWhole, pagesWritten: pagesWritten as Readonly<typeof pagesWritten>, extractPages, showEditedPages, showFileAgain, pageIds, newPageId, draftSection, saveRecoveredCopy, readOnlyPrompt }
 }
 
 export type PdfSave = ReturnType<typeof usePdfSave>

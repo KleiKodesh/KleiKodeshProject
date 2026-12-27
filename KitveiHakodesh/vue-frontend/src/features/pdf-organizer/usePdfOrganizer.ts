@@ -10,8 +10,11 @@ export interface OrganizerDocumentWork {
   inTurn: <T>(work: () => Promise<T>) => Promise<T>
   /** PDF.js's page editor on it, with the viewer's unsaved marks, notes and outline. */
   extractPages: (doc: PDFDocumentProxy) => Parameters<typeof assemblePdf>[2]
-  /** `work` writes the file, in its turn, unless the document is given up by then; true: written. Nothing is made in the viewer meanwhile, and it then shows the file. Over once it does. */
-  write: (work: (isGivenUp: () => boolean) => Promise<boolean>) => Promise<boolean>
+  /**
+   * `work` writes the file with its `writeFile`, in its turn, unless the document is given up by then; true: written. Nothing is made in the viewer meanwhile, and it then
+   * shows the file. Over once it does.
+   */
+  write: (work: (isGivenUp: () => boolean, writeFile: (bytes: Uint8Array, clearReadOnly: boolean) => Promise<string | null>) => Promise<boolean>) => Promise<boolean>
 }
 
 /** Another PDF's pages are gone from the organizer: its thumbnails and the file are freed. */
@@ -21,25 +24,30 @@ function closeSource(doc: PDFDocumentProxy) {
 }
 
 /**
- * A list of the open document's pages (`before`, each by its number) as a list of those it has now (`now`): moved, turned and copied as they were, those gone taken
- * out, and a page that came put after the one before it in the document.
+ * For lists of the open document's pages (`before`, each by its number): the same list of those it has now (`now`), moved, turned and copied as they were, those gone
+ * taken out, and a page that came put after the one before it in the document (after the last copy of that one; at the start when none is there).
  */
-export function carryPages(list: OrganizerPage[], before: readonly number[], now: readonly number[], newKey: () => number): OrganizerPage[] {
+export function pageCarrier(before: readonly number[], now: readonly number[], newKey: () => number): (list: OrganizerPage[]) => OrganizerPage[] {
   const isOwn = (page: OrganizerPage) => page.source === PRIMARY_SOURCE && page.pageIndex >= 0
-  const place = new Map(now.map((id, i) => [id, i]))
-  const carried = list.flatMap((page) => {
-    if (!isOwn(page)) return [page]
-    const pageIndex = place.get(before[page.pageIndex]!)
-    return pageIndex === undefined ? [] : [{ ...page, pageIndex }]
-  })
-  const known = new Set(before)
-  now.forEach((id, pageIndex) => {
-    if (known.has(id)) return
-    let at = 0
-    for (let i = pageIndex - 1; i >= 0 && at === 0; i--) carried.forEach((page, k) => { if (isOwn(page) && page.pageIndex === i) at = k + 1 })
-    carried.splice(at, 0, { key: newKey(), source: PRIMARY_SOURCE, pageIndex, rotation: 0 })
-  })
-  return carried
+  const place = new Map(now.map((id, i) => [id, i])), known = new Set(before)
+  return (list) => {
+    const carried = list.flatMap((page) => {
+      if (!isOwn(page)) return [page]
+      const pageIndex = place.get(before[page.pageIndex]!)
+      return pageIndex === undefined ? [] : [{ ...page, pageIndex }]
+    })
+    const lastCopy = new Map<number, OrganizerPage>()
+    for (const page of carried) if (isOwn(page)) lastCopy.set(page.pageIndex, page)
+    const came = new Map<OrganizerPage | null, OrganizerPage[]>()
+    let anchor: OrganizerPage | null = null
+    now.forEach((id, pageIndex) => {
+      if (known.has(id)) return void (anchor = lastCopy.get(pageIndex) ?? anchor)
+      const page: OrganizerPage = { key: newKey(), source: PRIMARY_SOURCE, pageIndex, rotation: 0 }, group = came.get(anchor)
+      if (group) group.push(page)
+      else came.set(anchor, [page])
+    })
+    return came.size ? [...(came.get(null) ?? []), ...carried.flatMap((page) => [page, ...(came.get(page) ?? [])])] : carried
+  }
 }
 
 /**
@@ -86,7 +94,7 @@ export function usePdfOrganizer(document: Ref<PDFDocumentProxy | null>, pageIds:
     // The viewer saved, or edited pages: what was done here stays, on the document that is open now, without the pages that are gone and with those that came.
     sources.value = new Map(sources.value).set(PRIMARY_SOURCE, { id: PRIMARY_SOURCE, doc, name: '' })
     if (ids.length === before.length && ids.every((id, i) => id === before[i])) return
-    const carry = (list: OrganizerPage[]) => carryPages(list, before, ids, () => nextKey++)
+    const carry = pageCarrier(before, ids, () => nextKey++)
     pages.value = carry(pages.value)
     undoStack.value = undoStack.value.map(carry)
     redoStack.value = redoStack.value.map(carry)

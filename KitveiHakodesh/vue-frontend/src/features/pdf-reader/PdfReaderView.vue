@@ -43,6 +43,7 @@ import { usePdfSave } from './usePdfSave'
 import { usePdfDraft } from './usePdfDraft'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { usePdfPageEdits } from './usePdfPageEdits'
+import { GivenUp } from '@/utils/inTurn'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import PdfReaderToc from './PdfReaderToc.vue'
 import { PDF_SIDE_MODES, type PdfSideMode } from './pdfSideModes'
@@ -166,7 +167,7 @@ async function compressFolder() {
 function onCompressClosed(changed: boolean) {
   const own = !!props.filePath && !!compressPaths.value?.some((p) => p.toLowerCase() === props.filePath!.toLowerCase())
   compressPaths.value = null
-  if (changed && own) void saving.inTurn(openFromDisk)
+  if (changed && own) saving.inTurn(openFromDisk).catch((error) => { if (!(error instanceof GivenUp)) console.error('[PdfReader] the compressed file could not be shown', error) })
 }
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
 // OCR runs in the service: it reads the file itself while the view shows it unchanged, else the document's bytes.
@@ -417,14 +418,14 @@ function toggleOrganizer() {
 const organizerWrites = ref(false)
 const isWaitShown = ref(false)
 const { start: showWaitSoon, stop: hideWait } = useTimeoutFn(() => { isWaitShown.value = true }, 800, { immediate: false })
-async function writeOrganized(work: (isGivenUp: () => boolean) => Promise<boolean>): Promise<boolean> {
+async function writeOrganized(work: Parameters<OrganizerDocumentWork['write']>[0]): Promise<boolean> {
   saving.finishEditing()
   organizerWrites.value = true
   showWaitSoon()
   try {
     return await saving.inTurn(async (isGivenUp) => {
-      if (!(await work(isGivenUp))) return false
-      await openFromDisk()
+      if (!(await work(isGivenUp, (bytes, clearReadOnly) => saving.writeWhole(isGivenUp, props.filePath!, bytes, clearReadOnly)))) return false
+      if (!isGivenUp()) await openFromDisk()      // (else what gave it up opens it)
       return true
     })
   } finally {
@@ -578,7 +579,7 @@ const draftOfferDesc = computed(() => {
 // Page selection and the thumbnails panel's Manage menu (copy / cut / delete / export selected).
 /** What the organizer does to the document, among the viewer's own work on it. */
 const organizerWork: OrganizerDocumentWork = { inTurn: (work) => { saving.finishEditing(); return saving.inTurn(work) }, extractPages: saving.extractPages, write: writeOrganized }
-const pageEdits = usePdfPageEdits(pdf, saving, {
+const pageEdits = usePdfPageEdits(pdf, saving, outlineEdit, {
   fileName: () => props.fileName ?? null,
   filePath: () => props.filePath ?? null,
   url: () => props.url ?? null,

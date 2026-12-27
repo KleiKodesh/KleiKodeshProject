@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
@@ -57,6 +57,42 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits, source
     return text.length > 0 && !isGibberish(text)
   }
 
+  /**
+   * These pages read, each by its own number, into `results`. The service reads the file by the pages' places (PdfOcr.cs TextLayerAsync, a page at a time): from the
+   * moment it is written with other pages, place 5 is another page, so the reading ends there. Returns the pages not read by then: they are read on, at their
+   * new places, once the file is written.
+   */
+  async function readPages(ids: number[], signal: AbortSignal, dpi: number, results: Map<number, OcrPageText>): Promise<number[]> {
+    await edits.settled()      // (a file being written by now is written first)
+    const doc = pdf.pdfDocument.value
+    if (!doc || signal.aborted) return []
+    const now = edits.pageIds.value, written = edits.pagesWritten.value, place = new Map(now.map((id, i) => [id, i]))
+    const left = new Set(ids.filter((id) => place.has(id)))      // (the others were deleted meanwhile)
+    progress.value = { ...progress.value, done: progress.value.done + ids.length - left.size }
+    const reading = new AbortController(), stop = () => reading.abort()
+    signal.addEventListener('abort', stop)
+    const unwatch = watch(edits.pagesWritten, stop, { flush: 'sync' })
+    let isOfFile = false
+    try {
+      const source = await sourceOf(doc)
+      isOfFile = !!source.path
+      if (!isOfFile) unwatch()      // (the document's own bytes: nothing changes in them)
+      if (left.size) for await (const page of ocrTextLayerPages(source, [...left].map((id) => place.get(id)!), store.script, dpi, reading.signal)) {
+        if (isOfFile && edits.pagesWritten.value !== written) break
+        const [ox = 0, oy = 0, xx = 0, xy = 0, yx = 0, yy = 0] = page.corners, id = now[page.pageIndex]!
+        if (page.pdf?.length) results.set(id, { pageIndex: page.pageIndex, pdf: page.pdf, corners: { origin: [ox, oy], xEnd: [xx, xy], yEnd: [yx, yy] } })
+        left.delete(id)
+        progress.value = { ...progress.value, done: progress.value.done + 1 }
+      }
+    } catch (error) {
+      if (signal.aborted || !isOfFile || edits.pagesWritten.value === written) throw error
+    } finally {
+      unwatch()
+      signal.removeEventListener('abort', stop)
+    }
+    return isOfFile && edits.pagesWritten.value !== written ? [...left] : []
+  }
+
   /** Runs over `pagesText` (a range like "3-10, 15"; empty = the whole document). */
   async function start(pagesText: string, onlyMissing: boolean, quality: OcrQuality = 'fast') {
     const doc = pdf.pdfDocument.value
@@ -88,25 +124,21 @@ export function usePdfOcrTextLayer(pdf: PdfScroller, edits: PdfPageEdits, source
         progress.value = { ...progress.value, done: indices.length - pages.length }
       }
       if (pages.length && !run.signal.aborted) {
-        const now = edits.pageIds.value, places = pages.map((index) => now.indexOf(ids[index]!)).filter((place) => place >= 0)
-        const source = await sourceOf(pdf.pdfDocument.value!)
-        for await (const page of ocrTextLayerPages(source, places, store.script, OCR_DPI[quality], run.signal)) {
-          const [ox = 0, oy = 0, xx = 0, xy = 0, yx = 0, yy = 0] = page.corners
-          if (page.pdf?.length) results.set(now[page.pageIndex]!, { pageIndex: page.pageIndex, pdf: page.pdf, corners: { origin: [ox, oy], xEnd: [xx, xy], yEnd: [yx, yy] } })
-          progress.value = { ...progress.value, done: progress.value.done + 1 }
-        }
+        let left = pages.map((index) => ids[index]!)
+        while (left.length) left = await readPages(left, run.signal, OCR_DPI[quality], results)
       }
       if (run.signal.aborted) {
         showToast(t('pdfViewer.ocr.layer.cancelled'))
         return
       }
-      if (!results.size) {
-        showToast(t('pdfViewer.ocr.layer.nothing'))
+      // Another file was opened while reading, or all its pages were deleted.
+      const wanted = new Set(results.size ? results.keys() : indices.map((index) => ids[index]!))
+      if (!edits.pageIds.value.some((id) => wanted.has(id))) {
+        showToast(t('pdfViewer.ocr.layer.changed'), { variant: 'error' })
         return
       }
-      // Another file was opened while reading, or all its pages were deleted.
-      if (!edits.pageIds.value.some((id) => results.has(id))) {
-        showToast(t('pdfViewer.ocr.layer.changed'), { variant: 'error' })
+      if (!results.size) {
+        showToast(t('pdfViewer.ocr.layer.nothing'))
         return
       }
       // "Overwrite" on (not only-missing): the old invisible text of these pages goes, the new takes its place.
