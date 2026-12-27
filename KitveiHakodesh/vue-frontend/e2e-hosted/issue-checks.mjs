@@ -45,7 +45,7 @@ function appWindows(hostPid, set = '') {
   return JSON.parse(r.stdout)
 }
 
-export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir, hostPid, appRoot }) {
+export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir }) {
   await check('#388 Ctrl+W on every tab leaves the app open with a home tab', async () => {
     let presses = 0
     for (let { count } = await tabsNow(page); count > 0 && presses < 20; presses++) {
@@ -83,7 +83,10 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
     if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
     return r.stdout.trim()
   })
+}
 
+/** The checks of the windows the reader sees: `hostPid` is a host started as the reader starts it (KH_TEST_FULL_START), whose windows the page opens. */
+export async function runIssueWindowChecks({ page, check, waitFor, hostPid, appRoot }) {
   await check('#462 a workspace switch keeps the window at its place, size and maximized', async () => {
     const placeText = (w) => `${w.maximized ? 'maximized, free place ' : ''}${w.left},${w.top} ${w.width}x${w.height}`
     const logFile = path.join(appRoot, 'logs', 'pdf-open.log')
@@ -107,6 +110,9 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir,
       if (now.length !== 1) throw new Error(`${now.length} windows on screen: ${JSON.stringify(now)}; ${story}`)
       return { ...now[0], story: `${before.includes(now[0].handle) ? 'the same window' : 'opened again'}; ${story}` }
     }
+    // the window of the page, no longer the startup picture's
+    await waitFor('the first window drawn', () => page.evaluate(() => window.__khTest.allHostWindows().length === 2), 30_000)
+    await waitFor('one window on screen', () => appWindows(hostPid).length === 1, 30_000)
     const { first, second } = await page.evaluate(async () => {
       const store = window.__khTest.workspaceStore
       return { first: store.activeId, second: (await store.createWorkspace('issue 462')).id }
