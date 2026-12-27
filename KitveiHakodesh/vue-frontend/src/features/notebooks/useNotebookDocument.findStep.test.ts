@@ -10,11 +10,11 @@ vi.mock('@/webview-host/notebooksApi', async (original) => ({
   }),
   fastDocViewEditHistory: async () => ({ undo: [], redo: [] }),
   // a slow match: found in the third step of the same finder, each over when its time is
-  fastDocViewFindPlain: vi.fn(async (_id: string, find: { query: string }, fromBlock: number, _from: number, _end: number, _to: number, _limit: number, more: { finder: string }) => {
+  fastDocViewFindPlain: vi.fn(async (_id: string, finder: string, find: { query: string }, fromBlock: number) => {
     service.calls.push(find.query)
-    service.finders.set(find.query, more.finder)
-    const looks = (service.looks.get(more.finder) ?? 0) + 1
-    service.looks.set(more.finder, looks)
+    service.finders.set(find.query, finder)
+    const looks = (service.looks.get(finder) ?? 0) + 1
+    service.looks.set(finder, looks)
     await new Promise((resolve) => setTimeout(resolve, 5))
     return looks < 3 ? { places: [], nextBlock: fromBlock } : { places: [fromBlock, 0], nextBlock: -1 }
   }),

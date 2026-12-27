@@ -1169,9 +1169,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       : { texts: [], marks: [], nextBlock: -1, reachedEnd: true })
   }
 
-  /** A step of the page's own find, searched in the service (in the same queue as `find`): over in some 50 ms, whatever a match takes, so what is queued behind it goes on. */
-  function findPlain(find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore]) {
-    return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, find, ...range))).value : { places: [], nextBlock: -1 })
+  /** A step of the page's own find, searched in the service (in the same queue as `find`): over soon (50 ms for a match, whatever it takes), so what is queued behind it goes on. */
+  function findPlain(finder: string, find: FastDocViewPlainFind, ...range: [fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore]) {
+    return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, finder, find, ...range))).value : { places: [], nextBlock: -1 })
   }
 
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
@@ -1220,7 +1220,7 @@ export function useNotebookDocument() {
     stale: false,
     failed: false,
   }
-  /** This window's find, among those of the others on the same copy. */
+  /** This window's find, among those of the others on the same copy; a Replace All that reads its matches first is one of its own: another find may be typed meanwhile. */
   const finder = crypto.randomUUID()
   const shared = shallowRef<SharedNotebook | null>(null)
   let sharedKey: string | null = null
@@ -1309,7 +1309,7 @@ export function useNotebookDocument() {
       shared.value?.find(options, fromBlock, maxBlocks) ?? Promise.resolve({ hitBlocks: [], hitCounts: [], nextBlock: -1, reachedEnd: true }),
     findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
     findPlain: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore) =>
-      shared.value?.findPlain(find, fromBlock, fromOffset, endBlock, endOffset, limit, { ...more, finder }) ?? Promise.resolve({ places: [], nextBlock: -1 }),
+      shared.value?.findPlain(more?.replaceText === undefined ? finder : `${finder} replace`, find, fromBlock, fromOffset, endBlock, endOffset, limit, more) ?? Promise.resolve({ places: [], nextBlock: -1 }),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void> }) => {

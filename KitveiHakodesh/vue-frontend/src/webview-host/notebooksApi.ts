@@ -484,9 +484,8 @@ export interface FastDocViewPlainFind {
 /**
  * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
  * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
- * `finder`: who asks, step after step: a slow match is searched on between its steps, until it asks for something else or not at all.
  */
-export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean; finder?: string }
+export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: string; preserveCase?: boolean }
 
 /**
  * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when its time was up before it
@@ -495,9 +494,12 @@ export interface FastDocViewPlainFindMore { seesLines?: boolean; replaceText?: s
  */
 export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; lengths?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | null }
 
-/** One short step of the page's own find, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all). */
-export async function fastDocViewFindPlain(documentId: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches> {
-  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, ...find, ...more, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
+/**
+ * `finder`: who asks, step after step: a slow match is searched on between its steps, until it asks for something else or not at all.
+ * One short step of the page's own find, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all).
+ */
+export async function fastDocViewFindPlain(documentId: string, finder: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches> {
+  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, finder, ...find, ...more, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
 }
 
 /** Where a find's matches are in the paragraphs `blocks` (the shown rows, 500 at most): the matches fastDocViewFind counts. */
