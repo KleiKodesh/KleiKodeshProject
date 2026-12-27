@@ -52,3 +52,42 @@ Its author opened the code of every row. "Proper" = a proposal, untested.
 
 Looks double, is not: a repeated search, another grouping or scrolling (held results); one walk per word and segment in a
 weight; the held second scorer. Not checked: tantivy's columnar merge, C# facets, the C# Otzaria-index builder in depth.
+
+# Each item has an issue and a session of its own (user, 2026-12-27)
+
+The user discusses each item in its own session and decides there; the session works by `AUDIT-SESSION-BRIEF.md`. The sessions are created and wait
+for the user's first message. State: open unless the issue is closed.
+
+| Issue | Item | Session |
+|---|---|---|
+| [#78](https://github.com/Otzaria/SeforimSearchEngine/issues/78) | per-book update delete | [open](https://claude.ai/code/session_017yd73yybKmVWbMrVZu3bEG) |
+| [#79](https://github.com/Otzaria/SeforimSearchEngine/issues/79) | merge and re-sort after a book update | [open](https://claude.ai/code/session_017yd73zpWQ8UZJDYD43dK6r) |
+| [#80](https://github.com/Otzaria/SeforimSearchEngine/issues/80) | distance/order/negatives read lists again | [open](https://claude.ai/code/session_017yd73v59peJYAYVfj2ZeQP) |
+| [#81](https://github.com/Otzaria/SeforimSearchEngine/issues/81) | combined search and WithScores score in a second pass | [open](https://claude.ai/code/session_017yd73vUV213VksXpHCC5Mb) |
+| [#82](https://github.com/Otzaria/SeforimSearchEngine/issues/82) | same-section reads every word first | [open](https://claude.ai/code/session_017yd73w1qR4h1T9HupygEKo) |
+| [#83](https://github.com/Otzaria/SeforimSearchEngine/issues/83) | phrase by relevance reads positions twice | [open](https://claude.ai/code/session_017yd73vtyfyBR7QUxdA2PJ3) |
+| [#84](https://github.com/Otzaria/SeforimSearchEngine/issues/84) | phrase/BM25 bound skips nothing | [open](https://claude.ai/code/session_017yd73vAcz7ngXjJFWnNfuL) |
+| [#85](https://github.com/Otzaria/SeforimSearchEngine/issues/85) | fuzzy walk copies every match | [open](https://claude.ai/code/session_017yd73vwykQ4v83tApa1ZWc) |
+| [#86](https://github.com/Otzaria/SeforimSearchEngine/issues/86) | leading star rebuilds every word | [open](https://claude.ai/code/session_017yd73zBLFWcYBZ33YYy78N) |
+| [#87](https://github.com/Otzaria/SeforimSearchEngine/issues/87) | cross-line pass walks lists twice | [open](https://claude.ai/code/session_017yd73wJhgrbMikDKXqTpjk) |
+| [#88](https://github.com/Otzaria/SeforimSearchEngine/issues/88) | grouping by identical text re-reads texts | [open](https://claude.ai/code/session_017yd73yHADiUX87JkKYWbQH) |
+| [#89](https://github.com/Otzaria/SeforimSearchEngine/issues/89) | counts() searches again | [open](https://claude.ai/code/session_017yd73wh6aZMEWy63xmijjh) |
+| [#90](https://github.com/Otzaria/SeforimSearchEngine/issues/90) | C# library: DB busy at start = failed for good | [open](https://claude.ai/code/session_017yd73zars3nuPNXH8w4Us3) |
+| [#91](https://github.com/Otzaria/SeforimSearchEngine/issues/91) | C#: word windows of every hit | [open](https://claude.ai/code/session_017yd73zf8b4obAgJBBf716W) |
+| [#92](https://github.com/Otzaria/SeforimSearchEngine/issues/92) | line regex position check turns itself off | [open](https://claude.ai/code/session_017yd73wndCcmmuUDoanasHU) |
+| [#93](https://github.com/Otzaria/SeforimSearchEngine/issues/93) | phrase scorer starts from the first word | [open](https://claude.ai/code/session_017yd73zGrtLcWELxFbgiQLS) |
+| [#94](https://github.com/Otzaria/SeforimSearchEngine/issues/94) | user documents: registry rewritten per update | [open](https://claude.ai/code/session_017yd73vNh1WuMZJiQyQhaYo) |
+| [#95](https://github.com/Otzaria/SeforimSearchEngine/issues/95) | unmarked alternatives walked twice | [open](https://claude.ai/code/session_017yd73zYoqRgPzHNKt1Vuea) |
+| [#96](https://github.com/Otzaria/SeforimSearchEngine/issues/96) | fixed 500 ms wait after a failed merge | [open](https://claude.ai/code/session_017yd73vaZthq5p5aECiYtcP) |
+| [#97](https://github.com/Otzaria/SeforimSearchEngine/issues/97) | non-integer TOC entry empties the line | [open](https://claude.ai/code/session_017yd73woZmSJv13txR4nbLX) |
+| [#98](https://github.com/Otzaria/SeforimSearchEngine/issues/98) | relevance + alternatives: main weight built twice | [open](https://claude.ai/code/session_017yd73xkLKQTvyqNensvU4Q) |
+| [#99](https://github.com/Otzaria/SeforimSearchEngine/issues/99) | combined paging scans the vectors again | [open](https://claude.ai/code/session_017yd73whhY3f4D9NRFRMCo7) |
+| [#100](https://github.com/Otzaria/SeforimSearchEngine/issues/100) | index build scans each line three times | [open](https://claude.ai/code/session_017yd73vUnNwqR5GAxBWgeXi) |
+| [#101](https://github.com/Otzaria/SeforimSearchEngine/issues/101) | group by section looks up each line again | [open](https://claude.ai/code/session_017yd73wwH6xyFU2htZAiQrg) |
+| [#102](https://github.com/Otzaria/SeforimSearchEngine/issues/102) | small double work per page | [open](https://claude.ai/code/session_017yd73vEgKNw33eujGCvNkU) |
+| [#103](https://github.com/Otzaria/SeforimSearchEngine/issues/103) | cap is per alternative, not per word | [open](https://claude.ai/code/session_017yd73xgkGnTDyij6W4pqcs) |
+| [#104](https://github.com/Otzaria/SeforimSearchEngine/issues/104) | documents index has no caps | [open](https://claude.ai/code/session_017yd73vovoeJNeUEpRXDhov) |
+| [#105](https://github.com/Otzaria/SeforimSearchEngine/issues/105) | scoring walks variants uncapped | [open](https://claude.ai/code/session_017yd73xna1Wfb7cnyiMT6GM) |
+
+No issue: relevance past 1,024 read twice (fixed, 1fd532ac: the complete order goes on from the first scan's hits); a build counting the library's
+lines several times (fixed, 35ebb36c); autocomplete's 1,024 words (the user said ok to leave it).

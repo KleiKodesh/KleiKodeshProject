@@ -24,7 +24,8 @@ reported at every stage. Whoever works updates this file at the end of each stag
 2. DONE. Kitvei HaKodesh: pin moved to 02984a35 (8d7a0d2cb, pushed). The app needs no code change: it calls nothing that was removed, sends no
    regex and does not search by relevance. Branch check: run 52164283986, GREEN (service build, selftests, frontend).
 3. Watch Otzaria/SeforimSearchEngine for new issues and comments: hourly task set (Sunday-Thursday), in the session that took over (22:03).
-4. Later, slowly, each discussed with the user first: `search-engine-audits.md`; speed left: the two slower regexes of row 7.
+4. The audits: 28 issues (#78 to #105), each with its own session where the user discusses and decides; table at the end of
+   `search-engine-audits.md`. The coordinator reviews and lands what they push to `wip/issue-<n>`. Still to discuss here: the two slower regexes of row 7.
 
 ## Where the code is
 Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:
