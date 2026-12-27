@@ -9,7 +9,7 @@ reported at every stage. Whoever works updates this file at the end of each stag
 | 1 | Engine: regex keeps the 2,000 best a word; a regex in one book has no cap; score shares the lists | DONE, on engine master 7c5cf81e |
 | 2 | Code for Otzaria: `otzaria/lib` gives the book's lines to the engine before every search path | DONE, on engine master 7c5cf81e (383 Dart tests) |
 | 3 | Notes and line reading (#72 item 3) | DONE, on engine master 35ebb36c |
-| 4 | Semantic items left from #55: 149, 161, 134, 211 | All four written; library tests pass (`wip/issue-55-rest` d415119, engine side `wip/semantic-035` 4fe2f192). The review's points are being fixed, see "Stage 4: review" below |
+| 4 | Semantic items left from #55: 149, 161, 134, 211 | Written, reviewed twice, library tests pass: `wip/issue-55-rest` 36a13a2, engine side `wip/semantic-035` 0448209c (its tests running). One older bug being fixed with it: a semantic session ends early when long lines have many windows (_hybrid.rs `let more = ...` counts lines, the scan was asked for hits) |
 | 5 | QA review of stages 1-3, fixes | DONE for 1-3 (two rounds, all points fixed). Stage 4 needs its own |
 | 6 | Land 1-3 BEFORE stage 4: tantivy `main` first, then the engine's `master` with its pin (squashed); push-checks and native-windows green. Then stage 4: review, semantic library's `main`, the engine's pin | 1-3 DONE: engine master 7c5cf81e, tantivy main 620179b5; native-windows, shared-index, push-checks green but for `sync` (version number, comes with 0.3.5). Stage 4: library to its `main` first, then the engine with the pin, version 0.3.5 and the speed queries in one push |
 | 7 | Measure before / after in one run (below) | Running: search-speed-vs-otzaria 52087079410, v0.3.4 (what Otzaria uses) against the new code, branch `wip/measure-035` (adds the one-book regex queries; land that commit with the next push). Still to measure: combined search with 40 words, how often `truncated` |
@@ -38,13 +38,9 @@ No change of the published vector sets, no index format change, no new cache. 14
 161: `Best` ignores category and period with a keyed set. 134: `scan_threads` does nothing. 211: old compact / scrub / retire code used
 only by tests. 22 (default weights never measured) stays open: needs graded queries. The texts of the items: issue #55, by number.
 
-## Stage 4: review (2026-12-27), being fixed
-1. 149 (identical short lines) must not cost more scans than before: keep SCAN_AHEAD (_hybrid.rs), rank and key only the window's share of the
-   held candidates; count the scans in a test (window 200: 2, 1,600: 2, all 10,000: 3).
-2. In books / generation order no texts are asked for (it would be up to 20,000 before page 1): there `line_hash` covers it; say so in the docs.
-3. The ABI history line under 99 (`ranking_books`, `scan_threads` gone, `scanThreads` parameters removed in Dart and C#).
-4. After NeedTexts the full-text side is not made again; skipped candidates of rank fusion are not asked for; texts dropped once keyed.
-5. 161 is not to be called 7.6.2 parity (the bonus goes to every line of a named book). Tests: a reader of a retired generation; bounds.
+## Stage 4: review
+Two rounds; every point is fixed in the branches (scans counted by a test; books order asks no texts; ABI history line under 99).
+Tell Otzaria: in books / generation order identical lines of 5-19 letters stay apart unless the host names `line_hash`.
 22 stays open: there is no graded query set in the repos (checked by the agent).
 
 ## Commands
