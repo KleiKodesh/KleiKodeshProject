@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using global::KitveiHakodesh.Core.Common;
 using global::KitveiHakodesh.Core.LocalFiles;
 
@@ -52,6 +54,23 @@ internal static class FileIndexJournalCheck
         bool ended = thread.Join(limit);
         took = watch.Elapsed;
         return ended;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    /// <summary>A file or folder held open as another program may: whatever is done to it meanwhile is allowed.</summary>
+    private static SafeFileHandle Hold(string path)
+    {
+        SafeFileHandle handle = CreateFileW(path, 0x80000000, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        return handle.IsInvalid ? throw new IOException($"{path}: cannot be opened: {Marshal.GetLastWin32Error()}") : handle;
+    }
+
+    private static void Records(char drive, LocalFileIndexUsnJournal.Cursor from, string what)
+    {
+        Say($"         the journal, {what}:");
+        foreach (var record in LocalFileIndexUsnJournal.ReadChanges(drive, from, out _))
+            Say($"           {record.Frn:X} in {record.ParentFrn:X} {record.Name} {record.Reason}{(record.IsDirectory ? " folder" : "")}{(record.JustCreated ? " new" : "")}{(record.LinkChanged ? " link" : "")}");
     }
 
     private static readonly TimeSpan StopsWithin = TimeSpan.FromSeconds(1);
@@ -320,6 +339,68 @@ internal static class FileIndexJournalCheck
                     for (int i = 0; i < 200; i++) { Write($@"passing\{i}\x.txt"); Directory.Delete(P($@"passing\{i}"), true); }
                 });
 
+                // deleted while a program holds them open: Windows may keep them in NTFS's own $Extend\$Deleted until they are closed
+                Round("a folder and files to hold", () => { Files("held folder", 2); Files("held files", 3); });
+                LocalFileIndexUsnJournal.Cursor from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                using (Hold(P("held folder")))
+                    Round("a folder deleted while it is held open", () => { Directory.Delete(P("held folder"), true); Records(drive, from, "the folder still open"); });
+                Round("and closed", () => Records(drive, from, "after closing"));
+                from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                using (Hold(P(@"held files\r1.txt")))
+                    Round("a file deleted while it is held open", () => { File.Delete(P(@"held files\r1.txt")); Records(drive, from, "the file still open"); });
+                Round("and closed too", () => Records(drive, from, "after closing"));
+
+                // the records of a handle that was opened before the rename must not bring the old name back
+                from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                Round("a file and a folder renamed while they are open, written after that and closed", () =>
+                {
+                    using (Hold(P("held files")))
+                    using (var open = new FileStream(P(@"held files\r2.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        File.Move(P(@"held files\r2.txt"), P(@"held files\renamed.txt"));
+                        open.Write(new byte[100]);
+                        open.Flush(true);
+                    }
+                    using (Hold(P("held files"))) Directory.Move(P("held files"), P("held files 2"));
+                });
+                Records(drive, from, "renamed while open");
+
+                // a file with two names
+                from = LocalFileIndexUsnJournal.GetCurrentCursor(drive);
+                Round("a file gets a second name", () =>
+                {
+                    Directory.CreateDirectory(P("links"));
+                    if (Command("cmd.exe", $"/c mklink /H \"{P(@"links\second.txt")}\" \"{P(@"held files 2\renamed.txt")}\"", out string said) != 0) throw new InvalidOperationException("mklink /H failed: " + said);
+                });
+                Round("and loses it", () => File.Delete(P(@"links\second.txt")));
+                Records(drive, from, "a second name");
+
+                // a folder that this account may not list, out of a place that is not indexed; the last full crawl is not a day old
+                Round("a folder to refuse", () => { Files(@"Temp\refused", 2); Files("refused later", 2); });
+                foreach (string folder in new[] { @"Temp\refused", "refused later" })
+                    if (Command("icacls.exe", $"\"{P(folder)}\" /deny *S-1-1-0:(RD)", out string told) != 0) throw new InvalidOperationException("icacls failed: " + told);
+                Directory.Move(P(@"Temp\refused"), P("refused"));
+                SpinWait.SpinUntil(() => State() == (LocalFileIndexUsnJournal.CursorState.Exact | LocalFileIndexUsnJournal.CursorState.CrawlDue), 10_000);
+                Check(State().HasFlag(LocalFileIndexUsnJournal.CursorState.CrawlDue), $"a folder that cannot be listed: a crawl is due ({State()})");
+                index.Dispose();
+                Directory.Move(P("refused later"), P("refused later 2"));   // while closed: its files are known, so it is not listed
+                foreach (bool dayOld in new[] { false, true })
+                {
+                    if (dayOld) File.Delete(LocalFileIndex.WalkStatePath(indexDir, drive));
+                    index = new LocalFileIndex(indexDir);
+                    Check(LocalFileIndex.IsBuilt(indexDir), "the index is still a built one");
+                    Build(index);
+                    Check(Crawled() == dayOld, dayOld ? "the last full crawl a day old: a full crawl" : "the last full crawl not a day old: the journal, no full crawl");
+                    int refused = index.Search(token + " refused", null, 0, out _).Count, later = index.Search(token + " later 2", null, 0, out _).Count;
+                    Check(refused == (dayOld ? 4 : 2) && later == 2, $"files of the refused folders in the index: {refused}, of the one renamed while closed: {later}");
+                    if (!dayOld) index.Dispose();
+                }
+                foreach (string folder in new[] { "refused", "refused later 2" }) Command("icacls.exe", $"\"{P(folder)}\" /remove:d *S-1-1-0", out _);
+                index.StartLiveUpdates(CancellationToken.None, (message, exception) => error ??= message + " " + exception);
+                Round("both can be listed again", () => Directory.Delete(P("refused"), true));
+
+                LocalFileIndexUsnJournal.CursorState State() => LocalFileIndexUsnJournal.TryLoadCursor(indexDir, drive, out _, out var state) ? state : LocalFileIndexUsnJournal.CursorState.None;
+
                 // the same changes on 3,000 and on 23,000 files
                 long Ordinary(string size)
                 {
@@ -348,7 +429,7 @@ internal static class FileIndexJournalCheck
 
                 // stopped after the index was written and before the position was saved: the same records once more
                 string position = LocalFileIndexUsnJournal.CursorPath(indexDir, drive);
-                byte[] older = File.ReadAllBytes(position);
+                byte[] older = File.ReadAllBytes(position)[..20];   // marked before the first write: the index may be further
                 Round("changes whose position is then lost", () =>
                 {
                     Directory.Move(P("swap three"), P("swap four"));

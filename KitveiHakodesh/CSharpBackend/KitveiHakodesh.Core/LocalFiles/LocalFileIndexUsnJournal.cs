@@ -68,6 +68,9 @@ namespace KitveiHakodesh.Core.LocalFiles
         private const uint USN_REASON_FILE_DELETE      = 0x00000200;
         private const uint USN_REASON_RENAME_NEW_NAME  = 0x00002000;
         private const uint USN_REASON_RENAME_OLD_NAME  = 0x00001000;
+        private const uint USN_REASON_HARD_LINK_CHANGE = 0x00010000;
+        private const uint ReasonMask = USN_REASON_FILE_CREATE | USN_REASON_FILE_DELETE | USN_REASON_RENAME_OLD_NAME
+            | USN_REASON_RENAME_NEW_NAME | USN_REASON_HARD_LINK_CHANGE;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct USN_JOURNAL_DATA
@@ -110,6 +113,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             /// <summary>The record of the creation itself. The later records of the same open file repeat the creation's flag beside
             /// theirs (the journal adds up the reasons until the last close), so those do not tell that it is new.</summary>
             public bool   JustCreated;
+            /// <summary>One of the file's several names (hard links) was added or removed; which of the two is not told.</summary>
+            public bool   LinkChanged;
         }
 
         /// <summary>
@@ -206,10 +211,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     var req = new READ_USN_JOURNAL_DATA
                     {
                         StartUsn          = cursor.NextUsn,
-                        ReasonMask        = USN_REASON_FILE_CREATE      |
-                                            USN_REASON_FILE_DELETE      |
-                                            USN_REASON_RENAME_OLD_NAME  |
-                                            USN_REASON_RENAME_NEW_NAME,
+                        ReasonMask        = LocalFileIndexUsnJournal.ReasonMask,
                         ReturnOnlyOnClose = 0,
                         Timeout           = 0,
                         BytesToWaitFor    = 0,
@@ -276,7 +278,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                                             Name        = name,
                                             IsDirectory = isDir,
                                             Reason      = ReasonFromFlags(reason),
-                                            JustCreated = reason == USN_REASON_FILE_CREATE
+                                            JustCreated = reason == USN_REASON_FILE_CREATE,
+                                            LinkChanged = (reason & USN_REASON_HARD_LINK_CHANGE) != 0
                                         });
                                     }
                                 }
@@ -356,10 +359,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 Marshal.StructureToPtr(new READ_USN_JOURNAL_DATA
                 {
                     StartUsn          = cursor.NextUsn,
-                    ReasonMask        = USN_REASON_FILE_CREATE     |
-                                        USN_REASON_FILE_DELETE     |
-                                        USN_REASON_RENAME_OLD_NAME |
-                                        USN_REASON_RENAME_NEW_NAME,
+                    ReasonMask        = LocalFileIndexUsnJournal.ReasonMask,
                     ReturnOnlyOnClose = 0,
                     Timeout           = 0,
                     BytesToWaitFor    = 1, // ← the request stays open until ≥1 byte of new data
@@ -411,8 +411,21 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         private const int CursorFileBytes = 8 + 8 + 4;
 
+        /// <summary>What is known of the index at the saved position: one more byte after the version, when there is any.</summary>
+        [Flags]
+        internal enum CursorState : byte
+        {
+            /// <summary>The index may hold changes from after the position: a crawl's was taken before it, or a batch was being
+            /// written (and nothing says how far it came).</summary>
+            None = 0,
+            /// <summary>The index holds what the drive had at the position, no more and no less.</summary>
+            Exact = 1,
+            /// <summary>Files are missing: a folder came from a place that is not indexed and could not be listed.</summary>
+            CrawlDue = 2,
+        }
+
         /// <summary>Cheap check that a cursor file is one this version saved (an older or a forgotten one is shorter).</summary>
-        internal static bool IsCursorFileCurrent(string path) => new FileInfo(path).Length == CursorFileBytes;
+        internal static bool IsCursorFileCurrent(string path) => new FileInfo(path).Length is CursorFileBytes or CursorFileBytes + 1;
 
         /// <summary>Empties a drive's saved cursor, if it has one: the next build crawls that drive in full.</summary>
         internal static void ForgetCursor(string indexPath, char driveLetter)
@@ -421,7 +434,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             if (File.Exists(path)) File.WriteAllBytes(path, Array.Empty<byte>());
         }
 
-        public static void SaveCursor(string indexPath, char driveLetter, Cursor cursor)
+        internal static void SaveCursor(string indexPath, char driveLetter, Cursor cursor, CursorState state)
         {
             string path = CursorPath(indexPath, driveLetter);
             using (var w = new BinaryWriter(File.Open(path, FileMode.Create, FileAccess.Write)))
@@ -429,6 +442,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 w.Write(cursor.JournalId);
                 w.Write(cursor.NextUsn);
                 w.Write(CursorVersion);
+                if (state != CursorState.None) w.Write((byte)state);
             }
         }
 
@@ -436,8 +450,9 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// Loads the saved cursor. Returns false if no cursor file of this <see cref="CursorVersion"/> exists
         /// (first run — caller should do a full MFT build).
         /// </summary>
-        public static bool TryLoadCursor(string indexPath, char driveLetter, out Cursor cursor)
+        internal static bool TryLoadCursor(string indexPath, char driveLetter, out Cursor cursor, out CursorState state)
         {
+            state = CursorState.None;
             string path = CursorPath(indexPath, driveLetter);
             cursor = default;
             if (!File.Exists(path)) return false;
@@ -447,7 +462,10 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     cursor.JournalId = r.ReadUInt64();
                     cursor.NextUsn   = r.ReadInt64();
-                    return r.ReadInt32() == CursorVersion;   // an older file ends here: the read throws
+                    if (r.ReadInt32() != CursorVersion) return false;   // an older file ends here: the read throws
+                    int more = r.BaseStream.ReadByte();
+                    if (more >= 0) state = (CursorState)more;
+                    return true;
                 }
             }
             catch { return false; }

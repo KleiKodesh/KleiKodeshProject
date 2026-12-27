@@ -14,6 +14,8 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
 {
     private const uint GenericRead = 0x80000000, ShareAll = 7, OpenExisting = 3, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000, ListDirectory = 1;
     private const uint FsctlEnumUsnData = 0x000900B3, FsctlGetNtfsFileRecord = 0x00090068;
+    private const uint Directory = 0x10, RecallOnOpen = 0x00040000;
+    private const ulong Extend = 11;   // the number of NTFS's own folder $Extend
     private const int ErrorHandleEof = 38, ErrorNoMoreFiles = 18, FileIdBothDirectoryInfo = 10;
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -58,7 +60,8 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
         return new Win32Exception(error, $"{_drive}: {what}: error {error}");
     }
 
-    /// <summary>The entry with exactly this number (its sequence part included), or null when it is gone.</summary>
+    /// <summary>The entry with exactly this number (its sequence part included), or null when it is gone. One of NTFS's own that the
+    /// enumeration leaves out ($Extend\$Deleted, for one) is said to be in $Extend, without a name.</summary>
     public LocalFileIndexJournalBatch.Entry? Now(ulong frn)
     {
         Interlocked.Increment(ref Lookups);
@@ -70,17 +73,25 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
 
         BitConverter.TryWriteBytes(_range, frn);
         if (!DeviceIoControl(_volume, FsctlEnumUsnData, _range, _range.Length, _entry, _entry.Length, out int returned, IntPtr.Zero))
-            return Marshal.GetLastWin32Error() == ErrorHandleEof ? null : throw Failed("FSCTL_ENUM_USN_DATA");
+        {
+            if (Marshal.GetLastWin32Error() != ErrorHandleEof) throw Failed("FSCTL_ENUM_USN_DATA");
+            returned = 0;
+        }
+        // FILE_RECORD_SEGMENT_HEADER at 12 (after the number and the length): the sequence at 16 in it
+        bool there = BitConverter.ToUInt16(_record, 12 + 16) == (ushort)(frn >> 48);
         // USN_RECORD_V2 after the next number: the entry's number at 8, its folder's at 16, the name's length at 56 and place at 58
         const int At = 8;
-        if (returned < At + 60 || BitConverter.ToUInt64(_entry, At + 8) != frn) return null;   // used again by another file, or not a file
+        if (returned < At + 60 || BitConverter.ToUInt64(_entry, At + 8) != frn)
+            return there ? new LocalFileIndexJournalBatch.Entry("", Extend) : null;   // null: used again by another file
         return new LocalFileIndexJournalBatch.Entry(
             Encoding.Unicode.GetString(_entry, At + BitConverter.ToUInt16(_entry, At + 58), BitConverter.ToUInt16(_entry, At + 56)),
             BitConverter.ToUInt64(_entry, At + 16));
     }
 
     /// <summary>What is directly in the folder; null when it cannot be opened or read. A link to another folder has nothing of its
-    /// own (it is opened itself, not followed).</summary>
+    /// own (it is opened itself, not followed). No file is opened. A folder of a cloud drive (OneDrive) whose contents are not on the
+    /// computer yet has the attribute RECALL_ON_OPEN in its folder's listing: it is left out, for there is nothing in it on the drive,
+    /// and listing it may ask the cloud for its contents (Cloud Files API, CF_POPULATION_POLICY_FULL).</summary>
     public IReadOnlyList<LocalFileIndexJournalBatch.Child>? ChildrenNow(ulong folder)
     {
         var id = new FileIdDescriptor { Size = (uint)Marshal.SizeOf<FileIdDescriptor>(), Type = 0, FileId = folder };
@@ -94,8 +105,9 @@ internal sealed class LocalFileIndexNtfsEntries : IDisposable
             for (int at = 0; ;)
             {
                 string name = Encoding.Unicode.GetString(output, at + 104, BitConverter.ToInt32(output, at + 60));
-                if (name is not ("." or ".."))
-                    children.Add(new LocalFileIndexJournalBatch.Child(BitConverter.ToUInt64(output, at + 96), name, (BitConverter.ToInt32(output, at + 56) & 0x10) != 0));
+                uint attributes = BitConverter.ToUInt32(output, at + 56);
+                if (name is not ("." or "..") && (attributes & (Directory | RecallOnOpen)) != (Directory | RecallOnOpen))
+                    children.Add(new LocalFileIndexJournalBatch.Child(BitConverter.ToUInt64(output, at + 96), name, (attributes & Directory) != 0));
                 int next = BitConverter.ToInt32(output, at);
                 if (next == 0) break;
                 at += next;
