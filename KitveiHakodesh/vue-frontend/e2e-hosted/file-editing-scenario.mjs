@@ -181,8 +181,13 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
     const closed = (id) => waitFor('the tab closed', async () => !(await tab(id)), 15_000)
       .catch(async (e) => { throw new Error(`${e.message}; the question up: ${JSON.stringify(await dialogButtons.allInnerTexts())}, unsaved: ${JSON.stringify(await unsaved())}, the tab ${id}`) })
     const answer = async (which) => {
-      await page.locator(`.dlg-btn[data-answer="${which}"]:visible`).click({ timeout: 15_000 })
-      await waitFor('the dialog closed', async () => await dialogButtons.count() === 0, 15_000)
+      const about = async () => (await page.locator('.dlg-card:visible').allInnerTexts()).join()
+      const button = page.locator(`.dlg-btn[data-answer="${which}"]:visible`)
+      await button.waitFor({ timeout: 15_000 })
+      const asked = await about()
+      await button.click({ timeout: 15_000 })
+      // (the next question, about another file, may be up at once)
+      await waitFor('the dialog closed', async () => await about() !== asked, 15_000)
     }
     const noDialog = async (what) => must(await dialogButtons.count() === 0, `${what}: a dialog is up: ${await dialogButtons.allInnerTexts()}`)
     /** The host's Save dialog answers `picked` (null: cancelled); `playWord`: the conversion waits for `__rigConverted.done()`. */
@@ -445,11 +450,11 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await page.keyboard.press('Control+a')
       await d.idle()
       must((await d.unsaved()).length === 0, 'unsaved before the cut')
-      // the cut reads its text first: no edit is given yet when the tab closes
+      // the cut reads its text first: no edit is given yet when the tab closes, and the file counts as unsaved from the key press on
       await page.evaluate((i) => { window.__rigClosedAtCut = null; window.addEventListener('keydown', function closeAt(event) { if (event.code !== 'KeyX') return; window.removeEventListener('keydown', closeAt, true); setTimeout(() => { window.__rigClosedAtCut = window.__khTest.bookViewStore.unsavedTabIds().length; window.__khTest.tabStore.closeTab(i, false, true) }) }, true) }, tab)
       await page.keyboard.press('Control+x')
       await d.answer('confirm')
-      must(await page.evaluate(() => window.__rigClosedAtCut) === 0, 'the cut had given its edit before the tab closed: nothing was tried')
+      must(await page.evaluate(() => window.__rigClosedAtCut) === 1, 'the file did not count as unsaved at the cut')
       await d.closed(tab)
       must(savedText(cut) === BASE, `the file holds "${savedText(cut)}"`)
       return 'asked, the file as it was'
