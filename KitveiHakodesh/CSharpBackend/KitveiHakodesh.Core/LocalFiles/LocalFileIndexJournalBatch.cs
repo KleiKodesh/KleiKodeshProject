@@ -4,18 +4,20 @@ using ChangeRecord = KitveiHakodesh.Core.LocalFiles.LocalFileIndexUsnJournal.Cha
 namespace KitveiHakodesh.Core.LocalFiles;
 
 /// <summary>
-/// What a batch of journal records changes in the file index, by work that follows the records, never the drive: only the changed
-/// entries and the folders on their way to the root are looked up, one at a time, each once a batch. Nothing is kept after it.
+/// What a batch of journal records changes in the file index, by work that follows the records, never the drive. A changed
+/// entry is not looked up, its records tell its name and folder; only the folders on the way to the root that have no record are, each
+/// once, in the order of the file table. Nothing is kept after it.
 /// <para>The tree as it was when the batch began (what the index holds: the oldest record of each entry that left tells its name and
-/// folder then) is compared with the tree as it is now. What left goes by its path of then; what is there is added by its path of
-/// now. The files inside a moved folder have no records: the index's own paths tell them. Only a folder that comes out of a place
+/// folder then) is compared with the tree as it is after the batch's last record ("now" below). What left goes by its path of then;
+/// what is there is added by its path of now. The files inside a moved folder have no records: the index's own paths tell them. Only a folder that comes out of a place
 /// that is not indexed (the Recycle Bin, a Temp folder) is listed from the disk.</para>
 /// <para>That is for an index that stands exactly where the batch begins. One that may be further (a full crawl saw some of the
 /// changes; a batch was written and its position not saved, or half written) can hold a file under any name and folder it had
 /// meanwhile, and under paths that never were (a crawl reads a folder before it moves and the one above it after). All of them go,
 /// and every moved folder is listed from the disk. That is right whatever the index holds of the batch.</para>
-/// <para>The drive goes on changing meanwhile. Every entry that was looked up must still be as the last record of the batch left it:
-/// when the journal, read on, has such an entry leaving its place (or just made), its records join the batch and it is worked out again.</para>
+/// <para>The drive goes on changing meanwhile, so what is looked up may already be further. The journal read on afterwards tells how
+/// each entry was: the oldest later record of one that left tells the name and folder it had. So the batch keeps its end however
+/// busy the drive is, no lookup is made twice, and the later records are the next batch's.</para>
 /// </summary>
 internal static class LocalFileIndexJournalBatch
 {
@@ -32,14 +34,14 @@ internal static class LocalFileIndexJournalBatch
         /// null when it is gone.</summary>
         Entry? Now(ulong frn);
 
-        /// <summary>What is directly in the folder now; null when it cannot be listed.</summary>
+        /// <summary>What is directly in the folder now; null when it cannot be listed. A link's and an online-only folder's contents are not there.</summary>
         IReadOnlyList<Child>? ChildrenNow(ulong folder);
 
-        /// <summary>The journal's records after the batch's last one. They stay there until <see cref="Take"/>.</summary>
+        /// <summary>The journal's records from the batch's last one to its end now.</summary>
         IReadOnlyList<ChangeRecord> ReadOn();
 
-        /// <summary>The records the last <see cref="ReadOn"/> gave are the batch's now.</summary>
-        void Take();
+        /// <summary>There is a file with this path now (asked only for a file that got or lost one of several names).</summary>
+        bool FileIsThere(string path);
 
         /// <summary>The index holds a file somewhere under the folder.</summary>
         bool AnyIndexed(string folder);
@@ -57,30 +59,29 @@ internal static class LocalFileIndexJournalBatch
         /// <summary>Folders that came out of a place that is not indexed and could not be listed: only a full crawl has their files.</summary>
         public readonly List<string> NotListed = new();
 
+        /// <summary>How often the batch was worked out: more than once when something it looked up had changed meanwhile.</summary>
+        public int Rounds;
+
         public bool IsEmpty => GoneFolders.Count == 0 && GoneFiles.Count == 0 && Files.Count == 0;
     }
 
-    /// <summary>Works <paramref name="records"/> (oldest first) out, adding to them what the journal has meanwhile when it matters.
+    /// <summary>Works <paramref name="records"/> (oldest first) out.
     /// <paramref name="exact"/>: the index is as the drive was before the first record. If not, the records must reach at least as
     /// far as the index may be (the journal read to its end does). Reads only; throws when the drive and its
     /// journal do not agree (then only a full crawl is right).</summary>
     internal static Plan Work(char driveLetter, List<ChangeRecord> records, bool exact, ISource source, CancellationToken ct = default)
     {
-        while (true)
+        var tree = new Trees(char.ToLowerInvariant(driveLetter) + ":", records, source, ct);
+        for (int rounds = 1, readsKnown = 0; ; rounds++)
         {
-            ct.ThrowIfCancellationRequested();
-            var tree = new Trees(char.ToLowerInvariant(driveLetter) + ":", records, source);
             Plan plan = WorkOnce(records, exact, tree, source, ct);
-
-            IReadOnlyList<ChangeRecord> later = source.ReadOn();
-            // Also what a folder's listing has or lacks only by a change after the batch: made in it since, or gone from it before
-            // it was listed (what left takes its files along, and the index would never have had them).
-            if (later.Any(record => (Leaves(record) || record.JustCreated) && tree.LookedUp.Contains(record.Frn)
-                                    || Leaves(record) && tree.Listed.Contains(record.ParentFrn)))
+            plan.Rounds = rounds;
+            // Everything that was read from the drive must be seen beside what the journal has until after it was read. The tree at the
+            // batch's end does not change any more, so there is less left to read each time.
+            if (tree.Reads > readsKnown)
             {
-                source.Take();
-                records.AddRange(later);
-                continue;
+                readsKnown = tree.Reads;
+                if (tree.ReadOn(source.ReadOn())) continue;
             }
             if (tree.Missing is { } frn) throw new InvalidOperationException($"{driveLetter}: folder {frn:X} is neither in the file table nor in the journal");
             return plan;
@@ -97,13 +98,21 @@ internal static class LocalFileIndexJournalBatch
         var goneFiles = new HashSet<string>(StringComparer.Ordinal);
         var arrived = new List<ulong>();
         var seen = new HashSet<ulong>();
+        tree.LookUpAll(records, exact);
         foreach (ChangeRecord record in records)
         {
-            if (record.IsDirectory || !seen.Add(record.Frn)) continue;
-            ct.ThrowIfCancellationRequested();
-            if (exact && tree.FilePathThen(record.Frn) is { } then) goneFiles.Add(then);
-            if (tree.FilePathNow(record.Frn) is { } now) files.Add(now);
+            if (record.IsDirectory || !(Leaves(record) || record.LinkChanged)) continue;
+            // By the path of then under every name the file left: one that it got in the batch was no path of the index.
+            if (exact && !tree.IsNew(record.Frn) && tree.FolderThen(record.ParentFrn) is { } then) goneFiles.Add(PathIn(then, record.Name));
+            if (!Leaves(record) && tree.FolderNow(record.ParentFrn) is { } now)
+            {
+                // A file with several names got or lost this one; the record does not say which.
+                string path = PathIn(now, record.Name);
+                if (source.FileIsThere(path)) files.Add(path); else goneFiles.Add(path);
+            }
         }
+        foreach (Entry file in tree.ChangedFiles())
+            if (tree.FolderNow(file.Parent) is { } folder) files.Add(PathIn(folder, file.Name));
         if (exact) MovedFolders();
         else EveryPathOnTheWay();
 
@@ -123,10 +132,14 @@ internal static class LocalFileIndexJournalBatch
                 else if (tree.FolderNow(record.Frn) is not null) arrived.Add(record.Frn);
             }
             var left = folders.Where(folder => folder.Key != folder.Value).Select(folder => folder.Key).ToHashSet(StringComparer.Ordinal);
+            // the folders of then that are still somewhere, and those above them
+            var kept = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (then, now) in folders)
+                if (now is not null && kept.Add(then)) foreach (string above in ParentsOf(then)) if (!kept.Add(above)) break;
             foreach (string top in left.Where(folder => !ParentsOf(folder).Any(left.Contains)))
             {
                 ct.ThrowIfCancellationRequested();
-                if (!folders.Any(folder => folder.Value is not null && (folder.Key == top || IsUnder(folder.Key, top))))
+                if (!kept.Contains(top))
                 {
                     if (source.AnyIndexed(top)) plan.GoneFolders.Add(top);
                     continue;
@@ -157,36 +170,36 @@ internal static class LocalFileIndexJournalBatch
                 if (!Leaves(record)) continue;
                 ct.ThrowIfCancellationRequested();
                 if (!(record.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(record.Name)) && tree.FolderNow(record.ParentFrn) is { } folder)
-                    (record.IsDirectory ? goneFolders : goneFiles).Add(folder + "\\" + record.Name.ToLowerInvariant());
+                    (record.IsDirectory ? goneFolders : goneFiles).Add(PathIn(folder, record.Name));
                 if (record.IsDirectory && seen.Add(record.Frn) && !tree.IsNew(record.Frn)) arrived.Add(record.Frn);
             }
-            plan.GoneFolders.AddRange(goneFolders.Where(source.AnyIndexed));
+            // The index is not asked whether it holds any: after a failed commit it does not show what its writer still holds.
+            plan.GoneFolders.AddRange(goneFolders.Where(folder => !ParentsOf(folder).Any(goneFolders.Contains)));
         }
 
         var pending = new Stack<ulong>(arrived);
+        seen.Clear();
         while (pending.Count > 0)
         {
             ct.ThrowIfCancellationRequested();
             ulong folder = pending.Pop();
-            if (tree.FolderNow(folder) is not { } path) continue;
-            tree.Listed.Add(folder);
-            IReadOnlyList<Child>? children = source.ChildrenNow(folder);
-            if (children is null) { plan.NotListed.Add(path); continue; }
+            // each once: listed while folders were moved into one another, they can be in a circle (then the later records tell)
+            if (!seen.Add(folder) || tree.FolderNow(folder) is not { } path) continue;
+            if (tree.ChildrenNow(folder) is not { } children) { plan.NotListed.Add(path); continue; }
             foreach (Child child in children)
             {
-                tree.Learn(child, folder);
                 if (child.IsDirectory) pending.Push(child.Frn);
-                else if (tree.FilePathNow(child.Frn) is { } file) files.Add(file);
+                else if (LocalFileIndexMftCrawler.IsAllowedExtension(child.Name)) files.Add(PathIn(path, child.Name));
             }
         }
 
-        plan.GoneFiles.AddRange(goneFiles.Where(path => !files.Contains(path) && !plan.GoneFolders.Any(folder => IsUnder(path, folder))));
+        var goneWith = plan.GoneFolders.ToHashSet(StringComparer.Ordinal);
+        plan.GoneFiles.AddRange(goneFiles.Where(path => !files.Contains(path) && !ParentsOf(path).Any(goneWith.Contains)));
         plan.Files.AddRange(files);
         return plan;
     }
 
-    private static bool IsUnder(string path, string folder)
-        => path.Length > folder.Length && path[folder.Length] == '\\' && path.StartsWith(folder, StringComparison.Ordinal);
+    private static string PathIn(string folder, string name) => folder + "\\" + name.ToLowerInvariant();
 
     /// <summary>The folders above a path, the nearest first.</summary>
     private static IEnumerable<string> ParentsOf(string path)
@@ -194,87 +207,184 @@ internal static class LocalFileIndexJournalBatch
         for (int cut = path.LastIndexOf('\\'); cut > 0; cut = path.LastIndexOf('\\', cut - 1)) yield return path[..cut];
     }
 
-    /// <summary>The tree when the batch began and the tree now, each only as far as it is asked for.</summary>
+    /// <summary>The tree when the batch began and the tree after its last record, each only as far as it is asked for.</summary>
     private sealed class Trees
     {
         private readonly string _root;
         private readonly ISource _source;
-        private readonly Dictionary<ulong, Entry> _then = new();         // what left its place: the name and folder it had
-        private readonly HashSet<ulong> _new = new(), _deleted = new();
-        private readonly Dictionary<ulong, Entry?> _now = new();
+        private readonly CancellationToken _ct;
+        // of the batch's records: what left its place (the name and folder it had when the batch began), and the changed folders at its end
+        private readonly Dictionary<ulong, Entry> _then = new();
+        private readonly HashSet<ulong> _new = new();
+        private readonly Dictionary<ulong, Entry?> _changedFolders = new();
+        private readonly Dictionary<ulong, List<Entry>> _changedFiles = new();
+        // as the drive had them when they were read
+        private readonly Dictionary<ulong, Entry?> _read = new();
+        private readonly Dictionary<ulong, IReadOnlyList<Child>?> _listed = new();
+        // of the records after the batch
+        private readonly Dictionary<ulong, Entry> _laterLeft = new();
+        private readonly HashSet<ulong> _laterNew = new(), _laterDeleted = new();
+        private readonly Dictionary<ulong, List<ChangeRecord>> _laterIn = new();
         private readonly Dictionary<ulong, string?> _foldersThen = new(), _foldersNow = new();
 
-        public Trees(string root, List<ChangeRecord> records, ISource source)
+        public Trees(string root, List<ChangeRecord> records, ISource source, CancellationToken ct)
         {
-            (_root, _source) = (root, source);
+            (_root, _source, _ct) = (root, source, ct);
+            var left = new HashSet<(ulong, Entry)>();
             foreach (ChangeRecord record in records)
             {
+                var entry = new Entry(record.Name, record.ParentFrn);
                 if (record.JustCreated) _new.Add(record.Frn);
-                if (record.Reason == ChangeReason.Deleted) _deleted.Add(record.Frn);
-                if (Leaves(record)) _then.TryAdd(record.Frn, new Entry(record.Name, record.ParentFrn));   // the oldest one
+                if (Leaves(record)) _then.TryAdd(record.Frn, entry);   // the oldest one
+                if (record.IsDirectory)
+                {
+                    if (record.Reason == ChangeReason.Deleted) _changedFolders[record.Frn] = null;
+                    else if (record.Reason == ChangeReason.RenamedOldName) _changedFolders.Remove(record.Frn);   // its new name follows
+                    else if (record.Reason == ChangeReason.RenamedNewName || !_then.ContainsKey(record.Frn)) _changedFolders[record.Frn] = entry;
+                    continue;
+                }
+                // A file may have several names (hard links), each with records of its own.
+                if (!_changedFiles.TryGetValue(record.Frn, out List<Entry>? names)) _changedFiles.Add(record.Frn, names = new List<Entry>(1));
+                if (Leaves(record))
+                {
+                    left.Add((record.Frn, entry));
+                    if (record.Reason == ChangeReason.Deleted) names.Clear(); else names.Remove(entry);
+                }
+                else if (!record.LinkChanged && (record.Reason == ChangeReason.RenamedNewName || !left.Contains((record.Frn, entry))) && !names.Contains(entry)) names.Add(entry);
             }
         }
 
-        /// <summary>Every entry whose present place the plan rests on.</summary>
-        public HashSet<ulong> LookedUp { get; } = new();
+        /// <summary>How many entries and folders were read from the drive.</summary>
+        public int Reads => _read.Count + _listed.Count;
 
-        /// <summary>The folders whose contents were listed.</summary>
-        public HashSet<ulong> Listed { get; } = new();
-
-        /// <summary>A folder that was found nowhere. (A file may well be: its last records are not in the batch when it had a name of
-        /// another type by then, as a program's temporary copy has.)</summary>
+        /// <summary>A folder that was found nowhere.</summary>
         public ulong? Missing { get; private set; }
 
         public bool IsNew(ulong frn) => _new.Contains(frn);
 
-        public void Learn(Child child, ulong folder)
+        /// <summary>The names and folders that the files with records have after the batch.</summary>
+        public IEnumerable<Entry> ChangedFiles() => _changedFiles.Values.SelectMany(names => names);
+
+        /// <summary>The records after the batch. True when they touch something that was read: the batch is to be worked out again.</summary>
+        public bool ReadOn(IReadOnlyList<ChangeRecord> later)
         {
-            LookedUp.Add(child.Frn);
-            _now.TryAdd(child.Frn, new Entry(child.Name, folder));
+            _laterLeft.Clear(); _laterNew.Clear(); _laterDeleted.Clear(); _laterIn.Clear();
+            bool touched = false;
+            foreach (ChangeRecord record in later)
+            {
+                if (Leaves(record)) _laterLeft.TryAdd(record.Frn, new Entry(record.Name, record.ParentFrn));
+                else if (record.JustCreated) _laterNew.Add(record.Frn);
+                else if (record.Reason != ChangeReason.RenamedNewName) continue;
+                if (record.Reason == ChangeReason.Deleted) _laterDeleted.Add(record.Frn);
+                bool listed = _listed.ContainsKey(record.ParentFrn);
+                if (listed)
+                {
+                    if (!_laterIn.TryGetValue(record.ParentFrn, out List<ChangeRecord>? there)) _laterIn.Add(record.ParentFrn, there = new List<ChangeRecord>());
+                    there.Add(record);
+                }
+                touched |= listed || _read.ContainsKey(record.Frn);
+            }
+            if (!touched) return false;
+            _foldersThen.Clear(); _foldersNow.Clear();
+            Missing = null;
+            return true;
         }
 
-        /// <summary>The path a file that left its place had when the batch began; null: none that the index can hold.</summary>
-        public string? FilePathThen(ulong frn)
-            => !_new.Contains(frn) && _then.TryGetValue(frn, out Entry entry) ? PathOf(entry, FolderThen) : null;
-
-        public string? FilePathNow(ulong frn)
-            => !_deleted.Contains(frn) && Now(frn) is { } entry && LocalFileIndexMftCrawler.IsAllowedExtension(entry.Name) ? PathOf(entry, FolderNow) : null;
-
-        /// <summary>The path of a folder; null when it is in (or is) a folder that is not indexed, or was not there.</summary>
-        public string? FolderThen(ulong frn)
-            => FolderPath(frn, _foldersThen, folder => _new.Contains(folder) ? null : _then.TryGetValue(folder, out Entry entry) ? entry : Now(folder));
-
-        public string? FolderNow(ulong frn)
-            => FolderPath(frn, _foldersNow, folder => _deleted.Contains(folder) ? null : Now(folder));
-
-        private static string? PathOf(Entry entry, Func<ulong, string?> folder)
-            => folder(entry.Parent) is { } path ? path + "\\" + entry.Name.ToLowerInvariant() : null;
-
-        private Entry? Now(ulong frn)
+        /// <summary>What is directly in a folder after the batch; null when it cannot be listed.</summary>
+        public IEnumerable<Child>? ChildrenNow(ulong folder)
         {
-            if (_now.TryGetValue(frn, out Entry? entry)) return entry;
-            LookedUp.Add(frn);
-            entry = _source.Now(frn);
-            return _now[frn] = entry;
+            if (!_listed.TryGetValue(folder, out IReadOnlyList<Child>? listed)) _listed.Add(folder, listed = _source.ChildrenNow(folder));
+            if (listed is null && !_laterDeleted.Contains(folder)) return null;
+            var children = new HashSet<Child>(listed ?? Array.Empty<Child>());
+            if (_laterIn.TryGetValue(folder, out List<ChangeRecord>? later))
+                for (int i = later.Count - 1; i >= 0; i--)   // the changes taken back, the last one first
+                {
+                    var child = new Child(later[i].Frn, later[i].Name, later[i].IsDirectory);
+                    if (Leaves(later[i])) children.Add(child); else children.Remove(child);
+                }
+            foreach (Child child in children)
+                if (child.IsDirectory) _read.TryAdd(child.Frn, new Entry(child.Name, folder));
+            return children;
+        }
+
+        /// <summary>The path of a folder when the batch began; null when it is in (or is) a folder that is not indexed, or was not there.</summary>
+        public string? FolderThen(ulong frn) => FolderPath(frn, _foldersThen, Then);
+
+        /// <summary>The same after the batch.</summary>
+        public string? FolderNow(ulong frn) => FolderPath(frn, _foldersNow, Now);
+
+        private Entry? Then(ulong folder) => _new.Contains(folder) ? null : _then.TryGetValue(folder, out Entry entry) ? entry : Now(folder);
+
+        private Entry? Now(ulong folder)
+        {
+            if (_changedFolders.TryGetValue(folder, out Entry? entry)) return entry;
+            if (_read.TryGetValue(folder, out entry))
+                return _laterLeft.TryGetValue(folder, out Entry left) ? left : _laterNew.Contains(folder) ? null : entry;
+            entry = _source.Now(folder);
+            _read.Add(folder, entry);
+            return entry;
+        }
+
+        /// <summary>Where NTFS keeps its own: the records before 24, but the root. $Extend\$Deleted is there, to which Windows moves
+        /// what is deleted while a program holds it open. Nothing in it is indexed.</summary>
+        private static bool IsNtfsOwn(ulong folder) => (folder & LocalFileIndexMftCrawler.RecordNumber) is < 24 and not LocalFileIndexMftCrawler.RootFrn;
+
+        private static bool IsRoot(ulong folder) => (folder & LocalFileIndexMftCrawler.RecordNumber) == LocalFileIndexMftCrawler.RootFrn;
+
+        /// <summary>Looks up the folders that the batch needs, all of one depth together in the order of the file table: neighbours come
+        /// from the same clusters. (A folder met later is looked up then.)</summary>
+        public void LookUpAll(List<ChangeRecord> records, bool exact)
+        {
+            var now = new List<ulong>(ChangedFiles().Select(file => file.Parent));
+            var then = new List<ulong>();
+            foreach (ChangeRecord record in records)
+            {
+                if (record.LinkChanged) now.Add(record.ParentFrn);
+                if (record.LinkChanged && exact) then.Add(record.ParentFrn);
+                if (!Leaves(record)) continue;
+                if (!exact) now.Add(record.ParentFrn);
+                else if (!record.IsDirectory && !_new.Contains(record.Frn)) then.Add(record.ParentFrn);
+                if (!record.IsDirectory || _new.Contains(record.Frn)) continue;
+                now.Add(record.Frn);
+                if (exact) then.Add(record.Frn);
+            }
+            Climb(now, Now);
+            Climb(then, Then);
+
+            void Climb(List<ulong> folders, Func<ulong, Entry?> entryOf)
+            {
+                var seen = new HashSet<ulong>();
+                while (folders.Count > 0)
+                {
+                    var above = new List<ulong>();
+                    foreach (ulong folder in folders.Where(folder => !IsRoot(folder) && !IsNtfsOwn(folder) && seen.Add(folder)).OrderBy(folder => folder & LocalFileIndexMftCrawler.RecordNumber))
+                    {
+                        _ct.ThrowIfCancellationRequested();
+                        if (entryOf(folder) is { } entry && !LocalFileIndexMftCrawler.IsSkippedDirectoryName(entry.Name)) above.Add(entry.Parent);
+                    }
+                    folders = above;
+                }
+            }
         }
 
         private string? FolderPath(ulong frn, Dictionary<ulong, string?> known, Func<ulong, Entry?> entryOf)
         {
             var way = new List<(ulong Frn, string Name)>();
             string? path = _root;
-            for (ulong at = frn; (at & LocalFileIndexMftCrawler.RecordNumber) != LocalFileIndexMftCrawler.RootFrn;)
+            for (ulong at = frn; !IsRoot(at);)
             {
+                if (IsNtfsOwn(at)) { path = null; break; }
                 if (known.TryGetValue(at, out path)) break;
                 Entry? entry = entryOf(at);
-                if (entry is null && !_new.Contains(at) && !_deleted.Contains(at)) Missing ??= at;
+                if (entry is null && !_new.Contains(at) && !_laterNew.Contains(at) && !_changedFolders.ContainsKey(at)) Missing ??= at;
                 // looked up while folders were moved into one another, the way can close in a circle: such a tree never was
                 if (entry is not null && way.Count > 16_384) { Missing ??= at; entry = null; }
-                way.Add((at, entry?.Name.ToLowerInvariant() ?? ""));
+                way.Add((at, entry?.Name ?? ""));
                 if (entry is null || LocalFileIndexMftCrawler.IsSkippedDirectoryName(entry.Value.Name)) { path = null; break; }
                 at = entry.Value.Parent;
                 path = _root;
             }
-            for (int i = way.Count - 1; i >= 0; i--) known[way[i].Frn] = path = path is null ? null : path + "\\" + way[i].Name;
+            for (int i = way.Count - 1; i >= 0; i--) known[way[i].Frn] = path = path is null ? null : PathIn(path, way[i].Name);
             return path;
         }
     }

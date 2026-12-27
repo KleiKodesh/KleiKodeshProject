@@ -35,8 +35,9 @@ internal static class FileIndexJournalBatchCheck
         private readonly List<ChangeRecord> _journal = new();
         private readonly Stack<(uint Record, uint Sequence)> _freed = new();
         private uint _nextRecord = 100;
-        private int _taken, _readTo;
-        public readonly SortedSet<string> Index = new(StringComparer.Ordinal);
+        private int _taken;
+        /// <summary>What the index's writer holds, and what a search finds: the last commit.</summary>
+        public readonly SortedSet<string> Index = new(StringComparer.Ordinal), View = new(StringComparer.Ordinal);
         public int Lookups, IndexReads, Listed, WorkedAgain;
         /// <summary>How often the drive changes under a lookup, and whether its folders can be listed.</summary>
         public double Changing;
@@ -96,6 +97,19 @@ internal static class FileIndexJournalBatchCheck
             return true;
         }
 
+        /// <summary>One more name of a file (a hard link), or one name less. The record tells the name, not which of the two.</summary>
+        public void Link(Node file, Node folder, string name) { folder.Children.Add(name, new Node { Frn = file.Frn, Name = name, Parent = folder }); LinkRecord(file.Frn, folder, name); }
+        public void Unlink(Node file, Node folder, string name) { folder.Children.Remove(name); LinkRecord(file.Frn, folder, name); }
+        private void LinkRecord(ulong frn, Node folder, string name)
+            => _journal.Add(new ChangeRecord { Frn = frn, ParentFrn = folder.Frn, Name = name, Reason = ChangeReason.Created, LinkChanged = true });
+
+        /// <summary>NTFS's own folder for what is deleted while it is open: $Extend\$Deleted. No lookup finds $Extend.</summary>
+        public Node DeletedWhileOpen()
+        {
+            var extend = new Node { Frn = 11, Name = "$Extend", Parent = Top, IsDirectory = true };
+            return Add(extend, "$Deleted", true);
+        }
+
         private static readonly string[] FolderNames = { "a", "b", "C", "Temp", "$Recycle.Bin", "ab", "a b" };
         private static readonly string[] FileNames = { "a.txt", "B.docx", "c.pdf", "d.tmp", "a", "e.TXT" };
 
@@ -148,25 +162,36 @@ internal static class FileIndexJournalBatchCheck
             int from = _taken;
             _taken += count;
             Batch.Plan plan = Batch.Work('C', _journal.GetRange(from, count), _exact, this);
+            if (plan.Rounds > 1) WorkedAgain++;
             Note(from, plan);
             if (stopped)
             {
-                // stopped somewhere in the write, or before the position was saved; the drive goes on, and then the same records again
+                // stopped somewhere in the write, or before the position was saved
                 Write(plan, Random.Next(plan.GoneFolders.Count + plan.GoneFiles.Count + plan.Files.Count + 1));
+                int how = Random.Next(3);
+                if (how == 0) Commit();                                          // the program closed: what was written is committed
+                else if (how == 1) { Index.Clear(); Index.UnionWith(View); }     // it was killed: that is lost
+                // else the commit failed: the writer still holds it, and no search sees it
+                // the drive goes on, and then the same records again
                 for (int i = Random.Next(4); i > 0; i--) Change();
-                count = _taken - from;   // with what was read on
                 _taken = from;
                 _exact = false;
                 return Follow(count + Random.Next(4));
             }
             Write(plan, int.MaxValue);
+            if (!plan.IsEmpty || !_exact) Commit();
             _exact = true;
             return plan;
         }
 
+        /// <summary>Works all that is there out, and writes nothing.</summary>
+        public Batch.Plan Work() => Batch.Work('C', _journal.GetRange(_taken, _journal.Count - _taken), _exact, this);
+
+        private void Commit() { View.Clear(); View.UnionWith(Index); }
+
         private void Write(Batch.Plan plan, int writes)
         {
-            foreach (string folder in plan.GoneFolders) if (writes-- > 0) foreach (string path in Under(folder).ToList()) Index.Remove(path);
+            foreach (string folder in plan.GoneFolders) if (writes-- > 0) foreach (string path in Under(Index, folder).ToList()) Index.Remove(path);
             foreach (string path in plan.GoneFiles) if (writes-- > 0) Index.Remove(path);
             foreach (string path in plan.Files) if (writes-- > 0) Index.Add(path);
         }
@@ -184,6 +209,7 @@ internal static class FileIndexJournalBatchCheck
         }
 
         public void ToEnd() => _taken = _journal.Count;
+        public int Waiting => _journal.Count - _taken;
         public bool Behind => _taken < _journal.Count;
         public void Start() { _taken = _journal.Count; Crawl(); _exact = true; }
 
@@ -203,17 +229,18 @@ internal static class FileIndexJournalBatchCheck
                 if (!entry.IsDirectory && LocalFileIndexMftCrawler.IsAllowedExtension(entry.Name)
                     && LocalFileIndexMftCrawler.ResolvePath(entry.Name, entry.ParentFrn, read, "c:") is { } path) Index.Add(path.ToLowerInvariant());
             NeverWere += Index.Except(Listing()).Count();
+            Commit();
             _exact = false;
         }
         private readonly Dictionary<uint, Node> _byRecord = new();
         public int NeverWere;
 
         /// <summary>The crawl gave these paths too, made of names that were not there together.</summary>
-        public void CrawlAheadWith(params string[] paths) { Crawl(); Index.UnionWith(paths); _exact = false; }
-        private void Crawl() { Index.Clear(); Index.UnionWith(Listing()); }
+        public void CrawlAheadWith(params string[] paths) { Crawl(); Index.UnionWith(paths); Commit(); _exact = false; }
+        private void Crawl() { Index.Clear(); Index.UnionWith(Listing()); Commit(); }
         private bool _exact;
 
-        private IEnumerable<string> Under(string folder) => Index.GetViewBetween(folder + "\\", folder + "\\\uffff");
+        private IEnumerable<string> Under(SortedSet<string> of, string folder) => of.GetViewBetween(folder + "\\", folder + "\\\uffff");
 
         private void Meanwhile() { if (Changing > 0) while (Random.NextDouble() < Changing) Change(); }
 
@@ -231,10 +258,10 @@ internal static class FileIndexJournalBatchCheck
             return Listable && _nodes.TryGetValue(folder, out Node? node) ? node.Children.Values.Select(c => new Batch.Child(c.Frn, c.Name, c.IsDirectory)).ToList() : null;
         }
 
-        IReadOnlyList<ChangeRecord> Batch.ISource.ReadOn() { _readTo = _journal.Count; return _journal.GetRange(_taken, _readTo - _taken); }
-        void Batch.ISource.Take() { _taken = _readTo; WorkedAgain++; }
-        bool Batch.ISource.AnyIndexed(string folder) { IndexReads++; return Under(folder).Any(); }
-        IEnumerable<string> Batch.ISource.Indexed(string folder) { foreach (string path in Under(folder)) { IndexReads++; yield return path; } }
+        IReadOnlyList<ChangeRecord> Batch.ISource.ReadOn() => _journal.GetRange(_taken, _journal.Count - _taken);
+        bool Batch.ISource.FileIsThere(string path) => Listing().Contains(path);
+        bool Batch.ISource.AnyIndexed(string folder) { IndexReads++; return Under(View, folder).Any(); }
+        IEnumerable<string> Batch.ISource.Indexed(string folder) { foreach (string path in Under(View, folder)) { IndexReads++; yield return path; } }
     }
 
     public static int Run()
@@ -277,8 +304,8 @@ internal static class FileIndexJournalBatchCheck
                     while (drive.Behind) { drive.Follow(drive.Random.Next(1, 30)); batches++; }
                     var fresh = drive.Listing();
                     compared++;
-                    if (!fresh.SetEquals(drive.Index))
-                        wrong = $"round {round}: missing {string.Join(" ", fresh.Except(drive.Index).Take(5))}; too many {string.Join(" ", drive.Index.Except(fresh).Take(5))}";
+                    if (!fresh.SetEquals(drive.View))
+                        wrong = $"round {round}: missing {string.Join(" ", fresh.Except(drive.View).Take(5))}; too many {string.Join(" ", drive.View.Except(fresh).Take(5))}";
                 }
             }
             catch (Exception exception) { wrong = exception.ToString(); }
@@ -305,7 +332,7 @@ internal static class FileIndexJournalBatchCheck
             drive.Start();
             return (drive, one, two);
         }
-        static bool Right(Drive drive) => drive.Listing().SetEquals(drive.Index);
+        static bool Right(Drive drive) => drive.Listing().SetEquals(drive.View);
 
         var (d, a, b) = Start();
         d.Move(a, d.Top, "x"); d.Move(b, d.Top, "one"); d.Move(a, d.Top, "two");
@@ -341,6 +368,40 @@ internal static class FileIndexJournalBatchCheck
         Batch.Plan plan = d.Follow(1000)!;
         Check(plan.NotListed.SequenceEqual(new[] { @"c:\back" }), "a folder that cannot be listed is named");
 
+        (d, a, b) = Start();
+        Node deleted = d.DeletedWhileOpen();
+        d.Start();
+        d.Move(a, deleted, "0001000000000100AB"); d.Move(b.Children["other 1.txt"], deleted, "0001000000000101AB.txt"); d.Remove(a.Children["file 2.txt"]);
+        d.Follow(1000);
+        Check(Right(d) && d.View.Count == 4, "a folder and a file deleted while open, to NTFS's own $Extend\\$Deleted: they leave");
+        d.Remove(a);
+        Check(d.Follow(1000)!.IsEmpty && Right(d), "and gone from there when they are closed: nothing written");
+
+        // the batch ends with "two" in "one"; the drive is further, "one" is in "two"
+        (d, a, b) = Start();
+        d.Move(b, a, "two"); d.Start(); d.CrawlAheadWith();
+        d.Move(a, d.Top, "one new");
+        int records = d.Waiting;
+        d.Move(b, d.Top, "two"); d.Move(a, b, "one");
+        d.Follow(records);
+        bool atItsEnd = d.View.SetEquals(Enumerable.Range(0, 5).SelectMany(i => new[] { $@"c:\one new\file {i}.txt", $@"c:\one new\two\other {i}.txt" }));
+        d.Follow(1000);
+        Check(atItsEnd && Right(d), "two folders that are in one another by now: the batch as it was at its end, and then the next");
+
+        foreach (bool sure in new[] { true, false })
+        {
+            (d, a, b) = Start();
+            if (!sure) d.CrawlAheadWith();
+            Node file = a.Children["file 1.txt"];
+            d.Link(file, b, "second.txt");
+            d.Follow(1000);
+            bool added = Right(d) && d.View.Count == 11;
+            if (!sure) d.CrawlAheadWith();
+            d.Unlink(file, b, "second.txt"); d.Link(file, a, "third.txt"); d.Move(a, d.Top, "one new");
+            d.Follow(1000);
+            Check(added && Right(d) && d.View.Count == 11, $"a second name of a file comes and goes{(sure ? "" : ", an index that may be further")}");
+        }
+
         (d, a, _) = Start();
         for (int i = 0; i < 50; i++) d.Remove(d.Add(d.Add(d.Top, "short", true), "x.txt", false).Parent!);
         d.Lookups = d.IndexReads = 0;
@@ -370,6 +431,20 @@ internal static class FileIndexJournalBatchCheck
 
     private static void Sizes()
     {
+        foreach (bool exact in new[] { true, false })
+        {
+            var drive = new Drive(5);
+            Node all = drive.Add(drive.Top, "all", true);
+            for (int i = 0; i < 20_000; i++) { Node one = drive.Add(all, "folder " + i, true); for (int j = 0; j < 5; j++) drive.Add(one, $"{j}.txt", false); }
+            drive.Start();
+            if (!exact) drive.CrawlAheadWith();
+            foreach (Node one in all.Children.Values.ToList()) drive.Remove(one);
+            var watch = Stopwatch.StartNew();
+            Batch.Plan plan = drive.Work();
+            // 5.2 s when the time was square; a bound far from both
+            Check(watch.Elapsed.TotalSeconds < 2 && plan.GoneFolders.Count == 20_000, $"20,000 folders side by side deleted{(exact ? "" : ", an index that may be further")}: worked out in {watch.Elapsed.TotalSeconds:0.00} s");
+        }
+
         var counts = new List<string>();
         foreach (int files in new[] { 1000, 50_000 })
         {
@@ -393,7 +468,7 @@ internal static class FileIndexJournalBatchCheck
             One("new folder", () => drive.Add(documents, "empty", true));
             One("deleted folder", () => drive.Remove(documents.Children["empty"]));
             One("renamed folder of 20", () => drive.Move(moved, documents, "again"));
-            Check(drive.Listing().SetEquals(drive.Index), $"{files:N0} files: the index equal to a fresh listing");
+            Check(drive.Listing().SetEquals(drive.View), $"{files:N0} files: the index equal to a fresh listing");
             counts.Add(string.Join(", ", each));
         }
         Check(counts[0] == counts[1], $"1,000 and 50,000 files, the same work (lookups + index reads + writes): {counts[0]}{(counts[0] == counts[1] ? "" : " against " + counts[1])}");
