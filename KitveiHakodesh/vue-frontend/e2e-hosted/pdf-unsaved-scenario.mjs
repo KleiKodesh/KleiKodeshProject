@@ -21,7 +21,7 @@ const step = (name, work) => work.catch((error) => { throw new Error(`${name}: $
 const must = (is, why) => { if (!is) throw new Error(why) }
 
 /** A file of `count` pages, each told by its width: 501, 502...; `apart`: bytes between one page and the next. The pages in tens, as a tree: one far in is not read at the opening. */
-function writePages(file, count, apart = 0) {
+function writePages(file, count, apart = 0, contents = []) {
   const tens = Math.ceil(count / 10), first = 3 + tens
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${count} /Kids [${Array.from({ length: tens }, (_, i) => `${i + 3} 0 R`).join(' ')}] >>`,
     ...Array.from({ length: tens }, (_, ten) => {
@@ -29,6 +29,21 @@ function writePages(file, count, apart = 0) {
       return `<< /Type /Pages /Parent 2 0 R /Count ${pages.length} /Kids [${pages.join(' ')}] >>`
     }),
     ...Array.from({ length: count }, (_, i) => `<< /Type /Page /Parent ${3 + Math.floor(i / 10)} 0 R /MediaBox [0 0 ${501 + i} 700] /Resources << >> >>`)]
+  // the contents list: `contents`, each [title, page, those under it]
+  const listAt = objects.length + 1, entry = (list, parent) => {
+    const numbers = list.map(() => objects.push('')), ref = (n) => `${n} 0 R`
+    list.forEach(([title, at, under = []], i) => {
+      const inner = under.length ? entry(under, numbers[i]) : null
+      objects[numbers[i] - 1] = `<< /Title (${title}) /Parent ${ref(parent)} /Dest [${ref(first + at - 1)} /Fit]${i ? ` /Prev ${ref(numbers[i - 1])}` : ''}${i + 1 < list.length ? ` /Next ${ref(numbers[i + 1])}` : ''}${inner ? ` /First ${ref(inner[0])} /Last ${ref(inner.at(-1))} /Count ${inner.length}` : ''} >>`
+    })
+    return numbers
+  }
+  if (contents.length) {
+    objects.push('')
+    const all = entry(contents, listAt)
+    objects[listAt - 1] = `<< /Type /Outlines /First ${all[0]} 0 R /Last ${all.at(-1)} 0 R /Count ${all.length} >>`
+    objects[0] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${listAt} 0 R >>`
+  }
   let text = '%PDF-1.7\n'
   const places = objects.map((object, i) => { const at = text.length; text += `${i + 1} 0 obj\n${object}\nendobj\n${apart && i + 1 >= first ? `%${'-'.repeat(apart)}\n` : ''}`; return at })
   const table = text.length
@@ -69,14 +84,13 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
   // The browser's own questions ("leave the page?"): counted, and answered with yes, or both windows stand still. (On Windows the organizer's is not seen here: there it hangs.)
   let asksOfBrowser = 0
   page.context().on('dialog', (one) => { asksOfBrowser++; void one.accept().catch(() => {}) })
-  /** What a failed check left behind is taken away, so that one fault is one red: what was held is let go, the questions answered, the tabs closed, the window its own size. */
+  /** What a failed check left behind is taken away, so that one fault is one red: what was held is let go, the questions answered, the tabs closed. */
   async function tidyUp() {
     await page.evaluate(() => {
       window.__rigHeld?.release(); window.__rigBuilds?.give()
       if (window.__rigFetch) window.fetch = window.__rigFetch
       window.__khTest.bookViewStore.longWait = null
     })
-    await ownSize()
     for (let i = 0; i < 10; i++) {
       const isUp = await dialog.count() > 0
       if (isUp) await page.locator('.dlg-btn[data-answer="confirm"]:visible, .dlg-btn:visible').first().click({ timeout: 5_000 })
@@ -87,12 +101,18 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
   const check = (name, fn, timeoutMs) => checkOne(name, async () => {
     try { return await fn() } catch (error) { await tidyUp().catch((left) => console.log(`tidying up after "${name}": ${left.message}`)); throw error }
   }, timeoutMs)
-  /** Another size for the page, and its window's own again (in the app no size was given: `viewportSize` is null). */
-  const sizeAtStart = page.viewportSize()
-  async function ownSize() {
-    if (sizeAtStart) return page.setViewportSize(sizeAtStart)
-    const devTools = await page.context().newCDPSession(page)
-    try { await devTools.send('Emulation.clearDeviceMetricsOverride') } finally { await devTools.detach() }
+  /**
+   * `work` with the page at another size, by `size(width, height)`, and then its window's own again. In the app no size was given (`viewportSize` is null), and only the
+   * connection that set one takes it back: set by page.setViewportSize it stayed 320x240 for all that came after (Windows, run 52069751007).
+   */
+  async function inSizes(work) {
+    const own = page.viewportSize(), devTools = own ? null : await page.context().newCDPSession(page)
+    try {
+      return await work((width, height) => own ? page.setViewportSize({ width, height }) : devTools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false }))
+    } finally {
+      if (own) await page.setViewportSize(own)
+      else { await devTools.send('Emulation.clearDeviceMetricsOverride'); await devTools.detach() }
+    }
   }
   /** The windows the app itself shows the organizer in: they are drawn by its page (openDetachedWindow.ts), so the page is asked. */
   const organizersOpen = () => page.evaluate(() => window.__khTest.allHostWindows().filter((one) => one !== window && one.document.querySelector('.card[data-index="0"]')).length)
@@ -515,41 +535,6 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
   }, 180_000)
 
   const fresh = () => fs.copyFileSync(path.join(frontendDir, '..', 'FastDocView', 'test-data', SAMPLE), file)
-  await check('the wait shown at the foot of the window: F6 goes to its Cancel and back, and it covers no question, in a very short window either', async () => {
-    const tab = await open()
-    await addNote('לשאלה', 200)
-    await page.evaluate(() => { window.__khTest.bookViewStore.longWait = { title: 'saving', files: [{ asksUser: () => true }], stop: () => { window.__khTest.bookViewStore.longWait = null } } })
-    const strip = page.locator('.long-wait-strip')
-    try {
-      await strip.waitFor({ timeout: 10_000 })
-      const isOnCancel = () => page.evaluate(() => !!document.activeElement?.closest('.long-wait-strip'))
-      await page.locator('.pdf-reader-scroller').focus()
-      await page.keyboard.press('F6')
-      must(await isOnCancel(), 'F6 did not go to it')
-      await page.keyboard.press('F6')
-      must(await page.evaluate(() => document.activeElement?.classList.contains('pdf-reader-scroller')), 'F6 did not go back')
-      await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
-      await page.locator('.dlg-card:visible').waitFor({ timeout: 10_000 })
-      for (const [width, height] of [[1280, 800], [320, 240]]) {
-        await page.setViewportSize({ width, height })
-        await sleep(300)
-        const [bar, card] = [await strip.boundingBox(), await page.locator('.dlg-card:visible').boundingBox()]
-        if (process.env.RIG_SHOT) await page.screenshot({ path: `${process.env.RIG_SHOT}-${width}.png` })
-        must(await page.locator('.dlg-card .dlg-btn:visible').evaluateAll((all, top) => all.every((one) => one.getBoundingClientRect().bottom <= top + 1), bar.y), `at ${width}x${height} a button is behind it`)
-        must(card.y + card.height <= bar.y + 1, `at ${width}x${height} it stands over the question: ${JSON.stringify({ bar, card })}`)
-      }
-      await page.keyboard.press('F6')
-      must(await isOnCancel(), 'F6 did not go to it from the question')
-      await page.keyboard.press('Enter')
-      await strip.waitFor({ state: 'detached', timeout: 5_000 })
-      must(await dialog.count() > 0, 'the question went with it')
-      must(await page.evaluate(() => !!document.activeElement?.closest('.dlg-card')), 'the focus did not go back to the question')
-    } finally { await ownSize(); await page.evaluate(() => { window.__khTest.bookViewStore.longWait = null }) }
-    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 5_000 })
-    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
-    return 'F6 there and back, no question covered'
-  }, 180_000)
-
   await check('PDF: "Don\'t save" on two tabs and the file gone meanwhile: both close', async () => {
     fresh()
     const other = await page.evaluate(() => window.__khTest.tabStore.openTab({ route: '/settings', title: 'other' }).id)
@@ -703,6 +688,7 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
     await waitFor('the organizer writing', async () => await heldWrites() === 1, 30_000)
     await page.evaluate(() => window.__khTest.allHostWindows().find((one) => one.document.querySelector('.card[data-index="0"]')).close())
     await isGone()
+    must(asksOfBrowser === 0, 'the browser asked, which stops both windows of the app')
     await release()
     await waitFor('the page turned in the file', async () => (await readPdf(file))[0].turn === (turn + 90) % 360, 30_000)
     await waitFor('the viewer free', () => page.evaluate(() => !document.querySelector('.pdf-reader').inert), 15_000)
@@ -860,6 +846,109 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
     return await widths()
   }, 180_000)
 
+  await check('PDF: pages deleted and brought back by "Undo", saved in between or not, or cut and pasted: the contents list is as it was, each entry on its page', async () => {
+    const contents = [['one', 1, [['one b', 2], ['one c', 3]]], ['four', 4, [['four a', 4]]], ['five', 5]]
+    const inFile = async () => {
+      const document = await getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise
+      const read = (list) => Promise.all(list.map(async ({ title, dest, items }) => { const at = dest ? await document.getPageIndex(dest[0]) + 1 : null; return items.length ? [title, at, await read(items)] : [title, at] }))
+      try { return JSON.stringify(await read(await document.getOutline() ?? [])) } finally { await document.loadingTask.destroy() }
+    }
+    for (const way of ['saved', 'not saved', 'cut']) {
+      writePages(file, 5, 0, contents)
+      must(await inFile() === JSON.stringify(contents), `the check's own file: ${await inFile()}`)
+      const tab = await open()
+      await sleep(500)
+      if (way === 'not saved') await addNote('לפני כן', 60)
+      await page.evaluate((cut) => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(1, true); pageEdits.selectPage(3, true); return cut ? pageEdits.cut() : pageEdits.remove() }, way === 'cut')
+      if (way === 'saved') {
+        await saveKey()
+        await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+      }
+      await page.evaluate((cut) => cut ? window.__khPdfPages.pageEdits.paste(3) : window.__khPdfPages.pageEdits.undo(), way === 'cut')
+      await sleep(500)
+      await saveKey()
+      await waitFor('saved again', async () => !(await isUnsaved(tab)), 30_000)
+      const wanted = JSON.stringify(way === 'cut' ? [['one', 4, [['one b', 1], ['one c', 5]]], ['four', 2, [['four a', 2]]], ['five', 3]] : contents)
+      must(await inFile() === wanted, `${way}: ${await inFile()}`)
+      await closeTab(tab)
+    }
+    return 'as it was'
+  }, 180_000)
+
+  await check('PDF: a page deleted, saved, another cropped, then "Undo": the page is back, the crop stays, and the next save has both', async () => {
+    writePages(file, 5)
+    const tab = await open(), crop = () => page.evaluate(() => { const { pageEdits } = window.__khPdfPages; return pageEdits.crop(new Map([[pageEdits.pageIds.value[0], [0, 0, 401, 300]]])) })
+    const shownNow = async (wanted) => { const now = await shownWidths(); must(now === wanted, `shown: ${now}, not ${wanted}`) }
+    for (const saves of [true, false]) {
+      await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(3, true); return pageEdits.remove() })
+      if (saves) {
+        await saveKey()
+        await waitFor('saved', async () => !(await isUnsaved(tab)), 30_000)
+        must(await widths() === '1,2,4,5', `the file: ${await widths()}`)
+      }
+      must(await crop(), 'not cropped')
+      must(await page.evaluate(() => window.__khPdfPages.pageEdits.undo()), 'not undone')
+      await shownNow('-99,2,3,4,5')
+      must(await isUnsaved(tab), 'counts as saved')
+      await saveKey()
+      await waitFor('saved again', async () => !(await isUnsaved(tab)), 30_000)
+      must(await widths() === '-99,2,3,4,5', `the file: ${await widths()}`)
+    }
+    await closeTab(tab)
+    return await widths()
+  }, 180_000)
+
+  /** "Don't save" for a tab that stays open after all, for another tab was cancelled: what the store then does (bookViewStore.ts). */
+  const giveUp = (tab) => page.evaluate((i) => { window.__rigGivenUp = window.__khTest.bookViewStore.getPdfBridge(i).revert() }, tab)
+  const givenUp = () => step('the document given up', page.evaluate(() => window.__rigGivenUp))
+  await check('PDF: "Don\'t save" while a page edit is opened that was built already: the file is shown, not the edit', async () => {
+    writePages(file, 4)
+    const tab = await open()
+    await holdBuilds('extractPages')
+    await page.evaluate(() => { const { pageEdits } = window.__khPdfPages; pageEdits.selectPage(2, true); void pageEdits.rotate(90) })
+    await heldBuilds()
+    await sleep(1000)                                     // (it is built, and not given yet)
+    // the edit is built when the file is asked for again, and before it is there
+    await page.evaluate(() => {
+      const real = window.__rigFetch = window.fetch, held = window.__rigReopening = { count: 0 }
+      const gate = new Promise((go) => { held.give = () => { window.fetch = real; go() } })
+      window.fetch = async (address, ...rest) => { if (String(address).includes('kk-saved')) { held.count++; await gate } return real(address, ...rest) }
+    })
+    await giveUp(tab)
+    await waitFor('the file asked for again', () => page.evaluate(() => window.__rigReopening.count > 0), 15_000)
+    await giveBuilds()
+    await sleep(1500)
+    await page.evaluate(() => window.__rigReopening.give())
+    await givenUp()
+    await sleep(1500)
+    const turn = await page.evaluate(async () => (await window.__khPdfViewer.pdfDocument.getPage(2)).rotate)
+    must(await isOpen(tab) && turn === 0, `the second page is shown turned ${turn}`)
+    must(!(await isUnsaved(tab)), 'counts as unsaved')
+    await closeTab(tab)
+    return 'the file'
+  }, 180_000)
+
+  await check('PDF: "Don\'t save" while the organizer writes: what is written is what is shown', async () => {
+    writePages(file, 3)
+    const tab = await open()
+    await turnFirst()
+    await waitFor('unsaved', () => isUnsaved(tab), 10_000)
+    await holdWrites()
+    await saveOrganizer()
+    await waitFor('the organizer writing', async () => await heldWrites() === 1, 30_000)
+    await giveUp(tab)
+    await sleep(1000)
+    must(await page.evaluate(() => Promise.race([window.__rigGivenUp.then(() => false), new Promise((go) => setTimeout(() => go(true), 100))])), 'told to be over while the file is still written')
+    await release()
+    await givenUp()
+    await waitFor('written', async () => (await readPdf(file))[0].turn === 90, 30_000)
+    await sleep(1500)
+    must(await page.evaluate(async () => (await window.__khPdfViewer.pdfDocument.getPage(1)).rotate) === 90, 'the viewer shows the file as it was')
+    must(!(await isUnsaved(tab)) && await page.evaluate(() => !document.querySelector('.pdf-reader').inert), 'unsaved, or not free')
+    await closeTab(tab)
+    return 'the file as written'
+  }, 180_000)
+
   await check('PDF: saved, and the file cannot be read again just then: the document stays, and saves on', async () => {
     fresh()
     const tab = await open()
@@ -928,6 +1017,41 @@ export async function runPdfUnsaved({ page, check: checkOne, waitFor, root, conn
     await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
     must((await readPdf(file))[0].drawings === 1, 'the drawing is not in the file')
     return 'asked, saved with the drawing'
+  }, 180_000)
+
+  await check('the wait shown at the foot of the window: F6 goes to its Cancel and back, and it covers no question, in a very short window either', async () => {
+    const tab = await open()
+    await addNote('לשאלה', 200)
+    await page.evaluate(() => { window.__khTest.bookViewStore.longWait = { title: 'saving', files: [{ asksUser: () => true }], stop: () => { window.__khTest.bookViewStore.longWait = null } } })
+    const strip = page.locator('.long-wait-strip')
+    try {
+      await strip.waitFor({ timeout: 10_000 })
+      const isOnCancel = () => page.evaluate(() => !!document.activeElement?.closest('.long-wait-strip'))
+      await page.locator('.pdf-reader-scroller').focus()
+      await page.keyboard.press('F6')
+      must(await isOnCancel(), 'F6 did not go to it')
+      await page.keyboard.press('F6')
+      must(await page.evaluate(() => document.activeElement?.classList.contains('pdf-reader-scroller')), 'F6 did not go back')
+      await page.evaluate((i) => window.__khTest.tabStore.closeTab(i, false, true), tab)
+      await page.locator('.dlg-card:visible').waitFor({ timeout: 10_000 })
+      await inSizes(async (size) => { for (const [width, height] of [[1280, 800], [320, 240]]) {
+        await size(width, height)
+        await sleep(300)
+        const [bar, card] = [await strip.boundingBox(), await page.locator('.dlg-card:visible').boundingBox()]
+        if (process.env.RIG_SHOT) await page.screenshot({ path: `${process.env.RIG_SHOT}-${width}.png` })
+        must(await page.locator('.dlg-card .dlg-btn:visible').evaluateAll((all, top) => all.every((one) => one.getBoundingClientRect().bottom <= top + 1), bar.y), `at ${width}x${height} a button is behind it`)
+        must(card.y + card.height <= bar.y + 1, `at ${width}x${height} it stands over the question: ${JSON.stringify({ bar, card })}`)
+      } })
+      await page.keyboard.press('F6')
+      must(await isOnCancel(), 'F6 did not go to it from the question')
+      await page.keyboard.press('Enter')
+      await strip.waitFor({ state: 'detached', timeout: 5_000 })
+      must(await dialog.count() > 0, 'the question went with it')
+      must(await page.evaluate(() => !!document.activeElement?.closest('.dlg-card')), 'the focus did not go back to the question')
+    } finally { await page.evaluate(() => { window.__khTest.bookViewStore.longWait = null }) }
+    await page.locator('.dlg-btn[data-answer="confirm"]:visible').click({ timeout: 5_000 })
+    await waitFor('the tab closed', async () => !(await isOpen(tab)), 30_000)
+    return 'F6 there and back, no question covered'
   }, 180_000)
 
   if (holdService) await check('A .docx unsaved, the service not answering, the app\'s X: each wait can be stopped, and "Don\'t save" closes the app', async () => {
