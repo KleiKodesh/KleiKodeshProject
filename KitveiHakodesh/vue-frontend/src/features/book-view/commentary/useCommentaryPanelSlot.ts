@@ -248,7 +248,7 @@ export function useCommentaryPanelSlot(
 
   // Per panel: the render cache is keyed partly by the active search query, and
   // the two panels search independently - one shared cache would thrash.
-  const { commentaryFontPx, renderContent, trimRenderCache, setCurrentMark, annotationOffsetLengthOf } = useCommentaryRender(
+  const { commentaryFontPx, renderContent, trimRenderCache, setCurrentMark, annotationOffsetLengthOf, shownContentOf } = useCommentaryRender(
     () => groupsForDisplay.value,
     getCommentaryZoom,
     shared.getHighlightsForLine,
@@ -293,6 +293,7 @@ export function useCommentaryPanelSlot(
     renderContent,
     trimRenderCache,
     annotationOffsetLengthOf,
+    shownContentOf,
     setCurrentMark,
     search,
     visible: panel.commentaryVisible,

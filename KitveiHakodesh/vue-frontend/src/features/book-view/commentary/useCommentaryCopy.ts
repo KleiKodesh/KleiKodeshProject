@@ -1,3 +1,4 @@
+import { strippedOffsetOfPoint } from '@/utils/lineTextOffsets'
 import { IconLink20Regular, IconSlideTextCursor20Regular, IconFlag20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconHighlight20Regular, IconComment20Regular, IconBookmarkAdd20Regular, IconBookOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -124,6 +125,8 @@ export function useCommentaryCopy(
   onCreateBookmark?: () => void,
   /** Opens the pressed commentary's book, as a click on its header does. */
   onOpenCommentaryBook?: () => void,
+  /** A link to the selected text itself; null when there is none to name. */
+  selectedPassageLink?: () => string | null,
 ) {
   const hostWindow = useHostWindow()
   const resolveWordLinkTarget = exportData?.resolveWordLinkTarget
@@ -143,7 +146,8 @@ export function useCommentaryCopy(
   /**
    * The same reference as HTML, linked back into the app — the reader of a pasted
    * quote can reach its place, and it still reads as plain text where a link means
-   * nothing. The target is the group's first line, the same place the app itself
+   * nothing. The target is the selected text; with none to name (a select-all) it is the group's
+   * first line, the same place the app itself
    * opens when you pick that commentary, which is exactly what the reference names.
    * Falls back to escaped text when the group carries no line to point at.
    */
@@ -153,7 +157,7 @@ export function useCommentaryCopy(
     // lineIndex < 0 is real: a group with no text for the current line carries a -1
     // placeholder line, which would otherwise link to "?index=-1".
     if (group.bookId <= 0 || lineIndex == null || lineIndex < 0) return escapeHtml(source)
-    return appLinkHtml(source, buildLineLink(group.bookId, lineIndex))
+    return appLinkHtml(source, selectedPassageLink?.() ?? buildLineLink(group.bookId, lineIndex))
   }
 
   // ── Selection extraction (for highlight/note offset tracking) ───────────────
@@ -195,26 +199,14 @@ export function useCommentaryCopy(
 
       const strippedText = (lineEl.textContent ?? '').replace(/[\u0591-\u05C7]/g, '')
 
-      // Any DOM position, not just a text node inside this line: a drag across lines
-      // often ends on a row wrapper or an element boundary. A position before the
-      // line counts as 0, one after it as the line's full length.
-      function countStrippedOffset(node: Node, offsetInNode: number): number {
-        const lineRange = lineEl.ownerDocument.createRange()
-        lineRange.selectNodeContents(lineEl)
-        if (lineRange.comparePoint(node, offsetInNode) < 0) return 0
-        if (lineRange.comparePoint(node, offsetInNode) > 0) return strippedText.length
-        lineRange.setEnd(node, offsetInNode)
-        return lineRange.toString().replace(/[\u0591-\u05C7]/g, '').length
-      }
-
       const isFirstLine = i === 0
       const isLastLine = i === intersected.length - 1
 
       let startOffset = 0
       let endOffset = strippedText.length
 
-      if (isFirstLine) startOffset = countStrippedOffset(range.startContainer, range.startOffset)
-      if (isLastLine) endOffset = countStrippedOffset(range.endContainer, range.endOffset)
+      if (isFirstLine) startOffset = strippedOffsetOfPoint(lineEl, range.startContainer, range.startOffset)
+      if (isLastLine) endOffset = strippedOffsetOfPoint(lineEl, range.endContainer, range.endOffset)
 
       if (startOffset < endOffset) {
         result.push({

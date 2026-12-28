@@ -15,7 +15,7 @@ namespace KitveiHakodeshLib
     ///   otzaria://open/pdf/&lt;id&gt;[?index=&lt;page&gt;]          the book at its top (a PDF page is not a line)
     ///   otzaria://inline-link?path=&lt;file path&gt;&amp;index=&lt;1-based line&gt;[&amp;ref=..]
     ///   book://&lt;title&gt;[#&lt;heading&gt;[#&lt;sub-heading&gt;...]]  Otzaria's links inside books
-    ///   kitveihakodeshapp://book/&lt;id|title&gt;[?index=&lt;n&gt;]   this app's own (LegacyAppScheme too)
+    ///   kitveihakodeshapp://book/&lt;id|title&gt;[?index=&lt;n&gt;[&amp;from=&lt;n&gt;[&amp;endIndex=&lt;n&gt;]&amp;to=&lt;n&gt;]]   this app's own (LegacyAppScheme too)
     ///   zayit://book/&lt;id|title&gt;[/line/&lt;lineId&gt;]           also https://zayitapp.com/open.html#book/...
     ///   seforim://line/&lt;lineId&gt;                            Zayit's citation links
     ///
@@ -48,6 +48,19 @@ namespace KitveiHakodeshLib
 
         /// <summary>The 0-based positional line index; null when the link has none.</summary>
         public int? Index { get; private set; }
+
+        /// <summary>
+        /// This app's own links to exact text: from character From of line Index up to character To of
+        /// line EndIndex (null = the same line), counted in the stored line. The page checks the
+        /// values together (appDeepLink.ts passageOf); null when absent.
+        /// </summary>
+        public int? From { get; private set; }
+
+        /// <summary>See <see cref="From"/>.</summary>
+        public int? EndIndex { get; private set; }
+
+        /// <summary>See <see cref="From"/>.</summary>
+        public int? To { get; private set; }
 
         /// <summary>Zayit: the DB line row-id. Null otherwise.</summary>
         public int? LineId { get; private set; }
@@ -133,6 +146,9 @@ namespace KitveiHakodeshLib
                     var link = new HostLink { Scheme = LinkScheme.KitveiHakodesh };
                     if (!SetBook(link, segments[1])) return null;
                     link.Index = NonNegative(query, "index");
+                    link.From = NonNegative(query, "from");
+                    link.EndIndex = NonNegative(query, "endindex");
+                    link.To = NonNegative(query, "to");
                     return link;
                 }
                 case "zayit":

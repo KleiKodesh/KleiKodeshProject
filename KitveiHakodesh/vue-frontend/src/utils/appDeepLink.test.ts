@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLibraryAppLink, parseBookLink, parseSearchLink } from './appDeepLink'
+import { buildLineLink, buildPassageLink, isLibraryAppLink, parseBookLink, parseSearchLink } from './appDeepLink'
 
 const TITLE = '\u05d1\u05e8\u05d0\u05e9\u05d9\u05ea'
 const HEADING = '\u05e4\u05e8\u05e7 \u05d0'
@@ -63,6 +63,18 @@ describe('parseBookLink', () => {
     expect(parseBookLink('seforim://line/abc')).toBeNull()
     expect(parseBookLink('book://')).toBeNull()
     expect(parseBookLink('otzaria://inline-link?index=3')).toBeNull()
+  })
+})
+
+describe('links to exact text', () => {
+  it('reads back what it builds', () => {
+    for (const passage of [{ index: 120, from: 15, endIndex: 120, to: 40 }, { index: 120, from: 15, endIndex: 122, to: 4 }])
+      expect(parseBookLink(buildPassageLink(7, passage))).toEqual({ scheme: 'kitveihakodeshapp', bookId: 7, index: 120, passage })
+    expect(buildPassageLink(7, { index: 120, from: 15, endIndex: 120, to: 40 })).toBe('kitveihakodeshapp://book/7?index=120&from=15&to=40')
+  })
+  it('opens at the line when the values name no text, and reads the older links', () => {
+    for (const rest of ['', '&from=3', '&to=3', '&from=5&to=5', '&from=1&endIndex=2&to=9', '&from=x&to=9'])
+      expect(parseBookLink(buildLineLink(7, 3) + rest)).toEqual({ scheme: 'kitveihakodeshapp', bookId: 7, index: 3 })
   })
 })
 

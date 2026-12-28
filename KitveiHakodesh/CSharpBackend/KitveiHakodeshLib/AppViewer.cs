@@ -675,6 +675,9 @@ namespace KitveiHakodeshLib
                 title = link.Title,      // Otzaria book:// / inline-link: the book's title (null when by id)
                 headings = link.Headings, // book://title#heading: a TOC path to open at (null when absent)
                 index = link.Index,      // positional line index (null when absent)
+                from = link.From,        // this app's links to exact text: from here in line index...
+                endIndex = link.EndIndex, // ...to line endIndex (null = the same line)
+                to = link.To,            // ...up to here (null when absent)
                 lineId = link.LineId,    // Zayit DB line row-id (null otherwise)
                 otherLibrary = link.OtherLibrary, // Otzaria ?source=user|db: - not a book of this library
                 mark = link.Mark,        // highlight the whole line
