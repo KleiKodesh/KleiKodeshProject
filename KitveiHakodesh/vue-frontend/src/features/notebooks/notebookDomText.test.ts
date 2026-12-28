@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -300,5 +300,32 @@ describe('a link the file does not count, its page number drawn as a field', () 
     const table = drawn('<table><tbody><tr><td><p>ab</p><p>c</p></td><td><p></p></td></tr></tbody></table>')
     expect([readsAs(readDrawing(table), 'ab\rc\x07'), readsAs(readDrawing(table), 'ab\rc'), readsAs(readDrawing(table), 'a\rbc\x07')]).toEqual([true, false, false])
     expect(drawnTextBeside(readDrawing(table), 'x\ry\x07z')).toBe('ab\rc\x07')
+  })
+})
+
+describe('the empty line after a break that ends the paragraph (a filler, no character)', () => {
+  const LINE = '<br class="last-line">'
+  it('is not text, and a caret after the break stands before it', () => {
+    for (const html of [`<p><span>ab<br>${LINE}</span></p>`, `<p><span>ab<br></span><span class="mark-line">${LINE}</span></p>`]) {
+      const block = root(html), line = block.querySelector('br.last-line')!
+      expect(domText(block)).toBe('ab\n')
+      expect(readDrawing(block)[0]![0]!.text).toBe('ab\n')
+      const place = domPosition(block, 3)!
+      expect(place.node.childNodes[place.offset]).toBe(line)
+      expect(domOffset(block, line.parentNode!, 0 + [...line.parentNode!.childNodes].indexOf(line))).toBe(3)
+      expect(domOffset(block, line.parentNode!, line.parentNode!.childNodes.length)).toBe(3)
+    }
+  })
+  it('stands outside the run of the break only where it is drawn so', () => {
+    const apart = root(`<p><span>ab<br></span><span class="mark-line">${LINE}</span></p>`)
+    expect([2, 3].map((at) => isAfterRunsLastBreak(apart, at))).toEqual([false, true])
+    expect(isAfterRunsLastBreak(root(`<p>ab<br>${LINE}</p>`), 3)).toBe(false)
+  })
+  it('is there after a split, a cut and a join that leave a break last, and nowhere else', () => {
+    expect(splitDrawnParagraph(root('<p>ab<br>cd</p>'), 3)).toEqual([`<p>ab<br>${LINE}</p>`, '<p>cd</p>'])
+    expect(splitDrawnParagraph(root(`<p>ab<br>${LINE}</p>`), 1)).toEqual(['<p>a</p>', `<p>b<br>${LINE}</p>`])
+    expect(cutDrawnParagraphs(root('<p>ab<br>cd</p>'), 3, root('<p>ef</p>'), 2)).toBe(`<p>ab<br>${LINE}</p>`)
+    expect(joinDrawnParagraphs(root(`<p>ab<br><span class="mark-line">${LINE}</span></p>`), root('<p>cd</p>'))).toBe('<p>ab<br>cd</p>')
+    expect(joinDrawnParagraphs(root('<p>ab</p>'), root(`<p>cd<br>${LINE}</p>`))).toBe(`<p>abcd<br>${LINE}</p>`)
   })
 })

@@ -23,6 +23,14 @@ export const FAST_DOC_VIEW_RANGE_FIELD_CLASS = 'range-field'
 export const PAGE_MARK_LINE_CLASS = 'paged-mark-line'
 /** The line of a paragraph's own mark: not the ones a page draws before a break without text (pagedFlow.ts markBreaksWithoutText). */
 export const PAGE_LAST_MARK_LINE = `.${PAGE_MARK_LINE_CLASS}:not(.paged-mark-before)`
+/** The <br> that holds the empty line after a manual break ending a paragraph (the library's WordLastLineHtml): no character of the text. */
+export const LAST_LINE_CLASS = 'last-line'
+/** Around it where the paragraph mark's line is not as high as the break's run: the line then stands outside that run. */
+export const MARK_LINE_CLASS = 'mark-line'
+/** Takes out of `root` the lines after a last break, but `kept`. */
+export function removeLastLines(root: Element, kept?: Element): void {
+  for (const line of [...root.getElementsByClassName(LAST_LINE_CLASS)]) if (line !== kept) (line.parentElement!.classList.contains(MARK_LINE_CLASS) ? line.parentElement! : line).remove()
+}
 /** On a break of the file that LibreOffice counts with the one beside it: hidden on the pages, still a character of the text (pagedFlow.ts joinWaitingBreaks). */
 export const PAGE_BREAK_JOINED_SELECTOR = '.paged-break-joined'
 
