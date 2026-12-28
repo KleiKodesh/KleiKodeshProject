@@ -1,8 +1,7 @@
 /**
  * The paragraph styles clipboard HTML brings beside h1-h6. Word writes every style its copy uses as a CSS rule in the HTML's
  * head: a built-in one under its own class (`p.MsoQuote`), any other under its id with its name in `mso-style-name`. The rule is
- * read as text: the browser's CSSOM drops Word's mso-* properties. The notebook's own copy has no head (Chromium may clean what a
- * page writes to the clipboard), so the first paragraph of a style carries the same rule in `data-word-style` (DocxClipboardHtml.cs).
+ * read as text: the browser's CSSOM drops Word's mso-* properties. The notebook's own copy has the same sheet (DocxClipboardHtml.cs).
  *
  * A style is a name and a look, only what differs from Normal's rule, so the rest stays the notebook's own text look. The
  * service adds it to a notebook that has no style of that name; one that has it keeps its own look (Word's "Use Destination
@@ -89,10 +88,12 @@ function lookOfRule(css: string, colorOf: (css: string) => string | null): Look 
   look.color = (color && colorOf(color)) || undefined
   const background = declaration(css, 'background-color') ?? declaration(css, 'background')
   look.shading = (background && colorOf(background.split(/\s+/)[0]!)) || undefined
-  look.fontName = familyOf(declaration(css, 'font-family'))
-  look.bidiFontName = familyOf(declaration(css, 'mso-bidi-font-family')) ?? look.fontName
-  look.sizeHalfPoints = halfPointsOf(declaration(css, 'font-size'))
-  look.bidiSizeHalfPoints = halfPointsOf(declaration(css, 'mso-bidi-font-size')) ?? look.sizeHalfPoints
+  // the plain ones are both scripts', but where Word's names say one's own (a right-to-left style of our copy says the Latin letters' so)
+  const family = familyOf(declaration(css, 'font-family')), size = halfPointsOf(declaration(css, 'font-size'))
+  look.fontName = familyOf(declaration(css, 'mso-ascii-font-family')) ?? family
+  look.bidiFontName = familyOf(declaration(css, 'mso-bidi-font-family')) ?? family
+  look.sizeHalfPoints = halfPointsOf(declaration(css, 'mso-ansi-font-size')) ?? size
+  look.bidiSizeHalfPoints = halfPointsOf(declaration(css, 'mso-bidi-font-size')) ?? size
   // CSS names the side, w:jc the paragraph's start (left) or end (right)
   const align = declaration(css, 'text-align')?.toLowerCase()
   if (align === 'center') look.alignment = 'center'
@@ -143,7 +144,6 @@ export function readPasteStyleSheet(document: Document, colorOf: (css: string) =
       }
     }
   }
-  for (const carrier of document.querySelectorAll('p[data-word-style][class]')) rules.set(`p.${carrier.classList[0]}`, carrier.getAttribute('data-word-style')!)
 
   const normal = lookOfRule(rules.get('p.MsoNormal') ?? '', colorOf)
   function styleOfClass(className: string): FastDocViewPastedStyle | undefined {

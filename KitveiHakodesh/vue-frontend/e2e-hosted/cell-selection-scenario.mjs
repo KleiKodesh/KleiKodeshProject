@@ -582,8 +582,10 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await is('ta2', { ...what, when: 'the menu open' })
       await where.locator('.context-menu .context-menu-item').filter({ hasText: /^\s*העתק/ }).first().click({ timeout: 10_000 })
       await waitFor('the copy', () => where.evaluate(async () => (await navigator.clipboard.readText()) !== 'nothing copied'), 10_000, 30)
-      const html = await where.evaluate(async () => { const [item] = await navigator.clipboard.read(); return item.types.includes('text/html') ? (await item.getType('text/html')).text() : '' })
+      const html = await where.evaluate(async () => { const [item] = await navigator.clipboard.read({ unsanitized: ['text/html'] }); return item.types.includes('text/html') ? (await item.getType('text/html')).text() : '' })
       if (!/<table/.test(html)) wrong.push({ ...what, wanted: 'a table in the clipboard', got: html.slice(0, 200) })
+      // Word takes the styles from the sheet: the browser must leave it as the service wrote it (scripts/word-copied-sheet-probe.ps1 in FastDocView)
+      if (!/<style>[^]*p\.MsoNormal, li\.MsoNormal \{margin-top:[^]*<\/style>[^]*<p class="MsoNormal"/.test(html)) wrong.push({ ...what, wanted: "the copy's style sheet in the clipboard", got: html.slice(0, 400) })
       await page.keyboard.press('Escape')
     }
     finish(wrong, 5)
