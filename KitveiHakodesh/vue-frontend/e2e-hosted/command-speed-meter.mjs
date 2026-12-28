@@ -25,7 +25,7 @@ export function kindOf(i) {
 
 /**
  * The meter, the same code in our page and in Monaco's (installed before the page's own scripts, so its listeners come first). `arm` waits
- * for the next trusted event of `type`; from its time stamp every frame is looked at right after it was drawn (a message posted from the
+ * for the next trusted event of `type`; from the page's first change after its time stamp every frame is looked at right after it was drawn (a message posted from the
  * frame's animation callback runs after its paint): `signature()` equal to `want` = shown (`want` null: the first frame drawn).
  */
 export function installMeter() {
@@ -41,7 +41,9 @@ export function installMeter() {
   const isModifier = (event) => event.type === 'keydown' && ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)
   for (const type of ['keydown', 'click', 'pointerdown']) window.addEventListener(type, (event) => {
     const run = meter.armed
-    if (run && !run.t0 && event.isTrusted && run.type === type && !isModifier(event)) run.t0 = event.timeStamp
+    if (!run || run.t0 || !event.isTrusted || run.type !== type || isModifier(event)) return
+    run.t0 = event.timeStamp
+    if (run.want === null) look()      // (timed to the first frame drawn, whatever it shows)
   }, { capture: true })
   channel.port1.onmessage = () => {
     const run = meter.armed
@@ -56,8 +58,13 @@ export function installMeter() {
     if (seen === run.want) run.shown = now - run.t0
     run.meterCost = Math.max(run.meterCost, performance.now() - now)
   }
-  const tick = () => { if (meter.armed) channel.port2.postMessage(0); requestAnimationFrame(tick) }
-  requestAnimationFrame(tick)
+  // Frames are looked at from the page's own first change after the event on, never asked for before it: a frame pending as the event's task ends makes Chromium hold
+  // back every answer of the service till that frame is drawn (main_thread_scheduler_impl.cc MainThreadSchedulerImpl::Policy::IsQueueEnabled, kDeferRendererTasksAfterInput;
+  // widget_scheduler_impl.cc DidHandleInputEventOnMainThread `frame_requested`), so a meter that asks for one each time makes the second frame it then tells of.
+  let isTicking = false
+  const tick = () => { isTicking = !!meter.armed; if (!isTicking) return; channel.port2.postMessage(0); requestAnimationFrame(tick) }
+  const look = () => { if (!isTicking && meter.armed?.t0) { isTicking = true; requestAnimationFrame(tick) } }
+  new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   meter.arm = (type, want) => {
     performance.clearMeasures()
     loafs.length = 0
