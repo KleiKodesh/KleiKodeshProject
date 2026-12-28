@@ -5,8 +5,9 @@ import { useElementSize, useEventListener } from '@vueuse/core'
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { t } from '@/i18n'
 import { showToast } from '@/composables/useToast'
-import { copyTextToClipboard } from '@/utils/clipboard'
-import { buildLineLink } from '@/utils/appDeepLink'
+import { awaitWithinActivationWindow, copyTextToClipboard } from '@/utils/clipboard'
+import { buildLineLink, buildPassageLink, passageOf } from '@/utils/appDeepLink'
+import { selectionTextEnds, sourcePosition } from '../lines/linkPassage'
 import { updateBookBookmarks } from '@/stores/bookBookmarks'
 import { SNIPPET_LENGTH, bookmarkFromPoint, rowOf, selectionPointInRow, snippetOf, type BookViewLinesBookmarkPoint } from '../lines/bookmarkPoint'
 import { useContextMenuLongPress } from '@/composables/useContextMenuLongPress'
@@ -126,6 +127,8 @@ const props = defineProps<{
    * because the offset space is the text after its diacritics and censor transforms.
    */
   annotationOffsetLengthOf: (content: string) => number
+  /** A line's content as the screen counts it (after the clean-text options and the censor). */
+  shownContentOf: (content: string) => string
   setCurrentMark: (scroller: HTMLElement, flatIndex: number, occurrence: number) => void
   commentaryTocPaths: Map<string, string>
   searchQuery?: string
@@ -697,20 +700,56 @@ function commentaryLinkTarget(node: Node | null): { bookId: number; lineIndex: n
   return target.bookId > 0 && target.lineIndex >= 0 ? target : null
 }
 
-function copyCommentaryLineLink(): void {
+/**
+ * A link to the selected commentary text, in its own book; null when there is none to name. A link
+ * names one run of one book's lines, so a selection that goes on into another commentary, or skips
+ * lines of this one, is linked as far as the run goes.
+ */
+function selectedPassageLink(): string | null {
+  if (isSelectAll.value || !scrollerEl.value) return null
+  const ends = selectionTextEnds(scrollerEl.value, hostWindow.getSelection())
+  if (!ends) return null
+  let row = ends.start.rowIndex
+  let from = ends.start.offset
+  // Started on a commentary's header: from its first line.
+  while (row < ends.end.rowIndex && itemAt(row)?.type === 'header') { row++; from = 0 }
+  const first = itemAt(row)
+  const bookId = headerAt(row)?.bookId ?? 0
+  if (first?.type !== 'line' || first.line.lineIndex < 0 || !first.line.content || bookId <= 0) return null
+  let last = first
+  while (row < ends.end.rowIndex) {
+    const next = itemAt(row + 1)
+    if (next?.type !== 'line' || next.line.lineIndex !== last.line.lineIndex + 1 || !next.line.content) break
+    last = next
+    row++
+  }
+  const start = sourcePosition(first.line.content, props.shownContentOf(first.line.content), from, 'start')
+  const end = row === ends.end.rowIndex
+    ? sourcePosition(last.line.content, props.shownContentOf(last.line.content), ends.end.offset, 'end')
+    : last.line.content.length
+  const passage = passageOf(first.line.lineIndex, start, last.line.lineIndex, end)
+  return passage ? buildPassageLink(bookId, passage) : null
+}
+
+async function copyCommentaryLineLink(): Promise<void> {
+  const pressed = pressedLinkNode
+  const selected = isSelectAll.value ? null : selectedRowIndexRange()
+  // The lines between the selection's ends may never have been drawn: their text is read first.
+  if (selected && selected.lastRowIndex - selected.firstRowIndex > 1)
+    await awaitWithinActivationWindow(props.ensureRows(selected.firstRowIndex, selected.lastRowIndex + 1)).catch(logged('CommentaryView: ensureRows'))
+  const passageLink = selectedPassageLink()
   const selection = hostWindow.getSelection()
   const selectionStart = selection && selection.rangeCount > 0 && !selection.isCollapsed && scrollerEl.value?.contains(selection.anchorNode)
     ? selection.getRangeAt(0).startContainer
     : null
-  const target = commentaryLinkTarget(selectionStart) ?? commentaryLinkTarget(pressedLinkNode)
-  if (!target) {
+  const target = commentaryLinkTarget(selectionStart) ?? commentaryLinkTarget(pressed)
+  if (!passageLink && !target) {
     showToast(t('bookView.link.noLine'), { variant: 'error' })
     return
   }
-  copyTextToClipboard(buildLineLink(target.bookId, target.lineIndex)).then((copied) => {
-    if (copied) showToast(t('bookView.link.copied'))
-    else showToast(t('bookView.link.failed'), { variant: 'error' })
-  })
+  const copied = await copyTextToClipboard(passageLink ?? buildLineLink(target!.bookId, target!.lineIndex))
+  if (copied) showToast(t('bookView.link.copied'))
+  else showToast(t('bookView.link.failed'), { variant: 'error' })
 }
 
 // "Open this book": the same as clicking the header of the commentary the menu was opened on
@@ -835,9 +874,10 @@ const { contextMenuItems, buildFormattedHtml: buildCommentaryFormattedHtml, onCo
     ensureAllContents: () => props.ensureAllRows(),
   },
   () => openCommentaryErrorReport(),
-  copyCommentaryLineLink,
+  () => { void copyCommentaryLineLink() },
   createCommentaryBookmark,
   openPressedCommentaryBook,
+  selectedPassageLink,
 )
 // A commentary line belongs to the commentary book its group came from, never to the
 // base book this pane is attached to — so the report's identity is looked up from the

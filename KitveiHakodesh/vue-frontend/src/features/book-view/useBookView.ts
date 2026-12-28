@@ -121,6 +121,7 @@ export function useBookView(
   const openTocLineIndex = paneNavigation.activeTab.openTocLineIndex
   const openTocLineOffsetPx = paneNavigation.activeTab.openTocLineOffsetPx
   const flashOpenLine = paneNavigation.activeTab.flashOpenLine ?? false
+  const openPassage = paneNavigation.activeTab.openPassage
   const searchHighlightLineIndex = paneNavigation.activeTab.searchHighlightLineIndex
   // A library search's hit: its query opens in the search bar (marked through the bar, dismissed
   // by closing it), read with that search's word distance and order. One-shot: consumed here.
@@ -149,6 +150,7 @@ export function useBookView(
       openTocLineIndex: undefined,
       openTocLineOffsetPx: undefined,
       flashOpenLine: undefined,
+      openPassage: undefined,
     })
   // The search highlight goes with a TOC or deep-link open (it belongs to an earlier
   // navigation); after a search-result open it stays until the reader scrolls.
@@ -973,6 +975,7 @@ export function useBookView(
     currentScrollLineIndex,
     idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
     flashOpenLine,
+    openPassage,
     activeMatchCount: searchPanel.activeMatchCount,
     activeMatchIdx: searchPanel.activeMatchIdx,
     contentSearch,

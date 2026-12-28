@@ -124,7 +124,7 @@ const pictureSourceOf = (id: string) => reopenOnFailure(async () => {
 /** The HTML with every picture's source in it, loaded first: a page is measured with its pictures at their size. */
 async function withPictures(raw: string): Promise<string> {
   // the clean-text options and divine-name settings first, as in the continuous view (the page remounts this view when they change)
-  const html = fastDocViewDisplayHtml(raw)
+  const html = fastDocViewDisplayHtml(raw, props.editable)
   if (!html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
   const ids = [...html.matchAll(PICTURE_PATTERN)].map(match => decodeAttribute(match[1]!))
   for (const id of ids) {
@@ -222,7 +222,11 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
     /** Index data that grows with the index: weights, sections. */
     async refresh(isIndexNew = false): Promise<void> {
       // an edit drawn here and not in the file yet: the service still numbers the blocks as before it
-      for (let inFile = props.whenDrawsInFile?.(); inFile; inFile = props.whenDrawsInFile?.()) await inFile
+      do {
+        for (let inFile = props.whenDrawsInFile?.(); inFile; inFile = props.whenDrawsInFile?.()) await inFile
+        // the count is the view's by now, the prop only once the parent has rendered (a refused Enter taken back changes it in the turn that ends the wait: with the old count a block that is not there was asked for, and the pages went)
+        await nextTick()
+      } while (props.whenDrawsInFile?.())
       const before = renumbered
       const state = { known: props.summary.knownBlockCount, complete: props.summary.isIndexComplete,
         settled: props.summary.settledBlockCount ?? props.summary.knownBlockCount }

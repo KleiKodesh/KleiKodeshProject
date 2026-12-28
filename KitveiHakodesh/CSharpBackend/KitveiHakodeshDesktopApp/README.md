@@ -17,8 +17,8 @@ Hosts the KitveiHakodeshLib WebView2 control and Vue frontend outside of the Wor
 `argv[1]` is the one argument the app takes, and it may be either of two things:
 
 - **a file path** — opened in a tab (this is what the "Open with" shell registration passes)
-- **a deep link** — `kitveihakodeshapp://book/<bookId>?index=<lineIndex>`, the format
-  `buildLineLink` in `vue-frontend/src/utils/appDeepLink.ts` produces and
+- **a deep link** — `kitveihakodeshapp://book/<bookId>?index=<lineIndex>`, with
+  `&from=[&endIndex=]&to=` for exact text, the format `buildLineLink` / `buildPassageLink` in `vue-frontend/src/utils/appDeepLink.ts` produces and
   `KitveiHakodeshLib/HostLink.cs` parses. Windows passes it here once the scheme is registered
   for this exe; the registration lives in `Build/Installer/README.md`. The other two families
   `HostLink` parses (`otzaria://`, `zayit://`) are accepted here too and open the same way.

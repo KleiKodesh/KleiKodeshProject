@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { runNotebookChecks } from './notebook-scenario.mjs'
 import { runViewSwitch } from './view-switch-scenario.mjs'
 import { runUndoRedraw } from './undo-redraw-scenario.mjs'
+import { runCaretPlaces } from './caret-places-scenario.mjs'
 import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
@@ -27,6 +28,7 @@ export const EDITOR_SCENARIOS = {
   'view-switch': runViewSwitch,
   'undo-redraw': runUndoRedraw,
   'field-typing': runFieldTyping,
+  'caret-places': runCaretPlaces,
   'field-counters': runFieldCounters,
   'pdf-unsaved': runPdfUnsaved,
   'format-drawing': runFormatDrawing,

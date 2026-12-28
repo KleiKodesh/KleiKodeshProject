@@ -1916,8 +1916,8 @@ async function headersUndone(undone: FastDocViewEditResult): Promise<void> {
   await openStoryEditor(kind, story, page && storyOfPage(page, kind)?.dataset.story === String(story) ? page : null, null, caretBlock, storySelectionOf(undone))
 }
 function storySelectionOf({ storySelection }: FastDocViewEditResult): NoteRange | null {
-  const [paragraph, offset, endParagraph, endOffset] = storySelection ?? []
-  return endOffset === undefined ? null : [{ paragraph: paragraph!, offset: offset! }, { paragraph: endParagraph!, offset: endOffset }]
+  const [paragraph, offset, endParagraph, endOffset, places, endPlaces] = storySelection ?? []
+  return endOffset === undefined ? null : [{ paragraph: paragraph!, offset: offset!, ...(places && { places }) }, { paragraph: endParagraph!, offset: endOffset, ...(endPlaces && { places: endPlaces }) }]
 }
 /** The header (footer) that page shows typed in, the caret at its start or in the text nearest to the press; false: the page has none. */
 function openStoryOfPage(page: HTMLElement, kind: HeaderOrFooter, press: { x: number; y: number } | null = null): boolean {

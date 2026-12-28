@@ -23,9 +23,11 @@ import { watchDebounced } from '@vueuse/core'
 import type { Ref } from 'vue'
 import { registerPositionCapture } from '@/webview-host/persistenceFlush'
 import { peekBookViewState } from '@/stores/tabStatePersistence'
+import type { LinkPassage } from '@/utils/appDeepLink'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { SCROLL_LANDING_GAP_PX, SEARCH_BAR_INSET_PX } from './useBookViewLinesNavigation'
 import { placeCaretAtViewportStart } from './lineCaret'
+import { claimPassageLanding, FLASH_DURATION_MS, flashPassage, LINK_PASSAGE_CLASS } from './linkPassage'
 import { SEARCH_LANDING_CLASS } from './useBookViewLineRenderer'
 import { COMMENTARY_SLOTS } from '../bookViewTypes'
 import type {
@@ -45,6 +47,8 @@ export interface BookViewLinesScrollProps {
   initialScrollIndex?: number
   initialScrollOffset?: number
   flashLineOnOpen?: boolean
+  /** The exact text a link opened: landed on and lit once. */
+  openPassage?: LinkPassage
   searchHighlightLineIndex?: number
   /** True when EITHER commentary panel is open. */
   commentaryVisible?: boolean
@@ -82,9 +86,6 @@ export interface BookViewLinesScrollStoreRefs {
   tabId: string
   bookId: number
 }
-
-/** Matches the `.flash-open` animation in BookViewLinesContent.vue. */
-const FLASH_DURATION_MS = 3600
 
 // ── Composable ────────────────────────────────────────────────────────────────
 
@@ -144,11 +145,13 @@ export function useBookViewLinesScroll(
 
   let openingFollowUpsCancelled = false
   let flashTimer: number | null = null
+  let stopPassageFlash: (() => void) | null = null
 
   /** Ends the opening's follow-ups: a jump elsewhere supersedes them, and an unmount must leave nothing behind. */
   function cancelOpeningFollowUps() {
     openingFollowUpsCancelled = true
     isAwaitingFirstWindow = false
+    stopPassageFlash?.()
     if (flashTimer != null) { clearTimeout(flashTimer); flashTimer = null }
   }
 
@@ -159,14 +162,18 @@ export function useBookViewLinesScroll(
    * scroller's nudge: part of the opening landing, not the reader.
    */
   function centreOnSearchSpot() {
-    const element = scroller()?.scrollerElement
     const hitRow = props.searchHighlightLineIndex != null
       ? scroller()?.rowElement(props.searchHighlightLineIndex)
       : null
-    const spot = hitRow?.querySelector(`.${SEARCH_LANDING_CLASS}`) ?? hitRow?.querySelector('mark.search-match')
+    centreOn(hitRow?.querySelector(`.${SEARCH_LANDING_CLASS}`) ?? hitRow?.querySelector('mark.search-match'))
+  }
+
+  function centreOn(spot: Element | null | undefined) {
+    const element = scroller()?.scrollerElement
     if (!element || !spot) return
     const viewportRect = element.getBoundingClientRect()
-    const spotRect = spot.getBoundingClientRect()
+    // The first line of it: a link's text can be taller than the view, and is read from its start.
+    const spotRect = spot.getClientRects()[0] ?? spot.getBoundingClientRect()
     scroller()?.nudge(
       (spotRect.top + spotRect.height / 2) - (viewportRect.top + viewportRect.height / 2),
     )
@@ -200,7 +207,13 @@ export function useBookViewLinesScroll(
     // Deep-link open (otzaria:// / zayit://): momentarily flash the target line's
     // background so the user sees where the link landed. One-shot; the class is
     // removed imperatively after the animation.
-    if (props.flashLineOnOpen) {
+    // A link to exact text lands on that text and flashes it alone, not the whole line.
+    const landsOnPassage = !!props.openPassage && claimPassageLanding(props.openPassage)
+    const passageText = landsOnPassage && scroller()?.rowElement(target)?.querySelector(`.${LINK_PASSAGE_CLASS}`)
+    if (passageText && element) {
+      centreOn(passageText)
+      stopPassageFlash = flashPassage(element)
+    } else if (props.flashLineOnOpen && (landsOnPassage || !props.openPassage)) {
       const row = scroller()?.rowElement(target)?.querySelector('.line')
       if (row) {
         row.classList.add('flash-open')

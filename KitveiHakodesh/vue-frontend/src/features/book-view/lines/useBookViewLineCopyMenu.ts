@@ -18,7 +18,7 @@ import { copyOptionsInUse, withCopyOptions, type CopyOptions } from '@/composabl
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { contentInAnnotationOffsetSpace } from './useBookViewLineRenderer'
 import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
-import { buildLineLink } from '@/utils/appDeepLink'
+import { buildLineLink, buildPassageLink, type LinkPassage } from '@/utils/appDeepLink'
 import {
   appLinkHtml,
   applyWordLinkExport,
@@ -67,6 +67,8 @@ interface CopyMenuOptions {
   onClearHighlight?: () => void
   onAddNote?: () => void
   onCopyLineLink?: () => void
+  /** The selected text as a link names it; null when there is none to name (then the source links to the line). */
+  selectedPassage?: () => LinkPassage | null
   /**
    * "דיווח על טעות בספר" — opens the report dialog. Takes nothing: the dialog's host
    * owns the selection and the pressed line, since it is the one that has to keep
@@ -383,7 +385,8 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
   function buildSourceHtml(firstLineIndex: number | null, includeComma: boolean = true): string {
     const source = buildSource(firstLineIndex, includeComma)
     if (options.bookId == null || options.bookId <= 0 || firstLineIndex == null || firstLineIndex < 0) return escapeHtml(source)
-    return appLinkHtml(source, buildLineLink(options.bookId, firstLineIndex))
+    const passage = options.selectedPassage?.()
+    return appLinkHtml(source, passage ? buildPassageLink(options.bookId, passage) : buildLineLink(options.bookId, firstLineIndex))
   }
 
   /** The toolbar's clean-text flags (per-book). */
