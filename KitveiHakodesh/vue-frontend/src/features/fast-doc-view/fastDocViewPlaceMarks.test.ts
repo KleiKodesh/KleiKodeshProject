@@ -10,7 +10,7 @@ vi.mock('@/utils/censorDivineNames', async (original) => ({
 }))
 
 import { censorDivineNamesInHtml, fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
-import { removePlaceMarks, withoutPlaceMarks } from './fastDocViewPlaceMarks'
+import { placeMarksDrawn, placeMarksIn, removePlaceMarks, withoutPlaceMarks } from './fastDocViewPlaceMarks'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import { copiedHtml, selectedDrawing } from './fastDocViewSelectedDrawing'
 
@@ -86,4 +86,12 @@ describe('marks of places', () => {
     removePlaceMarks(holder)
     expect(holder.innerHTML).toBe('<p>ab<img><span>c</span></p>')
   })
+})
+
+it('counts the marks alike in the HTML and in its drawing', () => {
+  for (const [html, count] of [['<p>ab</p>', 0], ['<p class="in-place">a</p>', 0], ['<p>a<img alt="" data-place>b<fdv-place></fdv-place></p>', 2], ['<p><fdv-place kept><span data-place="kept">x</span></fdv-place></p>', 2]] as const) {
+    const drawn = document.createElement('div')
+    drawn.innerHTML = html
+    expect([placeMarksIn(html), placeMarksDrawn(drawn)]).toEqual([count, count])
+  }
 })

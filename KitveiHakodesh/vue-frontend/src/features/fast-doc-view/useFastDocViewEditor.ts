@@ -37,6 +37,7 @@ import { createSentFormats, withPending, type PendingFormat, type SentFormat } f
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
+import { placeMarksDrawn, placeMarksIn } from './fastDocViewPlaceMarks'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
 import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
@@ -1684,7 +1685,10 @@ export function useFastDocViewEditor(options: {
    */
   function drawnOffset(place: Place, element: HTMLElement, text: string | undefined, tries: number): number | null {
     const drawn = domText(element)
-    if (text === undefined || drawn === text) return place.offset
+    if (text === undefined || drawn === text) {
+      const undrawn = undrawnIn(element)
+      return undrawn && lacksMarks(undrawn) ? null : place.offset
+    }
     const isTable = kindAt(place.block) === 'table'
     if (!(isTable && tries === 59) && !(tries % 5 === 4 && isDrawnAsFetched(place.block, drawn))) return null
     const aligned = alignDrawing(element, text)
@@ -2534,9 +2538,9 @@ export function useFastDocViewEditor(options: {
 
   /**
    * Paragraphs an own edit changed, till their rows are drawn from the file: a click in one is read in the text its row still shows (`shown`,
-   * of paragraph `was` before `splices`; `block`: its number now). `root`: that row; one drawn again under another number still shows it.
+   * of paragraph `was` before `splices`; `block`: its number now; `marks`: how many things with a place and no letter it draws, put in or taken out they change no letter). `root`: that row; one drawn again under another number still shows it.
    */
-  interface UndrawnRow { root: Element; shown: string; was: number; block: number; splices: FastDocViewSplice[]; typed?: FastDocViewTextChange; reading: unknown }
+  interface UndrawnRow { root: Element; shown: string; marks: number; was: number; block: number; splices: FastDocViewSplice[]; typed?: FastDocViewTextChange; reading: unknown }
   let undrawnRows: UndrawnRow[] = []
   /** The edit being told: the rows and what waits have the numbers from before it, what is known of the blocks the new ones. */
   let splicing: FastDocViewSplice | null = null
@@ -2551,19 +2555,19 @@ export function useFastDocViewEditor(options: {
   /** One object for a reading of `block` from the file, whatever number it has since (its notes' list); a new one when it is read again. */
   const readingOf = (block: number) => fastDocument.blockAt(splicing ? movedBlock(splicing, block) : block)?.notes
   /** Not let go (it is read anew when it is shown again), and not read again since, or read and its row not drawn from that yet (the Pages view draws later). */
-  function undrawnNow({ block, reading, root, shown }: UndrawnRow): boolean {
+  function undrawnNow({ block, reading, root, shown, marks }: UndrawnRow): boolean {
     const now = fastDocument.blockAt(splicing ? movedBlock(splicing, block) : block)
     if (!now || now.notes === reading) return !!now
-    if (htmlText(now.html) === shown) return false
+    if (htmlText(now.html) === shown && placeMarksIn(now.html) === marks) return false
     // (the rows have their old numbers till the next tick; another row may be the one that shows it, `was` drawn again under its new number)
     const row = root.isConnected ? root : notRenumbered.length === 0 ? blockElement(block) : null
-    return row ? domText(row) === shown : notRenumbered.length > 0
+    return row ? domText(row) === shown && placeMarksDrawn(row) === marks : notRenumbered.length > 0
   }
   /** The browser typed in a row: drawn again with what was read before (another number: an Enter above), it is without that till it is read again. */
   function typedInRow(block: number, shown: string, change: FastDocViewTextChange): void {
     undrawnRows = undrawnRows.filter(undrawnNow)
     const root = blockElement(block)
-    if (root && !undrawnRows.some((one) => one.block === block)) undrawnRows.push({ root, shown, was: block, block, splices: [], reading: readingOf(block) })
+    if (root && !undrawnRows.some((one) => one.block === block)) undrawnRows.push({ root, shown, marks: placeMarksDrawn(root), was: block, block, splices: [], reading: readingOf(block) })
     for (const one of undrawnRows) {
       if (one.block !== block) continue
       // typed on where it was typed: one change (`shown`: the text between the two)
@@ -2574,15 +2578,24 @@ export function useFastDocViewEditor(options: {
     }
   }
   const blockShownIn = (row: HTMLElement) => notRenumbered.reduce((at, before) => movedBlock(before, at), rowBlock(row))
+  /** A picture or a note's mark was put in or taken out, which a row that shows the paragraph's letters may not show yet. */
+  function lacksMarks({ was, splices }: UndrawnRow): boolean {
+    let block = was
+    return splices.some((splice) => {
+      const change = textChangeAt(splice, block)
+      block = movedBlock(splice, block)
+      return !!change && change !== 'none' && (!!change.things || (!change.text && !change.length && change.placesBefore !== change.endPlacesBefore))
+    })
+  }
   /** What the row `node` is in does not show yet; undefined: it shows its paragraph. */
   function undrawnIn(node: Node): UndrawnRow | undefined {
     const row = rowOf(node), root = row && rowTextRoot(row)
     if (!root || undrawnRows.length === 0) return undefined
     const block = blockShownIn(row), text = domText(root)
-    const known = undrawnRows.filter((one) => one.block === block && one.shown === text && undrawnNow(one))
+    const known = undrawnRows.filter((one) => one.block === block && one.shown === text && one.marks === placeMarksDrawn(root) && undrawnNow(one))
     const undrawn = known.find((one) => one.root === root) ?? known[0]
     // (the paragraph says that again: a letter typed and taken out, or typed after it was)
-    if (!undrawn || (typing?.block === block ? typing.text : textKnownHere(block)) === text) return undefined
+    if (!undrawn || (!lacksMarks(undrawn) && (typing?.block === block ? typing.text : textKnownHere(block)) === text)) return undefined
     undrawn.root = root
     return undrawn
   }
@@ -2616,7 +2629,7 @@ export function useFastDocViewEditor(options: {
     const changed = (block: number) => block >= splice.first && block <= splice.oldLast && textChangeAt(splice, block) !== 'none'
     if (!isDrawn) for (const row of host.value?.querySelectorAll<HTMLElement>(BLOCK_ROW) ?? []) {
       const block = blockShownIn(row), root = rowTextRoot(row)
-      if (root && changed(block) && comes(row) && !undrawnIn(root)) undrawnRows.push({ root, shown: domText(root), was: block, block, splices: [], reading: readingOf(block) })
+      if (root && changed(block) && comes(row) && !undrawnIn(root)) undrawnRows.push({ root, shown: domText(root), marks: placeMarksDrawn(root), was: block, block, splices: [], reading: readingOf(block) })
     }
     for (const row of undrawnRows) {
       const come = comes(rowOf(row.root))

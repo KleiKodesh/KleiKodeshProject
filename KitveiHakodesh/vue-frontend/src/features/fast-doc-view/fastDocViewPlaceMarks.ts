@@ -19,3 +19,7 @@ export function removePlaceMarks(drawing: HTMLElement): void {
   for (const marked of drawing.querySelectorAll('[data-place]')) marked.removeAttribute('data-place')
   for (const around of drawing.querySelectorAll('fdv-place')) around.replaceWith(...around.childNodes)
 }
+
+/** How many marks a block's HTML has, and how many are drawn: with the same letters these alone say whether it is drawn from that HTML. */
+export const placeMarksIn = (html: string): number => html.includes('-place') ? (html.match(PLACE_MARK) ?? []).filter((mark) => mark !== '</fdv-place>').length : 0
+export const placeMarksDrawn = (root: Element): number => root.querySelectorAll(PLACE_SELECTOR).length

@@ -276,13 +276,18 @@ A picture in the line, a symbol, a note's mark, a content control, ... has a pla
 (`fastDocViewPlaceMarks.ts`); `placesBefore(root, node, offset)` in notebookDomText.ts is the one function that says on which side a DOM place is: `places`, how many of those at that offset are before it (none told: nothing
 stands there), `within`: between the letters a control shows, where nothing is typed. A `Place` (a `NotePlace`) carries the count; every edit with a place sends it for both ends (`sidesOfRange`), the letters drawn at
 the key too (`typing.sides`); undo and redo bring it back from the service, in a note from the note's two texts (`placeAfterChange`). What draws nothing is never a second place that looks the same (`seenPlaces`).
-An action walks the paragraph the caret is in, nothing else.
+What an action reads: nothing where the drawing holds no such mark; else the caret's paragraph, in a table its own cell paragraph (`scopeOf`; counted in notebookDomText.test.ts: the same in 4 rows and in 400). A word's move or
+delete reads the paragraph once, with a letter for each thing (`thingsInText`, `TextWithThings`). A change told to other windows and to the letters that wait has the counts too (`madeAs`, `thingPutBy`, `replacedBy`), so a
+caret there stays on its side. A row that shows the paragraph's letters may not show yet that a picture or a note's mark was put in or taken out: `undrawnRows` compares the count of marks too (`placeMarksIn`, `placeMarksDrawn`),
+and a caret lands, or is read, by what the row will show. A row drawn again keeps the caret's side (FastDocViewBlock.vue).
 
 | | The source | Here |
 |---|---|---|
 | One place on each side | LibreOffice: each is a character of the text (ndtxt.cxx `SwTextNode::InsertText`, CH_TXTATR); VS Code: one position per caret (cursorMoveOperations.ts `leftPosition` / `rightPosition`) | the same; `placeOverThing` steps over one, as Chromium's own arrow stops twice between two pictures that touch |
-| Backspace, Delete | delete.cxx `SwWrtShell::DelLeft` / `DelRight`: one press takes it | the same ('deleteBeside' with the count). A note's mark takes its note with it. A control is not taken by one key: the user is told (`Kept`) |
-| Ctrl+Backspace / Delete, Ctrl+arrows | swcrsr.cxx `GoNextWordWT` / `GoPrevWordWT`: by the break iterator, over the CH_TXTATR as over a letter | **ours**: they stop at one, and one right beside goes alone, so that no picture goes with a word unseen |
+| Backspace, Delete | delete.cxx `SwWrtShell::DelLeft` / `DelRight`: one press takes it | the same ('deleteBeside' with the count). A note's mark takes its note with it. A control is not taken by one key: the user is told (`Kept`). LibreOffice deletes nothing either and steps into it; what is in one is not edited here, so the caret stays |
+| Ctrl+Backspace / Delete, Ctrl+arrows | swcrsr.cxx `GoNextWordWT` / `GoPrevWordWT` by the break iterator, the thing's character CH_TXTATR_BREAKWORD (thints.cxx `GetCharOfTextAttr`). Asked of LibreOffice 24.2: a picture is a word of its own, moves stop on both its sides; Ctrl+Backspace behind "picture, space" takes both | the same (`CharClass.Thing`). **Differs**: Ctrl+Delete before "space, picture" takes the space alone (VS Code's `deleteWordRight`, as before every word), LibreOffice both; one that no key takes is not taken with the space behind it either |
+| One that draws nothing (an empty control, hidden text) | Asked: Delete steps into an empty control, then out, then takes the letter | one press takes the letter the user sees, the control stays (`deletedBeside`; the service: `DocxRangeContent.Beside`). An arrow passes it with the letter (`placeOverUndrawn`) |
+| Alt+Enter | Chromium: nothing, beside a picture or not (editing_behavior.cc `kKeyboardCodeKeyPressEntries` has it with no Alt; measured) | the same |
 | Enter | a paragraph, whatever stands beside | the same. Chromium gives Enter beside a part that is not typed in as a line break (insert_commands.cc `ExecuteInsertNewline`: `CanEditRichly` is asked of the caret's node): `pressedInputType` |
 | A caret inside a range another view replaced | VS Code: the end of the new text | lands in the new text; the change does not tell how many such things it brings |
 
