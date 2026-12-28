@@ -26,7 +26,7 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, ca
   const session = profileTo ? await page.context().newCDPSession(page) : null
 
   /**
-   * Presses `keys`; the ms from just before the key is sent until no drawn row holds `gone` (and one holds `come`), seen in a frame,
+   * Presses `keys`; the ms from just before the key is sent until no drawn row holds `gone` (and one holds `come`; either may be left out), seen in a frame,
    * and until the find has counted again. (The app's key handler stops the event, so it is not timed from the event itself.)
    */
   async function timed(keys, gone, come) {
@@ -41,7 +41,7 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, ca
           last = now
           if (!shown) {
             const text = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((row) => row.offsetParent).map((row) => row.textContent).join('\n')
-            if (text.includes(to) && !text.includes(from)) shown = now - rig.t0
+            if ((!to || text.includes(to)) && (!from || !text.includes(from))) shown = now - rig.t0
           }
           const { isSearching, matchCount } = window.__fastDocViewTest.state().search
           if (isSearching || !shown) counted = now - rig.t0

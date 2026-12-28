@@ -36,6 +36,19 @@ FDV 3bd3d219, scroller dd600143. In since 26 Dec: find and Replace All by expres
 leaving it (new tab confirmed on Windows, run 52074911710), Save all, one question at a close, the freeze cure, live tests on Linux
 (`node KitveiHakodesh/vue-frontend/e2e-hosted/run-linux-rig.mjs <scenario>`), one open Word run for all.
 
+## State of Monday 2026-12-28, 04:00 Jerusalem (wins over the steps below)
+On master: FDV 95a7016f, app 8b49e4ab9. Landed today: a justified paragraph with a manual break (FDV 6ee10c12, app 82ae701a); the empty line after a
+manual break that ends a paragraph (031d4bde, f48ed0b04); D, Replace All over line ends (95a7016f, 8b49e4ab9: runs 52202974344, 52202963350, 52202965905).
+The work runs in four cloud sessions, a piece each; each pushes only to its wip branches, the coordinator reviews, runs and lands:
+- B, floats and footnotes: next push goes on from FDV wip/pages-joint 95211b2d (accepted: footnote rewrite cd0d525b, frames, headers' frames, stamps and
+  WordArt, whole words beside pictures, contextual spacing). Then golden, page-checks, break-words, narrow-column; letters.txt and page starts
+  recorded anew ONCE at the landing. App side: wip/strip-landing-3, wip/fontwork 425a3f078, wip/words-beside-objects 35980364d; wip/enter-space after it.
+- C, command speed: app wip/command-speed-4.
+- Replace All speed: app wip/tabs-speed (placeTabs), then lineEnds and overLineEnds. Shown, ours / Monaco in one run (52202974344), ms: plain 268-316 / 313-352,
+  lineEnds 913-977 / 309-377, overLineEnds 1321-1521 / 337-377, joinedLines 5913-7363 / 373-418 (most of it is E). Still a bug to fix.
+- 17, headers and footers: FDV wip/undo-step 1c978f95 (one undo step over several places and parts; accepted, lands with the header commands).
+Replace All, differences to tell the user: a joined paragraph keeps the properties LibreOffice's rule gives (sw_GetJoinFlags), Word always the last one's.
+
 ## Next steps, in landing order
 Merge the newest master first, vue-tsc for app AND node after every merge (clean text merges hid type errors three times), then its runs,
 then land scroller and FDV, then the app. Never two dispatches of one workflow on one branch at once: the second cancels the first.
@@ -106,7 +119,7 @@ Read the diff against its parent before use; never merge one into master.
   local-undo-redraw, local-field-counters and local-format-service are current; the others older, probably superseded.
 
 ## Versions (each landing takes master + 1)
-- On master: DocxEditJournal.FormatVersion 13, PAGED_LAYOUT_VERSION 46. Waiting: page layout 47 and codec format 4 (B), page layout 50, codec 5, journal 14 (F).
+- On master: DocxEditJournal.FormatVersion 13, PAGED_LAYOUT_VERSION 49. Waiting: page layout 50 and codec format 4 (B), page layout 51, codec 5, journal 14 (F), journal 15 (headers).
 - Journal bytes and kinds given out: docs/notebook-designs/RULINGS.md.
 
 ## Runs
