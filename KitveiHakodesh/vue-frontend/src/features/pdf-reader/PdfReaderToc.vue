@@ -216,12 +216,13 @@ function onKeydown(event: KeyboardEvent) {
   const edit = props.edit
   const inSearch = (event.target as Element | null)?.tagName === 'INPUT'
   const ctrl = event.ctrlKey || event.metaKey
+  // From the search box: the row its arrow keys highlighted.
+  const id = (inSearch ? sectionRef.value?.highlightedNode()?.id : undefined) ?? targetId()
   if (ctrl && !event.altKey && !event.shiftKey && event.code === 'KeyB') {
     event.preventDefault()
-    addEntry()
+    addEntry(id)
     return
   }
-  const id = targetId()
   if (id == null) return
   let handled = true
   if (event.key === 'F2' && !ctrl && !event.altKey) void startRename(id)
@@ -319,7 +320,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 </script>
 
 <template>
-  <TocTreeLayout v-model:query="query" :keep-focus="keepFocus" :data-ctrlb-enabled="!locked && edit ? '' : undefined" @focus-list="focusList" @keydown="onKeydown">
+  <TocTreeLayout v-model:query="query" :keep-focus="keepFocus" :data-ctrlb-enabled="!locked && edit ? '' : undefined" @search-keydown="sectionRef?.onSearchKeydown($event)" @focus-list="focusList" @keydown="onKeydown">
     <div v-if="generating" class="header-scan-progress" role="progressbar" :aria-valuenow="progressPercent" aria-valuemin="0" aria-valuemax="100">
       <span class="header-scan-label">{{ $t('pdfReader.outline.fromHeadersBusy') }} {{ edit?.progress.value?.done ?? 0 }} / {{ edit?.progress.value?.total ?? 0 }}</span>
       <span class="header-scan-track"><span class="header-scan-fill" :style="{ width: `${progressPercent}%` }" /></span>
