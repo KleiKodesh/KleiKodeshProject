@@ -5,6 +5,10 @@ import { computed, effectScope, ref, type EffectScope } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.mock('@/webview-host/bridge', async (original) => ({ ...(await original<object>()), hasNativeChromeTabs: true }))
+vi.mock('@/utils/persistence', async (original) => ({
+  ...(await original<object>()),
+  idbTabsGet: async () => null, idbTabsSet: async () => {}, idbTabsDelete: async () => {}, idbTabsDeleteByPrefix: async () => {},
+}))
 
 import { lsSet } from '@/utils/persistence'
 import { useTabStore } from '@/stores/tabStore'
@@ -71,6 +75,21 @@ it('Ctrl+N opens a window; Ctrl+Shift+PageUp / PageDown move the tab, stopping a
   const windows = tabs.extraWindowKeys.length
   expect(press('KeyN', ctrl)).toBe(true)
   expect(tabs.extraWindowKeys.length).toBe(windows + 1)
+})
+
+it('Ctrl+Shift+T after "close all tabs" brings them all back, in their order and pinned as they were, in one step', () => {
+  const tabs = useTabStore()
+  const shown = () => tabs.tabsIn('').filter((t) => t.route !== '/').map((t) => [t.title, t.bookId, !!t.pinned])
+  for (const bookId of [1, 2, 3]) tabs.openTab({ route: '/book-view', title: `b${bookId}`, bookId, ...(bookId === 1 ? { pinned: true } : {}) })
+  const before = shown()
+  expect(before.length).toBe(3)
+  tabs.closeAllTabs()
+  expect([shown(), tabs.tabsIn('').length]).toEqual([[], 1])
+  tabs.closeAllTabs() // only the home tab is left: nothing to remember
+  expect(tabs.closedTabs.length).toBe(1)
+  press('KeyT', ctrlShift)
+  expect(shown()).toEqual(before)
+  expect(tabs.closedTabs.length).toBe(0)
 })
 
 it('Ctrl+G / F3 step the search of the open book, with Shift backwards', () => {
