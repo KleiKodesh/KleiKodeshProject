@@ -1,10 +1,10 @@
-import { IconSlideTextCursor20Regular, IconOptions20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconSlideTextCursor20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconClipboardTextLtr20Regular, IconTextEffects20Regular, IconTextT20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconCut20Regular, IconClipboardPaste20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
-import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsSubmenu } from '@/components/copyCleanMenuItems'
 import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
@@ -82,16 +82,9 @@ export function useFastDocViewContextMenu(options: {
     ] as ContextMenuItem[] : []),
     { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, action: options.selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
+    copyOptionsSubmenu(onCopy),
     { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
-    { type: 'separator' },
-    {
-      type: 'submenu',
-      label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
-      items: [
-        ...copyCleanMenuItems(),
-      ],
-    },
   ]
 
   return { items, onPasteIntoWord, onSearchInRepository }

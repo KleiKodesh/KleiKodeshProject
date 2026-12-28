@@ -1,5 +1,5 @@
 import { SourceAtStartIcon, SourceAtEndIcon } from '@/components/textGlyphIcon'
-import { IconHighlight20Regular, IconComment20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconOptions20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconHighlight20Regular, IconComment20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconLink20Regular, IconBookmarkAdd20Regular, IconLibrary20Regular } from '@iconify-prerendered/vue-fluent'
 import { t } from '@/i18n'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
@@ -14,7 +14,7 @@ import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import BookViewAnnotationMenuRow from './BookViewAnnotationMenuRow.vue'
 import BookViewAddNoteMenuRow from './BookViewAddNoteMenuRow.vue'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsSubmenu } from '@/components/copyCleanMenuItems'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { contentInAnnotationOffsetSpace } from './useBookViewLineRenderer'
 import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
@@ -702,6 +702,42 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     items: [
       { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, action: selectAllInContainer, shortcut: 'Ctrl+A' },
       { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
+      copyOptionsSubmenu(onCopy, [
+        // Independent checkboxes — all can be active simultaneously
+        {
+          type: 'checkbox', tick: true,
+          label: t('bookView.copy.joinLines'), icon: IconTextWrapOff20Regular,
+          get checked() { return settingsStore.copyJoinLines },
+          onChange: (value: boolean) => { settingsStore.copyJoinLines = value },
+        },
+        // start/end are a mutually-exclusive pair rendered as two checkboxes (ticking
+        // one clears the other). All exclusivity is enforced by toggleCopyFlag →
+        // copyFlagExclusivity.ts; do not add ad-hoc clears here.
+        {
+          type: 'checkbox', tick: true,
+          label: t('bookView.copy.sourceStart'), icon: SourceAtStartIcon,
+          get checked() { return settingsStore.copySourcePosition === 'start' },
+          onChange: (value: boolean) => toggleCopyFlag('sourceStart', value),
+        },
+        {
+          type: 'checkbox', tick: true,
+          label: t('bookView.copy.sourceEnd'), icon: SourceAtEndIcon,
+          get checked() { return settingsStore.copySourcePosition === 'end' },
+          onChange: (value: boolean) => toggleCopyFlag('sourceEnd', value),
+        },
+        {
+          type: 'checkbox', tick: true,
+          label: t('bookView.copy.quote'), icon: IconTextQuote20Regular,
+          get checked() { return settingsStore.copyAsSourceWithQuotation },
+          onChange: (value: boolean) => toggleCopyFlag('sourceWithQuotation', value),
+        },
+        {
+          type: 'checkbox', tick: true,
+          label: t('bookView.copy.withNotes'), icon: IconTextFootnote20Regular,
+          get checked() { return settingsStore.copyWithNotes },
+          onChange: (value: boolean) => toggleCopyFlag('withNotes', value),
+        },
+      ]),
       { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
       { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
       { label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, action: onSearchInCatalog },
@@ -711,47 +747,6 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       addNoteRow,
       { label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: options.onCopyLineLink ?? (() => {}) },
       { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: options.onReportError ?? (() => {}) },
-      {
-        type: 'submenu',
-        label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
-        items: [
-          // Independent checkboxes — all can be active simultaneously
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.joinLines'), icon: IconTextWrapOff20Regular,
-            get checked() { return settingsStore.copyJoinLines },
-            onChange: (value: boolean) => { settingsStore.copyJoinLines = value },
-          },
-          // start/end are a mutually-exclusive pair rendered as two checkboxes (ticking
-          // one clears the other). All exclusivity is enforced by toggleCopyFlag →
-          // copyFlagExclusivity.ts; do not add ad-hoc clears here.
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.sourceStart'), icon: SourceAtStartIcon,
-            get checked() { return settingsStore.copySourcePosition === 'start' },
-            onChange: (value: boolean) => toggleCopyFlag('sourceStart', value),
-          },
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.sourceEnd'), icon: SourceAtEndIcon,
-            get checked() { return settingsStore.copySourcePosition === 'end' },
-            onChange: (value: boolean) => toggleCopyFlag('sourceEnd', value),
-          },
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.quote'), icon: IconTextQuote20Regular,
-            get checked() { return settingsStore.copyAsSourceWithQuotation },
-            onChange: (value: boolean) => toggleCopyFlag('sourceWithQuotation', value),
-          },
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.withNotes'), icon: IconTextFootnote20Regular,
-            get checked() { return settingsStore.copyWithNotes },
-            onChange: (value: boolean) => toggleCopyFlag('withNotes', value),
-          },
-          ...copyCleanMenuItems(),
-        ],
-      },
     ],
     buildFormattedHtml,
     /** The whole book's lines for an export; held until the select-all ends. */

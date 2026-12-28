@@ -1,12 +1,12 @@
 import { SourceAtStartIcon, SourceAtEndIcon } from '@/components/textGlyphIcon'
-import { IconLink20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconOptions20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconLink20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconHighlight20Regular, IconComment20Regular, IconBookmarkAdd20Regular, IconBookOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { nextTick, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
-import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsSubmenu } from '@/components/copyCleanMenuItems'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { buildLineLink } from '@/utils/appDeepLink'
 import {
@@ -44,7 +44,8 @@ type CommentaryGroupRef = {
 }
 
 export function useCommentaryCopy(
-  getActiveGroup: () => CommentaryGroupRef | null,
+  /** The commentary a copy's source line names. */
+  getSourceGroup: () => CommentaryGroupRef | null,
   /** Takes the group, not its bookId — one book can span several groups with
    *  different TOC paths (see commentaryGroupKey). */
   getTocPath: (group: CommentaryGroupRef) => string | undefined,
@@ -537,9 +538,9 @@ export function useCommentaryCopy(
     // html here would be discarded.
     const position = settingsStore.copySourcePosition
     if (!settingsStore.copyAsSourceWithQuotation && (position === 'start' || position === 'end')) {
-      const activeGroup = getActiveGroup()
-      if (activeGroup) {
-        const source = buildCommentarySourceHtml(activeGroup, getTocPath(activeGroup))
+      const sourceGroup = getSourceGroup()
+      if (sourceGroup) {
+        const source = buildCommentarySourceHtml(sourceGroup, getTocPath(sourceGroup))
         if (position === 'start') {
           html = `<h2 dir="rtl">${source}</h2>${html}`
         } else {
@@ -555,9 +556,9 @@ export function useCommentaryCopy(
     // (no position → just "ציטוט"). Always
     // one inline paragraph of the selected text, regardless of the copyJoinLines setting.
     if (settingsStore.copyAsSourceWithQuotation) {
-      const activeGroup = getActiveGroup()
+      const sourceGroup = getSourceGroup()
       // Already escaped (and linked) — unlike the quote, which is escaped below.
-      const source = activeGroup ? buildCommentarySourceHtml(activeGroup, getTocPath(activeGroup)) : ''
+      const source = sourceGroup ? buildCommentarySourceHtml(sourceGroup, getTocPath(sourceGroup)) : ''
       // From the selection as collected above (lines that are not drawn included), so the
       // quotation holds exactly what a plain copy would. Cleaned while it still has its tags:
       // the cleaning rules read them. Escaped once - the clipboard writer treats this as HTML.
@@ -695,6 +696,42 @@ export function useCommentaryCopy(
   const contextMenuItems: ContextMenuItem[] = [
     { label: t('bookView.selectAll'), icon: IconSlideTextCursor20Regular, action: selectAllInContainer, shortcut: 'Ctrl+A' },
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
+    copyOptionsSubmenu(onCopy, [
+      // Independent checkboxes — all can be active simultaneously
+      {
+        type: 'checkbox', tick: true,
+        label: t('bookView.copy.joinLines'), icon: IconTextWrapOff20Regular,
+        get checked() { return settingsStore.copyJoinLines },
+        onChange: (value: boolean) => { settingsStore.copyJoinLines = value },
+      },
+      // start/end are a mutually-exclusive pair rendered as two checkboxes (ticking
+      // one clears the other). All exclusivity is enforced by toggleCopyFlag →
+      // copyFlagExclusivity.ts; do not add ad-hoc clears here.
+      {
+        type: 'checkbox', tick: true,
+        label: t('bookView.copy.sourceStart'), icon: SourceAtStartIcon,
+        get checked() { return settingsStore.copySourcePosition === 'start' },
+        onChange: (value: boolean) => toggleCopyFlag('sourceStart', value),
+      },
+      {
+        type: 'checkbox', tick: true,
+        label: t('bookView.copy.sourceEnd'), icon: SourceAtEndIcon,
+        get checked() { return settingsStore.copySourcePosition === 'end' },
+        onChange: (value: boolean) => toggleCopyFlag('sourceEnd', value),
+      },
+      {
+        type: 'checkbox', tick: true,
+        label: t('bookView.copy.quote'), icon: IconTextQuote20Regular,
+        get checked() { return settingsStore.copyAsSourceWithQuotation },
+        onChange: (value: boolean) => toggleCopyFlag('sourceWithQuotation', value),
+      },
+      {
+        type: 'checkbox', tick: true,
+        label: t('bookView.copy.withNotes'), icon: IconTextFootnote20Regular,
+        get checked() { return settingsStore.copyWithNotes },
+        onChange: (value: boolean) => toggleCopyFlag('withNotes', value),
+      },
+    ]),
     { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
     // The icon row, in this order.
@@ -705,47 +742,6 @@ export function useCommentaryCopy(
     ...(onOpenCommentaryBook ? [{ label: t('bookView.commentary.openThisBook'), icon: IconBookOpen20Regular, action: onOpenCommentaryBook }] : []),
     ...(onCopyLineLink ? [{ label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: onCopyLineLink }] : []),
     { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: onReportError ?? (() => {}) },
-    {
-      type: 'submenu',
-      label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
-      items: [
-        // Independent checkboxes — all can be active simultaneously
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.joinLines'), icon: IconTextWrapOff20Regular,
-          get checked() { return settingsStore.copyJoinLines },
-          onChange: (value: boolean) => { settingsStore.copyJoinLines = value },
-        },
-        // start/end are a mutually-exclusive pair rendered as two checkboxes (ticking
-        // one clears the other). All exclusivity is enforced by toggleCopyFlag →
-        // copyFlagExclusivity.ts; do not add ad-hoc clears here.
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.sourceStart'), icon: SourceAtStartIcon,
-          get checked() { return settingsStore.copySourcePosition === 'start' },
-          onChange: (value: boolean) => toggleCopyFlag('sourceStart', value),
-        },
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.sourceEnd'), icon: SourceAtEndIcon,
-          get checked() { return settingsStore.copySourcePosition === 'end' },
-          onChange: (value: boolean) => toggleCopyFlag('sourceEnd', value),
-        },
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.quote'), icon: IconTextQuote20Regular,
-          get checked() { return settingsStore.copyAsSourceWithQuotation },
-          onChange: (value: boolean) => toggleCopyFlag('sourceWithQuotation', value),
-        },
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.withNotes'), icon: IconTextFootnote20Regular,
-          get checked() { return settingsStore.copyWithNotes },
-          onChange: (value: boolean) => toggleCopyFlag('withNotes', value),
-        },
-        ...copyCleanMenuItems(),
-      ],
-    },
   ]
 
   return {
