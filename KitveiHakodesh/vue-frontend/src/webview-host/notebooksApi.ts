@@ -44,8 +44,8 @@ export interface FastDocViewEditResult {
   blocksChanged?: FastDocViewBlocksChange[]
   /** Which headers and footers the sections show may be others now: the sections are read again, no block is drawn otherwise */
   hasOtherHeaders?: boolean
-  /** The headers and footers whose text changed (their ids; 0: another part beside the body): drawn again where they are shown */
-  headerStories?: number[]
+  /** The headers and footers whose text changed (their ids), drawn again where they are shown; null: any may have */
+  headerStories?: number[] | null
   /** 'undo' / 'redo' of which headers are shown, or of a header's text: the body's caret stays, `caretBlock` is a block of the section it was made from */
   keepsCaret?: boolean
   /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */

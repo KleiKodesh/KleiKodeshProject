@@ -359,7 +359,7 @@ first block in view. Not checked: PageUp / PageDown in a header.
 An object anchored in a header is not chosen from the text: the pages' headers take no presses while the document is edited (`fast-doc-view-pages--typed`).
 
 **What it costs.** A letter: the field alone, then one edit of one part and the pages in view that show it (`{ kind: 'headers', stories }`); no page is laid out
-while its height stays. A header put on or taken out: the sections, and the pages whose room changes (LibreOffice: `SwHeadFootFrame::GrowFrame`, page by page).
+while its height stays. A header put on or taken out: the sections, the headers the service tells as changed or a section shows for the first time (`stories`, `othersShown`), and the pages whose room changes (LibreOffice: `SwHeadFootFrame::GrowFrame`, page by page).
 The controls: the pages in view, when something moved (useWhenPlacesMove).
 
 A key pressed before the frame that puts the caret where the click was: the caret is put there first, then the key acts (`caretToStart`). It came after the key

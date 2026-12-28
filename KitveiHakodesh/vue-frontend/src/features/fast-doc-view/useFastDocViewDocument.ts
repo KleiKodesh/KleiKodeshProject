@@ -460,7 +460,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   const notesChangedListeners = new Set<(kind: 'list' | 'text' | 'fields') => void>()
   /** Told when headers and footers changed (the Pages view draws them). */
-  const headersChangedListeners = new Set<(stories: readonly number[] | null) => void>()
+  const headersChangedListeners = new Set<(stories: readonly number[] | null, othersShown: boolean) => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -503,7 +503,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (copy !== held || !summary.value) return
     if (change.kind === 'headers') {
       fileChanged({ version: change.version, first: 0, oldLast: -1, newLast: -1, reach: {} })
-      for (const listener of [...headersChangedListeners]) listener(change.stories)
+      for (const listener of [...headersChangedListeners]) listener(change.stories, change.othersShown)
       return
     }
     const isOutlineKept = change.kind === 'blocks' && !!change.outlineKept
@@ -1432,8 +1432,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       notesChangedListeners.add(listener)
       return () => notesChangedListeners.delete(listener)
     },
-    /** Told when headers and footers changed, no block did: the text of `stories`, or (null) any text and which ones the sections show. Returns the unsubscribe. */
-    onHeadersChanged: (listener: (stories: readonly number[] | null) => void) => {
+    /** Told when headers and footers changed, no block did: those whose text did (null: any may have), and whether the sections may show others. Returns the unsubscribe. */
+    onHeadersChanged: (listener: (stories: readonly number[] | null, othersShown: boolean) => void) => {
       headersChangedListeners.add(listener)
       return () => { headersChangedListeners.delete(listener) }
     },

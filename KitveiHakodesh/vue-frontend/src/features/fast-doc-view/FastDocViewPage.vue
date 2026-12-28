@@ -1759,12 +1759,12 @@ onScopeDispose(fastDocument.onNotesChanged((kind) => {
   inlineNoteEditor.value?.model.followOutside()
 }))
 
-onScopeDispose(fastDocument.onHeadersChanged((stories) => {
-  if (!stories) headersVersion.value++
-  pagedView.value?.headersChanged(stories)
+onScopeDispose(fastDocument.onHeadersChanged((stories, othersShown) => {
+  if (othersShown) headersVersion.value++
+  pagedView.value?.headersChanged(stories, othersShown)
   const one = noteEditing.value
   if (!one || !isStory(one)) return
-  if (stories) { if (stories.includes(one.noteId)) inlineNoteEditor.value?.model.followOutside(); return }
+  if (!othersShown) { if (!stories || stories.includes(one.noteId)) inlineNoteEditor.value?.model.followOutside(); return }
   // it may be gone, or another one by now (LibreOffice leaves the header then: SwUndoPageDesc.cxx ExitHeaderFooterEdit)
   void readEditedNote(one).then((content) => {
     if (noteEditing.value !== one) return
