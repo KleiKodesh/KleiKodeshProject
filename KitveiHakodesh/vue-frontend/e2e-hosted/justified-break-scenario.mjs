@@ -6,9 +6,13 @@
 import path from 'node:path'
 import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
-/** '\n': a manual break; '^': a note's mark (no character of the text). [text, properties beside justified; null: left out of the keys], and the same not justified, to compare. */
+/**
+ * '\n': a manual break; '^': a note's mark (no character of the text). [text, properties beside justified; null: left out of the keys], and the same not justified, to compare;
+ * then the runs' properties and the paragraph mark's.
+ */
 const PARAGRAPHS = [['before', null], ['abcd\nefgh', ''], ['ab\ncd\nef', ''], ['אבגד\nהוזח', '<w:bidi/>'], ['ab\ncd^ef', ''], ['abcd\n', ''], ['\nabcd', ''], ['ab\n\ncd', '<w:ind w:firstLine="720"/>'], ['ab\nneedle', ''], ['after', null],
-  ...['\nabcd', 'abcd\n', 'ab\n\ncd'].map((text) => [text, 'not justified']), ['end', null]]
+  ...['\nabcd', 'abcd\n', 'ab\n\ncd', '\n', 'ab\nc'].map((text) => [text, 'not justified']),
+  ['abcd\n', 'not justified', '<w:sz w:val="40"/>'], ['abcd\n', '', '<w:sz w:val="40"/>'], ['abcd\n', 'not justified', '', '<w:sz w:val="60"/>'], ['ab\nc', 'not justified', '<w:sz w:val="40"/>', '<w:sz w:val="40"/>'], ['end', null]]
 const FIND_INPUT = '.fast-doc-view-main [data-test="find-input"]'
 const textOf = (index) => PARAGRAPHS[index][0].replace('^', '')
 
@@ -16,13 +20,13 @@ function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', main = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
   const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
-  const inside = (text) => text.split(/([\n^])/).filter(Boolean).map((one) => one === '\n' ? '<w:r><w:br/></w:r>' : one === '^' ? '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="2"/></w:r>' : `<w:r><w:t>${one}</w:t></w:r>`).join('')
+  const inside = (text, look = '') => text.split(/([\n^])/).filter(Boolean).map((one) => one === '\n' ? `<w:r><w:rPr>${look}</w:rPr><w:br/></w:r>` : one === '^' ? '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="2"/></w:r>' : `<w:r><w:rPr>${look}</w:rPr><w:t>${one}</w:t></w:r>`).join('')
   writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="${type}.footnotes+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/footnotes" Target="footnotes.xml"/></Relationships>`,
     'word/footnotes.xml': `${head}<w:footnotes ${main}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>`,
-    'word/document.xml': `${head}<w:document ${main}><w:body>${PARAGRAPHS.map(([text, more]) => `<w:p>${more === null || more === 'not justified' ? '' : `<w:pPr>${more}<w:jc w:val="both"/></w:pPr>`}${inside(text)}</w:p>`).join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`,
+    'word/document.xml': `${head}<w:document ${main}><w:body>${PARAGRAPHS.map(([text, more, look, mark]) => `<w:p><w:pPr>${more === null || more === 'not justified' ? '' : `${more}<w:jc w:val="both"/>`}${mark ? `<w:rPr>${mark}</w:rPr>` : ''}</w:pPr>${inside(text, look)}</w:p>`).join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`,
   })
 }
 
@@ -53,10 +57,10 @@ export async function runJustifiedBreak({ page, check, waitFor, root, log }) {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('the rows', () => page.evaluate((count) => document.querySelectorAll('[data-index] [data-fast-doc-view-text-root]').length >= count, PARAGRAPHS.length), 30_000)
     await page.evaluate(() => {
-      const row = (block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)
+      const row = window.__rigRow = (block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root], .paged-block[data-block="${block}"][data-fast-doc-view-text-root]`)
       /** The text's nodes: letters, and a break as one character; a note's mark is none. */
       const nodesOf = (root) => { const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), all = []
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeName === 'BR' || n.nodeType === 3 && n.length > 0 && !n.parentElement.closest('[data-note-id], .note-ref, sup')) all.push(n)
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.nodeName === 'BR' && !n.classList.contains('last-line') || n.nodeType === 3 && n.length > 0 && !n.parentElement.closest('[data-note-id], .note-ref, sup')) all.push(n)
         return all }
       window.__rigText = (block) => nodesOf(row(block)).map((n) => n.nodeName === 'BR' ? '\n' : n.data).join('').replace(/\u200b/g, '')
       const placeOf = (block, offset) => {
@@ -65,7 +69,9 @@ export async function runJustifiedBreak({ page, check, waitFor, root, log }) {
           if (n.nodeName !== 'BR') { if (offset <= n.length) return [n, offset]; offset -= n.length; continue }
           if (offset === 0) return [n.parentNode, [...n.parentNode.childNodes].indexOf(n)]
           offset--
-          if (offset === 0 && !nodes[i + 1]) { const box = row(block).querySelector('.after-justified-lines'); return box ? [box, 0] : [n.parentNode, [...n.parentNode.childNodes].indexOf(n) + 1] }
+          const line = offset === 0 && !nodes[i + 1] ? row(block).querySelector('br.last-line') : null
+          if (line) return [line.parentNode, [...line.parentNode.childNodes].indexOf(line)]
+          if (offset === 0 && !nodes[i + 1]) return [n.parentNode, [...n.parentNode.childNodes].indexOf(n) + 1]
         }
         return [row(block).firstElementChild ?? row(block), 0]
       }
@@ -88,6 +94,15 @@ export async function runJustifiedBreak({ page, check, waitFor, root, log }) {
     if (wrong.length) throw new Error(`the page's text: ${JSON.stringify(wrong)}`)
     const line = looks[1].lines[1].height
     if (looks[1].lines[0].height !== line) throw new Error(`a line more or less before the break: ${JSON.stringify(looks[1])}`)
+    const heights = Object.fromEntries(looks.map((one, i) => [`${JSON.stringify(PARAGRAPHS[i][0])}${PARAGRAPHS[i].slice(1).join('|')}`, one.height]))
+    log(`HEIGHTS ${JSON.stringify(heights)}`)
+    const of = (text, ...more) => looks[PARAGRAPHS.findIndex((one) => one[0] === text && more.every((part, i) => one[i + 1] === part))].height
+    // a break that ends the paragraph has an empty line after it, as high as the paragraph's mark
+    for (const [text, more] of [['abcd\n', ''], ['abcd\n', 'not justified'], ['\n', 'not justified']]) if (of(text, more) !== 2 * line) throw new Error(`no empty last line: ${JSON.stringify(heights)}`)
+    // its height is the mark's, whatever the break's run is: 20 pt letters over an 11 pt mark, 11 pt letters over a 30 pt one (the view's own line height is only for paragraphs of one size)
+    const scale = line / (11 * 1.6), wanted = (letters, mark) => (letters + mark) * 1.15 * scale
+    for (const [more, high] of [[['not justified', '<w:sz w:val="40"/>'], wanted(20, 11)], [['', '<w:sz w:val="40"/>'], wanted(20, 11)], [['not justified', '', '<w:sz w:val="60"/>'], wanted(11, 30)]])
+      if (Math.abs(of('abcd\n', ...more) - high) > 1.5) throw new Error(`the last line is not as high as the mark, ${high}: ${JSON.stringify(heights)}`)
     if (looks[6].lines[0].height !== line) throw new Error(`an empty line before the break has no height: ${JSON.stringify(looks[6])}`)
   })
 
@@ -121,19 +136,10 @@ export async function runJustifiedBreak({ page, check, waitFor, root, log }) {
       if (!await undone()) throw new Error(`not undone: ${JSON.stringify(wrong.slice(-3))}`)
     }
   }
-  /**
-   * A known fault of every paragraph that ends with a break, justified or not: the page draws no line after it, so the browser takes that place as the one before the
-   * break, or as the next paragraph's. Counted apart: as many for the justified paragraph (and a Backspace after it) as for the same one not justified.
-   */
-  const isAtEndingBreak = ({ block, from, to, act }) => (textOf(block).endsWith('\n') && (to === textOf(block).length || act === 'Delete' && to === textOf(block).length - 1))
-    || act === 'Backspace' && from === 0 && to === 0 && textOf(block - 1).endsWith('\n')
-  const finish = (all, count) => {
-    const known = all.filter(isAtEndingBreak), wrong = all.filter((one) => !isAtEndingBreak(one))
-    const inJustified = known.filter((one) => PARAGRAPHS[one.block][1] !== 'not justified').length
-    for (const one of [...wrong, ...known].slice(0, 30)) log(`WRONG ${JSON.stringify(one)}`)
-    if (inJustified * 2 !== known.length) throw new Error(`at a break that ends the paragraph: ${inJustified} faults justified, ${known.length - inJustified} not`)
+  const finish = (wrong, count) => {
+    for (const one of wrong.slice(0, 30)) log(`WRONG ${JSON.stringify(one)}`)
     if (wrong.length) throw new Error(`${wrong.length} faults in ${count}: ${JSON.stringify(wrong.slice(0, 3))}`)
-    return `${count} acts${known.length ? `; ${known.length} faults at a break that ends a paragraph, justified or not, a known one` : ''}`
+    return `${count} acts`
   }
   const BLOCKS = PARAGRAPHS.map((_, i) => i).filter((i) => PARAGRAPHS[i][1] !== null)
   await check('justified break: a letter typed at every place', async () => {
@@ -164,6 +170,48 @@ export async function runJustifiedBreak({ page, check, waitFor, root, log }) {
     }
     return finish(wrong, count)
   }, 600_000)
+  await check('justified break: the line after the last break is reached by keys and the mouse, in both views, and takes the look of the break', async () => {
+    const wrong = []
+    let count = 0
+    for (const isPages of [false, true]) {
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), isPages)
+      await waitFor('the view', () => page.evaluate(([on, block]) => !!window.__rigRow(block) && !!window.__rigRow(block).closest('.paged-page') === on, [isPages, BLOCKS.at(-1)]), 30_000)
+      await page.waitForTimeout(500)
+      for (const block of BLOCKS.filter((one) => textOf(one).endsWith('\n') && textOf(one).length > 1)) for (const way of ['ArrowRight', 'ArrowDown', 'click', 'ArrowLeft from the next']) {
+        count++
+        const text = textOf(block)
+        await page.evaluate(([block, at, next]) => { window.__rigRow(block).scrollIntoView({ block: 'center' }); next ? window.__rigSelect(block + 1, 0, 0) : window.__rigSelect(block, at, at) }, [block, text.length - 1, way.includes('next')])
+        await page.waitForTimeout(60)
+        if (way === 'click') {
+          const box = await page.evaluate((block) => { const { left, right, bottom } = window.__rigRow(block).getBoundingClientRect(); return { x: (left + right) / 2, y: bottom - 5 } }, block)
+          await page.mouse.click(box.x, box.y)
+        } else await page.keyboard.press(way.split(' ')[0])
+        await page.waitForTimeout(60)
+        // drawn at the key, before the service has the edit
+        await page.evaluate((block) => {
+          window.__fdvEditGate = new Promise((go) => { window.__rigAnswer = go })
+          window.__rigFirst = null
+          addEventListener('keydown', () => requestAnimationFrame(() => { window.__rigFirst = window.__rigText(block) }), { capture: true, once: true })
+        }, block)
+        await page.keyboard.type('X')
+        await page.waitForTimeout(40)
+        const first = await page.evaluate(() => { window.__fdvEditGate = undefined; window.__rigAnswer(); return window.__rigFirst })
+        await idle()
+        await page.waitForTimeout(80)
+        const shown = await page.evaluate((block) => {
+          const texts = [...window.__rigRow(block).querySelectorAll('*')].flatMap((one) => [...one.childNodes]).filter((one) => one.nodeType === 3 && /[a-zX]/.test(one.data))
+          return { text: window.__rigText(block), isStretched: texts.at(-1)?.parentElement.closest('.justified-lines') != null, sizes: [...new Set(texts.map((one) => getComputedStyle(one.parentElement).fontSize))] }
+        }, block)
+        if (first !== text + 'X' || shown.text !== text + 'X' || shown.isStretched || shown.sizes.length !== 1) wrong.push({ block, isPages, way, first, shown })
+        for (let tries = 0; tries < 4 && await page.evaluate((block) => window.__rigText(block), block) !== text; tries++) { await page.keyboard.press('Control+z'); await idle(); await page.waitForTimeout(80) }
+        const back = readBody((await saveAndReadDocx(page, waitFor, file)).documentXml)
+        if (!back.every((one, i) => i >= PARAGRAPHS.length || one.text === textOf(i))) throw new Error(`not undone: ${JSON.stringify([block, way, back.map((one) => one.text)])}`)
+      }
+    }
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the rows', () => page.evaluate((count) => document.querySelectorAll('[data-index] [data-fast-doc-view-text-root]').length >= count, PARAGRAPHS.length), 30_000)
+    return finish(wrong, count)
+  }, 240_000)
   await check('justified break: Shift+Enter at every place, and a letter after it', async () => {
     const wrong = []
     let count = 0

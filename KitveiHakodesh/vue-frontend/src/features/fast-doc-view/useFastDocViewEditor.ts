@@ -27,8 +27,8 @@ import {
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from './fastDocViewTabs'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { takeOwnLineOfTyped, afterEmptyDrawnPart, alignDrawing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS } from './fastDocViewEditableParts'
+import { takeOwnLineOfTyped, afterEmptyDrawnPart, alignDrawing, stepOverBreak, fieldPartsBefore, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, isOnMarksLine, moveIntoBreaksRun } from '@/features/notebooks/notebookDomText'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, MARK_LINE_CLASS } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
@@ -1329,6 +1329,9 @@ export function useFastDocViewEditor(options: {
         && domText(anchorRoot)[start.offset - 1] === FIELD_CHARACTER) return refuse('after a field')
     // at a link's edge the model types beside the link, the browser into it
     if (kind === 'insert' && anchor && anchorRoot && meetsLinkEdge(anchorRoot, anchor, selection!.anchorOffset, start.offset, end.offset)) return refuse('at a link')
+    // after the break that ends the paragraph the text takes that break's run, where the line has another height too (the line goes there below)
+    const isOnMarks = kind === 'insert' && !!anchorRoot && isOnMarksLine(anchorRoot, end.offset)
+    if (isOnMarks && start.offset !== end.offset) return refuse('a selection to the last line')
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return refuse(typing?.block === block ? 'typing' : !isTextKind(kindAt(block)) ? `not a paragraph (${kindAt(block) ?? 'unknown'})`
@@ -1338,6 +1341,11 @@ export function useFastDocViewEditor(options: {
     if (crossesCellParagraph(shown.slice(start.offset, end.offset))) return refuse('over cells')
     const line = lineAround(shown, start.offset)
     if (kind === 'delete' && (end.offset === start.offset || line.end - line.start - (end.offset - start.offset) <= 0)) return false
+    // the break that ends the paragraph, its line drawn apart: that line would go on making the one before as high as itself
+    if (kind === 'delete' && end.offset === shown.length && shown[end.offset - 1] === '\n' && anchorRoot?.getElementsByClassName(MARK_LINE_CLASS).length) return refuse('the last break')
+    // the last letter of the line after the paragraph's last break: the empty line left there is the file's to draw (WordLastLineHtml), as an emptied paragraph's is
+    if (kind === 'delete' && end.offset === line.end && shown[start.offset - 1] === '\n') return refuse('empties the last line')
+    if (isOnMarks && !moveIntoBreaksRun(anchorRoot!)) return refuse('after a link that ends with a break')
     const backward = type === 'deleteContentBackward' || type === 'deleteWordBackward'
     const from = backward ? end.offset : start.offset
     // over a selection: a step of its own (coreCommands.ts BaseMoveToCommand.runCoreEditorCommand: making one pushes a stack element)
@@ -4066,6 +4074,8 @@ export function useFastDocViewEditor(options: {
         placeCaret(element, lastCaret.offset)
       }
     }
+    const at = selectionPlaces(), root = at && samePlace(at[0], at[1]) ? blockElement(at[0].block) : null
+    if (root && isOnMarksLine(root, at![0].offset)) moveIntoBreaksRun(root)
     composedRootNow()
     const drawnIn = selectionPlaces()?.[0].block
     if (drawnIn === undefined) return

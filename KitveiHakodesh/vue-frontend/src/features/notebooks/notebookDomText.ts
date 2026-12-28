@@ -13,7 +13,7 @@
  * control's own paragraphs count as one cell's.
  */
 
-import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, FAST_DOC_VIEW_RANGE_FIELD_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, FAST_DOC_VIEW_RANGE_FIELD_CLASS, LAST_LINE_CLASS, MARK_LINE_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS, removeLastLines } from '@/features/fast-doc-view/fastDocViewEditableParts'
 import { nextCharLength, prevCharLength } from '@/features/fast-doc-view/fastDocViewGraphemes'
 import { removePageDrawing } from '@fast-doc-view-paged'
 
@@ -70,6 +70,55 @@ function lockedText(node: Node): string | null {
   const element = node as Element
   if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
   return element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS) ? FIELD_CHARACTER : element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
+}
+
+const isLastLine = (node: Node): node is Element => node.nodeName === 'BR' && (node as Element).classList.contains(LAST_LINE_CLASS)
+/** A manual line break of the text (not the filler that holds the empty line after the last one). */
+const isBreak = (node: Node): node is Element => node.nodeName === 'BR' && !isLastLine(node)
+
+/** Whether text offset `offset` of `root` is after the break that ends the paragraph, the empty line there drawn outside the break's run (its height is not that run's). */
+export function isOnMarksLine(root: Element, offset: number): boolean {
+  const line = root.getElementsByClassName(LAST_LINE_CLASS)[0]
+  return !!line && line.parentElement!.classList.contains(MARK_LINE_CLASS) && textBefore(root, line) === offset
+}
+
+/**
+ * The caret on the empty line outside the break's run (isOnMarksLine) goes, with the line, into that run: what the browser writes there has the run's look, as the file's
+ * text (the service's DocxRunEditor), and the line its height. False: the break is a link's or a field's, and the file's text stands after that.
+ */
+export function moveIntoBreaksRun(root: Element): boolean {
+  const line = root.getElementsByClassName(LAST_LINE_CLASS)[0]
+  const last = [...root.querySelectorAll('br')].filter((one) => !one.classList.contains(LAST_LINE_CLASS)).at(-1)
+  if (!line || !last || last.closest(`a, .${FAST_DOC_VIEW_FIELD_CLASS}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}`)) return false
+  const apart = line.parentElement!
+  const stretched = last.closest('.justified-lines')
+  if (stretched) {
+    // the lines after the last break are a box of their own, not stretched: the run goes on there, as the service opens it again
+    let run: Node = line
+    for (let one = last.parentElement!; one !== stretched; one = one.parentElement!) { const again = one.cloneNode(false); again.appendChild(run); run = again }
+    apart.replaceWith(run)
+  } else {
+    last.after(line)
+    apart.remove()
+  }
+  root.ownerDocument.defaultView?.getSelection()?.collapse(line.parentNode, indexOf(line))
+  return true
+}
+
+/** `paragraph`, put together from drawn parts, with the empty line after a break that ends it, and none elsewhere. */
+function withLastLine(paragraph: Element): Element {
+  let end: Node | null = null
+  walk(paragraph, (node) => { if (isBreak(node) || lockedText(node) !== null || (isOwnTextNode(node) && (node as Text).data !== '')) end = node; return false })
+  const lines = [...paragraph.getElementsByClassName(LAST_LINE_CLASS)]
+  const last = end && isBreak(end) ? end as Element : null
+  const kept = last && lines.find((line) => last.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING)
+  removeLastLines(paragraph, kept || undefined)
+  if (last && !kept) {
+    const line = paragraph.ownerDocument.createElement('br')
+    line.className = LAST_LINE_CLASS
+    last.after(line)
+  }
+  return paragraph
 }
 
 /** Elements the drawing adds that are not the paragraph's own text (list labels, note marks are text too, so they fail the check). */
@@ -197,7 +246,7 @@ export function readDrawing(root: Element): DrawnText {
   const add = (more: string) => { paragraphs.at(-1)!.at(-1)!.text += more; length += more.length }
   startParagraph()
   walk(root, (node) => {
-    const own = isOwnTextNode(node) ? (node as Text).data : node.nodeName === 'BR' ? '\n' : lockedText(node)
+    const own = isOwnTextNode(node) ? (node as Text).data : isBreak(node) ? '\n' : lockedText(node)
     if (own === null) return false
     const isField = isFieldPart(node)
     if (own === '' && !isField) return false
@@ -320,7 +369,7 @@ export function domText(root: Node): string {
   let text = ''
   walk(root, (node) => {
     if (isOwnTextNode(node)) text += (node as Text).data
-    else if (node.nodeName === 'BR') text += '\n'
+    else if (isBreak(node)) text += '\n'
     else text += lockedText(node) ?? ''
     return false
   }, undefined, (previous, next) => {
@@ -397,8 +446,8 @@ export function domPosition(root: Node, offset: number): DomPosition | null {
       if (left <= length) { target = { node, offset: left }; return true }
       left -= length
     } else {
-      const length = node.nodeName === 'BR' ? 1 : lockedText(node)?.length ?? 0
-      if (length > 0 && left === 0) { target = { node: node.parentNode!, offset: indexOf(node) }; return true }
+      const length = isBreak(node) ? 1 : lockedText(node)?.length ?? 0
+      if ((length > 0 || isLastLine(node)) && left === 0) { target = { node: node.parentNode!, offset: indexOf(node) }; return true }
       left -= length
     }
     return false
@@ -520,7 +569,7 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   if (!isKnown) second.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
   // a new list item has no label until the file draws it: the keys typed meanwhile know it by this (a half of a half keeps it)
   if (paragraph.querySelector('.list-marker')) second.setAttribute(UNLABELLED_ITEM_ATTRIBUTE, '')
-  return [paragraph.outerHTML, second.outerHTML]
+  return [withLastLine(paragraph).outerHTML, withLastLine(second).outerHTML]
 }
 
 /**
@@ -545,7 +594,7 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   before.deleteContents()
   into.append(...from.childNodes)
   takeOwnLine(into)
-  return into.outerHTML
+  return withLastLine(into).outerHTML
 }
 
 /** A join drawn by the page: the first block's paragraph with the second's content after its own, or null (see splitDrawnParagraph). */
@@ -555,7 +604,7 @@ export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): st
   if (!into || !from) return null
   into.append(...from.childNodes)
   takeOwnLine(into)
-  return into.outerHTML
+  return withLastLine(into).outerHTML
 }
 
 /** The drawn-only element (up to `root`) holding `node`, or null. */
@@ -571,7 +620,7 @@ function textBefore(root: Node, stop: Node): number {
   walk(root, (node) => {
     if (node === stop) return true
     if (isOwnTextNode(node)) length += (node as Text).data.length
-    else if (node.nodeName === 'BR') length += 1
+    else if (isBreak(node)) length += 1
     else length += lockedText(node)?.length ?? 0
     return false
   }, stop, () => { length += 1; return false })
@@ -631,7 +680,7 @@ export function meetsLinkEdge(root: Element, node: Node, offset: number, from: n
   let length = 0, link: Element | null = null, start = 0, meets = false
   const close = () => { if (link && from <= length && to >= start && !(from > start && to < length)) meets = true }
   walk(root, (one) => {
-    const own = isOwnTextNode(one) ? (one as Text).data : one.nodeName === 'BR' ? '\n' : lockedText(one)
+    const own = isOwnTextNode(one) ? (one as Text).data : isBreak(one) ? '\n' : lockedText(one)
     if (!own) return false
     const inLink = linkOf(root, one, LINK_OR_RANGE_FIELD)
     if (inLink !== link) { close(); link = inLink; start = length }
