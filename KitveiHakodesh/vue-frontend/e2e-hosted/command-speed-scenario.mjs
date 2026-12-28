@@ -210,7 +210,7 @@ function installHands() {
 /** 1.2 frames of a display of 60 a second. */
 const LONGEST_FRAME_MS = 1.2 * 1000 / 60
 /** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */
-export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults }) {
+export async function runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part, monacoResults, isBothReplies = false }) {
   const [view, place] = part.split('-')
   if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
   const base = PLACES[place]
@@ -516,7 +516,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   /** The service calls of the round nearest the median, for the cause. */
   const callsOf = (rounds) => [...rounds].sort((a, b) => a.ms - b.ms)[rounds.length >> 1].calls
   const longFrame = (rounds) => rounds.map((r) => r.long).filter(Boolean).sort((a, b) => b.ms - a.ms)[0] ?? null
-  const wanted = COMMANDS.filter((command) => !only || only.test(command.id))
+  const wanted = COMMANDS.filter((command) => (!only || only.test(command.id)) && (!isBothReplies || !command.key))
   /** Pages: the commands that keep the texts and the count first, on a layout no undo has dropped. */
   const isInPlace = (command) => ['mark', 'lineMark', 'indent', 'outdent'].includes(command.monaco) && !command.strip && !command.tab
   const jobs = wanted.flatMap((command) => command.scopes.map((scope) => ({ command, scope, how: view === 'flow' || UNDONE_IN_PAGES.includes(`${command.id} / ${scope}`) ? 'undo' : isInPlace(command) ? 'restore' : 'afresh' })))
@@ -550,6 +550,18 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         }
         await cleaned(blockCount)
         throw new Error(`not measured: ${error.message}`)
+      }
+      if (isBothReplies) {      // once more with the ordinary answer alone, same place, same runner
+        const counts = () => page.evaluate(() => ({ ...globalThis.__khReplies }))
+        const before = await counts()
+        await page.evaluate(() => { globalThis.__khReplies.isOff = true })
+        let plain
+        try { plain = await run(command, scope, ROUNDS, how) } finally { await page.evaluate(() => { globalThis.__khReplies.isOff = false }) }
+        for (const action of ['do', 'undo', 'redo']) {
+          if (!timed[action].length || !plain[action].length) continue
+          const [ours, without, theirs] = [summary(timed[action]), summary(plain[action]), monaco.results[`${command.monaco}|${command.monacoScope ?? scope}|${command.monacoAction ?? action}`]]
+          log(`RESULT replies ${JSON.stringify({ view, place, command: command.id, scope, action, inFrame: ours.ms, ordinary: without.ms, monaco: theirs?.ms ?? null, longest: [ours.longest, without.longest], calls: [callsOf(timed[action]), callsOf(plain[action])], counts: before })}`)
+        }
       }
       const told = [], shown = []
       for (const action of ['do', 'undo', 'redo']) {

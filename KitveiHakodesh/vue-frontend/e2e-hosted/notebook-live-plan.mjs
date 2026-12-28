@@ -50,6 +50,11 @@ const SCENARIOS = {
     before: `monaco-command-speed.mjs ${place} $monaco "$env:RUNNER_TEMP/monaco-command-speed.json"`,
     rig: `--command-speed ${place} --monaco "$env:RUNNER_TEMP/monaco-command-speed.json" --profile unused`, names: true, minutes: 130,
   }])),
+  // the same, only the commands by click, each with its answer read in the click's frame and once more without (serviceReplyBuffer.ts)
+  ...Object.fromEntries(['flow-start', 'flow-middle', 'pages-start', 'pages-middle'].map((place) => [`command-speed-replies-${place}`, {
+    before: `monaco-command-speed.mjs ${place} $monaco "$env:RUNNER_TEMP/monaco-command-speed.json"`,
+    rig: `--command-speed ${place} --both-replies --monaco "$env:RUNNER_TEMP/monaco-command-speed.json" --profile unused`, names: true, minutes: 130,
+  }])),
 }
 const WHOLE = ['notebook', 'file-editing', 'page-edge']
 const SETS = { notebook: Object.keys(PARTS).map((part) => `notebook-${part}`) }
