@@ -41,6 +41,8 @@ const SCENARIOS = {
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // keys, selections, a copy and a find around the manual breaks of justified paragraphs, against the saved file
   'justified-break': { rig: '--justified-break', minutes: 15 },
+  // an answer larger than the memory the host shares with the page comes as the ordinary message
+  'large-reply': { rig: '--large-reply', minutes: 5 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
