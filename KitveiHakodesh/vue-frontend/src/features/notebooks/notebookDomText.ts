@@ -628,9 +628,16 @@ const holdsNothing = (paragraph: Element) => [...paragraph.childNodes].every((no
 const STYLESHEET_LINE = '1.15'
 /** The runs of a paragraph that has one line height of its own carry it: they stand among runs of several from now on (WordParagraphLineBoxes.ApplyRuns). Blanks set no line, a raised run has its own. */
 function giveLineToRuns(paragraph: HTMLElement, line: string): void {
+  const isBlank = (node: Node) => node.textContent!.trim() === ''
+  // spaces beside a run that looks the same are of it (DocxBlockHtmlRenderer.PlanRunLines, SpacesOfText)
+  const isOfText = (node: Node) => node instanceof node.ownerDocument!.defaultView!.HTMLElement && (['previousSibling', 'nextSibling'] as const).some((side) => {
+    let other = node[side]
+    while (other && isBlank(other) && other.isEqualNode(node)) other = other[side]
+    return other !== null && !isBlank(other) && other.nodeName === node.nodeName && (other as Element).getAttribute('style') === node.getAttribute('style')
+  })
   const into = (element: Element) => {
-    for (const node of [...element.childNodes]) {
-      if (node.textContent!.trim() === '') continue
+    const nodes = [...element.childNodes], runs = nodes.filter((node) => !isBlank(node) || isOfText(node))
+    for (const node of runs) {
       if (node.nodeType === Node.TEXT_NODE) {
         const run = element.ownerDocument.createElement('span')
         run.style.lineHeight = line

@@ -8,7 +8,7 @@ import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { addShownDifferently } from './shown-differently.mjs'
 
-const PARAGRAPHS = 60, KEY_ROUNDS = 120, EDITS = Number(process.env.FORMAT_DRAWING_EDITS || 700)
+const PARAGRAPHS = 60, KEY_ROUNDS = 120, EDITS = Number(process.env.FORMAT_DRAWING_EDITS || 1400)
 /** The random numbers' start: another one, another document and other formats (FORMAT_DRAWING_SEED). */
 const SEED = Number(process.env.FORMAT_DRAWING_SEED || 11)
 /** The widths (px) two drawings are measured at (a list's indent takes 48 of them: no narrower, there would be no room for a letter). */
@@ -116,7 +116,8 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
   await check('format drawing: the page draws a character format as the service does, or leaves it to the service', async () => {
     const edits = Array.from({ length: EDITS }, () => ({
       block: random(PARAGRAPHS), at: random(1000), length: random(1000), isWhole: random(8) === 0,
-      format: [{ bold: true }, { bold: false }, { italic: true }, { italic: false }, { underline: true }, { underline: false }, { strike: true }, { strike: false }, { vertAlign: 'superscript' }, { vertAlign: 'subscript' }, { vertAlign: 'baseline' }][random(11)],
+      format: [{ bold: true }, { bold: false }, { italic: true }, { italic: false }, { underline: true }, { underline: false }, { strike: true }, { strike: false }, { vertAlign: 'superscript' }, { vertAlign: 'subscript' }, { vertAlign: 'baseline' },
+        { fontSizeHalfPoints: 40 }, { fontSizeHalfPoints: 22 }, { fontSizeHalfPoints: 27 }, { growSteps: 1, growBaseHalfPoints: 22 }, { growSteps: -1, growBaseHalfPoints: 22 }, { color: 'C00000' }, { color: '1f4e79' }, { color: 'auto' }, { highlight: 'yellow' }, { highlight: 'darkCyan' }, { highlight: 'none' }][random(22)],
     }))
     const told = await page.evaluate(async (all) => {
       const hook = window.__fastDocViewTest, wrong = [], left = {}, leftAt = []
@@ -124,8 +125,8 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
       for (const { block, at, length, isWhole, format } of all) {
         const html = await hook.blockFromService(block)
         const body = new DOMParser().parseFromString(html, 'text/html').body
-        // the text as the editor counts it: a break is a character, a list's label none
-        body.querySelectorAll('.list-marker').forEach((one) => one.remove())
+        // the text as the editor counts it: a break is a character, a list's label and the empty last line's filler none
+        body.querySelectorAll('.list-marker, br.last-line').forEach((one) => one.remove())
         body.querySelectorAll('br').forEach((one) => one.replaceWith('\n'))
         const text = body.textContent
         if (!text) { skipped++; continue }
@@ -154,7 +155,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     return `${told.drawn} of ${EDITS} drawn by the page, all as the service draws them (${told.measured} in another HTML, measured at ${WIDTHS.length} widths); left to it: ${JSON.stringify(told.left)}`
   }, 240_000)
   await check('format drawing: a format by its key is drawn before the service answers, and its rows are not written again when it does', async () => {
-    const keys = [['Control+b'], ['Control+i'], ['Control+u'], ['Control+Shift+Equal'], ...PARAGRAPH_KEYS]
+    const keys = [['Control+b'], ['Control+i'], ['Control+u'], ['Control+Shift+Equal'], ['Control+Shift+Period'], ['Control+Shift+Comma'], ...PARAGRAPH_KEYS]
     // the file was changed behind the page's back above: read again
     await page.evaluate(() => window.__fastDocViewTest.reloadAll())
     await waitFor('the edits taken in', async () => (await page.evaluate(() => window.__fastDocViewTest.state()))?.editorIdle !== false, 30_000)
