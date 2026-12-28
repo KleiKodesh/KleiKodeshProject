@@ -63,7 +63,7 @@ function writeParagraphDocument(file, random) {
     const border = random(9) === 0 ? '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr>' : ''
     const properties = one('', '', '<w:pStyle w:val="Indented"/>', '<w:pStyle w:val="Heading1"/>') + one('', '', '<w:keepNext/>') + list + border
       + one('', '', '', '<w:tabs><w:tab w:val="left" w:pos="1000"/><w:tab w:val="decimal" w:pos="3001"/></w:tabs>') + one('<w:bidi/>', '<w:bidi/>', '')
-      + one('', '', '<w:spacing w:before="120" w:after="160"/>', '<w:spacing w:before="100" w:beforeAutospacing="1" w:after="100" w:afterAutospacing="1"/>') + indent() + one('', '', '<w:contextualSpacing/>')
+      + one('', '', '<w:spacing w:before="120" w:after="160"/>', '<w:spacing w:before="100" w:beforeAutospacing="1" w:after="100" w:afterAutospacing="1"/>', '<w:spacing w:line="276" w:lineRule="auto"/>', '<w:spacing w:after="80" w:line="300" w:lineRule="auto"/>', '<w:spacing w:line="400" w:lineRule="exact"/>') + indent() + one('', '', '<w:contextualSpacing/>')
       + one('', '', '<w:jc w:val="center"/>', '<w:jc w:val="both"/>', '<w:jc w:val="right"/>')
     const inside = one('<w:r><w:t>מן הספר</w:t></w:r>', '<w:r><w:t>words</w:t></w:r>', '<w:r><w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>גדול</w:t></w:r>', '<w:r><w:tab/><w:t>סוף</w:t></w:r>', '<w:r><w:t>שורה</w:t><w:br/><w:t>שנייה</w:t></w:r>', '')
     const table = random(16) === 0 ? '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>תא</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' : ''
@@ -250,7 +250,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     if (drawn < KEY_ROUNDS / 5) throw new Error(`only ${drawn} of ${KEY_ROUNDS} drawn at the key`)
     return `${drawn} of the ${KEY_ROUNDS - unchanged} that change how the text looks drawn in the key's first frame, no row of them written again; left to the service: ${JSON.stringify(left)}`
   }, 240_000)
-  await check('format drawing: the page draws an alignment and an indent as the service does, or leaves them to the service', async () => {
+  await check('format drawing: the page draws the paragraph formats as the service does, or leaves them to the service', async () => {
     const other = path.join(root, 'paragraph-drawing.docx')
     writeParagraphDocument(other, random)
     await page.evaluate((p) => { const name = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }) }, other)
@@ -260,7 +260,9 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
     const edits = Array.from({ length: EDITS }, () => ({
       first: random(FORMAT_PARAGRAPHS), more: random(3) === 0 ? 1 + random(3) : 0,
-      format: [{ alignment: 'left' }, { alignment: 'center' }, { alignment: 'right' }, { alignment: 'both' }, { indentSteps: 1 }, { indentSteps: 1 }, { indentSteps: -1 }, { indentSteps: -1 }][random(8)],
+      format: [{ alignment: 'left' }, { alignment: 'center' }, { alignment: 'right' }, { alignment: 'both' }, { indentSteps: 1 }, { indentSteps: 1 }, { indentSteps: -1 }, { indentSteps: -1 },
+        { spaceAfter: 240, toggle: 'spaceAfter' }, { spaceBefore: 240, toggle: 'spaceBefore' }, { spaceBefore: 0 }, { spaceAfter: 133 }, { line: 360, lineRule: 'auto' }, { line: 480, lineRule: 'auto' }, { line: 240, lineRule: 'auto' }, { line: 276, lineRule: 'auto' },
+        { shading: 'FFFF00' }, { borders: 'bottom+', toggle: 'borders' }, { borders: 'top+,bottom+,left+,right+', toggle: 'borders' }, { borders: 'top+,bottom+,left+,right+,between+' }, { borders: 'left+', toggle: 'borders' }, { borders: 'none' }][random(22)],
     }))
     const told = await page.evaluate(async ({ all, count }) => {
       const hook = window.__fastDocViewTest, wrong = [], left = {}
@@ -268,7 +270,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
       for (const { first, more, format } of all) {
         const last = Math.min(first + more, count - 1), read = await hook.paragraphsFromService(first - 1, last + 2), range = read.slice(1, -1), name = JSON.stringify(format)
         if (range.includes(null)) { skipped++; continue }
-        const beside = [read[0], read[2] ?? null].map((one) => one && one.html)
+        const beside = [read[0], read[2] ?? null, read.at(-1)].map((one) => one && one.html)
         const mine = hook.drawParagraphFormat(range, format, beside)
         const { error } = await hook.serviceEdit({ action: 'paragraph', block: first, offset: 0, endBlock: last, endOffset: 0, ...format })
         if (error) { wrong.push({ name, error }); continue }

@@ -6033,7 +6033,7 @@ export function useFastDocViewEditor(options: {
       drawFormatHere(target, (paragraphs) => {
         const first = paragraphs[0]
         const known = !first ? null : drawnAs ? drawnAs(isRightToLeft(first.html)) : format
-        return known ? drawParagraphFormat(paragraphs, known, [paragraphBeside(first!.block - 1), paragraphBeside(first!.block + 1)]) : null
+        return known ? drawParagraphFormat(paragraphs, known, [first!.block - 1, first!.block + 1, paragraphs.at(-1)!.block + 1].map(paragraphBeside)) : null
       }))
   }
 

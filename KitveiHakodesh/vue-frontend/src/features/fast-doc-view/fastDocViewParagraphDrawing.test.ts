@@ -45,3 +45,29 @@ describe('drawParagraphFormat', () => {
 it('attributes without a value stay', () => {
   expect(drawParagraphFormat([{ html: '<p data-keep-next data-tabs="36 0 0 0">a</p>', isListed: false }], { alignment: 'center' }, [])).toEqual(['<p style="text-align:center;" data-keep-next data-tabs="36 0 0 0">a</p>'])
 })
+
+describe('spacing, lines, shading and borders', () => {
+  const drawn = (html: string | string[], format: Parameters<typeof drawParagraphFormat>[1], beside: (string | null | undefined)[] = [null, null, null]) =>
+    drawParagraphFormat([html].flat().map((its) => ({ html: its, isListed: false })), format, beside)
+  it('a space button takes the space away by the first paragraph, else puts it', () => {
+    expect(drawn('<p dir="rtl">a</p>', { spaceAfter: 240, toggle: 'spaceAfter' })).toEqual(['<p dir="rtl" style="margin-bottom:12pt;">a</p>'])
+    expect(drawn(['<p style="margin-bottom:8pt;">a</p>', '<p>b</p>'], { spaceAfter: 240, toggle: 'spaceAfter' })).toEqual(['<p>a</p>', '<p>b</p>'])
+    expect(drawn('<p data-enter-space="none">a</p>', { spaceAfter: 240 })).toBeNull()
+    expect(drawn('<p data-enter-read="always">a</p>', { spaceBefore: 240 })).toBeNull()
+  })
+  it('a line spacing: each line height as many times larger, the multiple told', () => {
+    expect(drawn('<p>a</p>', { line: 480, lineRule: 'auto' })).toEqual(['<p style="line-height:2.3;" data-line="480">a</p>'])
+    expect(drawn('<p style="line-height:0;" data-line="480"><span style="line-height:2.3;">a</span><span style="line-height:0;"> </span></p>', { line: 240, lineRule: 'auto' }))
+      .toEqual(['<p style="line-height:0;"><span style="line-height:1.15;">a</span><span style="line-height:0;"> </span></p>'])
+    expect(drawn('<p style="line-height:20pt;">a</p>', { line: 480, lineRule: 'auto' })).toBeNull()
+    expect(drawn('<p>a</p>', { line: 480, lineRule: 'exact' })).toBeNull()
+  })
+  it('borders: paragraphs of one indent are one box, with the space between them in it', () => {
+    const line = '0.5pt solid light-dark(#000,#ffffff)'
+    expect(drawn(['<p style="margin-bottom:8pt;">a</p>', '<p>b</p>'], { borders: 'bottom+', toggle: 'borders' })).toEqual([
+      '<p style="padding:0pt 0pt 8pt;" data-enter-read="always">a</p>', `<p style="border-bottom:${line};padding:0pt 0pt 1pt;" data-enter-read="always">b</p>`])
+    expect(drawn('<p>a</p>', { borders: 'bottom+' }, [`<p style="border-bottom:${line};" data-enter-read="always">b</p>`, null, null])).toBeNull()
+    expect(drawn('<p>a</p>', { borders: 'bottom+' }, [null, null, undefined])).toBeNull()
+    expect(drawn('<p>a</p>', { borders: 'none' })).toBeNull()
+  })
+})
