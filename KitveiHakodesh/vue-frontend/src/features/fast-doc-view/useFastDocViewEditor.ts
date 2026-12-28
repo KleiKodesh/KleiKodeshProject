@@ -3966,15 +3966,15 @@ export function useFastDocViewEditor(options: {
       })
     })
   }
-  /** Undo / redo pressed while a note is typed in: the document's own steps, the body's caret left alone. */
-  function undoInNote(redo: boolean, steps = 1): Promise<boolean> {
+  /** Undo / redo pressed while a note is typed in: the document's own steps, the body's caret left alone. Resolves with what they did, null: not made. */
+  function undoInNote(redo: boolean, steps = 1): Promise<FastDocViewEditResult | null> {
     return new Promise((resolve) => {
       run(async () => {
         try {
           const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
-          resolve(true)
+          resolve(result)
           if (result.keepsCaret) options.headersUndone?.(result)
-        } catch (error) { resolve(false); throw error }
+        } catch (error) { resolve(null); throw error }
         return null
       })
     })

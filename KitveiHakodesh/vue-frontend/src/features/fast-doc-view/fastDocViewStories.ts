@@ -4,7 +4,7 @@
  * SetCursorInHdFt take the header of the page the cursor is on (crstrvl.cxx); the paragraph's changes go to all its frames.
  */
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
-import type { NoteContent } from './useFastDocViewNoteField'
+import type { NoteContent, NoteRange } from './useFastDocViewNoteField'
 import type { FastDocViewHeaderFooterState } from '@/webview-host/notebooksApi'
 
 export interface EditedStory {
@@ -17,6 +17,8 @@ export interface EditedStory {
   block: number
   content: NoteContent
   clickedAt: { x: number; y: number } | null
+  /** Opened by an undo: what that selects. */
+  selected?: NoteRange | null
   /** The page it is typed on: its element, its printed number and its first block when it was last drawn. */
   page: HTMLElement | null; number: number; pageBlock: number
   /** Its key among fastDocView.headerFooterGroup's names. */

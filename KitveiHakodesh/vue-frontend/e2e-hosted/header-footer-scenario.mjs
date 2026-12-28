@@ -246,6 +246,52 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     return `median ${middle.toFixed(1)} ms; ${await everyPage('typed', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
   }, 180_000)
 
+  await check('headers: an undo goes to its place in the header, in it and from the text', async () => {
+    // the caret's (the selection's) letters in the header typed in
+    const selected = () => page.evaluate(() => {
+      const root = document.activeElement?.closest('.inline-note--story'), selection = getSelection()
+      if (!root || !selection.rangeCount || !root.contains(selection.focusNode)) return null
+      const before = document.createRange(), range = selection.getRangeAt(0)
+      before.selectNodeContents(root.querySelector('p'))
+      before.setEnd(range.startContainer, range.startOffset)
+      return `${before.toString().length}+${range.toString().length}`
+    })
+    const at = (what, place) => waitFor(`${what}: ${place}`, async () => await selected() === place, 5_000).catch(async (error) => { throw new Error(`${error.message}; it is at ${await selected()}`) })
+    await pressStory(2)
+    await page.keyboard.press('Control+a')
+    // (three letters on, whatever way the keys go in a left-to-right paragraph of Hebrew)
+    await page.evaluate(() => { const selection = getSelection(); selection.collapseToStart(); for (let i = 0; i < 3; i++) selection.modify('move', 'forward', 'character') })
+    await at('three letters on', '3+0')
+    await page.keyboard.type('אבג', { delay: 30 })
+    await sent()
+    await page.keyboard.press('Control+z')
+    await at('undone in it', '3+0')
+    await page.keyboard.press('Control+y')
+    await at('made again in it', '6+0')
+    await page.keyboard.press('Escape')
+    await closed()
+    await page.keyboard.press('Control+z')
+    await at('undone from the text', '3+0')
+    await page.keyboard.press('Escape')
+    await closed()
+    await page.keyboard.press('Control+y')
+    await at('made again from the text', '6+0')
+    await page.keyboard.press('Control+z')
+    await at('undone again', '3+0')
+    // a look on a range: the range
+    await page.keyboard.press('Shift+End')
+    const range = await selected()
+    await page.keyboard.press('Control+b')
+    await sent()
+    await page.keyboard.press('Escape')
+    await closed()
+    await page.keyboard.press('Control+z')
+    await at('bold undone from the text', range)
+    await page.keyboard.press('Escape')
+    await closed()
+    return `the place each time, ${range} selected again; ${await everyPage('undone', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
+  }, 120_000)
+
   await check('headers: a footer with the page number', async () => {
     await choose('footer', 'footerAll')
     await typedIn()

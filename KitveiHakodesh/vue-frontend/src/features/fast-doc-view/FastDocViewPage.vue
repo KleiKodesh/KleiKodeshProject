@@ -55,7 +55,7 @@ import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewInlineNoteEditor from './FastDocViewInlineNoteEditor.vue'
 import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
-import type { NoteContent } from './useFastDocViewNoteField'
+import type { NoteContent, NoteRange } from './useFastDocViewNoteField'
 import { moveNotes } from './fastDocViewEditReach'
 import FastDocViewHeaderControls from './FastDocViewHeaderControls.vue'
 import { drawnCaretBox } from './fastDocViewCaretLines'
@@ -1864,7 +1864,8 @@ async function openNoteEditor(block: number, ordinal: number, kind: FastDocViewN
   }
 }
 /** The header or footer `story` typed in, on `page` (none: the nearest page drawn that shows it). */
-async function openStoryEditor(kind: HeaderOrFooter, story: number, page: HTMLElement | null, clickedAt: { x: number; y: number } | null = null, near: number | null = null): Promise<void> {
+async function openStoryEditor(kind: HeaderOrFooter, story: number, page: HTMLElement | null, clickedAt: { x: number; y: number } | null = null,
+  near: number | null = null, selected: NoteRange | null = null): Promise<void> {
   if (!props.editing?.headerFooterText) return
   const request = ++noteEditorRequest
   // from one header to another: the text's caret is the one it had before
@@ -1876,7 +1877,7 @@ async function openStoryEditor(kind: HeaderOrFooter, story: number, page: HTMLEl
     const state = await headersOf(block)
     if (request !== noteEditorRequest || !partName) return
     noteEditorCaret = caret
-    noteEditing.value = { kind, noteId: story, partName, ordinal: 0, block, pageBlock, page, number: parseInt(page?.dataset.number ?? '', 10), content: { html, paragraphs }, clickedAt, label: storyLabel(kind, story, state) }
+    noteEditing.value = { kind, noteId: story, partName, ordinal: 0, block, pageBlock, page, number: parseInt(page?.dataset.number ?? '', 10), content: { html, paragraphs }, clickedAt, selected, label: storyLabel(kind, story, state) }
     showHeaderControls(kind === 'header', kind === 'footer')
     revealNote(noteEditing.value).catch(logged('FastDocViewPage: revealing a header'))
   } catch (error) {
@@ -1885,17 +1886,22 @@ async function openStoryEditor(kind: HeaderOrFooter, story: number, page: HTMLEl
   }
 }
 /**
- * An undo (a redo) of a header's text goes to that header, as the undo's cursor does (unins.cxx SwUndoInsert::UndoImpl); one of which headers are shown leaves
+ * An undo (a redo) of a header's text goes to its place in that header, as the undo's cursor does (unins.cxx SwUndoInsert::UndoImpl, undobj.cxx SwUndRng::SetPaM); one of which headers are shown leaves
  * the header typed in (SwUndoPageDesc.cxx ExitHeaderFooterEdit) and the text's caret where it is.
  */
-async function headersUndone({ hasOtherHeaders, headerStories, caretBlock }: FastDocViewEditResult): Promise<void> {
+async function headersUndone(undone: FastDocViewEditResult): Promise<void> {
+  const { hasOtherHeaders, headerStories, caretBlock } = undone
   if (hasOtherHeaders) { if (editedStory()) closeNoteEditor(); return }
   const story = headerStories?.length === 1 ? headerStories[0]! : 0
   if (story === 0 || caretBlock < 0 || !pagesView.value || editedStory()?.noteId === story) return
   const request = noteEditorRequest, slot = (await headersOf(caretBlock)).shown.indexOf(story)
   if (slot < 0 || request !== noteEditorRequest) return
   const kind = slot < 3 ? 'header' : 'footer', page = pageOfCaret()
-  await openStoryEditor(kind, story, page && storyOfPage(page, kind)?.dataset.story === String(story) ? page : null, null, caretBlock)
+  await openStoryEditor(kind, story, page && storyOfPage(page, kind)?.dataset.story === String(story) ? page : null, null, caretBlock, storySelectionOf(undone))
+}
+function storySelectionOf({ storySelection }: FastDocViewEditResult): NoteRange | null {
+  const [paragraph, offset, endParagraph, endOffset] = storySelection ?? []
+  return endOffset === undefined ? null : [{ paragraph: paragraph!, offset: offset! }, { paragraph: endParagraph!, offset: endOffset }]
 }
 /** The header (footer) that page shows typed in, the caret at its start or in the text nearest to the press; false: the page has none. */
 function openStoryOfPage(page: HTMLElement, kind: HeaderOrFooter, press: { x: number; y: number } | null = null): boolean {
@@ -2037,7 +2043,11 @@ const noteFieldOf = (note: EditedPart) => ({
   send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => isStory(note)
     ? editor!.editBesideText(() => ({ action: 'headerFooterText', block: note.block, partName: note.partName, noteEdits: edits }))
     : editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
-  undo: (redo: boolean, steps: number) => editor!.undoInNote(redo, steps),
+  undo: async (redo: boolean, steps: number) => {
+    const undone = await editor!.undoInNote(redo, steps)
+    return undone && isStory(note) && undone.headerStories?.length === 1 && undone.headerStories[0] === note.noteId ? storySelectionOf(undone) : null
+  },
+  selected: isStory(note) ? note.selected : undefined,
   read: () => readEditedNote(note),
   isRevealing: () => revealsUnderWay > 0,
   onTyped: (composing: boolean) => props.editing?.noteTyped?.(composing),
