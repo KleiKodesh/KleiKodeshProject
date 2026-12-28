@@ -33,7 +33,8 @@ export async function addShownDifferently(page, widths) {
           const letter = a.places.findIndex(([x, y], i) => Math.abs(x - (b.places[i]?.[0] ?? 1e9)) > 1 || Math.abs(y - (b.places[i]?.[1] ?? 1e9)) > 1)
           if (Math.abs(a.height - b.height) > 0.5 || letter >= 0 || a.places.length !== b.places.length) return { width, mine: a.height, theirs: b.height, letter, at: [a.places[letter], b.places[letter]] }
           const cut = look(theirs, false)
-          if (Math.abs(cut.height - b.height) > 0.5) {
+          // (drawn by the page with the same cuts it is as high as that: nothing changes when the answer comes)
+          if (Math.abs(cut.height - b.height) > 0.5 && Math.abs(look(mine, false).height - cut.height) > 0.5) {
             // only that rounding: the cut runs' height is between those of the joined ones half a pixel narrower and wider
             const near = [-0.5, 0.5].map((more) => { holder.style.width = `${width + more}px`; return look(theirs, true).height })
             if (cut.height < Math.min(...near) - 0.5 || cut.height > Math.max(...near) + 0.5) return { width, cut: cut.height, joined: b.height, near }

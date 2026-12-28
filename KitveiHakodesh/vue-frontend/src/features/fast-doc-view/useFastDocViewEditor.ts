@@ -32,7 +32,7 @@ import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_A
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
-import { drawWithoutLook, drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
+import { drawWithoutLook, drawRunFormat, isSameDrawing, type DrawnRunFormat } from './fastDocViewFormatDrawing'
 import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParagraphDrawing'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
@@ -5788,11 +5788,11 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A character format in each paragraph of a range; one the range only ends in, with no letter of it, stays. An empty one's mark shows in its height: a size over it is the service's to draw. */
-  function drawRunFormats(paragraphs: ShownParagraph[], format: FastDocViewRunFormat): string[] | null {
+  function drawRunFormats(paragraphs: ShownParagraph[], format: DrawnRunFormat): string[] | null {
     const drawn: string[] = []
     for (const [i, { html, isListed, from, to }] of paragraphs.entries()) {
       const goesOn = i < paragraphs.length - 1
-      const isMarkSized = goesOn && from === to && (format.fontSizeHalfPoints !== undefined || format.growSteps !== undefined)
+      const isMarkSized = goesOn && from === to && (format.fontSizeHalfPoints !== undefined || format.growSteps !== undefined || format.clearFormat)
       const one = from === to && !(goesOn && isListed) && !isMarkSized ? html : drawRunFormat(html, from, to, format, { comesFrom: i > 0, goesOn })
       if (one === null) return null
       drawn.push(one)
@@ -5972,7 +5972,7 @@ export function useFastDocViewEditor(options: {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (collapsed && !resetParagraphs) return null
       return { action: 'format', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', clearFormat: true, resetParagraphs }
-    }, sent)
+    }, sent, resetParagraphs ? null : drawFormatHere(target, (paragraphs) => drawRunFormats(paragraphs, { clearFormat: true })))
   }
 
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
