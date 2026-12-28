@@ -402,11 +402,15 @@ export function useFastDocViewEditor(options: {
     draw(selection, root)
     if (selection.rangeCount === 0) return
     const range = selection.getRangeAt(0)
-    drawnSelection = new StaticRange(range)
+    drawnSelection = drawnNow(range, root)
+    made.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset], inside: drawnSelection.inside }
+  }
+  /** `range` as it is drawn, and what holds its ends: where the browser puts them once their drawing goes. */
+  function drawnNow(range: Range, root: HTMLElement): { range: StaticRange; inside: Node[] } {
     const inside: Node[] = []
     for (const node of [range.startContainer, range.endContainer])
       for (let above = node.parentNode; above && root.contains(above); above = above.parentNode) inside.push(above)
-    made.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset], inside }
+    return { range: new StaticRange(range), inside }
   }
   /** Draws a virtual selection from its ends, as far as their rows are drawn; its caret (`isBackward`: the start) stays the end the browser moves. */
   function drawVirtual({ start, end, isBackward }: Pick<VirtualSelection, 'start' | 'end' | 'isBackward'>, selection: Selection, root: HTMLElement): void {
@@ -2140,28 +2144,35 @@ export function useFastDocViewEditor(options: {
     })
   }
   /** The DOM selection as the editor's own was drawn (selectPlaces, selectVirtual). */
-  let drawnSelection: StaticRange | null = null
+  let drawnSelection: ReturnType<typeof drawnNow> | null = null
   /**
    * The editor's own selection is still drawn, and something else is selected: the user moved it with nothing said before (the handles of a touch screen, a screen reader; a press and a key
-   * say so, userMovedCaret). An end whose drawing is gone (its row drawn again) is no move: it is selected again (keepCaret). VS Code takes a selection its text area reports, when no
+   * say so, userMovedCaret). An end whose drawing is gone (its row drawn again, the other view) and that stands in what held it was left there by the browser: no move, it is selected
+   * again (keepCaret). Anywhere else the user put it. VS Code takes a selection its text area reports, when no
    * mouse or key made it (a Braille display), as the cursor's own too: textAreaEditContextInput.ts _installSelectionChangeListener (Chrome; not while composing, nor
    * within 100 ms of its own change), textAreaEditContext.ts onSelectionChangeRequest -> viewController.setSelection.
    */
   function isMovedUntold(): boolean {
     const root = host.value, was = drawnSelection
-    if (!selectionMade.value || isUsersSelection || !root || !was || compositionStart || pendingInputs > 0 || awaitingCaret > 0 || replay.pending) return false
+    const made = selectionMade.value
+    if (!made || isUsersSelection || !root || !was || compositionStart || pendingInputs > 0 || awaitingCaret > 0 || replay.pending) return false
     const now = rangeNow()
     const isInRow = (node: Node) => root.contains(node) && !!elementOfNode(node)?.closest(BLOCK_ROW)
     if (!now || !isInRow(now.startContainer) || !isInRow(now.endContainer)) return false
-    // (an end in no row, its own is not drawn: the rows beside it come and go)
     // the same place in another drawing of its block is no move (a block cut between two pages is drawn on both, useFastDocViewPagedEditing.ts showCaret)
     const isSameText = (node: Node, offset: number, nowNode: Node, nowOffset: number) => {
       const from = placeOf(node, offset), to = placeOf(nowNode, nowOffset)
       return !!from && !!to && samePlace(from, to)
     }
-    const isMoved = (node: Node, offset: number, nowNode: Node, nowOffset: number) => !isInRow(node) ? node === root
-      : (node !== nowNode || offset !== nowOffset) && !isSameText(node, offset, nowNode, nowOffset)
-    return isMoved(was.startContainer, was.startOffset, now.startContainer, now.startOffset) || isMoved(was.endContainer, was.endOffset, now.endContainer, now.endOffset)
+    const [start, end] = inOrder(...made)
+    const isMoved = (own: Place, node: Node, offset: number, nowNode: Node, nowOffset: number) => {
+      if (isInRow(node)) return (node !== nowNode || offset !== nowOffset) && !isSameText(node, offset, nowNode, nowOffset)
+      if (node === root) return true      // (its own row was not drawn, and it stands in one now)
+      const at = was.inside.includes(nowNode) ? null : placeOf(nowNode, nowOffset)
+      return !!at && !samePlace(own, at)
+    }
+    const { startContainer, startOffset, endContainer, endOffset } = was.range
+    return isMoved(start, startContainer, startOffset, now.startContainer, now.startOffset) || isMoved(end, endContainer, endOffset, now.endContainer, now.endOffset)
   }
   const keptPlace = () => landingPlace() ?? caretPlace.value ?? selectionMade.value?.[1] ?? null
   const blockOf = (place: Place | null | undefined) => place && fastDocument.blockAt(place.block)
@@ -5458,7 +5469,7 @@ export function useFastDocViewEditor(options: {
     const [endNode, endOffset] = [endRange.startContainer, endRange.startOffset]
     placeCaret(startElement, start.offset)
     selection.extend(endNode, endOffset)
-    drawnSelection = new StaticRange(selection.getRangeAt(0))
+    drawnSelection = drawnNow(selection.getRangeAt(0), host.value!)
     return true
   }
 

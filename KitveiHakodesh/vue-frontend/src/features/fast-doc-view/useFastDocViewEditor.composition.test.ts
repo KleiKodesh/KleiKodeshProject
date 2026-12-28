@@ -3187,6 +3187,32 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
       expect([anchorNode === now, anchorOffset, focusNode === now, focusOffset]).toEqual([true, from, true, to])
     })
 
+  // a view switched, a page drawn again: the put-back selection's own drawing goes, and it is selected again at the latest then; what is selected after that is the user's
+  for (const isTold of [true, false]) for (const [what, from, to] of [
+    ['a caret in another paragraph', [0, 1], [0, 1]], ['a selection in another paragraph', [0, 1], [0, 3]],
+    ['a caret in the paragraph\'s new drawing', [1, 2], [1, 2]], ['a caret at the end of what was selected', [1, 4], [1, 4]], ['a selection from the same start', [1, 1], [1, 6]],
+  ] as const) it(`the drawing the undo selected in is gone, then ${what} with nothing told${isTold ? '' : ', the rows kept before its selectionchange'}: the user's stays`, async () => {
+    const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+    t.drawRow(1)
+    getSelection()!.setBaseAndExtent(t.rootOf(from[0])!.firstChild!, from[1], t.rootOf(to[0])!.firstChild!, to[1])
+    if (isTold) document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    document.dispatchEvent(new Event('selectionchange'))
+    await landed()
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!
+    expect([anchorNode === t.rootOf(from[0])!.firstChild, anchorOffset, focusNode === t.rootOf(to[0])!.firstChild, focusOffset]).toEqual([true, from[1], true, to[1]])
+    t.send('insertText', 'x')
+    t.editor.sendPendingTyping()
+    await t.idle()
+    expect(t.edits.at(-1)).toMatchObject({ block: from[0], offset: from[1], ...(to[1] > from[1] && { length: to[1] - from[1] }) })
+  })
+
   it('an end the Pages view moved to its block\'s drawing on the next page is no move of the user\'s: selected again', async () => {
     const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
     t.caretAt(1, 1)

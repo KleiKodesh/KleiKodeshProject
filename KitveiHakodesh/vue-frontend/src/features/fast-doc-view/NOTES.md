@@ -67,8 +67,10 @@ Work: the paragraphs of the places that wait, never the document.
 Known, not as VS Code: a delete or cut of a selection the other view pressed Enter or typed in is refused (VS Code takes that out too); a replace over
 paragraphs with a section mark between them, and lines put in a table's cell, are not told whole.
 Known, a step of its own (touch handles, screen readers): a selection or caret put with no press or key while an edit is pending or a put-back selection is still landing
-loses to it, and the next letter, or Ctrl+Shift+Home / End, goes to the put-back one (a drag does not: the mouse is down). `isMovedUntold` compares with what the editor drew, and a selection still landing is not drawn yet: telling the
-user's move from what a row drawn again does to the selection needs more than that comparison.
+loses to it, and the next letter, or Ctrl+Shift+Home / End, goes to the put-back one (a drag does not: the mouse is down). `isMovedUntold` compares with what the editor drew, and a selection still landing is not drawn yet.
+Once drawn it is told also when that drawing is gone (another view, a row or page drawn again): the browser leaves an end only in what held it (`drawnNow` keeps those, as for a virtual
+selection), so an end anywhere else is the user's. VS Code asks this of its text area, not of the drawn text: textAreaEditContextInput.ts _installSelectionChangeListener takes a selection
+reported there as the cursor's, unless it comes within 100 ms of its own change, while composing, or when the area's text is not what it wrote (Chrome only).
 
 ## What a press of a held Enter costs here (2026-12-27)
 
