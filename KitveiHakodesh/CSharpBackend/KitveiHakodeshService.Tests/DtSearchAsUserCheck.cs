@@ -54,6 +54,25 @@ internal static class DtSearchAsUserCheck
             Check(said.Skip(3).SequenceEqual(given.Select(a => "[" + a + "]")), "its arguments arrive as given");
             Check(error == "to the errors", "its error output is read apart");
             Check(process.ExitCode == 4, "its exit code is read");
+            // who may ask for it: the served user only, over the service's own pipe
+            string? Refused(string op, SecurityIdentifier served)
+            {
+                UserSessionProcess.ServedUser = served;
+                string name = "dt-as-user-" + Guid.NewGuid().ToString("N");
+                using var server = WindowsServiceMode.CreatePipe(name);
+                using var client = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut);
+                var connected = server.WaitForConnectionAsync();
+                client.Connect(5000);
+                connected.Wait(5000);
+                byte[] request = MessagePack.MessagePackSerializer.Serialize(new Ipc.RpcRequest { Op = op }, Ipc.MsgPack.Options);
+                client.Write(request);
+                server.ReadExactly(new byte[request.Length]);
+                return DtSearchAsUser.Refusal(request, server);
+            }
+            var other = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+            Check(Refused("hebrewBooksDtSearchStatus", me.User!) == null, "the served user may ask for the DT search");
+            Check(Refused("hebrewBooksDtSearchStatus", other) != null && Refused("hebrewBooksDtSearchStream", other) != null, "another user may not");
+            Check(Refused("ping", other) == null, "another user's other requests are answered as before");
             if (me.IsSystem)
             {
                 // Information: what SYSTEM is told of a port reserved for the user (the code does not rely on it)

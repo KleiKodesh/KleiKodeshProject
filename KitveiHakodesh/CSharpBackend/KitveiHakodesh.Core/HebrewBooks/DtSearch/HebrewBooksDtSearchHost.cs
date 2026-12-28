@@ -140,6 +140,8 @@ public static class HebrewBooksDtSearchHost
                 && string.Equals(_ownRoot, root, StringComparison.OrdinalIgnoreCase))
                 return (Url(_ownPort), false);
             StopOwnLocked();
+            // without its library hbsearch finds nothing (3.0.114 ends at once), and the page asks again every few seconds: not started for that
+            if (ResolveDataRoot(config, false).Length == 0) throw new HebrewBooksDtSearchNoLibraryException();
             bool listens = await HasListenAsync(exe, ct);
             int port = listens ? FreePort() : ReservedPort;
             if (!listens) CheckReservedPort();
@@ -201,9 +203,16 @@ public static class HebrewBooksDtSearchHost
             status.WarmingUp = status.Searchable && h.TryGetProperty("ready", out var r) && r.ValueKind == JsonValueKind.False;
             if (h.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String) status.Reason = reason.GetString() ?? "";
             status.DataRoot = ResolveDataRoot(config, status.UsesInstalledService);
+            if (status.DataRoot.Length == 0 && !status.UsesInstalledService)
+            {
+                // its drive was taken out: our copy does not wait for it
+                await StopOwnAsync();
+                status.Running = status.Searchable = status.WarmingUp = false;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (HebrewBooksDtSearchPortException) { status.NeedsPortPermission = true; }
+        catch (HebrewBooksDtSearchNoLibraryException) { }   // not searchable, no library: the page asks for the drive
         catch (Exception e)
         {
             Console.Error.WriteLine($"[hbsearch] status failed: {e}");
