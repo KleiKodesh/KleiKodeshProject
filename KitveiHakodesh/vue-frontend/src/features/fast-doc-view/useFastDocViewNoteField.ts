@@ -17,7 +17,8 @@ import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField } from './fastDoc
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
-import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
+import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
+import { layoutTabs } from './fastDocViewTabs'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 
 /** The note as the service has it; a paragraph null: it is not typed into (a tracked change, an end of a field over paragraphs). */
