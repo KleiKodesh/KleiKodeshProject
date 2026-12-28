@@ -40,6 +40,7 @@ import { runHeldEnter } from './held-enter-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
 import { runCommandSpeed } from './command-speed-scenario.mjs'
 import { replaceCases } from './replace-speed-cases.mjs'
+import { runJumpCover, writeLibrary } from './jump-cover-scenario.mjs'
 
 if (process.platform !== 'linux') throw new Error('this rig is for Linux; on Windows run the app itself: run-hosted-rig.mjs')
 
@@ -74,6 +75,7 @@ async function localFileHost(page, file) {
 
 /** Scenarios that time the app beside Monaco: here for what they check besides. */
 const TIMED = {
+  'jump-cover': runJumpCover,
   'held-enter': (tools) => runHeldEnter({ ...tools, monacoResults: null }),
   'replace-speed': (tools) => runReplaceSpeed({ ...tools, doc: path.join(kitveiDir, 'FastDocView', 'samples', 'dor-hamelaktim-shabbat.docx'), cases: replaceCases(process.env.REPLACE_CASES || 'plain'), profileTo: null }),
   ...Object.fromEntries(['flow', 'pages'].flatMap((view) => ['start', 'middle', 'end'].map((place) => `${view}-${place}`))
@@ -174,7 +176,7 @@ let service = null
 async function startService(root) {
   service = null
   const one = startProcess('service', 'dotnet', [path.join(builtHost, 'KitveiHakodeshService.LinuxDevHost.dll')],
-    { KHS_DATA_DIR: path.join(root, 'data'), KHS_APP_ROOT: path.join(root, 'app-root'), KHS_OWNER_PID: String(process.pid), KH_EDIT_TIMINGS: '1' })
+    { KHS_DATA_DIR: path.join(root, 'data'), KHS_APP_ROOT: path.join(root, 'app-root'), KHS_OWNER_PID: String(process.pid), KH_EDIT_TIMINGS: '1', ...(scenario === 'jump-cover' && { XDG_CONFIG_HOME: path.join(root, 'config') }) })
   service = await waitFor('the service', () => {
     if (!isRunning(one)) return { ended: one.errors || 'it ended without a word' }
     const [, port, token] = /^LINUX-DEV-HOST (\d+) (\w+)$/m.exec(one.output) ?? []
@@ -322,6 +324,7 @@ async function main() {
   root = fs.mkdtempSync(path.join(bin, 'run-'))
   process.env.NOTEBOOK_ARTIFACTS ??= path.join(bin, 'logs', `${asked}-artifacts`)
   await new Promise((resolve) => hosts.listen(0, '127.0.0.1', resolve))
+  if (scenario === 'jump-cover') writeLibrary(path.join(root, 'config'))
   await startService(root)
   if (scenario === 'file-editing') {
     const ownFiles = fileEditingScenario({ check, waitFor, root, frontendDir, dataDir: path.join(root, 'data') })
