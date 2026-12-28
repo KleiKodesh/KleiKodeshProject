@@ -111,3 +111,10 @@ export function selectClickedField(event: MouseEvent, selection: Selection | nul
   selection.setBaseAndExtent(parent, at, parent, at + 1)
   return true
 }
+
+/**
+ * What the key pressed asks for. Beside a part that is not typed in (a picture) Chromium takes the caret for one in plain text and gives Enter as a line break
+ * (editor_command.cc: insertNewline makes a paragraph only where the selection's node is richly editable); Enter is a paragraph wherever the caret is, Shift+Enter a break.
+ */
+export const pressedInputType = (type: string, isPlainEnter: boolean): string => type === 'insertLineBreak' && isPlainEnter ? 'insertParagraph' : type
+export const isEnterAlone = (event: KeyboardEvent): boolean => event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey

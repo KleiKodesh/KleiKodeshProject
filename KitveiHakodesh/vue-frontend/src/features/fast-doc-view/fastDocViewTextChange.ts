@@ -367,6 +367,7 @@ export function textChangeBetween(was: string, text: string, caret?: number): Fa
   if (caret !== undefined && added > 0 && caret >= added && text.slice(0, caret - added) + text.slice(caret) === was)
     return { offset: caret - added, length: 0, text: text.slice(caret - added, caret) }
   if (caret !== undefined && added < 0 && was.slice(0, caret) + was.slice(caret - added) === text) return { offset: caret, length: -added, text: '' }
+  if (caret !== undefined && added < 0 && was.slice(0, caret) + was.slice(caret - added) === text) return { offset: caret, length: -added, text: '' }
   let start = 0
   while (start < text.length && start < was.length && text[start] === was[start]) start++
   let end = 0

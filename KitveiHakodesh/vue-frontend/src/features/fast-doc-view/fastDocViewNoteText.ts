@@ -36,6 +36,16 @@ const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff
 export function noteTextChange(before: readonly string[], after: readonly string[]): NoteReplace | null {
   const old = before.join(MARK), now = after.join(MARK)
   if (old === now) return null
+  const { start, end } = keptBeside(old, now), from = placeIn(old, start), to = placeIn(old, old.length - end)
+  return { action: 'replace', block: from.paragraph, offset: from.offset, endBlock: to.paragraph, endOffset: to.offset, ...sidesOfRange(from, to), lines: withoutThings(now.slice(start, now.length - end)).split(MARK) }
+}
+/** Where what changed between two texts of a note ends in the second: behind what it brought back, a picture too; null when nothing changed. */
+export function placeAfterChange(before: readonly string[], after: readonly string[]): NotePlace | null {
+  const old = before.join(MARK), now = after.join(MARK)
+  return old === now ? null : placeIn(now, now.length - keptBeside(old, now).end)
+}
+/** How much two different texts have in common at their start and at their end. */
+function keptBeside(old: string, now: string): { start: number; end: number } {
   const shorter = Math.min(old.length, now.length)
   let start = 0
   while (start < shorter && old[start] === now[start]) start++
@@ -44,8 +54,7 @@ export function noteTextChange(before: readonly string[], after: readonly string
   // a pair is never cut
   if (start > 0 && (isLowSurrogate(old.charCodeAt(start)) || isLowSurrogate(now.charCodeAt(start)))) start--
   if (end > 0 && isLowSurrogate(old.charCodeAt(old.length - end))) end--
-  const from = placeIn(old, start), to = placeIn(old, old.length - end)
-  return { action: 'replace', block: from.paragraph, offset: from.offset, endBlock: to.paragraph, endOffset: to.offset, ...sidesOfRange(from, to), lines: withoutThings(now.slice(start, now.length - end)).split(MARK) }
+  return { start, end }
 }
 
 function placeIn(text: string, at: number): NotePlace {

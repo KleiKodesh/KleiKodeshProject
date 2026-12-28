@@ -89,6 +89,7 @@ describe('a change of a paragraph and what another view typed there', () => {
   it('a letter typed among its like is where the caret is', () => {
     expect(textChangeBetween('aaaa', 'aaaaa', 2)).toEqual({ offset: 1, length: 0, text: 'a' })
     expect(textChangeBetween('aaaa', 'aaaaa')).toEqual({ offset: 4, length: 0, text: 'a' })
+    expect(textChangeBetween('aaaa', 'aa', 1)).toEqual({ offset: 1, length: 2, text: '' })
     expect(textChangeBetween('1234', '1x4', 2)).toEqual({ offset: 1, length: 2, text: 'x' })
   })
 

@@ -204,6 +204,16 @@ export function stepOverThing(root: Element, offset: number, places: number, for
   for (let to = from + (forward ? 1 : -1); to >= 0 && to <= things.length; to += forward ? 1 : -1) if (seenPlaces(things, to) === to) return to
   return null
 }
+/**
+ * Where a step from `node`, `offset` over the thing beside it leaves the caret: the browser's own stops twice between two that touch (two pictures); null: none is
+ * beside it, or the place is between a thing's own letters.
+ */
+export function placeOverThing(root: Element, node: Node, offset: number, forward: boolean): { offset: number; places: number } | null {
+  const { places = 0, within } = placesBefore(root, node, offset)
+  if (within !== undefined) return null
+  const at = domOffset(root, node, offset), to = stepOverThing(root, at, places, forward)
+  return to === null ? null : { offset: at, places: to }
+}
 /** Whether the place is after what stands before it (`at`), or in the middle of what it draws. */
 function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
   const parent = thing.parentNode!, index = indexOf(thing)

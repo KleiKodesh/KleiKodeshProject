@@ -11,10 +11,10 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placesAt, placesBefore, textWithThings } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placesAt, placesBefore, textWithThings } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField } from './fastDocViewEditableParts'
-import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, samePlace, sidesOfRange, THING, withoutThings, type NotePlace } from './fastDocViewNoteText'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
+import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, placeAfterChange, samePlace, sidesOfRange, THING, withoutThings, type NotePlace } from './fastDocViewNoteText'
 import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
@@ -69,6 +69,7 @@ export function useFastDocViewNoteField(options: {
   let selection: NoteRange = options.selected ?? endOfNote()
   /** The selection was made by a triple click, not changed by a key since. */
   let isParagraphClicked = false
+  let isPlainEnter = false
   let hasUnsent = false
   let sendTimer = 0
   /** An edit the service makes is under way: keys and commands wait. */
@@ -181,6 +182,23 @@ export function useFastDocViewNoteField(options: {
     return { paragraph: index, offset: Math.min(domOffset(paragraph, node, offset), textOf(paragraph).length), ...(!lockedText.has(paragraph as Element) && placesBefore(paragraph as Element, node, offset)) }
   }
 
+  /** Left / Right over a picture or the like beside the caret (the body's drawnCharacterStepHere). False: the browser's move. */
+  function stepOverThing(isRight: boolean, extend: boolean): boolean {
+    const now = hostWindow.getSelection(), node = now?.focusNode
+    const paragraph = node && drawnParagraphs().find((one) => one.contains(node))
+    if (paragraph?.nodeType !== Node.ELEMENT_NODE || lockedText.has(paragraph as Element) || (!extend && !now!.isCollapsed)) return false
+    const root = paragraph as HTMLElement, forward = isRight !== (hostWindow.getComputedStyle(root).direction === 'rtl')
+    const { anchorNode, anchorOffset } = now!
+    // the browser stops on both sides of the note's number, which is not of the text: from the text's start the step is ours too
+    const overLetter = () => forward && root.querySelector('.note-mark') && domOffset(root, node!, now!.focusOffset) === 0
+      ? deletedFrom({ paragraph: drawnParagraphs().indexOf(root), offset: 0 }, 'deleteContentForward')?.[1] : null
+    const over = placeOverThing(root, node!, now!.focusOffset, forward) ?? overLetter()
+    if (!over || ('paragraph' in over && over.paragraph !== drawnParagraphs().indexOf(root))) return false
+    placeCaret(root, over.offset, over.places)
+    if (extend) now!.setBaseAndExtent(anchorNode!, anchorOffset, now!.focusNode!, now!.focusOffset)
+    return true
+  }
+
   function readSelection(): NoteRange | null {
     const now = hostWindow.getSelection()
     if (!now?.rangeCount) return null
@@ -279,7 +297,7 @@ export function useFastDocViewNoteField(options: {
     if (!isBusy && waiting.length === 0) for (const listener of idleListeners.splice(0)) listener()
   }
 
-  /** `work` makes its edit, then the note is drawn from the file with the selection `work` gives. */
+  /** `work` makes its edit, then the note is drawn from the file with the selection `work` gives (of the two texts, a letter for each thing). */
   async function drawAgain(work: () => Promise<NoteRange | ((before: string[], after: string[]) => NoteRange)>): Promise<void> {
     isBusy = true
     try {
@@ -287,13 +305,14 @@ export function useFastDocViewNoteField(options: {
       const content = await options.read()
       if (!content) { if (!isClosed) options.gone(); return }
       await composed      // an IME's text is never drawn over
-      const before = texts
+      const before = textsWithThings
       texts = textsIn(content)
-      const range = typeof next === 'function' ? next(before, texts) : next
-      selection = [inNote(range[0]), inNote(range[1])]
+      const settle = (range: NoteRange) => { selection = [inNote(range[0]), inNote(range[1])] }
+      if (typeof next !== 'function') settle(next)
       if (isClosed) return
       const takesFocus = mayTakeFocus()
       draw(content)
+      if (typeof next === 'function') settle(next(before, textsWithThings))
       if (takesFocus) focus()
     } catch (error) {
       console.error('[FastDocView] editing a note failed', error)
@@ -388,7 +407,7 @@ export function useFastDocViewNoteField(options: {
   // ---- The field's events ----
 
   function onBeforeInput(event: InputEvent): void {
-    const type = event.inputType
+    const type = pressedInputType(event.inputType, isPlainEnter)
     if (event.isComposing || type === 'insertCompositionText') return      // the IME's own drawing, taken when it ends
     if (type.startsWith('format') || type === 'insertFromPaste' || type === 'insertFromDrop' || type === 'deleteByDrag') { event.preventDefault(); return }
     if (type.startsWith('history')) { event.preventDefault(); undo(type === 'historyRedo'); return }
@@ -517,10 +536,12 @@ export function useFastDocViewNoteField(options: {
   useEventListener(field, 'dblclick', (event: MouseEvent) => { selectClickedField(event, hostWindow.getSelection()) })
   useEventListener(field, 'keydown', (event: KeyboardEvent) => {
     isParagraphClicked = false
+    isPlainEnter = isEnterAlone(event)
     if (event.isComposing || event.altKey) return
     const isControl = event.ctrlKey || event.metaKey
     // by the key's place: a Hebrew layout types other letters on these keys
     if (isControl && (event.code === 'KeyZ' || event.code === 'KeyY')) undo(event.code === 'KeyY' || event.shiftKey)
+    else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !isControl) { if (!stepOverThing(event.key === 'ArrowRight', event.shiftKey)) return }
     else if (event.key === 'Tab' && !isControl) { if (!event.shiftKey) whenIdle(() => typeInFile('insertText', '\t', readSelection())) }
     else return
     event.preventDefault()
@@ -545,8 +566,7 @@ export function useFastDocViewNoteField(options: {
         const told = await options.undo(redo, steps)
         if (told) return told
         return (before, after) => {
-          const change = noteTextChange(before, after)
-          const caret = change && changeCaret(change)
+          const caret = placeAfterChange(before, after)
           return caret ? [caret, caret] : kept
         }
       })

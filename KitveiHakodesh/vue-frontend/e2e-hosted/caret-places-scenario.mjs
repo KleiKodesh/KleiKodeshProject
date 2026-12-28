@@ -48,16 +48,16 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
   const file = path.join(root, 'caret-places.docx')
   writeDocument(file)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
-  const idle = () => waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000)
+  const idle = () => waitFor('the edits taken in', async () => { const now = await state(); return now?.editorIdle !== false && now?.noteEditorSettled !== false }, 30_000)
   const frame = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   const press = async (key, times = 1) => { for (let i = 0; i < times; i++) { await page.keyboard.press(key); await frame() } }
 
-  /** What is shown of `where` ({ block, paragraph? } or { note: true }): its paragraph's letters and things. */
+  /** What is shown of `where` ({ block, paragraph? } or { note: true, paragraph? }): its paragraph's letters and things. */
   const shown = (where) => page.evaluate(({ block, paragraph = 0, note }) => {
-    const row = note ? document.querySelector('[data-caret-places-note]')
+    const row = note ? document.querySelector('.inline-note-text')
       : [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null)
     if (!row) return null
-    const element = note ? row : row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
+    const element = note ? row.querySelectorAll('p')[paragraph] ?? row : row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
     if (!element) return null
     const copy = element.cloneNode(true)
     for (const mark of copy.querySelectorAll('.note-mark, .te-label, .list-marker')) mark.remove()
@@ -66,16 +66,27 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
   }, where)
   async function shows(where, expected, when) {
     let last = null
-    await waitFor(`${when}: "${expected}"`, async () => (last = await shown(where)) === expected, 6_000, 20).catch((e) => { throw new Error(`${e.message}: shown "${last}"`) })
+    await waitFor(`${when}: "${expected}"`, async () => (last = await shown(where)) === expected, 6_000, 20).catch(async (e) => { throw new Error(`${e.message}: shown "${last}"${await told()}`) })
   }
+  /** What the page told the user, and the caret as it stands. */
+  const told = () => page.evaluate(() => {
+    const { anchorNode, anchorOffset } = getSelection(), toasts = [...document.querySelectorAll('.toast')].map((one) => one.innerText)
+    return `; the caret in ${anchorNode?.nodeName} "${anchorNode?.textContent.slice(0, 20)}" ${anchorOffset}${toasts.length ? `; told: ${toasts.join(', ')}` : ''}`
+  })
   const home = async (where) => {
+    await page.locator('.toast').first().waitFor({ state: 'detached', timeout: 10_000 }).catch(() => { throw new Error('a notice stays over the text') })
     const box = await page.evaluate(({ block, paragraph = 0, note }) => {
-      const row = note ? document.querySelector('[data-caret-places-note]') : [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null)
-      const element = note || row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
-      const box = element.getBoundingClientRect()
-      return { left: box.left, right: box.right, y: box.bottom - 6, isRtl: getComputedStyle(element).direction === 'rtl' }
+      const row = note ? document.querySelector('.inline-note-text') : [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null)
+      const element = note ? row.querySelectorAll('p')[paragraph] ?? row : row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
+      // on a letter: a press on a picture is not a press in the text
+      const walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange()
+      let node
+      while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place, .note-mark, .te-label'))) { /* on */ }
+      if (node) range.selectNodeContents(node)
+      const box = (node ? range : element).getBoundingClientRect()
+      return { x: box.left + Math.min(3, box.width / 2), y: box.top + box.height / 2, isRtl: getComputedStyle(element).direction === 'rtl' }
     }, where)
-    await page.mouse.click(box.isRtl ? box.right - 3 : box.left + 3, box.y)
+    await page.mouse.click(box.x, box.y)
     await page.keyboard.press('Home')
     await frame()
     return box.isRtl ? 'ArrowLeft' : 'ArrowRight'
@@ -173,6 +184,14 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
     }, 90_000)
     for (const [block, atoms] of Object.entries(BODY)) await check(`caret places: ${view}, "${atoms}"`, () => everyPlace({ block: +block }, atoms.replace('b', ''), { block: +block + 1 }), 300_000)
     await check(`caret places: ${view}, a cell, "${CELL}"`, () => everyPlace({ block: CELL_BLOCK, paragraph: 1 }, CELL, { block: CELL_BLOCK, paragraph: 2 }), 300_000)
+    await check(`caret places: ${view}, a note, "${NOTE}"`, async () => {
+      await page.locator('[data-fast-doc-view-text-root]:visible .note-reference').first().click()
+      await page.waitForFunction(() => document.activeElement?.matches('.inline-note-text'), null, { timeout: 10_000 })
+      try { return await everyPlace({ note: true }, NOTE, { note: true, paragraph: 1 }) } finally {
+        await page.keyboard.press('Escape')
+        await page.locator('.inline-note-text').waitFor({ state: 'detached', timeout: 10_000 })
+      }
+    }, 300_000)
   }
 
   await check('caret places: the saved file has the letters where they were typed', async () => {
