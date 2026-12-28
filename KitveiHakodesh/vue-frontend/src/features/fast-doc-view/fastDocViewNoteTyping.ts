@@ -66,12 +66,13 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     splitCell: inTextOnly(editor.splitCell),
     // no place is meant: the styles are the document's
     changeOwnStyle: (to: Target, styleId: string, styleName: string | null) => editor.changeOwnStyle(isOfNote(to) ? null : to, styleId, styleName),
-    pasteContent: async (...[lines, paragraphs, at]: Parameters<Editor['pasteContent']>): ReturnType<Editor['pasteContent']> => {
+    pasteContent: async (...[lines, paragraphs, at, table]: Parameters<Editor['pasteContent']>): ReturnType<Editor['pasteContent']> => {
       const field = note()
-      if (at ? at.block >= 0 : !field) return editor.pasteContent(lines, paragraphs, at)
+      if (at ? at[0].block >= 0 : !field) return editor.pasteContent(lines, paragraphs, at, table)
       if (!field) return null
-      const pasted = await field.paste(at ? [toNote(at), toNote(at)] : field.selection(), lines, paragraphs)
-      return pasted && [toPlace(pasted[0]), toPlace(pasted[1])]
+      const over = at ? [toNote(at[0]), toNote(at[1])] as const : field.selection()
+      const pasted = await field.paste(over && [...over], lines, paragraphs)
+      return pasted && over && { over: [toPlace(over[0]), toPlace(over[1])] }
     },
     pasteText: (text: string) => {
       const field = note()

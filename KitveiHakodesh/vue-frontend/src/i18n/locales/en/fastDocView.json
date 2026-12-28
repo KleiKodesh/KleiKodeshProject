@@ -381,7 +381,9 @@
     "merge": "Merge Formatting (M)",
     "textOnly": "Keep Text Only (T)",
     "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter).",
-    "picturesNotPasted": "Pictures can't be pasted yet."
+    "picturesNotPasted": "Pictures can't be pasted yet.",
+    "cellsLeftOut": "Some of the copied cells were left out: the table has no columns for them.",
+    "onlyTablePasted": "Only the table was pasted, without the text after it."
   },
   "font": {
     "title": "Font",

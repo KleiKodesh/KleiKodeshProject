@@ -6,10 +6,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeDocxParts } from './docx-files.mjs'
+import { inWindowOfApp } from './windows-of-app.mjs'
 
 const CASES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'FastDocView', 'test-data', 'cell-selection', 'libreoffice-cell-keys.txt')
 const KEYS = { right: 'Shift+ArrowRight', left: 'Shift+ArrowLeft', down: 'Shift+ArrowDown', up: 'Shift+ArrowUp', home: 'Shift+Home', end: 'Shift+End', 'word-right': 'Control+Shift+ArrowRight', 'word-left': 'Control+Shift+ArrowLeft', all: 'Control+a' }
 const BIG_ROWS = 20_000
+/** The page's messages about a paste, in the rig's language (i18n he). */
+const TOASTS = { 'no columns': 'אין להם עמודות בטבלה', 'without the text': 'בלי הטקסט שאחריה' }
 /** LibreOffice loses the end the selection was begun at there (the cell gh itself is not selected any more); ours stay, as LibreOffice's do the other way ("right into it with cells"). */
 const OURS = { 'left into it with cells': 'r1c0 r1c0>r0c0 r1c0>r0c1 r1c1 r2c0 r2c1' }
 
@@ -139,7 +142,7 @@ function installTools() {
   }
 }
 
-export async function runCellSelection({ page, check, waitFor, root, log }) {
+export async function runCellSelection({ page, check, waitFor, root, log, connectAgain }) {
   const cases = fs.readFileSync(CASES, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => { const [name, table, place, keys, taken] = line.split(';').map((one) => one.trim()); return { name, table, place, keys: keys.split(' '), taken } })
   const tables = [...new Set(cases.map((one) => one.table))], SQUARE = tables[0], MERGED = tables.find((one) => one.includes('[v]')), NESTED = tables.find((one) => one.includes('stuv'))
   const RTL = 'ra|rb|rc/rd|re|rf/rg|rh|ri', FITTED = `fa|fb|fc/f${'w'.repeat(24)}|fe|ff/[2]fg|fi`
@@ -290,6 +293,8 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
       ['a heading', SQUARE, DOWN_RIGHT, 'Control+Alt+1', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
       ['a list', SQUARE, UP_LEFT, press('ribbon-list'), '<li>abcd|<li>efgh|ijkl/<li>mnop|<li>qrst|uvwx/yzab|cdef|ghij', null],
       ['cut', SQUARE, UP_LEFT, 'Control+x', EMPTY, 'r0c0 0:0'],
+      ['cut of every cell: the table goes', SQUARE, ['r2c2', ['up', 'up', 'left', 'left']], 'Control+x', '', 'not in the table'],
+      ['cut of a table in a cell', NESTED, ['r0c1>r1c1+4', ['all', 'all']], 'Control+x', NESTED.replace(/\{.*\},/, ''), 'r0c1 1:0'],
       ['Delete with a merged cell', MERGED, ['r0c0+4', ['right']], 'Delete', '||ijkl/|uvwx/yzab|cdef|ghij', 'r0c1 0:0'],
       ['a letter in a table in a cell', NESTED, ['r0c1>r0c0', ['down', 'right']], 'x', 'abcd|efgh,{|/|x},later|ijkl/mnop|qrst|uvwx', 'r1c1 0:1'],
       ['Delete over a cell with a table in it', NESTED, ['r0c0+4', ['right']], 'Delete', '||ijkl/mnop|qrst|uvwx', 'r0c1 0:0'],
@@ -327,10 +332,79 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
     finish(wrong, edits.length)
   }
 
+  /** Copies pasted in the same document, and the clipboard of other programs. What goes where: LibreOffice's answers in test-data/cell-selection/libreoffice-pasted-cells.txt. */
+  async function runPastes(where) {
+    const wrong = [], word = (cells) => `<html xmlns:o="urn:schemas-microsoft-com:office:office"><body lang=EN-US><!--StartFragment--><div align=right><table class=MsoTableGrid dir=rtl border=1>${cells}</table></div><p class=MsoNormal><o:p>&nbsp;</o:p></p><!--EndFragment--></body></html>`
+    const p = (text) => `<p class=MsoNormal><span>${text}<o:p></o:p></span></p>`
+    const pastes = [
+      ['a column', SQUARE, ['r0c1', ['down']], ['r1c2', []], 'abcd|efgh|ijkl/mnop|qrst|efgh/yzab|cdef|qrst', 'r1c2 0:0'],
+      ['past the last row: rows are added', SQUARE, ['r0c0', ['down', 'right']], ['r2c1', []], 'abcd|efgh|ijkl/mnop|qrst|uvwx/yzab|abcd|efgh/|mnop|qrst', 'r2c1 0:0'],
+      ['past the last column: left out, told', SQUARE, ['r0c0', ['down', 'right']], ['r1c2', []], 'abcd|efgh|ijkl/mnop|qrst|abcd/yzab|cdef|mnop', 'r1c2 0:0', 'no columns'],
+      ['one whole cell over selected ones', SQUARE, ['r1c1', ['down', 'up']], ['r0c0', ['down']], 'qrst|efgh|ijkl/qrst|qrst|uvwx/yzab|cdef|ghij', 'r0c0 0:0 > r1c0 0:0'],
+      ['a row over two', SQUARE, ['r0c0+4', ['right']], ['r2c1', ['up', 'left']], 'abcd|efgh|ijkl/abcd|efgh|uvwx/abcd|efgh|ghij', 'r2c1 0:0 > r1c0 0:0'],
+      ['a cell with a table in it', NESTED, ['r0c0+4', ['right']], ['r1c0', []], NESTED.replace(/\/mnop\|qrst\|/, `/${NESTED.split('|ijkl')[0]}|`), 'r3c0 0:0'],
+      ['text of one cell is text', SQUARE, ['r0c0+1', ['right', 'right']], ['r1c1+2', []], 'abcd|efgh|ijkl/mnop|qrbcst|uvwx/yzab|cdef|ghij', 'r1c1 0:4'],
+      ['of Word', SQUARE, { html: word(`<tr><td rowspan=2>${p('w1')}${p('w2')}</td><td>${p('w3')}</td></tr><tr><td>${p('w4')}</td></tr>`), text: 'w' }, ['r0c0', []], 'w1,w2|w3|ijkl/|w4|uvwx/yzab|cdef|ghij', 'r0c0 0:0'],
+      ['of a spreadsheet, text after it', SQUARE, { html: '<html><body><table><col width=64><tr height=20><td height=20 align=right>1</td><td></td></tr></table><p>note</p></body></html>', text: '1' }, ['r2c0', []], 'abcd|efgh|ijkl/mnop|qrst|uvwx/1||ghij', 'r2c0 0:0', 'without the text'],
+      ['two lines of plain text over cells', SQUARE, { text: 'x\ny' }, ['r0c0', ['down', 'right']], 'x,y|x,y|ijkl/x,y|x,y|uvwx/yzab|cdef|ghij', undefined],
+      ['then as text alone', SQUARE, ['r0c1', ['down']], ['r1c0', ['down']], 'abcd|efgh|ijkl/efgh,qrst|qrst|uvwx/efgh,qrst|cdef|ghij', undefined, null, 'textOnly'],
+      ['plain text over cells', SQUARE, { text: 'xy' }, ['r0c0', ['down', 'right']], 'xy|xy|ijkl/xy|xy|uvwx/yzab|cdef|ghij', undefined],
+    ]
+    for (const [name, table, copied, [place, keys], text, caret, toast, option] of pastes) {
+      const first = await show(where, table), names = namesOf(table)
+      const read = () => where.evaluate((block) => window.__cells.table(block), first + 1)
+      const comes = async (when, wanted) => {
+        let got = null
+        for (let tries = 0; tries < 80; tries++) {
+          got = await read()
+          if (got.text === wanted.text && (wanted.at === undefined || got.at === wanted.at)) return true
+          await page.waitForTimeout(25)
+        }
+        wrong.push({ paste: name, when, wanted, got })
+        return false
+      }
+      const select = async (from, steps) => {
+        const [cell, letter = '1'] = from.split('+')
+        await where.evaluate((args) => window.__cells.caret(...args), [first + 1, Object.keys(names).find((one) => names[one] === cell), Number(letter)])
+        await page.waitForTimeout(40)
+        for (const key of steps) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
+      }
+      if (Array.isArray(copied)) {
+        await where.evaluate(() => navigator.clipboard.writeText('nothing copied'))
+        await select(...copied)
+        await where.keyboard.press('Control+c')
+        await waitFor(`${name}: the copy`, () => where.evaluate(async () => (await navigator.clipboard.readText()) !== 'nothing copied'), 10_000, 30)
+      }
+      await select(place, keys)
+      const before = await read(), after = { text, at: caret === null ? before.at : caret }
+      if (Array.isArray(copied)) await where.keyboard.press('Control+v')
+      else await where.evaluate(({ html, text }) => {
+        const data = new DataTransfer()
+        if (html) data.setData('text/html', html)
+        data.setData('text/plain', text)
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, copied)
+      if (option) {
+        await where.locator('[data-test="paste-options"] .paste-options-button').click({ timeout: 10_000 })
+        await where.locator(`[data-option="${option}"]`).click({ timeout: 10_000 })
+      }
+      await comes('done', after)
+      if (toast) await waitFor(`${name}: the message`, () => where.evaluate((words) => document.body.innerText.includes(words), TOASTS[toast]), 5_000, 30).catch(() => wrong.push({ paste: name, when: 'its message', wanted: toast }))
+      await where.keyboard.press('Control+z')
+      await comes('taken back', before)
+      await where.keyboard.press('Control+y')
+      await comes('made again', { ...after, at: undefined })
+      await where.keyboard.press('Control+z')
+      if (!(await comes('taken back again', before))) for (let i = 0; i < 4 && (await read()).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
+    }
+    finish(wrong, pastes.length)
+  }
+
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
   await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
   await check('cell selection: the mouse', () => runDrags(page))
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
+  await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
   await check('cell selection: keys one on the other, with no wait', async () => {
     const wrong = [], first = await show(page, SQUARE)
     for (const [text, keys, wanted] of [['abcd', ['down', 'down', 'right', 'right', 'left'], 'r0c0 r0c1 r1c0 r1c1 r2c0 r2c1'], ['cdef', ['up', 'up', 'left', 'down'], 'r1c0 r1c1 r2c0 r2c1']]) {
@@ -359,6 +433,7 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
   })
   await check('cell selection: the Pages view, the keys', async () => { await view(true); await runKeys(page) })
   await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
+  await check('cell selection: the Pages view, cells copied and pasted', async () => { await view(true); await runPastes(page) })
   await check('cell selection: a cell over two pages is one step', async () => {
     await view(true)
     const wrong = [], first = blockOf(OVER)
@@ -430,17 +505,18 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
     if (new Set(Object.values(costs)).size !== 1) throw new Error(`the rows gone over grow with the table: ${JSON.stringify(costs)}`)
   })
   await check('cell selection: a window of its own', async () => {
-    const opened = page.context().waitForEvent('page', { timeout: 60_000 })
     await page.evaluate((name) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.title === name); tabStore.moveTabToWindow(tab.id, null) }, path.basename(file))
-    const other = await opened
-    await other.addLocatorHandler(other.locator('.service-banner'), () => other.locator('.service-banner .service-banner-close').click())
-    await other.locator('[data-fast-doc-view-text-root]').first().waitFor({ timeout: 60_000 })
-    await waitFor('its index', async () => (await state())?.isIndexComplete === true && (await state()).blockCount > 10, 60_000)
-    await view(false)
-    await other.evaluate(installTools)
-    await other.bringToFront()
-    await runKeys(other, cases.filter((_, i) => i % 5 === 0))
-    await runDrags(other)
-    await runEdits(other)
+    await waitFor('the window', () => page.evaluate(() => window.__khTest.allHostWindows().some((one) => one !== window && one.document.querySelector('[data-fast-doc-view-text-root]'))), 60_000)
+    await inWindowOfApp({ connectAgain, waitFor }, 'the notebook\'s window', () => !!document.querySelector('[data-fast-doc-view-text-root]'), async (other) => {
+      await other.addLocatorHandler(other.locator('.service-banner'), () => other.locator('.service-banner .service-banner-close').click())
+      await waitFor('its index', async () => (await state())?.isIndexComplete === true && (await state()).blockCount > 10, 60_000)
+      await view(false)
+      await other.evaluate(installTools)
+      await other.bringToFront()
+      await runKeys(other, cases.filter((_, i) => i % 5 === 0))
+      await runDrags(other)
+      await runEdits(other)
+      await runPastes(other)
+    })
   })
 }

@@ -11,13 +11,13 @@
  * SwTransferable::PasteUnformatted).
  *
  * Walked once, linear in the HTML: block elements end a paragraph, <br> is a line break ('\n', as the editor's Shift+Enter),
- * table cells are joined by a tab, white space collapses as HTML shows it (not inside <pre> / white-space: pre).
+ * table cells are joined by a tab (`pasteTableOf` reads a table that comes first as one, for a paste in a table), white space collapses as HTML shows it (not inside <pre> / white-space: pre).
  * Headings h1-h6 are Word's heading 1-6; every other style comes by its class (fastDocViewPasteStyles.ts). List items keep their list: an <li> its parent <ul> (bullets) / <ol> (numbers) at its
  * nesting depth, and Word's own list paragraphs (`mso-list: lN levelM lfoK`, their label in a `mso-list: Ignore` span that is
  * not text) by the label's look - the service makes them docx lists.
  */
 import { declaration, readPasteStyleSheet, type PasteStyleSheet } from './fastDocViewPasteStyles'
-import type { FastDocViewHighlight, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyle } from '@/webview-host/notebooksApi'
+import type { FastDocViewHighlight, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyle, FastDocViewPastedTable } from '@/webview-host/notebooksApi'
 
 export type FastDocViewPasteOption = 'keepSource' | 'merge' | 'textOnly'
 
@@ -150,10 +150,16 @@ function msoListLevel(style: string | null): number | null {
   return level ? Math.min(8, Math.max(0, Number(level[1]) - 1)) : 0
 }
 
+const BASE_LOOK: RunLook = { bold: false, italic: false, underline: false, pre: false }
+
 /** The clipboard HTML as paragraphs of runs (each with its whole look); empty when it holds no text. */
 export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
+  return paragraphsIn(document.body ?? document.documentElement, BASE_LOOK, readPasteStyleSheet(document, cssColorToHex), null)
+}
+
+/** What is in `scope` as paragraphs. `onTable`: a table in it is given to it, at its place among them, and is not read; null: its cells are read as text. */
+function paragraphsIn(scope: Element, base: RunLook, sheet: PasteStyleSheet, onTable: ((table: Element, look: RunLook, paragraphs: PasteParagraph[]) => void) | null): PasteParagraph[] {
   const paragraphs: PasteParagraph[] = []
-  const sheet = readPasteStyleSheet(document, cssColorToHex)
   let current: PasteParagraph = { runs: [] }
   let open = false            // the current paragraph holds something (text, a <br>)
   let pendingSpace = false    // collapsed white space waiting for the next text in the paragraph
@@ -213,6 +219,7 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
     const tabs = tag === 'SPAN' ? Number(declaration(element.getAttribute('style') ?? '', 'mso-tab-count') ?? 0) : 0
     if (tabs > 0) { addWaitingSpace(own); add('\t'.repeat(Math.min(tabs, 100)), own); return }
     if (tag === 'BR') { add('\n', look); pendingSpace = false; return }
+    if (tag === 'TABLE' && onTable) { endParagraph(); onTable(element, own, paragraphs); return }
     if (tag === 'TD' || tag === 'TH') {
       if (element.previousElementSibling) { add('\t', look); pendingSpace = false } // an empty cell keeps its tab: the columns stay
       for (const child of element.childNodes) walk(child, own, style, list, depth)
@@ -249,9 +256,7 @@ export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
       endParagraph(empty)
     }
   }
-  const body = document.body ?? document.documentElement
-  const base: RunLook = { bold: false, italic: false, underline: false, pre: false }
-  for (const child of body.childNodes) walk(child, base, undefined, undefined, 0)
+  for (const child of scope.childNodes) walk(child, base, undefined, undefined, 0)
   endParagraph()
   // a trailing line break left by the last block (Word ends its fragment with one) is not a paragraph's text
   for (const paragraph of paragraphs) {
@@ -274,10 +279,111 @@ function sameLook(a: RunLook, b: RunLook): boolean {
   return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.color === b.color && a.highlight === b.highlight && a.halfPoints === b.halfPoints
 }
 
+/** A table of the clipboard. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it. */
+export interface PasteTable { rows: { before: number; cells: PasteCell[] }[] }
+interface PasteCell { span: number; isCovered: boolean; content: (PasteParagraph | PasteTable)[] }
+
+/**
+ * The table the clipboard HTML begins with, for a paste in a table (LibreOffice fecopy.cxx SwFEShell::Paste asks its first node), and whether anything comes after it; null: it begins
+ * with something else, a table's caption too (LibreOffice reads that as a paragraph before it).
+ */
+export function pasteTableOf(document: Document): { table: PasteTable; isAll: boolean } | null {
+  const sheet = readPasteStyleSheet(document, cssColorToHex)
+  const isShown = (node: Node) => node.nodeType === 3 ? /[^\t\n\r\f ]/.test((node as Text).data) : node.nodeType === 1 && !SKIPPED_TAGS.has((node as Element).tagName.toUpperCase())
+  let scope: Element = document.body ?? document.documentElement, look: RunLook = BASE_LOOK, isAll = true
+  for (;;) {
+    const shown = [...scope.childNodes].filter(isShown), first = shown[0]
+    if (first?.nodeType !== 1) return null
+    const element = first as Element, tag = element.tagName.toUpperCase()
+    const own = lookOf(element, look, sheet)
+    if (!own || (tag !== 'TABLE' && !element.querySelector('table')) || /^(P|H[1-6]|LI|UL|OL|TD|TH|TR)$/.test(tag)) return null
+    // (the line break or empty paragraph a program ends its copy with is nothing)
+    if (shown.slice(1).some((node) => node.textContent!.trim() || (node.nodeType === 1 && ((node as Element).tagName === 'TABLE' || (node as Element).querySelector('table'))))) isAll = false
+    if (tag === 'TABLE') {
+      const table = element.querySelector(':scope > caption')?.textContent?.trim() ? null : tableOf(element, own, sheet)
+      return table && { table, isAll }
+    }
+    [scope, look] = [element, own]
+  }
+}
+
+/** Word's own mark of the room before or after a row that has fewer columns (w:gridBefore, w:gridAfter): no cell. Our copy has it too (DocxClipboardHtml.AddTable). */
+const isPlaceholder = (cell: Element) => /mso-cell-special\s*:\s*placeholder/i.test(cell.getAttribute('style') ?? '')
+/** The most columns and rows a cell is over (HTML's own limits: colspan 1000, rowspan 65534). */
+const spanOf = (cell: Element, name: 'colspan' | 'rowspan', most: number) => Math.min(most, Math.max(1, parseInt(cell.getAttribute(name) ?? '1', 10) || 1))
+
+/** A table's rows and cells by HTML's grid (a cell stands in the first column no cell from above is over); null: it has none. */
+function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet): PasteTable | null {
+  const rows: PasteTable['rows'] = []
+  /** The cells from above that go on: from which column, over how many, for how many rows more. */
+  let hanging: { column: number; span: number; left: number }[] = []
+  for (const row of (element as HTMLTableElement).rows) {
+    const part = row.parentElement === element ? look : lookOf(row.parentElement!, look, sheet), own = part && lookOf(row, part, sheet)
+    if (!own) continue
+    const cells: (PasteCell & { column: number; isGap?: true })[] = hanging.map(({ column, span }) => ({ column, span, isCovered: true, content: [] }))
+    const next = hanging.map((one) => ({ ...one, left: one.left - 1 }))
+    let column = 0
+    for (const cell of row.cells) {
+      const cellLook = lookOf(cell, own, sheet)
+      if (!cellLook) continue
+      for (let over; (over = hanging.find((one) => one.column <= column && column < one.column + one.span));) column = over.column + over.span
+      const span = spanOf(cell, 'colspan', 1000), down = spanOf(cell, 'rowspan', 65534)
+      if (isPlaceholder(cell)) cells.push({ column, span, isCovered: false, content: [], isGap: true })
+      else {
+        cells.push({ column, span, isCovered: false, content: contentOf(cell, cellLook, sheet) })
+        if (down > 1) next.push({ column, span, left: down - 1 })
+      }
+      column += span
+    }
+    hanging = next.filter((one) => one.left > 0).sort((one, other) => one.column - other.column)
+    cells.sort((one, other) => one.column - other.column)
+    while (cells.at(-1)?.isGap) cells.pop()
+    while (cells[0]?.isGap) cells.shift()
+    // what is missing between two cells holds its place
+    const full: PasteCell[] = []
+    let at = cells[0]?.column ?? 0
+    for (const { column: start, span, isCovered, content } of cells) {
+      if (start > at) full.push({ span: start - at, isCovered: false, content: [] })
+      full.push({ span, isCovered, content })
+      at = start + span
+    }
+    rows.push({ before: cells[0]?.column ?? 0, cells: full })
+  }
+  return rows.some((row) => row.cells.length) ? { rows } : null
+}
+/** A cell's paragraphs and the tables in it, in order. */
+function contentOf(cell: Element, look: RunLook, sheet: PasteStyleSheet): PasteCell['content'] {
+  const tables: { at: number; table: PasteTable }[] = []
+  const { highlight: _shading, ...text } = look      // (a cell's background is its shading, not its text's highlight)
+  const paragraphs = paragraphsIn(cell, text, sheet, (element, own, before) => { const table = tableOf(element, own, sheet); if (table) tables.push({ at: before.length, table }) })
+  const content: PasteCell['content'] = [...paragraphs]
+  for (const { at, table } of tables.reverse()) content.splice(at, 0, table)
+  return content
+}
+
+/** The table as one rich paste's, as `pastedParagraphs`. */
+export function pastedTable(table: PasteTable, option: Exclude<FastDocViewPasteOption, 'textOnly'>): FastDocViewPastedTable {
+  const paragraph = pastedAs(option)
+  const given = ({ rows }: PasteTable): FastDocViewPastedTable => ({
+    rows: rows.map(({ before, cells }) => ({
+      ...(before && { before }),
+      cells: cells.map(({ span, isCovered, content }) => ({
+        ...(span > 1 && { span }), ...(isCovered && { isCovered }),
+        content: content.map((one) => 'rows' in one ? { table: given(one) } : { paragraph: paragraph(one) }),
+      })),
+    })),
+  })
+  return given(table)
+}
+
 /** The paragraphs as one rich paste's: Keep Source Formatting (every property, styles) or Merge Formatting (emphasis only). */
 export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<FastDocViewPasteOption, 'textOnly'>): FastDocViewPastedParagraph[] {
+  return paragraphs.map(pastedAs(option))
+}
+/** What turns the paragraphs of one paste, in order, to what is sent. */
+function pastedAs(option: Exclude<FastDocViewPasteOption, 'textOnly'>): (paragraph: PasteParagraph) => FastDocViewPastedParagraph {
   const sent = new Set<FastDocViewPastedStyle>()       // a style's look goes once, with its first paragraph
-  return paragraphs.map((paragraph) => {
+  return (paragraph) => {
     const runs: FastDocViewPastedRun[] = paragraph.runs.map(({ text, look }) => {
       if (option === 'merge') {
         const run: FastDocViewPastedRun = { text }
@@ -302,7 +408,7 @@ export function pastedParagraphs(paragraphs: PasteParagraph[], option: Exclude<F
     const style = brought && !sent.has(brought) ? { style: brought } : {}
     if (brought) sent.add(brought)
     return { runs, styleId: paragraph.style?.id ?? 'Normal', ...style, ...list }
-  })
+  }
 }
 
 /** The paragraphs' plain lines (Keep Text Only, and the lines a rich paste's texts make). */

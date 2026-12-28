@@ -84,6 +84,15 @@ export interface FastDocViewEditingSession {
   openFailed?(): void
 }
 
+/** A paste that was made. */
+export interface FastDocViewPasteMade {
+  /** What it was put over. */
+  over: [{ block: number; offset: number }, { block: number; offset: number }]
+  /** It went in as cells of a table; `cellsLeftOut`: those there was no column for. */
+  isOfCells?: boolean
+  cellsLeftOut?: number
+}
+
 export interface FastDocViewEditorHooks {
   shapeOf: (action: FastDocViewEditAction) => { before: number; last: number }
   beforeRedraw: () => void

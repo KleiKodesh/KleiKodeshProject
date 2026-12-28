@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { cssColorToHex, htmlToPasteParagraphs, pastedParagraphs, pasteParagraphLines } from './fastDocViewPasteHtml'
+import { cssColorToHex, htmlToPasteParagraphs, pastedParagraphs, pastedTable, pasteParagraphLines, pasteTableOf, type PasteTable } from './fastDocViewPasteHtml'
 
 const parse = (html: string) => htmlToPasteParagraphs(new DOMParser().parseFromString(html, 'text/html'))
 
@@ -91,5 +91,49 @@ span.a2 {mso-style-name:"char";color:#00B050;}
     expect(cssColorToHex('rgb(192, 0, 0)')).toBe('C00000')
     expect(cssColorToHex('#f00')).toBe('FF0000')
     expect(cssColorToHex('rgba(0, 0, 0, 0)')).toBeNull()
+  })
+})
+
+describe('pasteTableOf', () => {
+  const read = (html: string) => pasteTableOf(new DOMParser().parseFromString(html, 'text/html'))
+  /** Rows by /, cells by |, paragraphs by commas, a table in braces; [2] over two columns, ^ covered from above, <1 columns left out before. */
+  const short = ({ rows }: PasteTable): string => rows.map(({ before, cells }) => (before ? `<${before} ` : '') + cells.map(({ span, isCovered, content }) =>
+    (span > 1 ? `[${span}]` : '') + (isCovered ? '^' : '') + content.map((one) => 'rows' in one ? `{${short(one)}}` : one.runs.map((run) => run.text).join('')).join()).join('|')).join('/')
+  const tableOf = (html: string) => { const table = read(html); return table && short(table.table) }
+
+  for (const [name, html, wanted] of [
+    ['rows and cells', '<table><tr><td>a</td><td>b</td></tr><tr><td><p>c</p><p>d</p></td><td></td></tr></table>', 'a|b/c,d|'],
+    ['wide and tall cells', '<table><tr><td colspan=2>a</td><td rowspan=2>b</td></tr><tr><td>c</td><td>d</td></tr></table>', '[2]a|b/c|d|^'],
+    ['a tall cell first', '<table><tr><td rowspan=3>a</td><td>b</td></tr><tr><td>c</td></tr><tr><td>d</td></tr></table>', 'a|b/^|c/^|d'],
+    ['a tall and wide one', '<table><tr><td rowspan=2 colspan=2>a</td><td>b</td></tr><tr><td>c</td></tr></table>', '[2]a|b/[2]^|c'],
+    ['room before and after a row', '<table><tr><td>a</td><td>b</td></tr><tr><td style="mso-cell-special:placeholder;border:none"></td><td>c</td></tr><tr><td>d</td><td style="mso-cell-special: placeholder">&nbsp;</td></tr></table>', 'a|b/<1 c/d'],
+    ['head, body and foot, in the order drawn', '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>b</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>', 'h/b/f'],
+    ['a table in a cell, between its paragraphs', '<table><tr><td><p>a</p><table><tr><td>x</td><td>y</td></tr></table><p>b</p></td></tr></table>', 'a,{x|y},b'],
+    ['in divs, past styles and comments', '<html><head><style>td{color:red}</style></head><body><!--StartFragment--><style>p{}</style>\n<div dir=rtl><div><table><tr><td>a</td></tr></table></div></div><!--EndFragment--></body></html>', 'a'],
+  ] as const) it(name, () => { expect(tableOf(html)).toBe(wanted) })
+
+  it('null where it does not begin with a table', () => {
+    for (const html of ['', '<p>a</p>', '<p>a</p><table><tr><td>b</td></tr></table>', 'a<table><tr><td>b</td></tr></table>', '<table></table>', '<table><caption>c</caption><tr><td>a</td></tr></table>', '<ul><li><table><tr><td>a</td></tr></table></li></ul>'])
+      expect(read(html), html).toBeNull()
+  })
+
+  it('says whether anything follows', () => {
+    const table = '<table><tr><td>a</td></tr></table>'
+    for (const after of ['', '<br>', '<p>&nbsp;</p>', '<p class=MsoNormal><o:p>&nbsp;</o:p></p>\n']) expect(read(table + after)?.isAll, after).toBe(true)
+    for (const after of ['<p>b</p>', 'b', table, `<div>${table}</div>`]) expect(read(table + after)?.isAll, after).toBe(false)
+    expect(read(`<div>${table}</div><p>b</p>`)?.isAll).toBe(false)
+  })
+
+  it('the looks: a cell\'s background is not its text\'s highlight, a row\'s bold is its text\'s', () => {
+    const { table } = read('<table><tr style="font-weight:bold"><td style="background:#ffff00">a<span style="background:#ffff00">b</span></td></tr></table>')!
+    const runsOf = (option: 'keepSource' | 'merge') => pastedTable(table, option).rows[0]!.cells[0]!.content.flatMap((one) => 'paragraph' in one ? one.paragraph.runs : [])
+    expect(runsOf('keepSource').map(({ text, bold, highlight }) => ({ text, bold, highlight }))).toEqual([{ text: 'a', bold: true, highlight: undefined }, { text: 'b', bold: true, highlight: 'yellow' }])
+    expect(runsOf('merge').map((run) => run.text).join('')).toBe('ab')
+  })
+
+  it('what is sent leaves out what is as usual', () => {
+    const { table } = read('<table><tr><td rowspan=2>a</td><td colspan=2>b</td></tr><tr><td>c</td><td>d</td></tr></table>')!
+    const sent = pastedTable(table, 'merge').rows.map((row) => ({ ...row, cells: row.cells.map(({ content, ...cell }) => ({ ...cell, of: content.length })) }))
+    expect(sent).toEqual([{ cells: [{ of: 1 }, { span: 2, of: 1 }] }, { cells: [{ isCovered: true, of: 0 }, { of: 1 }, { of: 1 }] }])
   })
 })

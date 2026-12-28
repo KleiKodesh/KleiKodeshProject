@@ -227,6 +227,11 @@ export function useFastDocViewCellSelection(options: {
     const here = now?.from && now.to ? inOneTable(now.from, now.to) : null
     return !!here && (here !== now!.to || (crossed === now!.from && !now!.selection.isCollapsed))
   }
+  /** Whether one whole cell is selected, as a cell and not as its text: a copy is a table of it. */
+  function isOneCell(): boolean {
+    const now = crossed && ends()
+    return !!now && now.from === crossed && !!now.to && !now.selection.isCollapsed && inOneTable(now.from!, now.to) === now.to
+  }
   function lastCellOf(table: HTMLTableElement): Cell | null {
     const row = [...table.children].at(-1)?.lastElementChild as Row | null
     for (let column = edgesOf(table).length - 2; row && column >= 0; column--) { const cell = cellAt(row, column); if (cell) return cell }
@@ -243,6 +248,8 @@ export function useFastDocViewCellSelection(options: {
     const table = to.closest('table')!, first = cellAt(table.querySelector('tr')!, 0) ?? table.querySelector<Cell>('td:not(.grid-gap), th')!, end = lastCellOf(table)
     const text = textOf(to)
     if (from === to && text && !(isAtEdge(to, rangeEnd(now.selection, false), false) && isAtEdge(to, rangeEnd(now.selection, true), true) && !(now.selection.isCollapsed && to.textContent !== ''))) return text
+    // a table of one cell: that cell, as one
+    if (first === end && from === end && crossed !== from && text) { crossed = from; draw(); return text }
     const isWholeTable = end && ((from === first && to === end) || (from === end && to === first))
     if (!isWholeTable && end && first !== end) {
       const start = textOf(first), stop = textOf(end)
@@ -339,5 +346,5 @@ export function useFastDocViewCellSelection(options: {
   watch(options.host, () => { redraws.disconnect(); isWatching = false; drawn.clear(); crossed = last = entered = before = null })
   onScopeDispose(() => redraws.disconnect())
 
-  return { isOverCells, isOver, keepEnds, step, textEdge, allStep, draw, /** Rows gone over to draw, so far (the live check counts them). */ rowsDrawn: () => visits }
+  return { isOverCells, isOver, isOneCell, keepEnds, step, textEdge, allStep, draw, /** Rows gone over to draw, so far (the live check counts them). */ rowsDrawn: () => visits }
 }

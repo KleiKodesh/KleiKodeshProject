@@ -1267,7 +1267,7 @@ describe('an IME that runs while something else is done', () => {
 
   it('an undo right after a letter and the first of a word: it takes the letter back, never the step before it', async () => {
     const t = setUp(['אב', '1234'])
-    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.editor.pasteContent(['קר'], undefined, [{ block: 0, offset: 2 }, { block: 0, offset: 2 }])
     await t.idle()
     t.caretAt(1, 2)
     typeKey(t, 'x')
@@ -1286,7 +1286,7 @@ describe('an IME that runs while something else is done', () => {
 
   it('the same with another view\'s edit before the word ends (live run 51685044387)', async () => {
     const t = setUp(['אב', '1234'])
-    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.editor.pasteContent(['קר'], undefined, [{ block: 0, offset: 2 }, { block: 0, offset: 2 }])
     await t.idle()
     t.caretAt(1, 2)
     typeKey(t, 'x')
@@ -1325,7 +1325,7 @@ describe('an IME that runs while something else is done', () => {
 
   it('undo pressed while a word is composed on its own: the word alone goes, no step before it is taken back', async () => {
     const t = setUp(['אב', '1234'])
-    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.editor.pasteContent(['קר'], undefined, [{ block: 0, offset: 2 }, { block: 0, offset: 2 }])
     await t.idle()
     t.caretAt(1, 2)
     t.ime.start()
@@ -2202,7 +2202,7 @@ describe('a word and what else goes on, one by one', () => {
     t.ime.start()
     t.ime.draws('נ')
     await t.editor.flush()
-    await t.editor.pasteContent(['p'], undefined, { block: 0, offset: 0 })
+    await t.editor.pasteContent(['p'], undefined, [{ block: 0, offset: 0 }, { block: 0, offset: 0 }])
     await soon(30)
     t.ime.end('נס')
     await t.idle()

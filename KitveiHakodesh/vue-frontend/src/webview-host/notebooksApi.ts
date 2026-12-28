@@ -23,6 +23,8 @@ export interface FastDocViewEditResult {
   selectionStartOffset?: number | null
   /** The edit was over cells of a table: the caret goes to `caretOffset` of `caretBlock`, not to the end of what was put in */
   isOfCells?: boolean
+  /** 'pasteTable': copied cells there was no column for */
+  cellsLeftOut?: number
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -135,8 +137,11 @@ export type FastDocViewEditAction =
   /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the character there, as long as the document says it is. `deletedLength` tells how much text went: 0 for such a field. */
   | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
+  /** isCut: a cut of every cell of a table takes the table (LibreOffice). isCell: the range is one cell, selected as a cell */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean; isCut?: boolean; isCell?: boolean }
+  /** the cells a clipboard begins with, pasted in a table: over its cells from the place on, or over the selected ones (LibreOffice); one undo step. The result says what was left out and what is selected again */
+  | { action: 'pasteTable'; block: number; offset: number; endBlock: number; endOffset: number; table: FastDocViewPastedTable; ofSelection?: boolean; pointIsStart?: boolean }
   /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
   | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
@@ -291,6 +296,13 @@ export interface FastDocViewPastedParagraph {
   listKind?: 'bullet' | 'number'
   listLevel?: number
 }
+
+/** A copied table, or copied cells of one. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it, it holds nothing. */
+export interface FastDocViewPastedTable {
+  rows: { before?: number; cells: { span?: number; isCovered?: boolean; content: FastDocViewPastedBlock[] }[] }[]
+}
+/** A paragraph in a pasted cell, or a table there. */
+export type FastDocViewPastedBlock = { paragraph: FastDocViewPastedParagraph } | { table: FastDocViewPastedTable }
 
 /** A paragraph style a paste brings: its Word name and what of its look differs from Normal's (twips, half-points, RRGGBB; alignment as w:jc). */
 export interface FastDocViewPastedStyle {
@@ -597,7 +609,7 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
  * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
  * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
+export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 

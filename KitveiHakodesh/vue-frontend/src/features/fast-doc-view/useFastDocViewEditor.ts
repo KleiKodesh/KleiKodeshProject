@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_DOCUMENT_EDGE, isEditRefused, NO_EDIT_HISTORY,
-  type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewRunFormat,
+  type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewPastedTable, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
@@ -35,7 +35,7 @@ import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession, type FastDocViewPasteMade } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
@@ -59,7 +59,7 @@ import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFa
  * `isEmptied`: an end of a selection whose letters an edit before took out: a caret for what is put in, nothing for a delete or a cut to take.
  * `isBefore`: the caret moves counted of what waits and was put behind it, at the same offset since another view took out the letters between: that goes in behind it still.
  */
-interface Place { /** A selection's start, its caret there: it was moved backwards. */ isPoint?: true; isEmptied?: true; told?: { change: UntoldChange; block: number; offset: number }; sides?: CaretSides; block: number; offset: number; fields?: number; drawn?: DrawnText; isDocumentEdge?: true; inModel?: true; shown?: string; isLost?: true | 'unlessSame'; isKept?: true; from?: Place; isBefore?: ReadonlySet<number> }
+interface Place { /** A selection's start, its caret there: it was moved backwards. */ isPoint?: true; /** A selection's start: it is one cell of a table, selected as a cell. */ isCell?: true; isEmptied?: true; told?: { change: UntoldChange; block: number; offset: number }; sides?: CaretSides; block: number; offset: number; fields?: number; drawn?: DrawnText; isDocumentEdge?: true; inModel?: true; shown?: string; isLost?: true | 'unlessSame'; isKept?: true; from?: Place; isBefore?: ReadonlySet<number> }
 interface CaretSides { backward?: [Place, Place]; forward: [Place, Place] }
 /** A virtual selection's end: a place, or the document's own start / end (found when needed). */
 type Edge = Place | 'documentStart' | 'documentEnd'
@@ -68,7 +68,8 @@ type TypingKind = 'insert' | 'delete'
  * Fields of a one-paragraph "text" edit besides its place and text: a caret format, a continued typing step. `ofSelection` (a "replace"
  * too): the range was selected, not taken beside a caret (Backspace, Delete, an autocorrection), so its undo selects it again.
  */
-type TypedTextFields = FastDocViewRunFormat & { continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean }
+/** `isPasted`: over cells the text goes into every one (LibreOffice fecopy.cxx SwFEShell::Paste), a typed one into the later alone: only a "replace" says so. */
+type TypedTextFields = FastDocViewRunFormat & { continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean; isPasted?: boolean }
 /** A virtual selection: its ends, and the DOM selection drawn for it (the mounted part). */
 type VirtualSelection = {
   start: Edge; end: Edge; shown: { start: [Node, number]; end: [Node, number]; inside: Node[] } | null
@@ -271,7 +272,7 @@ export function useFastDocViewEditor(options: {
     const start = placeOf(range.startContainer, range.startOffset, keepsDrawing && !range.collapsed)
     if (range.collapsed) return start ? [start, { ...start }] : null      // one place, read once
     const end = placeOf(range.endContainer, range.endOffset, keepsDrawing) ?? (start ? bodyEndBefore(range.endContainer) : null)
-    return start && end ? [isSelectedBackward() ? { ...start, isPoint: true } : start, end] : null
+    return start && end ? [{ ...start, ...(isSelectedBackward() && { isPoint: true }), ...(cells.isOneCell() && { isCell: true }) }, end] : null
   }
 
   /**
@@ -779,7 +780,7 @@ export function useFastDocViewEditor(options: {
    * [start, end) becomes `lines`: within one paragraph one "text" edit, else one "replace" from end to end - only the two
    * ends are checked (the blocks between need not be mounted; the service checks them).
    */
-  async function replaceLines(start: Place, end: Place, lines: string[], paragraphs?: FastDocViewPastedParagraph[], { ofSelection, ...typed }: TypedTextFields = {}): Promise<Place> {
+  async function replaceLines(start: Place, end: Place, lines: string[], paragraphs?: FastDocViewPastedParagraph[], { ofSelection, isPasted, ...typed }: TypedTextFields = {}): Promise<Place> {
     const waited: WaitingRange = { places: [start, end] }
     waiting.add(waited)      // moved with what other views do while its paragraphs are read
     try {
@@ -789,7 +790,7 @@ export function useFastDocViewEditor(options: {
       const selection = ofSelection ? ofSelected(start, end) : {}
       const startsInTable = kindAt(start.block) === 'table'
       let made: FastDocViewEditResult | null = null
-      if (start.block === end.block && lines.length === 1 && !paragraphs && !takesEdge) {
+      if (start.block === end.block && lines.length === 1 && !paragraphs && !takesEdge && !(isPasted && startsInTable && !isNothing(start, end))) {
         if (end.offset > start.offset || lines[0]!.length > 0)
           made = await editHere({ action: 'text', block: start.block, offset: start.offset, length: end.offset - start.offset, text: lines[0]!, ...typed, ...selection })
       } else {
@@ -835,7 +836,7 @@ export function useFastDocViewEditor(options: {
 
   /** Pasted text as plain lines over [start, end), the selection: a vertical tab / form feed breaks a line; other control characters but the tab dropped. */
   function insertLines(start: Place, end: Place, text: string): Promise<Place> {
-    return replaceLines(start, end, pastedTextLines(text), undefined, { ofSelection: true })
+    return replaceLines(start, end, pastedTextLines(text), undefined, { ofSelection: true, isPasted: true })
   }
 
   // ---- Lists while typing (the keys of a list item; a marker typed as text) ----
@@ -4353,7 +4354,7 @@ export function useFastDocViewEditor(options: {
    */
   function copySelection(): Promise<boolean | null> {
     const captured = captureSelection()
-    if (!captured || (!captured.selected && captured.places![0].block === captured.places![1].block && !isSelectionOverRows())) return Promise.resolve(null)
+    if (!captured || (!captured.selected && captured.places![0].block === captured.places![1].block && !isSelectionOverRows() && !cells.isOver())) return Promise.resolve(null)
     return copyCaptured(captured)
   }
 
@@ -4486,7 +4487,10 @@ export function useFastDocViewEditor(options: {
       await write()
       written()
       const [start, end] = cut.places!
-      const action = replacingAction(start, end, '', { ofSelection: true })
+      // (in a table the service says whether it is all of it: then the table goes)
+      const action: FastDocViewEditAction = start.block === end.block && kindAt(start.block) === 'table'
+        ? { action: 'replace', block: start.block, offset: replacedOffset(start), endBlock: end.block, endOffset: replacedOffset(end), lines: [''], ...ofSelected(start, end), isCut: true, ...(start.isCell && { isCell: true }) }
+        : replacingAction(start, end, '', { ofSelection: true })
       if (isChanged()) throw new FastDocViewTextChanged()
       caret = { places: [{ ...start }, { ...start }], isLoose: true }
       waiting.add(caret)
@@ -4510,7 +4514,7 @@ export function useFastDocViewEditor(options: {
    * `cut`: refused where deleting the range would be.
    */
   async function selectionForClipboard(from: Place, to: Place, cut = false): Promise<() => Promise<void>> {
-    const { start, end, sides } = await copyEnds(from, to)
+    const { start, end, sides } = await clipboardEnds(from, to)
     const [text, html] = await Promise.all([
       session.selectionText(start.block, start.offset, end.block, end.offset, cut ? { ...sides, ...cutOffsets(from, to) } : sides),
       session.selectionHtml?.(start.block, start.offset, end.block, end.offset, sides) ?? Promise.resolve(''),
@@ -4542,6 +4546,11 @@ export function useFastDocViewEditor(options: {
     if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || !selectionPlaces() || hasDrawn()) event.preventDefault()
   }
 
+  /** What is asked for the clipboard: the ends in the file (copyEnds), and whether they are one cell. */
+  async function clipboardEnds(from: Place, to: Place): ReturnType<typeof copyEnds> {
+    const ends = await copyEnds(from, to)
+    return from.isCell ? { ...ends, sides: { ...ends.sides, isCell: true } } : ends
+  }
   const cutOffsets = (start: Place, end: Place) => ({ cutOffset: replacedOffset(start), cutEndOffset: replacedOffset(end) })
 
   /**
@@ -4554,7 +4563,7 @@ export function useFastDocViewEditor(options: {
     if (virtual) return false
     const places = selectionPlaces(false)
     if (!places) return true
-    if (places[0].block !== places[1].block || isSelectionOverRows()) return false
+    if (places[0].block !== places[1].block || isSelectionOverRows() || cells.isOver()) return false
     if (!cut || samePlace(places[0], places[1])) return true
     const element = blockElement(places[0].block)
     return !!element && !element.matches('.paged-block') && domText(element) === (typing?.block === places[0].block ? typing.text : textKnownHere(places[0].block))
@@ -4616,12 +4625,13 @@ export function useFastDocViewEditor(options: {
   /**
    * A paste the clipboard handler built (useFastDocViewClipboard; VS Code clipboardUtils.ts createClipboardPasteEvent ->
    * setHandled, the editor then makes the edit itself): `lines` over the selection (the virtual one too) or at `at`, one
-   * edit / one undo step, in its turn after the keys before it. `paragraphs`: a rich paste's runs and styles. Resolves with
-   * where the pasted text starts and ends (the paste options' place), null when nothing was pasted.
+   * edit / one undo step, in its turn after the keys before it. `paragraphs`: a rich paste's runs and styles; `table`: the cells
+   * it begins with, which are pasted instead where a table is. `at`: over these places of the text
+   * as the edits asked for before it leave it (another option: the undo). Null when nothing was pasted.
    */
-  function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: Place): Promise<[Place, Place] | null> {
+  function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: [Place, Place], table?: FastDocViewPastedTable): Promise<FastDocViewPasteMade | null> {
     userActs++
-    const asked = refusals, opens = at ? opensOfRow(at.block) : opensOf(virtual)
+    const asked = refusals, opens = at ? opensOfRow(at[0].block) : opensOf(virtual)
     // a key before it was refused meanwhile: what was selected is not
     const isLost = () => {
       if (asked === refusals) return false
@@ -4634,13 +4644,13 @@ export function useFastDocViewEditor(options: {
       const left = at ? null : leftPlaces()
       const selected = at || left ? null : virtualToTake()
       if (!at && !left) virtual = null
-      const places: [Place, Place] | null = at ? [at, at] : left ?? (selected ? null : placesNow())
+      const places: [Place, Place] | null = at ? null : left ?? (selected ? null : placesNow())
       const isBehind = !left && pendingInputs > 0
       run(async () => {
         if (isLost()) { resolve(null); return null }
         // behind an edit (an undo): where that edit left the caret, not what the drawing had selected at the press
         const model = isBehind && !at && !selected ? modelRangeFor(queuedMoves) : null
-        let range: [Place, Place] | null = model ?? (selected ? await rangeOf(selected) : places)
+        let range: [Place, Place] | null = model ?? (selected ? await rangeOf(selected) : at ? [{ ...at[0] }, { ...at[1] }] : places)
         range ??= modelRangeFor(queuedMoves) ?? (lastCaret && [lastCaret, lastCaret])
         if (!range) {
           console.warn('[FastDocView] a paste was dropped: the caret is not in the text')
@@ -4648,15 +4658,35 @@ export function useFastDocViewEditor(options: {
           return null
         }
         try {
-          const end = await replaceLines(range[0], range[1], lines, paragraphs, { ofSelection: true })
-          resolve([range[0], end])
+          const over: [Place, Place] = [{ ...range[0] }, { ...range[1] }]
+          if (table && range[0].block === range[1].block && kindAt(range[0].block) === 'table') {
+            const { caret, cellsLeftOut } = await pasteCells(range[0], range[1], table)
+            resolve({ over, isOfCells: true, cellsLeftOut })
+            return caret
+          }
+          const end = await replaceLines(range[0], range[1], lines, paragraphs, { ofSelection: true, isPasted: true })
+          resolve({ over })
           return end
         } catch (error) {
           resolve(null)
           throw error
         }
       }, false, { places, selected, isLoose: isBehind }, selected ? opensOf(selected) : opens)
-    }, false, undefined, at && { places: [at, at] }))
+    }))
+  }
+  /** Cells pasted in the table [start, end) is in (LibreOffice fecopy.cxx SwFEShell::Paste): the service knows which are filled, how many had no place, and what is selected again. */
+  async function pasteCells(start: Place, end: Place, table: FastDocViewPastedTable): Promise<{ caret: Place | null; cellsLeftOut: number }> {
+    const waited: WaitingRange = { places: [start, end] }
+    waiting.add(waited)
+    try {
+      ;[start, end] = await checkRange(start, end, waited)
+      const made = await editHere({ action: 'pasteTable', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, table, ...ofSelected(start, end) })
+      const caret = caretOverCells(made)
+      const from = caret && made.selectionStartBlock != null ? { from: { block: made.selectionStartBlock, offset: made.selectionStartOffset ?? 0, inModel: true as const } } : {}
+      return { caret: caret && { ...caret, ...from }, cellsLeftOut: made.cellsLeftOut ?? 0 }
+    } finally {
+      waiting.delete(waited)
+    }
   }
 
   /**
@@ -5349,7 +5379,7 @@ export function useFastDocViewEditor(options: {
         }
         return [start, end]
       }, async (start, end) => {
-        const text = await session.selectionText(start.block, start.offset, end.block, end.offset, { ...(await copyEnds(start, end)).sides, ...cutOffsets(start, end) })
+        const text = await session.selectionText(start.block, start.offset, end.block, end.offset, { ...(await clipboardEnds(start, end)).sides, ...cutOffsets(start, end) })
         return () => hostWindow.navigator.clipboard.writeText(text)
       })
     } catch (error) {
