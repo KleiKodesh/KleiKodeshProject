@@ -20,6 +20,10 @@ import { arraySearchSource } from '@/features/book-catalog/useBookCatalogSearch'
 import { useCatalogPageShell } from '@/features/book-catalog/useCatalogPageShell'
 import { useSearchIndexStatus, useLocalFileIndexBuildPolling } from '@/composables/useSearchIndexStatus'
 import { useUserSpace } from './useUserSpace'
+import { useUserSpaceIndexes } from './useUserSpaceIndexes'
+import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
+import { dismissToast, showToast } from '@/composables/useToast'
+import { logError } from '@/utils/errorLog'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -36,10 +40,10 @@ const paneNavigation = usePaneNavigation()
 const tabStore = useTabStore()
 const userSpaceStore = useUserSpaceStore()
 const { loaded: rootsLoaded, roots } = storeToRefs(userSpaceStore)
-const { ROOT, openFolderPath, pathKeys, restorePathKeys, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load } =
+const { ROOT, openFolderPath, pathKeys, restorePathKeys, path, treeItems, currentError, rootKeyOf, ensureLoaded, unload, unloadAll, enter, navigateTo, navigateToSibling, removeRoot, load, pathOf } =
   useUserSpace()
 
-const { userSpaceView: view } = storeToRefs(useSettingsStore())
+const { userSpaceView: view, userSpaceIndexLocationAsked } = storeToRefs(useSettingsStore())
 const isEmpty = computed(() => rootsLoaded.value && !ROOT.value.children.length)
 
 // "Add folder" closes the list of roots: the top level only (the tree always shows it), never inside a folder.
@@ -149,6 +153,7 @@ onMounted(() => {
     // Same notice as a folder the user picked that file search cannot reach.
     if (rejected.length > 0) notice.value = `${t('userSpace.folderNotSupported')} ${t(`userSpace.folderReason.${rejected[0]!.reason || 'notIndexedDrive'}`)}`
   })
+  void adoptIndexedFolders()
   void load()
   // The field only exists while showSearch is true, so swap it in before focusing.
   if (!openingFolder.value) openSearch()
@@ -227,7 +232,50 @@ async function addComputerFolder() {
     notice.value = `${t('userSpace.folderNotSupported')} ${t(`userSpace.folderReason.${check.reason || 'notIndexedDrive'}`)}`
     return
   }
-  if (!userSpaceStore.addComputerFolder(picked, check.volume)) notice.value = t('userSpace.alreadyAdded')
+  if (!userSpaceStore.addComputerFolder(picked, check.volume)) {
+    notice.value = t('userSpace.alreadyAdded')
+    return
+  }
+  // Adding does not index: a banner that goes away by itself offers it (the folder's own button stays).
+  await ensureIndexesLoaded()
+  if (indexesLoaded.value && !isIndexed(picked)) offerToast = showToast(t('userSpace.folderIndex.offer'), { duration: 10_000, onClick: () => void requestIndex(picked) })
+}
+
+/** The offer goes with the page: its click needs it. */
+let offerToast = 0
+onBeforeUnmount(() => { if (offerToast) dismissToast(offerToast) })
+
+// ── A folder's index: only an indexed folder is in the content search ──
+const { loaded: indexesLoaded, ensureLoaded: ensureIndexesLoaded, userIndexes, isIndexed, indexFolder, removeIndex, adoptIndexedFolders, indexesGoneWith, refresh: refreshIndexes } = useUserSpaceIndexes()
+const canIndex = (node: CategoryNode) => {
+  const folder = rootKeyOf(node) !== null ? pathOf(node) : undefined
+  return !!folder && indexesLoaded.value && !isIndexed(folder)
+}
+/** The folder waiting for the first index's question: where are the indexes kept? */
+const askingLocationFor = ref<string | null>(null)
+async function requestIndex(folder: string) {
+  if (!userIndexes.value.length && !userSpaceIndexLocationAsked.value) {
+    askingLocationFor.value = folder
+    return
+  }
+  try {
+    await indexFolder(folder)
+    showToast(t('userSpace.folderIndex.started'))
+  } catch (e) {
+    logError(`user space: index ${folder}`, e)
+    notice.value = `${t('userSpace.folderIndex.addFailed', { folder })}: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
+function onIndexFolder(node: CategoryNode) {
+  const folder = pathOf(node)
+  if (folder) void requestIndex(folder)
+  focusSearchInput()
+}
+function onLocationChosen() {
+  userSpaceIndexLocationAsked.value = true
+  const folder = askingLocationFor.value
+  askingLocationFor.value = null
+  if (folder) void requestIndex(folder)
 }
 function addWholeCatalog() {
   pickingFromCatalog.value = false
@@ -241,11 +289,11 @@ function addCatalogFolder(node: CategoryNode) {
 }
 
 // Remove: on a root's own row/card, shown on hover or keyboard highlight; asks first.
-const removing = ref<{ key: string; title: string } | null>(null)
+const removing = ref<{ key: string; title: string; hasIndex: boolean } | null>(null)
 const canRemove = (node: CategoryNode) => rootKeyOf(node) !== null
 function onRemoveFolder(node: CategoryNode) {
   const key = rootKeyOf(node)
-  if (key) removing.value = { key, title: node.title }
+  if (key) removing.value = { key, title: node.title, hasIndex: indexesGoneWith(key).length > 0 }
 }
 // Move: drag a root by its handle onto another root to change the order.
 function onMoveFolder(from: CategoryNode, to: CategoryNode) {
@@ -254,10 +302,30 @@ function onMoveFolder(from: CategoryNode, to: CategoryNode) {
   if (fromKey && toKey) userSpaceStore.move(fromKey, toKey)
   focusSearchInput()
 }
-function confirmRemove() {
-  if (removing.value) removeRoot(removing.value.key)
+async function confirmRemove() {
+  const key = removing.value?.key
   removing.value = null
   focusSearchInput()
+  if (!key) return
+  // The index first: a folder whose index could not be deleted stays in the list, so no index is left without its folder.
+  let busyToast = 0
+  try {
+    // Read afresh (the other page may have indexed it). Not known which index it has: removed now, the index would bring it back.
+    if (key.startsWith('computer:') && !(await refreshIndexes())) throw new Error(t('userSpace.folderIndex.statusUnknown'))
+    const gone = indexesGoneWith(key)
+    if (gone.length) busyToast = showToast(t('userSpace.folderIndex.removing'), { duration: 0 })
+    for (const folder of gone) {
+      const result = await removeIndex(folder)
+      if (result.deleteError) notice.value = t('userSpace.folderIndex.deleteLeft', { directory: result.directory })
+    }
+  } catch (e) {
+    logError(`user space: remove the index of ${key}`, e)
+    notice.value = `${t('userSpace.removeFailed')} ${e instanceof Error ? e.message : String(e)}`
+    return
+  } finally {
+    if (busyToast) dismissToast(busyToast)
+  }
+  removeRoot(key)
 }
 </script>
 
@@ -313,6 +381,9 @@ function confirmRemove() {
     <MessageBanner v-if="notice" class="notice" :message="notice" @dismiss="notice = null" />
     <div ref="contentRef" class="user-space-content" :class="{ 'is-opening': openingFolder, 'is-empty': isEmpty }">
       <LoadingAnimation v-if="!rootsLoaded" />
+      <FolderIndexLocationChoice v-else-if="askingLocationFor" location="userSpace" @chosen="onLocationChosen">
+        <button type="button" class="cancel-index" @click="askingLocationFor = null">{{ $t('components.cancel') }}</button>
+      </FolderIndexLocationChoice>
       <template v-else>
         <p v-if="isEmpty" class="empty">{{ $t('userSpace.empty') }}</p>
         <MessageBanner
@@ -327,6 +398,7 @@ function confirmRemove() {
           v-show="!isSearching || isEmpty"
           v-bind="activeViewProps"
           :can-remove="canRemove"
+          :can-index="canIndex"
           :add-item="addItem"
           @select-book="onSelectBook"
           @select-file="onSelectFile"
@@ -334,6 +406,7 @@ function confirmRemove() {
           @expand-folder="onExpandFolder"
           @collapse-folder="onCollapseFolder"
           @remove-folder="onRemoveFolder"
+          @index-folder="onIndexFolder"
           @move-folder="onMoveFolder"
           @add-folder="addComputerFolder"
         />
@@ -363,7 +436,7 @@ function confirmRemove() {
     <ConfirmDialog
       v-if="removing"
       :title="$t('userSpace.removeConfirm', { title: removing.title })"
-      :desc="$t('userSpace.removeConfirmDesc')"
+      :desc="$t(removing.hasIndex ? 'userSpace.removeConfirmDescIndexed' : 'userSpace.removeConfirmDesc')"
       @confirm="confirmRemove"
       @cancel="removing = null"
     />
@@ -371,6 +444,14 @@ function confirmRemove() {
 </template>
 
 <style scoped>
+.cancel-index {
+  align-self: center;
+  padding: 6px 12px;
+  color: var(--text-secondary);
+}
+.cancel-index:hover {
+  color: var(--text-primary);
+}
 .matches-grid {
   padding-inline: var(--page-gutter, 12px);
 }

@@ -959,6 +959,8 @@ export type FolderIndexState = {
   fmSidecarProblem: string
   /** False while the folder's drive is not connected: its files are hidden, not deleted. */
   connected?: boolean
+  /** The HebrewBooks folder's own index: that page's, not one of the user space's. */
+  isHebrewBooks?: boolean
   /** The user paused this index: no building until resumed. */
   paused?: boolean
 }

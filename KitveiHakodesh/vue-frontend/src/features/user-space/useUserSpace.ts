@@ -341,8 +341,10 @@ export function useUserSpace() {
   }
 
   function removeRoot(key: string) {
+    const step = path.value[1]
+    const isOpen = !!step && rootKeyByNode.get(step) === key
     store.remove(key)
-    setPath([ROOT.value])
+    if (isOpen) setPath([ROOT.value])   // the reader may be in another folder by now
   }
 
   /** A computer folder node's path on disk, or undefined for anything else. */

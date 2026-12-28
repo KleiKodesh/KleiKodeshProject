@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
 import { ref, computed, watch, markRaw } from 'vue'
-import { IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
+import { IconFolder20Filled, IconFolderSearch16Regular } from '@iconify-prerendered/vue-fluent'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import { extensionFolderIcon, extensionLibraryIcon } from '@/components/extensionLibraryIcons'
 import { isExtensionLibraryId } from '@/utils/extensionLibrary'
@@ -26,6 +26,8 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** UserSpace only: which folders offer to be indexed for content search. */
+  canIndex?: (node: CategoryNode) => boolean
   /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
   addItem?: { title: string; tooltip: string }
 }>()
@@ -36,6 +38,8 @@ const emit = defineEmits<{
   selectFile: [LocalFileItem, boolean?]
   /** UserSpace only: the remove action on a folder that canRemove allows. */
   removeFolder: [CategoryNode]
+  /** UserSpace only: the index action on a folder that canIndex allows. */
+  indexFolder: [CategoryNode]
   /** UserSpace only: a root dragged onto another root's place. */
   moveFolder: [CategoryNode, CategoryNode]
   /** UserSpace only: the add item was chosen. */
@@ -46,6 +50,7 @@ const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('move
 const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
 const FOLDER_ICON = markRaw(IconFolder20Filled)
+const INDEX_ICON = markRaw(IconFolderSearch16Regular)
 const ADD_ICON = markRaw(AddGlyph)
 const BOOK_ICON = markRaw(IconLibraryGradient)
 // the notebooks catalog: every book is a notebook
@@ -100,7 +105,10 @@ const cards = computed((): CardData[] =>
       : asNotebooks ? NOTEBOOK_ICON : isExtensionLibraryId(item.book.id) ? extensionLibraryIcon(item.book.id) : BOOK_ICON,
     color: item.kind === 'folder' ? documentIcon('folder').color : item.kind === 'file' ? fileIcon(item.file).color
       : asNotebooks ? NOTEBOOK.color : '#B5451B',
-    extraActions: item.kind === 'file' ? fileActions(item.file.path) : undefined,
+    extraActions: item.kind === 'file' ? fileActions(item.file.path)
+      : item.kind === 'folder' && props.canIndex?.(item.node)
+        ? [{ key: 'index', title: t('userSpace.folderIndex.activate'), icon: INDEX_ICON, run: () => emit('indexFolder', item.node) }]
+        : undefined,
     ...(item.kind === 'folder' && props.canRemove?.(item.node)
       ? { remove: () => emit('removeFolder', item.node), removeTitle: t('userSpace.removeRoot') }
       : {}),

@@ -8,14 +8,13 @@ import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useFolderIndexes } from './useFolderIndexes'
+import { useUserSpaceIndexes } from './useUserSpaceIndexes'
 import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
 import FolderIndexLocationRow from './FolderIndexLocationRow.vue'
-import { isSameOrUnder } from './folderSearchScope'
 
 /**
  * The user-space search page's "quick search / index management" tab: the folders with a full-text index (Core
- * UserSpaceFolderIndexes). Add one - a UserSpace computer root or any folder picked on the computer - see each one's live
+ * UserSpaceFolderIndexes; the HebrewBooks folder's is on its own page). Adding one puts the folder in the catalog too. Add one - a UserSpace computer root or any folder picked on the computer - see each one's live
  * build (the status stream: files, documents, failures, PDFs waiting for their text), and remove one.
  */
 const props = defineProps<{
@@ -24,7 +23,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { indexes, loaded, add, remove, isBuilding: building } = useFolderIndexes()
+const { userIndexes: indexes, loaded, isIndexed, indexFolder, removeIndex, isBuilding: building } = useUserSpaceIndexes()
 const { userSpaceIndexLocationAsked } = storeToRefs(useSettingsStore())
 /** Before the first index: where are the indexes kept? (asked once; changeable below at any time) */
 const askLocation = computed(() => loaded.value && !indexes.value.length && !userSpaceIndexLocationAsked.value)
@@ -32,7 +31,7 @@ const askLocation = computed(() => loaded.value && !indexes.value.length && !use
 const notice = ref<{ message: string; details?: string; severity: 'error' | 'warning' | 'info' } | null>(null)
 
 /** Roots not already inside an indexed folder. */
-const offeredRoots = computed(() => props.computerRoots.filter((root) => !indexes.value.some((s) => isSameOrUnder(root, s.folder))))
+const offeredRoots = computed(() => props.computerRoots.filter((root) => !isIndexed(root)))
 
 function errorText(e: unknown): string {
   return e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e)
@@ -41,7 +40,7 @@ function errorText(e: unknown): string {
 async function addFolder(folder: string) {
   notice.value = null
   try {
-    const added = await add(folder)
+    const added = await indexFolder(folder)
     if (!added.created) notice.value = { message: t('userSpace.folderIndex.alreadyIndexed', { folder: added.folder }), severity: 'info' }
   } catch (e) {
     logError(`folder indexes: add ${folder}`, e)
@@ -60,7 +59,7 @@ async function confirmRemove() {
   if (!folder) return
   notice.value = null
   try {
-    const result = await remove(folder)
+    const result = await removeIndex(folder)
     if (result.deleteError) notice.value = { message: t('userSpace.folderIndex.deleteLeft', { directory: result.directory }), details: result.deleteError, severity: 'warning' }
   } catch (e) {
     logError(`folder indexes: remove ${folder}`, e)
