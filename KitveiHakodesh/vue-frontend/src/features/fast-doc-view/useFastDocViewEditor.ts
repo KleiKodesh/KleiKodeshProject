@@ -3543,7 +3543,7 @@ export function useFastDocViewEditor(options: {
       return editTable(start, end, 'insertRowBelow')
     }
     const first = { block, offset: domOffset(root, to, 0) }
-    const last = { block, offset: domOffset(root, to, to.childNodes.length) }
+    const lastOffset = domOffset(root, to, to.childNodes.length), last = { block, offset: lastOffset, places: placesBehindAll(root, lastOffset) }      // (a picture last in the cell too)
     // Pages: the cell is on a page not drawn now (the table goes on there): brought in, by where the pages start
     for (let frame = 0; frame < 40 && options.copyShowing?.(block, last.offset) === null && host.value; frame++) {
       if (frame === 0) bringIn(block, first.offset)

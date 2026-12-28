@@ -527,7 +527,7 @@ export function domOffset(root: Node, container: Node, offset: number): number {
     const inside = cellParagraphs(child ?? container)
     if (inside.length > 0) {
       const at = child ? inside[0]! : inside[inside.length - 1]!
-      return textBefore(root, at) + (child ? 0 : domText(at).length)
+      return (at === root ? 0 : textBefore(root, at)) + (child ? 0 : domText(at).length)
     }
     if (child) return textBefore(root, child)
     if (container === root) return domText(root).length

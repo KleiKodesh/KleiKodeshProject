@@ -485,3 +485,12 @@ describe('things with a place and no text', () => {
     expect([cut(0, 0), cut(1, 1), cut(0, 2), cut(2, 0)]).toEqual(['aPSb', 'aPSb', 'ab', 'aPSPSb'])
   })
 })
+
+it('a picture last in a cell: both sides of it told', () => {
+  const root = document.createElement('div')
+  root.innerHTML = '<table><tbody><tr><td><p>תא</p></td><td><p>בג<img alt="" data-place></p></td></tr></tbody></table>'
+  document.body.append(root)
+  const paragraph = root.querySelectorAll('p')[1]!
+  expect([domOffset(paragraph, paragraph, 2), domOffset(root, paragraph, 2), placesBefore(root, paragraph, 1).places, placesBefore(root, paragraph, 2).places]).toEqual([2, 5, 0, 1])
+  root.remove()
+})

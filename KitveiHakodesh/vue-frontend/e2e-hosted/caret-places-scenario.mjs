@@ -12,7 +12,9 @@ import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 const BODY = { 2: 'אבPSNCbגד', 3: 'PSאב', 4: 'אבCP', 5: 'אPPב', 6: 'latPSCin' }
 /** For another window's edits beside the caret, and for what draws nothing (E, an empty control): the page shows no letter for it. L: the paragraph is a list item. */
 const BESIDE = { 10: 'אבPגד', 11: 'אבPSגד', 12: 'אבP', 13: 'גד', 14: 'אבEגד', 15: 'אבEPגד', 16: 'אבE', 17: 'הו', 18: 'LPאב', 19: 'אב PP גד' }
-const CELL_BLOCK = 8, CELL = 'גPSד', NOTE = 'הPCס', HEADER = 'וPSט'
+const CELL_BLOCK = 8, CELL = 'גPSדP', NOTE = 'הPCס', HEADER = 'וPSט', TAB_BLOCK = 22, TAB_CELL = 'בגP'
+/** The second cell of each table. */
+const CELLS = { [CELL_BLOCK]: CELL, [TAB_BLOCK]: TAB_CELL }
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 function writeDocument(file) {
@@ -29,8 +31,8 @@ function writeDocument(file) {
     b: () => '<w:bookmarkEnd w:id="3"/>',
   }
   const paragraph = (atoms, first = '') => `<w:p>${/[א-ת]/.test(atoms) ? `<w:pPr>${atoms.includes('L') ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:bidi/></w:pPr>` : ''}${first}${atoms.includes('b') ? '<w:bookmarkStart w:id="3" w:name="mark"/>' : ''}${[...atoms].map((one) => things[one]?.() ?? `<w:r><w:t xml:space="preserve">${one}</w:t></w:r>`).join('')}</w:p>`
-  const blocks = Array.from({ length: 60 }, (_, i) => i === CELL_BLOCK
-    ? `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph('תא')}</w:tc><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(CELL)}</w:tc></w:tr></w:tbl>`
+  const blocks = Array.from({ length: 60 }, (_, i) => CELLS[i]
+    ? `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph('תא')}</w:tc><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(CELLS[i])}</w:tc></w:tr></w:tbl>`
     : paragraph(BODY[i] ?? BESIDE[i] ?? `שורה ${i}`))
   const relations = (types) => `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${types.map(([key, type, target]) => `<Relationship Id="${key}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join('')}</Relationships>`
   writeDocxParts(file, {
@@ -92,6 +94,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       let node
       while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place, .note-mark, .te-label'))) { /* on */ }
       if (node) range.selectNodeContents(node)
+      if (element.getBoundingClientRect().bottom > innerHeight - 40) element.scrollIntoView({ block: 'center' })
       const box = (node ? range : element).getBoundingClientRect()
       return { x: box.left + Math.min(3, box.width / 2), y: box.top + box.height / 2, isRtl: getComputedStyle(element).direction === 'rtl' }
     }, where)
@@ -293,6 +296,18 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       if (await label() === first) throw new Error(`the item's level stayed: "${first}"`)
       await undo()
       return `"${first}"`
+    }, 60_000)
+
+    await check(`caret places: ${view}, Tab selects the next cell's text with the picture that ends it`, async () => {
+      const cell = { block: TAB_BLOCK, paragraph: 1 }
+      await go({ block: TAB_BLOCK }, 1)
+      await press('Tab')
+      await idle()
+      await waitFor("the next cell's text selected", () => page.evaluate(() => getSelection().toString().trim() === 'בג'), 10_000)
+      await page.keyboard.type('x')
+      await shows(cell, 'x', 'a letter over the selected cell')
+      await undo()
+      await shows(cell, TAB_CELL, 'undone')
     }, 60_000)
 
     await check(`caret places: ${view}, words beside pictures; Alt+Enter does nothing beside one, as elsewhere`, async () => {
