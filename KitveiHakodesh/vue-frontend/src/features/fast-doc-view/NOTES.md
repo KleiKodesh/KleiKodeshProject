@@ -115,11 +115,14 @@ A command never asks the service first for what the service can see itself in th
 
 How some numbers of the command speed check are taken (50,000 paragraphs, the caret in the middle):
 - Paste from the menu: our menu beside Monaco's menu, both wait for the clipboard's `readText`. Linux 35.7-36 ms, Monaco 41.7; Windows 33-34 ms. By keys the browser hands the text over in the paste event: 19.5 ms on Linux.
+- Undo of a paste by keys: 34.5 -> 18.3 ms, of five paragraphs 35.8 -> 20.5 (Linux). The key took the paste options button off the screen, which asked for a frame, and Chromium holds the undo's answer back until such a frame is drawn. The button now goes with the undone text, as VS Code's (postEditWidget.ts `PostEditWidgetManager`: `onDidChangeModelContent` -> `clear`).
 - Merge cells: clicked 300 ms after the selection. Clicked at 150 ms, before the ribbon has read the look (200 ms after a selection changes): 22.2 ms, undo 17.6, redo 17.7 (Linux), one frame each, so a reader who is quicker loses nothing.
 - An answer over 256 KB does not fit the memory shared with the page (ServiceReplyBuffer.cs) and comes as the ordinary message, a frame later: checked by the live scenario `large-reply`.
 
 Still two trips: Replace whose new text is made from the match ($1, preserve case), or in a searched selection with an expression or whole words
 (`replaceOneOf`); a cut the page does not draw (a table, everything selected, an end beside a field, a row not mounted): text and HTML read, the clipboard written, then the delete.
+
+OPEN: seen once in the live check (file-editing, continuous view, 2026-12-28), a selection made by a script right behind three Backspaces lost the part in the paragraph typed in: the caret was put back at its start. Not found why. Tried since: keys, the mouse and the script, 40 each, 0-105 ms after the Backspace: not seen again.
 
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 

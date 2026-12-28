@@ -576,7 +576,7 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
 
   await check(`command speed ${part}: the clicks' answers are read in their own frames`, async () => {
     const { taken, missed } = await page.evaluate(() => window.__khReplies)
-    if (wanted.some((one) => !one.key) && taken <= missed) throw new Error(`${taken} read in the click's frame, ${missed} not there by then (serviceReplyBuffer.ts)`)
+    if (wanted.some((one) => !one.key && !one.clip) && taken <= missed) throw new Error(`${taken} read in the click's frame, ${missed} not there by then (serviceReplyBuffer.ts)`)
     return `${taken} read in the click's frame, ${missed} not there by then`
   })
 

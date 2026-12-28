@@ -254,7 +254,9 @@ const styles = typing && paragraph ? useFastDocViewStyles({
   onWholeChange: fastDocument.onWholeChange,
 }) : null
 // More > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
-const clipboard = typing && formatting ? useFastDocViewClipboard({ editor: typing, formatting, host: typingHost }) : null
+const clipboard = typing && formatting ? useFastDocViewClipboard({
+  editor: typing, formatting, host: typingHost, contentVersion: () => fastDocument.contentVersion.value + fastDocument.refetchVersion.value,
+}) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
   const caret = editor?.caretBlock.value

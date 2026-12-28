@@ -72,6 +72,8 @@ export function useFastDocViewClipboard(options: {
   formatting: FastDocViewFormatting
   /** The editing host (the scroller's viewport). */
   host: Ref<HTMLElement | null>
+  /** Changes with every change of the text drawn. */
+  contentVersion: () => number
 }) {
   const { editor, formatting, host } = options
   const hostWindow = useHostWindow()
@@ -133,12 +135,20 @@ export function useFastDocViewClipboard(options: {
     void paste(last.content, option, last.start).catch(logged('useFastDocViewClipboard: paste option'))
   }
 
-  function dismissOptions(): void {
+  /**
+   * The options over, their button still drawn till the undo asked for is: a button taken away in the key asks for a frame, and until that is drawn
+   * Chromium holds the undo's answer back (serviceReplyBuffer.ts), so the undo came a frame late. VS Code's goes with the edit too
+   * (postEditWidget.ts PostEditWidgetManager: onDidChangeModelContent -> clear).
+   */
+  const isLeaving = ref(false)
+  function dismissOptions(withUndo = false): void {
     dismissals++
     lastPaste.value = null
-    optionsAnchor.value = null
     optionsMenuOpen.value = false
+    isLeaving.value = withUndo && !!optionsAnchor.value
+    if (!isLeaving.value) optionsAnchor.value = null
   }
+  watch(options.contentVersion, () => { if (isLeaving.value) dismissOptions() })
 
   /** The caret after the paste (the editor puts it at the paste's end once drawn): the button is placed there. */
   let placing = 0
@@ -284,17 +294,18 @@ export function useFastDocViewClipboard(options: {
     // VS Code's PostEditWidget goes with the next caret move or edit; modifier keys alone keep it
     // (Ctrl+S saves: neither caret nor text moves, as VS Code's widget stays on a save)
     const save = (event.ctrlKey || event.metaKey) && event.code === 'KeyS'
-    if (lastPaste.value && !save && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) dismissOptions()
+    const isUndo = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyZ'
+    if ((lastPaste.value || isLeaving.value) && !save && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) dismissOptions(isUndo && !!lastPaste.value)
   }, { capture: true })
   useEventListener(hostWindow, 'keyup', (event: KeyboardEvent) => {
     if (!inHost(event)) return
     if (event.key === 'Control' && lonelyControl && lastPaste.value) optionsMenuOpen.value = !optionsMenuOpen.value
     lonelyControl = false
   }, { capture: true })
-  useEventListener(host, 'pointerdown', () => { if (lastPaste.value) dismissOptions() })
-  watch(host, () => { if (lastPaste.value) dismissOptions() })      // a note opened or left: its paste is not the text's
+  useEventListener(host, 'pointerdown', () => { if (lastPaste.value || isLeaving.value) dismissOptions() })
+  watch(host, () => { if (lastPaste.value || isLeaving.value) dismissOptions() })      // a note opened or left: its paste is not the text's
 
-  const optionsShown = computed(() => !!lastPaste.value && !!optionsAnchor.value)
+  const optionsShown = computed(() => (!!lastPaste.value || isLeaving.value) && !!optionsAnchor.value)
 
   return {
     pasteFromClipboard,
