@@ -52,8 +52,10 @@ function placeIn(names, name) {
 function writeDocument(file, body) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
   writeDocxParts(file, {
-    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/></Types>`,
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${type}.styles+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style></w:styles>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   })
 }
@@ -86,6 +88,25 @@ function installTools() {
     middle(block, text, share = 0.5) { const box = paragraphOf(block, text, true).closest('td').getBoundingClientRect(); return { x: box.left + box.width * share, y: (box.top + box.bottom) / 2 } },
     letter(block, text, offset) { const range = document.createRange(), node = letters(paragraphOf(block, text, true)); range.setStart(node, offset); range.setEnd(node, Math.min(node.length, offset + 1)); const box = range.getBoundingClientRect(); return { x: box.left + 0.5, y: (box.top + box.bottom) / 2 } },
     boxes(block) { return copies(block).filter(isShown).slice(0, 1).flatMap((root) => [...root.querySelectorAll('td')].map((cell) => { const { left, right, top } = cell.getBoundingClientRect(); return { text: cell.textContent, left, right, top } })) },
+    /** A table's text as the list writes one, bold as <b>, centred as <c>, an item as <li>; and where the caret, or the selection's two ends, stand: cell, paragraph in it, letter. */
+    table(block) {
+      const selection = getSelection(), drawn = copies(block), root = drawn.find((one) => one.contains(selection.focusNode)) ?? drawn.sort((a, b) => isShown(b) - isShown(a))[0]
+      const own = (cell) => [...cell.querySelectorAll(PARAGRAPHS)].filter((one) => one.closest('td') === cell)
+      const textOf = (one) => { const copy = one.cloneNode(true); for (const label of copy.querySelectorAll('.list-marker, .te-label')) label.remove(); return copy.textContent }
+      const look = (one) => { const node = letters(one), style = getComputedStyle(node?.parentElement ?? one); return `${node && Number(style.fontWeight) > 500 ? '<b>' : ''}${style.textAlign === 'center' ? '<c>' : ''}${one.querySelector('.list-marker') || one.closest('li') ? '<li>' : ''}` }
+      const rowsOf = (table) => [...table.querySelectorAll('tr')].filter((row) => row.closest('table') === table).map((row) => [...row.children].map((cell) => [...cell.querySelectorAll(`${PARAGRAPHS}, table`)].filter((one) => one.parentElement.closest('td') === cell)
+        .map((one) => one.localName === 'table' ? `{${rowsOf(one)}}` : look(one) + textOf(one)).join()).join('|')).join('/')
+      const place = (node, offset) => {
+        const cell = (node.nodeType === 1 ? node : node.parentElement).closest('td')
+        if (!cell || !root?.contains(cell)) return 'not in the table'
+        const paragraph = own(cell).find((one) => one === node || one.contains(node)), range = document.createRange()
+        if (!paragraph) return 'not in a paragraph'
+        range.selectNodeContents(paragraph)
+        range.setEnd(node, offset)
+        return `r${[...cell.closest('table').querySelectorAll('tr')].indexOf(cell.parentElement)}c${[...cell.parentElement.children].indexOf(cell)} ${own(cell).indexOf(paragraph)}:${[...range.cloneContents().childNodes].map((one) => one.nodeType === 1 && (one.matches('.list-marker, .te-label') || one.querySelector('.list-marker, .te-label')) ? '' : one.textContent).join('').length}`
+      }
+      return { text: root ? [...root.querySelectorAll('table')].filter((one) => !one.parentElement.closest('td')).map(rowsOf).join(' ') : 'not drawn', at: !selection.rangeCount ? 'none' : selection.isCollapsed ? place(selection.focusNode, selection.focusOffset) : `${place(selection.anchorNode, selection.anchorOffset)} > ${place(selection.focusNode, selection.focusOffset)}` }
+    },
     /** What is selected of the paragraphs before and after a table and of its cells, as the list names it. */
     taken(first, names) {
       const selection = getSelection(), found = new Map(), wrong = []
@@ -233,9 +254,83 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
     finish(wrong, drags.length * 2 + 2)
   }
 
+  /**
+   * Edits over selected cells, each taken back and made again: what is left in the table, and where the caret is (LibreOffice's answers: FastDocView NOTES.md "What each key and command
+   * does"). `at`: with the caret, or the selection it leaves.
+   */
+  async function runEdits(where) {
+    const wrong = [], letters = (text) => async () => { for (const one of text) await where.keyboard.press(one) }
+    /** An IME's word, a letter more at each step. */
+    const compose = (word) => async () => {
+      const session = await where.context().newCDPSession(where)
+      for (let to = 1; to <= word.length; to++) await session.send('Input.imeSetComposition', { text: word.slice(0, to), selectionStart: to, selectionEnd: to })
+      await session.send('Input.insertText', { text: word })
+      await session.detach()
+    }
+    const DOWN_RIGHT = ['r0c0', ['down', 'right']], UP_LEFT = ['r1c1', ['up', 'left']], EMPTY = '||ijkl/||uvwx/yzab|cdef|ghij'
+    /** The ribbon's button (the ribbon is in the app's window, or the notebook's own). */
+    const press = (button) => () => where.locator(`[data-test="${button}"]:visible`).first().click()
+    const edits = [
+      ['Delete', SQUARE, DOWN_RIGHT, 'Delete', EMPTY, 'r1c1 0:0'],
+      ['Delete, selected backwards', SQUARE, UP_LEFT, 'Delete', EMPTY, 'r0c0 0:0'],
+      ['Backspace', SQUARE, DOWN_RIGHT, 'Backspace', EMPTY, 'r1c1 0:0'],
+      ['Backspace, selected backwards', SQUARE, UP_LEFT, 'Backspace', EMPTY, 'r0c0 0:0'],
+      ['Ctrl+Backspace', SQUARE, UP_LEFT, 'Control+Backspace', EMPTY, 'r0c0 0:0'],
+      ['a letter: into the later cell', SQUARE, DOWN_RIGHT, 'x', '||ijkl/|x|uvwx/yzab|cdef|ghij', 'r1c1 0:1'],
+      ['a letter, selected backwards: into the later cell too', SQUARE, UP_LEFT, 'x', '||ijkl/|x|uvwx/yzab|cdef|ghij', 'r1c1 0:1'],
+      ['letters one on the other', SQUARE, UP_LEFT, letters('xyzw'), '||ijkl/|xyzw|uvwx/yzab|cdef|ghij', 'r1c1 0:4', 2],
+      ['Enter', SQUARE, DOWN_RIGHT, 'Enter', '||ijkl/|,|uvwx/yzab|cdef|ghij', 'r1c1 1:0'],
+      ['Enter, selected backwards', SQUARE, UP_LEFT, 'Enter', ',||ijkl/||uvwx/yzab|cdef|ghij', 'r0c0 1:0'],
+      ['a word composed', SQUARE, UP_LEFT, compose('xyz'), '||ijkl/|xyz|uvwx/yzab|cdef|ghij', 'r1c1 0:3'],
+      ['one whole cell', SQUARE, ['r1c1', ['down', 'up']], 'Delete', 'abcd|efgh|ijkl/mnop||uvwx/yzab|cdef|ghij', 'r1c1 0:0'],
+      ['a column', SQUARE, ['r0c1', ['down', 'down']], 'Delete', 'abcd||ijkl/mnop||uvwx/yzab||ghij', 'r2c1 0:0'],
+      ['bold', SQUARE, DOWN_RIGHT, 'Control+b', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
+      ['bold, selected backwards', SQUARE, UP_LEFT, 'Control+b', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
+      ['bold, one column from the end of its first text', SQUARE, ['r0c1+4', ['down', 'down']], 'Control+b', 'abcd|<b>efgh|ijkl/mnop|<b>qrst|uvwx/yzab|<b>cdef|ghij', null],
+      ['a heading', SQUARE, DOWN_RIGHT, 'Control+Alt+1', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
+      ['a list', SQUARE, UP_LEFT, press('ribbon-list'), '<li>abcd|<li>efgh|ijkl/<li>mnop|<li>qrst|uvwx/yzab|cdef|ghij', null],
+      ['cut', SQUARE, UP_LEFT, 'Control+x', EMPTY, 'r0c0 0:0'],
+      ['Delete with a merged cell', MERGED, ['r0c0+4', ['right']], 'Delete', '||ijkl/|uvwx/yzab|cdef|ghij', 'r0c1 0:0'],
+      ['a letter in a table in a cell', NESTED, ['r0c1>r0c0', ['down', 'right']], 'x', 'abcd|efgh,{|/|x},later|ijkl/mnop|qrst|uvwx', 'r1c1 0:1'],
+      ['Delete over a cell with a table in it', NESTED, ['r0c0+4', ['right']], 'Delete', '||ijkl/mnop|qrst|uvwx', 'r0c1 0:0'],
+      ['Enter, right to left', RTL, ['r0c0', ['down', 'right']], 'Enter', '||rc/|,|rf/rg|rh|ri', 'r1c1 1:0'],
+      ['centred', SQUARE, UP_LEFT, 'Control+e', '<c>abcd|<c>efgh|ijkl/<c>mnop|<c>qrst|uvwx/yzab|cdef|ghij', null],
+    ]
+    for (const [name, table, [place, keys], act, text, caret, steps = 1] of edits) {
+      const [from, letter = '1'] = place.split('+')
+      const first = await show(where, table), names = namesOf(table), textAt = Object.keys(names).find((one) => names[one] === from)
+      const read = () => where.evaluate((block) => window.__cells.table(block), first + 1)
+      const comes = async (when, wanted) => {
+        let got = null
+        for (let tries = 0; tries < 80; tries++) {
+          got = await read()
+          if (got.text === wanted.text && got.at === wanted.at) return true
+          await page.waitForTimeout(25)
+        }
+        wrong.push({ edit: name, when, wanted, got })
+        return false
+      }
+      await where.evaluate((args) => window.__cells.caret(...args), [first + 1, textAt, Number(letter)])
+      await page.waitForTimeout(40)
+      for (const key of keys) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
+      const before = await read(), after = { text, at: caret ?? before.at }
+      if (typeof act === 'string') await where.keyboard.press(act)
+      else await act()
+      if (!(await comes('done', after))) log(`(${name}: not as wanted)`)
+      for (let i = 0; i < steps; i++) await where.keyboard.press('Control+z')
+      const isBack = await comes('taken back', before)
+      for (let i = 0; i < steps; i++) await where.keyboard.press('Control+y')
+      await comes('made again', after)
+      for (let i = 0; i < steps; i++) await where.keyboard.press('Control+z')
+      if (!isBack || !(await comes('taken back again', before))) for (let i = 0; i < 6 && (await read()).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
+    }
+    finish(wrong, edits.length)
+  }
+
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
   await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
   await check('cell selection: the mouse', () => runDrags(page))
+  await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: keys one on the other, with no wait', async () => {
     const wrong = [], first = await show(page, SQUARE)
     for (const [text, keys, wanted] of [['abcd', ['down', 'down', 'right', 'right', 'left'], 'r0c0 r0c1 r1c0 r1c1 r2c0 r2c1'], ['cdef', ['up', 'up', 'left', 'down'], 'r1c0 r1c1 r2c0 r2c1']]) {
@@ -263,6 +358,7 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
     finish(wrong, 5)
   })
   await check('cell selection: the Pages view, the keys', async () => { await view(true); await runKeys(page) })
+  await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
   await check('cell selection: a cell over two pages is one step', async () => {
     await view(true)
     const wrong = [], first = blockOf(OVER)
@@ -337,6 +433,7 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
     const opened = page.context().waitForEvent('page', { timeout: 60_000 })
     await page.evaluate((name) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.title === name); tabStore.moveTabToWindow(tab.id, null) }, path.basename(file))
     const other = await opened
+    await other.addLocatorHandler(other.locator('.service-banner'), () => other.locator('.service-banner .service-banner-close').click())
     await other.locator('[data-fast-doc-view-text-root]').first().waitFor({ timeout: 60_000 })
     await waitFor('its index', async () => (await state())?.isIndexComplete === true && (await state()).blockCount > 10, 60_000)
     await view(false)
@@ -344,5 +441,6 @@ export async function runCellSelection({ page, check, waitFor, root, log }) {
     await other.bringToFront()
     await runKeys(other, cases.filter((_, i) => i % 5 === 0))
     await runDrags(other)
+    await runEdits(other)
   })
 }
