@@ -366,4 +366,5 @@ The controls: the pages in view, when something moved (useWhenPlacesMove).
 A key pressed before the frame that puts the caret where the click was: the caret is put there first, then the key acts (`caretToStart`). It came after the key
 before, and took a Ctrl+A back; notes too.
 
-Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs.
+Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs. It ends in a second window
+(typed in, undone, Page Down), and sets a letter typed in a header beside Monaco's of the same run (monaco-held-enter.mjs `typed`), judged on Windows only.

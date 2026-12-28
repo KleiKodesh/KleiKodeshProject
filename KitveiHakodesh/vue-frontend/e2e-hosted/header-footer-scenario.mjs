@@ -5,14 +5,18 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { installHeldMeter, typeKeys, TYPED_TEXT } from './held-enter-meter.mjs'
 import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 const FIRST = 200, SECOND = 200
+/** One frame more than Monaco's is the measure's own grain (held-enter-scenario.mjs). */
+const FRAME_MS = 17
 const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const SIZE = '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
 
-export async function runHeaderFooter({ page, check, waitFor, root, log }) {
+/** `monacoResults`: the same letters typed in Monaco just before on this machine (monaco-held-enter.mjs); null where speed is not judged (run-linux-rig.mjs). */
+export async function runHeaderFooter({ page, check, waitFor, root, log, monacoResults = null }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
   const settled = (what) => waitFor(`${what}: every page laid out`, async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
@@ -229,21 +233,30 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     })
     await waitFor('typed in on page 2', async () => await place() === 2, 2_000)
     await page.keyboard.press('End')
+    await page.evaluate(installHeldMeter)
     await page.evaluate(() => {
-      window.__keyPaints = []
-      document.addEventListener('beforeinput', () => { const from = performance.now(); requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = () => window.__keyPaints.push(performance.now() - from); channel.port2.postMessage(0) }) }, { capture: true })
+      const letters = () => document.querySelector('.inline-note--story .inline-note-text')?.textContent.length ?? 0, at = letters()
+      window.__heldMeter.caret = () => letters() - at
     })
-    await page.keyboard.type(' הספר החדש של השנה', { delay: 60 })
-    const paints = (await page.evaluate(() => window.__keyPaints)).sort((a, b) => a - b), middle = paints[paints.length >> 1], longest = paints.at(-1)
-    log(`RESULT headers.keyToPaint ${JSON.stringify({ keys: paints.length, medianMs: Math.round(middle * 10) / 10, longestMs: Math.round(longest * 10) / 10 })}`)
+    const ours = await typeKeys(page, TYPED_TEXT)
+    for (const _ of TYPED_TEXT) await page.keyboard.press('Backspace')
+    await page.keyboard.type(' הספר החדש של השנה', { delay: 30 })
+    log(`RESULT headers.keyToPaint ${JSON.stringify(ours)}`)
     await sent()
     if (await place() !== 2) throw new Error(`the header moved to page ${await place()}`)
     const laidOut = await pages()
     if (laidOut.dirtyBlocks !== 0) throw new Error(`${laidOut.dirtyBlocks} blocks to lay out again after typing one line`)
     await page.keyboard.press('Escape')
     await closed()
-    if (longest > 50) throw new Error(`a key painted after ${Math.round(longest)} ms`)
-    return `median ${middle.toFixed(1)} ms; ${await everyPage('typed', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
+    if (ours.shown !== TYPED_TEXT.length) throw new Error(`${ours.shown} of ${TYPED_TEXT.length} letters drawn`)
+    if (ours.worst > 50) throw new Error(`a key painted after ${ours.worst} ms`)
+    let beside = ''
+    if (monacoResults !== null) {
+      const theirs = JSON.parse(fs.readFileSync(monacoResults, 'utf8')).sort((a, b) => a.median - b.median)[1]
+      beside = `, p95 ${ours.p95}, longest frame ${ours.longestFrame}; Monaco's ${theirs.median}, ${theirs.p95}, ${theirs.longestFrame}`
+      if (ours.median > theirs.median + FRAME_MS || ours.p95 > theirs.p95 + FRAME_MS) throw new Error(`slower than Monaco: median ${ours.median} ms${beside}`)
+    }
+    return `median ${ours.median} ms${beside}; ${await everyPage('typed', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
   }, 180_000)
 
   await check('headers: an undo goes to its place in the header, in it and from the text', async () => {
@@ -414,4 +427,53 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     if ((documentXml.match(/<w:sectPr/g) ?? []).length !== 2) throw new Error('the sections changed')
     return `${headers.length} header parts`
   }, 120_000)
+
+  // one page draws every window: the header's box, its caret, menus and controls belong to the window the document is in
+  await check('headers: typed in and undone in a second window', async () => {
+    const opening = page.context().waitForEvent('page', { timeout: 30_000 })
+    await page.evaluate(() => {
+      window.__firstHook = window.__fastDocViewTest
+      const { tabStore } = window.__khTest
+      tabStore.moveTabToWindow(tabStore.tabs.find((one) => one.localFileName === 'headers-live.docx').id, null)
+    })
+    const other = await opening
+    const problems = []
+    other.on('pageerror', (error) => problems.push(String(error)))
+    await waitFor('the document in the second window', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__firstHook), 60_000)
+    await waitFor('its index', async () => (await state())?.isIndexComplete, 60_000)
+    await other.bringToFront()
+    await other.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible, [data-test="edit-file-enable"]:visible').first().waitFor({ timeout: 60_000 })
+    if (await other.locator('[data-test="edit-file-enable"]:visible').count() > 0) await other.locator('[data-test="edit-file-enable"]:visible').click()
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+    await waitFor('its editor', async () => (await state())?.editorIdle === true, 60_000)
+    await settled('the second window')
+    const story = other.locator('.paged-page-header').filter({ visible: true }).first()
+    await story.waitFor({ timeout: 30_000 })
+    await story.scrollIntoViewIfNeeded()
+    const before = await story.textContent()
+    // (its text takes no pointer events: the page under it does)
+    const at = await story.boundingBox()
+    await other.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+    const box = other.locator('.inline-note--story .inline-note-text')
+    await box.waitFor({ timeout: 10_000 })
+    await waitFor('the caret in it', () => other.evaluate(() => !!document.activeElement?.closest('.inline-note--story')), 5_000)
+    if (await page.locator('.inline-note--story').count() > 0) throw new Error('the header opened in the first window')
+    if (await other.locator('[data-test="header-control"]').count() !== 1) throw new Error('no header control in the second window')
+    // (as wide and as high as the header it lies on, in this window)
+    const [drawnAt, boxAt] = [await story.boundingBox(), await box.boundingBox()]
+    if (Math.abs(drawnAt.y - boxAt.y) > 2) throw new Error(`the field stands at ${boxAt.y}, the header at ${drawnAt.y}`)
+    await other.keyboard.press('Control+End')
+    await other.keyboard.type('חלון', { delay: 30 })
+    await sent()
+    await other.keyboard.press('Escape')
+    await waitFor('the header left', async () => await box.count() === 0, 5_000)
+    await waitFor('typed there', async () => await story.textContent() === `${before}חלון`, 5_000)
+    for (let i = 0; i < 5 && await story.textContent() !== before; i++) { await other.keyboard.press('Control+z'); await sent() }
+    if (await story.textContent() !== before) throw new Error(`undone: "${await story.textContent()}", not "${before}"`)
+    await waitFor('the undo in the header there', () => other.evaluate(() => !!document.activeElement?.closest('.inline-note--story')), 5_000)
+    await other.keyboard.press('PageDown')
+    await waitFor('Page Down into the text there', () => other.evaluate(() => { const at = getSelection().focusNode; return !!(at?.nodeType === 1 ? at : at?.parentElement)?.closest('.paged-block') }), 5_000)
+    if (problems.length > 0) throw new Error(`errors in the second window: ${problems.join('; ')}`)
+    return `"${before}" typed in, undone, left by Page Down`
+  }, 180_000)
 }

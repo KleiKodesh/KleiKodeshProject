@@ -1,5 +1,5 @@
 /**
- * Enter held down, measured the same way in our page (held-enter-scenario.mjs) and in Monaco's (monaco-held-enter.mjs):
+ * Enter held down, and letters typed (header-footer-scenario.mjs), measured the same way in our page (held-enter-scenario.mjs) and in Monaco's (monaco-held-enter.mjs):
  * key to paint of every press, and the longest frame until the caret stands where the last press puts it.
  */
 export const HELD_PRESSES = 60
@@ -54,6 +54,17 @@ export async function holdEnter(page, during, withTimes = false) {
   const released = Date.now()
   await page.waitForFunction((n) => window.__heldMeter.shown.length >= n, HELD_PRESSES, { timeout: 120_000, polling: 50 }).catch(() => {})
   return { ...await page.evaluate((withTimes) => window.__heldMeter.stop(withTimes), withTimes), released }
+}
+
+/** What is timed as it is typed. Latin: Playwright has a key press for these letters only, others it puts in without one. */
+export const TYPED_TEXT = 'new words typed here'
+
+/** `text` typed a letter at a time; returns the meter's numbers once every letter is drawn. */
+export async function typeKeys(page, text) {
+  await page.evaluate(() => window.__heldMeter.start())
+  await page.keyboard.type(text, { delay: 60 })
+  await page.waitForFunction((n) => window.__heldMeter.shown.length >= n, text.length, { timeout: 30_000, polling: 50 }).catch(() => {})
+  return page.evaluate(() => window.__heldMeter.stop())
 }
 
 /** In the page: what runs while the key is held, from now to `__heldTrace.stop()`: each edit drawn, each page layout, each frame, and the browser's own account of long frames. */
