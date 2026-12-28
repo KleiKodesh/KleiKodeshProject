@@ -184,3 +184,31 @@ it('nothing is held back any more (a task ran since the click), as after a key: 
   sent[0]!.answer(good(1))
   await answer
 })
+
+it('bytes that are no answer: the ordinary answer ends it', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  press('pointerup')
+  const answer = call()
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+  write(numberOf(sent[0]!.url), good(1))
+  new Int32Array(memory, 0, 2)[1] = 3      // (cut in the middle)
+  frame()
+  expect(await settled(answer)).toBe(false)
+  expect(warn).toHaveBeenCalled()
+  sent[0]!.answer(good(2))
+  expect(await answer).toEqual({ value: 2 })
+})
+
+it('written again under its number while it is read: not taken', async () => {
+  press('pointerup')
+  const answer = call()
+  await vi.waitFor(() => expect(sent).toHaveLength(1))
+  write(numberOf(sent[0]!.url), good(1))
+  const load = vi.spyOn(Atomics, 'load') as unknown as { mockReturnValueOnce(value: number): typeof load; mockRestore(): void }
+  load.mockReturnValueOnce(numberOf(sent[0]!.url)).mockReturnValueOnce(0)      // (ServiceReplyBuffer.Write takes it away first)
+  frame()
+  load.mockRestore()
+  expect(await settled(answer)).toBe(false)
+  sent[0]!.answer(good(2))
+  expect(await answer).toEqual({ value: 2 })
+})

@@ -9,12 +9,12 @@ namespace KitveiHakodeshLib.Bridge
     /// One reply of the service, in memory the page reads as well: the way of an answer that a click waits for.
     ///
     /// After a click Chromium holds every task of the page back until the frame the click asked for is drawn
-    /// (main_thread_scheduler_impl.cc, kDeferRendererTasksAfterInput), so the ordinary answer, a task, comes one frame late.
+    /// (main_thread_scheduler_impl.cc MainThreadSchedulerImpl::Policy::IsQueueEnabled, kDeferRendererTasksAfterInput), so the ordinary answer, a task, comes one frame late.
     /// The page reads this memory inside that very frame instead (serviceReplyBuffer.ts). The ordinary answer is always sent as well,
     /// and is the only one when the reply does not fit, is an error, or comes after the frame.
     ///
-    /// Layout, little-endian: [i32 number of the request][i32 length][bytes]. The number is written last, so a page that sees its
-    /// request's has all of it; the page has one such request out at a time, so nothing is written over what it reads.
+    /// Layout, little-endian: [i32 number of the request][i32 length][bytes]. The number is taken away first and written last, so a page that
+    /// sees its request's has all of it; the page has one such request out at a time (sent again when the service died: the same number).
     ///
     /// One a page: made when the page asks for it, freed when the page goes. A request keeps the one it came with, so an
     /// answer to a page that is gone is never written into the next page's.
@@ -45,6 +45,8 @@ namespace KitveiHakodeshLib.Bridge
             lock (_gate)
             {
                 if (_isFreed) return;
+                Marshal.WriteInt32(_memory, 0);
+                Thread.MemoryBarrier();
                 Marshal.WriteInt32(_memory, 4, reply.Length);
                 Marshal.Copy(reply, 0, IntPtr.Add(_memory, HeaderBytes), reply.Length);
                 Thread.MemoryBarrier();

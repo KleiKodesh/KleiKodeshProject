@@ -74,7 +74,7 @@ reported there as the cursor's, unless it comes within 100 ms of its own change,
 
 ## The answer to a click, read in the click's own frame (2026-12-28)
 
-After a click Chromium holds the page's tasks back, a service's answer too, until the frame the click asked for is drawn (main_thread_scheduler_impl.cc, kDeferRendererTasksAfterInput): what the
+After a click Chromium holds the page's tasks back, a service's answer too, until the frame the click asked for is drawn (main_thread_scheduler_impl.cc `MainThreadSchedulerImpl::Policy::IsQueueEnabled`: `UseCase::kDiscreteInputResponse` under `kDeferRendererTasksAfterInput`, read in 159.0.8154.112 and main, 2026-12-28): what the
 service had ready in 5 ms was drawn a frame late. The host therefore writes the answer into memory it shares with the page as well (ServiceReplyBuffer.cs, WebView2's shared buffer), and the page
 looks there as that frame begins (webview-host/serviceReplyBuffer.ts).
 
@@ -112,6 +112,7 @@ A command never asks the service first for what the service can see itself in th
 | Replace, on a match of the list | the edit at once; the list is of this very text (`upToDate`) | VS Code findModel.ts `replace` searches again (`_getNextMatch`), in memory |
 | Cut in one paragraph, Ctrl+X and the menu | the browser copies what is drawn, the delete is drawn in the press (`typeInPage`), one undo step of its own | VS Code clipboard.ts `registerExecCommandImpl`, cursorDeleteOperations.ts `cut` |
 | Cut over paragraphs | drawn in the press (`cutInPage`), then one edit whose turn (`beforeEdit`) reads text and HTML together, writes the clipboard and only then deletes: keys typed meanwhile are made after it, and another window's edit cannot come between. Refused (the text could not be read, or the clipboard's write rejects): not deleted, told, and nothing typed behind it is lost - the document is told its drawn delete was made and its text then put in there by somebody else (`takeBackDrawn`), so the edits that wait move with it as with another view's (`onSpliced`) and are made, the letters after the text. The write rejects when the window lost the focus meanwhile, an Alt+Tab right behind the key (clipboard_promise.cc `ValidatePreconditions` -> `RejectIfDocumentNotFocused`), or without permission (`HandleWriteWithPermission`; main, 2026-12-28); a clipboard another program holds does NOT reject: Chromium tries 5 times, 5 ms apart, and returns as if written (clipboard_win.cc `WritePortableAndPlatformRepresentations`), so such a cut deletes with nothing copied | VS Code: the clipboard, then the delete in a task after it (textAreaEditContextInput.ts `onCut` -> `_asyncTriggerCut`), a failure not told to it. LibreOffice: `SwTransferable::Cut` (swdtflvr.cxx) copies, then `DeleteSelection`; `CopyToClipboard` (transfer.cxx) drops the clipboard's error, so it deletes all the same. Ours keeps the text: our choice |
+| A cut or a paste over a selection that the page does not draw (behind an edit that waits), refused | as the drawn cut: the text stays, and the letters typed behind it go after it, those typed later too (`runNow`: `caretAfterKept`, for the edits that said by `editsOver` what they go over); with nothing typed behind it the selection stays. Before, those letters replaced the text that was kept | none: in VS Code nothing waits between the cut and the letters. Ours is the rule of the row above |
 | An edit the page drew that is not made (a full disk, an error of the service), and what is typed behind it | the owner asks the service whether the file is as it was (`tellIfChanged`: its version). It is: the view takes back that one edit in its turn (`takeBack` -> `takeBackDrawn`: a letter, an Enter, a join, a delete or a letter over paragraphs), told as made and then undone by somebody else, so what waits moves with it and is made; the refusal is told. (A join with markup between its paragraphs: what was typed in those is refused and told, the rest is made; the same for typing whose place another window's edit took.) Not known: the drawn edits behind it are skipped, the page is drawn from the file again, and how many were not made is told (`keysDropped`). Never silent. Tests: notebooks/notebookRefusedCut.test.ts (7 edits x 6 kinds of typing behind x 3 answers). Known: that second message takes the place of the reason after 0.1 s (one banner) | neither has the case: their edit is made in the memory of the same program, and cannot fail behind a drawing. Ours is a choice: typed text is never lost silently (2026-12-28) |
 | The paste options (the button after a paste) and an edit made by no key: an undo from the ribbon or the tab strip, another window's | gone with any edit told (`onEdited`: the document's splices and whole changes); before, an option chosen then undid one step more than the paste | postEditWidget.ts `PostEditWidgetManager`: `onDidChangeModelContent` -> `clear` |
 
@@ -125,6 +126,34 @@ Still two trips: Replace whose new text is made from the match ($1, preserve cas
 (`replaceOneOf`); a cut the page does not draw (a table, everything selected, an end beside a field, a row not mounted): text and HTML read, the clipboard written, then the delete.
 
 OPEN: seen once in the live check (file-editing, continuous view, 2026-12-28), a selection made by a script right behind three Backspaces lost the part in the paragraph typed in: the caret was put back at its start. Not found why. Tried since: keys, the mouse and the script, 40 each, 0-105 ms after the Backspace: not seen again.
+
+## A format drawn at the key, while the file is behind it (2026-12-28)
+
+| Here | VS Code |
+|---|---|
+| From the key till its edit is in the file nothing read of the file is put over the drawing (`formatsAhead`, `isFormatAhead`, asked by the document's `isBlockHeld`): Enter, then Ctrl+E at once showed centre, not centred, centre | the model has the edit from the key on (textModel.ts `_doApplyEdits`); nothing older is ever drawn |
+| Its blocks are followed through every splice (`onSpliced`), and so is every block number the editor keeps over an await (`whereItIs`, or a place in `waiting`): another window's Enter above it moved the paragraph, and a refused format was taken back in the wrong one | the same: decorations and markers move in the edit (`_decorationsTree.acceptReplace`) |
+| A selection stays through another window's edits: moved with the text and selected again as its row is drawn (`selectionMade`), the one a format was made on too (`keepSelected`) | cursor.ts `CursorsController.onModelContentChanged` -> oneCursor.ts `readSelectionFromMarkers` |
+
+A paragraph of 10,000 runs, all of it selected, Ctrl+B (Chromium on Linux, the drawing alone, median of 7; the numbers grow with the paragraph's runs, as its HTML does): at the key 77 ms (before 102, and 82 more to compare it with
+what was drawn: now a format that changes nothing is known from the pieces it is drawn of, `isWrittenAlike`), and once, as the file's answer comes, 80 ms to tell that it looks the same (`isSameDrawing`; before 100). OPEN: VS Code
+stops at a line's first 10,000 characters (`editor.stopRenderingLineAfter`); a paragraph here is drawn whole.
+
+## A format in one cell of a large table (2026-12-28): NOT the cost of one cell yet
+
+A table of 15,000 cells, one word of one cell selected, three presses each (Linux, production build, `run-linux-rig.mjs table-cell-format`; the spread between runs is large):
+
+| Key to the look / longest frame, ms | master (a0330d948) | here |
+|---|---|---|
+| Ctrl+B | 2,434/883, 3,598/2,117, 2,840/1,633 | 1,660/867, 1,417/850, 1,527/833 |
+| Ctrl+E | 1,813/667, 2,072/700, 2,034/617 (second run 583, 1,050, 567) | 1,390/967, 1,637/1,100, 1,213/850 |
+| Ctrl+Shift+> | 3,634/867, 6,088/3,483, 4,016/2,450 | 1,294/767, 2,115/1,017, 1,393/700 |
+| a letter | 685/650, 470/933, 317/667 | 215/667, 287/900, 232/767 |
+
+- At the key: each question "where is the selection" of the same key read the table's HTML and text again, because the row of the edit before stayed in the list of rows not drawn yet until the next edit
+  (`undrawnIn`). It goes from the list as soon as it is seen drawn. Ctrl+B's key handler 1.7 s -> 0.4 s (traces of single presses).
+- The answer: the service sends the table's whole HTML (1.94 MB) and the page puts all of it in: 264,024 elements get their style and layout again in one task of about 1 s, on master (965 ms) and here (1,021 ms) alike.
+  Left for the next piece: the answer brings, and the page puts in, only the cells that changed. VS Code: a changed line alone is drawn (viewLayer.ts `RenderedLinesCollection.onLinesChanged`).
 
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 

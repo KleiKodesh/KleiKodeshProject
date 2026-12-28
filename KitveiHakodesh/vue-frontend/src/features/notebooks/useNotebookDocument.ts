@@ -835,10 +835,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => {
       waitingEdits.delete(waited)
       if (!drawn) editTiming(`waited in the edit queue ${action.action}`, queued)
-      // the live test holds queued edits back here (test builds only), after the shape was counted, as a slow service would
+      // the live test holds queued edits back here, or makes one fail (test builds only), after the shape was counted, as a slow service would
       // (awaited only while held: an await of nothing would still add a turn production does not have)
-      const gate = import.meta.env.VITE_KH_TEST_HOOKS === '1' ? (globalThis as { __fdvEditGate?: Promise<void> }).__fdvEditGate : undefined
-      if (gate) await gate
+      const gate = import.meta.env.VITE_KH_TEST_HOOKS === '1' ? (globalThis as { __fdvEditGate?: Promise<void> | ((action: FastDocViewEditAction) => Promise<void>) }).__fdvEditGate : undefined
+      if (gate) await (typeof gate === 'function' ? gate(action) : gate)
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
         if (beforeEdit) await beforeEdit(atTurn ? editAtTurn(atTurn) : action, { text: textNow, html: htmlNow })

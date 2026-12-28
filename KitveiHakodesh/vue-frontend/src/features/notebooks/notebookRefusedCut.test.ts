@@ -8,6 +8,8 @@ const service = vi.hoisted(() => ({
   /** The next edit is answered once this is, and fails with what it gives. */
   refusal: null as Promise<Error> | null,
   /** After a refusal: nothing; every edit fails too; or what the failed one left is not told (the service is gone for a moment). */
+  /** Actions refused once each. */
+  refuses: [] as string[],
   after: 'made' as 'made' | 'refused' | 'untold', isRefusing: false,
   counted() { return { documentId: 'one', blockCount: this.texts.length, knownBlockCount: this.texts.length, isIndexComplete: true, isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: this.version } },
 }))
@@ -32,6 +34,7 @@ vi.mock('@/webview-host/notebooksApi', async (original) => ({
   fastDocViewEdit: async (_id: string, action: Action) => {
     const { texts } = service, was = texts[action.block]!, { block, offset } = action
     const isEdit = !['start', 'flush'].includes(action.action)
+    if (service.refuses.includes(action.action)) { service.refuses = []; throw new Error('the disk is full') }
     if (isEdit && service.refusal) { const { refusal } = service; service.refusal = null; const error = await refusal; service.isRefusing = true; throw error }
     if (service.isRefusing && service.after === 'refused' && isEdit) throw new Error('the disk is full')
     if (service.isRefusing && service.after === 'untold' && action.action === 'flush') { service.isRefusing = false; throw new Error('no service') }
@@ -59,7 +62,7 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 let scope = effectScope()
 const TEXTS = ['zero', 'one here', 'middle', 'three', 'four', 'five', 'six']
-beforeEach(() => { scope = effectScope(); service.texts = [...TEXTS]; service.version = 0; service.refusal = null; service.after = 'made'; service.isRefusing = false; showToast.mockClear() })
+beforeEach(() => { scope = effectScope(); service.texts = [...TEXTS]; service.version = 0; service.refusal = null; service.refuses = []; service.after = 'made'; service.isRefusing = false; showToast.mockClear() })
 afterEach(() => { scope.stop(); document.body.innerHTML = '' })
 const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -125,7 +128,8 @@ async function opened(name: string) {
   const settled = async () => { await wait(150); await editor.flush(); await notebook.settled(); await wait(50); draw(); await nextTick() }
   const shown = () => [...host.children].map((row) => row.textContent)
   const editorSends = async () => { void editor.flush(); await wait(5) }
-  return { notebook, view, editor, select, press, settled, shown, editorSends }
+  const bold = () => editor.applyRunFormat(editor.captureFormatTarget(), { bold: true })
+  return { notebook, view, editor, bold, select, press, settled, shown, editorSends }
 }
 
 /** The clipboard, whose answer is given by the test: `end(refused)`. */
@@ -174,6 +178,51 @@ for (const [what, behind, kept, made] of BEHIND) for (const isRefused of [true, 
       await t.settled()
       expect(service.texts).toEqual(kept.map((text) => text.replace('xyz', 'xyz!')))
     }
+    await t.notebook.close()
+  })
+
+/** Edits over a selection that the page does not draw (a format before them waits): refused, the text stays and the letters typed behind them go after it, never in its place. */
+const NOT_DRAWN: [string, (t: Opened) => void, string[]][] = [
+  ['a cut over paragraphs', (t) => { t.select(1, 1, 3, 2); t.bold(); t.editor.cutSelection() }, ['zero', 'one here', 'middle', 'thxyzree', 'four', 'five', 'six']],
+  ['a cut inside a paragraph', (t) => { t.select(4, 1, 4, 3); t.bold(); t.editor.cutSelection() }, ['zero', 'one here', 'middle', 'three', 'fouxyzr', 'five', 'six']],
+  ['a cut of everything', (t) => { t.select(4, 1, 4, 3); t.bold(); t.editor.selectAll(); t.editor.cutSelection() }, [...TEXTS.slice(0, -1), 'sixxyz']],
+  ['a paste over paragraphs', (t) => { t.select(1, 1, 3, 2); t.bold(); void t.editor.pasteContent(['new']).catch(() => {}) }, ['zero', 'one here', 'middle', 'thxyzree', 'four', 'five', 'six']],
+  ['a paste inside a paragraph', (t) => { t.select(4, 1, 4, 3); t.bold(); void t.editor.pasteContent(['new']).catch(() => {}) }, ['zero', 'one here', 'middle', 'three', 'fouxyzr', 'five', 'six']],
+]
+for (const [what, act, kept] of NOT_DRAWN) for (const by of what.startsWith('a cut') ? ['clipboard', 'service'] : ['service'])
+  it(`${what} behind a waiting format, not drawn by the page, is refused by the ${by}: the text stays, the letters typed behind it go after it`, async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { end, writeText } = heldClipboard(), t = await opened(`not drawn ${what} ${by}`)
+    if (by === 'service') service.refuses = ['replace', 'text'].filter((_, i) => i === 0 || what.includes('inside'))
+    act(t)
+    for (const letter of 'xyz') { t.press('insertText', letter); await wait(2) }
+    if (what.startsWith('a cut')) await vi.waitFor(() => expect(writeText).toHaveBeenCalled())
+    end(by === 'clipboard')
+    await t.settled()
+    expect(service.texts).toEqual(kept)
+    expect(t.shown()).toEqual(service.texts)
+    expect(showToast).toHaveBeenCalledTimes(1)
+    // and the next key after them
+    // (behind a paste: the live check, format-two-windows-scenario.mjs; this page draws its rows more simply)
+    if (!what.startsWith('a cut')) return t.notebook.close()
+    t.press('insertText', '!')
+    await t.settled()
+    expect(service.texts).toEqual(kept.map((text) => text.replace('xyz', 'xyz!')))
+    await t.notebook.close()
+  })
+for (const by of ['clipboard', 'service'])
+  it(`a cut not drawn by the page, refused by the ${by} with nothing behind it: the selection stays`, async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { end, writeText } = heldClipboard(), t = await opened(`not drawn, alone ${by}`)
+    if (by === 'service') service.refuses = ['replace']
+    t.select(1, 1, 3, 2)
+    t.bold()
+    t.editor.cutSelection()
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled())
+    end(by === 'clipboard')
+    await t.settled()
+    expect(service.texts).toEqual(TEXTS)
+    expect(getSelection()!.toString().replace(/\s/g, '')).toBe('neheremiddleth')
     await t.notebook.close()
   })
 

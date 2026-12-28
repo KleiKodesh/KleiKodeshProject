@@ -137,21 +137,31 @@ function withEndApart(pieces: readonly Piece[]): Piece[] {
   })
 }
 
-/** A paragraph's drawing as it shows, to compare. */
-function shownAs({ paragraph, label, pieces }: Drawing): string {
+const isSamePieces = (a: readonly Piece[], b: readonly Piece[]) => a.length === b.length && a.every((piece, i) => piece.text === b[i]!.text && isSameLook(piece, b[i]!))
+
+/** A paragraph's drawing as it shows, to compare: its tag with its label, and its runs. */
+function shownAs({ paragraph, label, pieces }: Drawing): { tag: string; pieces: Piece[] } {
   const shown = paragraph.cloneNode(false) as HTMLElement
   const css = declarations(paragraph.getAttribute('style') ?? '').map(roundLine).filter((one) => one !== STYLESHEET_LINE)
   if (css.length) shown.setAttribute('style', css.map((one) => `${one};`).join(''))
   else shown.removeAttribute('style')
-  return withStyleInOrder(write({ paragraph: shown, label: label.replace(/line-height:[\d.]+(?=;)/, roundLine), pieces: merged(merged(withEndApart(pieces).map((piece) => ({ ...piece, css: piece.css.map(roundLine) }))).flatMap(lettersApart)) }))
+  return {
+    tag: withStyleInOrder(write({ paragraph: shown, label: label.replace(/line-height:[\d.]+(?=;)/, roundLine), pieces: [] })),
+    pieces: merged(merged(withEndApart(pieces).map((piece) => ({ ...piece, css: piece.css.map(roundLine) }))).flatMap(lettersApart)),
+  }
 }
 
 /** Whether two drawings of a paragraph look the same: the runs of a file are cut where nothing shows (Word's rsids), the page's are not. */
 export function isSameDrawing(one: string, other: string): boolean {
   if (one === other || withStyleInOrder(one) === withStyleInOrder(other)) return true
   const a = read(one), b = read(other)
-  return !!a && !!b && shownAs(a) === shownAs(b)
+  if (!a || !b) return false
+  const shown = shownAs(a), beside = shownAs(b)
+  return shown.tag === beside.tag && isSamePieces(shown.pieces, beside.pieces)
 }
+
+/** Whether a drawing made here of `html` (drawRunFormat, drawParagraphFormat) is written as it was: a format that changes nothing. Reads no run: at the key a paragraph of many is not read again. */
+export const isWrittenAlike = (drawn: string, html: string): boolean => drawn === html || withStyleInOrder(drawn) === withStyleInOrder(html)
 
 /**
  * `html`, a paragraph as the service drew it, without its text [from, to), where that takes all the text of a look: the service then keeps no run of it (DocxLinks.WithoutEmptiedRuns), so what is
@@ -208,7 +218,7 @@ function withLinesOf(drawing: Drawing, before: readonly Piece[]): string | null 
 /** A character format, and before it the direct formatting taken off (DocxRunFormat.Clear). */
 export type DrawnRunFormat = FastDocViewRunFormat & { clearFormat?: boolean }
 
-/** `html`, a paragraph as the service drew it, with `format` on its letters [from, to); the range may come from the paragraph before (`comesFrom`) and go on to the next (`goesOn`). Null: not known here. */
+/** `html`, a paragraph as the service drew it, with `format` on its letters [from, to); the range may come from the paragraph before (`comesFrom`) and go on to the next (`goesOn`). `html` itself: it changes nothing. Null: not known here. */
 export function drawRunFormat(html: string, from: number, to: number, format: DrawnRunFormat, { comesFrom = false, goesOn = false } = {}): string | null {
   const { bold, italic, underline, strike, vertAlign, color, highlight, fontSizeHalfPoints, growSteps, growBaseHalfPoints: _, clearFormat, ...others } = format
   if (Object.values(others).some((value) => value !== undefined)) return null
@@ -347,6 +357,7 @@ export function drawRunFormat(html: string, from: number, to: number, format: Dr
   if (!lines) return null
   // of one size again, in the face whose line is Word's single one: whether the paragraph says so or says nothing is not told by its 0 (SetAutoLineHeight)
   if (lines.paragraphLine !== undefined && roundLine(lines.paragraphLine) === STYLESHEET_LINE) return null
+  if (lines.paragraphLine === undefined && lines.label === drawing.label && isSamePieces(merged(lines.pieces), merged(pieces))) return html
   if (lines.paragraphLine !== undefined) paragraph.setAttribute('style', [...own.filter((one) => nameOf(one) !== 'line-height'), lines.paragraphLine].map((one) => `${one};`).join(''))
   return write({ paragraph, label: lines.label, pieces: lines.pieces })
 }

@@ -150,10 +150,10 @@ let editor: ReturnType<typeof useFastDocViewEditor> | null = null
 // The retained ranges are read only when blocks are stored, after setup has run.
 const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
-  // editing mode: the copy's owner brings a lost copy back; a block with typing not sent keeps its drawing
+  // editing mode: the copy's owner brings a lost copy back; a block with typing not sent, or a format not in the file yet, keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
   hostWindow: () => hostWindow,
-  isBlockHeld: (index) => editor?.isBlockHeld(index) ?? false,
+  isBlockHeld: (index) => !!editor && (editor.isBlockHeld(index) || editor.isFormatAhead(index)),
   shownRange: () => { const { start, end } = renderedRange.value; return end > start ? [start, end] : null },
   retainedRanges: () => {
     const ranges: (readonly [number, number])[] = [[renderedRange.value.start, renderedRange.value.end]]

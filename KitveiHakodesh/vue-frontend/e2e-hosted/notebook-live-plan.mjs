@@ -34,6 +34,7 @@ const SCENARIOS = {
   // a PDF with a note and pages turned in the organizer, both unsaved, closed: asked once, both in the file
   'pdf-unsaved': { rig: '--pdf-unsaved', minutes: 12 },
   'format-drawing': { rig: '--format-drawing', minutes: 10 },
+  'format-two-windows': { rig: '--format-two-windows', minutes: 8 },
   'join-at-key': { rig: '--join-at-key', minutes: 5 },
   // a run without text makes no line: big words deleted, typed on
   'empty-runs': { rig: '--empty-runs', minutes: 5 },

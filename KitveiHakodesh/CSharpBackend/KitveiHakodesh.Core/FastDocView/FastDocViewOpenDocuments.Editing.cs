@@ -906,13 +906,12 @@ public sealed partial class FastDocViewOpenDocuments
         {
             int version = _versions.GetValueOrDefault(args.DocumentId);
             bool isChanged = args.Action is not ("flush" or "revert");
+            FastDocViewEditResult edited;
             try
             {
-                FastDocViewEditResult edited = edit(document);
+                edited = edit(document);
                 isChanged = args.Action switch { "flush" or "revert" => false, "start" => edited.Recovered, "undo" or "redo" => edited.BlocksChanged.Length > 0, _ => true };
                 edited.Version = isChanged ? version + 1 : version;
-                if (isChanged && DrawnSpan(args, edited, document.BlockCount) is var (first, count) && count > 0) edited.Drawn = RenderBlocks(document, edited.Version, first, count);
-                return edited;
             }
             catch (Exception exception) when (exception is DocxEditRefusedException or global::FastDocView.Docx.DocxPlaceOutsideParagraphException)
             {
@@ -920,6 +919,13 @@ public sealed partial class FastDocViewOpenDocuments
                 throw;
             }
             finally { if (isChanged) _versions[args.DocumentId] = version + 1; }
+            // the edit is made: its drawing failing is not told as the edit's failure (the page asks for the blocks, and is told of theirs)
+            try
+            {
+                if (isChanged && DrawnSpan(args, edited, document.BlockCount) is var (first, count) && count > 0) edited.Drawn = RenderBlocks(document, edited.Version, first, count);
+            }
+            catch (Exception exception) { HandledErrorLog.Report("Fast doc view: drawing the blocks of an edit that was made", exception); }
+            return edited;
         }, args.Action);
 
     /// <summary>The span of the blocks <paramref name="edited"/> changed that the page shows. None when any block may look otherwise, or the page's numbers

@@ -2,7 +2,7 @@
  * The service's answer to a click, read in the click's own frame (hosted app only).
  *
  * A released button asks for a frame, and until that frame is drawn Chromium holds back every task of the page, a fetch's answer too
- * (main_thread_scheduler_impl.cc, kDeferRendererTasksAfterInput): an answer that came in 3 ms was drawn a frame late. Frame callbacks run
+ * (main_thread_scheduler_impl.cc MainThreadSchedulerImpl::Policy::IsQueueEnabled, kDeferRendererTasksAfterInput): an answer that came in 3 ms was drawn a frame late. Frame callbacks run
  * inside the frame itself, so there the page looks in memory it shares with the host, where the relay put the answer as soon as it
  * had it (ServiceReplyBuffer.cs; its layout is told there).
  *
@@ -67,10 +67,15 @@ export function clickedWindow(): HostWindow | null {
   return shared && clicked && !clicked.closed ? clicked : null
 }
 
-/** The reply numbered so, copied out, or null: not here (yet). The host writes the number last: what stands under it is whole. */
+/**
+ * The reply numbered so, copied out, or null: not here (yet). The host takes the number away before it writes and puts it there last: what stands under it is whole, and still is
+ * when the number is there after the copy (a request sent again is answered under the same number).
+ */
 function readReply(memory: ArrayBuffer, number: number): Uint8Array | null {
   const head = new Int32Array(memory, 0, HEADER_BYTES / 4)
-  return Atomics.load(head, 0) === number ? new Uint8Array(memory, HEADER_BYTES, head[1]).slice() : null
+  if (Atomics.load(head, 0) !== number) return null
+  const reply = new Uint8Array(memory, HEADER_BYTES, head[1]).slice()
+  return Atomics.load(head, 0) === number ? reply : null
 }
 
 /**

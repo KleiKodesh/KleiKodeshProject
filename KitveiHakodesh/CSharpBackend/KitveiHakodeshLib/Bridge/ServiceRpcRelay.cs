@@ -100,14 +100,14 @@ namespace KitveiHakodeshLib.Bridge
                 BaseUrl + "/*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
             _core.WebResourceRequested += OnWebResourceRequested;
-            _core.NavigationStarting += OnNavigationStarting;
+            _core.ContentLoading += OnContentLoading;
             RelayTiming.StartUiLagProbe(_uiContext);
         }
 
         public void Detach()
         {
             try { _core.WebResourceRequested -= OnWebResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
-            try { _core.NavigationStarting -= OnNavigationStarting; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
+            try { _core.ContentLoading -= OnContentLoading; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             CloseAllStreams();
             FreeReplyBuffer();
         }
@@ -118,10 +118,10 @@ namespace KitveiHakodeshLib.Bridge
             foreach (var id in _openStreams.Keys) CloseStream(id);
         }
 
-        private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
+        /// <summary>The page is replaced: a top-level navigation is made, and nothing of the new page has run yet. Not NavigationStarting: the app cancels some
+        /// there (AppViewer.OnNavigationStarting), a download replaces nothing, and the page that stays asks for its memory only once.</summary>
+        private void OnContentLoading(object sender, CoreWebView2ContentLoadingEventArgs e)
         {
-            // Only a top-level navigation replaces the page; iframes (local files) keep it.
-            if (e.IsRedirected) return;
             CloseAllStreams();
             FreeReplyBuffer();
         }

@@ -277,11 +277,16 @@ function noteStartupCall(op: string, t0: number): void {
   startupCalls.push({ op, at: Math.round(t0), ms: Math.round(performance.now() - t0) })
 }
 
-/** A good answer read in the frame; anything else never ends: the ordinary answer brings it. */
+/** A good answer read in the frame; anything else, bytes that are no answer too, never ends: the ordinary answer brings it. */
 async function envelopeInFrame(read: Promise<Uint8Array | null>): Promise<Envelope> {
-  const bytes = await read
-  const env = bytes && mpDecode(bytes) as Envelope
-  return env?.Ok ? env : new Promise<never>(() => {})
+  try {
+    const bytes = await read
+    const env = bytes && mpDecode(bytes) as Envelope
+    if (env?.Ok) return env
+  } catch (error) {
+    console.warn('[service] the answer in shared memory could not be read: the ordinary one is taken', error)
+  }
+  return new Promise<never>(() => {})
 }
 
 async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal, frameOf?: Window | null): Promise<T> {
