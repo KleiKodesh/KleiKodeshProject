@@ -455,18 +455,6 @@ public sealed partial class SeforimDbCatalogIndex
 
         public int Count => _entries.Count;
 
-        /// <summary>The leading rows the plain search found; the rows after them came through an
-        /// added form (<see cref="RankKeys.AddedForm"/>).</summary>
-        public int PlainCount
-        {
-            get
-            {
-                int count = _entries.Count;
-                while (count > 0 && _entries[count - 1].Keys.AddedForm) count--;
-                return count;
-            }
-        }
-
         /// <summary>The rows [from, to) in order, read from stored fields now.</summary>
         public List<CatalogTocHit> Read(int from, int to, CancellationToken ct = default)
             => _lease is null || Volatile.Read(ref _disposed) != 0 ? [] : _index.MaterializeRange(_entries, from, to, _scoped, ct);

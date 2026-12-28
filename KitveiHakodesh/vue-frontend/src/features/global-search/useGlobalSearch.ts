@@ -198,9 +198,6 @@ const SEGMENT_ORDER: Record<SearchSourcePriority, number[]> = {
   files: [2, 3, 0, 1],
 }
 const ALL_SEGMENTS_MASK = 15
-/** Catalog rows found only through another form of a typed word (Core GlobalQuickSearchSegment.CatalogAdded):
- *  always last, whatever the priority, so they move no other row down. Shown with the catalog's pill. */
-const CATALOG_ADDED_SEGMENT = 4
 /** Rows asked for per fetch, at least; and how far around the viewport rows are kept before being dropped. */
 const FETCH_CHUNK = 60
 const KEEP_AROUND = 240
@@ -212,7 +209,7 @@ const SOURCES = [
   { bits: (1 << 2) | (1 << 3) }, // files + add-ins (one file search)
 ] as const
 /** The call (index into SOURCES) that answers a segment. */
-const SOURCE_OF_SEGMENT = [0, 1, 2, 2, 0]
+const SOURCE_OF_SEGMENT = [0, 1, 2, 2]
 
 /** One source's answer: its open search in the service, its segments' counts, and its first rows. */
 interface SourceAnswer {
@@ -309,9 +306,8 @@ export function useGlobalSearch(searchQuery: ReturnType<typeof ref<string>>) {
     const mask = effectiveMask()
     const out: { segment: number; start: number; count: number }[] = []
     let start = shown.leadRows.length
-    for (const segment of [...SEGMENT_ORDER[sourcePriority.value], CATALOG_ADDED_SEGMENT]) {
-      const pill = segment === CATALOG_ADDED_SEGMENT ? GLOBAL_SEARCH_SEGMENT.catalog : segment
-      if (!(mask & (1 << pill))) continue
+    for (const segment of SEGMENT_ORDER[sourcePriority.value]) {
+      if (!(mask & (1 << segment))) continue
       const count = countOf(segment)
       out.push({ segment, start, count })
       start += count

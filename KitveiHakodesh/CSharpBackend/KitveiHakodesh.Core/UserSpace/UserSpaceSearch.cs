@@ -64,7 +64,7 @@ public sealed class UserSpaceSearchResult
 /// and hands back only its ordered top <see cref="LocalFileIndex.MaterializeCap"/>. Nothing
 /// is measured here: this is a merge of two ranked lists on their keys.
 ///
-/// Final order: rows found only through an added form last (RankKeys.AddedForm); then root index in the user's list, then within a root the catalog's ranking
+/// Final order: root index in the user's list first, then within a root the catalog's ranking
 /// keys (with proximity for a 2+ word query), then Level, then the catalog TreeOrder
 /// (catalog hits) or the path, ordinal ignoring case (file hits).
 /// </summary>
@@ -150,8 +150,6 @@ public static class UserSpaceSearch
         {
             var a = ranked[x];
             var b = ranked[y];
-            // Rows found only through an added form go after all the others, of every root.
-            if (a.Keys.AddedForm != b.Keys.AddedForm) return a.Keys.AddedForm ? 1 : -1;
             // The user's root order comes first: a root listed earlier shows all its hits before
             // a later root (a catalog root added last never jumps ahead of the folders above it).
             int c = a.RootIndex.CompareTo(b.RootIndex);
