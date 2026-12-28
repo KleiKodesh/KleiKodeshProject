@@ -107,11 +107,6 @@ function onFieldInput() {
   if (completingAtPart()) recents.onBlur()
   else recents.onInput()
 }
-/** With results on screen a click into the field must leave the arrows and Enter to them: the recent searches open on typing only. */
-function onFieldFocus() {
-  if (props.resultCount > 0) return
-  recents.onFocus()
-}
 function onFieldCaretMove() {
   if (props.suggestAtBooks) atBooks.onCaretMove()
 }
@@ -332,7 +327,7 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         :disabled="disabled"
         spellcheck="true"
         autocomplete="off"
-        @focus="onFieldFocus"
+        @focus="recents.onFocus"
         @input="onFieldInput"
         @click="onFieldCaretMove"
         @keyup="onFieldCaretMove"
