@@ -5,8 +5,7 @@ import type { Ref } from 'vue'
 import { lsGet, lsHas, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { useWorkspaceStore, workspaceDisplayKey } from './workspaceStore'
-import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
-import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
+import { copyCleanFlagsOf } from '@/utils/copyCleanFlags'
 import { readingColumnMaxWidth } from './bookFont'
 
 /**
@@ -499,15 +498,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const copyStripNikkud = ref(DEFAULTS.copyStripNikkud)
   const copyStripTeamim = ref(DEFAULTS.copyStripTeamim)
   const copyStripModernPunctuation = ref(DEFAULTS.copyStripModernPunctuation)
-  /**
-   * The clean-text flags every copy path applies (0 = copy as-is). Independent of the
-   * toolbar's clean-text view. Modern punctuation always brings the dibbur hamatchil dash
-   * with it - the classic style has no dash after a dibbur hamatchil.
-   */
-  const copyCleanFlags = computed(() =>
-    (copyStripNikkud.value ? CLEAN_TEXT.NIKKUD : 0) |
-    (copyStripTeamim.value ? CLEAN_TEXT.TEAMIM : 0) |
-    (copyStripModernPunctuation.value ? CLEAN_TEXT.DIBBUR_HAMATCHIL_DASH | PUNCTUATION_PRESETS.find((p) => p.key === 'classic')!.value : 0))
+  /** The clean-text flags every copy applies by default (0 = copy as-is). Independent of the toolbar's clean-text view. */
+  const copyCleanFlags = computed(() => copyCleanFlagsOf({
+    copyStripNikkud: copyStripNikkud.value,
+    copyStripTeamim: copyStripTeamim.value,
+    copyStripModernPunctuation: copyStripModernPunctuation.value,
+  }))
   const fastDocViewIgnoreMargins = ref(DEFAULTS.fastDocViewIgnoreMargins)
   const pdfFlatPages = ref(DEFAULTS.pdfFlatPages)
   const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)

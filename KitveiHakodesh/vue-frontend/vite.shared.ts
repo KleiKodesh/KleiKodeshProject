@@ -23,7 +23,28 @@ export function vueAppPlugins(): PluginOption[] {
     VueI18nPlugin({ include: [fileURLToPath(new URL('./src/i18n/locales/**', import.meta.url))], runtimeOnly: true, compositionOnly: true, fullInstall: false }),
     // Only the entry's CSS goes into the page; a lazy part's CSS stays a file that loads with it (cssCodeSplit).
     viteSingleFile({ useRecommendedBuildConfig: false, inlinePattern: ['assets/index-*.css'] }),
+    forgetInlinedCss(),
   ]
+}
+
+/**
+ * viteSingleFile removes the CSS file it inlined, but the chunks still name it, and Vite then writes it into the
+ * preload lists of the lazy parts (vite:build-import-analysis, which runs after every plugin here): the first lazy
+ * part opened failed with "Unable to preload CSS". Must stand right after viteSingleFile.
+ */
+function forgetInlinedCss(): PluginOption {
+  return {
+    name: 'forget-inlined-css',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue
+        const css = chunk.viteMetadata?.importedCss
+        for (const file of css ?? []) if (!bundle[file]) css!.delete(file)
+      }
+    },
+  }
 }
 
 /** Import aliases. */

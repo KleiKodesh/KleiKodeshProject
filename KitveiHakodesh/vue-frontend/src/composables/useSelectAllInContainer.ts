@@ -55,7 +55,8 @@ export function useSelectAllInContainer(containerRef: Ref<HTMLElement | null>) {
   // whole-container select-all. Not only on collapse: a new partial selection can
   // replace the select-all without ever collapsing (double-click, Shift+click,
   // keyboard), and copy would then still export the whole book.
-  useEventListener(hostWindow, 'selectionchange', () => {
+  // On the document: the event is fired there and does not bubble, so the window never hears it.
+  useEventListener(hostWindow.document, 'selectionchange', () => {
     if (!isSelectAll.value) return
     if (isStillSelectAll(hostWindow.getSelection())) return
     isSelectAll.value = false
