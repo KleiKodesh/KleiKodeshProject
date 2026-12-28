@@ -276,25 +276,33 @@ describe('a page or column break (one character of the text, as the service coun
     expect(isKnown('<p>ab<span class="page-break"></span>c</p>', 1)).toBe(false)
   })
 
-  it('an empty half has the line of the run it was cut in: the paragraph has none where its runs carry the heights', () => {
+  it('an empty first half has the line of the run it was cut in, an empty second one its mark\'s: the paragraph has none where its runs carry the heights', () => {
     const html = '<p style="line-height:0"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
-    for (const [offset, empty] of [[2, 1], [0, 0]] as const) {
+    for (const [offset, empty, look] of [[2, 1, ['1.2', '']], [0, 0, ['1.2', '20pt']]] as const) {
       const halves = splitDrawnParagraph(draw(html), offset)!, line = draw(halves[empty]!).querySelector('p')!
       expect(line.textContent).toBe('')
-      expect([line.style.lineHeight, line.style.fontSize]).toEqual(['1.2', '20pt'])
+      expect([line.style.lineHeight, line.style.fontSize]).toEqual(look)
       expect(draw(halves[1 - empty]!).querySelector('p')!.style.lineHeight).toBe('0')
       expect(halves.every(isDrawnAsFile)).toBe(true)
     }
     expect(splitDrawnParagraph(draw('<p style="line-height:0">ab</p>'), 2)!.every(isDrawnAsFile)).toBe(false)
   })
 
-  it('an empty half typed into: its run carries the line again; text the browser put beside the run keeps the line given', () => {
-    const [, second] = splitDrawnParagraph(draw('<p style="line-height:0"><span style="line-height:1.2;font-size:20pt">ab</span></p>'), 2)!
-    const inRun = draw(second), beside = draw(second)
-    inRun.querySelector('span')!.append('c')
-    beside.querySelector('p')!.append('c')
-    for (const root of [inRun, beside]) takeOwnLineOfTyped(root)
-    expect([inRun, beside].map((root) => root.querySelector('p')!.style.lineHeight)).toEqual(['0', '1.2'])
+  it('a letter typed in the run that stands ready in an empty paragraph: of another size it carries the line, else the paragraph does', () => {
+    const typed = (html: string) => {
+      const root = draw(html)
+      root.querySelector('p')!.prepend('x')      // (as Chromium: beside the empty run)
+      takeOwnLineOfTyped(root)
+      return root.innerHTML
+    }
+    expect(typed('<p><span style="font-size:20pt;"></span></p>')).toBe('<p style="line-height: 0;"><span style="line-height:1.15;font-size:20pt;">x</span></p>')
+    expect(typed('<p style="line-height:1.5;"><span style="font-weight:bold;"></span></p>')).toBe('<p style="line-height:1.5;"><span style="font-weight:bold;">x</span></p>')
+    // an exact line stays the paragraph's; what line another face has only the service tells
+    expect(typed('<p style="line-height:14pt;"><span style="font-size:20pt;"></span></p>')).toBe('<p style="line-height:14pt;"><span style="font-size:20pt;">x</span></p>')
+    expect(typed('<p><span style="font-family:\'David\';"></span></p>')).toContain('<p><span')
+    // the first half of an Enter at the start of a big run (its line and size on the paragraph meanwhile)
+    const [first] = splitDrawnParagraph(draw('<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'), 0)!
+    expect(typed(first)).toBe('<p style="line-height: 0; font-size: 11pt;"><span style="line-height:1.2;font-size: 20pt;">x</span></p>')
   })
   it('an empty half joined with text again has no line of its own any more: its runs carry it, as in the file', () => {
     const html = '<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
@@ -412,13 +420,17 @@ describe('paragraphs joined, and typed over, as the service joins them', () => {
     const other = root(joinDrawnParagraphs(root('<p>cd</p>'), root(mixed))!)
     expect([...other.querySelectorAll<HTMLElement>('p, span')].map((run) => [run.textContent, run.style.lineHeight])).toEqual([['cdab', '0'], ['cd', '1.15'], ['ab', '1.2']])
   })
-  it('a letter typed over them stands in the run of the one before it, and the file is asked how it is drawn', () => {
+  it('a letter typed over them has the look of the first one deleted, and the file is asked how it is drawn', () => {
     const typed = (first: string, from: number, last = '<p>cd</p>', to = 1) => cutDrawnParagraphs(root(first), from, root(last), to, 'x')
-    expect(typed('<p>a<b>bc</b></p>', 2)).toBe('<p data-enter-read="always">a<b>bx</b>d</p>')
-    expect(typed('<p><b>ab</b></p>', 0)).toBe('<p data-enter-read="always"><b>x</b>d</p>')
+    expect(typed('<p>a<b>bc</b></p>', 2)).toBe('<p data-enter-read="always">a<b>b</b><b>x</b>d</p>')
+    // from the end of the first: the next one's first character
+    expect(typed('<p>ab</p>', 2, '<p><span style="color:red">c</span>d</p>', 1)).toBe('<p data-enter-read="always">ab<span style="color:red">x</span>d</p>')
+    expect(typed('<p>ab<br>cd</p>', 3)).toBe('<p data-enter-read="always">ab<br>xd</p>')
+    expect(typed('<p><span style="color:red">ab</span></p>', 0)).toBe('<p data-enter-read="always"><span style="color:red">x</span>d</p>')
   })
-  it('not where no run\'s text is before it: an empty paragraph, after a break, at a link\'s start, in a field', () => {
-    for (const [first, from] of [['<p></p>', 0], ['<p>ab<br>cd</p>', 3], ['<p><a href="#x">ab</a></p>', 0], ['<p><span class="range-field">ab</span></p>', 1]] as const)
+  it('not where that is no run\'s own look: a link\'s, a field\'s, a paragraph between them', () => {
+    for (const [first, from] of [['<p><a href="#x">ab</a></p>', 0], ['<p><span class="range-field">ab</span></p>', 1]] as const)
       expect(cutDrawnParagraphs(root(first), from, root('<p>cd</p>'), 1, 'x')).toBeNull()
+    expect(cutDrawnParagraphs(root('<p>ab</p>'), 2, root('<p>cd</p>'), 1, 'x', false)).toBeNull()
   })
 })

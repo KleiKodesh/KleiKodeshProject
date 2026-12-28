@@ -127,6 +127,58 @@ export function isSameDrawing(one: string, other: string): boolean {
   return !!a && !!b && shownAs(a) === shownAs(b)
 }
 
+/**
+ * `html`, a paragraph as the service drew it, without its text [from, to), where that takes all the text of a look: the service then keeps no run of it (DocxLinks.WithoutEmptiedRuns), so what is
+ * typed there is in the look beside it, and the browser, that goes on in the look it deleted, is not left to it. Null: no look goes, no text is left (the mark's look is the file's to tell), or not known here.
+ */
+export function drawWithoutLook(html: string, from: number, to: number): string | null {
+  const drawing = read(html)
+  if (!drawing) return null
+  let at = 0, isLookGone = false
+  const left: Piece[] = [], before = merged(drawing.pieces)
+  for (const piece of before) {
+    const end = at + piece.text.length
+    if (piece.text !== BREAK && from <= at && to >= end) isLookGone = true
+    const text = piece.text.slice(0, Math.max(0, from - at)) + piece.text.slice(Math.max(0, to - at))
+    if (text) left.push({ ...piece, text })
+    at = end
+  }
+  return isLookGone && to <= at && left.length > 0 ? withLinesOf({ ...drawing, pieces: merged(left) }, before) : null
+}
+
+/** `html`, a part of the paragraph drawn as `whole` or more than it, with its lines as a paragraph's of the runs it has (withLineHeights); as it is where that is not known. */
+export function drawOwnLines(html: string, whole: readonly string[]): string {
+  const drawing = read(html)
+  if (!drawing || !/^line-height:0$/.test(declarations(drawing.paragraph.getAttribute('style') ?? '').find((one) => nameOf(one) === 'line-height') ?? '')) return html
+  if (drawing.pieces.some((piece) => /\S/.test(piece.text)) === false) return html
+  for (const one of whole) {
+    const before = read(one)
+    if (before && isOfSeveral(before.pieces.filter((piece) => piece.text.trim()))) return withLinesOf(drawing, before.pieces) ?? html
+  }
+  return html
+}
+
+/** The drawing's HTML, its text a part of what `before` was: the lines are its runs' or the paragraph's (withLineHeights). */
+function withLinesOf(drawing: Drawing, before: readonly Piece[]): string | null {
+  const { paragraph, label } = drawing, own = declarations(paragraph.getAttribute('style') ?? '')
+  const parts: Part[] = []
+  let at = 0
+  for (const piece of drawing.pieces) {
+    parts.push({ piece, start: at, isCut: false, wasRaised: false })
+    at += piece.text.length
+  }
+  const contentEnd = drawing.pieces.map((piece) => piece.text).join('').trimEnd().length
+  const lines = withLineHeights(parts, before, label, own, contentEnd, at, at)
+  if (!lines) return null
+  if (lines.paragraphLine !== undefined) {
+    const css = own.filter((one) => nameOf(one) !== 'line-height')
+    if (lines.paragraphLine !== 'line-height:1.15') css.push(lines.paragraphLine)
+    if (css.length) paragraph.setAttribute('style', css.map((one) => `${one};`).join(''))
+    else paragraph.removeAttribute('style')
+  }
+  return write({ paragraph, label: lines.label, pieces: lines.pieces })
+}
+
 /** `html`, a paragraph as the service drew it, with `format` on its letters [from, to); the range may come from the paragraph before (`comesFrom`) and go on to the next (`goesOn`). Null: not known here. */
 export function drawRunFormat(html: string, from: number, to: number, format: FastDocViewRunFormat, { comesFrom = false, goesOn = false } = {}): string | null {
   const { bold, italic, underline, strike, vertAlign, ...others } = format

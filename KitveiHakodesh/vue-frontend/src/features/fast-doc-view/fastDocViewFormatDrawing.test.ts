@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
-import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
+import { drawOwnLines, drawRunFormat, drawWithoutLook, isSameDrawing } from './fastDocViewFormatDrawing'
 
 // each as FastDocView draws it (format-drawing-scenario.mjs holds random ones against it)
 const LABEL = (style: string) => `<span class="list-marker" style="${style}"><span>1.</span></span>`
@@ -42,4 +42,19 @@ it('a line height that differs by less than shows is the same drawing', () => {
   // a tab keeps its line after a run of spaces, as it does within one
   expect(isSameDrawing('<p style="line-height:0;"><span style="line-height:1.1499;font-style:italic;">a \t</span></p>',
     '<p style="line-height:0;"><span style="line-height:1.1499;font-style:italic;">a</span><span style="font-style:italic;"> </span><span style="line-height:1.1499;font-style:italic;">\t</span></p>')).toBe(true)
+})
+
+const SIZES = '<p style="line-height:0;"><span style="line-height:1.15;">ab</span><span style="line-height:1.15;font-size:20pt;">CD</span><span style="line-height:1.15;">ef</span></p>'
+it('a delete of all of a look: the run goes, and with one size left the paragraph has the line', () => {
+  expect(drawWithoutLook(SIZES, 2, 4)).toBe('<p>abef</p>')
+  expect(drawWithoutLook(SIZES, 1, 5)).toBe('<p>af</p>')
+  expect(drawWithoutLook('<p>ab<span style="font-weight:bold;">c</span></p>', 2, 3)).toBe('<p>ab</p>')
+  // a look that keeps text: the browser's own drawing is right; nothing left: only the file tells the mark's look; a field: not known here
+  expect(drawWithoutLook(SIZES, 2, 3)).toBeNull()
+  expect(drawWithoutLook(SIZES, 0, 6)).toBeNull()
+  expect(drawWithoutLook('<p>ab<span class="field">c</span></p>', 2, 3)).toBeNull()
+})
+it('a part of a paragraph of several sizes that has one: its lines are its own', () => {
+  expect(drawOwnLines('<p style="line-height:0;"><span style="line-height:1.15;">ab</span></p>', [SIZES])).toBe('<p>ab</p>')
+  expect(drawOwnLines('<p style="line-height:0;"><span style="line-height:1.15;font-size:20pt;">CD</span></p>', [SIZES])).toBe('<p style="line-height:0;"><span style="line-height:1.15;font-size:20pt;">CD</span></p>')
 })

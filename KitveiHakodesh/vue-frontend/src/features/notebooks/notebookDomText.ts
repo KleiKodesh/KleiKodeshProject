@@ -15,6 +15,7 @@
 
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, FAST_DOC_VIEW_RANGE_FIELD_CLASS, LAST_LINE_CLASS, MARK_LINE_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS, removeLastLines } from '@/features/fast-doc-view/fastDocViewEditableParts'
 import { nextCharLength, prevCharLength } from '@/features/fast-doc-view/fastDocViewGraphemes'
+import { drawOwnLines } from '@/features/fast-doc-view/fastDocViewFormatDrawing'
 import { removePageDrawing } from '@fast-doc-view-paged'
 
 /** A field, in the service's text (LibreOffice's CH_TXTATR_BREAKWORD). */
@@ -515,6 +516,32 @@ function giveLineOfRun(half: HTMLElement): boolean {
   return true
 }
 
+/**
+ * The second half of an Enter at a paragraph's end is as high as its mark (Word: scripts/word-emptied-runs-probe.ps1 "Enter beside the word"), whose look is the paragraph's own here
+ * (`data-enter-read` "end" tells another): its runs make no line. False: where the runs carry the lines, none tells the paragraph's.
+ */
+function giveLineOfMark(half: HTMLElement): boolean {
+  if (half.textContent !== '' || half.querySelector('img, svg, math, br')) return true
+  if (Number.parseFloat(half.style.lineHeight) === 0) {
+    const run = [...half.querySelectorAll<HTMLElement>('span[style]')].find((one) => one.style.lineHeight && !one.style.fontFamily && !one.style.verticalAlign)
+    if (!run || !(Number.parseFloat(run.style.lineHeight) > 0)) return false
+    half.style.lineHeight = run.style.lineHeight === STYLESHEET_LINE ? '' : run.style.lineHeight
+  }
+  return true
+}
+
+/** The runs a cut left without text: the file draws none (WordEmptyRunHtml), as each would make its line as high as its own size. In a paragraph without any text the run stays that the
+ * next letter goes into (DocxBlockHtmlRenderer.AppendTypedLook). */
+function dropEmptyRuns(paragraph: Element): void {
+  if (!paragraph.textContent && !paragraph.querySelector('img, svg, math, br')) {
+    for (const run of paragraph.querySelectorAll<HTMLElement>('span[style]')) run.style.removeProperty('line-height')
+    for (const link of paragraph.querySelectorAll('a')) link.remove()
+    return
+  }
+  for (const run of [...paragraph.querySelectorAll('span[style]:not([class]), a')].reverse())
+    if (!run.textContent && [...run.childNodes].every((node) => node.nodeType === Node.TEXT_NODE)) run.remove()
+}
+
 /** On a half with no text: the line height and font size the paragraph has of its own, by which it is drawn again once it has text (takeOwnLine). */
 const LINE_OF_RUN_ATTRIBUTE = 'data-line-of-run'
 
@@ -527,16 +554,34 @@ function takeOwnLine(paragraph: HTMLElement): void {
   paragraph.removeAttribute(LINE_OF_RUN_ATTRIBUTE)
 }
 
-/** The browser drew typed text in `block`: takeOwnLine, once that text stands in a run with a line of its own (else the paragraph's 0 would leave it none). */
+/** The browser types beside an element that holds nothing, not in it (its caret has no place there): the text goes into the run that stood ready for it, the caret with it. */
+function moveIntoReadyRun(paragraph: HTMLElement): void {
+  const text = [...paragraph.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && (node as Text).data !== '')
+  const run = text.length === 1 ? [...paragraph.children].find((one) => one.matches('span[style]:not([class])')) : undefined
+  if (!run || run.textContent || paragraph.textContent !== [...paragraph.querySelectorAll(LABEL)].map((one) => one.textContent).join('') + (text[0] as Text).data) return
+  const selection = paragraph.ownerDocument.defaultView?.getSelection(), at = selection?.focusNode === text[0] ? selection!.focusOffset : null
+  let inner: Element = run
+  while (inner.firstElementChild) inner = inner.firstElementChild
+  inner.append(text[0]!)
+  if (at !== null) selection!.collapse(text[0]!, at)
+}
+
+/**
+ * Text typed into a paragraph that had none, in the run that stood ready for it (dropEmptyRuns): a run of a size or face of its own carries the line and the paragraph none, as the service draws it
+ * (WordParagraphLineBoxes). Not where the line is exact or at least, or the run has a face whose line no HTML tells: the service's answer draws those.
+ */
 export function takeOwnLineOfTyped(block: HTMLElement): void {
-  const paragraph = drawnParagraph(block), own = paragraph?.getAttribute(LINE_OF_RUN_ATTRIBUTE)
-  if (!paragraph || own == null) return
-  const walker = paragraph.ownerDocument.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
-  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
-    const run = text.parentElement!
-    if (text.data !== '' && (run === paragraph || ![...paragraph.querySelectorAll<HTMLElement>('span[style]')].some((one) => one.contains(run) && (one.style.lineHeight || one.style.fontSize)))) return
-  }
-  takeOwnLine(paragraph)
+  const paragraph = drawnParagraph(block)
+  if (paragraph) moveIntoReadyRun(paragraph)
+  const run = paragraph?.childNodes.length === 1 && paragraph.firstChild!.nodeName === 'SPAN' ? paragraph.firstChild as HTMLElement : null
+  if (!paragraph || !run?.textContent || run.className || run.style.lineHeight || !(run.style.fontSize || run.style.fontFamily) || run.style.verticalAlign) return
+  const own = paragraph.getAttribute(LINE_OF_RUN_ATTRIBUTE)?.split('|'), line = paragraph.style.lineHeight || STYLESHEET_LINE
+  if (!/^[\d.]+$/.test(line) || Number(line) === 0 || !own && run.style.fontFamily) return
+  run.setAttribute('style', `line-height:${line};${run.getAttribute('style')}`)
+  paragraph.style.lineHeight = '0'
+  if (!own) return
+  paragraph.style.fontSize = own[1]!
+  paragraph.removeAttribute(LINE_OF_RUN_ATTRIBUTE)
 }
 
 /**
@@ -549,6 +594,7 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   const paragraph = drawnParagraph(copy)
   if (!paragraph) return null
   takeOwnLine(paragraph)
+  const whole = paragraph.outerHTML
   const range = copy.ownerDocument.createRange()
   const at = domPosition(paragraph, offset)
   if (at) range.setStart(at.node, at.offset)
@@ -563,13 +609,14 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   for (const half of [paragraph, second]) {
     // only blanks, in runs that carry the lines: the file draws them as a line of the paragraph's
     if (half.textContent !== '' && half.textContent!.trim() === '' && Number.parseFloat(half.style.lineHeight) === 0) isKnown = false
-    if (!giveLineOfRun(half)) isKnown = false
+    if (!(half === second ? giveLineOfMark(half) : giveLineOfRun(half))) isKnown = false
+    dropEmptyRuns(half)
   }
   if (second.textContent === '' && second.getAttribute(READ_FROM_FILE_ATTRIBUTE) === 'end') isKnown = false
   if (!isKnown) second.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
   // a new list item has no label until the file draws it: the keys typed meanwhile know it by this (a half of a half keeps it)
   if (paragraph.querySelector('.list-marker')) second.setAttribute(UNLABELLED_ITEM_ATTRIBUTE, '')
-  return [withLastLine(paragraph).outerHTML, withLastLine(second).outerHTML]
+  return [drawOwnLines(withLastLine(paragraph).outerHTML, [whole]), drawOwnLines(withLastLine(second).outerHTML, [whole])]
 }
 
 const LABEL = '.list-marker, .te-label'
@@ -598,13 +645,16 @@ function giveLineToRuns(paragraph: HTMLElement, line: string): void {
 
 /**
  * Two paragraphs' drawings as one, as the service joins them (DocxParagraphEditor.JoinContents): the first's look, or, where nothing is left in it but something in the
- * last, the last's (its label too), the page break before staying the first's. Where the runs of one carry their lines, those of the other do too.
+ * last, the last's (its label too), the page break before staying the first's. `typed`: text put between them, in a look of the first's (`isInFirst`) or the last's, which
+ * does not count for that. Where the runs of one carry their lines, those of the other do too.
  */
-function joinedDrawing(first: HTMLElement, last: HTMLElement, lastLabel: Element | null): HTMLElement {
+function joinedDrawing(first: HTMLElement, last: HTMLElement, lastLabel: Element | null, typed: Node | null = null, isInFirst = true): HTMLElement {
   takeOwnLine(first)
   takeOwnLine(last)
   const isLasts = holdsNothing(first) && !holdsNothing(last)
   for (const label of last.querySelectorAll(LABEL)) label.remove()
+  if (typed && isInFirst) first.append(typed)
+  else if (typed) last.prepend(typed)
   const [own, other] = isLasts ? [last, first] : [first, last]
   const line = own.style.lineHeight || STYLESHEET_LINE, otherLine = other.style.lineHeight || STYLESHEET_LINE
   const areMultiples = [line, otherLine].every((one) => /^[\d.]+$/.test(one))
@@ -623,24 +673,35 @@ function joinedDrawing(first: HTMLElement, last: HTMLElement, lastLabel: Element
   return last
 }
 
-/** Text typed over what `cutDrawnParagraphs` takes: in the run of the character before it, at the paragraph's start in its first (DocxParagraphEditor.RunAt); false: what stands there is no run's text, or a link's or a field's. */
-function typeAt(paragraph: HTMLElement, offset: number, text: string): boolean {
-  const at = domPosition(paragraph, offset), node = at?.node
-  if (!node || node.nodeType !== Node.TEXT_NODE || offset > 0 && at.offset === 0) return false
-  const around = node.parentElement!
-  if (around.closest(`.${FAST_DOC_VIEW_FIELD_CLASS}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}`) || offset === 0 && around.closest('a')) return false
-  ;(node as Text).insertData(at.offset, text)
-  return true
+/**
+ * `text` in the look of the paragraph's character at `offset`, the first of what it is typed over (the service's DocxParagraphEditor.LookAt; Word: scripts/word-emptied-runs-probe.ps1 "typed over
+ * paragraphs"); null: what stands there is no run's text, or a link's or a field's.
+ */
+function inLookAt(paragraph: HTMLElement, offset: number, text: string): Node | null {
+  const at = domPosition(paragraph, offset + 1)
+  if (!at || at.node.nodeType !== Node.TEXT_NODE || at.offset === 0) return null
+  if (at.node.parentElement!.closest(`.${FAST_DOC_VIEW_FIELD_CLASS}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a`)) return null
+  let made: Node = paragraph.ownerDocument.createTextNode(text)
+  for (let run = at.node.parentElement!; run !== paragraph; run = run.parentElement!) {
+    const look = run.cloneNode(false)
+    look.appendChild(made)
+    made = look
+  }
+  return made
 }
 
 /**
  * A delete over paragraphs drawn by the page: the first block's paragraph up to `startOffset`, `typed` over it, then the last block's
- * from `endOffset` (whose formatting: joinedDrawing), or null (see splitDrawnParagraph).
+ * from `endOffset` (whose formatting: joinedDrawing), or null (see splitDrawnParagraph). `isNext`: no paragraph is between them.
  */
-export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number, typed = ''): string | null {
+export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number, typed = '', isNext = true): string | null {
   const into = drawnParagraph(drawnCopy(first))
   const from = drawnParagraph(drawnCopy(last))
   if (!into || !from) return null
+  const whole = [into.outerHTML, from.outerHTML]
+  const isInFirst = startOffset < domText(into).length
+  const over = !typed ? null : isInFirst ? inLookAt(into, startOffset, typed) : isNext ? inLookAt(from, 0, typed) : null
+  if (typed && !over) return null
   const after = into.ownerDocument.createRange()
   const start = domPosition(into, startOffset)
   if (!start) return null
@@ -654,14 +715,13 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   if (end) before.setEnd(end.node, end.offset)
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
-  // which of the two looks it has is told by what is left, before the text is typed
-  const joined = joinedDrawing(into, from, label)
+  const joined = joinedDrawing(into, from, label, over, isInFirst)
   if (typed) {
-    if (!typeAt(joined, startOffset, typed)) return null
     // the text's direction, and the run it makes where that is not the run's, are the file's to say (DocxTextDirection.Directed)
     joined.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
   }
-  return withLastLine(joined).outerHTML
+  dropEmptyRuns(joined)
+  return drawOwnLines(withLastLine(joined).outerHTML, whole)
 }
 
 /** A join drawn by the page: the first block's paragraph with the second's content after its own (joinedDrawing), or null (see splitDrawnParagraph). */

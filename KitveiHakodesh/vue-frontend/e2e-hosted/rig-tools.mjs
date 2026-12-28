@@ -11,6 +11,7 @@ import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
 import { runFormatDrawing } from './format-drawing-scenario.mjs'
 import { runJoinAtKey } from './join-at-key-scenario.mjs'
+import { runEmptyRuns } from './empty-runs-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
 
@@ -24,6 +25,7 @@ export const EDITOR_SCENARIOS = {
   'pdf-unsaved': runPdfUnsaved,
   'format-drawing': runFormatDrawing,
   'join-at-key': runJoinAtKey,
+  'empty-runs': runEmptyRuns,
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
 }

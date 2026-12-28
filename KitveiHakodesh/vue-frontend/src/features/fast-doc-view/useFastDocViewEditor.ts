@@ -32,7 +32,7 @@ import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_A
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
-import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
+import { drawWithoutLook, drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
 import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParagraphDrawing'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
@@ -1862,13 +1862,25 @@ export function useFastDocViewEditor(options: {
     const startText = drawnParagraphText(start.block), endText = drawnParagraphText(end.block)
     const firstElement = blockElement(start.block), lastElement = blockElement(end.block)
     if (!firstElement || !lastElement || startText === null || endText === null) return false
-    const html = cutDrawnParagraphs(firstElement, start.offset, lastElement, end.offset, typed)
+    const html = cutDrawnParagraphs(firstElement, start.offset, lastElement, end.offset, typed, end.block === start.block + 1)
     if (html === null) return false
     lastTyping = null
     fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
     session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + typed + endText.slice(end.offset)]])
     caretAfterDrawnEdit({ block: start.block, offset: start.offset + typed.length })
     sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [typed], ofSelection: true })
+    return true
+  }
+
+  /** A delete inside a paragraph that takes all the text of a look, its typing noted (typeInPage): drawn here, as the service will, the caret in the look beside it (drawWithoutLook). False: the browser draws it. */
+  function deleteLookInPage(start: Place, end: Place): boolean {
+    const root = blockElement(start.block)
+    const paragraph = root?.firstElementChild
+    if (!root || !paragraph || root.childNodes.length !== 1 || kindAt(start.block) !== 'paragraph') return false
+    const html = drawWithoutLook(root.innerHTML, start.offset, end.offset)
+    if (html === null) return false
+    root.innerHTML = html
+    placeCaret(root, start.offset)
     return true
   }
 
@@ -1891,7 +1903,7 @@ export function useFastDocViewEditor(options: {
     }
     if (!typing) return
     const element = blockElement(typing.block)
-    if (element) takeOwnLineOfTyped(element)
+    if (element && !compositionStart) takeOwnLineOfTyped(element)      // (a composition is lost where its text is moved: the service's answer draws it)
     // The page drew something other than the keys' model text (autocorrect, a grapheme Backspace without target ranges, a
     // caret inside a drawn-only part): the model wins - it is sent, and the block is drawn again from the file after it.
     if (element && (typing.checkDrawn || import.meta.env.DEV) && domText(element) !== typing.text) {
@@ -3384,6 +3396,11 @@ export function useFastDocViewEditor(options: {
       // the browser draws it; its drawing is read back (O(paragraph)) only where it may differ from the key's model edit:
       // no target range told where it goes, or a delete (a grapheme Backspace may take more than the range)
       if (typing) typing.checkDrawn = !targetPlaces || type.startsWith('delete')
+      if (type.startsWith('delete') && typedAt?.[0] && typedAt[1] && deleteLookInPage(typedAt[0], typedAt[1])) {
+        event.preventDefault()
+        onInput(event)
+        return
+      }
       if (text === ' ' && type === 'insertText' && typing && typedCaret && kindAt(typedCaret.block) !== 'table' && typedListMarker(typing.text.slice(0, Math.min(typedCaret.offset, LONGEST_TYPED_LIST_MARKER + 1))))
         typedMarkerAt = typedCaret
       return
