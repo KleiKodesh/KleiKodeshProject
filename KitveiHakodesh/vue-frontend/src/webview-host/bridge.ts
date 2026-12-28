@@ -1121,6 +1121,8 @@ export type HebrewBooksDtSearchStatus = {
   warmingUp: boolean
   reason: string
   dataRoot: string
+  /** This hbsearch waits for a one-time Windows permission (`hebrewBooksDtSearchAllowPort`). */
+  needsPortPermission: boolean
   error: string
 }
 
@@ -1128,8 +1130,11 @@ export type HebrewBooksDtSearchStatus = {
 export async function hebrewBooksDtSearchStatus(config: HebrewBooksDtSearchConfig, start: boolean): Promise<HebrewBooksDtSearchStatus> {
   return serviceCall('hebrewBooksDtSearchStatus', { config, start })
 }
-  /** This hbsearch waits for a one-time Windows permission (`hebrewBooksDtSearchAllowPort`). */
-  needsPortPermission: boolean
+
+/** Asks Windows, once, for the port HebrewBooks' own hbsearch needs (an administrator's consent); false = declined. */
+export async function hebrewBooksDtSearchAllowPort(): Promise<boolean> {
+  return !(await serviceCall<{ cancelled: boolean }>('hebrewBooksDtSearchAllowPort', {})).cancelled
+}
 
 /** Stops our own copy of hbsearch.exe (the installed service is never touched). */
 export async function hebrewBooksDtSearchStop(): Promise<void> {
@@ -1138,11 +1143,6 @@ export async function hebrewBooksDtSearchStop(): Promise<void> {
 
 /** The HebrewBooks search through the DT search: frames shaped as `folderIndexSearchStream`'s (a PDF page hit per book, its page 0:
  *  `hebrewBooksDtSearchHitPage` tells it). */
-/** Asks Windows, once, for the port HebrewBooks' own hbsearch needs (an administrator's consent); false = declined. */
-export async function hebrewBooksDtSearchAllowPort(): Promise<boolean> {
-  return !(await serviceCall<{ cancelled: boolean }>('hebrewBooksDtSearchAllowPort', {})).cancelled
-}
-
 export function hebrewBooksDtSearchStream(request: HebrewBooksDtSearchRequest, options: FolderIndexSearchOptions, signal?: AbortSignal): AsyncGenerator<FolderIndexSearchFrame, void, void> {
   return serviceStream<FolderIndexSearchFrame>('hebrewBooksDtSearchStream', dtSearchArgs(request, options), signal)
 }
