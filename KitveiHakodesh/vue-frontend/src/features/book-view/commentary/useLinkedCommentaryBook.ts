@@ -107,6 +107,7 @@ export function createLinkedCommentaryBook(
 
     function select(picked: TocEntry) {
       if (picked.lineId == null) return
+      followSeq++ // a follow still on its way must not replace the reader's pick
       noMatch.value = false
       followed.value = null
       entry.value = picked
@@ -170,7 +171,8 @@ export function createLinkedCommentaryBook(
         if (f && entry.value?.id === f.entryId) entry.value = entryOf(f)
         else if (!entry.value) {
           const restored = openEntryId == null ? undefined : tocEntries.value.find((e) => e.id === openEntryId)
-          if (restored) select(restored)
+          // Not select(): a follow on its way still wins over the restored section.
+          if (restored?.lineId != null) entry.value = restored
         }
         if (foundWithoutSection && tocEntries.value.some((e) => e.lineId != null)) noMatch.value = true
         // Nothing followed: the book opens on its first section.

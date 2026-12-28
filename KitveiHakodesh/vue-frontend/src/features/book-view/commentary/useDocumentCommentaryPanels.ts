@@ -6,7 +6,8 @@
  * scanned edition was opened from (`defaultBookId`) - else the one
  * the reader picks in the panel's book tab. A panel follows the reader's place (`hostPlace`:
  * the titles of the PDF's outline entry or the document's headings at the place shown) to
- * the matching section of its book while its sync mode is on.
+ * the matching section of its book while its sync mode is on; with the sync off it goes there
+ * once, each time the reader opens it (a restored open panel stays on its saved section).
  *
  * CommentaryPanelsLayout draws them; `persistState` / `restore` carry each panel's state with
  * the view's own saved state (its tab state and its "last place" memory).
@@ -139,6 +140,15 @@ export function useDocumentCommentaryPanels(options: {
     },
     { immediate: true },
   )
+  // A panel the reader opens shows the section at the reader's place, its sync on or off.
+  // Sync flush: `restore` tells a panel it brings back from one the reader opens.
+  let restoringSection = false
+  for (const slot of COMMENTARY_SLOTS) {
+    watch(panels[slot].visible, (visible) => {
+      if (!visible) panels[slot].source.dropOwedHostPlace()
+      else if (!restoringSection) panels[slot].source.openAtHostPlace()
+    }, { flush: 'sync' })
+  }
   // A panel that opens with no book takes the default one (a restored or picked book stays).
   for (const slot of COMMENTARY_SLOTS) {
     watch(
@@ -174,6 +184,7 @@ export function useDocumentCommentaryPanels(options: {
     const book = panels[slot].linked.value
     if (!book) return
     panels[slot].pinExplicitly(commentaryBookId)
+    panels[slot].source.dropOwedHostPlace()
     book.step(direction === 'next' ? 1 : -1)
   }
 
@@ -212,7 +223,11 @@ export function useDocumentCommentaryPanels(options: {
         panel.scrollIndex.value = state.scrollIndex
         panel.scrollOffset.value = state.scrollOffset
       }
-      if (state.visible) panel.visible.value = true
+      if (state.visible) {
+        restoringSection = state.linkedBook?.tocEntryId != null
+        panel.visible.value = true
+        restoringSection = false
+      }
     }
   }
 
