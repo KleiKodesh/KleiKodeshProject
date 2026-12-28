@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 
 namespace KitveiHakodeshService.Hosting;
@@ -20,6 +21,21 @@ internal static class UserSessionProcess
     /// <summary>The Windows session of the user the service was bound to (the first pipe
     /// client's), or -1 before binding / outside service mode.</summary>
     public static int ServedSessionId { get; set; } = -1;
+
+    /// <summary>That user (null before binding / outside service mode).</summary>
+    public static SecurityIdentifier? ServedUser { get; set; }
+
+    /// <summary>Whether the client of a connected pipe is that user. Its request must have been read already (Windows' rule for impersonation).</summary>
+    public static bool IsServedUser(NamedPipeServerStream pipe)
+    {
+        SecurityIdentifier? client = null;
+        pipe.RunAsClient(() =>
+        {
+            using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+            client = identity.User;
+        });
+        return client != null && client == ServedUser;
+    }
 
     public static void Launch(string executable)
     {

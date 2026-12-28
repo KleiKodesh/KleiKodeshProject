@@ -1,4 +1,5 @@
 using KitveiHakodesh.Core.HebrewBooks.DtSearch;
+using KitveiHakodeshService.Ipc;
 
 namespace KitveiHakodeshService.Hosting;
 
@@ -17,6 +18,20 @@ internal static class DtSearchAsUser
         var (process, output, errors) = UserSessionProcess.Start(exe, arguments);
         return new HebrewBooksDtSearchProcess(process, output, errors);
     };
+
+    /// <summary>
+    /// Null, or why this request is refused. Every logged-on user may talk to the installed service, but the program a DT search
+    /// request names runs with the rights of the one user it serves: only that user may ask for it.
+    /// </summary>
+    public static string? Refusal(byte[] request, System.IO.Pipes.NamedPipeServerStream pipe)
+    {
+        RpcRequest? asked;
+        try { asked = MessagePack.MessagePackSerializer.Deserialize<RpcRequest>(request, MsgPack.Options); }
+        catch (MessagePack.MessagePackSerializationException) { return null; }   // the dispatcher answers it
+        if (asked?.Op?.StartsWith("hebrewBooksDtSearch", StringComparison.Ordinal) != true) return null;
+        return UserSessionProcess.IsServedUser(pipe) ? null
+            : "The DT search is not available: another Windows user of this computer is using the app's service now.";
+    }
 
     public static int RunAllowPort()
     {
