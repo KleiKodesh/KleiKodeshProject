@@ -5,6 +5,7 @@ import { dotPath } from './dotPath'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import FolderGlyph from '@/components/FolderGlyph.vue'
+import AddGlyph from '@/components/AddGlyph.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
@@ -17,6 +18,8 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
+  addItem?: { title: string; tooltip: string }
 }>()
 const emit = defineEmits<{
   selectBook: [BookRow, boolean?]
@@ -27,12 +30,18 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: a root dragged onto another root's place. */
   moveFolder: [CategoryNode, CategoryNode]
+  /** UserSpace only: the add item was chosen. */
+  addFolder: []
 }>()
 const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
 
 const tilesEl = ref<HTMLElement | null>(null)
 
+// The add item stands after the last item, so its index is items.length.
+const itemCount = () => props.items.length + (props.addItem ? 1 : 0)
+
 function activateIndex(index: number, openInNewTab = false) {
+  if (props.addItem && index === props.items.length) return emit('addFolder')
   const item = props.items[index]
   if (!item) return
   if (item.kind === 'folder') emit('enterFolder', item.node)
@@ -59,7 +68,7 @@ function getTooltip(item: FsItem) {
 // search input, which forwards its keydown here to move a highlight through this
 // grid. Nothing here may take focus, or the caret leaves the field mid-type.
 const { activeIndex: focusedIndex, onKeydown } = useInputListNavigation({
-  getCount: () => props.items.length,
+  getCount: itemCount,
   onActivate: activateIndex,
   containerElement: tilesEl,
   getColumnsPerRow: () => countGridColumns(tilesEl.value),
@@ -79,7 +88,7 @@ defineExpose({
   onSearchInputKeydown: (event: KeyboardEvent) => onKeydown(event),
   /** Highlights the first item — the page calls it after a keyboard drill-down. */
   highlightFirst: () => {
-    if (props.items.length) focusedIndex.value = 0
+    if (itemCount()) focusedIndex.value = 0
   },
 })
 
@@ -90,7 +99,7 @@ function selectItem(i: number, event?: MouseEvent) {
 </script>
 
 <template>
-  <p v-if="!items.length" class="empty">{{ $t('bookCatalog.noItems') }}</p>
+  <p v-if="!items.length && !addItem" class="empty">{{ $t('bookCatalog.noItems') }}</p>
   <div v-else ref="tilesEl" class="tiles-grid">
     <!-- A <button>, like the home page tiles: it is a control, so it gets the
          semantics for free — and, unlike a div, it does not stretch to fill its
@@ -145,6 +154,21 @@ function selectItem(i: number, event?: MouseEvent) {
         </div>
         <span class="tile-label"><span class="tile-label-text">{{ getTitle(item) }}</span></span>
       </span>
+    </button>
+    <button
+      v-if="addItem"
+      type="button"
+      class="tile"
+      data-nav-item
+      data-testid="add-folder-item"
+      tabindex="-1"
+      :class="{ 'is-focused': focusedIndex === items.length }"
+      :title="addItem.tooltip"
+      @mousedown.prevent
+      @click="selectItem(items.length)"
+    >
+      <div class="tile-icon"><AddGlyph /></div>
+      <span class="tile-label"><span class="tile-label-text">{{ addItem.title }}</span></span>
     </button>
   </div>
 </template>

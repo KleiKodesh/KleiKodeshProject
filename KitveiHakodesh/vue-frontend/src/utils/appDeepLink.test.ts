@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLineLink, buildPassageLink, isLibraryAppLink, parseBookLink, parseSearchLink } from './appDeepLink'
+import { buildLineLink, buildPassageLink, buildPdfPageLink, isLibraryAppLink, parseBookLink, parseSearchLink } from './appDeepLink'
 
 const TITLE = '\u05d1\u05e8\u05d0\u05e9\u05d9\u05ea'
 const HEADING = '\u05e4\u05e8\u05e7 \u05d0'
@@ -94,5 +94,14 @@ describe('isLibraryAppLink', () => {
       expect(isLibraryAppLink(url)).toBe(true)
     for (const url of ['https://example.com', 'mailto:a@b.c', '#bookmark-x', 'file:///c:/x'])
       expect(isLibraryAppLink(url)).toBe(false)
+  })
+})
+
+describe('buildPdfPageLink', () => {
+  it('escapes the path', () => {
+    expect(buildPdfPageLink('C:\\my scans\\a&b #1+' + TITLE + '.PDF', 5)).toBe(`kitveihakodeshapp://pdf?file=C%3A%5Cmy%20scans%5Ca%26b%20%231%2B${ENCODED}.PDF&page=5`)
+  })
+  it('gives no link to a file PdfLink.cs would refuse', () => {
+    for (const path of [null, '', 'a.pdf', '\\\\server\\a.pdf', '//server/a.pdf', 'C:\\a.docx', 'C:\\a.txt:b.pdf']) expect(buildPdfPageLink(path, 1)).toBeNull()
   })
 })

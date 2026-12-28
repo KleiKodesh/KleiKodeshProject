@@ -28,7 +28,7 @@ import { chromium } from 'playwright'
 import { buildHost, buildFrontend, publishService } from './rig-builds.mjs'
 import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
-import { runApiChecks } from './api-scenario.mjs'
+import { runApiChecks, runPdfLinkChecks } from './api-scenario.mjs'
 import { runIssueChecks, runIssueWindowChecks } from './issue-checks.mjs'
 import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
@@ -415,6 +415,16 @@ async function main() {
     startProcess('host', hostExe, [], { ...hostEnv, KH_TEST_CDP_PORT: String(runPort) })
   })
   else await attachAndRun(port, runAll)
+
+  if (api) {
+    stopProcess('word-pane')
+    stopProcess('host')
+    const nextPort = await freePort()
+    const env = { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' }
+    startProcess('host', hostExe, [], env)
+    const launchAgain = (argument) => { spawnSync(hostExe, [argument], { cwd: hostDir, env: { ...process.env, ...env }, timeout: 30_000 }) }
+    await attachAndRun(nextPort, (page) => runPdfLinkChecks({ page, check, waitFor, root, launchAgain }))
+  }
 
   if (issueChecks) {
     // The app as the reader starts it: test mode alone shows the page host itself, with no window of the page's own.

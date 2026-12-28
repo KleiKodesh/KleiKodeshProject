@@ -327,7 +327,7 @@ onMounted(async () => {
     const shown = new PagedView(engineHost.value, source, {
       zoom: props.zoom / ZOOM_CONFIG.DEFAULT, decorate: props.decorate, levelColumnEnds: props.levelColumnEnds,
       fit: props.fit ?? null,
-      // the page number in Hebrew numerals (gematria), as a sefer is numbered, whatever the document's own format
+      // the page number in Hebrew numerals (gematria), as a sefer is numbered, where the document names no format of its own
       markerNumberFormat: 'hebrew1',
       scrollMode: props.scrollMode ?? 'vertical',
       spread: props.spread ?? 'none',

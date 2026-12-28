@@ -15,6 +15,8 @@ export interface HomeSuggestionCard {
   info?: string
   /** One more line in the tooltip only (never on the card): e.g. the extra library a book comes from. */
   tooltipExtra?: string
+  /** Replaces the whole tooltip: a card that opens nothing (UserSpace's "Add folder"). */
+  tooltip?: string
   icon: Component
   color?: string
   open: (openInNewTab: boolean) => void

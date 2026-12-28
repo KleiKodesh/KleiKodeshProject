@@ -42,6 +42,13 @@ const { ROOT, openFolderPath, pathKeys, restorePathKeys, path, treeItems, curren
 const { userSpaceView: view } = storeToRefs(useSettingsStore())
 const isEmpty = computed(() => rootsLoaded.value && !ROOT.value.children.length)
 
+// "Add folder" closes the list of roots: the top level only (the tree always shows it), never inside a folder.
+const addItem = computed(() =>
+  view.value === 'tree' || path.value.length === 1
+    ? { title: t('userSpace.addFolder'), tooltip: t('userSpace.addComputerFolder') }
+    : undefined,
+)
+
 const contentRef = ref<HTMLElement | null>(null)
 
 const searchQuery = ref('')
@@ -304,10 +311,10 @@ function confirmRemove() {
       item-test-id="user-space-root-pill"
     />
     <MessageBanner v-if="notice" class="notice" :message="notice" @dismiss="notice = null" />
-    <div ref="contentRef" class="user-space-content" :class="{ 'is-opening': openingFolder }">
+    <div ref="contentRef" class="user-space-content" :class="{ 'is-opening': openingFolder, 'is-empty': isEmpty }">
       <LoadingAnimation v-if="!rootsLoaded" />
-      <p v-else-if="isEmpty" class="empty">{{ $t('userSpace.empty') }}</p>
       <template v-else>
+        <p v-if="isEmpty" class="empty">{{ $t('userSpace.empty') }}</p>
         <MessageBanner
           v-if="currentError && view !== 'tree'"
           class="notice"
@@ -317,9 +324,10 @@ function confirmRemove() {
         <component
           :is="activeViewComponent"
           ref="activeViewRef"
-          v-show="!isSearching"
+          v-show="!isSearching || isEmpty"
           v-bind="activeViewProps"
           :can-remove="canRemove"
+          :add-item="addItem"
           @select-book="onSelectBook"
           @select-file="onSelectFile"
           @enter-folder="onEnterFolder"
@@ -327,8 +335,9 @@ function confirmRemove() {
           @collapse-folder="onCollapseFolder"
           @remove-folder="onRemoveFolder"
           @move-folder="onMoveFolder"
+          @add-folder="addComputerFolder"
         />
-        <template v-if="isSearching">
+        <template v-if="isSearching && !isEmpty">
           <MessageBanner
             v-if="isIndexUnavailable && indexStatusText && !searchItems.length"
             class="notice"
@@ -369,6 +378,11 @@ function confirmRemove() {
   flex: 1;
   overflow: hidden;
   position: relative;
+}
+/* The text above, the list with its "Add folder" item in the rest. */
+.user-space-content.is-empty {
+  display: flex;
+  flex-direction: column;
 }
 .empty {
   padding: 32px var(--page-gutter, 16px);

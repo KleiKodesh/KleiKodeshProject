@@ -188,6 +188,7 @@
     <EmbeddedResource Include="..\..\WinSnap\tlb\winsnap64.tlb" LogicalName="winsnap64.tlb" />
     <Compile Include="HostLink.cs" />
     <Compile Include="DailyLearningLink.cs" />
+    <Compile Include="PdfLink.cs" />
     <Compile Include="RecentLocationLink.cs" />
     <Compile Include="WorkspaceLink.cs" />
     <Compile Include="TaskbarJumpList.cs" />
