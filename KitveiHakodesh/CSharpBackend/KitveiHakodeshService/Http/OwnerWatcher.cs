@@ -145,6 +145,8 @@ public sealed class OwnerRegistry(
         {
             await Task.Delay(StopGrace);
             if (!_owners.IsEmpty) return;
+            // no program is left to search: the user's hbsearch does not wait for our long-running work below
+            await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.StopOwnAsync();
             string? busy = BusyWith();
             if (busy is not null)
             {

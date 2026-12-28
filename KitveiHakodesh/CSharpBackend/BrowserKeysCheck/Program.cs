@@ -14,6 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 //   default    - the page only listens
 //   pageCancel - the page calls preventDefault (what the app does today)
 //   browserOff - the host clears IsBrowserAcceleratorKeyEnabled: the page should still get the key
+//   popup / popupCancel - as the first two, in a window the page opened (the app's extra windows, AppViewerPopup)
 //   handled    - the host sets Handled: neither the page nor the browser should get it
 // Run by .github/workflows/browser-keys-check.yml.
 static class Program
@@ -25,7 +26,7 @@ static class Program
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
 
-    static readonly string[] Modes = { "default", "pageCancel", "browserOff", "handled" };
+    static readonly string[] Modes = { "default", "pageCancel", "browserOff", "handled", "popup", "popupCancel" };
     static readonly (string name, Keys[] keys)[] Combos =
     {
         ("A (control)", new[] { Keys.A }),
@@ -46,6 +47,7 @@ static class Program
         ("Alt+D", new[] { Keys.Menu, Keys.D }),
     };
 
+    static readonly string[] PopupKeys = { "A (control)", "Ctrl+W", "Ctrl+Shift+W", "Ctrl+F4", "Ctrl+N" };
     static readonly string Profile = Path.Combine(AppContext.BaseDirectory, "profile");
     static bool ok = true;
 
@@ -70,7 +72,7 @@ static class Program
         Console.WriteLine("WebView2 runtime " + env.BrowserVersionString);
         Console.WriteLine($"{"key",-22}{"mode",-12}{"host saw",-10}{"page saw",-10}{"close asked",-13}other");
         foreach (var combo in Combos)
-            foreach (string mode in Modes)
+            foreach (string mode in Modes.Where(m => !m.StartsWith("popup") || PopupKeys.Contains(combo.name)))
                 await RunOne(env, combo.name, combo.keys, mode);
     }
 
@@ -84,6 +86,17 @@ static class Program
         form.FormClosing += (_, _) => other.Add("formClosing");
         form.Show();
         await view.EnsureCoreWebView2Async(env);
+        using var opener = new WebView2();
+        if (mode.StartsWith("popup"))
+        {
+            form.Controls.Add(opener);
+            await opener.EnsureCoreWebView2Async(env);
+            var given = new TaskCompletionSource();
+            opener.CoreWebView2.NewWindowRequested += (_, e) => { e.NewWindow = view.CoreWebView2; e.Handled = true; given.TrySetResult(); };
+            _ = opener.ExecuteScriptAsync("window.popup = window.open('about:blank', '_blank', 'width=600,height=400'); 1");
+            await given.Task;
+            await Task.Delay(300);
+        }
         var controller = (CoreWebView2Controller)typeof(WebView2)
             .GetField("_coreWebView2Controller", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view);
         uint last = (uint)keys[^1];
@@ -100,10 +113,10 @@ static class Program
         view.CoreWebView2.WebMessageReceived += (_, e) => { if (e.TryGetWebMessageAsString() == "key") page = true; };
         var loaded = new TaskCompletionSource();
         view.NavigationCompleted += (_, _) => loaded.TrySetResult();
-        string cancel = mode == "pageCancel" ? "e.preventDefault();" : "";
-        view.NavigateToString("<body tabindex=0>keys<script>addEventListener('keydown',e=>{" + cancel +
-            "if(!/^(Control|Shift|Alt)/.test(e.code))chrome.webview.postMessage('key')},true)</script>");
-        await loaded.Task;
+        string cancel = mode is "pageCancel" or "popupCancel" ? "e.preventDefault();" : "";
+        string listen = "addEventListener('keydown',e=>{" + cancel + "if(!/^(Control|Shift|Alt)/.test(e.code))chrome.webview.postMessage('key')},true);";
+        if (mode.StartsWith("popup")) await view.ExecuteScriptAsync(listen);      // the opener's page stays in it, as in the app
+        else { view.NavigateToString("<body tabindex=0>keys<script>" + listen + "</script>"); await loaded.Task; }
         SetForegroundWindow(form.Handle);
         view.Focus();
         await Task.Delay(300);

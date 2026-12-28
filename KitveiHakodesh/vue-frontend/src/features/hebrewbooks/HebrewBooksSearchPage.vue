@@ -34,10 +34,11 @@ import FolderTextSearchResultsList from '@/features/user-space/FolderTextSearchR
 import { useFolderTextSearch } from '@/features/user-space/useFolderTextSearch'
 import { useFolderIndexes } from '@/features/user-space/useFolderIndexes'
 import { isSameOrUnder } from '@/features/user-space/folderSearchScope'
+import { folderHitCounts } from '@/features/user-space/folderFilterTree'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import {
-  folderIndexUnsearchableFiles, hebrewBooksDtSearchStatus, hebrewBooksDtSearchStop, listLocalFolder, navigatesDestinationsInPlace, pickFolder, pickHbsearchExe,
+  folderIndexUnsearchableFiles, hebrewBooksDtSearchAllowPort, hebrewBooksDtSearchStatus, hebrewBooksDtSearchStop, listLocalFolder, navigatesDestinationsInPlace, pickFolder, pickHbsearchExe,
   type HebrewBooksDtSearchStatus,
 } from '@/webview-host/bridge'
 import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
@@ -131,6 +132,22 @@ async function refreshDt() {
     dtStatus.value = null
   } finally {
     dtChecking.value = false
+  }
+}
+/** The Windows permission HebrewBooks' own hbsearch needs: Windows asks for an administrator's consent. */
+const dtAllowing = ref(false)
+const dtAllowError = ref('')
+async function allowDtPort() {
+  if (dtAllowing.value) return
+  dtAllowing.value = true
+  dtAllowError.value = ''
+  try {
+    if (await hebrewBooksDtSearchAllowPort()) await refreshDt()
+  } catch (e) {
+    logError('hebrewbooks search: DT search port permission', e)
+    dtAllowError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    dtAllowing.value = false
   }
 }
 /** Switches what the page searches with (results of the other one go: they are another search's). */
@@ -299,7 +316,13 @@ const filterRoots = computed<CategoryNode[]>(() => {
     .sort((a, b) => a.title.localeCompare(b.title, 'he'))
   return [{ id: -1, parentId: null, level: 0, title: t('hebrewBooks.fts.filterRoot'), children: [], books: [], files }]
 })
-const noResultCounts = new Map<number, number>()
+const noResultCounts = new Map<number, number>()   // the tree holds files only, no catalog books
+/** Hits per book, checked or not; counted only while the filter, which shows them, is open. */
+const hitCounts = computed(() => {
+  void folderSearch.version.value
+  return folderHitCounts(isFilterOpen.value && searched.value ? folderSearch.results.value.hitsPerFile : new Map())
+})
+const filterTotals = computed(() => new Map([[-1, hitCounts.value.ofFolder(folder.value)]]))
 const filterSelectAll = computed(() => {
   const n = checkedFilePaths.value.size
   return { checked: n > 0 && n >= bookFiles.value.length, indet: n > 0 && n < bookFiles.value.length }
@@ -518,6 +541,9 @@ onMounted(async () => {
           :checked-file-paths="checkedFilePaths"
           :select-all-state="filterSelectAll"
           :result-counts="noResultCounts"
+          :category-totals="filterTotals"
+          :file-count="hitCounts.ofFile"
+          :has-searched="searched"
           :at-filters="[]"
           :book-title-search="false"
           expand-roots
@@ -546,6 +572,13 @@ onMounted(async () => {
               <span>{{ $t('hebrewBooks.fts.dt.noExe') }}</span>
               <button type="button" class="hb-search-btn primary" @click="chooseDtExe">{{ $t('hebrewBooks.fts.dt.chooseExe') }}</button>
             </div>
+            <template v-else-if="dtStatus?.needsPortPermission">
+              <div class="hb-search-noindex">
+                <span>{{ $t('hebrewBooks.fts.dt.needsPermission') }}</span>
+                <button type="button" class="hb-search-btn primary" :disabled="dtAllowing" @click="allowDtPort">{{ $t('hebrewBooks.fts.dt.allow') }}</button>
+              </div>
+              <SearchBanner v-if="dtAllowError" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.dt.failed', { error: dtAllowError })" />
+            </template>
             <SearchBanner v-else-if="dtStatus?.error" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.dt.failed', { error: dtStatus.error })" />
             <SearchBanner v-else-if="dtStatus && !dtStatus.searchable" severity="info" :dismissible="false" :message="dtStatus.reason || $t('hebrewBooks.fts.dt.notSearchable')" />
             <SearchBanner v-else-if="dtStatus?.warmingUp && !searched" severity="info" :dismissible="false" :message="$t('hebrewBooks.fts.dt.warmingUp')" />

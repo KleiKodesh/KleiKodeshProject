@@ -44,7 +44,7 @@ export function useAppTitleBarShortcuts(options: {
   pane: Pane
   /** Ctrl+H toggles this. Shared ref from `useUiChromeVisibility`. */
   titleBarVisible: Ref<boolean>
-  /** Ctrl+E. Owned by the component because the
+  /** Ctrl+L / Ctrl+E. Owned by the component because the
    *  address bar's visibility drives its template. */
   toggleAddressBar: () => void
   /** Ctrl+M. Owned by the component for the same reason. */
@@ -122,13 +122,13 @@ export function useAppTitleBarShortcuts(options: {
 
   const PANE_IDS = [
     'go.settings', 'nav.workspaces', 'nav.back', 'nav.forward', 'pages.close', 'pages.closeAll',
-    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'view.toolbar', 'nav.addressBar', 'nav.home',
+    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'tabs.moveNext', 'tabs.movePrevious', 'windows.new', 'view.toolbar', 'nav.addressBar', 'nav.home',
     'view.appBar', 'view.splitView', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
   ] as const
-  const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers'] as const
-  const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel'] as const
-  /** Reader keys this handler answers; while another view is active they are still swallowed. */
-  const READER_IDS: readonly string[] = [...BOOK_IDS, ...DOC_IDS]
+  const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers', 'book.findNext', 'book.findPrevious'] as const
+  const DOC_IDS = ['doc.notes', 'doc.toc', 'doc.searchPanel', 'doc.findNext', 'doc.findPrevious'] as const
+  /** Reader keys; while another view is active they are still swallowed. */
+  const READER_IDS: readonly string[] = [...BOOK_IDS, ...DOC_IDS, 'book.bookmark', 'book.cleanText', 'doc.cleanText'] // (the last three: the reader's own listeners)
   const APP_IDS = [
     ...WIDGET_ITEMS.map((w) => `widget.${w.id}`),
     'view.fullscreen', 'view.scrollbars', 'view.readingMode', 'view.keepScreenOn',
@@ -170,7 +170,8 @@ export function useAppTitleBarShortcuts(options: {
         navigateInNewTab('אזור אישי')
         return true
       }
-      if (e.code === 'KeyN') return true
+      // Without a tab strip there is no other window to open (with one: windows.new).
+      if (!hasNativeChromeTabs && e.code === 'KeyN') return true
     }
     // Ctrl+Shift+N (incognito window) too.
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyN') return true
@@ -195,7 +196,6 @@ export function useAppTitleBarShortcuts(options: {
       case 'go.settings':
         navigateInNewTab('הגדרות')
         return true
-      // F8 by default: every Ctrl+letter left is one the BROWSER takes (Ctrl+Shift+W closes the window).
       case 'nav.workspaces':
         options.toggleWorkspaces()
         return true
@@ -252,6 +252,15 @@ export function useAppTitleBarShortcuts(options: {
       case 'tabs.previous':
         stepTab(id === 'tabs.next' ? 1 : -1)
         return true
+      case 'tabs.moveNext':
+      case 'tabs.movePrevious': {
+        const at = tabStore.tabsIn(appWindowKey).findIndex((tab) => tab.id === pane.activeTabId.value)
+        if (at >= 0) tabStore.reorderTab(pane.activeTabId.value, at + (id === 'tabs.moveNext' ? 1 : -1))
+        return true
+      }
+      case 'windows.new':
+        if (!e.repeat) tabStore.openNewWindow()
+        return true
       case 'view.toolbar':
         // A field that owns Ctrl+B (the PDF outline's "add entry" while editable) keeps it.
         if (e.code === 'KeyB' && hostWindow.document.activeElement?.closest('[data-ctrlb-enabled]')) return false
@@ -265,6 +274,8 @@ export function useAppTitleBarShortcuts(options: {
         options.toggleAddressBar()
         return true
       case 'nav.home':
+        // Alt+Home: list navigation takes Home without looking at Alt (as nav.back above).
+        e.stopPropagation()
         // In the second pane: that pane goes home (the tab's own Home would switch tabs).
         if (keyTabId.value !== pane.activeTabId.value) tabStore.updateTab(keyTabId.value, { route: '/', title: t('stores.tabTitle.home') })
         else pane.goHome()
@@ -300,6 +311,12 @@ export function useAppTitleBarShortcuts(options: {
       case 'book.searchPanel':
         bookViewStore.toggleSearchPanel()
         return true
+      case 'book.findNext':
+        bookViewStore.findAgain('forward')
+        return true
+      case 'book.findPrevious':
+        bookViewStore.findAgain('backward')
+        return true
       // The current book's word-link marker signs (all visible -> hide all; otherwise show all).
       case 'book.markers':
         if (activeTab.value?.bookId != null) void settingsStore.toggleWordLinkMarkersForBook(activeTab.value.bookId)
@@ -313,6 +330,12 @@ export function useAppTitleBarShortcuts(options: {
         return true
       case 'doc.searchPanel':
         sendFastDocViewCommand('toggleSearchPanel')
+        return true
+      case 'doc.findNext':
+        sendFastDocViewCommand('findNext')
+        return true
+      case 'doc.findPrevious':
+        sendFastDocViewCommand('findPrevious')
         return true
       default:
         return false

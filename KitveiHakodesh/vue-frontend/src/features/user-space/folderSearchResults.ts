@@ -214,8 +214,8 @@ export class FolderSearchResults {
   get totalHits(): number { return this.starts[this.starts.length - 1]! }
   /** Rows shown: the live hits inside the scope. */
   get rowCount(): number { return this.rowMap ? this.rowMap.length : this.totalHits }
-  /** Files with live hits, scope or not. */
-  get fileCount(): number { return this.hitsOfFile.size }
+  /** Every file with live hits and how many, scope or not. */
+  get hitsPerFile(): ReadonlyMap<string, number> { return this.hitsOfFile }
   allPaths(): string[] { return [...this.hitsOfFile.keys()] }
   /** The files inside the scope that have hits. */
   get shownFiles(): Set<string> { return this.shownFilePaths }

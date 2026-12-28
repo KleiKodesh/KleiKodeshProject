@@ -2,6 +2,8 @@ import { type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
+import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
+import { SHORTCUTS_BY_ID } from '@/shortcuts/shortcutRegistry'
 import type { PdfScroller } from './usePdfScroller'
 import type { PdfSideMode } from './pdfSideModes'
 
@@ -10,8 +12,8 @@ import type { PdfSideMode } from './pdfSideModes'
  * Bare letters: PDF.js / Acrobat-style single keys, ignored while typing.
  * Alt+letter: keys for the floating bars and search options, which also work while typing.
  * Ctrl+Left / Ctrl+Right: next / previous outline entry, as the book view's sections.
- * Not used (the app's): Ctrl + W X B J K(TOC here too) U F N E T G H L M, Ctrl+digit,
- * Ctrl+Shift+digit, Alt+W, Alt+X, Alt+arrows, F1 F4 F8 F9 F11.
+ * Not used (the app's): Ctrl + W X B J K(TOC here too) U F N O E T H L M, Ctrl+digit,
+ * Ctrl+Shift+digit, Ctrl+Shift + W X L, Alt+digit, Alt+W, Alt+X, Alt+Home, Alt+arrows, F1 F4 F8 F9 F11.
  */
 export const PDF_KEYS = {
   toc: 'Ctrl+K',
@@ -35,11 +37,11 @@ export const PDF_KEYS = {
   rotateRight: 'R',
   presentation: 'Ctrl+Alt+P',
   organizer: 'G',
-  properties: 'Ctrl+D',
+  properties: 'Ctrl+Shift+D',
   print: 'Ctrl+P',
   save: 'Ctrl+S',
   saveAs: 'Ctrl+Shift+S',
-  addBookmark: 'Ctrl+Shift+D',
+  addBookmark: 'Ctrl+D',
   findNext: 'F3',
   findPrev: 'Shift+F3',
   nextSection: 'Ctrl+Left',
@@ -68,9 +70,8 @@ const EDIT_KEYS: Record<string, PdfEditTool> = { KeyH: 'highlight', KeyT: 'text'
  * focus is (as the book view's Ctrl keys) - except inside a dialog or another search field. Zoom keys: usePdfZoomInput;
  * keys inside presentation mode: usePdfPresentation.
  *
- * Not taken from PDF.js: Ctrl+G / Ctrl+Shift+G (find again - the app's go-home key; Enter in the
- * search bar steps matches), F4 (side panel - the app's keep-screen-on key; Ctrl+K here),
- * Ctrl+O (open file - the app's Alt+4), Shift+Up/Down (caret browsing).
+ * Not taken from PDF.js: F4 (side panel - the app's keep-screen-on key; Ctrl+K here),
+ * Ctrl+O (open file - the app's own), Shift+Up/Down (caret browsing).
  */
 export function usePdfReaderShortcuts(
   root: Ref<HTMLElement | null>,
@@ -104,7 +105,7 @@ export function usePdfReaderShortcuts(
     properties: () => void
     addBookmark: () => void
     toggleSideMode: (mode: PdfSideMode, closeAnyMode?: boolean) => void
-    /** F3 / Shift+F3: the next / previous match; false when there is no search to step. */
+    /** Ctrl+G / F3, with Shift the previous: the next / previous match; false when there is no search to step. */
     findAgain: (previous: boolean) => boolean
     /** Ctrl+Left / Ctrl+Right: the next / previous outline entry (RTL, as the book view). */
     adjacentSection: (direction: 'next' | 'previous') => void
@@ -118,6 +119,9 @@ export function usePdfReaderShortcuts(
 ) {
   const hostWindow = useHostWindow()
   const paneNavigation = usePaneNavigation()
+  const shortcuts = useShortcutsStore()
+  /** The user gave this key to an action of the whole app: it is not the PDF view's then. */
+  const isAppsKey = (e: KeyboardEvent) => shortcuts.idsFor(e).some((id) => ['app', 'pane'].includes(SHORTCUTS_BY_ID.get(id)!.scope))
 
   // Alt+Right / Alt+Left (the app's tab Back / Forward, useAppTitleBarShortcuts): first back and
   // forward through this document's jumps (links, outline, bookmarks, search), while there are any.
@@ -169,7 +173,7 @@ export function usePdfReaderShortcuts(
       // Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z (PDF.js's keys)
       handled = actions.undoRedo(e.code === 'KeyY' || e.shiftKey)
     } else if (!ctrl && e.altKey && !e.shiftKey) {
-      // Alt+letter: also while typing (the search box, a text box on the page). Alt+digit is the app's (tabs).
+      // Alt+letter: also while typing (the search box, a text box on the page). Alt+digit is the app's (its pages).
       const tool = EDIT_KEYS[e.code]
       if (tool && (tool === 'note' || actions.editVisible())) actions.editTool(tool)
       else if (e.code === 'KeyS' && actions.ocrActive()) actions.cycleOcrScript()
@@ -181,7 +185,11 @@ export function usePdfReaderShortcuts(
     } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyS') {
       actions.saveAs()
     } else if (ctrl && e.shiftKey && !e.altKey && e.code === 'KeyD') {
-      actions.addBookmark()
+      actions.properties()
+    } else if (ctrl && !e.altKey && e.code === 'KeyG') {
+      // PDF.js's and the browsers' find again; also while typing in the search box, as F3
+      if (isAppsKey(e)) handled = false
+      else actions.findAgain(e.shiftKey)
     } else if (ctrl && e.altKey && !e.shiftKey) {
       if (e.code === 'KeyP') actions.presentation()
       else if (e.code === 'KeyG') {
@@ -197,7 +205,7 @@ export function usePdfReaderShortcuts(
         case 'KeyK': actions.toggleSideMode('outline', true); break
         case 'KeyJ': actions.toggleSideMode('comments'); break
         case 'KeyS': actions.save(); break
-        case 'KeyD': actions.properties(); break
+        case 'KeyD': actions.addBookmark(); break
         // RTL, as the book view: Left = next section, Right = previous. Fields keep word moves.
         case 'ArrowLeft': if (typing) handled = false; else actions.adjacentSection('next'); break
         case 'ArrowRight': if (typing) handled = false; else actions.adjacentSection('previous'); break

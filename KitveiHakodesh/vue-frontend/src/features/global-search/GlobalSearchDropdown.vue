@@ -123,7 +123,7 @@ const pillItems = computed((): FilterPillItem[] => [
   { key: 'catalog', label: t('globalSearch.catalog') },
   { key: 'files', label: t('globalSearch.files') },
   { key: 'hebrewbooks', label: t('globalSearch.hebrewBooks') },
-  { key: 'websitesAddins', label: t('layout.nav.globe.label') },
+  { key: 'websitesAddins', label: t('layout.nav.websites.label') },
   ...[
     notReadyPill('notReady-catalog', t('globalSearch.catalog'), catalogIndexStatus.value),
     notReadyPill('notReady-files', t('globalSearch.files'), fileIndexStatus.value),

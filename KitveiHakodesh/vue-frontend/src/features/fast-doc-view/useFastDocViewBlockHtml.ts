@@ -58,7 +58,7 @@ export function useFastDocViewBlockHtml(options: FastDocViewBlockHtmlOptions) {
     const shown = shownBlockHtml.get(block)
     if (shown && shown.cleanTextFlags === cleanTextFlags && shown.censorKey === censorKey && shown.query === query && shown.words === words &&
         shown.word === word && shown.pictureSources === pictureSources && shown.editable === editable) return shown.html
-    // The book view's clean-text (Ctrl+D, global setting) first, then the search marks, as its line renderer;
+    // The book view's clean-text (Ctrl+Shift+D, global setting) first, then the search marks, as its line renderer;
     // the picture sources last (never searched or cleaned).
     // Editable text is drawn as the file holds it (no clean text, no divine-name censoring): typed offsets count the real text.
     const html = editable ? block.html ?? '' : fastDocViewDisplayHtml(block.html ?? '')

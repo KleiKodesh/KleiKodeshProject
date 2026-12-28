@@ -3,7 +3,7 @@ import type { CategoryNode } from './bookCatalogTree'
 import { liftForReorder, type ReorderDragGhost } from './reorderDragGhost'
 
 /**
- * UserSpace only: drag a root by its move handle and drop it on another root to take its place.
+ * UserSpace's roots and the catalog's top shelves: drag one by its move handle and drop it on another to take its place.
  * Pointer events, not HTML5 drag-and-drop: the host's webview did not start native drags here,
  * and pointer capture also keeps focus in the search field (pointerdown is prevented).
  * Each movable row carries `targetAttrs(node)`; the handle carries `handleEvents(node)`.

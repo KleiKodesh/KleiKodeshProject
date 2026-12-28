@@ -77,6 +77,7 @@ const {
   navigateTo,
   navigateToSibling,
   loadFolder,
+  moveRootFolder,
   ROOT,
 } = useBookCatalog(!!props.openBook || !!props.folderPicker)
 provide(CATALOG_BOOKS_AS_NOTEBOOKS, !!props.openBook && !props.embedded)
@@ -253,6 +254,13 @@ async function addLibrary() {
   }
 }
 
+// The top shelves can be dragged into another order; the compact catalogs inside other pages only show it.
+const canMove = props.embedded ? undefined : (node: CategoryNode) => node.parentId === null
+function onMoveFolder(from: CategoryNode, to: CategoryNode) {
+  moveRootFolder(from, to)
+  focusSearchInput()
+}
+
 function onSelectBook(book: Pick<BookRow, 'id' | 'title'>, openInNewTab = false) {
   editingSearch.value = false
   if (props.openBook) return props.openBook(book, openInNewTab)
@@ -393,6 +401,8 @@ defineExpose({ path })
           ref="activeViewRef"
           v-show="!isSearching"
           v-bind="activeViewProps"
+          :can-move="canMove"
+          @move-folder="onMoveFolder"
           @select-book="onSelectBook"
           @enter-folder="onEnterFolder"
           @expand-folder="loadFolder"

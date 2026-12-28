@@ -23,6 +23,7 @@ public static class HebrewBooksDtSearch
     {
         string query = args.Options.Query?.Trim() ?? "";
         if (query.Length == 0) { await writeFrame(new UserSpaceFolderIndexSearchFrame { Done = true }); return; }
+        using var use = HebrewBooksDtSearchHost.Use();
         var (baseUrl, installed) = await HebrewBooksDtSearchHost.EnsureAsync(args.Config, ct);
         string root = HebrewBooksDtSearchHost.ResolveDataRoot(args.Config, installed);
         if (root.Length == 0)
@@ -77,6 +78,7 @@ public static class HebrewBooksDtSearch
     {
         string query = args.Search.Options.Query?.Trim() ?? "";
         if (query.Length == 0 || args.Path.Length == 0) return new HebrewBooksDtSearchHitPage();
+        using var use = HebrewBooksDtSearchHost.Use();
         var (baseUrl, installed) = await HebrewBooksDtSearchHost.EnsureAsync(args.Search.Config, ct);
         string personal = Path.Combine(HebrewBooksDtSearchHost.ResolveDataRoot(args.Search.Config, installed), "Personal") + "\\";
         // a personal file goes by its path in the library, a HebrewBooks book by its number

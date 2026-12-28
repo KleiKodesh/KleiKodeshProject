@@ -1,6 +1,6 @@
 # Clean-text rules: how they were decided
 
-Background for the book view's clean-text option (eraser button, Ctrl+D). Read this before
+Background for the book view's clean-text option (eraser button, Ctrl+Shift+D). Read this before
 changing any rule in `src/utils/hebrewTextProcessing.ts`, `src/utils/hebrewTextCleaning.ts`
 or `src/utils/punctuationModes.ts`, and rerun the scripts here to measure the change.
 Analysis done 2026-11-11.

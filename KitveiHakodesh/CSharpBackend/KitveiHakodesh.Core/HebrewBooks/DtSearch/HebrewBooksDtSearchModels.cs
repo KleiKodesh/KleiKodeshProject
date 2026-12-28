@@ -37,6 +37,8 @@ public sealed class HebrewBooksDtSearchStatus
     public string Reason { get; set; } = "";
     /// <summary>The library the hits' PDFs are opened from ("" = not found).</summary>
     public string DataRoot { get; set; } = "";
+    /// <summary>This hbsearch needs a port Windows has not allowed the user yet (<see cref="HebrewBooksDtSearchHost.AllowPortAsync"/>).</summary>
+    public bool NeedsPortPermission { get; set; }
     /// <summary>Starting or asking hbsearch failed ("" = no error).</summary>
     public string Error { get; set; } = "";
 }
@@ -99,6 +101,12 @@ public sealed class HebrewBooksDtSearchHitPage
     /// <summary>The hit's word positions on the page (<see cref="FtsLib.Tokenization.WordPositions"/>); empty = not found there.</summary>
     public int[] Positions { get; set; } = [];
 }
+
+/// <summary>Windows does not let this user serve on the port an hbsearch without --listen needs.</summary>
+public sealed class HebrewBooksDtSearchPortException() : Exception("Windows has not allowed the DT search its port yet: allow it on the search page.");
+
+/// <summary>A started hbsearch.exe and what it prints.</summary>
+public sealed record HebrewBooksDtSearchProcess(System.Diagnostics.Process Process, TextReader Output, TextReader Errors);
 
 /// <summary>One book hbsearch found: a row of its /search stream.</summary>
 public sealed record HebrewBooksDtSearchRow(string FileId, string SourceType, string RelativePath, int HitCount);

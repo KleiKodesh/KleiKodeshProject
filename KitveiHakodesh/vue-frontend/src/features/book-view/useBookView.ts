@@ -262,6 +262,11 @@ export function useBookView(
   const sharedCommentaryDeps = {
     hostPlace: () => null,
     hostLine: () => hostLine.value,
+    topLine: () => {
+      const top = linesContentRef()?.readCurrentPosition()
+      const lineId = top ? lines.value.at(top.fullLineIndex)?.id ?? 0 : 0
+      return bookId != null && lineId > 0 ? { bookId, lineId } : null
+    },
     sync: commentarySync,
     liveSyncMode: () => liveSyncMode(),
     headingSectionRange,
@@ -368,7 +373,8 @@ export function useBookView(
   }
 
   /**
-   * Ctrl+Down / Ctrl+Up with no commentary open: brings the next / previous line to
+   * The toolbar's next / previous line buttons (always: they only move the view, never the
+   * selected line), and Ctrl+Down / Ctrl+Up with no commentary open: brings the next / previous line to
    * the top. A line cut off at the top counts as the current one's neighbour: Down
    * lands on the first whole line, Up on the cut one.
    */
@@ -384,7 +390,7 @@ export function useBookView(
     content.scrollToLine(target, { force: true })
   }
 
-  /** Next / previous line: the toolbar's chevrons and Ctrl+Down / Ctrl+Up (selects it with a commentary open). */
+  /** Ctrl+Down / Ctrl+Up: next / previous line (selects it with a commentary open). */
   function stepLine(delta: 1 | -1) {
     if (anyCommentaryVisible.value) void stepSelectedLine(delta)
     else scrollOneLine(delta)
@@ -715,6 +721,8 @@ export function useBookView(
     const sameLine = panels[slot].visible.value && commentaryLineId.value === lineId
     panels[slot].visible.value = true
     if (commentaryBookId != null) panels[slot].pinExplicitly(commentaryBookId)
+    // "Every commentary" is the list, not one commentary as a whole book.
+    else if (panels[slot].single.isOn.value) panels[slot].toggleSingle()
     // A new line reloads the list at the pinned commentator; the same line only needs the jump.
     onLineSelected(lineId, false)
     if (commentaryBookId != null && sameLine)
@@ -729,8 +737,8 @@ export function useBookView(
   // ── Persistence ───────────────────────────────────────────────────────────
 
   /**
-   * Every panel's persistable state, read at save time by BookViewLinesContent (which
-   * owns the scroll-position save this rides along with). Plain objects only — the
+   * Every panel's persistable state, read at save time by BookViewLinesContent (whose
+   * useBookViewLinesSave owns the scroll-position save this rides along with). Plain objects only — the
    * values end up in IndexedDB, which cannot clone a reactive proxy.
    */
   function commentaryPersistState(): CommentaryPanelLiveStates {
@@ -750,6 +758,7 @@ export function useBookView(
         linkedBook: panel.linked.value
           ? { bookId: panel.linked.value.bookId, title: panel.linked.value.title, tocEntryId: panel.linked.value.savedEntryId() }
           : null,
+        single: panel.single.persistState(),
       }
     }
     return result
@@ -981,7 +990,7 @@ export function useBookView(
     contentSearch,
     // handlers
     onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
-    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
+    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, scrollOneLine,
     openBookTarget,
     showCommentatorOnLine,
     openLinkedBook,

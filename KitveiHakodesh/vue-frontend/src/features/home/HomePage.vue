@@ -195,6 +195,10 @@ function onCardKeydown(event: KeyboardEvent, index: number) {
 // active element, and the caret shows once the host focuses the WebView2
 // (AppViewer.FocusWebContent when the view first shows).
 onMounted(() => searchBarInputRef.value?.focus())
+// "Close all pages" with home already showing draws nothing anew: the tab's nonce tells of it (tabStore closeAllPages).
+watch(() => homePane.activeTab.navNonce, (nonce) => {
+  if (nonce !== undefined) searchBarInputRef.value?.focus()
+}, { flush: 'post' })
 
 </script>
 

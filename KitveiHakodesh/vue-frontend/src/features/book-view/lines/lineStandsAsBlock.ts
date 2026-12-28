@@ -1,5 +1,5 @@
 // Paragraph view (settings: lines layout 'flow'): which lines stand as a block of their own and which run on in a paragraph
-// with their neighbours. The lines view (BookViewLinesContent's rowKind) and the Pages view use this one rule.
+// with their neighbours. The lines view (BookViewLinesBase's rowKind) and the Pages view use this one rule.
 import { lineIsWhollyBold } from './lineIsWhollyBold'
 
 /**

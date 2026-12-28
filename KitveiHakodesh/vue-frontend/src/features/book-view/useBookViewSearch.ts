@@ -202,7 +202,14 @@ export function useBookViewSearch(options: {
     cancelStaleWholeSearch()
     if (debouncedQuery.value) void runScan(debouncedQuery.value)
   })
-  watch(options.bookId, () => { lastSearch = null; cancelStaleWholeSearch() })
+  // Another book: no result of the last one stays; the query runs once its lines are known (below).
+  watch(options.bookId, () => {
+    lastSearch = null
+    cancelStaleWholeSearch()
+    currentScanToken++
+    matches.value = SearchMatchIndex.EMPTY
+    currentMatchIdx.value = 0
+  })
   // A query set before the book's lines were known (a library search's hit opened here) runs once they are.
   watch(options.lineCount, (count, previous) => { if (count && !previous && debouncedQuery.value.trim()) void runScan(debouncedQuery.value) })
 

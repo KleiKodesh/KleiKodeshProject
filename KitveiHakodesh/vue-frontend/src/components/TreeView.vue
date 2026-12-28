@@ -21,6 +21,7 @@ import TreeNode from './TreeNode.vue'
 import { WindowedScroller } from 'vue-windowed-scroller'
 import type { TreeNodeItem } from './treeTypes'
 import { useListKeys } from '@/composables/useListKeyNav'
+import { useInputListNavigation } from '@/composables/useInputListNavigation'
 import { SegmentSearchTree, type TreeSearcher } from '@/utils/segmentSearchTree'
 import {
   ancestorPath,
@@ -135,6 +136,7 @@ watch(() => [props.filter, activeTree.value], () => { isListReplaced = true })
 
 // A pre-flush watcher: runs before the scroller patches the new list.
 watch(visibleNodes, (next, previous) => {
+  moveHighlightWithItsNode(previous)
   if (!opening.value) return
   if (isListReplaced) {
     isListReplaced = false
@@ -254,6 +256,7 @@ function toggle(node: TreeNodeItem) {
 /** Collapse everything and go back to the top. */
 function reset() {
   expanded.value = new Set()
+  clearHighlight()
   if (opening.value) reopenAt({ index: 0, offsetPx: 0 })
 }
 
@@ -307,7 +310,17 @@ function focusedNode(): TreeNodeItem | null {
   return containerFocused.value ? (visibleNodes.value[focusedIndex.value] ?? null) : null
 }
 
-defineExpose({ toggleNode: toggle, expandNode, revealNode, focusedNode, reset, containerRef, getExpanded, setExpanded, getScrollPosition })
+/** The row a search field's keys highlighted (onSearchKeydown), else null. */
+function highlightedNode(): TreeNodeItem | null {
+  return visibleNodes.value[highlightedIndex.value] ?? null
+}
+
+defineExpose({
+  onSearchKeydown: (event: KeyboardEvent) => onSearchKeydown(event),
+  highlightedNode,
+  clearHighlight,
+  toggleNode: toggle, expandNode, revealNode, focusedNode, reset, containerRef, getExpanded, setExpanded, getScrollPosition,
+})
 
 // ── Sticky header ───────────────────────────────────────────────────────────
 
@@ -430,6 +443,47 @@ const { focusedIndex, containerFocused } = useListKeys(
 )
 
 /**
+ * The keys of a search field above the tree (combobox model, useInputListNavigation): the field keeps the
+ * focus and the caret, its keys move a highlight here. Separate from `focusedIndex`, the ring of the tree
+ * that has the focus itself (Tab, a click).
+ */
+const { activeIndex: highlightedIndex, onKeydown: onSearchKeydown } = useInputListNavigation({
+  getCount: () => visibleNodes.value.length,
+  onActivate: (i, _openInNewTab, event) => emit('select', visibleNodes.value[i]!, event),
+  scrollIntoView: revealRow,
+  getFirstVisible: () =>
+    scrollerRef.value?.readFirstVisible(headerPath.value.length ? headerHeight.value : 0, true)?.index,
+})
+
+function clearHighlight() {
+  highlightedIndex.value = -1
+}
+
+// Another search or another tree: the highlight would point at an unrelated row.
+watch(() => props.filter, clearHighlight)
+watch(() => props.nodes, () => { if (!props.nodesUpdateInPlace) clearHighlight() })
+
+/** Rows opened, closed or edited around the highlight: it stays on its node, or goes to the folder that now hides it. */
+function moveHighlightWithItsNode(previous: readonly TreeNodeItem[]) {
+  const node = previous[highlightedIndex.value]
+  if (!node) return
+  // A deleted node has no place left: the row that took its place, as the focused tree's ring does.
+  highlightedIndex.value = nearestShownIndex(node.id, nodeById.value, visibleIndexById.value)
+    ?? Math.min(highlightedIndex.value, visibleNodes.value.length - 1)
+}
+
+// The focus moves into the tree itself: its ring goes on from the highlighted row.
+watch(containerFocused, (isFocused) => {
+  if (!isFocused || highlightedIndex.value < 0) return
+  focusedIndex.value = highlightedIndex.value
+  clearHighlight()
+}, { flush: 'sync' })
+
+function isRingOn(index: number): boolean {
+  return highlightedIndex.value === index || (containerFocused.value && focusedIndex.value === index)
+}
+
+/**
  * Brings a row the keys moved to into view below the sticky header. Once it has
  * scrolled to the top, the header there is its own ancestors - possibly more rows than
  * show now - so a row landed from above lands below THAT header, never under it.
@@ -506,7 +560,7 @@ function selectNode(i: number, node: TreeNodeItem, event?: MouseEvent | Keyboard
           name="row"
           :node="visibleNodes[index]!"
           :expanded="expanded.has(visibleNodes[index]!.id)"
-          :focused="containerFocused && focusedIndex === index"
+          :focused="isRingOn(index)"
           :header="false"
           :toggle="() => toggle(visibleNodes[index]!)"
           :select="(event?: MouseEvent | KeyboardEvent) => selectNode(index, visibleNodes[index]!, event)"
@@ -516,7 +570,7 @@ function selectNode(i: number, node: TreeNodeItem, event?: MouseEvent | Keyboard
           :node="visibleNodes[index]!"
           :expanded="expanded.has(visibleNodes[index]!.id)"
           :active="visibleNodes[index]!.id === activeNodeId"
-          :focused="containerFocused && focusedIndex === index"
+          :focused="isRingOn(index)"
           :filtered="!!filter"
           :indent="indent"
           :level-offset="levelOffset"

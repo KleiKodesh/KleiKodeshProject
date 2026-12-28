@@ -49,7 +49,7 @@ const shownTitle = computed(() =>
   isLongTitle.value ? props.card.title.replace(/\s+על\s+/g, ' ') : props.card.title,
 )
 
-const actions = computed(() => !!props.card.pinning || !!props.card.remove || !!props.card.extraActions?.length)
+const actions = computed(() => !!props.card.pinning || !!props.card.remove || !!props.card.move || !!props.card.extraActions?.length)
 
 const isRemoving = ref(false)
 

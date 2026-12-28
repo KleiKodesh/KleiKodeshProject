@@ -26,12 +26,11 @@ import { navigatesDestinationsInPlace, pickFolder, userSpaceSearch, type UserSpa
 import { lsDelete, lsGet, lsSet } from '@/utils/persistence'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { parseSearchQuery } from '@/features/full-text-search/useFullTextSearchFilters'
-import { useLocalPathDisplayStore } from '@/stores/localPathDisplayStore'
 import type { SearchBook } from '@/stores/bookSummaries'
 import { logError } from '@/utils/errorLog'
-import { buildFolderSearchResultTree, type FolderIds } from './folderSearchResultTree'
+import { folderHitCounts, foldersAbove, treeFoldersAbove } from './folderFilterTree'
 import { categoryCheckStates } from '@/features/full-text-search/fullTextSearchFilterTree'
-import { isSameOrUnder, scopeKey, scopeMatcher, type SearchScope } from './folderSearchScope'
+import { isSameOrUnder, norm, scopeKey, scopeMatcher, type SearchScope } from './folderSearchScope'
 import { useTabStore } from '@/stores/tabStore'
 import { searchPageStateId } from '@/stores/tabStatePersistence'
 import FolderTextSearchResultsList from './FolderTextSearchResultsList.vue'
@@ -41,15 +40,18 @@ import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPa
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import UserSpaceFolderIndexPanel from './UserSpaceFolderIndexPanel.vue'
-import { useFolderIndexes } from './useFolderIndexes'
+import { useUserSpaceIndexes } from './useUserSpaceIndexes'
+import { searchableRoots } from './userSpaceIndexRules'
+import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
 
 /**
  * Full-text search over UserSpace: the library search's page (same frame, bar, options and
- * filter panel), with UserSpace's roots in the filter instead of the catalog.
+ * filter panel), with UserSpace's indexed folders in the filter instead of the catalog. A folder without an index is neither
+ * listed nor searched; the folder button searches any folder once, indexed or not.
  *
  * The options panel's third tab "index management" (UserSpaceFolderIndexPanel): folders with a full-text index.
  * A search of folders an index covers goes through the index (useFolderTextSearch); the indexes' status is
- * held while this page lives (useFolderIndexes). PDF texts are extracted by the service itself.
+ * held while this page lives (useUserSpaceIndexes). PDF texts are extracted by the service itself.
  */
 
 const paneNavigation = usePaneNavigation()
@@ -59,23 +61,33 @@ const { placeFor, openSearchResult } = useOpenSearchResult()
 const tabId = paneNavigation.activeTabId
 const stateId = searchPageStateId('us', tabId, navigatesDestinationsInPlace)
 const settings = useSettingsStore()
-const { ROOT, ensureLoaded, unload, load, pathOf, folderNode } = useUserSpace()
+const { ROOT, ensureLoaded, unload, load, pathOf, folderNode, rootKeyOf } = useUserSpace()
+const userSpaceStore = useUserSpaceStore()
 /** The folder the folder button picked, shown on top of the filter tree; null = none. */
 const pickedNode = shallowRef<CategoryNode | null>(null)
-/** The filter tree's top rows: the picked folder, then the UserSpace roots. */
-// Folders an index covers are searched first, the others after them: the filter lists them in that order.
+/** A root's folder; one whose drive is not connected: where it was last seen. */
+function rootPath(node: CategoryNode): string | undefined {
+  const root = userSpaceStore.roots.find((r) => userSpaceRootKey(r) === rootKeyOf(node))
+  return pathOf(node) ?? (root?.kind === 'computer' ? root.path : undefined)
+}
+/** One string, so a status frame that changes no folder rebuilds nothing. */
+const indexedFolders = computed(() => folderIndexes.value.map((i) => i.folder).join('\n'))
+/** The indexed UserSpace folders. */
+const indexedRoots = computed(() => searchableRoots(ROOT.value.children, rootPath, indexedFolders.value.split('\n').filter(Boolean)))
+/** The filter tree's top rows: the picked folder, then the indexed UserSpace folders (one inside the picked folder is reached through it). */
 const filterRoots = computed(() => {
-  const roots = pickedNode.value ? [pickedNode.value, ...ROOT.value.children] : ROOT.value.children
-  const indexed = (n: CategoryNode) => { const p = pathOf(n); return !!p && folderIndexes.value.some((i) => isSameOrUnder(p, i.folder)) }
-  return [...roots.filter(indexed), ...roots.filter((n) => !indexed(n))]
+  const picked = pickedNode.value
+  const pickedPath = picked && pathOf(picked)
+  if (!picked || !pickedPath) return indexedRoots.value
+  return [picked, ...indexedRoots.value.filter((r) => !isSameOrUnder(rootPath(r) ?? '', pickedPath))]
 })
 const folderSearch = useFolderTextSearch(tabId)
 const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
 const { t } = useI18n()
 // Held while the page lives: the indexes' status; their builds show as the library search's progress bar.
-const { indexes: folderIndexes, refresh: refreshIndexes } = useFolderIndexes()
-const indexProgress = useFolderIndexProgress(folderIndexes)
+const { indexes: folderIndexes, userIndexes, loaded: indexesLoaded, refresh: refreshIndexes, adoptIndexedFolders } = useUserSpaceIndexes()
+const indexProgress = useFolderIndexProgress(userIndexes)
 /** The UserSpace computer roots (offered as one-click index adds). */
 const computerRoots = computed(() => ROOT.value.children.map((n) => pathOf(n)).filter((p): p is string => !!p))
 /** The indexed search's banner: the engine's notices and the hits whose text could not be read back. */
@@ -138,10 +150,9 @@ const panelToggles = computed(() => ({
 }))
 useFullTextSearchPanelsClose({ searchBarRef: panelToggles, filterPanelRef, optionsPanelRef, isFilterOpen, isOptionsOpen })
 
-// There is no UserSpace index yet, so every search (Enter, the search button, the folder button) is the
-// folder search: FastDocView's own search over every file in the checked folders, file by file.
 // "words @name @name" as on the library search: the @ tokens pick files by name (the panel's @ field).
 async function onSearch(q: string) {
+  await filterRead
   const { term, atFilters: tokens } = parseSearchQuery(q)
   if (tokens.length) {
     searchQuery.value = term
@@ -155,16 +166,46 @@ async function onSearch(q: string) {
 async function onFolderSearch(q: string) {
   const folder = await pickFolder()
   if (!folder) return
-  // The picked folder joins the filter tree on top, checked; the UserSpace roots go unchecked.
-  const node = folderNode(folder)
+  await filterRead   // the indexed folders are unchecked below, so they must be known
+  // The picked folder is checked, everything else goes unchecked. Inside an indexed UserSpace folder it is that tree's own
+  // row (one row a folder); any other folder joins the filter tree on top.
+  const listed = await listedFolder(folder)
+  const node = listed ?? folderNode(folder)
   pickedByButton = true
-  pickedNode.value = ROOT.value.children.includes(node) ? null : node
+  pickedNode.value = listed ? null : node
   uncheckAll()
-  const folders = new Set(uncheckedFolderIds.value)
-  folders.delete(node.id)
-  uncheckedFolderIds.value = folders
+  onToggleCategory(node, true)
   // No query typed yet: the folder is only picked (it shows in the filter); the search comes with the query.
   if (q.trim()) void startSearch(q)
+}
+/** The folder's row under the indexed UserSpace folders, opening each folder on the way; null when none lists it. */
+async function listedFolder(folder: string): Promise<CategoryNode | null> {
+  const holds = (n: CategoryNode) => { const p = pathOf(n); return !!p && isSameOrUnder(folder, p) }
+  let node = indexedRoots.value.find(holds)
+  while (node && norm(pathOf(node) ?? '') !== norm(folder)) {
+    await ensureLoaded(node)
+    node = node.children.find(holds)
+  }
+  return node ?? null
+}
+/** An indexed UserSpace folder now holds the picked one: the pick moves from the top to its own row there, its boxes kept. */
+async function movePickUnderItsRoot() {
+  const picked = pickedNode.value
+  const path = picked && pathOf(picked)
+  if (!picked || !path || !(await listedFolder(path)) || pickedNode.value !== picked) return
+  const files = new Set(uncheckedFilePaths.value)
+  const folders = new Set(uncheckedFolderIds.value)
+  // An unchecked folder above it is opened now: what else is in it is unchecked by its own mark.
+  let isInUnchecked = false
+  for (const above of treeFoldersAbove(indexedRoots.value, path, pathOf)) {
+    isInUnchecked = folders.delete(above.id) || isInUnchecked
+    if (!isInUnchecked) continue
+    for (const file of above.files ?? []) files.add(file.path)
+    for (const child of above.children) if (!isSameOrUnder(path, pathOf(child) ?? '')) computerFolderIds(child).forEach((id) => folders.add(id))
+  }
+  uncheckedFilePaths.value = files
+  uncheckedFolderIds.value = folders
+  pickedNode.value = null
 }
 function onClear() {
   searched.value = false
@@ -177,19 +218,13 @@ function onClear() {
 // The filter is the search's scope. Narrowing it only hides the results outside it; widening it
 // searches ONLY the newly added files (the scopes already read are left out, Core
 // UserSpaceFolderTextSearch) and their results are added after the shown ones.
-/** Result-tree folders the user unchecked, by path (the UserSpace tree keeps its own by node id). */
-const uncheckedResultFolders = ref(new Set<string>())
-
-function currentScope(): SearchScope {
-  const base = searchScope()
-  return { folders: base.folders, skipped: [...base.skipped, ...uncheckedResultFolders.value] }
-}
 /** The scope a restored tab's results were searched in: stands in for the filter until the reader touches it. */
 const restoredScope = ref<SearchScope | null>(null)
-const scope = computed<SearchScope>(() => (folderSearch.restored.value && restoredScope.value ? restoredScope.value : currentScope()))
+const scope = computed<SearchScope>(() => (folderSearch.restored.value && restoredScope.value ? restoredScope.value : searchScope()))
 
 let searchedKey = ''
 async function startSearch(term: string) {
+  await filterRead   // before it the scope is not whole
   // The options panel's choices reach the service as query syntax, as on the library search (applyWordOptions).
   const sent = applyWordOptions(term.replace(/\|/g, ' | '), allWords.value, perWord.value)
   const options = { query: sent, maxWordDistance: maxWordDistance.value, requireOrdered: requireOrdered.value }
@@ -199,15 +234,14 @@ async function startSearch(term: string) {
   lsSet(queryMirrorKey, term)
   tabStore.updateTabWithoutHistory(tabId, { userSpaceSearchBlank: undefined })   // no longer blank: a reload restores this search
   forgetScroll()
-  uncheckedResultFolders.value = new Set()
-  const { folders, skipped } = currentScope()
+  const { folders, skipped } = searchScope()
   searchedKey = scopeKey({ folders, skipped })
   void folderSearch.start(term, folders, skipped, options)
 }
 
 
 /** The checked roots, and what the user unchecked under them (folders by path, files by path). */
-function searchScope(): { folders: string[]; skipped: string[] } {
+function searchScope(): SearchScope {
   // @ tokens: only the files they matched (and the user left checked).
   if (atFilters.value.length) {
     return { folders: atFiles.value.map((f) => f.path).filter((p) => !uncheckedAtPaths.value.has(p)), skipped: [...uncheckedFilePaths.value] }
@@ -258,19 +292,15 @@ function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = f
   if (keepFocus && shown) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
 }
 
-// ── Filter: every book and file in UserSpace, checked by default ─────────────
-// Books are those of the catalog roots. Files are kept as what the user UNCHECKED, by path:
+// ── Filter: every file in the indexed folders, checked by default ────────────
+// Files are kept as what the user UNCHECKED, by path:
 // a computer folder's files exist only while it is open, and closing and reopening it must
 // not bring back files the user had unchecked.
-const checkedBookIds = ref(new Set<number>())
 const uncheckedFilePaths = ref(new Set<string>())
 /** Unchecked computer folders, by node id - an unopened folder has no files to say so. */
 const uncheckedFolderIds = ref(new Set<number>())
-const noResultCounts = new Map<number, number>()
+const noBookIds: ReadonlySet<number> = new Set()
 
-function subtreeBookIds(node: CategoryNode): number[] {
-  return node.subtreeBookIds ?? [...node.books.map((b) => b.id), ...node.children.flatMap(subtreeBookIds)]
-}
 function loadedFilePaths(node: CategoryNode): string[] {
   return [...(node.files ?? []).map((f) => f.path), ...node.children.flatMap(loadedFilePaths)]
 }
@@ -278,81 +308,72 @@ function loadedFilePaths(node: CategoryNode): string[] {
 function computerFolderIds(node: CategoryNode): number[] {
   return node.files === undefined ? [] : [node.id, ...node.children.flatMap(computerFolderIds)]
 }
-/** A catalog folder and its loaded catalog subfolders. */
-function catalogFolderIds(node: CategoryNode): number[] {
-  return node.files !== undefined ? [] : [node.id, ...node.children.flatMap(catalogFolderIds)]
-}
-// Catalog folders load when opened (only opened folders' books are known), so an unchecked
-// catalog folder is remembered by id: books and subfolders arriving in it come unchecked.
-const uncheckedCatalogIds = ref(new Set<number>())
-// The books of the loaded catalog folders.
-const allBookIds = computed(() => [...new Set(filterRoots.value.flatMap(subtreeBookIds))])
-// The panel's own-state set: unchecked computer folders and unchecked catalog folders (ids never clash).
-const uncheckedPanelFolderIds = computed(() => new Set([...uncheckedFolderIds.value, ...uncheckedCatalogIds.value]))
-const bookCategoryById = computed(() => {
-  const map = new Map<number, number>()
-  const walk = (node: CategoryNode) => {
-    for (const b of node.books) map.set(b.id, node.id)
-    node.children.forEach(walk)
-  }
-  filterRoots.value.forEach(walk)
-  return map
-})
 // ROOT is rebuilt whenever a folder's contents arrive, so these follow every load.
 const allFilePaths = computed(() => filterRoots.value.flatMap(loadedFilePaths))
 const checkedFilePaths = computed(() => new Set(allFilePaths.value.filter((p) => !uncheckedFilePaths.value.has(p))))
 
 function checkAll() {
-  checkedBookIds.value = new Set(allBookIds.value)
   uncheckedFilePaths.value = new Set()
   uncheckedFolderIds.value = new Set()
-  uncheckedCatalogIds.value = new Set()
   savedFolderPaths.value = new Set()
   pickedByButton = false
-  savedBookIds.clear()
 }
 function uncheckAll() {
-  checkedBookIds.value = new Set()
   uncheckedFilePaths.value = new Set(allFilePaths.value)
   uncheckedFolderIds.value = new Set(filterRoots.value.flatMap(computerFolderIds))
-  uncheckedCatalogIds.value = new Set(filterRoots.value.flatMap(catalogFolderIds))
   savedFolderPaths.value = new Set()
-  savedBookIds.clear()
 }
+// A folder that joins the filter (just indexed); after the folder button picked this search's scope: not part of it.
+watch(filterRoots, (now, before) => {
+  resolveSavedFolders(now)   // one the user left unchecked before shows unchecked
+  const joined = pickedByButton ? now.filter((n) => n !== pickedNode.value && !before.includes(n)) : []
+  if (joined.length) uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, ...joined.flatMap(computerFolderIds)])
+  movePickUnderItsRoot().catch((e) => logError('user-space search: the picked folder', e))
+})
 // From the roots' own boxes (the panel's rules), so unopened folders count too: with nothing opened
-// yet the books and files alone would be none, and the box never read "all".
+// yet the files alone would be none, and the box never read "all".
 const selectAllState = computed(() => {
-  const states = categoryCheckStates(filterRoots.value, checkedBookIds.value, checkedFilePaths.value, uncheckedPanelFolderIds.value)
+  const states = categoryCheckStates(filterRoots.value, noBookIds, checkedFilePaths.value, uncheckedFolderIds.value, partialFolderIds.value)
   const roots = filterRoots.value.map((r) => states.get(r.id) ?? { checked: false, indet: false })
   const all = roots.length > 0 && roots.every((r) => r.checked)
   const some = roots.some((r) => r.checked || r.indet)
   return { checked: all, indet: !all && some }
 })
 
-function toggleBook(id: number) {
-  savedBookIds.delete(id)
-  const next = new Set(checkedBookIds.value)
-  if (!next.delete(id)) next.add(id)
-  checkedBookIds.value = next
+/** Unopened folders with an unchecked file or folder inside (held by path): their box is partial. */
+const partialFolderIds = computed(() => {
+  const above = foldersAbove([...uncheckedFilePaths.value, ...savedFolderPaths.value])
+  const ids = new Set<number>()
+  const walk = (node: CategoryNode) => {
+    const path = pathOf(node)
+    if (path && !node.children.length && !node.files?.length && above.has(norm(path))) ids.add(node.id)
+    node.children.forEach(walk)
+  }
+  if (above.size) filterRoots.value.forEach(walk)
+  return ids
+})
+
+/** Something inside them was checked: the folders above it are no longer left out whole. */
+function withoutFoldersAbove(folders: ReadonlySet<number>, path: string): Set<number> {
+  const next = new Set(folders)
+  for (const node of treeFoldersAbove(filterRoots.value, path, pathOf)) next.delete(node.id)
+  return next
 }
 function toggleFile(path: string) {
   const next = new Set(uncheckedFilePaths.value)
-  if (!next.delete(path)) next.add(path)
+  if (next.delete(path)) uncheckedFolderIds.value = withoutFoldersAbove(uncheckedFolderIds.value, path)
+  else next.add(path)
   uncheckedFilePaths.value = next
 }
 function onToggleCategory(node: CategoryNode, on: boolean) {
   const nodePath = pathOf(node)
   if (nodePath) savedFolderPaths.value = new Set([...savedFolderPaths.value].filter((p) => !isSameOrUnder(p, nodePath)))
-  const books = new Set(checkedBookIds.value)
   const files = new Set(uncheckedFilePaths.value)
-  const folders = new Set(uncheckedFolderIds.value)
-  for (const id of subtreeBookIds(node)) { savedBookIds.delete(id); on ? books.add(id) : books.delete(id) }
-  for (const path of loadedFilePaths(node)) on ? files.delete(path) : files.add(path)
+  const folders = on && nodePath ? withoutFoldersAbove(uncheckedFolderIds.value, nodePath) : new Set(uncheckedFolderIds.value)
+  // by path, not by what is loaded: files unchecked before the folder was closed are checked again too
+  if (on && nodePath) for (const path of files) if (isSameOrUnder(path, nodePath)) files.delete(path)
+  if (!on) for (const path of loadedFilePaths(node)) files.add(path)
   for (const id of computerFolderIds(node)) on ? folders.delete(id) : folders.add(id)
-  const categories = new Set(uncheckedCatalogIds.value)
-  for (const id of catalogFolderIds(node)) on ? categories.delete(id) : categories.add(id)
-  uncheckedCatalogIds.value = categories
-  checkedBookIds.value = books
   uncheckedFilePaths.value = files
   uncheckedFolderIds.value = folders
 }
@@ -362,31 +383,36 @@ function onToggleCategory(node: CategoryNode, on: boolean) {
 async function onExpandNode(node: CategoryNode) {
   await ensureLoaded(node)
   resolveSavedFolders(node.children)
-  if (uncheckedCatalogIds.value.has(node.id))
-    uncheckedCatalogIds.value = new Set([...uncheckedCatalogIds.value, ...node.children.map((c) => c.id)])
   if (!uncheckedFolderIds.value.has(node.id)) return
   uncheckedFilePaths.value = new Set([...uncheckedFilePaths.value, ...(node.files ?? []).map((f) => f.path)])
   uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, ...node.children.flatMap(computerFolderIds)])
 }
 function onCollapseNode(node: CategoryNode) {
-  // Unchecked subfolders leave the tree: held by path, as saved ones, until they show again.
+  // Unchecked subfolders leave the tree: held by path, as saved ones, until they show again. A folder with
+  // everything in it unchecked is an unchecked folder, also once closed.
+  const states = categoryCheckStates([node], noBookIds, checkedFilePaths.value, uncheckedFolderIds.value, partialFolderIds.value)
+  const isUnchecked = (n: CategoryNode) => { const s = states.get(n.id); return !!s && !s.checked && !s.indet }
   const held = new Set(savedFolderPaths.value)
-  const walk = (n: CategoryNode) => { const p = pathOf(n); if (p && uncheckedFolderIds.value.has(n.id)) held.add(p); n.children.forEach(walk) }
+  const walk = (n: CategoryNode) => { const p = pathOf(n); if (p && isUnchecked(n)) held.add(p); n.children.forEach(walk) }
   node.children.forEach(walk)
+  if (isUnchecked(node)) uncheckedFolderIds.value = new Set([...uncheckedFolderIds.value, node.id])
   if (held.size !== savedFolderPaths.value.size) savedFolderPaths.value = held
   unload(node)
 }
 
 // ── The filter is remembered: per tab (view state) and for new searches (the last one used) ──
-// Stable keys only: files and computer folders by path, catalog folders and books by id. A saved folder
+// Files and folders by path. A saved folder
 // not opened yet is held by path (savedFolderPaths) until it shows in the tree.
-type SavedFilter = { files: string[]; folders: string[]; catalog: number[]; books: number[] }
+type SavedFilter = { files: string[]; folders: string[]; picked?: string; ownScope?: boolean }
 const LAST_FILTER_KEY = 'userSpace.searchFilter'
 const savedFolderPaths = ref(new Set<string>())
-/** Saved unchecked books: those not loaded yet arrive unchecked. */
-const savedBookIds = new Set<number>()
 let filterReady = false
-/** The folder button picked the scope: this search's own, never saved as the filter. */
+/** The catalog's folders and their indexes were read. */
+const filterKnown = ref(false)
+/** Resolves with `filterKnown`, or when reading them failed. */
+let endFilterRead = () => {}
+const filterRead = new Promise<void>((resolve) => { endFilterRead = resolve })
+/** The folder button picked the scope: this search's own, kept with the tab and never saved as the filter of new searches. */
 let pickedByButton = false
 
 function resolveSavedFolders(nodes: CategoryNode[]) {
@@ -411,50 +437,39 @@ function currentFilter(): SavedFilter {
     n.children.forEach(walk)
   }
   filterRoots.value.forEach(walk)
-  const checked = checkedBookIds.value
-  return {
-    files: [...uncheckedFilePaths.value],
-    folders: [...folders],
-    catalog: [...uncheckedCatalogIds.value],
-    books: [...new Set([...savedBookIds, ...allBookIds.value.filter((id) => !checked.has(id))])],
-  }
+  return { files: [...uncheckedFilePaths.value], folders: [...folders] }
 }
 function applyFilter(f: SavedFilter) {
   uncheckedFilePaths.value = new Set(f.files)
-  uncheckedCatalogIds.value = new Set(f.catalog)
-  const off = new Set(f.books)
-  f.books.forEach((id) => savedBookIds.add(id))
-  checkedBookIds.value = new Set([...checkedBookIds.value].filter((id) => !off.has(id)))
   savedFolderPaths.value = new Set(f.folders)
   resolveSavedFolders(filterRoots.value)
 }
 async function restoreFilter() {
-  const own = (await tabStore.getTabViewState(stateId))?.userSpaceSearchFilter
+  const kept = (await tabStore.getTabViewState(stateId))?.userSpaceSearchFilter
+  // The folder button's pick belongs to its search: a fresh page starts from the last filter instead.
+  const own = startFresh && (kept?.ownScope || kept?.picked) ? undefined : kept
   const saved = own ?? lsGet<SavedFilter>(LAST_FILTER_KEY)
+  // The folder button's pick comes back to the tree: its results are listed, so its row must be too.
+  if (own?.picked) pickedNode.value = folderNode(own.picked)
+  pickedByButton = !!own?.ownScope
   if (saved) applyFilter(saved)
+  await movePickUnderItsRoot()
   filterReady = true
 }
-// A folder picked with the folder button is this search's own choice: not saved as the filter.
+// A folder picked with the folder button is this search's own choice: kept with the tab, not for new searches.
 let saving = Promise.resolve()
-watchDebounced([uncheckedFilePaths, uncheckedFolderIds, uncheckedCatalogIds, checkedBookIds, savedFolderPaths], () => {
-  if (!filterReady || pickedByButton) return
+watchDebounced([uncheckedFilePaths, uncheckedFolderIds, savedFolderPaths], () => {
+  if (!filterReady) return
   const f = currentFilter()
-  lsSet(LAST_FILTER_KEY, f)
+  if (!pickedByButton) lsSet(LAST_FILTER_KEY, f)
+  f.picked = (pickedNode.value && pathOf(pickedNode.value)) || undefined
+  f.ownScope = pickedByButton || undefined
   // chained: two saves never land out of order
   saving = saving.then(async () => {
     const existing = (await tabStore.getTabViewState(stateId)) ?? {}
     await tabStore.setTabViewState(stateId, { ...existing, userSpaceSearchFilter: f })
   }).catch((e) => logError('user-space search: save filter', e))
 }, { debounce: 300 })
-
-// Books of roots added or removed, and of catalog folders loaded, follow: new ones arrive
-// checked unless their folder was unchecked.
-watch(allBookIds, (ids, before) => {
-  const prev = new Set(before ?? [])
-  const added = ids.filter((id) => !prev.has(id) && !savedBookIds.has(id) && !uncheckedCatalogIds.value.has(bookCategoryById.value.get(id) ?? NaN))
-  const kept = new Set(ids)
-  checkedBookIds.value = new Set([...[...checkedBookIds.value].filter((id) => kept.has(id)), ...added])
-})
 
 // ── @ filter: files under the UserSpace roots, by name (Core UserSpaceSearch, its file half) ──
 // The folder search reads files only, so catalog books are not offered. A file's row in the
@@ -519,16 +534,16 @@ function setAtFilters(tokens: string[]) {
     }
   })()
 }
-// The panel's boxes: catalog books plus the @ list's checked files.
+// The panel's boxes of the @ list's files.
 const panelCheckedIds = computed(() => {
-  const ids = new Set(checkedBookIds.value)
+  const ids = new Set<number>()
   void atRowsVersion.value
   for (const [id, path] of atPathById) if (!uncheckedAtPaths.value.has(path)) ids.add(id)
   return ids
 })
 function onToggleBook(id: number) {
   const path = atPathById.get(id)
-  if (path === undefined) return toggleBook(id)
+  if (path === undefined) return
   const next = new Set(uncheckedAtPaths.value)
   if (!next.delete(path)) next.add(path)
   uncheckedAtPaths.value = next
@@ -546,42 +561,13 @@ function onNavigateToBook(id: number) {
   if (path !== undefined) void openHit(path, 0)
 }
 
-// ── Results filter: after a search the panel shows the folders of the files found ──
-// Its boxes are the filter itself (see "The filter after a search").
-const pathDisplay = useLocalPathDisplayStore()
+// ── After a search the panel shows the same tree, whole, with each row's hits ──
 const resultsMode = computed(() => { void folderSearch.version.value; return searched.value && folderSearch.results.value.totalHits > 0 })
 
 // The results are the service's packed chunks, held and cached as they came (folderSearchResults.ts): the hits of the files inside
 // the filter's current scope are the rows. A scope change re-reads them from the chunks, once; a poll adds only its new hits.
 const shownResultPaths = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownFiles })
 const shownHitCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.shownHitCount })
-const resultCount = computed(() => { void folderSearch.version.value; return folderSearch.results.value.fileCount })
-/** Folders whose Hebrew names were asked for in this search. */
-const askedFolders = new Set<string>()
-/** The result tree's folder ids, for one search. */
-let resultFolderIds: FolderIds = new Map()
-let seenFiles = 0
-let seenGeneration = -1
-
-/** Hebrew names of the Torat Emet folders on the paths of the files found (display only). */
-function askFolderNames() {
-  if (folderSearch.generation.value !== seenGeneration) {
-    seenGeneration = folderSearch.generation.value
-    askedFolders.clear()
-    resultFolderIds = new Map()
-    seenFiles = 0
-  }
-  const paths = folderSearch.results.value.allPaths()
-  const newFolders: string[] = []
-  for (; seenFiles < paths.length; seenFiles++) {
-    for (let folder = folderOfPath(paths[seenFiles]!); folder.length > 3 && !askedFolders.has(folder); folder = folderOfPath(folder)) {
-      askedFolders.add(folder)
-      newFolders.push(folder)
-    }
-  }
-  if (newFolders.length) void pathDisplay.request(newFolders.map((path) => ({ path, isFolder: true })))
-}
-watch(() => folderSearch.version.value, askFolderNames)
 // The scope object is remade whenever the tree it reads changes (a folder opened, loaded); only a
 // real change of scope re-reads the results.
 let matcherKey: string | null = null
@@ -592,61 +578,27 @@ watch(scope, (s) => {
   folderSearch.setScope(scopeMatcher(s))
 }, { immediate: true })
 
-// The result tree: built only while the filter panel is open (it is what the panel draws).
-const resultTree = computed(() => {
+// Hits per file and folder, scope or not; counted only while the panel, which shows them, is open.
+const hitCounts = computed(() => {
   void folderSearch.version.value
-  const paths = isFilterOpen.value && resultsMode.value ? folderSearch.results.value.allPaths() : []
-  return buildFolderSearchResultTree(paths, {
-    folderTitle: (p) => pathDisplay.titleOf(p, true),
-    fileTitle: (p) => pathDisplay.titleOf(p, false),
-  }, resultFolderIds, scope.value.folders)
+  return folderHitCounts(isFilterOpen.value && resultsMode.value ? folderSearch.results.value.hitsPerFile : new Map())
 })
-const resultSelectAll = computed(() => {
-  const shown = shownResultPaths.value.size
-  return { checked: shown > 0 && shown === resultCount.value, indet: shown > 0 && shown < resultCount.value }
-})
-
-// The result tree's boxes change the same scope: a file by path, a folder by path.
-function onPanelToggleFile(path: string) {
-  toggleFile(path)
-}
-function onPanelToggleCategory(node: CategoryNode, on: boolean) {
-  if (!resultsMode.value) return onToggleCategory(node, on)
-  const folder = resultTree.value.folderPathOf(node)
-  if (!folder) return
-  const folders = new Set(uncheckedResultFolders.value)
-  const files = new Set(uncheckedFilePaths.value)
-  if (on) {
-    for (const f of [...folders]) if (isSameOrUnder(f, folder)) folders.delete(f)
-    for (const f of [...files]) if (isSameOrUnder(f, folder)) files.delete(f)
-  } else folders.add(folder)
-  uncheckedResultFolders.value = folders
-  uncheckedFilePaths.value = files
-}
-function onPanelExpand(node: CategoryNode) {
-  if (!resultsMode.value) void onExpandNode(node)
-}
-function onPanelCollapse(node: CategoryNode) {
-  if (!resultsMode.value) onCollapseNode(node)
-}
-function onPanelCheckAll() {
-  uncheckedResultFolders.value = new Set()
-  // After a search of a picked folder, "all" is that folder: the User Space folders stay as they are
-  // (re-checking them would widen the search to all of them).
-  if (resultsMode.value && pickedNode.value) {
-    const picked = pickedNode.value
-    const folders = new Set(uncheckedFolderIds.value)
-    for (const id of computerFolderIds(picked)) folders.delete(id)
-    uncheckedFolderIds.value = folders
-    const pickedPath = pathOf(picked)
-    if (pickedPath) uncheckedFilePaths.value = new Set([...uncheckedFilePaths.value].filter((p) => !isSameOrUnder(p, pickedPath)))
-    return
+/** The tree's folders' hits, by node id. */
+const folderTotals = computed(() => {
+  const totals = new Map<number, number>()
+  const walk = (node: CategoryNode) => {
+    const path = pathOf(node)
+    if (path) totals.set(node.id, hitCounts.value.ofFolder(path))
+    node.children.forEach(walk)
   }
-  checkAll()
-}
-function onPanelUncheckAll() {
-  uncheckAll()
-}
+  filterRoots.value.forEach(walk)
+  return totals
+})
+/** The @ list's files' hits, by row id. */
+const atRowCounts = computed(() => {
+  void atRowsVersion.value
+  return new Map([...atPathById].map(([id, path]) => [id, hitCounts.value.ofFile(path)]))
+})
 
 // An option changed after a search (word signs, distance, order): the same words are searched again under it.
 watchDebounced(
@@ -730,26 +682,40 @@ async function restoreSavedResults() {
   searchQuery.value = typedDraft ?? search.typed
   searched.value = true
   const searchedScope = { folders: search.folders, skipped: search.skipped }
-  restoredFilterKey = scopeKey(currentScope())
   searchedKey = scopeKey(searchedScope)
   restoredScope.value = searchedScope
-  askFolderNames()
 }
 // The reader's own filter (a box changed) takes over from the scope the results were searched in.
-watch(() => scopeKey(currentScope()), (key) => {
-  if (folderSearch.restored.value && key !== restoredFilterKey) folderSearch.restored.value = false
+watch(() => scopeKey(searchScope()), (key) => {
+  if (filterKnown.value && folderSearch.restored.value && key !== restoredFilterKey) folderSearch.restored.value = false
 })
+
+/** The indexed folders, then the saved filter over them. Searches wait for it (`filterRead`). */
+async function readFilter() {
+  try {
+    await adoptIndexedFolders()
+    checkAll()
+    await restoreFilter()
+    restoredFilterKey = scopeKey(searchScope())   // the filter the restored results stand beside: only a change of it replaces them
+    filterKnown.value = true
+  } catch (e) {
+    logError('user-space search: read the filter', e)
+  } finally {
+    endFilterRead()
+  }
+}
 
 onMounted(async () => {
   try {
     await load()
-    checkAll()
-    await restoreFilter()
   } catch (error) {
     restoring.value = false   // the options card must show even when the load failed
+    endFilterRead()
     throw error
   }
+  // The kept results first: the indexes' status waits until the service has opened every index.
   await restoreResults()
+  void readFilter()
   // Focus only now: while restoring, the options card (and the bar in it) is hidden, and a hidden
   // input takes no focus. nextTick = the render that shows it again.
   await nextTick()
@@ -769,7 +735,7 @@ onMounted(async () => {
     :card-filter-label="$t('userSpace.folderSearchFilter')"
     :card-filter-active="atFilters.length > 0"
     dock-filter-button
-    :dock-filter-active="!restoring && (atFilters.length > 0 || (resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size) > 0)"
+    :dock-filter-active="!restoring && (atFilters.length > 0 || (resultsMode ? shownResultPaths.size : checkedFilePaths.size) > 0)"
     @close-options="isOptionsOpen = false"
     @toggle-filter="isFilterOpen = !isFilterOpen"
     @bar-in-card="searchBarRef?.focus({ silent: true })"
@@ -792,7 +758,7 @@ onMounted(async () => {
         show-folder-search
         history-key="user-space-search"
         :results-keydown="onResultsKeydown"
-        :filter-count="restoring ? 0 : resultsMode ? shownResultPaths.size : checkedBookIds.size + checkedFilePaths.size"
+        :filter-count="restoring ? 0 : resultsMode ? shownResultPaths.size : checkedFilePaths.size"
         :at-filter-count="atFilters.length"
         :is-options-open="isOptionsOpen"
         :is-options-active="isOptionsActive"
@@ -818,7 +784,8 @@ onMounted(async () => {
           @confirm="folderSearch.answerConflict(true)"
           @cancel="folderSearch.answerConflict(false)"
         />
-        <SearchBanner v-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
+        <SearchBanner v-if="filterKnown && indexesLoaded && !filterRoots.length" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchNoIndexed')" />
+        <SearchBanner v-else-if="!searched" severity="info" :dismissible="false" :message="$t('userSpace.folderSearchHint')" />
         <SearchBanner v-if="folderSearch.error.value" severity="error" :dismissible="false" :message="folderSearch.error.value" />
         <SearchBanner v-if="indexNotice" severity="info" :dismissible="false" :message="indexNotice" />
         <SearchStageRow v-if="searched" split>
@@ -846,25 +813,28 @@ onMounted(async () => {
     <template #filter>
       <FullTextSearchFilterPanel
         ref="filterPanelRef"
-        :nodes="resultsMode ? resultTree.roots : filterRoots"
+        :nodes="filterRoots"
         :checked-book-ids="panelCheckedIds"
-        :checked-file-paths="resultsMode ? shownResultPaths : checkedFilePaths"
-        :unchecked-folder-ids="resultsMode ? undefined : uncheckedPanelFolderIds"
-        :category-totals="resultsMode ? resultTree.totals : undefined"
-        :select-all-state="resultsMode ? resultSelectAll : selectAllState"
+        :checked-file-paths="checkedFilePaths"
+        :unchecked-folder-ids="uncheckedFolderIds"
+        :partial-folder-ids="partialFolderIds"
+        :category-totals="folderTotals"
+        :file-count="hitCounts.ofFile"
+        :has-searched="searched"
+        :select-all-state="selectAllState"
         :title-search="matchFiles"
-        :result-counts="noResultCounts"
+        :result-counts="atRowCounts"
         :at-filters="atFilters"
         @update:at-filters="setAtFilters"
         @toggle-book="onToggleBook"
         @check-visible="onCheckVisible"
         @navigate-to-book="onNavigateToBook"
-        @toggle-file="onPanelToggleFile"
-        @toggle-category="onPanelToggleCategory"
-        @expand-node="onPanelExpand"
-        @collapse-node="onPanelCollapse"
-        @check-all="onPanelCheckAll"
-        @uncheck-all="onPanelUncheckAll"
+        @toggle-file="toggleFile"
+        @toggle-category="onToggleCategory"
+        @expand-node="onExpandNode"
+        @collapse-node="onCollapseNode"
+        @check-all="checkAll"
+        @uncheck-all="uncheckAll"
         @close="isFilterOpen = false"
       />
     </template>

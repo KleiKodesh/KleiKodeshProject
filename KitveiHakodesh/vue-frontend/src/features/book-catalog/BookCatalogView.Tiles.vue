@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDelete16Regular, IconFolderSearch16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import { dotPath } from './dotPath'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
@@ -18,6 +18,10 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** Which folders can be dragged to another place (UserSpace's roots, the catalog's top shelves). */
+  canMove?: (node: CategoryNode) => boolean
+  /** UserSpace only: which folders offer to be indexed for content search. */
+  canIndex?: (node: CategoryNode) => boolean
   /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
   addItem?: { title: string; tooltip: string }
 }>()
@@ -28,12 +32,14 @@ const emit = defineEmits<{
   selectFile: [LocalFileItem, boolean?]
   /** UserSpace only: the remove action on a folder that canRemove allows. */
   removeFolder: [CategoryNode]
-  /** UserSpace only: a root dragged onto another root's place. */
+  /** UserSpace only: the index action on a folder that canIndex allows. */
+  indexFolder: [CategoryNode]
+  /** A folder that canMove allows, dragged onto another one's place. */
   moveFolder: [CategoryNode, CategoryNode]
   /** UserSpace only: the add item was chosen. */
   addFolder: []
 }>()
-const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
+const reorder = useFolderReorder(() => props.canMove, (from, to) => emit('moveFolder', from, to))
 
 const tilesEl = ref<HTMLElement | null>(null)
 
@@ -137,7 +143,18 @@ function selectItem(i: number, event?: MouseEvent) {
         <IconDelete16Regular />
       </span>
       <span
-        v-if="item.kind === 'folder' && canRemove?.(item.node)"
+        v-if="item.kind === 'folder' && canIndex?.(item.node)"
+        class="tile-index"
+        role="button"
+        data-testid="index-folder"
+        :title="$t('userSpace.folderIndex.activate')"
+        @mousedown.prevent
+        @click.stop="emit('indexFolder', item.node)"
+      >
+        <IconFolderSearch16Regular />
+      </span>
+      <span
+        v-if="item.kind === 'folder' && canMove?.(item.node)"
         class="tile-move"
         :title="$t('userSpace.moveRoot')"
         v-on="reorder.handleEvents(item.node)"
@@ -260,6 +277,7 @@ function selectItem(i: number, event?: MouseEvent) {
   position: relative;
 }
 .tile-move,
+.tile-index,
 .tile-remove {
   position: absolute;
   /* Out at the tile's very corner (a hair past it, into the grid gap), so even the
@@ -286,6 +304,14 @@ function selectItem(i: number, event?: MouseEvent) {
   cursor: grab;
   touch-action: none;
 }
+.tile-index {
+  top: 44px;
+}
+.tile-index:hover {
+  color: var(--accent-color);
+}
+.tile:hover .tile-index,
+.tile.is-focused .tile-index,
 .tile:hover .tile-move,
 .tile.is-focused .tile-move,
 .tile:hover .tile-remove,

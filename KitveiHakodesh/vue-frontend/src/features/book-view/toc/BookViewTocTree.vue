@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { AltTocPane } from './useBookViewToc'
 import type { TocPersistState } from '../bookViewTypes'
 import type { TocEntry } from '@/webview-host/queries.types'
@@ -35,10 +35,17 @@ const searchQuery = ref(props.initialState?.searchQuery ?? '')
 
 // Focusing the search box on open / after loading lives in TocTreeLayout.
 
+/** The tree the search box's keys work on: the search results, else the main tree. */
+const keyedSection = () => mergedSectionRef.value ?? tocSectionRef.value
+
 function focusTocList() {
-  const el = (mergedSectionRef.value ?? tocSectionRef.value)?.containerRef?.()
-  el?.focus()
+  keyedSection()?.containerRef?.()?.focus()
 }
+function onSearchKeydown(event: KeyboardEvent) {
+  keyedSection()?.onSearchKeydown(event)
+}
+// While the merged results show, the main tree's own filter does not change, so it is told here.
+watch(searchQuery, () => tocSectionRef.value?.clearHighlight())
 
 const hasToc = computed(() => props.tocEntries.length > 0)
 const hasAlt = computed(() => props.altTocPane != null)
@@ -125,6 +132,7 @@ defineExpose({ snapshotState })
     :error="error"
     :keep-focus="keepFocus"
     resettable
+    @search-keydown="onSearchKeydown"
     @focus-list="focusTocList"
     @reset="resetTrees"
   >

@@ -56,6 +56,8 @@ interface CopyMenuOptions {
   paneNavigation?: PaneNavigation
   getActiveTocEntry?: (lineIndex: number) => TocEntry | null
   getTocPath?: (entry: TocEntry) => string
+  /** The TOC path of the reader's place: the source of a copy whose first line is not known. */
+  currentTocPath?: () => string | undefined
   /** A note by its id, for the endnotes of a copy with notes. */
   getNoteById?: (noteId: number) => Note | undefined
   getRenderedLineContent?: (raw: string, lineIndex: number, lineId: number) => string
@@ -359,7 +361,7 @@ function extractSelectionWithUnmountedLines(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: ContextMenuItem[], buildFormattedHtml: () => string | null, onCopy: () => void, onPasteIntoWord: () => void, onSearchInRepository: () => void, buildSource: (firstLineIndex: number | null) => string, wholeBookReady: () => Promise<LineItem[]> } {
-  const { scrollerEl, lines, isSelectAll, selectAllInContainer, bookTitle, tabStore } = options
+  const { scrollerEl, lines, isSelectAll, selectAllInContainer, tabStore } = options
   const settingsStore = useSettingsStore()
 
   function buildSource(firstLineIndex: number | null, includeComma: boolean = true): string {
@@ -370,10 +372,10 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     const flattenTocPath = (path: string): string => path.replace(/\s*·\s*/g, ' ')
     if (firstLineIndex != null && options.getActiveTocEntry && options.getTocPath) {
       const entry = options.getActiveTocEntry(firstLineIndex)
-      if (entry) return `${bookTitle}${separator}${flattenTocPath(options.getTocPath(entry))}`
+      if (entry) return `${options.bookTitle}${separator}${flattenTocPath(options.getTocPath(entry))}`
     }
-    const tocPath = tabStore.activeTab.tocPath
-    return tocPath ? `${bookTitle}${separator}${flattenTocPath(tocPath)}` : bookTitle
+    const tocPath = options.currentTocPath?.()
+    return tocPath ? `${options.bookTitle}${separator}${flattenTocPath(tocPath)}` : options.bookTitle
   }
 
   /**
@@ -691,7 +693,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       copyOptionsSubmenu(onCopy, onPasteIntoWord, true),
       // The icon row, in this order.
       annotationRow,
-      { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+Shift+D' },
+      { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+D' },
       addNoteRow,
       { label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: options.onCopyLineLink ?? (() => {}) },
       { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: options.onReportError ?? (() => {}) },
