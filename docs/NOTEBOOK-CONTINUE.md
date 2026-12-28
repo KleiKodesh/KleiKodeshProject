@@ -36,18 +36,24 @@ FDV 3bd3d219, scroller dd600143. In since 26 Dec: find and Replace All by expres
 leaving it (new tab confirmed on Windows, run 52074911710), Save all, one question at a close, the freeze cure, live tests on Linux
 (`node KitveiHakodesh/vue-frontend/e2e-hosted/run-linux-rig.mjs <scenario>`), one open Word run for all.
 
-## State of Monday 2026-12-28, 04:00 Jerusalem (wins over the steps below)
-On master: FDV 95a7016f, app 8b49e4ab9. Landed today: a justified paragraph with a manual break (FDV 6ee10c12, app 82ae701a); the empty line after a
-manual break that ends a paragraph (031d4bde, f48ed0b04); D, Replace All over line ends (95a7016f, 8b49e4ab9: runs 52202974344, 52202963350, 52202965905).
-The work runs in four cloud sessions, a piece each; each pushes only to its wip branches, the coordinator reviews, runs and lands:
-- B, floats and footnotes: next push goes on from FDV wip/pages-joint 95211b2d (accepted: footnote rewrite cd0d525b, frames, headers' frames, stamps and
-  WordArt, whole words beside pictures, contextual spacing). Then golden, page-checks, break-words, narrow-column; letters.txt and page starts
-  recorded anew ONCE at the landing. App side: wip/strip-landing-3, wip/fontwork 425a3f078, wip/words-beside-objects 35980364d; wip/enter-space after it.
-- C, command speed: app wip/command-speed-4.
-- Replace All speed: app wip/tabs-speed (placeTabs), then lineEnds and overLineEnds. Shown, ours / Monaco in one run (52202974344), ms: plain 268-316 / 313-352,
-  lineEnds 913-977 / 309-377, overLineEnds 1321-1521 / 337-377, joinedLines 5913-7363 / 373-418 (most of it is E). Still a bug to fix.
-- 17, headers and footers: FDV wip/undo-step 1c978f95 (one undo step over several places and parts; accepted, lands with the header commands).
-Replace All, differences to tell the user: a joined paragraph keeps the properties LibreOffice's rule gives (sw_GetJoinFlags), Word always the last one's.
+## State of Monday 2026-12-28, 12:00 Jerusalem (wins over everything below, the steps too)
+On master: the Pages view (B), with its golden files recorded anew; C's first parts; D, Replace All over line ends, in two speed steps; G; missing list definitions;
+text put at a paragraph's end. Old item "document 1 stops partway / its cut table of contents" and "Letters found on no page" (below): cured with B.
+Letters on no page in the corpus: 4,246 before, 2,723 now; drawn twice 4,539, now 184 (FDV test-data/paged-golden/letters.txt has each document).
+Five cloud sessions work, a piece each, on wip branches; the coordinator reviews, runs and lands. Landing order now:
+1. Typing's place, FDV wip/typing-place (accepted; journal 18). Then its `data-place` marks: the app part must land together with the pin.
+2. Headers and footers, app and FDV wip/headers-page-2 (journal 15's switches, page part 51). Open: a press swallowed by a toast in the live test, odd / even pages'
+   first press. After it: tables with a header row built anew for every page (wip/header-row-tables).
+3. Objects that go through the page, FDV wip/objects-through (accepted). Then text beside an object across paragraphs; then tdf160049 (17 pages against LibreOffice's 7).
+4. Replace All, FDV wip/line-ends-lighter, then a prototype: a changed paragraph keeps its old bytes by reference. Windows, shown, ms: lineEnds 947-950 against
+   Monaco's 590-646, plain 410-445 against 592 (run 52266167353). Fault: after a Replace All the page asks for all weights and sections again.
+5. Command speed, app wip/command-speed-5: letters typed behind an edit that is then refused are never lost without a word (in work).
+6. Cell selection, FDV and app wip/cell-selection (journal 19; the library's part accepted, the page's in work).
+Then app wip/enter-space, E (a paragraph over many pages, joinedLines), F (Layout tab), steps 17-20 below.
+Rule in use for objects where Word and LibreOffice differ: LibreOffice's way; where LibreOffice loses content that Word shows, Word's place.
+Open choices of the user (built as LibreOffice until told otherwise): a picture that does not fit in files of newer Word (Word: next page; recommended); one click into a
+header (Word: double click); a narrow table beside a picture (recommended: beside).
+Known, worse than before B: forcepoint75-1.rtf, forcepoint93-1.rtf (39 letters on no page each), tdf168017.docx (21 letters twice).
 
 ## Next steps, in landing order
 Merge the newest master first, vue-tsc for app AND node after every merge (clean text merges hid type errors three times), then its runs,
@@ -119,7 +125,7 @@ Read the diff against its parent before use; never merge one into master.
   local-undo-redraw, local-field-counters and local-format-service are current; the others older, probably superseded.
 
 ## Versions (each landing takes master + 1)
-- On master: DocxEditJournal.FormatVersion 13, PAGED_LAYOUT_VERSION 49. Waiting: page layout 50 and codec format 4 (B), page layout 51, codec 5, journal 14 (F), journal 15 (headers).
+- On master: DocxEditJournal.FormatVersion 17, DocxRandomAccessIndex.FormatVersion 38, PAGED_LAYOUT_VERSION 50 (B). Waiting: journal 14 (F), 18 (typing's place), 19 (cell selection); page layout 51 (headers); F and text beside objects take the next at landing.
 - Journal bytes and kinds given out: docs/notebook-designs/RULINGS.md.
 
 ## Runs
