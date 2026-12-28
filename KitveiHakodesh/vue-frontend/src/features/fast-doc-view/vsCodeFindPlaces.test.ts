@@ -7,6 +7,9 @@ describe('spansMark', () => {
   it('a custom mark is in a match whole or not at all', () => {
     expect([[0, 2], [2, 3], [1, 4], [2, 4], [4, 5]].map(([start, end]) => spansMark([2, 4], start!, end!))).toEqual([false, true, false, false, false])
   })
+  it('a page or column break is in no match', () => {
+    expect([[0, 2], [2, 2], [2, 3], [1, 4], [3, 4]].map(([start, end]) => spansMark([2, -2], start!, end!))).toEqual([false, false, true, true, false])
+  })
 })
 
 describe('FoundPlaces.inBlock', () => {

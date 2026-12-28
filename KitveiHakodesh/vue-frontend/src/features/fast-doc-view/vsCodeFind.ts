@@ -7,7 +7,7 @@
  * - src/vs/base/common/search.ts: buildReplaceStringWithCasePreserved
  *
  * The service searches by the same rules (FastDocView DocxTextFind.cs) and is what a notebook's find asks; what is matched here is an expression
- * with a line end in it, one .NET's engine cannot be made to read alike, and a single paragraph. What a Unicode property stands for is told to it (propertiesOf). Not VS Code's: what a word is (vsCodeFindWords.ts).
+ * .NET's engine cannot be made to read alike, and a plain text with letters whose cases the service does not know. What a Unicode property stands for is told to it (propertiesOf). Not VS Code's: what a word is (vsCodeFindWords.ts).
  */
 import { WORD_PARTS, withWordsWritten } from './vsCodeFindWords'
 
@@ -35,6 +35,9 @@ export interface VsCodeSearch {
   /** An empty paragraph is found by an expression that asks for one, not by \s* or a| (LibreOffice findtxt.cxx DoSearch). */
   matchesEmptyParagraph: boolean
 }
+
+/** A replace text that stands for itself, as an expression's is written. */
+export const escapeReplaceText = (value: string) => value.replace(/[\\$]/g, (char) => (char === '$' ? '$$' : '\\\\'))
 
 export const escapeRegExpCharacters = (value: string) => value.replace(/[\\{}*+?|^$.[\]()]/g, '\\$&')
 
@@ -66,7 +69,7 @@ export function parseSearch(options: VsCodeFindOptions): VsCodeSearch | null {
   const isCaseSettled = matchCase || query.toLowerCase() === query.toUpperCase()
   const containing = isRegex || multiline ? null : isCaseSettled ? query : longestUnfolded(query)
   return { regex, wholeWord, multiline, simple: !isRegex && !multiline && isCaseSettled ? query : null, containing, namesSoftHyphen: query.includes('\u00ad') || (isRegex && /\\(xAD|u00AD|u\{0*AD\})/i.test(query)),
-    matchesEmptyParagraph: ['^', '$', '^$', '$^'].includes(query), inService: !multiline && (isRegex ? !query.includes('\x07') : isPlain(query, matchCase)) }
+    matchesEmptyParagraph: ['^', '$', '^$', '$^'].includes(query), inService: isRegex || multiline ? !query.includes('\x07') : isPlain(query, matchCase) }
 }
 
 /** Inside one line, no half of a surrogate pair, and with the case aside only letters of ASCII (the service knows their forms) or of one case. */
@@ -228,8 +231,6 @@ export class ReplacePattern {
   }
   /** The text depends on the match's groups. */
   get hasReplacementPatterns() { return this.staticValue === null }
-  /** It puts a line end in. */
-  get hasLineEnd() { return this.pieces.some((piece) => typeof piece === 'string' && /[\r\n]/.test(piece)) }
 
   build(groups: string[] | null, preserveCase = false): string {
     const fixed = this.staticValue

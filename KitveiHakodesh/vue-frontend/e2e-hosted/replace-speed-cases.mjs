@@ -1,6 +1,6 @@
 /**
  * What the Replace All speed test replaces, the same for the app (replace-speed-scenario.mjs) and for Monaco (monaco-replace-speed.mjs).
- * `gone` / `come`: a text no drawn row holds any more, and one that some row holds, once it is replaced (the other way round after an undo).
+ * `gone` / `come`: a text no drawn row holds any more, and one that some row holds, once it is replaced (the other way round after an undo); without `gone`, `come` alone is looked for.
  */
 const LETTERS = '[\\u05d0-\\u05ea]'
 
@@ -18,8 +18,12 @@ export const REPLACE_CASES = {
   property: { find: '(\\p{Script=Hebrew}*)שבת', replace: '$1קקק', isRegex: true, gone: 'שבת', come: 'קקק' },
   // what only the page's own engine reads (a group inside a repeated part): the texts are handed over and matched there
   pageOnly: { find: '(?:(ש)בת)+', replace: 'קקק', isRegex: true, gone: 'שבת', come: 'קקק' },
-  // one that names a line end (its second part matches nowhere): matched in the page on the whole text at once
+  // one that names a line end (its second part matches nowhere)
   lineEnd: { find: 'שבת|\\nקקקקק', replace: 'קקק', isRegex: true, gone: 'שבת', come: 'קקק' },
+  // every paragraph's end: a text before it, one over it, and it gone, the paragraphs joined
+  lineEnds: { find: '\\n+', replace: 'קקק\\n', isRegex: true, come: 'קקק' },
+  overLineEnds: { find: '(.)\\n(.)', replace: '$1קקק\\n$2', isRegex: true, come: 'קקק' },
+  joinedLines: { find: '\\n', replace: ' קקק ', isRegex: true, come: 'קקק' },
 }
 
 /** The cases named in `names` ("plain,groups"); "all": every one. */

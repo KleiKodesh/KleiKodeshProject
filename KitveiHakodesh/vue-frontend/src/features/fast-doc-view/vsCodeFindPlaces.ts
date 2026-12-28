@@ -12,6 +12,12 @@ export interface FindChange extends FindRange { text: string }
 
 /** A block's text and its note marks ([start, end, ...]); text null: nothing to find or replace there (a break, a chart). */
 export interface FindBlock { text: string | null; marks: readonly number[] | null }
+/** In a block's marks, the end of a field that is one character of the text, and of a page or column break: one line end there, which no match takes (DocxParagraphFind.FieldMark, BreakMark). */
+const FIELD = -1, BREAK = -2
+/** What stands at a block's ends, as the service tells it (DocxFindEdges, added up). */
+export const EDGES = { none: 0, start: 1, end: 2, paragraph: 3, markup: 4, marks: 8 }
+/** A block to join with those beside it. */
+export interface JoinedBlock extends FindBlock { edges: number }
 
 export const comparePlaces = (a: FindPlace, b: FindPlace) => a.block - b.block || a.offset - b.offset
 export const samePlace = (a: FindPlace, b: FindPlace) => a.block === b.block && a.offset === b.offset
@@ -33,14 +39,15 @@ export function lineBounds(text: string, offset: number): { start: number; end: 
 
 /**
  * A match that takes a part of a note's own mark (a custom one is text here) is passed over: its replace would leave the rest. Over a
- * numbered mark a match runs on, and its replace takes the note with it (searchedText). The service's DocxParagraphFind.SpansMark.
+ * numbered mark a match runs on, and its replace takes the note with it (searchedText). One that takes a page or column break is passed over
+ * too: LibreOffice's \n finds line breaks alone, as Word's ^l. The service's DocxParagraphFind.SpansMark.
  */
 export function spansMark(marks: readonly number[] | null, start: number, end: number): boolean {
   if (!marks) return false
   for (let i = 0; i + 1 < marks.length; i += 2) {
     const from = marks[i]!
     const to = marks[i + 1]!
-    if (from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to)) return true
+    if (to === BREAK ? from >= start && from < end : from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to)) return true
   }
   return false
 }
@@ -59,7 +66,7 @@ function searchedText(search: VsCodeSearch, content: FindBlock) {
   const numbered: number[] = [], custom: number[] = [], fields = new Set<number>()
   for (let i = 0; content.marks && i + 1 < content.marks.length; i += 2) {
     const from = content.marks[i]!, to = content.marks[i + 1]!
-    if (to < 0) fields.add(from)
+    if (to === FIELD) fields.add(from)
     else if (from === to) numbered.push(from)
     else custom.push(from, to)
   }
@@ -98,7 +105,7 @@ function searchedText(search: VsCodeSearch, content: FindBlock) {
   const startIn = (place: number) => firstAt(place, place === 0 || whole[place - 1] === '\n')
   const endIn = (place: number) => (place >= whole.length ? text.length : firstAt(place, true))
   return {
-    text, raw, marks: custom.length > 0 ? custom.map((place) => firstAt(place, false)) : null, startIn, endIn,
+    text, raw, marks: custom.length > 0 ? custom.map((place) => (place < 0 ? place : firstAt(place, false))) : null, startIn, endIn,
     range: (start: number, length: number) => {
       const from = places[start] ?? whole.length
       return { start: from, end: length === 0 ? from : ends[start + length - 1]! }
@@ -171,12 +178,22 @@ export function nextInBlock(search: VsCodeSearch, block: number, content: FindBl
   return null
 }
 
-/** Blocks joined into the one text a multi-line expression is matched on (textModelSearch.ts _doFindMatchesMultiline). */
+/**
+ * Blocks joined into the text a multi-line expression is matched on (textModelSearch.ts _doFindMatchesMultiline): several texts, each matched by itself, where paragraphs are no neighbours (a cell's end, a
+ * table before or after, a block without a text; LibreOffice findtxt.cxx DoSearch, and Word). The service's DocxJoinedText.
+ */
 export class JoinedBlocks {
   private readonly parts: string[] = []
+  private readonly lengths: number[] = []
   private readonly starts: number[] = []
   private readonly searched: ReturnType<typeof searchedText>[] = []
-  private readonly kinds: ('text' | 'table' | 'none')[] = []
+  private readonly blocks: JoinedBlock[] = []
+  /** Where one of its texts ends and the next begins after one character. */
+  private readonly cuts: number[] = []
+  /** The blocks before the next one that are only markup: they stand where its text begins. */
+  private markup = 0
+  private hasText = false
+  private goesOn = false
   private length = 0
   private joined: string | null = null
   /** Where the joined text starts in the first block's searched text. */
@@ -185,20 +202,49 @@ export class JoinedBlocks {
   constructor(private readonly search: VsCodeSearch, private readonly firstBlock: number, private readonly fromOffset = 0) {}
 
   /** The next block, up to its offset `to`. */
-  add(content: FindBlock, to = Infinity): void {
-    const isFirst = this.starts.length === 0
-    if (!isFirst) this.length++      // the line end before it
-    this.starts.push(this.length)
+  add(content: JoinedBlock, to = Infinity): void {
+    const isFirst = this.starts.length === 0, isMarkup = content.edges === EDGES.markup, isNone = content.text === null
+    this.blocks.push(content)
+    if (!isMarkup) {
+      if (this.hasText) {
+        if (!this.goesOn || isNone || !(content.edges & EDGES.start)) this.cuts.push(this.length)
+        this.parts.push('\n')
+        this.length++
+      }
+      for (let i = 1; i <= this.markup; i++) this.starts[this.starts.length - i] = this.length
+      this.markup = 0
+      this.hasText = true
+      this.goesOn = !isNone && (content.edges & EDGES.end) !== 0
+    } else this.markup++
+    this.starts.push(isMarkup ? this.length + 1 : this.length)      // behind the text, while none comes after it
     const searched = searchedText(this.search, { text: content.text ?? '', marks: content.marks })
     this.searched.push(searched)
     if (isFirst) this.from = searched.startIn(this.fromOffset)
-    this.kinds.push(content.text === null ? 'none' : isTableText(content.text) ? 'table' : 'text')
     const part = searched.text.slice(isFirst ? this.from : 0, searched.endIn(to))
+    this.lengths.push(part.length)
+    if (content.edges & EDGES.marks) {
+      const raw = searched.raw, from = isFirst ? this.from : 0
+      for (let i = raw.indexOf('\x07', from); i >= 0 && i < from + part.length; i = raw.indexOf('\x07', i + 1)) this.cuts.push(this.length + i - from)
+    }
     this.parts.push(part)
     this.length += part.length
   }
 
-  private get text() { return (this.joined ??= this.parts.join('\n')) }
+  private get text() { return (this.joined ??= this.parts.join('')) }
+
+  /** Its matches in order, from `position` on, each with the text of its own it is in and where that begins. */
+  private *found(search: VsCodeSearch, position: number): Generator<{ match: RegExpExecArray; text: string; start: number }> {
+    const { text, cuts } = this
+    let cut = 0
+    while (cut < cuts.length && cuts[cut]! < position) cut++
+    for (; cut <= cuts.length; cut++) {
+      const start = cut > 0 ? cuts[cut - 1]! + 1 : 0
+      const own = text.slice(start, cuts[cut] ?? text.length)
+      const searcher = new Searcher(search)
+      searcher.reset(Math.max(0, position - start))
+      for (let match = searcher.next(own); match; match = searcher.next(own)) yield { match, text: own, start }
+    }
+  }
 
   private indexAt(position: number): number {
     let low = 0
@@ -211,7 +257,7 @@ export class JoinedBlocks {
     return low
   }
 
-  /** The places of a match, or null for one no replace can make: paragraphs joined with a table, or with what is no text. */
+  /** The places of a match, or null for one no replace can make: in what is no text, over a part of a note's own mark. */
   private rangeOf(start: number, length: number): FindRange | null {
     const first = this.indexAt(start)
     const last = this.indexAt(start + length)
@@ -219,7 +265,8 @@ export class JoinedBlocks {
     const startOffset = offsetIn(first, start)
     const endOffset = offsetIn(last, start + length)
     for (let i = first; i <= last; i++) {
-      if (this.kinds[i] === 'none' || (first !== last && this.kinds[i] === 'table')) return null
+      if (this.blocks[i]!.edges === EDGES.markup) continue
+      if (this.blocks[i]!.text === null) return null
       if (spansMark(this.searched[i]!.marks, i === first ? startOffset : -1, i === last ? endOffset : Infinity)) return null
     }
     // up to the end of the character before the place; a match of a mark alone is none (isNone)
@@ -233,7 +280,7 @@ export class JoinedBlocks {
   private isBreakAt(position: number): boolean {
     const index = this.indexAt(position)
     const offset = position - this.starts[index]!
-    if (offset >= this.parts[index]!.length) return false      // between two blocks
+    if (offset >= this.lengths[index]!) return false      // between two blocks
     return this.searched[index]!.raw[offset + (index === 0 ? this.from : 0)] === '\n'
   }
 
@@ -241,42 +288,39 @@ export class JoinedBlocks {
    * The match and its groups, for the replace text: a paragraph's own line break is put back as one (U+2028, which the service
    * writes as a break; \n makes a new paragraph).
    */
-  private groupsOf(search: VsCodeSearch, match: RegExpExecArray): string[] {
+  private groupsOf(search: VsCodeSearch, { match, text, start }: { match: RegExpExecArray; text: string; start: number }): string[] {
     if (!match[0].includes('\n')) return [...match].map(withoutMarks)
     // matched once more for the groups' places
     const regex = new RegExp(search.regex.source, search.regex.flags + 'd')
     regex.lastIndex = match.index
-    const places = (regex.exec(this.text) as (RegExpExecArray & { indices?: ([number, number] | undefined)[] }) | null)?.indices
+    const places = (regex.exec(text) as (RegExpExecArray & { indices?: ([number, number] | undefined)[] }) | null)?.indices
     // a group that took no part is undefined
     return [...match].map((group: string | undefined, i) => {
       const at = places?.[i]?.[0]
-      return (at === undefined ? group : group?.replace(/\n/g, (_, offset: number) => (this.isBreakAt(at + offset) ? '\u2028' : '\n')))?.split(MARK).join('') as string
+      return (at === undefined ? group : group?.replace(/\n/g, (_, offset: number) => (this.isBreakAt(start + at + offset) ? '\u2028' : '\n')))?.split(MARK).join('') as string
     })
   }
 
   matches(withGroups: boolean, limit: number): FindMatch[] {
     const { search } = this
     const found: FindMatch[] = []
-    const searcher = new Searcher(search)
-    searcher.reset(0)
-    while (found.length < limit) {
-      const match = searcher.next(this.text)
-      if (!match) break
-      const range = this.rangeOf(match.index, match[0].length)
+    for (const one of limit > 0 ? this.found(search, 0) : []) {
+      const range = this.rangeOf(one.start + one.match.index, one.match[0].length)
       const before = found.at(-1)
-      if (range && !(before && isEmptyRange(range) && sameRange(before, range))) found.push({ ...range, groups: withGroups ? this.groupsOf(search, match) : null })
+      if (!range || (before && isEmptyRange(range) && sameRange(before, range))) continue
+      found.push({ ...range, groups: withGroups ? this.groupsOf(search, one) : null })
+      if (found.length >= limit) break
     }
     return found
   }
 
-  /** The first match from `offset` of the first block on. */
-  next(offset: number): FindMatch | null {
+  /** The first match from `place` on. */
+  next({ block, offset }: FindPlace): FindMatch | null {
     const { search } = this
-    const searcher = new Searcher(search)
-    searcher.reset(Math.max(0, (this.searched[0]?.startIn(offset) ?? 0) - this.from))
-    for (let match = searcher.next(this.text); match; match = searcher.next(this.text)) {
-      const range = this.rangeOf(match.index, match[0].length)
-      if (range) return { ...range, groups: this.groupsOf(search, match) }
+    const index = block - this.firstBlock
+    for (const one of this.found(search, Math.max(0, (this.starts[index] ?? 0) + (this.searched[index]?.startIn(offset) ?? 0) - (index === 0 ? this.from : 0)))) {
+      const range = this.rangeOf(one.start + one.match.index, one.match[0].length)
+      if (range) return { ...range, groups: this.groupsOf(search, one) }
     }
     return null
   }
@@ -433,31 +477,6 @@ export class FoundPlaces {
     }
     return { rows, counts }
   }
-}
-
-/**
- * Where `place` is once `changes` (in order, none overlapping) are made; inside a change: after its text. `isTable`: a line
- * end put in that block leaves it one block.
- */
-export function placeAfterChanges(place: FindPlace, changes: readonly FindChange[], isTable: (block: number) => boolean = () => false): FindPlace {
-  // the end of the last change passed: where it was, and where it is now
-  let old: FindPlace | null = null
-  let now: FindPlace = place
-  const moved = (from: FindPlace): FindPlace =>
-    !old ? from : from.block === old.block ? { block: now.block, offset: now.offset + from.offset - old.offset }
-    : { block: from.block + now.block - old.block, offset: from.offset }
-  for (const change of changes) {
-    const order = comparePlaces(change.start, place)
-    if (order > 0 || (order === 0 && !isEmptyRange(change))) break
-    const start = moved(change.start)
-    const lines = change.text.split(/\r\n|\r|\n/)
-    const end = lines.length === 1 || isTable(change.start.block) ? { block: start.block, offset: start.offset + change.text.length }
-      : { block: start.block + lines.length - 1, offset: lines[lines.length - 1]!.length }
-    old = change.end
-    now = end
-    if (comparePlaces(place, change.end) < 0) return end
-  }
-  return moved(place)
 }
 
 /** A scope edge after its block's text went from `before` to `after` (a decoration that does not grow at its edges). */

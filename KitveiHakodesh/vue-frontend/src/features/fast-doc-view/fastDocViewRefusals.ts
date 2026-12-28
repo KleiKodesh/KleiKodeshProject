@@ -14,6 +14,8 @@ const reasonOf = (error: unknown): unknown => isEditRefused(error) ? typedServic
 
 /** A Replace All the user stopped: nothing to tell. */
 export const isStopped = (error: unknown) => reasonOf(error) === 'Stopped'
+/** The service does not read this expression: the page searches it itself. */
+export const isNotRead = (error: unknown) => reasonOf(error) === 'FindNotRead'
 
 /** The place's reason of a refusal. */
 export function editRefusalReason(error: unknown): (typeof PLACE_REASONS)[number] | 'Other' {
