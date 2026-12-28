@@ -252,7 +252,9 @@ export function useFastDocViewCellSelection(options: {
   }
   /** The selection was put back by code, over one cell selected as a cell or over text: the cell's element may be another one than before, its block drawn anew. */
   function putBack(isCell: boolean): void {
-    crossed = isCell ? ends()?.from ?? null : null
+    const now = ends()
+    crossed = isCell ? now?.from ?? null : null
+    if (touched && now) touched = { node: now.selection.anchorNode!, offset: now.selection.anchorOffset }
     draw()
   }
   function lastCellOf(table: HTMLTableElement): Cell | null {
@@ -311,15 +313,18 @@ export function useFastDocViewCellSelection(options: {
     const [first, end] = isBelow(one, other) ? [other, one] : [one, other]
     for (let row: Row | null = first; row; row = row === end ? null : row.nextElementSibling as Row | null) yield row
   }
+  /** The rows drawn in a table; one at an end drawn anew since then tells no way to the others, which are looked up. */
+  const rowsDrawnIn = (table: HTMLTableElement, was: Drawn): Iterable<Row> => was.top.isConnected && was.bottom.isConnected ? rowsFrom(was.top, was.bottom)
+    : [...table.querySelectorAll<Row>(`.${CELLS_ROW}`)].filter((row) => row.closest('table') === table)
   /** Draws a table's selected cells; only the rows that come, go or hold an end are gone over, all of them when the columns change (SwTableCursor::ActualizeSelection: the boxes that come or go). */
   function drawTable(table: HTMLTableElement, cells: [Cell, Cell] | null): void {
     const was = drawn.get(table)
     if (!cells) {
-      if (was) for (const row of rowsFrom(was.top, was.bottom)) drawRow(row, null)
+      if (was) for (const row of rowsDrawnIn(table, was)) drawRow(row, null)
       drawn.delete(table)
       return
     }
-    const [one, other] = cells, isChanged = changed.has(table)
+    const [one, other] = cells, isChanged = changed.has(table) || !!was && !(was.top.isConnected && was.bottom.isConnected)
     if (was && was.one === one && was.other === other && !isChanged) return
     const bottoms = [lastRowOf(one), lastRowOf(other)] as const, columns = [columnOf(one), columnOf(other)] as const
     const now: Drawn = {
@@ -329,7 +334,7 @@ export function useFastDocViewCellSelection(options: {
     const taken = takenBy(one, other)
     const isIn = (row: Row) => !(isBelow(now.top, row) || isBelow(row, now.bottom))
     if (!was || isChanged || was.left !== now.left || was.right !== now.right) {
-      if (was) for (const row of rowsFrom(was.top, was.bottom)) if (!isIn(row)) drawRow(row, null)
+      if (was) for (const row of rowsDrawnIn(table, was)) if (!isIn(row)) drawRow(row, null)
       for (const row of rowsFrom(now.top, now.bottom)) drawRow(row, taken)
     } else {
       const rows = new Set([...rowsFrom(was.top, now.top), ...rowsFrom(was.bottom, now.bottom), rowOfCell(was.one), rowOfCell(was.other), rowOfCell(one), rowOfCell(other)])

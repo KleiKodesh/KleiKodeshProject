@@ -79,6 +79,34 @@ describe('a selection of table cells', () => {
     expect(getSelection()!.toString()).toBe('00')
   })
 
+  it('one cell pressed by a finger stays one when its table is drawn anew, and its next long press on a word selects the word', () => {
+    const { cells, host, select, marked } = oneCell()
+    host.querySelector('p')!.dispatchEvent(Object.assign(new MouseEvent('pointerdown', { bubbles: true }), { pointerType: 'touch' }))
+    host.querySelector(`[${ROOT}]`)!.innerHTML = table('a')
+    const paragraph = host.querySelector('p')!
+    getSelection()!.setBaseAndExtent(paragraph, 0, paragraph, 1)
+    cells.putBack(true)
+    cells.keepEnds()
+    cells.draw()
+    expect(cells.isOneCell()).toBe(true)
+    expect(marked()).toBe('a00')
+    select('a00', 1, 'a00', 3)
+    expect(cells.isOneCell()).toBe(false)
+  })
+  it.each([0, 1])('the end row %i drawn anew and the selection gone with it: no cell stays marked', async (row) => {
+    const { host, cells, select, marked } = open(VIEWS['the continuous view'])
+    host.querySelector('tr')!.insertAdjacentHTML('afterend', '<tr><td><p>x0</p></td><td><p>x1</p></td></tr>')
+    select('a00', 1, 'a11', 1)
+    expect(marked()).toBe('a00 a01 x0 x1 a10 a11')
+    const old = [...host.querySelectorAll('tr')][row * 2]!
+    getSelection()!.removeAllRanges()
+    old.replaceWith(Object.assign(document.createElement('tr'), { innerHTML: '<td><p>n0</p></td><td><p>n1</p></td>' }))
+    await new Promise((resolve) => setTimeout(resolve))
+    cells.draw()
+    expect(marked()).toBe('')
+    expect(host.querySelectorAll('.fdv-cells-row').length).toBe(0)
+  })
+
   it('a row put in between the ends is marked', async () => {
     const { host, select, marked } = open(VIEWS['the continuous view'])
     select('a00', 1, 'a11', 1)
