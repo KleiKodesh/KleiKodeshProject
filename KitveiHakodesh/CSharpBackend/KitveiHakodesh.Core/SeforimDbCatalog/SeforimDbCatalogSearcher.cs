@@ -563,16 +563,20 @@ public sealed partial class SeforimDbCatalogIndex
         // the WHOLE book: every structure collapses to it, also an alt structure that has no row
         // of its own at level 0 ("Tur" is the book, not six hundred of its hilchot headings).
         // An added row is judged against the typed rows too; a typed row only against typed ones.
-        var bestByStructure = new Dictionary<(bool Added, bool IsLiteral, int Book, int StructureId), (int Matched, int Level)>();
-        var titleMatched = new Dictionary<(bool Added, bool IsLiteral, int Book), int>();
+        // Compared by the words a row LACKS: the two readings can hold a different number of words
+        // (an expanded name is two typed, one as "lehaShach"), and within one reading it is the same order.
+        int typedWords = pass.Typed.QueryCounts.Values.Sum(), addedWords = pass.Added?.QueryCounts.Values.Sum() ?? 0;
+        int Missing(in RankedEntry e) => (e.Keys.AddedForm ? addedWords : typedWords) - e.Keys.WordsMatched;
+        var bestByStructure = new Dictionary<(bool Added, bool IsLiteral, int Book, int StructureId), (int Missing, int Level)>();
+        var titleMissing = new Dictionary<(bool Added, bool IsLiteral, int Book), int>();
         foreach (var e in entries)
         {
             var key = (e.Keys.AddedForm, e.Keys.IsLiteral, e.BookId, e.StructureId);
             if (!bestByStructure.TryGetValue(key, out var best)
-                || e.Keys.WordsMatched > best.Matched
-                || (e.Keys.WordsMatched == best.Matched && e.Level < best.Level))
-                bestByStructure[key] = (e.Keys.WordsMatched, e.Level);
-            if (e.Level == 0) titleMatched[(e.Keys.AddedForm, e.Keys.IsLiteral, e.BookId)] = e.Keys.WordsMatched;
+                || Missing(e) < best.Missing
+                || (Missing(e) == best.Missing && e.Level < best.Level))
+                bestByStructure[key] = (Missing(e), e.Level);
+            if (e.Level == 0) titleMissing[(e.Keys.AddedForm, e.Keys.IsLiteral, e.BookId)] = Missing(e);
         }
         // An entry whose OWN name holds a typed word beyond the title (LeafAddsWord) is never trimmed: a book with
         // "daf 8" in its first edition and again under "second edition" must show both.
@@ -580,8 +584,8 @@ public sealed partial class SeforimDbCatalogIndex
         bool Beaten(in RankedEntry e, bool byAdded)
         {
             if (bestByStructure.TryGetValue((byAdded, e.Keys.IsLiteral, e.BookId, e.StructureId), out var best)
-                && (e.Keys.WordsMatched < best.Matched || e.Keys.WordsMatched == best.Matched && e.Level > best.Level)) return true;
-            return e.Level > 0 && titleMatched.TryGetValue((byAdded, e.Keys.IsLiteral, e.BookId), out int byTitle) && byTitle >= e.Keys.WordsMatched;
+                && (Missing(e) > best.Missing || Missing(e) == best.Missing && e.Level > best.Level)) return true;
+            return e.Level > 0 && titleMissing.TryGetValue((byAdded, e.Keys.IsLiteral, e.BookId), out int byTitle) && byTitle <= Missing(e);
         }
 
         // The order: the ranking keys (proximity included for a 2+ word query — how tightly
