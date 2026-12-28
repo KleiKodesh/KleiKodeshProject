@@ -252,7 +252,7 @@ async function startApp(root, run) {
     // the app's own (AppViewer.cs)
     `--unsafely-treat-insecure-origin-as-secure=http://${APP}`, '--js-flags=--max_old_space_size=512 --max_semi_space_size=4',
     '--disable-background-networking', '--disable-extensions', '--disable-sync', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-    '--disable-features=IntensiveWakeUpThrottling', 'about:blank'])
+    '--disable-features=IntensiveWakeUpThrottling,DeferRendererTasksAfterInput', 'about:blank'])
   await waitFor('the browser', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 30_000, 50)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
   refuseGivenUp(browser)

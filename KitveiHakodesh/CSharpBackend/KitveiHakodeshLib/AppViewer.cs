@@ -113,7 +113,7 @@ namespace KitveiHakodeshLib
                         // a second flag would replace this one.
                         "--disable-background-timer-throttling " +
                         "--disable-renderer-backgrounding " +
-                        "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling " +
+                        "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,DeferRendererTasksAfterInput " +
                         // The app page is served from http://kitveihakodesh-app, which Chromium does
                         // not count as a secure context, and a frame inside a non-secure page never
                         // is one either - so the Kiwix reader (Websites page, https://kiwix-app) lost
