@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
+import { placeCaret, placesAt, placesBefore, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -383,5 +383,75 @@ describe('the empty line after a break that ends the paragraph (a filler, no cha
     expect(cutDrawnParagraphs(root('<p>ab<br>cd</p>'), 3, root('<p>ef</p>'), 2)).toBe(`<p>ab<br>${LINE}</p>`)
     expect(joinDrawnParagraphs(root(`<p>ab<br><span class="mark-line">${LINE}</span></p>`), root('<p>cd</p>'))).toBe('<p>ab<br>cd</p>')
     expect(joinDrawnParagraphs(root('<p>ab</p>'), root(`<p>cd<br>${LINE}</p>`))).toBe(`<p>abcd<br>${LINE}</p>`)
+  })
+})
+
+describe('things with a place and no text', () => {
+  const PICTURE = '<img src="" alt="" data-place>', SYMBOL = '<span style="font-family:x" data-place>\u263a</span>', NOTHING = '<fdv-place></fdv-place>'
+  const CONTROL = '<fdv-place><span>in</span> it</fdv-place>', NOTE = '<span style="x:y"><sup class="note-reference" data-note-kind="footnote" contenteditable="false" data-place>1</sup></span>'
+  const FLOAT = '<span class="word-shape" contenteditable="false">f</span>'
+  const made = (html: string) => {
+    const block = document.createElement('div')
+    block.innerHTML = html
+    document.body.replaceChildren(block)
+    return block
+  }
+  const standsAt = (block: HTMLElement) => {
+    const { anchorNode, anchorOffset } = window.getSelection()!
+    return { offset: domOffset(block, anchorNode!, anchorOffset), ...placesBefore(block, anchorNode!, anchorOffset) }
+  }
+
+  it('counts none of what they show as text', () => {
+    expect(domText(made(`<p>a${PICTURE}${SYMBOL}b${CONTROL}${NOTE}c</p>`))).toBe('abc')
+    // a field is a character, whatever it is marked with
+    expect(domText(made('<p>a<span class="field-object" contenteditable="false" data-place>7</span></p>'))).toBe('a\uFFFC')
+    expect(domText(made('<p>a<span class="tab-space" contenteditable="false" data-place></span></p>'))).toBe('a')
+  })
+
+  it('puts a caret behind each and reads it back, at a paragraph\'s start and end, in a cell and with nothing else', () => {
+    for (const html of [`<p>a${PICTURE}${SYMBOL}${CONTROL}${NOTE}b</p>`, `<p>${PICTURE}${SYMBOL}${NOTE}${CONTROL}b</p>`, `<p>ab${CONTROL}${NOTE}${SYMBOL}${PICTURE}</p>`, `<p><span>${PICTURE}</span>${NOTE}${SYMBOL}${CONTROL}</p>`,
+      `<table><tr><td><p>a</p></td><td><p>${PICTURE}${CONTROL}</p><p>${NOTE}${SYMBOL}x</p></td></tr></table>`]) {
+      const block = made(html), text = domText(block)
+      let stood = 0
+      for (let offset = 0; offset <= text.length; offset++) for (let places = 0; places <= placesAt(block, offset); places++) {
+        expect(placeCaret(block, offset, places)).toBe(places)
+        expect(standsAt(block)).toEqual({ offset, places, isInside: false })
+        if (places > 0) stood++
+      }
+      expect(stood).toBe(4)
+    }
+  })
+
+  it('a place in what one shows: before its first letter, inside, behind its last', () => {
+    const block = made(`<p>a${PICTURE}${CONTROL}b</p>`), control = block.querySelector('fdv-place')!
+    const [first, last] = [control.firstChild!.firstChild!, control.lastChild!]
+    expect([placesBefore(block, first, 0), placesBefore(block, first, 1), placesBefore(block, last, 0), placesBefore(block, last, 3), placesBefore(block, control, 0), placesBefore(block, control, 2)]).toEqual([
+      { places: 1, isInside: false }, { places: 2, isInside: true }, { places: 2, isInside: true }, { places: 2, isInside: false }, { places: 1, isInside: false }, { places: 2, isInside: false }])
+    expect(afterEmptyDrawnPart(block, first, 1)).toBe(true)
+  })
+
+  it('one that shows nothing makes no second place', () => {
+    const block = made(`<p>a${NOTHING}b${PICTURE}${NOTHING}c</p>`)
+    expect([placeCaret(block, 1, 1), placeCaret(block, 2, 2)]).toEqual([0, 1])
+    expect(standsAt(block)).toEqual({ offset: 2, places: 1, isInside: false })
+    expect(placesBefore(block, block.firstChild!.childNodes[2]!, 0).places).toBe(0)
+  })
+
+  it('a floating picture has no place: the caret goes before it, but stays behind one that has', () => {
+    const block = made(`<p>a${PICTURE}${FLOAT}b</p>`)
+    placeCaret(block, 1, 1)
+    expect(standsAt(block).places).toBe(1)
+    expect(positionBeforeEmptyDrawnPart(block, block.firstChild!, 3)).toEqual({ node: block.firstChild, offset: 2 })
+    expect(positionBeforeEmptyDrawnPart(block, block.firstChild!, 2)).toBeNull()
+  })
+
+  it('splits and cuts on the told side', () => {
+    const halves = (offset: number, places: number) => splitDrawnParagraph(made(`<p>${PICTURE}a${PICTURE}${SYMBOL}</p>`), offset, places)!.map((html) => html.replace(/<img[^>]*>/g, 'P').replace(/<span[^>]*>\u263a<\/span>/g, 'S').replace(/<[^>]*>/g, ''))
+    expect([halves(0, 0), halves(0, 1), halves(1, 0), halves(1, 1), halves(1, 2)]).toEqual([['', 'PaPS'], ['P', 'aPS'], ['Pa', 'PS'], ['PaP', 'S'], ['PaPS', '']])
+    const cut = (startPlaces: number, endPlaces: number) => {
+      const first = made(`<p>a${PICTURE}${SYMBOL}b</p>`), last = first.cloneNode(true) as HTMLElement
+      return cutDrawnParagraphs(first, 1, last, 1, startPlaces, endPlaces)!.replace(/<img[^>]*>/g, 'P').replace(/<span[^>]*>\u263a<\/span>/g, 'S').replace(/<[^>]*>/g, '')
+    }
+    expect([cut(0, 0), cut(1, 1), cut(0, 2), cut(2, 0)]).toEqual(['aPSb', 'aPSb', 'ab', 'aPSPSb'])
   })
 })

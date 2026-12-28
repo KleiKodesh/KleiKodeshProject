@@ -6,6 +6,8 @@
  * Parts drawn, not typed (contenteditable="false", fastDocViewEditableParts: list labels, fields, note marks, pictures)
  * are not the paragraph's text and are skipped - except a tab's span, which is the tab character itself, and a page or
  * column break, which is one '\n' as a <br> is (every w:br is one character of the service's text, DocxRunEditor.Segments).
+ * What the service counts no text for but gives a place (a picture, a note's mark, a symbol, a content control: PLACE_SELECTOR) has none here
+ * either, whatever letters it shows; which side of one a place is on is told by a count beside the offset (placesBefore).
  * A field is one character too, U+FFFC, whatever it shows (the service's DocxNoteFields.FieldCharacter).
  *
  * A table's text is its cell paragraphs' texts in the order they are drawn, with one character between two of them:
@@ -14,6 +16,7 @@
  */
 
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, FAST_DOC_VIEW_RANGE_FIELD_CLASS, LAST_LINE_CLASS, MARK_LINE_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS, removeLastLines } from '@/features/fast-doc-view/fastDocViewEditableParts'
+import { PLACE_SELECTOR } from '@/features/fast-doc-view/fastDocViewPlaceMarks'
 import { nextCharLength, prevCharLength } from '@/features/fast-doc-view/fastDocViewGraphemes'
 import { removePageDrawing } from '@fast-doc-view-paged'
 
@@ -68,6 +71,7 @@ function cellParagraphs(node: Node): Element[] {
 function lockedText(node: Node): string | null {
   if (node.nodeType !== Node.ELEMENT_NODE) return null
   const element = node as Element
+  if (isThing(element) || element.hasAttribute('data-paged-of-place')) return ''      // (the second: the rest of one a page break cuts, pagedFlow.ts liftBreak)
   if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
   return element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS) ? FIELD_CHARACTER : element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
 }
@@ -155,6 +159,75 @@ export function fieldPartsBefore(root: Element, node: Node, offset: number): num
   const at = root.ownerDocument.createRange()
   at.setStart(node, offset)
   return parts.filter((part) => part === locked ? offset > 0 : at.comparePoint(part.parentNode!, indexOf(part) + 1) <= 0).length
+}
+
+/** One the service gives a place and no text (the library's DocxRangeContent.Item.HasPlace); a field is a character. */
+const isThing = (element: Element) => element.matches(PLACE_SELECTOR) && !element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS)
+
+/** The things standing at `offset` of `root`'s text, in order. */
+function thingsAt(root: Element, offset: number): Element[] {
+  const found: Element[] = []
+  if (!root.querySelector(PLACE_SELECTOR)) return found
+  let length = 0
+  walk(root, (node) => {
+    const own = isOwnTextNode(node) ? (node as Text).data.length : isBreak(node) ? 1 : lockedText(node)?.length ?? 0
+    if (own === 0 && length === offset && node.nodeType === Node.ELEMENT_NODE && isThing(node as Element)) found.push(node as Element)
+    length += own
+    return length > offset
+  }, undefined, () => { length += 1; return length > offset })
+  return found
+}
+/** What a thing draws, in order: letters, and pictures and the like. */
+function drawnIn(thing: Element): Node[] {
+  const drawn: Node[] = []
+  const walker = thing.ownerDocument.createTreeWalker(thing, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  for (let node: Node | null = thing; node; node = walker.nextNode())
+    if (node.nodeType === Node.TEXT_NODE ? (node as Text).data !== '' : /^(img|svg|math|br|canvas)$/i.test(node.nodeName)) drawn.push(node)
+  return drawn
+}
+/** How many of `things` a caret behind the first `count` of them has before it: what draws nothing there is left behind the caret, or two places would look alike. */
+function seenPlaces(things: Element[], count: number): number {
+  let seen = Math.max(0, Math.min(count, things.length))
+  while (seen > 0 && drawnIn(things[seen - 1]!).length === 0) seen--
+  return seen
+}
+/** Whether the place is after what stands before it (`at`), or in the middle of what it draws. */
+function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
+  const parent = thing.parentNode!, index = indexOf(thing)
+  if (at.comparePoint(parent, index) >= 0) return 'before'
+  if (at.comparePoint(parent, index + 1) <= 0) return 'after'
+  const drawn = drawnIn(thing), first = drawn[0], last = drawn.at(-1)
+  if (!first || !last) return 'before'
+  const isText = (node: Node) => node.nodeType === Node.TEXT_NODE
+  if (at.comparePoint(isText(first) ? first : first.parentNode!, isText(first) ? 0 : indexOf(first)) >= 0) return 'before'
+  return at.comparePoint(isText(last) ? last : last.parentNode!, isText(last) ? (last as Text).data.length : indexOf(last) + 1) <= 0 ? 'after' : 'inside'
+}
+
+/**
+ * How many of the things standing at a drawn place's text offset are before it (the service's DocxParagraphEdit.PlacesBefore): offsets alone do not
+ * tell the two sides of one. `isInside`: the place is between letters a thing shows, where nothing is typed; that one is counted.
+ */
+export function placesBefore(root: Element, node: Node, offset: number): { places: number; isInside: boolean } {
+  if (!root.querySelector(PLACE_SELECTOR)) return { places: 0, isInside: false }
+  const things = thingsAt(root, domOffset(root, node, offset))
+  const at = root.ownerDocument.createRange()
+  at.setStart(node, offset)
+  const sides = things.map((thing) => sideOfThing(thing, at))
+  const isInside = sides.includes('inside')
+  const count = sides.filter((side) => side !== 'before').length
+  return { places: isInside ? count : seenPlaces(things, count), isInside }
+}
+/** How many things stand at `offset` of `root`'s text. */
+export const placesAt = (root: Element, offset: number): number => thingsAt(root, offset).length
+
+/** The DOM position behind the first `places` of the things at `offset`; null: none stands there. */
+function positionBesideThings(root: Element, offset: number, places: number): DomPosition | null {
+  const things = thingsAt(root, offset)
+  if (things.length === 0) return null
+  if (places <= 0) return positionBefore(root, things[0]!)
+  const last = things[Math.min(places, things.length) - 1]!
+  const next = last.nextSibling
+  return next?.nodeType === Node.TEXT_NODE ? { node: next, offset: 0 } : { node: last.parentNode!, offset: indexOf(last) + 1 }
 }
 
 function linkOf(root: Node, node: Node, selector = 'a'): Element | null {
@@ -381,12 +454,13 @@ export function domOffset(root: Node, container: Node, offset: number): number {
   return textBefore(root, container) + offset
 }
 
-/** Puts the caret at text offset `offset` of `root` (at its end when past it). */
-export function placeCaret(root: HTMLElement, offset: number): void {
+/** Puts the caret at text offset `offset` of `root` (at its end when past it), behind the first `places` of the things there (placesBefore): behind how many it is then. */
+export function placeCaret(root: HTMLElement, offset: number, places = 0): number {
   const selection = root.ownerDocument.defaultView?.getSelection()
-  if (!selection) return
+  if (!selection) return places
   const range = root.ownerDocument.createRange()
-  const found = domPosition(root, offset)
+  const seen = places > 0 ? seenPlaces(thingsAt(root, offset), places) : 0
+  const found = domPosition(root, offset, seen)
   if (found && !found.emptyParagraph) range.setStart(found.node, found.offset)
   else {
     // past the text, or no text at all (an empty paragraph): inside the last element that is not drawn-only, in a text node
@@ -410,15 +484,18 @@ export function placeCaret(root: HTMLElement, offset: number): void {
     }
     range.setStart(text, text.data.length)
   }
-  // a note's mark has no length in the text: the caret stands before it, never after (positionBeforeEmptyDrawnPart)
+  // a drawn part with no place of its own (a floating picture): the caret stands before it, never after (positionBeforeEmptyDrawnPart)
   for (let before; (before = positionBeforeEmptyDrawnPart(root, range.startContainer, range.startOffset));) range.setStart(before.node, before.offset)
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)
+  return seen
 }
 
-/** The DOM position of text offset `offset` of `root`, or null past its end. */
-export function domPosition(root: Node, offset: number): DomPosition | null {
+/** The DOM position of text offset `offset` of `root`, or null past its end. `places`: behind how many of the things there (placesBefore); not told: beside the letters, whichever side. */
+export function domPosition(root: Node, offset: number, places?: number): DomPosition | null {
+  const beside = places === undefined ? null : positionBesideThings(root as Element, offset, places)
+  if (beside) return beside
   let left = offset
   let target: DomPosition | null = null
   walk(root, (node) => {
@@ -521,17 +598,17 @@ export function takeOwnLineOfTyped(block: HTMLElement): void {
 }
 
 /**
- * Enter drawn by the page: the HTML of the two paragraphs a block's drawing becomes when split at text offset `offset`
+ * Enter drawn by the page: the HTML of the two paragraphs a block's drawing becomes when split at text offset `offset`, behind the first `places` of the things there,
  * (the second a copy of the paragraph element with the content after the place, its formatting kept), or null when the
  * block is not drawn as one paragraph element. The shown block is not changed.
  */
-export function splitDrawnParagraph(block: HTMLElement, offset: number): [string, string] | null {
+export function splitDrawnParagraph(block: HTMLElement, offset: number, places = 0): [string, string] | null {
   const copy = drawnCopy(block)
   const paragraph = drawnParagraph(copy)
   if (!paragraph) return null
   takeOwnLine(paragraph)
   const range = copy.ownerDocument.createRange()
-  const at = domPosition(paragraph, offset)
+  const at = domPosition(paragraph, offset, places)
   if (at) range.setStart(at.node, at.offset)
   else { range.selectNodeContents(paragraph); range.collapse(false) }
   range.setEnd(paragraph, paragraph.childNodes.length)
@@ -555,21 +632,21 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
 
 /**
  * A delete over paragraphs drawn by the page: the first block's paragraph up to `startOffset`, then the last block's
- * from `endOffset` (the first's formatting kept), or null (see splitDrawnParagraph).
+ * from `endOffset`, each behind so many of the things there (the first's formatting kept), or null (see splitDrawnParagraph).
  */
-export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number): string | null {
+export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number, startPlaces = 0, endPlaces = 0): string | null {
   const into = drawnParagraph(drawnCopy(first))
   const from = drawnParagraph(drawnCopy(last))
   if (!into || !from) return null
   const after = into.ownerDocument.createRange()
-  const start = domPosition(into, startOffset)
+  const start = domPosition(into, startOffset, startPlaces)
   if (!start) return null
   after.setStart(start.node, start.offset)
   after.setEnd(into, into.childNodes.length)
   after.deleteContents()
   const before = from.ownerDocument.createRange()
   before.setStart(from, 0)
-  const end = domPosition(from, endOffset)
+  const end = domPosition(from, endOffset, endPlaces)
   if (end) before.setEnd(end.node, end.offset)
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
@@ -588,7 +665,7 @@ export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): st
   return withLastLine(into).outerHTML
 }
 
-/** The drawn-only element (up to `root`) holding `node`, or null. */
+/** The drawn-only element, or the thing (isThing), (up to `root`) holding `node`, or null. */
 function lockedAncestor(root: Node, node: Node): Element | null {
   let found: Element | null = null
   for (let at: Node | null = node; at && at !== root; at = at.parentNode)
@@ -635,12 +712,11 @@ function indexOf(node: Node): number {
 
 /**
  * True when the DOM position (node, offset) in `root` comes right after a drawn-only part with no text of its own (a
- * note's reference mark), with no text between. The model types at that text offset BEFORE such a mark (the service
- * joins the run before the place; at a paragraph's start a run of its own before the mark), so a key the browser would
- * type after it is the model's to type there, not the page's.
+ * note's reference mark), with no text between, or in one. What is typed behind such a mark is a run of the service's making, so a key
+ * the browser would type after it is the model's to type there, not the page's.
  */
 export function afterEmptyDrawnPart(root: Node, node: Node, offset: number): boolean {
-  return emptyDrawnPartBefore(root, node, offset) !== null
+  return lockedAncestor(root, node) !== null || emptyDrawnPartBefore(root, node, offset) !== null
 }
 
 /**
@@ -781,13 +857,17 @@ export function drawnCharacterBeside(root: Node, node: Node, offset: number, for
 
 /**
  * VS Code's injected text with cursor stops on its left only (model.ts InjectedTextCursorStops.Left): a caret right after
- * a note's reference mark stands before it instead - before the mark and every wrapper that holds nothing but it (the
- * reference's superscript run), where the model types (the text goes before the mark, in a plain run). Null: the
- * position is not after such a mark.
+ * a drawn part that has no place in the text (a floating picture) stands before it instead - before the part and every wrapper that
+ * holds nothing but it, where the model types. Null: the position is not after such a part; behind one that has a place
+ * (a note's mark, a picture in the line) the caret stays.
  */
 export function positionBeforeEmptyDrawnPart(root: Node, node: Node, offset: number): { node: Node; offset: number } | null {
-  let part: Node | null = emptyDrawnPartBefore(root, node, offset)
-  if (!part) return null
+  const part = emptyDrawnPartBefore(root, node, offset)
+  return part && !isThing(part) ? positionBefore(root, part) : null
+}
+
+/** The place before a drawn part and every wrapper that holds nothing but it. */
+function positionBefore(root: Node, part: Node): { node: Node; offset: number } | null {
   while (part.parentNode && part.parentNode !== root && part.parentNode.nodeType === Node.ELEMENT_NODE
          && domText(part.parentNode) === '' && !(part.parentNode as Element).hasAttribute('data-fast-doc-view-text-root')
          && (part.parentNode as Element).tagName !== 'P' && !/^H[1-6]$/.test((part.parentNode as Element).tagName))

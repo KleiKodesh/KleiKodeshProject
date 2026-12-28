@@ -4,6 +4,8 @@
  * one element drawn, else an element around what is drawn. Nothing else has a use for them: a view that is not edited and a copy take them
  * out, and have the text whole, not cut at a mark's tags.
  */
+export const PLACE_SELECTOR = '[data-place], fdv-place'
+
 const PLACE_MARK = /<\/?fdv-place>| data-place(?=>)/g
 
 export function withoutPlaceMarks(html: string): string {
