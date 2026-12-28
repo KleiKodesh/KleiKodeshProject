@@ -71,10 +71,10 @@ function merged(pieces: readonly Piece[]): Piece[] {
   return all
 }
 
-/** The paragraph's HTML with neighbours of one look in one span. */
+/** The paragraph's HTML, each piece in a span of its own as the service writes each run: a run of spaces alone sets no line, so where the runs are cut is kept. */
 function write({ paragraph, label, pieces }: Drawing): string {
   const text = paragraph.ownerDocument.createElement('span')
-  const drawn = merged(pieces).map(({ text: own, css, underline, link, ownSize }) => {
+  const drawn = pieces.filter((piece) => piece.text).map(({ text: own, css, underline, link, ownSize }) => {
     text.textContent = own
     let html = text.innerHTML.replace(/\n/g, '<br>')
     if (underline) html = `<span style="${underline}">${html}</span>`
@@ -96,8 +96,9 @@ const roundLine = (declaration: string) => /^line-height:[\d.]+$/.test(declarati
 const STYLESHEET_LINE = 'line-height:1.150'
 
 /**
- * The letters of one look and the spaces among them, the letters' line height on the letters alone: whether spaces are a run of their own (which sets no line) is
- * not told by a paragraph of one size, and does not show, as the letters beside them give the line that height.
+ * The letters of one look and the spaces after them, the letters' line height on the letters alone: whether such spaces are a run of their own (which sets no line) is
+ * not told by a paragraph of one size, and does not show, as they stand on the line of the letter before them at every width (pre-wrap: spaces at a line's end hang).
+ * Spaces that begin the look, or come after a break or a tab of it, can end a line of smaller letters or have one of their own: theirs shows.
  */
 function lettersApart(piece: Piece, i: number, all: readonly Piece[]): Piece[] {
   if (!ownLine(piece)) return [piece]
@@ -105,9 +106,9 @@ function lettersApart(piece: Piece, i: number, all: readonly Piece[]): Piece[] {
   if (/^[^\S\t\n]+$/.test(piece.text)) {
     // spaces that end the paragraph, in the look of the letters before them
     const alone = withLine(piece, undefined), last = all[i - 1]
-    return [last && isSameLook(withLine(last, undefined), alone) ? alone : piece]
+    return [last && /\S$/.test(last.text) && isSameLook(withLine(last, undefined), alone) ? alone : piece]
   }
-  return piece.text.split(/([^\S\t\n]+)/).map((text, i) => ({ ...(i % 2 ? withLine(piece, undefined) : piece), text }))
+  return piece.text.split(/((?<=\S)[^\S\t\n]+)/).map((text, i) => ({ ...(i % 2 ? withLine(piece, undefined) : piece), text }))
 }
 
 /** A paragraph's drawing as it shows, to compare. */
@@ -116,7 +117,7 @@ function shownAs({ paragraph, label, pieces }: Drawing): string {
   const css = declarations(paragraph.getAttribute('style') ?? '').map(roundLine).filter((one) => one !== STYLESHEET_LINE)
   if (css.length) shown.setAttribute('style', css.map((one) => `${one};`).join(''))
   else shown.removeAttribute('style')
-  return withStyleInOrder(write({ paragraph: shown, label: label.replace(/line-height:[\d.]+(?=;)/, roundLine), pieces: merged(pieces.map((piece) => ({ ...piece, css: piece.css.map(roundLine) }))).flatMap(lettersApart) }))
+  return withStyleInOrder(write({ paragraph: shown, label: label.replace(/line-height:[\d.]+(?=;)/, roundLine), pieces: merged(merged(pieces.map((piece) => ({ ...piece, css: piece.css.map(roundLine) }))).flatMap(lettersApart)) }))
 }
 
 /** Whether two drawings of a paragraph look the same: the runs of a file are cut where nothing shows (Word's rsids), the page's are not. */
@@ -290,6 +291,8 @@ function withLineHeights(parts: readonly Part[], before: readonly Piece[], label
   const drawn: Piece[] = []
   for (const [i, { piece, start, isCut, wasRaised }] of parts.entries()) {
     if (isRaised(piece)) { drawn.push(piece); continue }
+    // spaces that begin it: a run of their own or not, which text without a span does not tell
+    if ((isSwitched || wasRaised) && isMixed && !piece.css.length && !piece.underline && !piece.link && /^[^\S\t\n]+\S/.test(piece.text) && !isExact) return null
     const isSpace = !hasLetters(piece), isTabOrBreak = /[\t\n]/.test(piece.text), isNew = isSwitched || wasRaised
     if (isExact) { drawn.push(isNew ? withLine(piece, isMixed ? 'line-height:0' : undefined) : piece); continue }
     // whether spaces beside a tab or a break are one run with it is not told, nor whether those after a line under letters are one with them

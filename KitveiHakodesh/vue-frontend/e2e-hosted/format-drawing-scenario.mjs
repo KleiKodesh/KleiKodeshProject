@@ -10,6 +10,8 @@ import { writeDocxParts } from './docx-files.mjs'
 const PARAGRAPHS = 60, KEY_ROUNDS = 120, EDITS = Number(process.env.FORMAT_DRAWING_EDITS || 700)
 /** The random numbers' start: another one, another document and other formats (FORMAT_DRAWING_SEED). */
 const SEED = Number(process.env.FORMAT_DRAWING_SEED || 11)
+/** The widths (px) two drawings are measured at (a list's indent takes 48 of them: no narrower, there would be no room for a letter). */
+const WIDTHS = [62, 75, 110, 160, 230, 330, 700]
 /** The same numbers in every run. */
 function makeRandom(state) { return (n) => { state = (Math.imul(state ^ state >>> 15, 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return Math.floor(state / 2 ** 32 * n) } }
 
@@ -86,6 +88,72 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     await waitFor('the index', () => page.evaluate(() => window.__fastDocViewTest?.state()?.isIndexComplete === true), 60_000)
     await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
     await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    // two drawings called the same are laid out in a row's own look: as high, each letter at its place, at every width, a line's end among spaces too
+    await page.evaluate((widths) => {
+      window.__rigShownDifferently = (mine, theirs, at = widths) => {
+        const row = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((one) => one.offsetParent), holder = row.cloneNode(false)
+        holder.style.cssText += ';position:absolute;visibility:hidden;inset:0 auto auto 0'
+        holder.removeAttribute('data-fast-doc-view-text-root')
+        row.parentElement.append(holder)
+        // (neighbours of one look as one element, as the page writes them: where a file cuts its runs, Chromium rounds each one's width, by a 64th of a pixel)
+        const join = (element) => {
+          for (let one = element.firstChild; one; one = one.nextSibling) {
+            while (['SPAN', 'A'].includes(one.nodeName) && one.nextSibling?.nodeName === one.nodeName && one.cloneNode(false).outerHTML === one.nextSibling.cloneNode(false).outerHTML) { one.append(...one.nextSibling.childNodes); one.nextSibling.remove() }
+            if (one.nodeType === Node.ELEMENT_NODE) join(one)
+          }
+          element.normalize()
+        }
+        const look = (html, isJoined) => {
+          holder.innerHTML = html
+          if (isJoined) join(holder)
+          const texts = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT), range = document.createRange(), places = []
+          for (let node = texts.nextNode(); node; node = texts.nextNode()) for (let i = 0; i < node.length; i++) if (node.data[i].trim()) {
+            range.setStart(node, i); range.setEnd(node, i + 1)
+            const { left, top } = range.getBoundingClientRect(), from = holder.getBoundingClientRect()
+            places.push([Math.round(left - from.left), Math.round(top - from.top)])
+          }
+          return { height: holder.firstElementChild.getBoundingClientRect().height, places }
+        }
+        try {
+          for (const width of at) {
+            holder.style.width = `${width}px`
+            const a = look(mine, true), b = look(theirs, true)
+            const letter = a.places.findIndex(([x, y], i) => Math.abs(x - (b.places[i]?.[0] ?? 1e9)) > 1 || Math.abs(y - (b.places[i]?.[1] ?? 1e9)) > 1)
+            if (Math.abs(a.height - b.height) > 0.5 || letter >= 0 || a.places.length !== b.places.length) return { width, mine: a.height, theirs: b.height, letter, at: [a.places[letter], b.places[letter]] }
+            const cut = look(theirs, false)
+            if (Math.abs(cut.height - b.height) > 0.5) {
+              // only that rounding: the cut runs' height is between those of the joined ones half a pixel narrower and wider
+              const near = [-0.5, 0.5].map((more) => { holder.style.width = `${width + more}px`; return look(theirs, true).height })
+              if (cut.height < Math.min(...near) - 0.5 || cut.height > Math.max(...near) + 0.5) return { width, cut: cut.height, joined: b.height, near }
+              ;(window.__rigCut ??= {})[width] = (window.__rigCut[width] ?? 0) + 1
+            }
+          }
+          return null
+        } finally { holder.remove() }
+      }
+    }, WIDTHS)
+  })
+  await check('format drawing: two drawings are called the same only where no width shows a difference', async () => {
+    const LINE = 'line-height:1.1499;', letters = (text, big, line = LINE) => `<span style="${line}${big ? 'font-size:20pt;' : ''}">${text}</span>`
+    const paragraph = (inside) => `<p dir="ltr" style="line-height:0;font-size:11pt;font-family:'Arial';">${inside}</p>`
+    // [the name, spaces with the letters' line, spaces without, whether it shows]
+    const cases = [
+      ['spaces that begin a run', letters('small words here', false) + letters(' big', true), letters('small words here', false) + letters(' ', true, '') + letters('big', true), true],
+      ['spaces between letters of a run', letters('small ', false) + letters('big one', true), letters('small ', false) + letters('big', true) + letters(' ', true, '') + letters('one', true), false],
+      ['long spaces between letters', letters('small ', false) + letters(`big${' '.repeat(40)}one`, true), letters('small ', false) + letters('big', true) + letters(' '.repeat(40), true, '') + letters('one', true), false],
+      ['spaces after a break', letters('small ', false) + letters('big<br>  one', true), letters('small ', false) + letters('big<br>', true) + letters('  ', true, '') + letters('one', true), true],
+      ['spaces that end the paragraph', letters('small ', false) + letters(`big${' '.repeat(40)}`, true), letters('small ', false) + letters('big', true) + letters(' '.repeat(40), true, ''), false],
+      ['spaces that end the paragraph after spaces', letters('small', false) + letters('  ', true), letters('small', false) + letters('  ', true, ''), true],
+    ]
+    const told = await page.evaluate((all) => all.map(([name, one, other, shows]) => {
+      const widths = Array.from({ length: 260 }, (_, i) => 20 + i), hook = window.__fastDocViewTest
+      const differs = window.__rigShownDifferently(one, other, widths)
+      return { name, shows, differs, isSame: hook.isSameDrawing(one, other) }
+    }), cases.map(([name, one, other, shows]) => [name, paragraph(one), paragraph(other), shows]))
+    for (const one of told) log(`SAME ${JSON.stringify(one)}`)
+    const wrong = told.filter(({ shows, differs, isSame }) => shows !== !!differs || isSame === !!differs)
+    if (wrong.length) throw new Error(JSON.stringify(wrong))
+    return `${told.length} pairs at 260 widths each`
   })
   await check('format drawing: the page draws a character format as the service does, or leaves it to the service', async () => {
     const edits = Array.from({ length: EDITS }, () => ({
@@ -94,7 +162,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     }))
     const told = await page.evaluate(async (all) => {
       const hook = window.__fastDocViewTest, wrong = [], left = {}, leftAt = []
-      let drawn = 0, skipped = 0
+      let drawn = 0, skipped = 0, measured = 0
       for (const { block, at, length, isWhole, format } of all) {
         const html = await hook.blockFromService(block)
         const body = new DOMParser().parseFromString(html, 'text/html').body
@@ -110,15 +178,22 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
         if (mine === null) { left[name] = (left[name] ?? 0) + 1; if (leftAt.length < 400) leftAt.push({ name, from, to, html }); continue }
         drawn++
         const theirs = await hook.blockFromService(block)
-        if (!hook.isSameDrawing(mine, theirs)) wrong.push({ name, from, to, html, mine, theirs })
+        const same = hook.isSameDrawing(mine, theirs)
+        if (!same) wrong.push({ name, from, to, html, mine, theirs })
+        else if (mine !== theirs) {
+          measured++
+          const differs = window.__rigShownDifferently(mine, theirs)
+          if (differs) wrong.push({ name: `${name} shown otherwise`, differs, from, to, html, mine, theirs })
+        }
       }
-      return { drawn, skipped, left, leftAt, wrong: wrong.length, kinds: wrong.reduce((sum, one) => ({ ...sum, [one.name]: (sum[one.name] ?? 0) + 1 }), {}), first: wrong.slice(0, 12) }
+      return { drawn, skipped, measured, cut: window.__rigCut, left, leftAt, wrong: wrong.length, kinds: wrong.reduce((sum, one) => ({ ...sum, [one.name]: (sum[one.name] ?? 0) + 1 }), {}), first: wrong.slice(0, 12) }
     }, edits)
     for (const one of told.first) log(`DIFFERS ${JSON.stringify(one, null, 1)}`)
     for (const one of told.leftAt) log(`LEFT ${JSON.stringify(one)}`)
+    log(`CUT ${JSON.stringify(told.cut)} of ${told.measured}`)
     if (told.wrong) throw new Error(`${told.wrong} of ${told.drawn} drawn otherwise than the service: ${JSON.stringify(told.kinds)}`)
     if (told.drawn < EDITS / 3) throw new Error(`only ${told.drawn} of ${EDITS} drawn by the page`)
-    return `${told.drawn} of ${EDITS} drawn by the page, all as the service draws them; left to it: ${JSON.stringify(told.left)}`
+    return `${told.drawn} of ${EDITS} drawn by the page, all as the service draws them (${told.measured} in another HTML, measured at ${WIDTHS.length} widths); left to it: ${JSON.stringify(told.left)}`
   }, 240_000)
   await check('format drawing: a format by its key is drawn before the service answers, and its rows are not written again when it does', async () => {
     const keys = [['Control+b'], ['Control+i'], ['Control+u'], ['Control+Shift+Equal'], ...PARAGRAPH_KEYS]
@@ -146,7 +221,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
     })
     const wrong = []
     const left = {}
-    let drawn = 0, unchanged = 0, uncounted = 0
+    let drawn = 0, unchanged = 0
     for (let round = 0; round < KEY_ROUNDS; round++) {
       const [key] = keys[random(keys.length)], first = random(8), last = first + (random(3) === 0 ? 1 + random(3) : 0)
       await page.evaluate(({ first, last, from, to }) => {
@@ -173,7 +248,7 @@ export async function runFormatDrawing({ page, check, waitFor, root, log }) {
         window.__fdvEditGate = new Promise((go) => { window.__rigAnswer = go })
         window.__rigFirstFrame = null
         // the first frame after the key: what it is about to show
-const atKey = (event) => {
+        const atKey = (event) => {
           if (['Control', 'Shift'].includes(event.key)) return      // pressed before the key itself
           removeEventListener('keydown', atKey, true)
           requestAnimationFrame(() => { window.__rigFirstFrame = roots.map((root) => root.innerHTML); window.__rigFirstSelection = window.__rigSelection() })
@@ -199,10 +274,7 @@ const atKey = (event) => {
       }, { first, last })
       const at = { round, key, first, last }
       if (after.differs.length) wrong.push({ ...at, why: 'not as the file', ...after.differs[0] })
-      // a known fault, not of the drawing: a justified paragraph's manual break is no character of the page's text (class justified-lines), so places after it are one short
-      const isBreakUncounted = [...atKey.before, ...after.theirs].some((html) => html.includes('justified-lines'))
-      if (after.selected !== before && isBreakUncounted) uncounted++
-      else if (after.selected !== before) wrong.push({ ...at, why: 'the selection', before, after: after.selected })
+      if (after.selected !== before) wrong.push({ ...at, why: 'the selection', before, after: after.selected })
       if (!atKey.isDrawn) {
         // (a format the letters have already shows nothing, now or later)
         if (after.theirs.every((html, i) => html === atKey.before[i])) unchanged++
@@ -216,7 +288,7 @@ const atKey = (event) => {
     for (const one of wrong.slice(0, 8)) log(`WRONG ${JSON.stringify(one, null, 1)}`)
     if (wrong.length) throw new Error(`${wrong.length} faults in ${KEY_ROUNDS} formats: ${JSON.stringify(wrong.reduce((sum, { why }) => ({ ...sum, [why]: (sum[why] ?? 0) + 1 }), {}))}`)
     if (drawn < KEY_ROUNDS / 5) throw new Error(`only ${drawn} of ${KEY_ROUNDS} drawn at the key`)
-    return `${drawn} of the ${KEY_ROUNDS - unchanged} that change how the text looks drawn in the key's first frame, no row of them written again; left to the service: ${JSON.stringify(left)}${uncounted ? `; the selection moved ${uncounted} times by a justified paragraph's break, a known fault` : ''}`
+    return `${drawn} of the ${KEY_ROUNDS - unchanged} that change how the text looks drawn in the key's first frame, no row of them written again; left to the service: ${JSON.stringify(left)}`
   }, 240_000)
   await check('format drawing: the page draws an alignment and an indent as the service does, or leaves them to the service', async () => {
     const other = path.join(root, 'paragraph-drawing.docx')
@@ -245,6 +317,8 @@ const atKey = (event) => {
         const theirs = await hook.paragraphsFromService(first - 1, last + 2)
         const at = mine.findIndex((html, i) => !hook.isSameDrawing(html, theirs[i + 1].html))
         if (at >= 0) wrong.push({ name, first, last, at, html: range[at].html, mine: mine[at], theirs: theirs[at + 1].html, beside })
+        const shown = at < 0 ? mine.map((html, i) => html !== theirs[i + 1].html && window.__rigShownDifferently(html, theirs[i + 1].html)).find(Boolean) : null
+        if (shown) wrong.push({ name: `${name} shown otherwise`, first, last, shown, mine, theirs: theirs.map((one) => one?.html) })
         // what stands beside the range is drawn as before: nothing but the range changes at the key
         else if ([0, theirs.length - 1].some((i) => theirs[i]?.html !== read[i]?.html)) wrong.push({ name: `${name} beside`, first, last, before: [read[0], read.at(-1)], after: [theirs[0], theirs.at(-1)] })
       }
