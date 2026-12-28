@@ -15,9 +15,10 @@ import { runEmptyRuns } from './empty-runs-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
 import { runLargeReply } from './large-reply-scenario.mjs'
+import { runHeaderFooter } from './header-footer-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 
-/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
+/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
   notebook: runNotebookChecks,
   'view-switch': runViewSwitch,
@@ -32,6 +33,7 @@ export const EDITOR_SCENARIOS = {
   'justified-break': runJustifiedBreak,
   'large-reply': runLargeReply,
   'narrow-column': runNarrowColumn,
+  'header-footer': runHeaderFooter,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */
@@ -151,6 +153,13 @@ export function makeRigTools(log) {
       // the rig's own doing, not the app's - shown, not counted.
       for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
     }
+    // a message over the page's corner (ToastBanner.vue) takes the presses that fall on it: told in the log, with its time
+    await page.evaluate(() => {
+      let told = null
+      const look = () => { const text = document.querySelector('.toast .toast-text')?.textContent ?? null; if (text !== told) { told = text; console.info(text === null ? '[toast] gone' : `[toast] ${text}`) } }
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true })
+      look()
+    })
     return consoleErrors
   }
 

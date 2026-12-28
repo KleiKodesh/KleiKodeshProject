@@ -173,7 +173,7 @@ describe('one fetch of a place at a time', () => {
       await editor.release()
     })
 
-  type Edit = FastDocViewContentChange extends infer Change ? Change extends unknown ? Omit<Change, 'version'> : never : never
+  type Edit = Exclude<FastDocViewContentChange, { kind: 'headers' }> extends infer Change ? Change extends unknown ? Omit<Change, 'version'> : never : never
   /**
    * A view whose fetches the test answers itself: `asked[k]` = [first, count], `answer(k, error?, version?)`: as read when asked, or at
    * `version` with `blockCount` blocks. `tell(edit)`: an edit made and told at once; `allTold()`: whoever edits has told all it will tell.

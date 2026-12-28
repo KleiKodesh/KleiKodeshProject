@@ -158,7 +158,7 @@ function reopenOnFailure<T>(call: () => Promise<T>): Promise<T> {
   })
 }
 
-function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
+function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): Promise<void>; refreshHeaders(): Promise<void>; renumber(first: number, oldLast: number, newLast: number): void } {
   const source = {
     markForDisplay: (_block: number, html: string) => props.highlight?.query.trim() ? highlightFastDocViewSearchMatches(html, props.highlight.query, props.highlight.words, { phrase: true }) : html,
     stylesheet: '',                                            // the page's own scoped stylesheet applies (scopeId)
@@ -232,6 +232,14 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
       source.weights = weights as Int32Array
       source.sections = sections as PagedSection[]
       indexState = state
+    },
+    /** Which headers and footers each section shows, read again. Where the sections begin stays the view's own: it may be ahead of the file by edits not sent yet. */
+    async refreshHeaders(): Promise<void> {
+      if (!props.api.pageSections) return
+      const now = await reopenOnFailure(() => props.api.pageSections!(documentId())) as PagedSection[]
+      // (a document without section properties gets its first ones with its first header)
+      if (now.length !== source.sections.length) return source.refresh()
+      source.sections = source.sections.map((section, at) => ({ ...section, headers: now[at]!.headers, hasTitlePage: now[at]!.hasTitlePage, hasEvenAndOddHeaders: now[at]!.hasEvenAndOddHeaders }))
     },
   }
   /** Edits that changed the block count (renumber). */
@@ -326,7 +334,25 @@ async function notesChanged(kind: 'list' | 'text'): Promise<void> {
   } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now, {})
 }
 
+/** The headers and footers waiting for their turn: the stories whose text changed (null: any may have), and whether the sections may show others. Those told while one waits go with it. */
+let headersWaiting: { stories: Set<number> | null; othersShown: boolean } | null = null
+let headersDone: Promise<unknown> = Promise.resolve()
+function headersChanged(stories: readonly number[] | null, othersShown: boolean): Promise<unknown> {
+  const before = headersWaiting
+  headersWaiting = { stories: stories === null || before?.stories === null ? null : new Set([...before?.stories ?? [], ...stories]), othersShown: othersShown || !!before?.othersShown }
+  if (before) return headersDone
+  return headersDone = headersDone.then(async () => {
+    const changed = headersWaiting!
+    headersWaiting = null
+    await host.value?.headersChanged(changed.stories && [...changed.stories], changed.othersShown ? () => source?.refreshHeaders() ?? Promise.resolve() : undefined)
+  }).catch(logged('FastDocViewPagedView: headers changed'))
+}
+
 defineExpose({
+  /** The headers and footers changed, no block did: those whose text did (null: any may have), and whether the sections may show others. */
+  headersChanged,
+  /** Resolves once the headers and footers changed until now are drawn. */
+  headersDrawn: () => headersDone,
   notesChanged: (kind: 'list' | 'text') => { afterNotes(() => notesChanged(kind)).catch(logged('FastDocViewPagedView: notes changed')) },
   /** The block note `noteIndex` (body order) is drawn as after the text, or null when it is no endnote. */
   endnoteBlock: (noteIndex: number): number | null => {
@@ -360,6 +386,7 @@ defineExpose({
   <PagedViewHost
     ref="host"
     class="fast-doc-view-pages"
+    :class="{ 'fast-doc-view-pages--typed': editable }"
     :open-source="openSource"
     :layout-store="layoutStore"
     :decorate="decorate"
@@ -392,6 +419,9 @@ defineExpose({
 </template>
 
 <style scoped>
+/* editing: a press on a header or footer is told by its place on the page, never by what it hit (a picture anchored in a header reaches over the text and is
+   not chosen from there: edtwin.cxx SwEditWin::MouseButtonDown, bOverHeaderFooter) */
+.fast-doc-view-pages--typed :deep(.paged-story) { pointer-events: none; }
 /* white paper: none of the theme's adjustments on the document - light-dark() colours take their light (Word's own) value,
    and the page's --fdv-* theme colours fall back to the library stylesheet's own (Word's) values */
 .fast-doc-view-pages :deep(.paged-view-scroll.paper-white) {
