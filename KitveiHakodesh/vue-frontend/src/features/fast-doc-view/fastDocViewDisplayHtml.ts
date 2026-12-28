@@ -1,6 +1,7 @@
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { censorDivineNames } from '@/utils/censorDivineNames'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { withoutPlaceMarks } from './fastDocViewPlaceMarks'
 
 /** A tag (kept as is) or the text between tags (censored): attributes such as bookmark links never change. */
 const TAG_OR_TEXT = /(<[^>]*>)/
@@ -12,8 +13,8 @@ export function censorDivineNamesInHtml(html: string, options: Parameters<typeof
   return html.split(TAG_OR_TEXT).map((part) => (part.startsWith('<') || !HEBREW_LETTER.test(part) ? part : censorDivineNames(part, options))).join('')
 }
 
-/** A block's or note's HTML as the reader shows it: the clean-text options, then the divine-name settings. */
+/** A block's or note's HTML as the reader shows it: without the marks of an edited page (they would cut a word), the clean-text options, then the divine-name settings. */
 export function fastDocViewDisplayHtml(html: string): string {
   const settingsStore = useSettingsStore()
-  return censorDivineNamesInHtml(cleanHebrewText(html, settingsStore.cleanTextFlags), settingsStore.censorOptions)
+  return censorDivineNamesInHtml(cleanHebrewText(withoutPlaceMarks(html), settingsStore.cleanTextFlags), settingsStore.censorOptions)
 }
