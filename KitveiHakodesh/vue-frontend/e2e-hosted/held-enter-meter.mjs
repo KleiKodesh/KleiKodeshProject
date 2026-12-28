@@ -56,6 +56,7 @@ export async function holdEnter(page, during, withTimes = false) {
   return { ...await page.evaluate((withTimes) => window.__heldMeter.stop(withTimes), withTimes), released }
 }
 
+<<<<<<< a0f6ba4c3
 /** What is timed as it is typed. Latin: Playwright has a key press for these letters only, others it puts in without one. */
 export const TYPED_TEXT = 'new words typed here'
 
@@ -67,6 +68,8 @@ export async function typeKeys(page, text) {
   return page.evaluate(() => window.__heldMeter.stop())
 }
 
+=======
+>>>>>>> origin/master
 /** In the page: what runs while the key is held, from now to `__heldTrace.stop()`: each edit drawn, each page layout, each frame, and the browser's own account of long frames. */
 export function installHeldTrace() {
   const trace = { edits: [], laidOut: [], frames: [], long: [] }, { debug } = console, from = performance.now()

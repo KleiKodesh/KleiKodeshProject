@@ -11,7 +11,10 @@ import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
+<<<<<<< a0f6ba4c3
 import { runHeaderFooter } from './header-footer-scenario.mjs'
+=======
+>>>>>>> origin/master
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
@@ -25,7 +28,10 @@ export const EDITOR_SCENARIOS = {
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
   'narrow-column': runNarrowColumn,
+<<<<<<< a0f6ba4c3
   'header-footer': runHeaderFooter,
+=======
+>>>>>>> origin/master
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */
