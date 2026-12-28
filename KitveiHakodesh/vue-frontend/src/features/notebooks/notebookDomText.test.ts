@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { placeCaret, placesAt, placesBefore, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
+import { placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -415,7 +415,7 @@ describe('things with a place and no text', () => {
       let stood = 0
       for (let offset = 0; offset <= text.length; offset++) for (let places = 0; places <= placesAt(block, offset); places++) {
         expect(placeCaret(block, offset, places)).toBe(places)
-        expect(standsAt(block)).toEqual({ offset, places, isInside: false })
+        expect(standsAt(block)).toEqual({ offset, ...(placesAt(block, offset) && { places }) })
         if (places > 0) stood++
       }
       expect(stood).toBe(4)
@@ -426,15 +426,24 @@ describe('things with a place and no text', () => {
     const block = made(`<p>a${PICTURE}${CONTROL}b</p>`), control = block.querySelector('fdv-place')!
     const [first, last] = [control.firstChild!.firstChild!, control.lastChild!]
     expect([placesBefore(block, first, 0), placesBefore(block, first, 1), placesBefore(block, last, 0), placesBefore(block, last, 3), placesBefore(block, control, 0), placesBefore(block, control, 2)]).toEqual([
-      { places: 1, isInside: false }, { places: 2, isInside: true }, { places: 2, isInside: true }, { places: 2, isInside: false }, { places: 1, isInside: false }, { places: 2, isInside: false }])
+      { places: 1 }, { places: 2, within: 1 }, { places: 2, within: 2 }, { places: 2 }, { places: 1 }, { places: 2 }])
     expect(afterEmptyDrawnPart(block, first, 1)).toBe(true)
   })
 
   it('one that shows nothing makes no second place', () => {
     const block = made(`<p>a${NOTHING}b${PICTURE}${NOTHING}c</p>`)
     expect([placeCaret(block, 1, 1), placeCaret(block, 2, 2)]).toEqual([0, 1])
-    expect(standsAt(block)).toEqual({ offset: 2, places: 1, isInside: false })
+    expect(standsAt(block)).toEqual({ offset: 2, places: 1 })
     expect(placesBefore(block, block.firstChild!.childNodes[2]!, 0).places).toBe(0)
+  })
+
+  it('a step goes over one at a time, never to a place that looks as the one it left', () => {
+    const block = made(`<p>${PICTURE}a${NOTHING}${PICTURE}${SYMBOL}b${NOTHING}c</p>`)
+    const steps = (offset: number) => [0, 1, 2, 3].slice(0, placesAt(block, offset) + 1).map((places) => [stepOverThing(block, offset, places, false), stepOverThing(block, offset, places, true)])
+    expect(steps(0)).toEqual([[null, 1], [0, null]])
+    expect(steps(1)).toEqual([[null, 2], [0, 2], [0, 3], [2, null]])
+    expect(stepOverThing(block, 2, 0, true)).toBeNull()
+    expect(stepOverThing(made('<p>ab</p>'), 1, 0, true)).toBeNull()
   })
 
   it('a floating picture has no place: the caret goes before it, but stays behind one that has', () => {

@@ -191,6 +191,12 @@ function seenPlaces(things: Element[], count: number): number {
   while (seen > 0 && drawnIn(things[seen - 1]!).length === 0) seen--
   return seen
 }
+/** How many are before the caret after a step over one of the things at `offset` from behind `places` of them: never a second place that looks as this one does; null: none is there on that side. */
+export function stepOverThing(root: Element, offset: number, places: number, forward: boolean): number | null {
+  const things = thingsAt(root, offset), from = Math.min(places, things.length)
+  for (let to = from + (forward ? 1 : -1); to >= 0 && to <= things.length; to += forward ? 1 : -1) if (seenPlaces(things, to) === to) return to
+  return null
+}
 /** Whether the place is after what stands before it (`at`), or in the middle of what it draws. */
 function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
   const parent = thing.parentNode!, index = indexOf(thing)
@@ -205,17 +211,21 @@ function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
 
 /**
  * How many of the things standing at a drawn place's text offset are before it (the service's DocxParagraphEdit.PlacesBefore): offsets alone do not
- * tell the two sides of one. `isInside`: the place is between letters a thing shows, where nothing is typed; that one is counted.
+ * tell the two sides of one; undefined: nothing stands there. `within`: the place is between letters a thing shows, after so many of them, where nothing is
+ * typed; that thing is counted.
  */
-export function placesBefore(root: Element, node: Node, offset: number): { places: number; isInside: boolean } {
-  if (!root.querySelector(PLACE_SELECTOR)) return { places: 0, isInside: false }
+export function placesBefore(root: Element, node: Node, offset: number): { places?: number; within?: number } {
+  if (!root.querySelector(PLACE_SELECTOR)) return {}
   const things = thingsAt(root, domOffset(root, node, offset))
+  if (things.length === 0) return {}
   const at = root.ownerDocument.createRange()
   at.setStart(node, offset)
   const sides = things.map((thing) => sideOfThing(thing, at))
-  const isInside = sides.includes('inside')
+  const inside = sides.indexOf('inside')
   const count = sides.filter((side) => side !== 'before').length
-  return { places: isInside ? count : seenPlaces(things, count), isInside }
+  if (inside < 0) return { places: seenPlaces(things, count) }
+  at.setStart(things[inside]!, 0)
+  return { places: count, within: at.toString().length }
 }
 /** How many things stand at `offset` of `root`'s text. */
 export const placesAt = (root: Element, offset: number): number => thingsAt(root, offset).length

@@ -1174,20 +1174,23 @@ public sealed partial class FastDocViewOpenDocuments
                 case "deleteBeside":
                     outlineKept = !docx.IsHeadingBlock(args.Block);
                     outcome = new DocxEditOutcome(false) { CaretOffset = args.Offset };
-                    caretPlaces = args.PlacesBefore;
-                    switch (docx.ThingBeside(args.Block, args.Offset, args.PlacesBefore ?? 0, args.Backward))
+                    if (args.PlacesBefore is { } told) caretPlaces = Math.Min(told, docx.ThingsAt(args.Block, args.Offset));
+                    int besides = caretPlaces ?? 0;
+                    switch (docx.ThingBeside(args.Block, args.Offset, besides, args.Backward))
                     {
                         // a picture, a symbol, a note's mark: one press takes it, as a letter (LibreOffice delete.cxx SwWrtShell::DelLeft / DelRight: it is a character)
                         case DocxThingBeside.Deleted:
-                            caretPlaces = (args.PlacesBefore ?? 0) - (args.Backward ? 1 : 0);
+                            caretPlaces = besides - (args.Backward ? 1 : 0);
                             outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.Block, args.Offset, [""]) { PlacesBefore = caretPlaces, EndPlacesBefore = caretPlaces + 1 }) with { CaretOffset = args.Offset };
                             break;
+                        case DocxThingBeside.Kept:
+                            throw new DocxEditRefusedException("What stands beside the caret holds text that is not edited.");
                         case DocxThingBeside.Nothing:
                             outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
                             if (outcome.Changed || (deletedLength = docx.CharacterLengthBeside(args.Block, args.Offset, args.Backward)) == 0) { atParagraphEdge = !outcome.Changed; break; }
                             int deletedFrom = args.Backward ? args.Offset - deletedLength : args.Offset;
                             if (args.Backward) caretPlaces = docx.ThingsAt(args.Block, deletedFrom);      // the letter's start is behind what stands there
-                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "") { PlacesBefore = caretPlaces, EndPlacesBefore = args.Backward ? args.PlacesBefore : 0 }) with { CaretOffset = deletedFrom };
+                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "") { PlacesBefore = caretPlaces, EndPlacesBefore = args.Backward ? besides : 0 }) with { CaretOffset = deletedFrom };
                             break;
                     }
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);

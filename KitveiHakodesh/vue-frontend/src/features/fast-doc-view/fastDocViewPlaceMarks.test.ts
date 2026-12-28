@@ -46,20 +46,20 @@ describe('marks of places', () => {
       for (const query of ['שלום', 'שלום רב', 'ום', 'רב']) expect(markedText(marked, query)).toEqual(markedText(before, query))
     })
 
-    it(`${name}: the caret's offsets are the same`, () => {
+    it(`${name}: what is marked has no letter in the caret's offsets, and both its edges are one`, () => {
       const drawn = (html: string) => { const holder = document.createElement('div'); holder.innerHTML = html; return holder.firstElementChild! }
-      const [own, other] = [drawn(marked), drawn(before)]
+      const own = drawn(marked), without = drawn(marked)
+      for (const mark of without.querySelectorAll('fdv-place, [data-place]')) mark.remove()
       const text = domText(own)
-      expect(text).toBe(domText(other))
+      expect(text).toBe(domText(without))
       for (let offset = 0; offset <= text.length; offset++) {
         const place = domPosition(own, offset)!
         expect(domOffset(own, place.node, place.offset)).toBe(offset)
       }
-      // every place a caret can stand in or beside a mark, an empty one too
       for (const mark of own.querySelectorAll('fdv-place, [data-place]')) {
         const at = domOffset(own, mark.parentNode!, [...mark.parentNode!.childNodes].indexOf(mark as ChildNode))
         expect(domOffset(own, mark, 0)).toBe(at)
-        expect(domOffset(own, mark, mark.childNodes.length)).toBe(at + domText(mark).length)
+        expect(domOffset(own, mark, mark.childNodes.length)).toBe(at)
       }
     })
 
