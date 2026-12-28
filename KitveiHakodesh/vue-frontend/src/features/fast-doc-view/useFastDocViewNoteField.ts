@@ -11,7 +11,7 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, moveToLineEnd, paragraphWithLocked, THING } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, heldForWord, textWithThings, thingsInText, moveToLineEnd, paragraphWithLocked, THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { TextWithThings } from './fastDocViewTextWithThings'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
@@ -85,6 +85,8 @@ export function useFastDocViewNoteField(options: {
   /** The composition began while an edit was under way: its text is typed anew once the note is drawn from the file. */
   let isComposedOverEdit = false
   let compositionDone: () => void = () => {}
+  /** Takes away the place the word was given beside what has no letter (heldForWord). */
+  let letWordGo: (() => void) | null = null
   let composed: Promise<void> = Promise.resolve()
   let isClosed = false
   let caretFormat: CaretFormat | null = null
@@ -496,6 +498,8 @@ export function useFastDocViewNoteField(options: {
     composedOver = readSelection()
     const at = hostWindow.getSelection()?.rangeCount ? hostWindow.getSelection()!.getRangeAt(0) : null
     isComposedAtEdge = !!at && !!composedOver && composedOver[0].paragraph === composedOver[1].paragraph && isAtEdge(composedOver, at.startContainer, at.startOffset)
+    const paragraph = composedOver && rootOf(composedOver[0].paragraph)
+    letWordGo = at && paragraph?.contains(at.startContainer) ? heldForWord(paragraph, at) : null
     composed = new Promise((resolve) => { compositionDone = resolve })
   }
   /** The IME's text where it was begun (the texts alone do not tell which of two equal letters is new); null: the drawing is not that. */
@@ -510,6 +514,8 @@ export function useFastDocViewNoteField(options: {
   }
   function onCompositionEnd(event: CompositionEvent): void {
     isComposing = false
+    letWordGo?.()
+    letWordGo = null
     hasUnsent = false
     const data = event.data
     if (isComposedOverEdit) {
