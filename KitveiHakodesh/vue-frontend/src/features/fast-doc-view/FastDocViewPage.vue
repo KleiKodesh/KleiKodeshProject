@@ -173,7 +173,9 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
   editor: () => editor,
   pages: () => pagesView.value ? pagedView.value : null,
+  blockHtml: (index) => fastDocument.blockAt(index)?.html,
   onBlocksChanged: fastDocument.onBlocksChanged,
+  isFileBehind: () => fastDocument.unacknowledgedDraws() > 0,
 }) : null
 if (props.editing) {
   editor = useFastDocViewEditor({
@@ -183,11 +185,11 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     renumbered: (index) => pagesView.value ? pagedEditing?.renumbered(index) ?? null : null,
-    isShownAt: (node, offset) => !pagesView.value || (pagedEditing?.isShownAt(node, offset) ?? true),
+    isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
-      if (pagesView.value) void pagedView.value?.revealBlock(index, offset)
-      else windowedScroller.value?.revealIndex(index)
+      if (pagesView.value) return pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
+      windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
       Promise.resolve(pagesView.value ? jumpInPages(index) : jumpInText(index, { align }))
@@ -426,6 +428,9 @@ const documentFontPx = computed(() => {
   const points = match ? Number(match[1]) : 12
   return (points > 0 ? points : 12) * (96 / 72)
 })
+const READING_COLUMN = { '--fast-doc-view-column-max-width': 'var(--lines-content-max-width, none)' }
+/** One object for each width in the document, at this scale: a new one for each row would draw every row again with each edit. */
+const columnStyles = computed(() => { void textScale.value; return new Map<number, Record<string, string>>() })
 /** The column style of block `index`: its section's width (twips / 15 = CSS px at 96 dpi) at the text's scale. */
 function blockColumnStyle(index: number): Record<string, string> | undefined {
   // The document's own text width is the only margin (plus the page's fixed gutter); the book
@@ -435,9 +440,13 @@ function blockColumnStyle(index: number): Record<string, string> | undefined {
   // A file with no page width of its own (.txt, a web archive without one) takes the book view's
   // reading-column width too, instead of the whole pane.
   const twips = settingsStore.fastDocViewIgnoreMargins ? undefined : fastDocument.textWidthTwipsAt(index)
-  if (twips == null) return { '--fast-doc-view-column-max-width': 'var(--lines-content-max-width, none)' }
-  const widthPx = (twips / 15) * textScale.value
-  return { '--fast-doc-view-column-max-width': `calc(${widthPx.toFixed(1)}px + 2 * var(--fast-doc-view-column-padding))` }
+  if (twips == null) return READING_COLUMN
+  let style = columnStyles.value.get(twips)
+  if (!style) {
+    style = { '--fast-doc-view-column-max-width': `calc(${((twips / 15) * textScale.value).toFixed(1)}px + 2 * var(--fast-doc-view-column-padding))` }
+    columnStyles.value.set(twips, style)
+  }
+  return style
 }
 /**
  * How much larger than the document's own sizes its text is shown. The library writes Word's
@@ -2001,8 +2010,8 @@ function landPagedNote(element: HTMLElement) {
   if (!found || element.dataset.noteKind !== 'footnote') return
   const page = element.closest<HTMLElement>('.paged-page')
   const note = page?.querySelector<HTMLElement>(`.paged-note[data-note-block="${found.block}"][data-note-ordinal="${found.ordinal}"]`)
-  // scrolled to smoothly, no highlight
-  note?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  // at once, no highlight (VS Code: editorOptions.ts smoothScrolling is false, viewLayout.ts _configureSmoothScrollDuration then sets 0 ms)
+  note?.scrollIntoView({ behavior: 'instant', block: 'nearest' })
 }
 /** A click on a footnote's number at a page's foot (Pages view): scroll back to its reference in the text of that page. */
 function landPagedNoteReference(event: MouseEvent): boolean {
@@ -2013,7 +2022,7 @@ function landPagedNoteReference(event: MouseEvent): boolean {
   const row = page.querySelector<HTMLElement>(`.paged-block[data-block="${note.dataset.noteBlock}"]`)
   const reference = (row ? blockNoteReferences(row, 'footnote') : [])[Number(note.dataset.noteOrdinal)]
   if (!reference) return false
-  reference.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  reference.scrollIntoView({ behavior: 'instant', block: 'nearest' })
   return true
 }
 function onContentClick(event: MouseEvent) {
@@ -2443,6 +2452,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :editable="isEditable"
           :is-edited-elsewhere="isEditedElsewhere"
           :page-filled="pagedEditing?.pageFilled"
+          :before-page-filled="editor?.readUntoldSelection"
           :row-drawn="pagedEditing?.rowDrawn"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"

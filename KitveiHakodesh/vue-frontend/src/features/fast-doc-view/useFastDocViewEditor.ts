@@ -27,7 +27,7 @@ import {
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { afterEmptyDrawnPart, alignDrawing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER } from '@/features/notebooks/notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
@@ -70,7 +70,7 @@ type TypingKind = 'insert' | 'delete'
 type TypedTextFields = FastDocViewRunFormat & { continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean }
 /** A virtual selection: its ends, and the DOM selection drawn for it (the mounted part). */
 type VirtualSelection = {
-  start: Edge; end: Edge; shown: { start: [Node, number]; end: [Node, number] } | null
+  start: Edge; end: Edge; shown: { start: [Node, number]; end: [Node, number]; inside: Node[] } | null
   /** One object for a selection and its copies (moved with the blocks): a Tab replaced it, so an input that took it before that acts at the caret the Tab left. */
   fate?: { isReplaced: boolean }
   /** session.opens when it was made. */
@@ -148,13 +148,13 @@ export function useFastDocViewEditor(options: {
   copyShowing?: (index: number, offset: number) => HTMLElement | null | undefined
   /** The Pages view: settles once the pages that show block `index` carry its number again after an edit (their layout is in); null: they do. */
   renumbered?: (index: number) => Promise<void> | null
-  /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). */
-  isShownAt?: (node: Node, offset: number) => boolean
+  /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). `endsLine`: at a wrapped line's end is on that line. */
+  isShownAt?: (node: Node, offset: number, endsLine?: boolean) => boolean
   /**
    * Brings a row into view (the caret's after an edit). The Pages view: the page showing the text at `offset`; one the scroller has already
    * stays where it is (it may be just beside the view), the caret's own line is shown once drawn (revealCaretLine).
    */
-  revealIndex: (index: number, offset?: number) => void
+  revealIndex: (index: number, offset?: number) => Promise<unknown> | void
   /** Lands on a row anywhere in the document (Ctrl+Home / End). */
   scrollToIndex: (index: number, align: 'start' | 'end') => void
   /** How often the view was sent elsewhere (a jump asked for, the wheel): an edit made before that does not bring its caret into view. */
@@ -384,15 +384,67 @@ export function useFastDocViewEditor(options: {
   function selectVirtual(start: Edge, end: Edge, draw: (selection: Selection, root: HTMLElement) => void, opens = opensOfPlaces([start, end]), isBackward = false): void {
     sendTyping()
     modelCaret = null      // a selection made now (by the user or put back by code) is where the next key goes
+    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens, isBackward }
+    virtualEnds.value = [start, end].filter((edge): edge is Place => typeof edge !== 'string')
+    showVirtual(virtual, draw)
+  }
+  function showVirtual(made: VirtualSelection, draw: (selection: Selection, root: HTMLElement) => void): void {
     const root = host.value
     const selection = hostWindow.getSelection()
-    virtual = { start, end, shown: null, fate: { isReplaced: false }, opens, isBackward }
     if (!root || !selection) return
     draw(selection, root)
     if (selection.rangeCount === 0) return
     const range = selection.getRangeAt(0)
     drawnSelection = new StaticRange(range)
-    virtual.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset] }
+    const inside: Node[] = []
+    for (const node of [range.startContainer, range.endContainer])
+      for (let above = node.parentNode; above && root.contains(above); above = above.parentNode) inside.push(above)
+    made.shown = { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset], inside }
+  }
+  /** Draws a virtual selection from its ends, as far as their rows are drawn; its caret (`isBackward`: the start) stays the end the browser moves. */
+  function drawVirtual({ start, end, isBackward }: Pick<VirtualSelection, 'start' | 'end' | 'isBackward'>, selection: Selection, root: HTMLElement): void {
+    const [anchor, caret] = isBackward ? [end, start] : [start, end]
+    const drawn = [anchor, caret].find((edge): edge is Place => typeof edge !== 'string' && !!blockElement(edge.block))
+    if (!drawn) { selection.selectAllChildren(root); return }
+    if (typeof anchor !== 'string' && typeof caret !== 'string' && blockElement(anchor.block) && blockElement(caret.block)) { selectPlaces(anchor, caret); return }
+    placeCaret(blockElement(drawn.block)!, drawn.offset)
+    const { focusNode, focusOffset } = selection
+    const edge = drawn === start ? root.childNodes.length : 0
+    if (!focusNode) return
+    if (drawn === caret) selection.setBaseAndExtent(root, edge, focusNode, focusOffset)
+    else selection.extend(root, edge)
+  }
+  /** The places a virtual selection ends at: their rows drawn again, it is shown again (keepVirtual). */
+  const virtualEnds = shallowRef<Place[]>([])
+  /**
+   * The DOM's selection is what a row or page taken out, or moved into another one, left of the one shown: the browser puts an end whose node goes in what held it,
+   * and there it stays when the node is back. Any other one the user made
+   * (by touch, a page drawn again before its selectionchange comes).
+   */
+  function hasVirtualFallen({ shown }: VirtualSelection): boolean {
+    const range = rangeNow()
+    if (!shown || !range) return false
+    const { start, end, inside } = shown, isGone = !start[0].isConnected || !end[0].isConnected
+    // (rows taken out or put in where an end stands on the text as a whole: its count of them moves)
+    /** `was`: the end shown, at `node` now. Still there, or left by its row. */
+    const isLeft = ([was, at]: [Node, number], node: Node, offset: number) => (node === was && (offset === at || node === host.value))
+      // (what holds the rows holds no caret of the user's; inside a row it may)
+      || (inside.includes(node) && (isGone || !elementOfNode(node)?.closest(ROOT_SELECTOR)))
+    return isLeft(start, range.startContainer, range.startOffset) && isLeft(end, range.endContainer, range.endOffset)
+  }
+  /**
+   * The row or page a virtual selection was drawn in was drawn again or taken out, which takes the DOM's selection with it: shown again, never the user's own
+   * selection for that (VS Code: the selection is the model's, the view only draws it: cursor.ts CursorsController.getSelections). Shown without a row of one
+   * of its ends (drawVirtual): shown from there once that row is back.
+   */
+  function keepVirtual(kept: VirtualSelection): void {
+    const { shown } = kept
+    if (dragPointer || !shown || !hasVirtualFallen(kept)) return
+    const isRowBack = [kept.start, kept.end].some((edge) => {
+      const element = typeof edge === 'string' ? null : blockElement(edge.block)
+      return !!element && !element.contains(shown.start[0]) && !element.contains(shown.end[0])
+    })
+    if (!virtualShown() || isRowBack) showVirtual(kept, (selection, root) => drawVirtual(kept, selection, root))
   }
 
   function selectAll(): void {
@@ -809,7 +861,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; tries < 300 && userActs === acts; tries++) {
       await nextFrame()
       if (blocks.every(isDrawn) && (tries >= 60 || drawingsOf(blocks).some((html, index) => html !== null && html !== before[index]))) return
-      if (tries === 0 && !target.selected && viewSent() === sent && !blockElement(blocks[0]!)) options.revealIndex(blocks[0]!)
+      if (tries === 0 && !target.selected && viewSent() === sent && !blockElement(blocks[0]!)) bringIn(blocks[0]!)
     }
   }
   /**
@@ -1329,11 +1381,11 @@ export function useFastDocViewEditor(options: {
   const tellInputsWait = () => session.inputsWait?.(pendingInputs > 0 || replay.waiting)
 
   /**
-   * The reader scrolled (the bar, touch, the middle button, keys). While an edit's caret is on its way, a scroll that leaves the
+   * The reader scrolled (the bar, touch, the middle button, keys). While an edit's caret or its page (bringIn) is on its way, a scroll that leaves the
    * caret off the screen stands, as a jump does. One that leaves it on the screen can be the browser's own, showing the letter typed.
    */
   function readerMoved(): void {
-    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) return
+    if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending && bringsRunning === 0) return
     if (caretOutOfWindow()) { scrolledAway++; return }
     const rect = caretRect(), view = host.value?.getBoundingClientRect()
     if (!rect || !view || rect.bottom <= view.top || rect.top >= view.bottom) scrolledAway++
@@ -1552,7 +1604,7 @@ export function useFastDocViewEditor(options: {
           const isSentElsewhere = viewSent() !== sent
           // a key typed after the view went elsewhere: it waits for no row that is not there, it brings its own caret back (typeReplayed)
           if (isSentElsewhere && !isShown && replay.pending) { leaveCaretUndrawn(place); return false }
-          if (tries === 0 && !isSentElsewhere && !place.isKept) options.revealIndex(place.block, place.offset)
+          if (tries === 0 && !isSentElsewhere && !place.isKept) bringIn(place.block, place.offset)
           await nextFrame()
         }
         const element = blockElement(place.block)
@@ -1609,12 +1661,42 @@ export function useFastDocViewEditor(options: {
    * window, a step to another page). LibreOffice: crsrsh.cxx SwCursorShell::UpdateCursor -> MakeSelVisible makes the cursor's own rectangle visible (MakeVisible(m_aCharRect)).
    */
   function revealCaretLine(): void {
+    caretUndrawn = null
     const root = host.value, rect = caretRect()
     if (!root || !rect) return
+    // Pages: the line is on a page not drawn now, the caret in what another holds hidden: that page brought in (caretShown goes on)
+    const selection = hostWindow.getSelection()!, node = selection.focusNode!, at = selection.focusOffset
+    if (options.isShownAt?.(node, at, true) === false) {
+      const place = placeOf(node, at)
+      if (place) { caretUndrawn = viewSent(); bringIn(place.block, place.offset) }
+      return
+    }
+    lineShownAt = bringsRunning > 0 ? viewSent() : null
     const view = root.getBoundingClientRect()
     if (rect.bottom > view.bottom) root.scrollTop += rect.bottom - view.bottom + 8
     else if (rect.top < view.top) root.scrollTop -= view.top - rect.top + 8
   }
+
+  /** Rows or pages on their way into view (bringIn), and `viewSent` when the caret's line was brought into view meanwhile, or null. */
+  let bringsRunning = 0, lineShownAt: number | null = null
+  /**
+   * revealIndex. The Pages view goes to the page's start and ends there after the page is drawn: a caret's line brought into view meanwhile is
+   * looked at again then. (VS Code moves the view once, to the cursor's own line: viewLines.ts _computeScrollTopToRevealRange; ours is not known before its page is drawn.)
+   */
+  function bringIn(index: number, offset?: number): void {
+    const moving = options.revealIndex(index, offset)
+    if (!moving) return
+    bringsRunning++
+    void moving.then(() => {
+      bringsRunning--
+      if (lineShownAt === null || lineShownAt !== viewSent()) return
+      lineShownAt = null
+      revealCaretLine()
+    })
+  }
+
+  /** The caret is to be brought into view once a page shows its line (revealCaretLine): `viewSent` then, or null. */
+  let caretUndrawn: number | null = null
 
   /** placeCaretWhenDrawn, not awaited: a failure logged. */
   function caretSoon(place: Place, sent = viewSent()): void {
@@ -1799,6 +1881,7 @@ export function useFastDocViewEditor(options: {
     }
     if (!typing) return
     const element = blockElement(typing.block)
+    if (element) takeOwnLineOfTyped(element)
     // The page drew something other than the keys' model text (autocorrect, a grapheme Backspace without target ranges, a
     // caret inside a drawn-only part): the model wins - it is sent, and the block is drawn again from the file after it.
     if (element && (typing.checkDrawn || import.meta.env.DEV) && domText(element) !== typing.text) {
@@ -1965,6 +2048,11 @@ export function useFastDocViewEditor(options: {
     if ((isMoved ? [hostWindow.getSelection()!.focusNode!] : [now.startContainer, now.endContainer]).every(isInText)) readSelection()
   }
   function readSelection(): void {
+    const isFallen = !!virtual && !virtualShown() && hasVirtualFallen(virtual)
+    if (isFallen && hostWindow.document.activeElement === host.value) {
+      keepVirtual(virtual!)
+      return      // (this runs again for what is shown now)
+    }
     if (caretOutOfLabel() || caretBeforeMark()) return       // the selection moved: this runs again for the new place
     if (isMovedUntold()) {
       isUsersSelection = true
@@ -1984,7 +2072,7 @@ export function useFastDocViewEditor(options: {
     // the selection moved while no input waits and no caret is landing: the user's (Ctrl+A, a find landing, a note jump,
     // a touch) - the next key goes there, not where the last queued edit left the model's caret
     if (pendingInputs === 0 && awaitingCaret === 0 && !replay.pending) modelCaret = null
-    if (virtual && virtual !== keptVirtual && !virtualShown()) virtual = null
+    if (virtual && virtual !== keptVirtual && !isFallen && !virtualShown()) virtual = null
     if (places) isCaretGone = false
     if (!landingPlace()) {
       caretPlace.value = places && places[0].block === places[1].block && places[0].offset === places[1].offset ? places[0] : null
@@ -2032,16 +2120,17 @@ export function useFastDocViewEditor(options: {
   }
   const keptPlace = () => landingPlace() ?? caretPlace.value ?? selectionMade.value?.[1] ?? null
   const blockOf = (place: Place | null | undefined) => place && fastDocument.blockAt(place.block)
-  watch([() => blockOf(keptPlace()), () => blockOf(selectionMade.value?.[0])], () => keepCaret(keptPlace()), { flush: 'post' })
+  watch([() => blockOf(keptPlace()), () => blockOf(selectionMade.value?.[0]), ...[0, 1].map((end) => () => blockOf(virtualEnds.value[end]))], () => keepCaret(keptPlace()), { flush: 'post' })
   /** The caret put back at `place` when its drawing went away (its row or page drawn again) while the host has the focus. */
   function keepCaret(place: Place | null): void {
     const root = host.value
-    if (!place || !root || hostWindow.document.activeElement !== root) return
+    if (!root || hostWindow.document.activeElement !== root) return
     if (composeBox) return      // (the IME's caret: taken out of the box, Chromium ends the composition and tells nothing; tried in Chrome, 2026-12-25)
     if (isMovedUntold()) { readSelection(); return }      // (its selectionchange, a task of its own, is still to come: a row drawn again before it would take what the user selected)
     if (selectionMade.value && !compositionStart) { keepSelectionMade(...selectionMade.value); return }
     if (dragPointer && keptSelection?.moves === caretMoves) return      // (what is dragged is put back soon; a caret here meanwhile would read as the mouse's, dragMoved)
-    if (virtual) return      // (select all: no caret to keep)
+    if (virtual) { keepVirtual(virtual); return }
+    if (!place) return
     const selection = hostWindow.getSelection()
     const anchor = selection?.anchorNode
     const anchorElement = anchor && (anchor.nodeType === Node.ELEMENT_NODE ? anchor as Element : anchor.parentElement)
@@ -2409,7 +2498,7 @@ export function useFastDocViewEditor(options: {
     const row = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest(BLOCK_ROW)
     return row && isHtmlElement(row) ? row : null
   }
-  /** One object for a reading of `block` from the file, whatever number it has since (its notes' list, which `withIndex` keeps); a new one when it is read again. */
+  /** One object for a reading of `block` from the file, whatever number it has since (its notes' list); a new one when it is read again. */
   const readingOf = (block: number) => fastDocument.blockAt(splicing ? movedBlock(splicing, block) : block)?.notes
   /** Not let go (it is read anew when it is shown again), and not read again since, or read and its row not drawn from that yet (the Pages view draws later). */
   function undrawnNow({ block, reading, root, shown }: UndrawnRow): boolean {
@@ -2883,7 +2972,12 @@ export function useFastDocViewEditor(options: {
       if (!at.isLoose && !at.selected?.fate?.isReplaced && isLostRange(at)) throw new RefusedEdit()
       if (now.isUndo && ([...waiting].some((one) => one.moves !== undefined && one.moves > moves) || caretMoves > moves)) await readBesideLater(now)
       const caret = await work()
-      if (now.changes.length > 0) await settleChanges(now)
+      if (now.changes.length > 0) {
+        // the caret moves with what other views do while the texts are read
+        const landing: WaitingRange = { places: caret && [caret.from ?? caret, caret], isLoose: true }
+        waiting.add(landing)
+        try { await settleChanges(now) } finally { waiting.delete(landing) }
+      }
       return caret
     }
     inputs = inputs.then(() => {
@@ -3393,9 +3487,9 @@ export function useFastDocViewEditor(options: {
     }
     const first = { block, offset: domOffset(root, to, 0) }
     const last = { block, offset: domOffset(root, to, to.childNodes.length) }
-    // Pages: the cell is on a page not drawn now (the table goes on there): scrolled to
-    for (let frame = 0; frame < 20 && options.copyShowing?.(block, last.offset) === null && host.value; frame++) {
-      host.value.scrollTop += (back ? -1 : 1) * host.value.clientHeight / 2
+    // Pages: the cell is on a page not drawn now (the table goes on there): brought in, by where the pages start
+    for (let frame = 0; frame < 40 && options.copyShowing?.(block, last.offset) === null && host.value; frame++) {
+      if (frame === 0) bringIn(block, first.offset)
       await nextFrame()
     }
     if (!selectPlaces(first, last)) return null
@@ -3563,7 +3657,7 @@ export function useFastDocViewEditor(options: {
       return { block: target ? at.block : beside, offset: put }
     }
     return landWhenDrawn(land, (frame) => {
-      if (!target) { if (frame === 0) options.revealIndex(beside) }
+      if (!target) { if (frame === 0) bringIn(beside) }
       else host.value!.scrollTop += (down ? 1 : -1) * host.value!.clientHeight / 2
     }, extend)
   }
@@ -3821,7 +3915,7 @@ export function useFastDocViewEditor(options: {
    * row brought into view and waited for (a row mounts a frame later). False when it has none or was not drawn in 60 frames.
    */
   async function caretToNoteReference(block: number, kind: FastDocViewNoteKind, forward: boolean): Promise<boolean> {
-    options.revealIndex(block)
+    bringIn(block)
     for (let tries = 0; tries < 60; tries++) {
       const row = blockElement(block)?.closest(BLOCK_ROW)
       if (row) {
@@ -4876,7 +4970,7 @@ export function useFastDocViewEditor(options: {
       revealCaretLine()
       return to
     }
-    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) options.revealIndex(to.block, to.offset) }, extend)
+    landWhenDrawn(land, (frame) => { const to = place(); if (frame === 0 && to) bringIn(to.block, to.offset) }, extend)
     return true
   }
 
@@ -5333,7 +5427,7 @@ export function useFastDocViewEditor(options: {
     for (let tries = 0; before && ends.length && tries < 60 && userActs === actsBefore && host.value?.isConnected; tries++) {
       const now = drawingsOf(ends)
       if (now.every((html) => html !== null) && now.some((html, index) => html !== before[blocks.indexOf(ends[index]!)])) break
-      if (tries === 0 && !target.selected && viewSent() === sent) options.revealIndex(range[0].block, range[0].offset)
+      if (tries === 0 && !target.selected && viewSent() === sent) bringIn(range[0].block, range[0].offset)
       await nextFrame()
     }
     // the document closed meanwhile: the selection is someone else's
@@ -5403,15 +5497,9 @@ export function useFastDocViewEditor(options: {
    */
   async function selectionBack(target: CapturedSelection): Promise<void> {
     if (target.selected) {
-      const { start, end } = target.selected
-      if (start === 'documentStart' && end === 'documentEnd') { selectAll(); return }
-      const drawnEnd = [start, end].find((edge): edge is Place => typeof edge !== 'string' && !!blockElement(edge.block))
-      selectVirtual(start, end, (selection, root) => {
-        if (!drawnEnd) { selection.selectAllChildren(root); return }
-        if (typeof start !== 'string' && typeof end !== 'string' && blockElement(start.block) && blockElement(end.block)) { selectPlaces(start, end); return }
-        placeCaret(blockElement(drawnEnd.block)!, drawnEnd.offset)
-        selection.extend(root, drawnEnd === start ? root.childNodes.length : 0)
-      }, target.selected.opens, target.selected.isBackward)
+      const selected = target.selected
+      if (selected.start === 'documentStart' && selected.end === 'documentEnd') { selectAll(); return }
+      selectVirtual(selected.start, selected.end, (selection, root) => drawVirtual(selected, selection, root), selected.opens, selected.isBackward)
       return
     }
     const places = target.places
@@ -5424,14 +5512,8 @@ export function useFastDocViewEditor(options: {
   }
   /** Selects from `from`, whose row is not drawn (scrolled away), to `caret`: the whole range, its drawn part shown from that side to the caret. */
   function selectFromUndrawn(from: Place, caret: Place): void {
-    const [start, end] = inOrder(from, caret)
-    selectVirtual(start, end, (selection, root) => {
-      const caretElement = blockElement(caret.block)
-      if (!caretElement) { selection.selectAllChildren(root); return }
-      placeCaret(caretElement, caret.offset)
-      const { focusNode, focusOffset } = selection
-      if (focusNode) selection.setBaseAndExtent(root, caret === start ? root.childNodes.length : 0, focusNode, focusOffset)
-    }, undefined, caret === start)
+    const [start, end] = inOrder(from, caret), isBackward = caret === start
+    selectVirtual(start, end, (selection, root) => drawVirtual({ start, end, isBackward }, selection, root), undefined, isBackward)
   }
 
   /** restoreSelection, not awaited: a failure logged. */
@@ -5985,6 +6067,8 @@ export function useFastDocViewEditor(options: {
     },
     /** The caret put back where it was when its drawing went away (the Pages view drew its page again). */
     keepCaret: () => keepCaret(keptPlace() ?? lastCaret),
+    /** The Pages view drew the page of the caret's line and moved the caret there: brought into view if that waited for it. */
+    caretShown: () => { if (caretUndrawn === viewSent()) revealCaretLine() },
     readUntoldSelection,
     /** The block and text offset of a DOM position in the editing host (a right-clicked word), or null outside every block's text. */
     placeAt: (node: Node, offset: number) => placeOf(node, offset),

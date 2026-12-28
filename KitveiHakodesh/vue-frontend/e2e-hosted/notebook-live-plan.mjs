@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checksOf, notebookChecks, PARTS } from './notebook-parts.mjs'
 
-// rig: the flags of run-hosted-rig.mjs. before / after: Monaco's side of a timing, on the same runner (its files in $monaco). alone: a check without the app.
+// rig: the flags of run-hosted-rig.mjs. before / after: Monaco's side of a timing, on the same runner (its files in $monaco). alone: checks without the app, by spaces.
 // names: the frontend with its function names (a run with --profile). minutes: a hang ends there. The strings are read by PowerShell.
 const sample = '../FastDocView/samples/dor-hamelaktim-shabbat.docx'
 const SCENARIOS = {
@@ -21,8 +21,8 @@ const SCENARIOS = {
   ...Object.fromEntries(Object.keys(PARTS).map((part) => [`notebook-${part}`, { rig: `--notebook --notebook-part ${part}`, minutes: 12 }])),
   // the user's own files: edit toggle, Save, AutoSave, close prompts, crash recovery
   'file-editing': { rig: '--file-editing', minutes: 12 },
-  // selections over a page's edge, in Chromium alone: the edits, drags and copies of exactly the text selected
-  'page-edge': { alone: 'page-edge/edge.mjs', chromium: true, minutes: 5 },
+  // in Chromium alone: selections over a page's edge (the edits, drags and copies of exactly the text selected), and the cells of a table's row cut between pages
+  'page-edge': { alone: 'page-edge/edge.mjs page-edge/cells-over-pages.mjs', chromium: true, minutes: 8 },
   // a long document switched from the Pages view to the continuous view while its pages are laid out, no blank rows
   'view-switch': { rig: '--view-switch', minutes: 12 },
   // a letter or a Backspace undone and redone at once, the paragraph drawn is the one in the file
@@ -37,6 +37,8 @@ const SCENARIOS = {
   'find-expression': { rig: '--find-expression', minutes: 12 },
   // keys, selections, a copy and a find around the manual breaks of justified paragraphs, against the saved file
   'justified-break': { rig: '--justified-break', minutes: 15 },
+  // words beside an object: whole in a column of 160 pt or more, broken in a narrower one, whatever makes it narrow
+  'narrow-column': { rig: '--narrow-column', minutes: 12 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)

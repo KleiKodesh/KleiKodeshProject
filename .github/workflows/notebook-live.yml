@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       scenarios:
-        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing field-counters find-expression justified-break; pdf-unsaved; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
+        description: 'By name, a job each: notebook file-editing page-edge (these three when empty); a part of notebook: notebook-text -format -notes -breaks; undo-redraw view-switch field-typing field-counters find-expression justified-break narrow-column; pdf-unsaved; timings beside Monaco: held-enter replace-speed command-speed-flow-start (or -middle, -end; pages-start, ...)'
         type: string
         default: ''
       command_speed_filter:
@@ -182,8 +182,12 @@ jobs:
         if: ${{ matrix.scenario.alone }}
         timeout-minutes: ${{ matrix.scenario.minutes }}
         run: |
-          node e2e-hosted/${{ matrix.scenario.alone }} 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
-          exit $LASTEXITCODE
+          $wrong = 0
+          foreach ($check in '${{ matrix.scenario.alone }}' -split ' ') {
+            node "e2e-hosted/$check" 2>&1 | Tee-Object -FilePath "${{ github.workspace }}\notebook-artifacts-log.txt" -Append
+            if ($LASTEXITCODE -ne 0) { $wrong = 1 }
+          }
+          exit $wrong
 
       # Monaco on the same runner, same text, same Replace All, undo, redo: its numbers beside ours
       - name: Monaco's side, after
