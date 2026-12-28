@@ -195,6 +195,7 @@ defineExpose({ view })
       :render-content="panel.renderContent"
       :trim-render-cache="panel.trimRenderCache"
       :annotation-offset-length-of="panel.annotationOffsetLengthOf"
+      :shown-content-of="panel.shownContentOf"
       :set-current-mark="panel.setCurrentMark"
       :commentary-toc-paths="commentaryTocPaths"
       :search-query="searchQuery"

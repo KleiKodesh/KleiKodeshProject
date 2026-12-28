@@ -240,3 +240,69 @@ function writeSearchTestPdf(file, pageCount) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, out, 'latin1')
 }
+
+/**
+ * A PDF opened at a page from outside (PdfLink.cs), in a host started as the reader starts it (KH_TEST_FULL_START): its
+ * windows are the page's own, and a second launch (`launchAgain`) hands its argument to it.
+ */
+export async function runPdfLinkChecks({ page, check, waitFor, root, launchAgain }) {
+  const searchPdf = path.join(root, 'pdfs', 'link-1200.pdf')
+  writeSearchTestPdf(searchPdf, 1200)
+  const linkTo = (file, n) => `kitveihakodeshapp://pdf?file=${encodeURIComponent(file)}&page=${n}`
+  const tabsNow = () => page.evaluate(() => window.__khTest.tabStore.tabs.map((t) => `${t.id}:${t.localFilePath ?? t.route}`).join('|'))
+  const pageOnTop = (n) => waitFor(`page ${n} drawn at the top`, () => page.evaluate((number) => {
+    const box = window.__khTest.allHostWindows().flatMap((w) => [...w.document.querySelectorAll(`.pdfViewer .page[data-page-number="${number}"]`)]).find((p) => p.offsetParent !== null)
+    if (!box?.querySelector('canvas')) return false
+    const { top, bottom } = box.getBoundingClientRect()
+    return bottom > 0 && top < box.ownerDocument.defaultView.innerHeight / 2
+  }, n), 60_000, 200)
+  await check('a launch with file.pdf#page=700 opens the file at that page', async () => {
+    launchAgain(`${searchPdf}#page=700`)
+    await waitFor('its tab', async () => (await activeTab(page))?.path === searchPdf, 30_000)
+    await pageOnTop(700)
+  })
+  await check('a link to another page of the open file goes there in the same tab, from another tab too', async () => {
+    launchAgain(linkTo(searchPdf, 20))
+    await pageOnTop(20)
+    await page.evaluate(() => { const s = window.__khTest.tabStore; s.openTab({ route: '/settings', title: 'other' }) })
+    const before = await tabsNow()
+    launchAgain(linkTo(searchPdf.toUpperCase(), 900))
+    await waitFor('its tab again', async () => (await activeTab(page))?.path === searchPdf, 30_000)
+    await pageOnTop(900)
+    const after = await tabsNow()
+    if (after !== before) throw new Error(`tabs before ${before}, after ${after}`)
+  })
+  await check('a link to a file open in another window goes there and brings that window to the front', async () => {
+    await page.evaluate(() => { window.__khTest.tabStore.openNewWindow() })
+    await waitFor('another window in use', async () => (await activeTab(page))?.path !== searchPdf, 30_000)
+    await new Promise((done) => setTimeout(done, 1500))
+    const before = await tabsNow()
+    launchAgain(linkTo(searchPdf, 900))
+    await pageOnTop(900)
+    await waitFor('its window in front', () => page.evaluate(() => {
+      const box = window.__khTest.allHostWindows().flatMap((w) => [...w.document.querySelectorAll('.pdfViewer .page')]).find((p) => p.offsetParent !== null)
+      return !!box?.ownerDocument.hasFocus()
+    }), 15_000)
+    const after = await tabsNow()
+    if (after !== before) throw new Error(`tabs before ${before}, after ${after}`)
+  })
+  await check('the page\'s right-click menu has "copy link to this page"', async () => {
+    await page.evaluate(() => {
+      const box = window.__khTest.allHostWindows().flatMap((w) => [...w.document.querySelectorAll('.pdfViewer .page[data-page-number="900"]')]).find((p) => p.offsetParent !== null)
+      const w = box.ownerDocument.defaultView
+      const r = box.getBoundingClientRect()
+      const [x, y] = [r.left + r.width / 2, Math.max(r.top, 0) + 150]
+      w.document.elementFromPoint(x, y).dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+    })
+    await waitFor('the item', () => page.evaluate(() => /העתק קישור לעמוד זה|Copy link to this page/.test(window.__khTest.allHostWindows().map((w) => w.document.body.innerText).join(' '))), 10_000)
+  })
+  await check('a link to a network path or to another kind of file opens nothing', async () => {
+    const before = await tabsNow()
+    const other = path.join(root, 'pdfs', 'other.txt')
+    fs.writeFileSync(other, 'x')
+    for (const file of ['\\\\localhost\\c$\\a.pdf', other]) launchAgain(linkTo(file, 1))
+    await new Promise((done) => setTimeout(done, 5000))
+    const after = await tabsNow()
+    if (after !== before) throw new Error(`tabs before ${before}, after ${after}`)
+  })
+}

@@ -9,8 +9,9 @@ vi.mock('@/utils/censorDivineNames', async (original) => ({
   censorDivineNames: (text: string) => text.replace(/שלום(?![א-ת])/g, 'ש-לום'),
 }))
 
+import { removePageDrawing } from '@fast-doc-view-paged'
 import { censorDivineNamesInHtml, fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
-import { removePlaceMarks, withoutPlaceMarks } from './fastDocViewPlaceMarks'
+import { placeMarksDrawn, placeMarksIn, removePlaceMarks, withoutPlaceMarks } from './fastDocViewPlaceMarks'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import { copiedHtml, selectedDrawing } from './fastDocViewSelectedDrawing'
 
@@ -46,20 +47,20 @@ describe('marks of places', () => {
       for (const query of ['שלום', 'שלום רב', 'ום', 'רב']) expect(markedText(marked, query)).toEqual(markedText(before, query))
     })
 
-    it(`${name}: the caret's offsets are the same`, () => {
+    it(`${name}: what is marked has no letter in the caret's offsets, and both its edges are one`, () => {
       const drawn = (html: string) => { const holder = document.createElement('div'); holder.innerHTML = html; return holder.firstElementChild! }
-      const [own, other] = [drawn(marked), drawn(before)]
+      const own = drawn(marked), without = drawn(marked)
+      for (const mark of without.querySelectorAll('fdv-place, [data-place]')) mark.remove()
       const text = domText(own)
-      expect(text).toBe(domText(other))
+      expect(text).toBe(domText(without))
       for (let offset = 0; offset <= text.length; offset++) {
         const place = domPosition(own, offset)!
         expect(domOffset(own, place.node, place.offset)).toBe(offset)
       }
-      // every place a caret can stand in or beside a mark, an empty one too
       for (const mark of own.querySelectorAll('fdv-place, [data-place]')) {
         const at = domOffset(own, mark.parentNode!, [...mark.parentNode!.childNodes].indexOf(mark as ChildNode))
         expect(domOffset(own, mark, 0)).toBe(at)
-        expect(domOffset(own, mark, mark.childNodes.length)).toBe(at + domText(mark).length)
+        expect(domOffset(own, mark, mark.childNodes.length)).toBe(at)
       }
     })
 
@@ -86,4 +87,19 @@ describe('marks of places', () => {
     removePlaceMarks(holder)
     expect(holder.innerHTML).toBe('<p>ab<img><span>c</span></p>')
   })
+})
+
+it('counts the marks alike in the HTML and in its drawing', () => {
+  for (const [html, count] of [['<p>ab</p>', 0], ['<p class="in-place">a</p>', 0], ['<p>a<img alt="" data-place>b<fdv-place></fdv-place></p>', 2], ['<p><fdv-place kept><span data-place="kept">x</span></fdv-place></p>', 2]] as const) {
+    const drawn = document.createElement('div')
+    drawn.innerHTML = html
+    expect([placeMarksIn(html), placeMarksDrawn(drawn)]).toEqual([count, count])
+  }
+
+  // a page's own copies are not counted, what it keeps in a template is (pagedFlow.ts removePageDrawing)
+  const page = document.createElement('div')
+  page.innerHTML = '<div class="paged-repeated-header"><p><img alt="" data-place><fdv-place></fdv-place></p></div><p>a<fdv-place></fdv-place><template class="paged-object-kept"><span><img alt="" data-place></span></template></p>'
+  expect(placeMarksDrawn(page)).toBe(2)
+  removePageDrawing(page)
+  expect([placeMarksDrawn(page), placeMarksIn(page.innerHTML.replace(/data-place=""/g, 'data-place'))]).toEqual([2, 2])
 })

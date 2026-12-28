@@ -1,9 +1,9 @@
 """
 Runs the selftests of KitveiHakodeshService.Tests, a few at a time (branch-check.yml):
-    python -I -X utf8 .github/scripts/run_service_selftests.py FOLDER_OF_THE_BUILT_TESTS [ROUNDS]
+    python -I -X utf8 .github/scripts/run_service_selftests.py FOLDER_OF_THE_BUILT_TESTS [ROUNDS [NAME ...]]
 Each is a process of its own with a data folder of its own (KHS_DATA_DIR: AppFileLocator.DataRoot and, through it, AppRootFolder), so that two never write
 the same index, journal or log. What each says is kept apart and printed whole when it ends, in a group of its own; the table at the end has every one.
-All run whatever the others do. ROUNDS: all of them that many times, each time all must pass. Exit 1 when one fails, does not start, runs past its time, or ends without the line that says its checks were made.
+All run whatever the others do. NAMEs (as in the list, with their dashes): only these. ROUNDS: all of them that many times, each time all must pass. Exit 1 when one fails, does not start, runs past its time, or ends without the line that says its checks were made.
 """
 import concurrent.futures, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -78,6 +78,9 @@ def main():
 
 
 rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+named = sys.argv[3:]
+if set(named) - {selftest[0] for selftest in SELFTESTS}: sys.exit(f'::error::no such selftest: {named}')
+if named: SELFTESTS = [selftest for selftest in SELFTESTS if selftest[0] in named]
 if rounds < 1: sys.exit('::error::ROUNDS is 1 or more')
 passed = [main() for _ in range(rounds)]
 print(f'ROUNDS {passed.count(True)} of {rounds} passed')

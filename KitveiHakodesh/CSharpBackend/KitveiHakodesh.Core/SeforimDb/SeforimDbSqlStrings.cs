@@ -1834,9 +1834,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         internal const string PragmaSchemaVersion = "PRAGMA schema_version";
 
-        /// <summary>MIN/MAX over an INTEGER PRIMARY KEY: index seeks. <paramref name="table"/>
-        /// is a literal of ours only, never caller input.</summary>
-        internal static string IdRange(string table) => "SELECT MIN(id), MAX(id) FROM " + table;
+        /// <summary>The lowest and highest id, one index seek each. Two subqueries on purpose: SQLite seeks only for a
+        /// lone MIN or MAX; both in one SELECT read a whole index (1.7 s and 80 MB on `line`, at every start).
+        /// <paramref name="table"/> is a literal of ours only, never caller input.</summary>
+        internal static string IdRange(string table) =>
+            $"SELECT (SELECT MIN(id) FROM {table}), (SELECT MAX(id) FROM {table})";
 
         /// <summary>The STORED length of one line's content, bound as $id.</summary>
         internal static string StoredLineContentLength(bool hasSplitLineContent) => hasSplitLineContent

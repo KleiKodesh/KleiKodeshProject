@@ -52,6 +52,21 @@ export function strippedOffsetFromDomPosition(
 }
 
 /**
+ * Any DOM position → stripped-text offset, not only one in a text node of this line: a drag across
+ * lines often ends on a row wrapper or an element boundary. A position before the line counts as 0,
+ * one after it as the line's full length.
+ */
+export function strippedOffsetOfPoint(lineElement: HTMLElement, node: Node, offsetInNode: number): number {
+  const lineRange = lineElement.ownerDocument.createRange()
+  lineRange.selectNodeContents(lineElement)
+  const side = lineRange.comparePoint(node, offsetInNode)
+  if (side < 0) return 0
+  if (side > 0) return strippedLineText(lineElement).length
+  lineRange.setEnd(node, offsetInNode)
+  return lineRange.toString().replace(DIACRITICS_PATTERN, '').length
+}
+
+/**
  * Stripped-text offset → DOM position, the inverse of the walk above.
  *
  * Returns the text node containing that character and the offset within it, or null

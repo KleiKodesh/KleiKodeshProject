@@ -4,6 +4,7 @@
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { caretAt, positionAtLetterCount, positionAtStrippedOffset } from '../lines/useBookViewLinesBookmarkPoint'
 import { countLetters, rowOf, selectionPointInRow, snippetOf, SNIPPET_LENGTH, textBefore, type BookViewLinesBookmarkPoint } from '../lines/bookmarkPoint'
+import { LINK_PASSAGE_CLASS } from '../lines/linkPassage'
 import { rangeInOneCopy } from '../lines/splitLineCopies'
 
 export interface PagesBookmarkPointHost {
@@ -81,6 +82,17 @@ export function usePagesBookmarkPoint(host: PagesBookmarkPointHost) {
     }, () => selectionLetterCount > 0)
   }
 
+  /** The text a link opened, from its first marked word in the line. */
+  async function scrollToLinkPassage(lineIndex: number) {
+    await landRange(lineIndex, (row) => {
+      const mark = row.querySelector(`.${LINK_PASSAGE_CLASS}`)
+      if (!mark) return null
+      const range = row.ownerDocument.createRange()
+      range.selectNodeContents(mark)
+      return range
+    }, () => false)
+  }
+
   async function scrollToNoteRange(lineIndex: number, startOffset: number, endOffset: number) {
     await landRange(lineIndex, (row) => {
       const line = row.querySelector<HTMLElement>('.line') ?? row
@@ -122,5 +134,5 @@ export function usePagesBookmarkPoint(host: PagesBookmarkPointHost) {
     return null
   }
 
-  return { scrollToBookmarkPoint, scrollToNoteRange, readBookmarkPoint }
+  return { scrollToBookmarkPoint, scrollToNoteRange, scrollToLinkPassage, readBookmarkPoint }
 }

@@ -263,6 +263,18 @@ namespace KitveiHakodeshLib
             RaiseOnUi(() => _bridge.Reply(id, new { current = SwapWindowLayout?.Invoke(string.IsNullOrEmpty(next) ? null : next) ?? "" }));
         }
 
+        /// <summary>
+        /// Set by the host: brings the page's app window of this key to the front ('raiseAppWindow': something opened
+        /// from outside is shown in a window other than the one the host raised).
+        /// </summary>
+        public Action<string> RaiseAppWindow { get; set; }
+
+        private void HandleRaiseAppWindow(JsonElement root, string id)
+        {
+            string key = root.TryGetProperty("windowKey", out var k) ? k.GetString() : null;
+            RaiseOnUi(() => { RaiseAppWindow?.Invoke(key ?? ""); _bridge.Reply(id, new { ok = true }); });
+        }
+
         private void HandleCaptionAreas(string id)
         {
             List<object> areas;

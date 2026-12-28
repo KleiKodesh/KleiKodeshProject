@@ -6,6 +6,10 @@
  * (`HostLink.AppScheme`). Never hand-write the scheme anywhere else.
  *
  *   kitveihakodeshapp://book/<bookId>?index=<lineIndex>
+ *   kitveihakodeshapp://book/<bookId>?index=<lineIndex>&from=<position>[&endIndex=<lineIndex>]&to=<position>
+ *
+ * The second shape names exact text (LinkPassage). An app that knows only the first ignores the
+ * extra values and opens at the line.
  *
  * Mirrors the otzaria:// links this app already parses (`otzaria://open/book/<bookId>
  * ?index=<lineIndex>`) — same noun/id path with the locator as an `index` query
@@ -23,8 +27,7 @@
  * The installer registers the app as the Windows handler for the scheme
  * (Build/Installer/Helpers/ShellRegistrationHelper.cs RegisterProtocol), so clicking
  * such a link outside the app opens it. The link is URL-parseable (protocol
- * 'kitveihakodeshapp:', host 'book') and carries exactly the two values
- * openBookTarget needs — bookId and openTocLineIndex. Pasting one into the address
+ * 'kitveihakodeshapp:', host 'book'). Pasting one into the address
  * bar or the home search bar opens it too.
  */
 
@@ -33,6 +36,39 @@ export const APP_LINK_SCHEME = 'kitveihakodeshapp'
 
 export function buildLineLink(bookId: number, lineIndex: number): string {
   return `${APP_LINK_SCHEME}://book/${bookId}?index=${lineIndex}`
+}
+
+/**
+ * Exact text in a book: from character `from` of line `index` up to (not including) character `to`
+ * of line `endIndex`. Characters are counted in the line's SOURCE text as the library stores it,
+ * tags and nikud included, so display settings do not move them (lines/linkPassage.ts).
+ */
+export interface LinkPassage {
+  index: number
+  from: number
+  endIndex: number
+  to: number
+}
+
+export function buildPassageLink(bookId: number, { index, from, endIndex, to }: LinkPassage): string {
+  return `${buildLineLink(bookId, index)}&from=${from}${endIndex === index ? '' : `&endIndex=${endIndex}`}&to=${to}`
+}
+
+/**
+ * A link to one page (1-based) of a PDF on this computer: kitveihakodeshapp://pdf?file=<path>&page=<n>.
+ * Null for a file such a link does not open (KitveiHakodeshLib/PdfLink.cs: only a .pdf on a drive letter).
+ */
+export function buildPdfPageLink(filePath: string | null | undefined, page: number): string | null {
+  if (!filePath || !/^[a-z]:[\\/][^:]*\.pdf$/i.test(filePath)) return null
+  return `${APP_LINK_SCHEME}://pdf?file=${encodeURIComponent(filePath)}&page=${page}`
+}
+
+/** The passage a link's values name, or undefined when they name none (the link then opens at its line). */
+export function passageOf(index: number | undefined, from: number | undefined, endIndex: number | undefined, to: number | undefined): LinkPassage | undefined {
+  if (index == null || from == null || to == null) return undefined
+  const lastLine = endIndex ?? index
+  if (lastLine < index || (lastLine === index && to <= from)) return undefined
+  return { index, from, endIndex: lastLine, to }
 }
 
 /**
@@ -51,6 +87,8 @@ export interface ParsedBookLink {
   title?: string
   headings?: string[]
   index?: number
+  /** This app's own links: the exact text to show, from line `index` on. */
+  passage?: LinkPassage
   lineId?: number
   otherLibrary?: boolean
 }
@@ -164,7 +202,7 @@ function titleFromPath(path: string): string {
  *   otzaria://open/pdf/<id>[?index=<page>]          (the book at its top: a PDF page is not a line)
  *   otzaria://inline-link?path=<file path>&index=<1-based line>[&ref=..]
  *   book://<title>[#<heading>[#<sub-heading>...]]   (Otzaria's links inside books)
- *   kitveihakodeshapp://book/<id|title>[?index=<n>] (and the legacy seforimapp://)
+ *   kitveihakodeshapp://book/<id|title>[?index=<n>[&from=<n>[&endIndex=<n>]&to=<n>]] (and the legacy seforimapp://)
  *   zayit://book/<id|title>[/line/<lineId>]         (also https://zayitapp.com/open.html#book/...)
  *   seforim://line/<lineId>                         (Zayit's citation links)
  * Sources: Otzaria lib/core/external_uri_router.dart, lib/utils/book_link_builder.dart,
@@ -207,7 +245,8 @@ export function parseBookLink(url: string): ParsedBookLink | null {
       const book = bookOf(second!)
       if (!book) return null
       const index = nonNegative(link.query.get('index'))
-      return { scheme: 'kitveihakodeshapp', ...book, ...(index != null ? { index } : {}) }
+      const passage = passageOf(index, nonNegative(link.query.get('from')), nonNegative(link.query.get('endindex')), nonNegative(link.query.get('to')))
+      return { scheme: 'kitveihakodeshapp', ...book, ...(index != null ? { index } : {}), ...(passage ? { passage } : {}) }
     }
     case 'zayit': {
       if (noun(first) !== 'book' || second == null) return null

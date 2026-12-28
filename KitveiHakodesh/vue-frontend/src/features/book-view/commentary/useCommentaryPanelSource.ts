@@ -219,13 +219,31 @@ export function useCommentaryPanelSource(
     watch([live.hostPlace, () => live.hostLine?.(), syncMode, followsBook], () => followHost())
   }
 
+  /**
+   * The linked panel was opened by the reader and still owes one move to the reader's place, whatever
+   * its sync mode. Kept until the book is linked and the place is known (a PDF's outline pages come late).
+   */
+  let owesHostPlace = false
+
   function followHost() {
     const book = linked.value
-    if (!book || !followsBook.value || syncMode.value === 'off') return
+    if (!book || (!owesHostPlace && (!followsBook.value || syncMode.value === 'off'))) return
     const line = live.hostLine?.()
-    if (line) { book.follow({ readerBookId: line.bookId, readerLineId: line.lineId }); return }
-    const place = live.hostPlace()
-    if (place?.length) book.follow({ titlePath: place })
+    const place = line ? null : live.hostPlace()
+    if (!line && !place?.length) return
+    owesHostPlace = false
+    book.follow(line ? { readerBookId: line.bookId, readerLineId: line.lineId } : { titlePath: place! })
+  }
+
+  /** Shows the linked book's section at the reader's place once, even with the sync off. */
+  function openAtHostPlace() {
+    owesHostPlace = true
+    followHost()
+  }
+
+  /** The reader chose a section (or closed the panel): the owed move is dropped. */
+  function dropOwedHostPlace() {
+    owesHostPlace = false
   }
 
   /**
@@ -236,6 +254,7 @@ export function useCommentaryPanelSource(
   function loadTocEntry(entry: TocEntry) {
     if (entry.lineId == null) return
     if (linked.value) {
+      dropOwedHostPlace()
       linked.value.select(entry)
       return
     }
@@ -294,6 +313,8 @@ export function useCommentaryPanelSource(
     generation,
     start,
     loadTocEntry,
+    openAtHostPlace,
+    dropOwedHostPlace,
     tocEntries: () => (linked.value ? linked.value.tocEntries.value : live.tocEntries()),
     tocSearchTree: () => (linked.value ? linked.value.tocSearchTree.value : live.tocSearchTree()),
     /** The TOC entry's heading line picked in this panel, while it shows that section. */

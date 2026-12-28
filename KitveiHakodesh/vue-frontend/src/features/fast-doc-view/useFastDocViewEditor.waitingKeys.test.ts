@@ -9,7 +9,7 @@ import { showToast } from '@/composables/useToast'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
-import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
+import { textChangeBetween, madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
@@ -254,7 +254,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     render()
   }
   /** An edit the page did not draw, told and drawn as useFastDocViewDocument does. */
-  const spliced = (first: number, oldLast: number, newLast: number, change: Parameters<FastDocViewSpliceListener>[4], replaced?: FastDocViewReplacedRange) => {
+  const spliced = (first: number, oldLast: number, newLast: number, change: Parameters<FastDocViewSpliceListener>[4], replaced?: FastDocViewReplacedRange, isTextUnknown = false) => {
     const shift = newLast - oldLast
     for (const all of [shown, page]) {
       const kept = all.slice(first, Math.min(oldLast, newLast) + 1)
@@ -266,7 +266,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     const { beforeSplice } = state
     state.beforeSplice = null
     beforeSplice?.()
-    tell(first, oldLast, newLast, true, change, replaced)
+    tell(first, oldLast, newLast, true, change, replaced, { first, oldLast, newLast, isTextUnknown })
     if (beforeSplice) editor?.readUntoldSelection()
     known.clear()
     hooks!.beforeRedraw()
@@ -308,8 +308,10 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     undos.push({
       letters: { added: now.flat(), taken }, place: { block: endBlock, offset: endOffset }, was,
       undo: (was) => {
+        // (the service tells the one change of an undo in one paragraph: FastDocView DocxStepText)
+        const change = now.length === 1 && was.length === 1 ? textChangeBetween(textOf(file[block]!), textOf(was[0]!), endOffset) : null
         file.splice(block, now.length, ...was)
-        spliced(block, block + now.length - 1, endBlock, () => null)
+        spliced(block, block + now.length - 1, endBlock, () => change && [change], undefined, !change)
         return { caretBlock: endBlock, caretOffset: endOffset }
       },
     })
@@ -1145,7 +1147,7 @@ describe('a mouse drag right after two undos', () => {
     t.click(0, 2)
     t.send('historyUndo'); t.send('historyUndo')
     t.host.dispatchEvent(pointer('pointerdown'))
-    t.state.afterRedraw = (b) => { if (b === 0) { t.state.afterRedraw = null; getSelection()!.collapse(node(t, 0), 2); if (moves) move(); told(); window.dispatchEvent(pointer('pointercancel')) } }
+    t.state.afterRedraw = (b) => { if (b === 0) { t.state.afterRedraw = null; getSelection()!.collapse(node(t, 0), 2); if (moves) window.dispatchEvent(pointer('pointermove', { pointerType: 'touch' })); told(); window.dispatchEvent(pointer('pointercancel')) } }
     await idle(t)
     expect([getSelection()!.toString(), getSelection()!.anchorOffset]).toEqual(['', 5])
   })

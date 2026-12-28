@@ -3,6 +3,9 @@
 // Word), highlights and notes (the note bubble, the "add note" tool), word-link and inline-note tooltips, abbreviations,
 // a line's link, the error report. The text's container only has to hold `[data-index]` rows (the line's index) with a
 // `.line` element in each - every piece here finds its line through them. Its menus and popups: BookViewTextOverlays.vue.
+import { passageOf, type LinkPassage } from '@/utils/appDeepLink'
+import { awaitWithinActivationWindow } from '@/utils/clipboard'
+import { selectionTextEnds, sourcePosition } from './linkPassage'
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -179,7 +182,33 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
   }
 
   const contextMenuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
-  const { copyLineLink, pressedLineIndex } = useBookViewLineLink({ scrollerEl, lines: o.lines, bookId: o.bookId })
+  /**
+   * The selected text as a link names it, in the lines' source text (see linkPassage.ts). Null with
+   * nothing selected, on a select-all (the link is then to a line), in an alternate version (its
+   * text is not the text a link opens), and while an end line's text has not arrived.
+   */
+  function selectedPassage(): LinkPassage | null {
+    if (isSelectAll.value || o.activeVersionId() != null || !scrollerEl.value) return null
+    const ends = selectionTextEnds(scrollerEl.value, hostWindow.getSelection())
+    if (!ends) return null
+    const first = o.lines().at(ends.start.rowIndex), last = o.lines().at(ends.end.rowIndex)
+    if (first?.content == null || last?.content == null) return null
+    const shown = (content: string) => contentInAnnotationOffsetSpace(content, o.cleanTextFlags(), settingsStore.censorOptions)
+    return passageOf(
+      first.lineIndex, sourcePosition(first.content, shown(first.content), ends.start.offset, 'start'),
+      last.lineIndex, sourcePosition(last.content, shown(last.content), ends.end.offset, 'end'),
+    ) ?? null
+  }
+  const { copyLineLink, pressedLineIndex } = useBookViewLineLink({
+    scrollerEl,
+    lines: o.lines,
+    bookId: o.bookId,
+    selectedPassage: async () => {
+      if (!isSelectAll.value && !selectionLinesInTable()) await awaitWithinActivationWindow(selectionLinesLoaded())
+      return selectedPassage()
+    },
+  })
+
   const errorReport = useBookViewErrorReport({
     lines: o.lines,
     pressedLineIndex,
@@ -223,6 +252,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     onClearHighlight,
     onAddNote,
     onCopyLineLink: copyLineLink,
+    selectedPassage,
     onReportError: errorReport.openErrorReport,
     onCreateBookmark: o.onCreateBookmark,
     prepareForLines,
@@ -230,7 +260,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     resolveWordLinkTarget,
     readLines: o.readLines,
   })
-  // After the search rows (the 5 listed rows before the icon row): the line's commentators and links.
+  // The last listed rows, before the icon row: the line's commentators and links.
   const paragraphLinks = useParagraphLinksMenu({
     bookId: o.bookId,
     scrollerEl,
@@ -239,7 +269,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     onShowAllCommentaries: o.onShowAllCommentaries,
     onOpenLink: o.onOpenLink,
   })
-  contextMenuItems.splice(5, 0, paragraphLinks.commentatorsItem, paragraphLinks.linksItem)
+  contextMenuItems.splice(contextMenuItems.findIndex((item) => 'iconRow' in item && item.iconRow), 0, paragraphLinks.commentatorsItem, paragraphLinks.linksItem)
   useScopedCopy(scrollerEl, () => [], isSelectAll, buildFormattedHtml, () => ensureCopyAllowed(o.protection(), selectedLineCount()))
   useContextMenuLongPress(scrollerEl, (event) => {
     contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)

@@ -77,6 +77,8 @@
     "options": "Copy options",
     "quote": "Add quotation marks",
     "searchTabTitle": "Search: {query}",
+    "setDefault": "Set as default",
+    "setDefaultHint": "The ticked options apply to every copy",
     "sourceEnd": "Copy with source at end",
     "sourceStart": "Copy with source at start",
     "stripModernPunctuation": "Remove modern punctuation",

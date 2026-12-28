@@ -4,17 +4,19 @@ import { useEventListener } from '@vueuse/core'
 import type { LinesTable } from './linesTable'
 import { showToast } from '@/composables/useToast'
 import { copyTextToClipboard } from '@/utils/clipboard'
-import { buildLineLink } from '@/utils/appDeepLink'
+import { buildLineLink, buildPassageLink, type LinkPassage } from '@/utils/appDeepLink'
 
 interface LineLinkOptions {
   scrollerEl: Ref<HTMLElement | null>
   lines: () => LinesTable
   bookId: number
+  /** The selected text, once its lines are loaded; null with nothing selected. */
+  selectedPassage: () => Promise<LinkPassage | null>
 }
 
 /**
- * "העתק קישור לקטע זה" — copies a deep link (see @/utils/appDeepLink) to the line the
- * user pressed to open the context menu.
+ * "העתק קישור לקטע זה" — copies a deep link (see @/utils/appDeepLink) to the selected text,
+ * or with nothing selected to the line the user pressed to open the context menu.
  *
  * The target line is recorded on `pointerdown` rather than resolved at action time:
  * both menu-opening gestures (right-click and touch long-press) begin with a
@@ -46,16 +48,17 @@ export function useBookViewLineLink(options: LineLinkOptions): {
     pressedLineIndex = lineIndexFromNode(event.target as Node | null)
   })
 
-  function copyLineLink(): void {
-    if (pressedLineIndex == null) {
+  async function copyLineLink(): Promise<void> {
+    const pressed = pressedLineIndex
+    const passage = await options.selectedPassage()
+    if (!passage && pressed == null) {
       showToast(t('bookView.link.noLine'), { variant: 'error' })
       return
     }
-    copyTextToClipboard(buildLineLink(options.bookId, pressedLineIndex)).then((copied) => {
-      if (copied) showToast(t('bookView.link.copied'))
-      else showToast(t('bookView.link.failed'), { variant: 'error' })
-    })
+    const copied = await copyTextToClipboard(passage ? buildPassageLink(options.bookId, passage) : buildLineLink(options.bookId, pressed!))
+    if (copied) showToast(t('bookView.link.copied'))
+    else showToast(t('bookView.link.failed'), { variant: 'error' })
   }
 
-  return { copyLineLink, pressedLineIndex: () => pressedLineIndex }
+  return { copyLineLink: () => { void copyLineLink() }, pressedLineIndex: () => pressedLineIndex }
 }

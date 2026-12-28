@@ -77,6 +77,8 @@
     "options": "אפשרויות העתקה",
     "quote": "הוסף סימני ציטוט",
     "searchTabTitle": "חיפוש: {query}",
+    "setDefault": "קבע כברירת מחדל",
+    "setDefaultHint": "האפשרויות המסומנות יחולו על כל העתקה",
     "sourceEnd": "העתק עם מקור בסוף",
     "sourceStart": "העתק עם מקור בהתחלה",
     "stripModernPunctuation": "הסר סימני פיסוק מודרניים",

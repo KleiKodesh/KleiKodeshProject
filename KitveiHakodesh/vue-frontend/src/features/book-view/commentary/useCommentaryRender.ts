@@ -199,9 +199,12 @@ export function useCommentaryRender(
    * AFTER those transforms, and the censor changes the character count.
    */
   function annotationOffsetLengthOf(content: string): number {
-    return annotationOffsetLength(
-      contentInAnnotationOffsetSpace(content, cleanTextFlags.value, settingsStore.censorOptions),
-    )
+    return annotationOffsetLength(shownContentOf(content))
+  }
+
+  /** A line's model content as the screen counts it: after the clean-text options and the censor. */
+  function shownContentOf(content: string): string {
+    return contentInAnnotationOffsetSpace(content, cleanTextFlags.value, settingsStore.censorOptions)
   }
 
   return {
@@ -211,5 +214,6 @@ export function useCommentaryRender(
     trimRenderCache,
     setCurrentMark,
     annotationOffsetLengthOf,
+    shownContentOf,
   }
 }

@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { IconDelete16Regular, IconArrowMove20Regular } from '@iconify-prerendered/vue-fluent'
 import BookGlyph from '@/components/BookGlyph.vue'
 import FolderGlyph from '@/components/FolderGlyph.vue'
+import AddGlyph from '@/components/AddGlyph.vue'
 import type { FsItem } from './useBookCatalog'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileFolder, fileTooltip } from './fsItemFileIcon'
@@ -18,6 +19,8 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
+  addItem?: { title: string; tooltip: string }
 }>()
 const emit = defineEmits<{
   selectBook: [BookRow, boolean?]
@@ -28,12 +31,18 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: a root dragged onto another root's place. */
   moveFolder: [CategoryNode, CategoryNode]
+  /** UserSpace only: the add item was chosen. */
+  addFolder: []
 }>()
 const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
 
 const scrollEl = ref<HTMLElement | null>(null)
 
+// The add item stands after the last item, so its index is items.length.
+const itemCount = () => props.items.length + (props.addItem ? 1 : 0)
+
 function activateIndex(index: number, openInNewTab = false) {
+  if (props.addItem && index === props.items.length) return emit('addFolder')
   const item = props.items[index]
   if (!item) return
   if (item.kind === 'folder') emit('enterFolder', item.node)
@@ -71,7 +80,7 @@ function getTooltip(item: FsItem) {
 // search input, which forwards its keydown here to move a highlight through this
 // list. Nothing here may take focus, or the caret leaves the field mid-type.
 const { activeIndex: focusedIndex, onKeydown } = useInputListNavigation({
-  getCount: () => props.items.length,
+  getCount: itemCount,
   onActivate: activateIndex,
   containerElement: scrollEl,
 })
@@ -90,7 +99,7 @@ defineExpose({
   onSearchInputKeydown: (event: KeyboardEvent) => onKeydown(event),
   /** Highlights the first item — the page calls it after a keyboard drill-down. */
   highlightFirst: () => {
-    if (props.items.length) focusedIndex.value = 0
+    if (itemCount()) focusedIndex.value = 0
   },
 })
 
@@ -101,7 +110,7 @@ function selectItem(index: number, event?: MouseEvent) {
 </script>
 
 <template>
-  <p v-if="!items.length" class="empty">{{ $t('bookCatalog.noItems') }}</p>
+  <p v-if="!items.length && !addItem" class="empty">{{ $t('bookCatalog.noItems') }}</p>
   <div v-else ref="scrollEl" class="scroller">
     <div class="list-items">
       <div
@@ -147,6 +156,19 @@ function selectItem(index: number, event?: MouseEvent) {
         >
           <IconDelete16Regular />
         </button>
+      </div>
+      <div
+        v-if="addItem"
+        class="fs-item"
+        data-nav-item
+        data-testid="add-folder-item"
+        :class="{ 'is-focused': focusedIndex === items.length }"
+        :title="addItem.tooltip"
+        @mousedown.prevent
+        @click="selectItem(items.length)"
+      >
+        <span class="icon"><AddGlyph /></span>
+        <span class="item-text"><span class="title">{{ addItem.title }}</span></span>
       </div>
     </div>
   </div>

@@ -11,10 +11,12 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, moveToLineEnd, paragraphWithLocked, THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField } from './fastDocViewEditableParts'
-import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
+import { TextWithThings } from './fastDocViewTextWithThings'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
+import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, placeAfterChange, samePlace, sidesOfRange, withoutThings, type NotePlace } from './fastDocViewNoteText'
+import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
@@ -35,7 +37,6 @@ const SEND_PAUSE_MS = 400
 const OWN_BREAK = 'data-note-break'
 /** A child of the note that is none of its paragraphs (a table): shown, not typed in. */
 const OTHER = 'data-note-other'
-const samePlace = (a: NotePlace, b: NotePlace) => a.paragraph === b.paragraph && a.offset === b.offset
 
 export function useFastDocViewNoteField(options: {
   field: Ref<HTMLElement | null>
@@ -59,6 +60,8 @@ export function useFastDocViewNoteField(options: {
 
   /** The paragraphs' texts as the service will have them once what was sent is made. */
   let texts = textsIn(options.content)
+  /** The same as drawn when last sent or read, with what has a place and no letter among the letters (THING). */
+  let textsWithThings = texts
   /** The note's HTML as last read; typing of its own sent since: its text is another by now. */
   let knownHtml = options.content.html
   let isTypedSince = false
@@ -67,6 +70,7 @@ export function useFastDocViewNoteField(options: {
   let selection: NoteRange = options.selected ?? endOfNote()
   /** The selection was made by a triple click, not changed by a key since. */
   let isParagraphClicked = false
+  let isPlainEnter = false
   let hasUnsent = false
   let sendTimer = 0
   /** An edit the service makes is under way: keys and commands wait. */
@@ -85,7 +89,7 @@ export function useFastDocViewNoteField(options: {
   let isClosed = false
   let caretFormat: CaretFormat | null = null
   const caretFormatVersion = ref(0)
-  const sentFormats = createSentFormats(() => drawnParagraphs().map(textOf).join('\n'), () => { caretFormatVersion.value++ })
+  const sentFormats = createSentFormats(() => drawnParagraphs().map((one) => textOf(one)).join('\n'), () => { caretFormatVersion.value++ })
   /** For those the whole note is one text, its paragraphs its lines. */
   const inWholeNote = ({ paragraph, offset }: NotePlace) => ({ block: 0, offset: drawnParagraphs().slice(0, paragraph).reduce((sum, one) => sum + textOf(one).length + 1, offset) })
   const sentAt = ([start, end]: NoteRange) => sentFormats.at(inWholeNote(start), inWholeNote(end))
@@ -93,8 +97,21 @@ export function useFastDocViewNoteField(options: {
 
   function endOfNote(): NoteRange {
     const last = Math.max(0, texts.length - 1)
-    const end = { paragraph: last, offset: texts[last]?.length ?? 0 }
+    const end = endOf(last)
     return [end, end]
+  }
+
+  /** The end of paragraph `index`, behind all that stands there. */
+  function endOf(index: number): NotePlace { return { paragraph: index, offset: texts[index]?.length ?? 0, places: ALL_PLACES } }
+  /** How many things without a letter stand at an offset of paragraph `index`. */
+  function thingsIn(index: number, offset: number): number {
+    const root = rootOf(index)
+    return root ? placesAt(root, offset) : 0
+  }
+  /** Paragraph `index` as it is drawn, where its things count. */
+  function rootOf(index: number): Element | null {
+    const paragraph = drawnParagraphs()[index]
+    return paragraph?.nodeType === Node.ELEMENT_NODE && !lockedText.has(paragraph as Element) ? paragraph as Element : null
   }
 
   // ---- The drawn note and its text ----
@@ -104,16 +121,18 @@ export function useFastDocViewNoteField(options: {
     return [...field.value?.childNodes ?? []].filter((node): node is HTMLElement | Text =>
       node.nodeType === Node.TEXT_NODE ? (node as Text).data !== '' : node.nodeType === Node.ELEMENT_NODE && !(node as Element).hasAttribute(OTHER))
   }
-  function textOf(paragraph: HTMLElement | Text): string {
+  function textOf(paragraph: HTMLElement | Text, withThings = false): string {
     if (paragraph.nodeType === Node.TEXT_NODE) return (paragraph as Text).data
     const element = paragraph as HTMLElement
     const locked = lockedText.get(element)
     if (locked !== undefined) return locked
-    if (!element.querySelector(`br:not([${OWN_BREAK}])`)) return domText(element)
+    const read = (root: Element) => withThings ? textWithThings(root, THING) : domText(root)
+    if (!element.querySelector(`br:not([${OWN_BREAK}])`)) return read(element)
     const copy = element.cloneNode(true) as HTMLElement
     for (const filler of copy.querySelectorAll(`br:not([${OWN_BREAK}])`)) filler.remove()
-    return domText(copy)
+    return read(copy)
   }
+  const drawnWithThings = () => drawnParagraphs().map((paragraph) => textOf(paragraph, true))
 
   function draw(content: NoteContent): void {
     const root = field.value
@@ -142,6 +161,7 @@ export function useFastDocViewNoteField(options: {
       paragraph.setAttribute('contenteditable', 'false')
       lockedText.set(paragraph, text)
     })
+    textsWithThings = drawnWithThings()
     options.changed()
   }
 
@@ -157,13 +177,36 @@ export function useFastDocViewNoteField(options: {
     if (paragraphs.length === 0) return null
     if (node === root) {
       const next = [...root.childNodes].slice(offset).find((child) => paragraphs.includes(child as HTMLElement)) as HTMLElement | undefined
-      if (next) return { paragraph: paragraphs.indexOf(next), offset: 0 }
-      return { paragraph: paragraphs.length - 1, offset: textOf(paragraphs[paragraphs.length - 1]!).length }
+      if (next) return { paragraph: paragraphs.indexOf(next), offset: 0, ...(thingsIn(paragraphs.indexOf(next), 0) && { places: 0 }) }
+      const last = paragraphs.length - 1, length = textOf(paragraphs[last]!).length, places = thingsIn(last, length)
+      return { paragraph: last, offset: length, ...(places && { places }) }
     }
     const index = paragraphs.findIndex((paragraph) => paragraph.contains(node))
     if (index < 0) return null
     const paragraph = paragraphs[index]!
-    return { paragraph: index, offset: Math.min(paragraph.nodeType === Node.TEXT_NODE ? offset : domOffset(paragraph, node, offset), textOf(paragraph).length) }
+    if (paragraph.nodeType === Node.TEXT_NODE) return { paragraph: index, offset: Math.min(offset, textOf(paragraph).length) }
+    return { paragraph: index, offset: Math.min(domOffset(paragraph, node, offset), textOf(paragraph).length), ...(!lockedText.has(paragraph as Element) && placesBefore(paragraph as Element, node, offset)) }
+  }
+
+  /** Left / Right over a picture or the like beside the caret (the body's drawnCharacterStepHere). False: the browser's move. */
+  function stepOverThing(isRight: boolean, extend: boolean): boolean {
+    const now = hostWindow.getSelection(), node = now?.focusNode
+    const paragraph = node && drawnParagraphs().find((one) => one.contains(node))
+    if (paragraph?.nodeType !== Node.ELEMENT_NODE || lockedText.has(paragraph as Element) || (!extend && !now!.isCollapsed)) return false
+    const root = paragraph as HTMLElement, forward = isRight !== (hostWindow.getComputedStyle(root).direction === 'rtl')
+    const { anchorNode, anchorOffset } = now!
+    // the browser stops on both sides of the note's number, which is not of the text: from the text's start the step is ours too
+    const overLetter = () => forward && root.querySelector('.note-mark') && domOffset(root, node!, now!.focusOffset) === 0
+      ? deletedFrom({ paragraph: drawnParagraphs().indexOf(root), offset: 0 }, 'deleteContentForward')?.[1] : null
+    const over = placeOverThing(root, node!, now!.focusOffset, forward) ?? overLetter()
+    if (!over || ('paragraph' in over && over.paragraph !== drawnParagraphs().indexOf(root))) {
+      const beyond = placeOverUndrawn(root, node!, now!.focusOffset, forward)
+      if (beyond) now!.setBaseAndExtent(extend ? anchorNode! : beyond.node, extend ? anchorOffset : beyond.offset, beyond.node, beyond.offset)
+      return false
+    }
+    placeCaret(root, over.offset, over.places)
+    if (extend) now!.setBaseAndExtent(anchorNode!, anchorOffset, now!.focusNode!, now!.focusOffset)
+    return true
   }
 
   function readSelection(): NoteRange | null {
@@ -181,16 +224,17 @@ export function useFastDocViewNoteField(options: {
     const startAt = paragraphs[start.paragraph], endAt = paragraphs[end.paragraph]
     const now = hostWindow.getSelection()
     if (!now || startAt?.nodeType !== Node.ELEMENT_NODE || endAt?.nodeType !== Node.ELEMENT_NODE) return
-    placeCaret(endAt as HTMLElement, end.offset)
+    placeCaret(endAt as HTMLElement, end.offset, end.places)
     if (samePlace(start, end) || now.rangeCount === 0) return
     const { startContainer, startOffset } = now.getRangeAt(0)
-    placeCaret(startAt as HTMLElement, start.offset)
+    placeCaret(startAt as HTMLElement, start.offset, start.places)
     now.extend(startContainer, startOffset)
   }
 
   const inNote = (place: NotePlace): NotePlace => {
     const paragraph = Math.min(place.paragraph, Math.max(0, texts.length - 1))
-    return { paragraph, offset: Math.min(place.offset, texts[paragraph]?.length ?? 0) }
+    const offset = Math.min(place.offset, texts[paragraph]?.length ?? 0)
+    return paragraph === place.paragraph && offset === place.offset ? place : { paragraph, offset }
   }
 
   // ---- Edits ----
@@ -246,10 +290,11 @@ export function useFastDocViewNoteField(options: {
     hostWindow.clearTimeout(sendTimer)
     if (!hasUnsent || isBusy || (isComposing && !atClose)) return
     hasUnsent = false
-    const now = drawnParagraphs().map(textOf)
-    const change = noteTextChange(texts, now)
+    const now = drawnWithThings()
+    const change = noteTextChange(textsWithThings, now)
     if (!change) return
-    texts = now
+    textsWithThings = now
+    texts = now.map(withoutThings)
     sendChange(change)
   }
 
@@ -262,7 +307,7 @@ export function useFastDocViewNoteField(options: {
     if (!isBusy && waiting.length === 0) for (const listener of idleListeners.splice(0)) listener()
   }
 
-  /** `work` makes its edit, then the note is drawn from the file with the selection `work` gives. */
+  /** `work` makes its edit, then the note is drawn from the file with the selection `work` gives (of the two texts, a letter for each thing). */
   async function drawAgain(work: () => Promise<NoteRange | ((before: string[], after: string[]) => NoteRange)>): Promise<void> {
     isBusy = true
     try {
@@ -270,13 +315,14 @@ export function useFastDocViewNoteField(options: {
       const content = await options.read()
       if (!content) { if (!isClosed) options.gone(); return }
       await composed      // an IME's text is never drawn over
-      const before = texts
+      const before = textsWithThings
       texts = textsIn(content)
-      const range = typeof next === 'function' ? next(before, texts) : next
-      selection = [inNote(range[0]), inNote(range[1])]
+      const settle = (range: NoteRange) => { selection = [inNote(range[0]), inNote(range[1])] }
+      if (typeof next !== 'function') settle(next)
       if (isClosed) return
       const takesFocus = mayTakeFocus()
       draw(content)
+      if (typeof next === 'function') settle(next(before, textsWithThings))
       if (takesFocus) focus()
     } catch (error) {
       console.error('[FastDocView] editing a note failed', error)
@@ -293,18 +339,26 @@ export function useFastDocViewNoteField(options: {
    */
   function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[]>, drawn: () => void = () => {}): boolean {
     sendTyping()
-    for (const { block, endBlock } of edits.slice(0, 1))
-      for (let index = block; index <= endBlock && index < texts.length; index++)
+    for (const change of edits.slice(0, 1))
+      for (let index = change.block; index <= ('endBlock' in change ? change.endBlock : change.block) && index < texts.length; index++)
         if (isLocked(index)) { showToast(t('notebooks.cannotEditHere')); drawn(); return false }
     const before = selection
     void drawAgain(async () => await options.send(decide ? await decide() : edits) ? after : before).then(drawn)
     return true
   }
 
+  /** An end between the letters of a content control or the like: nothing is typed there, and the user is told. */
+  function isInThing(range: NoteRange): boolean {
+    const isInside = range.some(({ within }) => within !== undefined)
+    if (isInside) showToast(t('notebooks.cannotEditHere'))
+    return isInside
+  }
+
   /** [start, end) becomes `lines`, in the caret's pending format. */
   function replace([start, end]: NoteRange, lines: string[]): void {
+    if (isInThing([start, end])) return
     const pending = caretFormatAt(start)
-    const change = { action: 'replace', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, lines } as const
+    const change = { action: 'replace', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, ...sidesOfRange(start, end), lines } as const
     const caret = changeCaret(change)
     const edits: FastDocViewNoteEdit[] = [change]
     if (pending && lines.length === 1 && lines[0]) edits.push(formatEdit([start, caret], pending.format, pending.clear))
@@ -319,26 +373,49 @@ export function useFastDocViewNoteField(options: {
   /** What Backspace / Delete takes at a caret, null at the note's edge. */
   function deletedFrom(caret: NotePlace, type: string): NoteRange | null {
     const isBackward = type.endsWith('Backward')
+    /** `offset` as the range's other end: what stands there is behind it going back, and not in it either way. */
+    const upTo = (offset: number): NotePlace => {
+      const places = thingsIn(caret.paragraph, offset)
+      return { paragraph: caret.paragraph, offset, ...(places && { places: isBackward ? places : 0 }) }
+    }
     const text = texts[caret.paragraph] ?? ''
     if (isBackward && caret.offset === 0)
-      return caret.paragraph === 0 ? null : [{ paragraph: caret.paragraph - 1, offset: texts[caret.paragraph - 1]!.length }, caret]
+      return caret.paragraph === 0 ? null : [endOf(caret.paragraph - 1), caret]
     if (!isBackward && caret.offset >= text.length)
       return caret.paragraph >= texts.length - 1 ? null : [caret, { paragraph: caret.paragraph + 1, offset: 0 }]
     const isPair = (at: number) => /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(Math.max(0, at), at + 2))
     let offset: number
-    if (/Line/.test(type)) offset = isBackward ? 0 : text.length
-    else if (type.startsWith('deleteWord')) offset = isBackward ? deleteWordLeftFrom(text, caret.offset) : deleteWordRightTo(text, caret.offset)
+    if (/Line/.test(type)) return isBackward ? [{ paragraph: caret.paragraph, offset: 0, ...(thingsIn(caret.paragraph, 0) && { places: 0 }) }, caret] : [caret, endOf(caret.paragraph)]
+    else if (type.startsWith('deleteWord')) return wordDeletedFrom(caret, text, isBackward)
     else offset = isBackward ? caret.offset - (caret.offset > 1 && isPair(caret.offset - 2) ? 2 : 1) : caret.offset + (isPair(caret.offset) ? 2 : 1)
-    const other = { paragraph: caret.paragraph, offset }
-    return isBackward ? [other, caret] : [caret, other]
+    return isBackward ? [upTo(offset), caret] : [caret, upTo(offset)]
+  }
+  /** A word's delete, a picture or the like a word of its own (as the body's: useFastDocViewEditor.ts deleteWordFrom). */
+  function wordDeletedFrom(caret: NotePlace, text: string, isBackward: boolean): NoteRange {
+    const root = rootOf(caret.paragraph), whole = new TextWithThings(text, root ? thingsInText(root) : []), from = whole.indexOf(caret)
+    let edge = isBackward ? deleteWordLeftFrom(whole.text, from) : deleteWordRightTo(whole.text, from)
+    if (whole.thingAt(isBackward ? edge : edge - 1)?.isKept) edge += isBackward ? 1 : -1
+    const to = { paragraph: caret.paragraph, ...whole.placeAt(edge) }
+    return isBackward ? [to, caret] : [caret, to]
+  }
+  /** What a delete key at a caret finds: whether it is a picture or the like, which it takes alone, and the side of what draws nothing there it acts from. */
+  const besideOf = ({ paragraph, offset, places = 0 }: NotePlace, type: string) => {
+    const root = rootOf(paragraph)
+    return root ? deletedBeside(root, offset, places, type.endsWith('Forward'), texts[paragraph]) : { places: 0, isThing: false }
   }
 
   /** An input the browser does not draw. `range`: what it acts on (null: the selection, read when its turn comes). */
   function typeInFile(type: string, data: string, range: NoteRange | null): void {
     sendTyping()
     const at = range ?? selection
-    if (type.startsWith('delete')) {
-      const deleted = samePlace(at[0], at[1]) ? deletedFrom(at[0], type) : at
+    if (type.startsWith('delete') && !/Line/.test(type) && samePlace(at[0], at[1]) && besideOf(at[0], type).isThing) {
+      if (isInThing(at)) return
+      const [{ paragraph, offset }] = at, { places } = besideOf(at[0], type), backward = type.endsWith('Backward')
+      const caret = { paragraph, offset, places: places - (backward ? 1 : 0) }
+      edit([{ action: 'deleteBeside', block: paragraph, offset, placesBefore: places, backward }], [caret, caret])
+    } else if (type.startsWith('delete')) {
+      // (from behind what draws nothing between the caret and the letter: that stays)
+      const from = besideOf(at[0], type).places, deleted = samePlace(at[0], at[1]) ? deletedFrom({ ...at[0], ...(at[0].places !== undefined && !/Line|Word/.test(type) && { places: from }) }, type) : at
       if (deleted) replace(deleted, [''])
     } else if (type === 'insertParagraph') replace(at, ['', ''])
     else if (type === 'insertLineBreak') replace(at, ['\n'])
@@ -348,7 +425,7 @@ export function useFastDocViewNoteField(options: {
   // ---- The field's events ----
 
   function onBeforeInput(event: InputEvent): void {
-    const type = event.inputType
+    const type = pressedInputType(event.inputType, isPlainEnter)
     if (event.isComposing || type === 'insertCompositionText') return      // the IME's own drawing, taken when it ends
     if (type.startsWith('format') || type === 'insertFromPaste' || type === 'insertFromDrop' || type === 'deleteByDrag') { event.preventDefault(); return }
     if (type.startsWith('history')) { event.preventDefault(); undo(type === 'historyRedo'); return }
@@ -362,19 +439,25 @@ export function useFastDocViewNoteField(options: {
     selection = now
     const target = event.getTargetRanges()[0]
     const start = target && placeOf(target.startContainer, target.startOffset), end = target && placeOf(target.endContainer, target.endOffset)
-    const range: NoteRange = start && end ? [start, end] : now
-    if (isDrawnByBrowser(type, range, target)) return
+    // (a delete key beside a picture or the like: that alone, whatever the browser would take with it)
+    const isOfThing = type.startsWith('delete') && samePlace(now[0], now[1]) && !/Line/.test(type) && besideOf(now[0], type).isThing
+    // (beside a box the browser has no place of its own: useFastDocViewEditor.ts onBeforeInput)
+    const isOwn = type !== 'insertReplacementText' && (samePlace(now[0], now[1]) ? !!target?.collapsed && !type.startsWith('delete') : !type.startsWith('delete') || type.startsWith('deleteContent'))
+    const isTakenElsewhere = isOwn && !!start && !!end && !(samePlace(start, now[0]) && samePlace(end, now[1]))
+    const range: NoteRange = start && end && !isOfThing && !isTakenElsewhere ? [start, end] : now
+    if (!isOfThing && !isTakenElsewhere && isDrawnByBrowser(type, range, target)) return
     event.preventDefault()
     typeInFile(type, data, range)
   }
 
   /**
-   * Text typed over [start, end) from the drawn place (node, offset) stands beside a field or meets a link's edge: which of the two
+   * Text typed over [start, end) from the drawn place (node, offset) stands beside a field, a picture or the like, or meets a link's edge: which of the two
    * looks it takes, and that it is outside the link, the service decides.
    */
   function isAtEdge([start, end]: NoteRange, node: Node, offset: number): boolean {
     const paragraph = drawnParagraphs()[start.paragraph]
     if (paragraph?.nodeType !== Node.ELEMENT_NODE) return false
+    if (start.places !== undefined || end.places !== undefined) return true
     const text = textOf(paragraph)
     return text[start.offset - 1] === FIELD_CHARACTER || text[end.offset] === FIELD_CHARACTER
       || meetsLinkEdge(paragraph as Element, node, offset, start.offset, end.offset)
@@ -387,14 +470,14 @@ export function useFastDocViewNoteField(options: {
     const paragraph = drawnParagraphs()[start.paragraph]
     if (paragraph?.nodeType !== Node.ELEMENT_NODE) return false
     const length = textOf(paragraph).length
-    if (length === 0 || (start.offset === 0 && (paragraph as Element).querySelector('.note-mark'))) return false
+    if (length === 0 || start.within !== undefined || end.within !== undefined || (start.offset === 0 && (paragraph as Element).querySelector('.note-mark'))) return false
     if (isInsert && (caretFormatAt(start) || isAtEdge([start, end], target.startContainer, target.startOffset))) return false
     if (!isInsert && (start.offset === end.offset || end.offset - start.offset >= length)) return false
     if (start.offset === end.offset) return true
     const range = hostWindow.document.createRange()
     range.setStart(target.startContainer, target.startOffset)
     range.setEnd(target.endContainer, target.endOffset)
-    return !range.cloneContents().querySelector('[contenteditable="false"]:not(.tab-space)')
+    return !range.cloneContents().querySelector(`[contenteditable="false"]:not(.tab-space), ${PLACE_SELECTOR}`)
   }
 
   function onInput(): void {
@@ -423,7 +506,7 @@ export function useFastDocViewNoteField(options: {
     if (text === undefined || start.paragraph !== end.paragraph || now.length !== texts.length) return null
     const made = text.slice(0, start.offset) + data + text.slice(end.offset)
     if (made === text || !now.every((line, index) => line === (index === start.paragraph ? made : texts[index]))) return null
-    return { action: 'replace', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, lines: [data] }
+    return { action: 'replace', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, ...sidesOfRange(start, end), lines: [data] }
   }
   function onCompositionEnd(event: CompositionEvent): void {
     isComposing = false
@@ -438,13 +521,14 @@ export function useFastDocViewNoteField(options: {
     compositionDone()
     // its selectionchange comes later than a key pressed right after it
     selection = readSelection() ?? selection
-    const now = drawnParagraphs().map(textOf)
-    const change = composedChange(event.data, now) ?? noteTextChange(texts, now)
+    const drawnNow = drawnWithThings(), now = drawnNow.map(withoutThings)
+    const change = composedChange(event.data, now) ?? noteTextChange(textsWithThings, drawnNow)
     if (change) {
-      const start = { paragraph: change.block, offset: change.offset }, caret = changeCaret(change)
+      const start = { paragraph: change.block, offset: change.offset, places: change.placesBefore }, caret = changeCaret(change)
       const pending = caretFormatAt(start)
       const wasEmpty = !texts[change.block]
       texts = now
+      textsWithThings = drawnNow
       // typed where the browser may have put it beside the note's number or a field, in a link, over paragraphs, or in a pending format: drawn from the file
       if (pending || isComposedAtEdge || change.offset === 0 || wasEmpty || change.lines.length > 1 || change.endBlock !== change.block)
         void drawAgain(async () => {
@@ -473,11 +557,17 @@ export function useFastDocViewNoteField(options: {
   useEventListener(field, 'dblclick', (event: MouseEvent) => { selectClickedField(event, hostWindow.getSelection()) })
   useEventListener(field, 'keydown', (event: KeyboardEvent) => {
     isParagraphClicked = false
+    isPlainEnter = isEnterAlone(event)
     if (event.isComposing || event.altKey) return
     const isControl = event.ctrlKey || event.metaKey
     // by the key's place: a Hebrew layout types other letters on these keys
     if (isControl && (event.code === 'KeyZ' || event.code === 'KeyY')) undo(event.code === 'KeyY' || event.shiftKey)
-    else if (event.key === 'Tab' && !isControl) { if (!event.shiftKey) whenIdle(() => typeInFile('insertText', '\t', readSelection())) }
+    else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !isControl) { if (!stepOverThing(event.key === 'ArrowRight', event.shiftKey)) return }
+    else if ((event.key === 'Home' || event.key === 'End') && !isControl) {
+      const caret = hostWindow.getSelection(), locked = caret?.focusNode && field.value?.contains(caret.focusNode) ? paragraphWithLocked(field.value, caret.focusNode) : null
+      if (!locked) return
+      moveToLineEnd(caret!, locked, event.key === 'End', event.shiftKey)
+    } else if (event.key === 'Tab' && !isControl) { if (!event.shiftKey) whenIdle(() => typeInFile('insertText', '\t', readSelection())) }
     else return
     event.preventDefault()
     event.stopPropagation()
@@ -501,8 +591,7 @@ export function useFastDocViewNoteField(options: {
         const told = await options.undo(redo, steps)
         if (told) return told
         return (before, after) => {
-          const change = noteTextChange(before, after)
-          const caret = change && changeCaret(change)
+          const caret = placeAfterChange(before, after)
           return caret ? [caret, caret] : kept
         }
       })
@@ -522,7 +611,7 @@ export function useFastDocViewNoteField(options: {
   function commandSelection(): NoteRange {
     const [start, end] = selectionNow()
     if (!isParagraphClicked || end.offset > 0 || end.paragraph <= start.paragraph) return selection
-    return [start, { paragraph: end.paragraph - 1, offset: texts[end.paragraph - 1]!.length }]
+    return [start, endOf(end.paragraph - 1)]
   }
 
   const caretFormatAt = (at: NotePlace) => caretFormat && samePlace(caretFormat.at, at) ? caretFormat : null
@@ -560,6 +649,7 @@ export function useFastDocViewNoteField(options: {
   /** Resolves with where the pasted text starts and ends, null when it was refused. */
   function paste(range: NoteRange, lines: string[], paragraphs?: FastDocViewPastedParagraph[]): Promise<NoteRange | null> {
     return new Promise((resolve) => inTurn(range, (at) => {
+      if (isInThing(at)) { resolve(null); return }
       const { edits, caret } = notePasteEdits(at[0], at[1], lines, paragraphs)
       sendTyping()
       if (!edit([...edits], [caret, caret])) { resolve(null); return }
@@ -569,8 +659,9 @@ export function useFastDocViewNoteField(options: {
   /** A field in place of `range`, the caret after it (one character of the text). */
   function insertField(range: NoteRange, fieldCode: string, fieldResult: string): void {
     inTurn(range, ([start, end]) => {
+      if (isInThing([start, end])) return
       const after = { paragraph: start.paragraph, offset: start.offset + 1 }
-      edit([{ action: 'insertField', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, fieldCode, fieldResult }], [after, after])
+      edit([{ action: 'insertField', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, ...sidesOfRange(start, end), fieldCode, fieldResult }], [after, after])
     })
   }
   /** The selection to the clipboard (the browser's copy), and out of the note. */
@@ -616,8 +707,8 @@ export function useFastDocViewNoteField(options: {
     /** `replaced` characters after the caret become `text`: one edit, the caret after it (an inline suggestion accepted). */
     replaceAtCaret: (skip: number, replaced: number, text: string) => whenIdle(() => {
       const [caret] = selectionNow()
-      const start = { paragraph: caret.paragraph, offset: caret.offset + skip }
-      replace([start, { paragraph: start.paragraph, offset: start.offset + replaced }], [text])
+      const start = skip ? { paragraph: caret.paragraph, offset: caret.offset + skip } : caret
+      replace([start, replaced ? { paragraph: start.paragraph, offset: start.offset + replaced } : start], [text])
     }),
     selection: commandSelection,
     caretFormatVersion,

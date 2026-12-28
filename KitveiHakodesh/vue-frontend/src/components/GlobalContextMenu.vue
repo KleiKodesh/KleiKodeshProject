@@ -20,8 +20,8 @@ import { useEventListener } from '@vueuse/core'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import SelectionToolbar from '@/components/SelectionToolbar.vue'
 import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsInUse } from '@/composables/copyOptions'
 import { pasteIntoWord } from '@/webview-host/bridge'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { wrapRtlHtml, htmlToPlainText } from '@/composables/useLineCopy'
 import { useI18n } from 'vue-i18n'
@@ -30,8 +30,6 @@ import { logged } from '@/utils/errorLog'
 const hostWindow = useHostWindow()
 
 const { t } = useI18n()
-
-const settingsStore = useSettingsStore()
 
 const menuRef = ref<InstanceType<typeof ContextMenu> | null>(null)
 
@@ -77,7 +75,7 @@ const items = computed<ContextMenuItem[]>(() => [
 // and wins; editable fields keep their native copy untouched.
 useEventListener(hostWindow.document, 'copy', (event: ClipboardEvent) => {
   if (event.defaultPrevented) return // a scoped copy handler already wrote the payload
-  const flags = settingsStore.copyCleanFlags
+  const flags = copyOptionsInUse().copyCleanFlags
   if (!flags) return // native copy is fine as-is
 
   const target = event.target as HTMLElement | null

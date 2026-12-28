@@ -4,6 +4,7 @@
  * `FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE` (where a block's typed text starts), and every part drawn rather than typed is
  * marked contenteditable="false" - the library's (in the block HTML) and the DOM the directives add (tab spans).
  */
+import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 
 /** On a block's text element when the view is editable: the root of that block's typed text. */
 export const FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE = 'data-fast-doc-view-text-root'
@@ -48,6 +49,8 @@ export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
   // the header rows a page repeats over a table cut by the page before: a copy (pagedFlow.ts repeatHeaderOverCut)
   '.paged-repeated-header',
   `.${GHOST_TEXT_CLASS}`,
+  // what has a place of its own and no letter: nothing is typed in it; the second, the rest of one a page break cuts (pagedFlow.ts liftBreak)
+  PLACE_SELECTOR, '[data-paged-of-place]',
 ].join(',')
 
 /** Marks every `selector` match inside `root` contenteditable="false" when `root` is an editable block's text root. */
@@ -108,3 +111,10 @@ export function selectClickedField(event: MouseEvent, selection: Selection | nul
   selection.setBaseAndExtent(parent, at, parent, at + 1)
   return true
 }
+
+/**
+ * What the key pressed asks for. Beside a part that is not typed in (a picture) Chromium takes the caret for one in plain text and gives Enter as a line break
+ * (editor_command.cc: insertNewline makes a paragraph only where the selection's node is richly editable); Enter is a paragraph wherever the caret is, Shift+Enter a break.
+ */
+export const pressedInputType = (type: string, isPlainEnter: boolean): string => type === 'insertLineBreak' && isPlainEnter ? 'insertParagraph' : type
+export const isEnterAlone = (event: KeyboardEvent): boolean => event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey

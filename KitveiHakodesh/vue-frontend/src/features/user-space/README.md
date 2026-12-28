@@ -4,7 +4,7 @@ UserSpace (אזור אישי): the user's own catalog, built from folders they a
 
 **Only the roots are stored** (`stores/userSpaceStore.ts`, IDB `app-user-space`). Everything under a root is read when opened: a catalog root is filled one folder at a time from Core like the catalog page (`getCategoryContents`; a category root's title and count via `getCategoryChain`; book details per rendered row), never the whole catalog; a computer root is filled one level at a time from the service (`listLocalFolder` → Core `LocalFolderListing`, openable files only).
 
-**UserSpacePage.vue** - the catalog page's shape: `BookCatalogTitleBar` and the four catalog views (list / cards / tiles / tree), with its own view setting (`settingsStore.userSpaceView`). Add buttons sit in the bar's `actions` slot; remove shows while the path is inside a root (flat views).
+**UserSpacePage.vue** - the catalog page's shape: `BookCatalogTitleBar` and the four catalog views (list / cards / tiles / tree), with its own view setting (`settingsStore.userSpaceView`). Add buttons sit in the bar's `actions` slot; an "Add folder" item (`addItem`, drawn by each view as one of its own items) closes the root list and opens the computer folder picker; remove shows while the path is inside a root (flat views).
 
 **useUserSpace.ts** - builds the catalog-shaped tree (computer folders are `CategoryNode`s with `files`), the browse path, and lazy loading of catalog and computer folders alike (`ensureLoaded`, called on enter and on the tree's `expandFolder`). The picker (UserSpaceCatalogPicker) also loads each catalog folder when entered; a whole-catalog root searches as the top-level ids from `getCategoryContents(null)`.
 

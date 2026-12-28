@@ -53,10 +53,10 @@ const LINK_STYLE = 'color:var(--accent-color,#0078d4);text-decoration:none'
  * reference reads and pastes the same way wherever it came from.
  *
  * `text` is plain text and is escaped here — callers pass a title, not markup.
- * `href` comes from buildLineLink, i.e. two numbers, so it needs no escaping.
+ * `href` is one of utils/appDeepLink's links: numbers joined by '&', the only character to escape.
  */
 export function appLinkHtml(text: string, href: string): string {
-  return `<a href="${href}" style="${LINK_STYLE}">${escapeHtml(text)}</a>`
+  return `<a href="${href.replace(/&/g, '&amp;')}" style="${LINK_STYLE}">${escapeHtml(text)}</a>`
 }
 
 /** `'['` → `[` — inline custom properties keep their CSS quotes. */
