@@ -61,7 +61,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   }
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
-    drawLocally: vi.fn(), redrawFromFile: vi.fn(), takeBackDrawnDelete: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
+    drawLocally: vi.fn(), redrawFromFile: vi.fn(), takeBackDrawn: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
   const scope = effectScope()
@@ -271,7 +271,7 @@ describe('a cut over paragraphs the page draws', () => {
     t.editor.cutSelection()
     await t.settled()
     expect([t.written, t.edits]).toEqual([[], []])
-    expect(t.fastDocument.takeBackDrawnDelete.mock.calls).toEqual([[0, 1, 1, ['ne', 'tw']]])
+    expect(t.fastDocument.takeBackDrawn.mock.calls).toEqual([[0, 1, 0, { replaced: { offset: 1, endBlock: 0, endOffset: 1, lines: ['ne', 'tw'] } }]])
     expect(t.session.reloadAll).not.toHaveBeenCalled()
     expect(showToast).toHaveBeenCalledTimes(1)
   })

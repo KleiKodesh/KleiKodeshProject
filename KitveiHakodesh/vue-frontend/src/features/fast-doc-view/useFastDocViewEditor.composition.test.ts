@@ -2354,6 +2354,8 @@ describe('an Enter the page drew, refused', () => {
       await t.idle()
       expect(t.file()).toEqual(['אב', '1234'])
       expect(t.caret()).toEqual({ block: 1, offset: 3 })
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      expect(vi.mocked(showToast).mock.calls.map(([text]) => text).slice(1)).toEqual([expect.stringMatching(enters === 1 ? /אחת/ : /^2 /)])      // the refusal, then the skipped ones: never silently
     })
 })
 

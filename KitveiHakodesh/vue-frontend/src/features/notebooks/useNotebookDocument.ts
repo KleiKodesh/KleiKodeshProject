@@ -59,7 +59,8 @@ export interface NotebookLocation {
 }
 
 /** An edit the view drew itself: the paragraph's new text (typing); `origin` names the drawing view to the copy's holders. */
-export interface NotebookDrawnEdit { text?: string; origin?: unknown }
+/** `takeBack`: the edit failed and the file is as it was: true when the view took back what it drew, so that its next edits are made (FastDocViewEditingSession.edit). */
+export interface NotebookDrawnEdit { text?: string; origin?: unknown; takeBack?: () => boolean }
 
 /** A typing edit not sent: an earlier one failed, so its offsets count text the file does not hold (the page redraws). */
 export class NotebookTypingSkipped extends FastDocViewEditSkipped {}
@@ -861,11 +862,17 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         }
         if (drawn) {
           editsLost++
-          view.failed = true
           paragraphTexts.clear()
         }
         // skipped, or its text changed before its turn: the file is as it was (not sent, or refused and, the file opened again, not sent once more)
-        if (!(error instanceof NotebookTypingSkipped || error instanceof FastDocViewTextChanged)) await tellIfChanged()
+        const isSent = !(error instanceof NotebookTypingSkipped || error instanceof FastDocViewTextChanged)
+        // (failed from now on: a view drawn again meanwhile is the one the user sees)
+        if (drawn) view.failed = true
+        const isAsItWas = isSent && await tellIfChanged()
+        if (drawn && isAsItWas && view.failed && drawn.takeBack?.()) {
+          view.failed = false
+          throw new FastDocViewDrawnEditTakenBack(error)
+        }
         throw error
       } finally {
         editsWaiting.value--
@@ -881,12 +888,13 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
   /**
    * An edit failed: the service may have changed the copy before it did, and says so by its version. That not known either: the views read
    * what they show again, and the reply tells them (useFastDocViewDocument.ts whenTold); one whose drawn edit failed is drawn again by its editor.
+   * True: the file is as it was before the edit.
    */
-  async function tellIfChanged(): Promise<void> {
-    if (!copy) return
+  async function tellIfChanged(): Promise<boolean> {
+    if (!copy) return false
     try {
       const { version, blockCount: count } = await fastDocViewEdit(copy.documentId, { action: 'flush' })
-      if (version === copy.summary.version) return
+      if (version === copy.summary.version) return true
       paragraphTexts.clear()
       copy.noteContentChanged({ kind: 'all', version, blockCount: count })
     } catch (error) {
@@ -894,6 +902,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       paragraphTexts.clear()
       await reloadBlocks(caughtUp([...views].filter((view) => !view.failed)))
     }
+    return false
   }
 
   /**

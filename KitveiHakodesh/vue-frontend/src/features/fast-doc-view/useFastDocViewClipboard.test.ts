@@ -19,8 +19,9 @@ function mounted() {
   const editor = {
     pasteContent: async (lines: string[], paragraphs?: unknown[]) => { pastes.push({ lines, paragraphs }); return [{ block: 0, offset: 0 }, { block: 0, offset: 1 }] },
   }
-  const scope = effectScope(), version = ref(0)
-  const clipboard = scope.run(() => useFastDocViewClipboard({ editor: editor as never, formatting: {} as never, host: ref(host), contentVersion: () => version.value }))!
+  const scope = effectScope()
+  let edited = () => {}
+  const clipboard = scope.run(() => useFastDocViewClipboard({ editor: editor as never, formatting: {} as never, host: ref(host), onEdited: (listener) => { edited = listener } }))!
   /** A paste event holding these types, as Ctrl+V gives it; `files`: a picture's file (a screenshot). */
   const paste = async (data: Record<string, string>, files = false) => {
     const event = new Event('paste', { bubbles: true, cancelable: true })
@@ -29,7 +30,7 @@ function mounted() {
     for (let i = 0; i < 5; i++) await nextTick()
     return event
   }
-  return { clipboard, pastes, paste, host, version, stop: () => { scope.stop(); host.remove() } }
+  return { clipboard, pastes, paste, host, edited: () => edited(), stop: () => { scope.stop(); host.remove() } }
 }
 
 const PICTURE = '<html><body><!--StartFragment--><img src="https://example.org/a.png"><!--EndFragment--></body></html>'
@@ -126,9 +127,20 @@ describe('the paste options button and the next key', () => {
     expect(page.clipboard.optionsShown.value).toBe(true)      // nothing drawn in the key: the undo's answer is not held back
     page.clipboard.changeOption('textOnly')
     expect(page.pastes).toHaveLength(1)
-    page.version.value++
+    page.edited()
     await nextTick()
     expect([page.clipboard.optionsShown.value, page.clipboard.optionsAnchor.value]).toEqual([false, null])
+    page.stop()
+  })
+
+  it('an edit made by no key (an undo from the ribbon, another window): gone, and choosing an option then undoes nothing', async () => {
+    const page = mounted()
+    await page.paste(RICH)
+    page.clipboard.optionsAnchor.value = { x: 1, y: 1 }
+    page.edited()
+    expect([page.clipboard.lastPaste.value, page.clipboard.optionsShown.value]).toEqual([null, false])
+    page.clipboard.changeOption('textOnly')      // (its editor has no undo: calling it would throw)
+    expect(page.pastes).toHaveLength(1)
     page.stop()
   })
 

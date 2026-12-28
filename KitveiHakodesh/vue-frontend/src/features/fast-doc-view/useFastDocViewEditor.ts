@@ -146,7 +146,7 @@ interface ShownParagraph { block: number; html: string; isListed: boolean; from:
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'drawFormatLocally' | 'redrawFromFile' | 'takeBackDrawnDelete' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'drawFormatLocally' | 'redrawFromFile' | 'takeBackDrawn' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -355,10 +355,10 @@ export function useFastDocViewEditor(options: {
     else selection.collapseToStart()
   }
   const tellKeysLost = useDebounceFn(() => { if (keysLost) tellKeysDropped(keysLost); keysLost = 0 }, 100)
-  /** A key pressed before the refusal is not carried out; told, but for a held key's repeats. */
-  function noteKeyLost(isRepeat: boolean): void {
-    if (isRepeat) return
-    keysLost++
+  /** A key pressed before the refusal is not carried out (`count`: that many letters); told, but for a held key's repeats that type nothing. */
+  function noteKeyLost(isRepeat: boolean, count = 1): void {
+    if (isRepeat || count === 0) return
+    keysLost += count
     void tellKeysLost()
   }
   /** A key's work, not done when an edit asked for before it was refused meanwhile. */
@@ -1112,14 +1112,14 @@ export function useFastDocViewEditor(options: {
     let sent: Promise<FastDocViewEditResult>
     try {
       sent = editHere({ action: 'text', block, ...change, continuesUndoStep: continuesUndoStep && !redraw },
-        redraw ? undefined : { text, origin: fastDocument.origin }, { ownTyping: true, isInRow: redraw, opens })
+        redraw ? undefined : { text, origin: fastDocument.origin, takeBack: takeBackTyping(sentText.slice(change.offset, change.offset + change.length)) }, { ownTyping: true, isInRow: redraw, opens })
     } catch (error) {
       sent = Promise.reject(error)
     }
     sent.then(() => { landed(); releaseSent(held) }, (error) => {
       landed()
       releaseSent(held)
-      drawnEditFailed(error)
+      drawnEditFailed(error, lettersOf(change))
     }).catch((error) => console.error('[FastDocView] after a typed edit was saved, releasing its row failed', { block, error }))
   }
 
@@ -1169,17 +1169,60 @@ export function useFastDocViewEditor(options: {
     }).finally(() => { drawingAgain = null })
   }
 
-  /** A drawn edit failed: the page shows what the file does not hold; drawn from the file again. */
-  function drawnEditFailed(error: unknown): void {
+  /** What a change of text not made is counted as when the user is told: its letters, a deletion as one. */
+  const lettersOf = ({ text }: FastDocViewTextChange) => text.length || 1
+  /** Takes back a drawn edit that was not made, in its turn, told where it is by then (FastDocViewDocument.takeBackDrawn); false: not known how. */
+  type TakeBack = (action: FastDocViewEditAction) => boolean
+  /** Typing over `was`. */
+  const takeBackTyping = (was: string): TakeBack => (action) => {
+    if (action.action !== 'text') return false
+    const { block, offset, text } = action
+    fastDocument.takeBackDrawn(block, block, block, { textChange: { offset, length: text.length, text: was } })
+    return true
+  }
+  /** Typing whose place in its paragraph is not known any more: what was typed there after it is refused as well, and told; that in other paragraphs is made. */
+  const takeBackLost: TakeBack = (action) => {
+    if (action.action !== 'text') return false
+    fastDocument.takeBackDrawn(action.block, action.block, action.block, {})
+    return true
+  }
+  /** A delete over paragraphs, or a letter typed over them: `from` and `to` what it took of the first and the last. */
+  const takeBackDelete = (from: string, to: string): TakeBack => (action) => {
+    if (action.action !== 'replace') return false
+    const { block, offset, endBlock, lines } = action
+    fastDocument.takeBackDrawn(block, endBlock, block, { replaced: { offset, endBlock: block, endOffset: offset + lines[0]!.length, lines: [from, ...Array<string>(endBlock - block - 1).fill(''), to] } })
+    return true
+  }
+  const takeBackSplit: TakeBack = (action) => {
+    if (action.action !== 'split') return false
+    const { block, offset } = action
+    fastDocument.takeBackDrawn(block, block, block + 1, { replaced: { offset, endBlock: block + 1, endOffset: 0, lines: [''] } })
+    return true
+  }
+  /** A join at `offset`: what was typed there since goes where the caret was, the second paragraph's start, or before a Delete (`next`: that paragraph's first letter) the first one's end. */
+  const takeBackJoin = (offset: number, next: string, between: number): TakeBack => ({ action, block }: FastDocViewEditAction & { block?: number }) => {
+    if (action !== 'join' || block === undefined) return false
+    // (with markup between the two, where the second one's text went is not told by one change: what was typed there is refused and told, the rest is made)
+    fastDocument.takeBackDrawn(block, block + 1 + between, block + between, between > 0 ? {} : { replaced: { offset, endBlock: block, endOffset: offset + next.length, lines: ['', next] } })
+    return true
+  }
+
+  /** A drawn edit failed: the page shows what the file does not hold; drawn from the file again. `count`: what it is counted as, when it was not made because of one before it. */
+  function drawnEditFailed(error: unknown, count = 1): void {
     // after a failed one the owner skips the rest until the page is drawn from the file: that runs, or it failed and is tried again
-    if (error instanceof FastDocViewEditSkipped) return drawAgain()
+    if (error instanceof FastDocViewEditSkipped) {
+      noteKeyLost(false, count)
+      return drawAgain()
+    }
     if (error instanceof FastDocViewDrawnEditTakenBack) {
-      console.error('[FastDocView] an edit could not be saved', error.cause)
+      isHeldOff = true
+      console[isRefusal(error.cause) ? 'warn' : 'error']('[FastDocView] an edit could not be saved', error.cause)
       showToast(failureText(error.cause, t), { variant: 'error', duration: 6000 })
       return
     }
     noteRefused()      // the keys that wait behind it were typed in what it drew
     console[isRefusal(error) ? 'warn' : 'error']('[FastDocView] an edit could not be saved', error)
+    if (typing && typing.text !== typing.sentText) noteKeyLost(false, lettersOf(typedChange(typing)))
     typing = null
     typedRootDirty()
     sentInFlight.allUnknown()        // drawn from the file again: the flights still out land later (and go then)
@@ -1416,7 +1459,7 @@ export function useFastDocViewEditor(options: {
     if (input.refusals !== undefined && input.refusals !== refusals) {
       if (input.cut) waiting.delete(input.cut)
       input.onTaken?.()
-      noteKeyLost(!!input.isRepeat)
+      noteKeyLost(!!input.isRepeat && input.type !== 'insertText')
       return
     }
     const outer = pressedAt
@@ -1731,16 +1774,17 @@ export function useFastDocViewEditor(options: {
    * come back marked as its own (onSpliced `own`), told apart from another view's without a flag held across an await.
    * `opens`: session.opens when its place was chosen: the file opened again since (another program saved it), it takes no text there.
    */
-  function editHere(action: FastDocViewEditAction, drawn?: Parameters<typeof session.edit>[1],
+  function editHere(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: TakeBack },
                     { ownTyping = false, isInRow = !drawn && running?.word?.drawnIn !== undefined, moves = running?.moves, joinedAt, opens = drawn ? opensNow() : workOpens ?? opensNow(), isChanged = () => false, beforeEdit }: { beforeEdit?: FastDocViewBeforeEdit; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
     // any edit but the page's own typing changes the typed row's truth other than the drawing did: read it again
     if (!ownTyping) typedRootDirty()
     const sent: SentEdit = { action, isShown: !!drawn || ownTyping, isInRow, word: running?.word, moves, joinedAt, isLost: false, given: opensNow() }
     sentEdits.add(sent)
+    const takeBack = drawn?.takeBack
     let edited: Promise<FastDocViewEditResult>
     try {
       // its turn: moved no more (asked again when the file was opened again: the same edit, for text of the old file none)
-      edited = session.edit(action, drawn, fastDocument.origin, () => {
+      edited = session.edit(action, drawn && { ...drawn, takeBack: takeBack && (() => !sent.isAllChanged && opensNow() === sent.given && (sent.isLost ? takeBackLost : takeBack)(sent.action)) }, fastDocument.origin, () => {
         sentEdits.delete(sent)
         if (isChanged() || (isForText(sent.action) && opensNow() !== opens)) return null
         // (the file opened again since it was given is that change: what is put in at a caret the owner checks, isForText)
@@ -1808,6 +1852,7 @@ export function useFastDocViewEditor(options: {
     let caret: Place
     let joinedAt: Place | undefined
     let action: FastDocViewEditAction
+    let takeBack: TakeBack | undefined
     if (type === 'insertParagraph') {
       const halves = splitDrawnParagraph(firstElement, start.offset)
       if (!halves) return false
@@ -1815,6 +1860,7 @@ export function useFastDocViewEditor(options: {
       session.drawLocally(first, 1, 2, [[first, firstText.slice(0, start.offset)], [first + 1, firstText.slice(start.offset)]])
       action = { action: 'split', block: first, offset: start.offset }
       caret = { block: first + 1, offset: 0 }
+      takeBack = takeBackSplit
     } else {
       const joined = joinDrawnParagraphs(firstElement, secondElement)
       if (joined === null) return false
@@ -1832,15 +1878,16 @@ export function useFastDocViewEditor(options: {
       action = { action: 'join', block: first }
       caret = { block: first, offset: firstText.length }
       joinedAt = { block: second, offset: firstText.length }
+      takeBack = takeBackJoin(firstText.length, type === 'deleteContentForward' ? secondText.slice(0, 1) : '', between.length)
     }
     // keys typed from now wait for the caret in its row (counted at once, before the row mounts)
     caretAfterDrawnEdit(caret, sent)
-    sendDrawn(action, joinedAt)
+    sendDrawn(action, takeBack, joinedAt)
     joinLast = null
     return true
   }
 
-  function sendDrawn(action: FastDocViewEditAction, joinedAt?: Place, beforeEdit?: FastDocViewBeforeEdit): void {
+  function sendDrawn(action: FastDocViewEditAction, takeBack?: TakeBack, joinedAt?: Place, beforeEdit?: FastDocViewBeforeEdit): void {
     // where the caret goes if it is refused: the page shows what was before it then (a split's offset; what was joined, at its seam)
     const place = joinedAt ?? ('block' in action ? { block: action.block, offset: 'offset' in action ? action.offset : 0 } : null)
     const undrawn: WaitingRange = { places: place && [{ ...placeOnly(place), inModel: true }, { ...placeOnly(place), inModel: true }], isLoose: true }
@@ -1848,7 +1895,7 @@ export function useFastDocViewEditor(options: {
     waiting.add(undrawn)
     let sent: Promise<unknown>
     try {
-      sent = editHere(action, { origin: fastDocument.origin }, { joinedAt, beforeEdit })
+      sent = editHere(action, { origin: fastDocument.origin, takeBack }, { joinedAt, beforeEdit })
     } catch (error) {
       sent = Promise.reject(error)
     }
@@ -1879,7 +1926,7 @@ export function useFastDocViewEditor(options: {
     fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
     session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + typed + endText.slice(end.offset)]])
     caretAfterDrawnEdit({ block: start.block, offset: start.offset + typed.length })
-    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [typed], ofSelection: true }, undefined, beforeEdit)
+    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [typed], ofSelection: true }, takeBackDelete(startText.slice(start.offset), endText.slice(0, end.offset)), undefined, beforeEdit)
     return true
   }
 
@@ -2308,7 +2355,10 @@ export function useFastDocViewEditor(options: {
       for (const sent of sentEdits) {
         const { action } = sent, moved = movedAction(splice, action)
         if (moved) sent.action = moved
-        else sent.isLost = true
+        else {
+          sent.isLost = true
+          if (action.action === 'text') sent.action = { ...action, block: movedBlock(splice, action.block) }      // (its paragraph, for taking it back)
+        }
         const { joinedAt } = sent
         if (joinedAt && 'block' in action)
           sent.joinedAt = { block: movedBlock(splice, joinedAt.block), offset: followedPlace(splice, { block: action.block, offset: joinedAt.offset })?.offset ?? joinedAt.offset }
@@ -4436,7 +4486,7 @@ export function useFastDocViewEditor(options: {
         if (opensNow() !== opens) throw error      // (another file: where the text was is not known)
         // Not copied, so not cut: the text back before what was typed since, all of which is made (text is never lost by it). Neither editor has a source for this:
         // LibreOffice deletes all the same (swdtflvr.cxx SwTransferable::Cut; transfer.cxx CopyToClipboard drops the error), VS Code is not told (textAreaEditContextInput.ts onCut).
-        fastDocument.takeBackDrawnDelete(block, endBlock, offset, [from, ...Array<string>(endBlock - block - 1).fill(''), to])
+        takeBackDelete(from, to)(action)
         throw new FastDocViewDrawnEditTakenBack(error)
       }
     }
@@ -5235,7 +5285,7 @@ export function useFastDocViewEditor(options: {
           if (input.word) input.onTaken?.()
         }
         const places = modelRangeFor(moves) ?? asked
-        const typed = await typeClosingKeys(keys.filter((input) => !isLost(input)), places, keys.filter((input) => isLost(input) && !input.isRepeat).length)
+        const typed = await typeClosingKeys(keys.filter((input) => !isLost(input)), places, keys.filter((input) => isLost(input) && !(input.isRepeat && input.type !== 'insertText')).length)
         lost += typed.lost
         if (isLast && lost) tellKeysDropped(lost)      // one total
         const at = typed.caret

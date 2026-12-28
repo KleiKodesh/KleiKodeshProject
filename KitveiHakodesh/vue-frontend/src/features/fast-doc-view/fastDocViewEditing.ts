@@ -23,7 +23,8 @@ export interface FastDocViewEditingSession {
   /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
   /** `madeBy`: the document view whose editor made the edit (drawn or not): its holders tell their own splices from others'. */
   /** `atTurn`: asked for the edit to make when its turn comes, after the edits queued before (another view's too); null: none, the edit fails (FastDocViewTextChanged). Asked again when the file was opened again. */
-  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, beforeEdit?: FastDocViewBeforeEdit): Promise<FastDocViewEditResult>
+  /** `drawn.takeBack`: asked in its turn when a drawn edit failed and the file is as it was: true, the page took it back and the edits after it are made; else they are skipped. */
+  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: () => boolean }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, beforeEdit?: FastDocViewBeforeEdit): Promise<FastDocViewEditResult>
   /** How many times the file was opened again: a place chosen at another count may be other text now (another program saved the file). */
   opens?(): number
   /** The page drew an Enter, a join or a delete over paragraphs: `removed` blocks from `first` became `added`, with the paragraph texts it now knows there (by block). */

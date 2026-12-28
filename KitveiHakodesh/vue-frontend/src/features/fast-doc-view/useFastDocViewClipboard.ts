@@ -72,8 +72,8 @@ export function useFastDocViewClipboard(options: {
   formatting: FastDocViewFormatting
   /** The editing host (the scroller's viewport). */
   host: Ref<HTMLElement | null>
-  /** Changes with every change of the text drawn. */
-  contentVersion: () => number
+  /** Has `listener` told of every edit made, an undo too, whoever made it, when it is drawn; not of letters drawn in their key. */
+  onEdited: (listener: () => void) => void
 }) {
   const { editor, formatting, host } = options
   const hostWindow = useHostWindow()
@@ -148,7 +148,8 @@ export function useFastDocViewClipboard(options: {
     isLeaving.value = withUndo && !!optionsAnchor.value
     if (!isLeaving.value) optionsAnchor.value = null
   }
-  watch(options.contentVersion, () => { if (isLeaving.value) dismissOptions() })
+  // (an undo from the ribbon, another window's edit: an option chosen after it would undo that, not the paste. The paste's own edits are told before it is the last paste)
+  options.onEdited(() => { if (lastPaste.value || isLeaving.value) dismissOptions() })
 
   /** The caret after the paste (the editor puts it at the paste's end once drawn): the button is placed there. */
   let placing = 0
