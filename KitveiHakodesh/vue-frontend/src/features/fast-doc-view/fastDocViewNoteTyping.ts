@@ -53,7 +53,7 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
     clearFormatting: (to: Target, resetParagraphs: boolean) =>
       on(to, (field, range) => field.clearFormatting(range, resetParagraphs), () => editor.clearFormatting(to, resetParagraphs)),
     applyParagraphFormat: (to: Target, ...[format, drawnAs]: Parameters<Editor['applyParagraphFormat']> extends [unknown, ...infer Rest] ? Rest : never) =>
-      on(to, (field, range) => field.applyParagraphFormat(range, typeof format === 'function' ? (start) => format(toPlace(start)) : format), () => editor.applyParagraphFormat(to, format, drawnAs)),
+      on(to, (field, range) => field.applyParagraphFormat(range, format), () => editor.applyParagraphFormat(to, format, drawnAs)),
     // not in a note: a style, a sort, a table, another note
     applyParagraphStyle: (...edit: Parameters<Editor['applyParagraphStyle']>) => on(edit[0], refused, () => editor.applyParagraphStyle(...edit)),
     createParagraphStyle: (...edit: Parameters<Editor['createParagraphStyle']>) => on(edit[0], refused, () => editor.createParagraphStyle(...edit)),

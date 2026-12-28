@@ -1317,7 +1317,7 @@ export function useFastDocViewEditor(options: {
     }
     const kind: TypingKind | null =
       type === 'insertText' ? 'insert'
-        : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' ? 'delete'
+        : type === 'deleteContentBackward' || type === 'deleteContentForward' || type === 'deleteWordBackward' || type === 'deleteWordForward' || type === 'deleteByCut' ? 'delete'
           : null
     if (!kind || /[\r\n]/.test(text)) return refuse('not typing')
     // a caret right after a note's reference mark: the model types before the mark, the browser would type after it -
@@ -1366,7 +1366,8 @@ export function useFastDocViewEditor(options: {
     // the key applied to the typed text now (the browser draws it; the text sent is this one)
     const typed = typing
     typed.text = typed.text.slice(0, start.offset) + (kind === 'insert' ? text : '') + typed.text.slice(end.offset)
-    lastTyping = { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
+    // (a cut is a step closed on both sides: cursorDeleteOperations.ts DeleteOperations.cut)
+    lastTyping = type === 'deleteByCut' ? null : { block, kind, caret: start.offset, endsWithSpace: kind === 'insert' && /\s$/.test(text) }
     // where this key leaves the caret in the typed text (the model's caret while the typing is the paragraph's truth)
     typedCaret = { block, offset: kind === 'insert' ? start.offset + text.length : Math.min(start.offset, end.offset) }
     typing.caret = typedCaret.offset
@@ -4421,6 +4422,22 @@ export function useFastDocViewEditor(options: {
     queue({ type: 'action', data: null, cut, action: make, refusals })
   }
 
+  /**
+   * The menu's cut where Ctrl+X is the browser's (`isBrowsersToCopy`, nothing waiting), drawn in the press as the key's: false when it is not. VS Code's cut command
+   * the same (clipboard.ts registerExecCommandImpl): execCommand('copy'), then the editor's own cut. Not execCommand('cut'): for a script's, Chromium asks no
+   * beforeinput and deletes from the drawing itself (clipboard_commands.cc ClipboardCommands::ExecuteCut). The delete is what it does for the key after the copy.
+   */
+  function cutAsKey(): boolean {
+    const places = selectionPlaces(false)
+    if (!host.value || startPending || awaitingCaret > 0 || replay.pending || pendingInputs > 0 || !places || samePlace(...places) || !isBrowsersToCopy(true)) return false
+    const { document } = hostWindow
+    if (document.activeElement !== host.value) host.value.focus({ preventScroll: true })
+    if (!document.execCommand('copy')) { showToast(t('fastDocView.copyFailed')); return true }      // (nothing is deleted that the clipboard does not hold)
+    const { InputEvent } = hostWindow as unknown as typeof globalThis
+    if (host.value.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteByCut', bubbles: true, cancelable: true }))) document.execCommand('delete')
+    return true
+  }
+
   /** The work of a key over a virtual selection: refused, it is selected again. */
   function keptSelected(selected: VirtualSelection | null, keyWork: () => Promise<Place | null>): () => Promise<Place | null> {
     const acts = userActs, presses = windowPresses
@@ -5694,7 +5711,7 @@ export function useFastDocViewEditor(options: {
    * selection go back where they were (refused or not). `decide`: awaited in that turn, before the action is made.
    */
   function applyFormatEdit(target: CapturedSelection | null, makeAction: (start: Place, end: Place) => FastDocViewEditAction | null,
-                           decide?: (start: Place) => Promise<void>, sent: SentFormat | null = null, drawnHere: DrawnFormat | null = null): void {
+                           sent: SentFormat | null = null, drawnHere: DrawnFormat | null = null): void {
     if (!target) {
       showToast(t('fastDocView.formatBar.noSelection'))
       sent?.done()
@@ -5714,7 +5731,6 @@ export function useFastDocViewEditor(options: {
         try {
           if (target.selected) range = await rangeOf(target.selected)
           if (!range) return null
-          await decide?.(range[0])
           const wanted = makeAction(range[0], range[1])
           if (!wanted) return null
           const [start, end] = range
@@ -5771,7 +5787,7 @@ export function useFastDocViewEditor(options: {
     applyFormatEdit(target, (start, end) => {
       if (samePlace(start, end)) return null
       return { action: 'format', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', ...format }
-    }, undefined, sent, drawFormatHere(target, (paragraphs) => drawRunFormats(paragraphs, format)))
+    }, sent, drawFormatHere(target, (paragraphs) => drawRunFormats(paragraphs, format)))
   }
 
   /**
@@ -5854,7 +5870,7 @@ export function useFastDocViewEditor(options: {
       const collapsed = start.block === end.block && start.offset === end.offset
       if (collapsed && !resetParagraphs) return null
       return { action: 'format', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', clearFormat: true, resetParagraphs }
-    }, undefined, sent)
+    }, sent)
   }
 
   /** A paragraph style on every paragraph the selection touches (the caret's paragraph alone too). */
@@ -5908,15 +5924,13 @@ export function useFastDocViewEditor(options: {
    * Home > Paragraph: paragraph properties on the paragraphs the selection touches (a caret: its paragraph, as Word). `drawnAs`: what a format read in its
    * turn will be, by the direction the first paragraph is drawn in.
    */
-  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat | ((start: Place) => Promise<FastDocViewParagraphFormat>),
+  function applyParagraphFormat(target: CapturedSelection | null, format: FastDocViewParagraphFormat,
                                 drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat): void {
-    let decided = typeof format === 'function' ? null : format
     applyFormatEdit(target,
-      (start, end) => decided && { action: 'paragraph', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', ...decided },
-      typeof format === 'function' ? async (start) => { decided = await format(start) } : undefined, null,
+      (start, end) => ({ action: 'paragraph', ...formatPlaces(start, end), toDocumentEnd: target!.selected?.end === 'documentEnd', ...format }), null,
       drawFormatHere(target, (paragraphs) => {
         const first = paragraphs[0]
-        const known = !first ? null : typeof format === 'function' ? drawnAs?.(isRightToLeft(first.html)) : format
+        const known = !first ? null : drawnAs ? drawnAs(isRightToLeft(first.html)) : format
         return known ? drawParagraphFormat(paragraphs, known, [paragraphBeside(first!.block - 1), paragraphBeside(first!.block + 1)]) : null
       }))
   }
@@ -6180,6 +6194,7 @@ export function useFastDocViewEditor(options: {
     sortParagraphs,
     /** The context menu's cut: the selection to the clipboard and removed, as one edit, in its turn after the keys before it. */
     cutSelection: () => {
+      if (cutAsKey()) return
       const captured = captureSelection(true)
       if (captured) cutInTurn(captured)
     },

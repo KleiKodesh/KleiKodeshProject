@@ -123,19 +123,13 @@ export function useFastDocViewParagraph(options: {
     isCommandSent = true
     refresh()
   }
-  function apply(format: FastDocViewParagraphFormat) {
-    editor.applyParagraphFormat(editor.captureFormatTarget(), format)
-    commandSent()
-  }
-
   /**
-   * As `apply`, for a format that depends on how the paragraph is now: read when the edit's turn comes, never from the look
-   * shown, which comes a moment after the caret. LibreOffice the same: txtnum.cxx SwTextShell::ExecEnterNum asks
-   * SelectionHasBullet / SelectionHasNumber in the command itself, not the button's state.
+   * A format that depends on how the paragraphs are now (`toggle`, a visual alignment) is decided by the service in the edit itself: never from the look
+   * shown, which comes a moment after the caret, and never asked first, which would be a second trip. LibreOffice the same: txtnum.cxx
+   * SwTextShell::ExecEnterNum asks SelectionHasBullet / SelectionHasNumber in the command, not the button's state.
    */
-  function applyFrom(decide: (look: FastDocViewParagraphLooks | null) => FastDocViewParagraphFormat, drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat) {
-    editor.applyParagraphFormat(editor.captureFormatTarget(), async (start) =>
-      decide(options.looksOf ? await options.looksOf(start.block, (await editor.placeToLookAt(start)).offset) : null), drawnAs)
+  function apply(format: FastDocViewParagraphFormat, drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat) {
+    editor.applyParagraphFormat(editor.captureFormatTarget(), format, drawnAs)
     commandSent()
   }
 
@@ -152,28 +146,25 @@ export function useFastDocViewParagraph(options: {
     if (visual === 'center') return apply({ alignment: 'center' })
     if (visual === 'justify') return apply({ alignment: 'both' })
     // left / right visual: the start side is left in a left-to-right paragraph, right in a right-to-left one
-    const logical = (isRightToLeft: boolean): FastDocViewParagraphFormat => ({ alignment: (visual === 'left') !== isRightToLeft ? 'left' : 'right' })
-    applyFrom((look) => logical(look?.rightToLeft ?? true), logical)
+    apply({ alignment: visual === 'left' ? 'visualLeft' : 'visualRight' }, (isRightToLeft) => ({ alignment: (visual === 'left') !== isRightToLeft ? 'left' : 'right' }))
   }
 
   function setDirection(rtl: boolean) { apply({ rightToLeft: rtl }) }
 
-  /** Bullets / Numbering pressed: a list item of that kind loses it (Word's toggle), any other paragraph gets the last list used
+  /** Bullets / Numbering pressed: list items of that kind lose it (every one with text is such an item), other paragraphs get the last list used
    *  (Numbering joins the number list of the paragraph above, as Word's button). */
   const lastBullet = ref<string>(BULLET_LIBRARY[0])
   const lastNumber = ref<{ format: string; text: string }>({ format: NUMBER_LIBRARY[0].format, text: NUMBER_LIBRARY[0].text })
   function toggleBullets() {
-    const list = `bullet:${lastBullet.value}`
-    applyFrom((look) => ({ list: look?.listKind === 'bullet' ? 'none' : list }))
+    apply({ list: `bullet:${lastBullet.value}`, toggle: 'bullet' })
   }
   function toggleNumbering() {
-    const list = `continue:number:${lastNumber.value.format}:${lastNumber.value.text}`
-    applyFrom((look) => ({ list: look?.listKind === 'number' ? 'none' : list }))
+    apply({ list: `continue:number:${lastNumber.value.format}:${lastNumber.value.text}`, toggle: 'number' })
   }
-  /** The one button for both kinds: a list item, of whichever kind, loses its list; any other paragraph gets the last one used of `kind`. */
+  /** The one button for both kinds: list items, of whichever kind, lose their list; other paragraphs get the last one used of `kind`. */
   function toggleList(kind: 'bullet' | 'number') {
     const list = kind === 'number' ? `continue:number:${lastNumber.value.format}:${lastNumber.value.text}` : `bullet:${lastBullet.value}`
-    applyFrom((look) => ({ list: look?.listKind ? 'none' : list }))
+    apply({ list, toggle: 'list' })
   }
   function applyBullet(bullet: string | null) {
     if (bullet) lastBullet.value = bullet
@@ -195,7 +186,7 @@ export function useFastDocViewParagraph(options: {
   /** Add / Remove Space Before / After Paragraph: 12 pt added, or the space taken away (before: Word's
    *  OpenOrCloseUp, measured; after: no source found for Word's amount). */
   function toggleSpace(side: 'before' | 'after') {
-    applyFrom((look) => side === 'before' ? { spaceBefore: (look?.spaceBefore ?? 0) > 0 ? 0 : 240 } : { spaceAfter: (look?.spaceAfter ?? 0) > 0 ? 0 : 240 })
+    apply(side === 'before' ? { spaceBefore: 240, toggle: 'spaceBefore' } : { spaceAfter: 240, toggle: 'spaceAfter' })
   }
 
   /** As the menu's row says: the space added, or taken away. */
@@ -213,16 +204,13 @@ export function useFastDocViewParagraph(options: {
   const lastBorder = ref<BorderChoice>('bottom')
   function border(choice: BorderChoice) {
     lastBorder.value = choice
-    const sides = (names: string[], on: boolean) => names.map((name) => `${name}${on ? '+' : '-'}`).join(',')
+    const sides = (...names: string[]) => names.map((name) => `${name}+`).join(',')
     switch (choice) {
       case 'none': return apply({ borders: 'none' })
-      case 'all': return apply({ borders: sides(['top', 'bottom', 'left', 'right', 'between'], true) })
-      case 'outside': {
-        const outside = ['top', 'bottom', 'left', 'right']
-        return applyFrom((look) => ({ borders: sides(outside, !outside.every((side) => look?.borders.includes(side))) }))
-      }
-      case 'inside': return applyFrom((look) => ({ borders: sides(['between'], !look?.borders.includes('between')) }))
-      default: return applyFrom((look) => ({ borders: sides([choice], !look?.borders.includes(choice)) }))
+      case 'all': return apply({ borders: sides('top', 'bottom', 'left', 'right', 'between') })
+      case 'outside': return apply({ borders: sides('top', 'bottom', 'left', 'right'), toggle: 'borders' })
+      case 'inside': return apply({ borders: sides('between'), toggle: 'borders' })
+      default: return apply({ borders: sides(choice), toggle: 'borders' })
     }
   }
   function borderLit(choice: BorderChoice): boolean {

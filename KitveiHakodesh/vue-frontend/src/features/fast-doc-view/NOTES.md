@@ -86,6 +86,18 @@ A copy handed out of the cache (`readBlocks`) is a copy: its number stays what i
 Left in the continuous view: finding the words at the top before the rows change (`findTextAnchor`, 0.8 ms; VS Code holds a line's number and the distance to it, viewModelImpl.ts `_captureStableViewport`),
 the first read of a style after they changed (`readDirection`, 0.7 ms; any next read would pay it).
 
+## One command, one call (2026-12-28)
+
+A command never asks the service first for what the service can see itself in the edit:
+| command | here | the model |
+|---|---|---|
+| list, border, spacing buttons; align left / right | the format with `toggle`, or 'visualLeft' / 'visualRight', decided in the edit (FastDocView `DocxParagraphFormat.Toggle`) | LibreOffice txtnum.cxx `SwTextShell::ExecEnterNum` |
+| Replace, on a match of the list | the edit at once; the list is of this very text (`upToDate`) | VS Code findModel.ts `replace` searches again (`_getNextMatch`), in memory |
+| Cut in one paragraph, Ctrl+X and the menu | the browser copies what is drawn, the delete is drawn in the press (`typeInPage`), one undo step of its own | VS Code clipboard.ts `registerExecCommandImpl`, cursorDeleteOperations.ts `cut` |
+
+Still two trips: Replace whose new text is made from the match ($1, preserve case), or in a searched selection with an expression or whole words
+(`replaceOneOf`); a cut over several paragraphs (text and HTML read, the clipboard written, then the delete).
+
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 
 What went wrong: with Enter held, each fetch an edit overtook was thrown away and asked twice. `staleFetch` bumped

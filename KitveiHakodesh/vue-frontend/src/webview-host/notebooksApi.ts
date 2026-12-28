@@ -309,7 +309,8 @@ export type FastDocViewParagraphStyleId = 'Normal' | 'Heading1' | 'Heading2' | '
  * list: 'none', 'bullet:<char>', 'number:<ST_NumberFormat>:<lvlText>' ('continue:' before it joins any number list above), 'multilevel:decimal|outline|hebrew'.
  */
 export interface FastDocViewParagraphFormat {
-  alignment?: 'left' | 'center' | 'right' | 'both' | ''
+  /** 'visualLeft', 'visualRight': the side seen; the service makes it logical by the first paragraph's direction. */
+  alignment?: 'left' | 'center' | 'right' | 'both' | 'visualLeft' | 'visualRight' | ''
   rightToLeft?: boolean
   indentStart?: number
   indentEnd?: number
@@ -326,6 +327,8 @@ export interface FastDocViewParagraphFormat {
   list?: string
   /** This many characters at the first paragraph's start deleted in the same edit (a list marker typed as text). */
   deleteTextStart?: number
+  /** A button pressed: what the format gives is taken away where it is there already, which the service reads in the edit (DocxParagraphFormat.Toggle). */
+  toggle?: 'bullet' | 'number' | 'list' | 'borders' | 'spaceBefore' | 'spaceAfter'
 }
 
 /** A paragraph's resolved look (style + its own properties), twips; alignment logical as FastDocViewParagraphFormat's. */

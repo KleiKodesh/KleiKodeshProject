@@ -101,7 +101,7 @@ it('left to the answer: a paragraph the page cannot draw among them, letters tha
 it('an alignment and an indent at a caret are drawn at the key: the first by the paragraph\'s direction, the second by its neighbours', async () => {
   const t = setUp(['<p style="margin-inline-start:20pt;" data-tabs="36 20 0 0">abcd</p>', '<p dir="rtl">efgh</p>'])
   t.select(1, 2, 1, 2)
-  t.paragraph(async () => ({ alignment: 'right' }), (isRightToLeft) => ({ alignment: isRightToLeft ? 'right' : 'left' }))
+  t.paragraph({ alignment: 'visualRight' }, (isRightToLeft) => ({ alignment: isRightToLeft ? 'right' : 'left' }))
   expect(t.shows()[1]).toBe('<p dir="rtl" style="text-align:left;">efgh</p>')
   await nextTick()
   expect([getSelection()!.anchorNode!.textContent, getSelection()!.anchorOffset, getSelection()!.isCollapsed]).toEqual(['efgh', 2, true])
@@ -112,10 +112,10 @@ it('an alignment and an indent at a caret are drawn at the key: the first by the
   expect(other.shows()[1]).toBe('<p dir="rtl" style="margin-inline-start:20pt;" data-tabs="36 20 0 0">efgh</p>')
 })
 
-it('a paragraph format read in its turn, with nothing told of what it will be, is left to the answer', async () => {
+it('a paragraph format the service decides, with nothing told of what it will be, is left to the answer', async () => {
   const t = setUp(['<p>abcd</p>'])
   t.select(0, 1, 0, 1)
-  t.paragraph(async () => ({ alignment: 'center' }))
+  t.paragraph({ alignment: 'visualLeft' })
   expect(t.fastDocument.drawFormatLocally).not.toHaveBeenCalled()
   await t.sent()
 })

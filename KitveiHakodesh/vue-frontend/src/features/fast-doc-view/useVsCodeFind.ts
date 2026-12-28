@@ -665,8 +665,14 @@ export function useVsCodeFind(options: {
     if (askedNow() !== asked) throw new Stopped()      // something else was typed meanwhile: that is not what was to be replaced
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
+    const isUnchanged = commandUnchanged()
     const selection = await selectionNow()
-    const match = await searchNext(search, selection.start, commandUnchanged(), replacement)
+    if (!isUnchanged()) throw new Superseded()      // the list is of another text
+    // a match of the list, which is this very text's: not looked for again (VS Code's replace() calls _getNextMatch each time, in memory; here it is a trip to the service).
+    // Looked for where the new text is made from it, and where a selection searched may hide from the list what \b, ^ or a lookbehind sees before it (searchNext)
+    const isFixedText = !pattern.hasReplacementPatterns && !replacement.preserveCase, seesRound = isRegex.value || wholeWord.value
+    const isListed = isFixedText && !(scope.value && seesRound) && found.value.indexOf(selection) >= 0
+    const match: ServiceMatch | null = isListed ? { start: selection.start, end: selection.end, groups: null } : await searchNext(search, selection.start, isUnchanged, replacement)
     if (!match) return
     if (!sameRange(match, selection)) {
       startPosition = selection.active ?? selection.end

@@ -128,7 +128,8 @@ export function drawParagraphFormat(paragraphs: readonly DrawnParagraph[], forma
   if ((alignment === undefined) === (indentSteps === undefined)) return null
   const drawn: string[] = []
   if (alignment !== undefined) {
-    if (alignment === '') return null      // back to the style's, which the HTML does not tell
+    // back to the style's, which the HTML does not tell; a side as seen, which the caller makes logical (applyParagraphFormat's `drawnAs`)
+    if (alignment === '' || alignment === 'visualLeft' || alignment === 'visualRight') return null
     for (const { html } of paragraphs) {
       const one = aligned(html, alignment)
       if (one === null) return null

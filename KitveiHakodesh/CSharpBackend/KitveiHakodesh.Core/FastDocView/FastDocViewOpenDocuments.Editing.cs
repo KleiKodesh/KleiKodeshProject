@@ -122,6 +122,8 @@ public sealed class FastDocViewEditArgs
     public string? List { get; set; }
     /// <summary>"paragraph": this many characters at the first paragraph's start deleted in the same edit (a list marker typed as text, "1. ").</summary>
     public int DeleteTextStart { get; set; }
+    /// <summary>"paragraph": a button pressed: what the format gives is taken away where it is there already (<see cref="DocxParagraphFormat.Toggle"/>).</summary>
+    public string? Toggle { get; set; }
     public bool Descending { get; set; }
     /// <summary>"replaceMatches" (find / replace): what is found, as in <see cref="FastDocViewFindArgs"/>.</summary>
     public string? Query { get; set; }
@@ -827,7 +829,7 @@ public sealed partial class FastDocViewOpenDocuments
         Alignment = args.Alignment, RightToLeft = args.RightToLeft, IndentStart = args.IndentStart, IndentEnd = args.IndentEnd,
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
-        DeleteTextStart = args.DeleteTextStart,
+        DeleteTextStart = args.DeleteTextStart, Toggle = args.Toggle,
     }, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection };
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
