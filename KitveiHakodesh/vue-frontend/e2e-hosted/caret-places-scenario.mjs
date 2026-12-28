@@ -187,6 +187,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
     await check(`caret places: ${view}, a note, "${NOTE}"`, async () => {
       await page.locator('[data-fast-doc-view-text-root]:visible .note-reference').first().click()
       await page.waitForFunction(() => document.activeElement?.matches('.inline-note-text'), null, { timeout: 10_000 })
+      await page.waitForFunction(() => document.querySelector('.inline-note-text')?.getBoundingClientRect().bottom < innerHeight, null, { timeout: 10_000 })
       try { return await everyPlace({ note: true }, NOTE, { note: true, paragraph: 1 }) } finally {
         await page.keyboard.press('Escape')
         await page.locator('.inline-note-text').waitFor({ state: 'detached', timeout: 10_000 })

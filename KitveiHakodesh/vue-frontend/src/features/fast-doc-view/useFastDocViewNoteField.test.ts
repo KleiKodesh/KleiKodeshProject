@@ -7,6 +7,7 @@ vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
+import { placeAfterChange, THING } from './fastDocViewNoteText'
 import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 
 const FIELD = '\uFFFC'
@@ -57,6 +58,42 @@ const PICTURE = '<img src="" alt="" data-place>', CONTROL = '<fdv-place><span>in
 describe('beside what has a place and no letter', () => {
   /** The paragraph's node `child`, the caret before (behind) it. */
   const beside = (t: ReturnType<typeof open>, child: number) => getSelection()!.collapse(t.paragraph(0), child)
+  const key = (t: ReturnType<typeof open>, key: string, shiftKey = false) => {
+    const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+    t.element.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('an arrow goes once over each of two that touch, and on from the text\'s start whatever side of the note\'s number the caret is', () => {
+    const t = open([`${mark}ab${PICTURE}${PICTURE}cd`, 'abcd'])
+    const places = () => t.model.selection()[0]
+    getSelection()!.collapse(t.paragraph(0), 0)
+    expect(key(t, 'ArrowRight')).toBe(true)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(places()).toEqual({ paragraph: 0, offset: 1 })
+    getSelection()!.collapse(t.paragraph(0), 2)
+    for (const count of [1, 2]) {
+      expect(key(t, 'ArrowRight')).toBe(true)
+      expect(places()).toEqual({ paragraph: 0, offset: 2, places: count })
+    }
+    expect(key(t, 'ArrowRight')).toBe(false)      // (a letter is the browser's)
+    for (const count of [1, 0]) {
+      expect(key(t, 'ArrowLeft')).toBe(true)
+      expect(places()).toEqual({ paragraph: 0, offset: 2, places: count })
+    }
+    expect(key(t, 'ArrowLeft')).toBe(false)
+  })
+  it('Enter that comes as a line break is a paragraph, Shift+Enter a break', async () => {
+    for (const [isShift, lines] of [[false, ['', '']], [true, ['\n']]] as const) {
+      const t = open([`ab${PICTURE}cd`, 'abcd'])
+      beside(t, 2)
+      key(t, 'Enter', isShift)
+      t.press('insertLineBreak')
+      await t.made()
+      expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 2, ...lines), placesBefore: 1, endPlacesBefore: 1 }])
+      scope?.stop()
+    }
+  })
 
   it('typed on each side of a picture: told which, the caret behind the letter', async () => {
     for (const [child, places] of [[1, 0], [2, 1], [3, 2]] as const) {
@@ -240,4 +277,15 @@ it('a triple click in a note is the clicked paragraph alone for a command, any o
     expect(t.model.selection()).toEqual([{ paragraph: 0, offset: 0 }, end])
     scope?.stop()
   }
+})
+
+it('an undo leaves the caret behind what it brought back, on its side of the pictures there', () => {
+  const T = THING
+  for (const [before, after, place] of [
+    [[`ab${T}xcd`], [`ab${T}cd`], { paragraph: 0, offset: 2, places: 1 }],
+    [[`abx${T}cd`], [`ab${T}cd`], { paragraph: 0, offset: 2, places: 0 }],
+    [['abcd'], [`ab${T}cd`], { paragraph: 0, offset: 2, places: 1 }],
+    [['ab', 'cd'], ['abcd'], { paragraph: 0, offset: 2 }],
+    [['ab'], ['ab'], null],
+  ] as const) expect(placeAfterChange(before, after)).toEqual(place)
 })
