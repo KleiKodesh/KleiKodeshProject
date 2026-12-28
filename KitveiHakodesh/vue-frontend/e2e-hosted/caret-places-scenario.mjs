@@ -10,7 +10,7 @@ import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 /** The paragraphs, a letter for each thing: P picture, S symbol, N note mark, C content control ("קב" in it), b a bookmark's end (no place, not shown). */
 const BODY = { 2: 'אבPSNCbגד', 3: 'PSאב', 4: 'אבCP', 5: 'אPPב', 6: 'latPSCin' }
-const CELL_BLOCK = 8, CELL = 'גPSד', NOTE = 'הPCס'
+const CELL_BLOCK = 8, CELL = 'גPSד', NOTE = 'הPCס', HEADER = 'וPSט'
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 function writeDocument(file) {
@@ -30,13 +30,15 @@ function writeDocument(file) {
     : paragraph(BODY[i] ?? `שורה ${i}`))
   const relations = (types) => `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${types.map(([key, type, target]) => `<Relationship Id="${key}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join('')}</Relationships>`
   writeDocxParts(file, {
-    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>`,
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>`,
     '_rels/.rels': relations([['rId1', 'officeDocument', 'word/document.xml']]),
-    'word/_rels/document.xml.rels': relations([['rIdPixel', 'image', 'media/pixel.png'], ['rIdNotes', 'footnotes', 'footnotes.xml']]),
+    'word/_rels/document.xml.rels': relations([['rIdPixel', 'image', 'media/pixel.png'], ['rIdNotes', 'footnotes', 'footnotes.xml'], ['rIdHeader', 'header', 'header1.xml']]),
+    'word/_rels/header1.xml.rels': relations([['rIdPixel', 'image', 'media/pixel.png']]),
+    'word/header1.xml': `${head}<w:hdr ${names}>${paragraph(HEADER)}</w:hdr>`,
     'word/_rels/footnotes.xml.rels': relations([['rIdPixel', 'image', 'media/pixel.png']]),
     'word/media/pixel.png': Buffer.from(PIXEL, 'base64'),
     'word/footnotes.xml': `${head}<w:footnotes ${names}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1">${paragraph(NOTE, '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>')}</w:footnote></w:footnotes>`,
-    'word/document.xml': `${head}<w:document ${names}><w:body>${blocks.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    'word/document.xml': `${head}<w:document ${names}><w:body>${blocks.join('')}<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   })
 }
 
@@ -47,6 +49,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const file = path.join(root, 'caret-places.docx')
   writeDocument(file)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   const idle = () => waitFor('the edits taken in', async () => { const now = await state(); return now?.editorIdle !== false && now?.noteEditorSettled !== false }, 30_000)
   const frame = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
@@ -61,6 +64,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
     if (!element) return null
     const copy = element.cloneNode(true)
     for (const mark of copy.querySelectorAll('.note-mark, .te-label, .list-marker')) mark.remove()
+    for (const one of copy.querySelectorAll('.field-object')) one.replaceWith('F')
     for (const one of [...copy.querySelectorAll('[data-place], fdv-place')]) if (copy.contains(one)) one.replaceWith(one.matches('.note-reference') || one.querySelector('.note-reference') ? 'N' : one.matches('img') || one.querySelector('img') ? 'P' : one.textContent === 'קב' ? 'C' : 'S')
     return copy.textContent.replace(/[\u200b\u200e\u200f]/g, '')
   }, where)
@@ -94,16 +98,22 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
   const undo = async () => { await idle(); await page.keyboard.press('Control+z'); await idle(); await frame() }
   const redo = async () => { await idle(); await page.keyboard.press('Control+y'); await idle(); await frame() }
 
+  const go = async (where, at) => { const forward = await home(where); await press(forward, at) }
+  const typedIn = async () => {
+    await page.waitForFunction(() => document.activeElement?.matches('.inline-note-text'), null, { timeout: 10_000 })
+    await page.waitForFunction(() => { const box = document.querySelector('.inline-note-text')?.getBoundingClientRect(); return box && box.top > 0 && box.bottom < innerHeight }, null, { timeout: 10_000 })
+  }
+  const leaveNote = async () => { await page.keyboard.press('Escape'); await page.locator('.inline-note-text').waitFor({ state: 'detached', timeout: 10_000 }) }
+
   /** Every place of `where`, whose text is `held`; `next`: the paragraph an Enter makes. */
   async function everyPlace(where, held, next) {
     const wrong = []
     for (let at = 0; at <= held.length; at++) {
       const expect = async (atoms, when, of = where) => shows(of, atoms, `place ${at} of "${held}", ${when}`)
-      const go = async () => { const forward = await home(where); await press(forward, at) }
       const steps = {
         'a letter, undone, typed again, undone, made again, a second letter': async () => {
           const put = (text) => held.slice(0, at) + text + held.slice(at)
-          await go()
+          await go(where, at)
           await page.keyboard.type('x')
           await expect(put('x'), 'a letter')
           await undo()
@@ -122,7 +132,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
         },
         Backspace: async () => {
           if (at === 0) return
-          await go()
+          await go(where, at)
           await press('Backspace')
           await idle()
           const isTaken = held[at - 1] !== 'C'
@@ -132,7 +142,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
         },
         Delete: async () => {
           if (at === held.length) return
-          await go()
+          await go(where, at)
           await press('Delete')
           await idle()
           const isTaken = held[at] !== 'C'
@@ -141,7 +151,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
           await expect(held, 'Delete undone')
         },
         Enter: async () => {
-          await go()
+          await go(where, at)
           await press('Enter')
           await expect(held.slice(0, at), 'Enter')
           await expect(held.slice(at), 'Enter, the new paragraph', next)
@@ -186,14 +196,68 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
     await check(`caret places: ${view}, a cell, "${CELL}"`, () => everyPlace({ block: CELL_BLOCK, paragraph: 1 }, CELL, { block: CELL_BLOCK, paragraph: 2 }), 300_000)
     await check(`caret places: ${view}, a note, "${NOTE}"`, async () => {
       await page.locator('[data-fast-doc-view-text-root]:visible .note-reference').first().click()
-      await page.waitForFunction(() => document.activeElement?.matches('.inline-note-text'), null, { timeout: 10_000 })
-      await page.waitForFunction(() => document.querySelector('.inline-note-text')?.getBoundingClientRect().bottom < innerHeight, null, { timeout: 10_000 })
+      await typedIn()
       try { return await everyPlace({ note: true }, NOTE, { note: true, paragraph: 1 }) } finally {
-        await page.keyboard.press('Escape')
-        await page.locator('.inline-note-text').waitFor({ state: 'detached', timeout: 10_000 })
+        await leaveNote()
       }
     }, 300_000)
   }
+
+  const HELD = BODY[2].replace('b', '')
+  for (const at of [2, 3, 4, 5, 6]) await check(`caret places: a paste, a note, a table put in at place ${at} of "${HELD}"`, async () => {
+    const block = { block: 2 }, put = (text) => HELD.slice(0, at) + text + HELD.slice(at)
+    const back = async (what) => { await undo(); await shows(block, HELD, `${what} undone`) }
+    await page.evaluate(() => navigator.clipboard.writeText('xy'))
+    await go(block, at)
+    await page.keyboard.press('Control+v')
+    await shows(block, put('xy'), 'a paste')
+    await page.keyboard.type('z')
+    await shows(block, put('xyz'), 'a letter after the paste')
+    await undo()
+    await shows(block, put('xy'), 'the letter undone')
+    await back('the paste')
+    await go(block, at)
+    await page.keyboard.press('Control+Alt+f')
+    await typedIn()
+    await leaveNote()
+    await shows(block, put('N'), 'a note')
+    await page.keyboard.type('w')
+    await shows(block, put('Nw'), 'a letter after leaving the note')
+    await undo()
+    await back('the note')
+    await go(block, at)
+    await page.locator('[data-test="ribbon-tab-insert"]').click()
+    await page.locator('[data-test="ribbon-insert-table"]').click()
+    await page.locator('[data-test="ribbon-table-1x1"]').click()
+    await shows(block, HELD.slice(0, at), 'a table: the text before it')
+    await shows({ block: 4 }, HELD.slice(at), 'a table: the text behind it')
+    await back('the table')
+  }, 120_000)
+  await check(`caret places: a header, "${HEADER}"`, async () => {
+    const letters = await page.evaluate(() => {
+      const header = document.querySelector('.paged-page-header')
+      header.closest('.paged-view-scroll').scrollTop = 0
+      const walk = document.createTreeWalker(header, NodeFilter.SHOW_TEXT), range = document.createRange()
+      let node
+      while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place'))) { /* on */ }
+      range.selectNodeContents(node)
+      const box = range.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    })
+    await page.mouse.click(letters.x, letters.y)
+    await typedIn()
+    const where = { note: true }
+    const places = await everyPlace(where, HEADER, { note: true, paragraph: 1 })
+    for (const at of [1, 2, 3]) {
+      await go(where, at)
+      await page.keyboard.press('Alt+Shift+d')
+      await shows(where, `${HEADER.slice(0, at)}F${HEADER.slice(at)}`, `a date at place ${at}`)
+      await undo()
+      await shows(where, HEADER, 'the date undone')
+    }
+    await leaveNote()
+    return `${places}, a field at three`
+  }, 300_000)
 
   await check('caret places: the saved file has the letters where they were typed', async () => {
     const forward = await home({ block: 2 })

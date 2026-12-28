@@ -65,6 +65,8 @@ export interface FastDocViewEditResult {
   hasListItem?: boolean
   /** 'deleteBeside': how much text the key took, a character's length; 0: a field that is a range of text alone, or nothing (a cell's edge) */
   deletedLength?: number
+  /** 'deleteBeside': on which side of what counts no text the taken part ends (it starts at caretPlacesBefore); null: nothing was taken, or a field that is a range of text */
+  deletedEndPlacesBefore?: number | null
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */

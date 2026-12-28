@@ -7,7 +7,8 @@ vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
-import { placeAfterChange, THING } from './fastDocViewNoteText'
+import { THING } from '@/features/notebooks/notebookDomText'
+import { placeAfterChange } from './fastDocViewNoteText'
 import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 
 const FIELD = '\uFFFC'

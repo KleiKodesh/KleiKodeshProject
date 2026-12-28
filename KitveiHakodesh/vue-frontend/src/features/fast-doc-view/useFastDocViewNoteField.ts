@@ -11,10 +11,11 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placesAt, placesBefore, textWithThings } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
-import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, placeAfterChange, samePlace, sidesOfRange, THING, withoutThings, type NotePlace } from './fastDocViewNoteText'
+import { TextWithThings } from './fastDocViewTextWithThings'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isParagraphEnter, pressedInputType } from './fastDocViewEditableParts'
+import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, placeAfterChange, samePlace, sidesOfRange, withoutThings, type NotePlace } from './fastDocViewNoteText'
 import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
@@ -104,8 +105,13 @@ export function useFastDocViewNoteField(options: {
   function endOf(index: number): NotePlace { return { paragraph: index, offset: texts[index]?.length ?? 0, places: ALL_PLACES } }
   /** How many things without a letter stand at an offset of paragraph `index`. */
   function thingsIn(index: number, offset: number): number {
+    const root = rootOf(index)
+    return root ? placesAt(root, offset) : 0
+  }
+  /** Paragraph `index` as it is drawn, where its things count. */
+  function rootOf(index: number): Element | null {
     const paragraph = drawnParagraphs()[index]
-    return paragraph?.nodeType === Node.ELEMENT_NODE && !lockedText.has(paragraph as Element) ? placesAt(paragraph as Element, offset) : 0
+    return paragraph?.nodeType === Node.ELEMENT_NODE && !lockedText.has(paragraph as Element) ? paragraph as Element : null
   }
 
   // ---- The drawn note and its text ----
@@ -376,28 +382,36 @@ export function useFastDocViewNoteField(options: {
     const isPair = (at: number) => /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(Math.max(0, at), at + 2))
     let offset: number
     if (/Line/.test(type)) return isBackward ? [{ paragraph: caret.paragraph, offset: 0, ...(thingsIn(caret.paragraph, 0) && { places: 0 }) }, caret] : [caret, endOf(caret.paragraph)]
-    else if (type.startsWith('deleteWord')) offset = isBackward ? deleteWordLeftFrom(text, caret.offset) : deleteWordRightTo(text, caret.offset)
+    else if (type.startsWith('deleteWord')) return wordDeletedFrom(caret, text, isBackward)
     else offset = isBackward ? caret.offset - (caret.offset > 1 && isPair(caret.offset - 2) ? 2 : 1) : caret.offset + (isPair(caret.offset) ? 2 : 1)
-    // a word's delete ends at a picture or the like (as the body's: useFastDocViewEditor.ts deleteWordFrom)
-    const step = isBackward ? -1 : 1
-    let to = caret.offset + step
-    while ((offset - to) * step > 0 && !thingsIn(caret.paragraph, to)) to += step
-    return isBackward ? [upTo(to), caret] : [caret, upTo(to)]
+    return isBackward ? [upTo(offset), caret] : [caret, upTo(offset)]
   }
-  /** Whether a delete key at a caret finds a picture or the like first, which it takes alone. */
-  const isBesideThing = (caret: NotePlace, type: string) => type.endsWith('Backward') ? !!caret.places : thingsIn(caret.paragraph, caret.offset) > (caret.places ?? 0)
+  /** A word's delete, a picture or the like a word of its own (as the body's: useFastDocViewEditor.ts deleteWordFrom). */
+  function wordDeletedFrom(caret: NotePlace, text: string, isBackward: boolean): NoteRange {
+    const root = rootOf(caret.paragraph), whole = new TextWithThings(text, root ? thingsInText(root) : []), from = whole.indexOf(caret)
+    let edge = isBackward ? deleteWordLeftFrom(whole.text, from) : deleteWordRightTo(whole.text, from)
+    if (whole.thingAt(isBackward ? edge : edge - 1)?.isKept) edge += isBackward ? 1 : -1
+    const to = { paragraph: caret.paragraph, ...whole.placeAt(edge) }
+    return isBackward ? [to, caret] : [caret, to]
+  }
+  /** What a delete key at a caret finds: whether it is a picture or the like, which it takes alone, and the side of what draws nothing there it acts from. */
+  const besideOf = ({ paragraph, offset, places = 0 }: NotePlace, type: string) => {
+    const root = rootOf(paragraph)
+    return root ? deletedBeside(root, offset, places, type.endsWith('Forward')) : { places: 0, isThing: false }
+  }
 
   /** An input the browser does not draw. `range`: what it acts on (null: the selection, read when its turn comes). */
   function typeInFile(type: string, data: string, range: NoteRange | null): void {
     sendTyping()
     const at = range ?? selection
-    if (type.startsWith('delete') && !/Line/.test(type) && samePlace(at[0], at[1]) && isBesideThing(at[0], type)) {
+    if (type.startsWith('delete') && !/Line/.test(type) && samePlace(at[0], at[1]) && besideOf(at[0], type).isThing) {
       if (isInThing(at)) return
-      const [{ paragraph, offset, places = 0 }] = at, backward = type.endsWith('Backward')
+      const [{ paragraph, offset }] = at, { places } = besideOf(at[0], type), backward = type.endsWith('Backward')
       const caret = { paragraph, offset, places: places - (backward ? 1 : 0) }
-      edit([{ action: 'deleteBeside', block: paragraph, offset, placesBefore: Math.min(places, thingsIn(paragraph, offset)), backward }], [caret, caret])
+      edit([{ action: 'deleteBeside', block: paragraph, offset, placesBefore: places, backward }], [caret, caret])
     } else if (type.startsWith('delete')) {
-      const deleted = samePlace(at[0], at[1]) ? deletedFrom(at[0], type) : at
+      // (from behind what draws nothing between the caret and the letter: that stays)
+      const from = besideOf(at[0], type).places, deleted = samePlace(at[0], at[1]) ? deletedFrom({ ...at[0], ...(at[0].places !== undefined && !/Line|Word/.test(type) && { places: from }) }, type) : at
       if (deleted) replace(deleted, [''])
     } else if (type === 'insertParagraph') replace(at, ['', ''])
     else if (type === 'insertLineBreak') replace(at, ['\n'])
@@ -422,7 +436,7 @@ export function useFastDocViewNoteField(options: {
     const target = event.getTargetRanges()[0]
     const start = target && placeOf(target.startContainer, target.startOffset), end = target && placeOf(target.endContainer, target.endOffset)
     // (a delete key beside a picture or the like: that alone, whatever the browser would take with it)
-    const isOfThing = type.startsWith('delete') && samePlace(now[0], now[1]) && !/Line/.test(type) && isBesideThing(now[0], type)
+    const isOfThing = type.startsWith('delete') && samePlace(now[0], now[1]) && !/Line/.test(type) && besideOf(now[0], type).isThing
     const range: NoteRange = start && end && !isOfThing ? [start, end] : now
     if (!isOfThing && isDrawnByBrowser(type, range, target)) return
     event.preventDefault()
@@ -536,7 +550,7 @@ export function useFastDocViewNoteField(options: {
   useEventListener(field, 'dblclick', (event: MouseEvent) => { selectClickedField(event, hostWindow.getSelection()) })
   useEventListener(field, 'keydown', (event: KeyboardEvent) => {
     isParagraphClicked = false
-    isPlainEnter = isEnterAlone(event)
+    isPlainEnter = isParagraphEnter(event)
     if (event.isComposing || event.altKey) return
     const isControl = event.ctrlKey || event.metaKey
     // by the key's place: a Hebrew layout types other letters on these keys

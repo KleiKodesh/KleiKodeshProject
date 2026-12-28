@@ -49,8 +49,8 @@ export const FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR = [
   // the header rows a page repeats over a table cut by the page before: a copy (pagedFlow.ts repeatHeaderOverCut)
   '.paged-repeated-header',
   `.${GHOST_TEXT_CLASS}`,
-  // what has a place of its own and no letter: nothing is typed in it
-  PLACE_SELECTOR,
+  // what has a place of its own and no letter: nothing is typed in it; the second, the rest of one a page break cuts (pagedFlow.ts liftBreak)
+  PLACE_SELECTOR, '[data-paged-of-place]',
 ].join(',')
 
 /** Marks every `selector` match inside `root` contenteditable="false" when `root` is an editable block's text root. */
@@ -117,4 +117,5 @@ export function selectClickedField(event: MouseEvent, selection: Selection | nul
  * (editor_command.cc: insertNewline makes a paragraph only where the selection's node is richly editable); Enter is a paragraph wherever the caret is, Shift+Enter a break.
  */
 export const pressedInputType = (type: string, isPlainEnter: boolean): string => type === 'insertLineBreak' && isPlainEnter ? 'insertParagraph' : type
-export const isEnterAlone = (event: KeyboardEvent): boolean => event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey
+/** An Enter that asks for a new paragraph, as Chromium's keys do (editing_behavior.cc kKeyboardCodeKeyDownEntries: with Shift alone a line break). */
+export const isParagraphEnter = (event: KeyboardEvent): boolean => event.key === 'Enter' && (!event.shiftKey || event.altKey)

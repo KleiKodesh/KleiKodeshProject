@@ -1,3 +1,4 @@
+import { THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewEditPlaces, FastDocViewNoteEdit, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 
 /**
@@ -15,8 +16,7 @@ export function sidesOfRange(start: NotePlace, end: NotePlace): FastDocViewEditP
   return { ...(from !== undefined && { placesBefore: from }), ...(end.places !== undefined && { endPlacesBefore: end.places }) }
 }
 
-/** What stands for a thing that has a place and no letter while two texts are compared, so that what was typed among them is told on its side (never in a file's text). */
-export const THING = '\u0001'
+/** A note's text read with a letter for each thing without one (THING), so that what was typed among them is told on its side: as the file has it. */
 export const withoutThings = (text: string) => text.split(THING).join('')
 
 /** Between two paragraphs while two texts are compared (never in a paragraph's own text). */

@@ -27,8 +27,8 @@ import {
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBefore, placeOverThing, stepOverThing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
+import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsInText, placesBefore, domPositionBeside, placeOverThing, stepOverThing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped } from '@/features/notebooks/notebookDomText'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isParagraphEnter, pressedInputType } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
@@ -40,6 +40,7 @@ import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLi
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
 import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
+import { TextWithThings } from './fastDocViewTextWithThings'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
 
@@ -983,9 +984,12 @@ export function useFastDocViewEditor(options: {
    * (LibreOffice edtwin.cxx KEY_RETURN too asks the paragraph's rule, GetNumRuleAtCurrCursorPos, not its label). */
   const isEmptySectionEnd = (root: Element) => !!root.querySelector('.section-break') && showsOnlyItsLabel(root)
 
+  /** Nothing of the paragraph is before it, a picture or the like either (LibreOffice crsrsh.cxx SwCursorShell::IsSttOfPara: the content index, where such a thing is a character). */
+  const isAtStart = ({ offset, places }: Place) => offset === 0 && !places
+
   /** The drawn caret is in a list item (or a paragraph that may be one: isEmptySectionEnd) and `type` acts on the item: Backspace at its start, Enter when it is empty. */
   function isListItemKey(type: string, at: Place): boolean {
-    if (at.offset !== 0 || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
+    if (!isAtStart(at) || (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteWordBackward')) return false
     const element = blockElement(at.block)
     if (!element || !(element.querySelector(`.list-marker, [${UNLABELLED_ITEM_ATTRIBUTE}]`) || isEmptySectionEnd(element))) return false
     return type !== 'insertParagraph' || ((typing?.block === at.block ? typing.text : textKnownHere(at.block) ?? domText(element)) === '' && showsOnlyItsLabel(element))
@@ -1003,7 +1007,8 @@ export function useFastDocViewEditor(options: {
     const { deletedLength = 0, caretPlacesBefore, isAtParagraphEdge } = await editHere({ action: 'deleteBeside', block: at.block, offset: at.offset, backward, ...sideOf(at) })
     if (isAtParagraphEdge && atEdge) return atEdge()
     const left = !backward || !deletedLength ? caret : last
-    if (left === last) last.offset -= deletedLength - 1      // the letter's last unit, the ones before it gone with it
+    // (the letter's last unit, the ones before it gone with it; behind what draws nothing: the whole letter)
+    if (left === last) last.offset -= isThing ? deletedLength : deletedLength - 1
     if (caretPlacesBefore != null) left.places = caretPlacesBefore
     return left
   }
@@ -1044,8 +1049,12 @@ export function useFastDocViewEditor(options: {
         if (change.length > 0 || change.offset !== offset) return at      // it took the letter out
         at.offset = offset      // it typed right after the letter
       }
-      return deleteCharacter(at, true)
+      return deleteCharacter(at, true, at.offset === 0 ? () => deleteAtStart(at) : undefined)      // (nothing seen before it: the paragraph's start)
     }
+    return deleteAtStart(at)
+  }
+  /** A Backspace at a paragraph's start. */
+  async function deleteAtStart(at: Place): Promise<Place> {
     // at a list item's start the marker goes first (LibreOffice edtwin.cxx KEY_BACKSPACE), the next Backspace joins
     if (await isListItem(at.block)) return leaveList(at.block)
     const previous = previousParagraph(at.block)
@@ -1362,6 +1371,8 @@ export function useFastDocViewEditor(options: {
     // behind a picture or the like, or over one, the model makes it
     const isBehindThings = kind === 'insert' && start.offset === end.offset ? !!start.places : !!start.places && !(anchorRoot && start.places === placesAt(anchorRoot, start.offset))
     if (isBehindThings || (start.offset !== end.offset && (end.places || (start.places === 0)))) return refuse('beside a drawn part')
+    // a delete with a thing at either end: the file says what goes and what stays, one that draws nothing too
+    if (kind === 'delete' && (start.places !== undefined || end.places !== undefined)) return refuse('beside a drawn part')
     const block = start.block
     const sentText = drawnTextKnown(block)
     if (sentText === null) return refuse(typing?.block === block ? 'typing' : !isTextKind(kindAt(block)) ? `not a paragraph (${kindAt(block) ?? 'unknown'})`
@@ -2287,7 +2298,7 @@ export function useFastDocViewEditor(options: {
         else sent.isLost = true
         const { joinedAt } = sent
         if (joinedAt && 'block' in action)
-          sent.joinedAt = { block: movedBlock(splice, joinedAt.block), offset: followedPlace(splice, { block: action.block, offset: joinedAt.offset })?.offset ?? joinedAt.offset }
+          sent.joinedAt = { ...joinedAt, ...followedPlace(splice, { block: action.block, offset: joinedAt.offset, places: joinedAt.places }), block: movedBlock(splice, joinedAt.block) }
         if (sent.isShown) splice = spliceAfter(splice, action, joinedAt)
       }
       if (typing && textChangeAt(splice, typing.block) !== 'none') {
@@ -2685,7 +2696,7 @@ export function useFastDocViewEditor(options: {
     /** `ends`, both in `row`, through the edits it does not show. */
     const through = (row: UndrawnRow | undefined, ends: [Place, Place]): [Place, Place] => {
       if (!row) return [{ ...ends[0] }, { ...ends[1] }]
-      let at = ends.map(({ offset }): Place => ({ block: row.was, offset })) as [Place, Place]
+      let at = ends.map(({ offset, places, within }): Place => ({ block: row.was, offset, places, within })) as [Place, Place]
       for (const splice of row.splices) {
         const next = at[0].isLost ? null : followedSelection(splice, ...at), change = running?.changes.find((one) => one.splice === splice)
         at = at.map((place, end) => next ? { ...place, ...next[end]! }
@@ -3468,7 +3479,7 @@ export function useFastDocViewEditor(options: {
   function isBesideThing(type: string): boolean {
     const root = caretRoot(), at = root && selectionPlaces()?.[0]
     if (!root || !at || at.places === undefined) return false
-    return at.within !== undefined || (type.endsWith('Backward') ? at.places > 0 : placesAt(root, at.offset) > at.places)
+    return at.within !== undefined || deletedBeside(root, at.offset, at.places, type.endsWith('Forward')).isThing
   }
 
   /** Whether [start, end) leaves a table, enters one, or goes over the edge of a cell's paragraph. */
@@ -3552,7 +3563,7 @@ export function useFastDocViewEditor(options: {
   /** The drawing of `place` to put the caret in: the one that shows it (`from`: the copy the caret is in, when it does). */
   function shownRoot({ block, offset, places }: Place, from: HTMLElement | null = null): HTMLElement | null {
     const own = from && rowBlock(from.closest<HTMLElement>(BLOCK_ROW)!) === block ? from : null
-    const at = own && domPosition(own, offset, places)
+    const at = own && domPositionBeside(own, offset, places ?? 0)
     if (at && (options.isShownAt?.(at.node, at.offset) ?? true)) return own
     const copy = options.copyShowing?.(block, offset)
     return copy === undefined ? blockElement(block) : copy
@@ -3895,7 +3906,7 @@ export function useFastDocViewEditor(options: {
         await checkEditable(at)
         const result = await editHere({ action: 'insertNote', block: at.block, offset: at.offset, ...sideOf(at), noteKind: kind })
         made = result.noteOrdinal ?? -1
-        return at
+        return { ...at, places: (at.places ?? 0) + 1 }      // behind the mark (wrtsh1.cxx SwWrtShell::InsertFootnote: put in as a character; only the way into the note steps back over it)
       }, false, { places: [at, at], isLoose: true })
       // once the caret is back in the text drawn again: placed later, it would take the focus from the note
       void inputs.then(() => { if (made >= 0) inserted(at.block, made) })
@@ -4697,24 +4708,23 @@ export function useFastDocViewEditor(options: {
     const places = element && stepOverThing(element, place.offset, place.places ?? 0, forward)
     return places === null ? null : { block: place.block, offset: place.offset, ...(places && { places }) }
   }
-  /** A word's move, which stops at a picture or the like and goes over one beside it alone (as deleteWordFrom). */
+  /** A word's move; a picture or the like is a word of its own (as in deleteWordFrom). */
   function wordStep(from: Place, forward: boolean, textOf: (block: number) => string | undefined): Place | null {
-    const over = overThing(from, forward)
-    if (over) return over
-    const to = forward ? wordRight(from, textOf, fastDocument.blockCount.value) : wordLeft(from, textOf)
-    return to && besideThings(from, to, forward)
-  }
-  /** Where a move from `from` to `to` ends: at the first picture or the like on the way in its paragraph, before it going forward and behind it going back. */
-  function besideThings(from: Place, to: Place, forward: boolean): Place {
-    const element = blockElement(to.block)
-    if (!element) return to
-    if (to.block === from.block) {
-      const step = forward ? 1 : -1
-      for (let offset = from.offset + step; offset !== to.offset && (offset < to.offset) === forward; offset += step)
-        if (placesAt(element, offset)) return { block: to.block, offset, ...(!forward && { places: placesAt(element, offset) }) }
+    const read = new Map<number, TextWithThings | undefined>()
+    const lineOf = (block: number) => {
+      if (!read.has(block)) { const text = textOf(block); read.set(block, text === undefined ? undefined : textWithThingsOf(block, text)) }
+      return read.get(block)
     }
-    const places = forward ? 0 : placesAt(element, to.offset)
-    return { ...to, ...(places && { places }) }
+    const at = { block: from.block, offset: lineOf(from.block)?.indexOf(from) ?? from.offset }, text = (block: number) => lineOf(block)?.text
+    const to = forward ? wordRight(at, text, fastDocument.blockCount.value) : wordLeft(at, text)
+    return to && { block: to.block, ...lineOf(to.block)!.placeAt(to.offset) }
+  }
+  /** `text`, the model's of `block`, with a letter for each picture or the like as far as the paragraph is drawn: read once, for all the letters of a word. */
+  function textWithThingsOf(block: number, text: string): TextWithThings {
+    const element = blockElement(block), things = element ? thingsInText(element) : []
+    if (things.length === 0) return new TextWithThings(text, things)
+    const drawn = domText(element!), change = drawn === text ? null : textChangeBetween(drawn, text)
+    return new TextWithThings(text, change ? things.map((thing) => ({ ...thing, offset: caretAfterTextChange(thing.offset, change) })) : things)
   }
 
   /** A character or word move from `range`, its caret at `caret`, in the model's text; null: not such a move, or a text is not known here. */
@@ -4730,7 +4740,10 @@ export function useFastDocViewEditor(options: {
     let place: Place | null = isSelection ? range[forward ? 1 : 0] : caret
     for (let i = isSelection ? 1 : 0; i < move.times && place; i++) {
       const from: Place = place, to = overThing(from, forward) ?? characterStep(from, forward, textKnownHere, fastDocument.blockCount.value)
-      place = to && (to.block === from.block && to.offset === from.offset ? to : besideThings(to, to, forward))
+      if (!to || forward || (to.block === from.block && to.offset === from.offset)) { place = to; continue }
+      // going back, behind all that stands there
+      const element = blockElement(to.block), places = element ? placesBehindAll(element, to.offset) : 0
+      place = { ...to, ...(places && { places }) }
     }
     return place
   }
@@ -4815,7 +4828,7 @@ export function useFastDocViewEditor(options: {
     run(async () => {
       const [start, end] = places
       if (start.block !== end.block || kindAt(start.block) === 'table') throw new RefusedEdit()
-      if (samePlace(start, end) && start.offset === 0 && await isListItem(start.block)) {
+      if (samePlace(start, end) && isAtStart(start) && await isListItem(start.block)) {
         await editHere({ action: 'paragraph', block: start.block, offset: 0, endBlock: start.block, endOffset: 0, indentSteps: back ? -1 : 1 })
         return start
       }
@@ -4827,7 +4840,7 @@ export function useFastDocViewEditor(options: {
     // any key but a modifier ends a drag: it takes what was dragged till then (editorDom.ts GlobalEditorPointerMoveMonitor.startMonitoring)
     if (!MODIFIER_KEYS.has(event.key)) endDrag()
     isKeyRepeat = event.repeat
-    isPlainEnter = isEnterAlone(event)
+    isPlainEnter = isParagraphEnter(event)
     keyLetter = event.isComposing || event.keyCode === 229 ? null : event.key
     if (!event.repeat) isHeldOff = false
     else if (isHeldOff) {
@@ -4895,7 +4908,7 @@ export function useFastDocViewEditor(options: {
           if (model?.[0].isLost) throw new RefusedEdit()
           const places = model ?? tabs?.range ?? (selected ? await rangeOf(selected) : commandRangeOf(await rangeOf(null)))
           if (!places) return null
-          const reachesItems = places[0].block !== places[1].block || (places[0].offset === 0 && places[1].offset > 0 && kindAt(places[0].block) !== 'table')
+          const reachesItems = places[0].block !== places[1].block || (isAtStart(places[0]) && places[1].offset > 0 && kindAt(places[0].block) !== 'table')
           if (tabs && !tabs.isOver && reachesItems) {
             tabs.range = [places[0], places[1]]
             if (await changeListLevels(tabs.target, tabs.range, back ? -1 : 1, acts, sent)) return null
@@ -4912,7 +4925,7 @@ export function useFastDocViewEditor(options: {
           }
           if (places[0].block === places[1].block && kindAt(places[0].block) === 'table') return stepCell(places, back, !!model)
           // at a list item's start: the item's level (LibreOffice edtwin.cxx KEY_TAB -> NumDown / NumUp), not a tab
-          if (samePlace(places[0], places[1]) && places[0].offset === 0 && await isListItem(places[0].block)) {
+          if (samePlace(places[0], places[1]) && isAtStart(places[0]) && await isListItem(places[0].block)) {
             await editHere({ action: 'paragraph', block: places[0].block, offset: 0, endBlock: places[0].block, endOffset: 0, indentSteps: back ? -1 : 1 })
             return places[0]
           }
@@ -5883,18 +5896,14 @@ export function useFastDocViewEditor(options: {
   const deleteWordAt = (caret: Place, backward: boolean): Promise<Place | null> => deleteBeside(caret, backward ? 'backward' : 'forward', (at) => deleteWordFrom(at, backward))
   async function deleteWordFrom(at: Place, backward: boolean): Promise<Place | null> {
     if (!backward || at.offset > 0) await checkEditable(at)
-    const whole = await textAt(at)
-    const line = lineAround(whole, at.offset)
-    const edge = line.start + wordEdge(whole.slice(line.start, line.end), at.offset - line.start, backward)
-    if (edge === at.offset) return backward ? deleteBefore(at) : deleteAfter(at)
-    // a picture or the like is no part of a word (LibreOffice swcrsr.cxx SwCursor::GoNextWordWT / GoPrevWordWT: a character of its own): the delete ends at it, and takes the one beside the caret alone
-    const element = blockElement(at.block)
-    const things = (offset: number) => element ? placesAt(element, offset) : 0
-    if (backward ? at.places : things(at.offset) > (at.places ?? 0)) return deleteCharacter(at, backward)
-    const step = backward ? -1 : 1
-    let to = at.offset + step
-    while (to !== edge && !things(to)) to += step
-    return backward ? replace({ ...at, offset: to, places: things(to) || undefined }, at, '') : replace(at, { ...at, offset: to, places: things(to) ? 0 : undefined }, '')
+    const whole = textWithThingsOf(at.block, await textAt(at)), from = whole.indexOf(at)
+    const line = lineAround(whole.text, from)
+    let edge = line.start + wordEdge(whole.text.slice(line.start, line.end), from - line.start, backward)
+    // one whose text is not edited is not taken: the spaces between it and the caret go
+    if (whole.thingAt(backward ? edge : edge - 1)?.isKept && edge !== from) edge += backward ? 1 : -1
+    if (edge === from) return backward ? deleteBefore(at) : deleteAfter(at)
+    const to: Place = { block: at.block, ...whole.placeAt(edge) }
+    return backward ? replace(to, at, '') : replace(at, to, '')
   }
 
   /** Where a word delete from `offset` ends: VS Code's deleteWordLeft / deleteWordRight (fastDocViewWordOperations.ts). */

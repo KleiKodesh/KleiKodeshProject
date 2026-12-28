@@ -16,12 +16,14 @@
  */
 
 import { FAST_DOC_VIEW_BREAK_SELECTOR, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, FAST_DOC_VIEW_RANGE_FIELD_CLASS, LAST_LINE_CLASS, MARK_LINE_CLASS, PAGE_BREAK_JOINED_SELECTOR, PAGE_MARK_LINE_CLASS, removeLastLines } from '@/features/fast-doc-view/fastDocViewEditableParts'
-import { PLACE_SELECTOR } from '@/features/fast-doc-view/fastDocViewPlaceMarks'
+import { KEPT_PLACE_SELECTOR, PLACE_SELECTOR } from '@/features/fast-doc-view/fastDocViewPlaceMarks'
 import { nextCharLength, prevCharLength } from '@/features/fast-doc-view/fastDocViewGraphemes'
 import { removePageDrawing } from '@fast-doc-view-paged'
 
 /** A field, in the service's text (LibreOffice's CH_TXTATR_BREAKWORD). */
 export const FIELD_CHARACTER = '\uFFFC'
+/** For a thing with a place and no letter (ThingInText), where a text is read with them (LibreOffice's CH_TXTATR_BREAKWORD, hintids.hxx: a character no text holds). */
+export const THING = '\u0001'
 /** Between two paragraphs of one table cell. */
 export const PARAGRAPH_MARK = '\r'
 /** Between the last paragraph of a table cell and the first of the next (a nested table's cells too). */
@@ -71,9 +73,8 @@ function cellParagraphs(node: Node): Element[] {
 function lockedText(node: Node): string | null {
   if (node.nodeType !== Node.ELEMENT_NODE) return null
   const element = node as Element
-  if (isThing(element) || element.hasAttribute('data-paged-of-place')) return ''      // (the second: the rest of one a page break cuts, pagedFlow.ts liftBreak)
   if (element.getAttribute('contenteditable') !== 'false' && !element.matches(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)) return null
-  return element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS) ? FIELD_CHARACTER : element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
+  return element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS) ? FIELD_CHARACTER : isThing(element) ? '' : element.classList.contains('tab-space') ? '\t' : element.matches(FAST_DOC_VIEW_BREAK_SELECTOR) ? '\n' : ''
 }
 
 const isLastLine = (node: Node): node is Element => node.nodeName === 'BR' && (node as Element).classList.contains(LAST_LINE_CLASS)
@@ -93,7 +94,7 @@ export function isAfterRunsLastBreak(root: Element, offset: number): boolean {
 /** `paragraph`, put together from drawn parts, with the empty line after a break that ends it, and none elsewhere. */
 function withLastLine(paragraph: Element): Element {
   let end: Node | null = null
-  walk(paragraph, (node) => { if (isBreak(node) || lockedText(node) !== null || (isOwnTextNode(node) && (node as Text).data !== '')) end = node; return false })
+  walk(paragraph, (node, locked) => { if (isBreak(node) || locked !== null || (isOwnTextNode(node) && (node as Text).data !== '')) end = node; return false })
   const lines = [...paragraph.getElementsByClassName(LAST_LINE_CLASS)]
   const last = end && isBreak(end) ? end as Element : null
   const kept = last && lines.find((line) => last.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING)
@@ -162,25 +163,43 @@ export function fieldPartsBefore(root: Element, node: Node, offset: number): num
 }
 
 /** One the service gives a place and no text (the library's DocxRangeContent.Item.HasPlace); a field is a character. */
-const isThing = (element: Element) => element.matches(PLACE_SELECTOR) && !element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS)
+const isThing = (element: Element) => (element.hasAttribute('data-place') || element.localName === 'fdv-place') && !element.classList.contains(FAST_DOC_VIEW_FIELD_CLASS)
 
+/** How much of the text `node` is itself, what is in it apart; `locked`: its lockedText. */
+const ownLength = (node: Node, locked: string | null): number => isOwnTextNode(node) ? (node as Text).data.length : isBreak(node) ? 1 : locked?.length ?? 0
+/** Whether any thing is drawn in `root`: nothing below walks a text without one. */
+const holdsThing = (root: ParentNode) => root.querySelector(PLACE_SELECTOR) !== null
+/** Told of every thing of `root`'s text in order, with the text before it; true to stop. */
+function eachThing(root: Element, visit: (thing: Element, offset: number) => boolean, upTo = Infinity): void {
+  let length = 0
+  walk(root, (node, locked) => {
+    const own = ownLength(node, locked)
+    if (own === 0 && node.nodeType === Node.ELEMENT_NODE && isThing(node as Element) && visit(node as Element, length)) return true
+    length += own
+    return length > upTo
+  }, undefined, () => { length += 1; return length > upTo })
+}
 /** The things standing at `offset` of `root`'s text, in order. */
 function thingsAt(root: Element, offset: number): Element[] {
   const found: Element[] = []
-  if (!root.querySelector(PLACE_SELECTOR)) return found
-  let length = 0
-  walk(root, (node) => {
-    const own = isOwnTextNode(node) ? (node as Text).data.length : isBreak(node) ? 1 : lockedText(node)?.length ?? 0
-    if (own === 0 && length === offset && node.nodeType === Node.ELEMENT_NODE && isThing(node as Element)) found.push(node as Element)
-    length += own
-    return length > offset
-  }, undefined, () => { length += 1; return length > offset })
+  if (holdsThing(root)) eachThing(root, (thing, at) => { if (at === offset) found.push(thing); return false }, offset)
   return found
 }
-/** What a thing draws, in order: letters, and pictures and the like. */
+/** Where each thing of `root`'s text stands, whether anything of it is drawn, and whether a press beside it leaves it (KEPT_PLACE_SELECTOR): in one walk, for a word's move or delete, which goes over many letters. */
+export interface ThingInText { offset: number; isSeen: boolean; isKept: boolean }
+export function thingsInText(root: Element): ThingInText[] {
+  const found: ThingInText[] = []
+  if (holdsThing(root)) eachThing(root, (thing, offset) => { found.push({ offset, isSeen: drawnIn(thing).length > 0, isKept: thing.matches(KEPT_PLACE_SELECTOR) }); return false })
+  return found
+}
+/** A hidden run's element (the library's WordRunFormatting.IsHidden). */
+const HIDDEN_RUN = '[style*="display:none"]'
+/** What a thing draws, in order: letters, and pictures and the like, those of a hidden run not (DocxBlockHtmlRenderer.cs DrawsSomething tells the same). */
 function drawnIn(thing: Element): Node[] {
   const drawn: Node[] = []
-  const walker = thing.ownerDocument.createTreeWalker(thing, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  if (thing.closest(HIDDEN_RUN)) return drawn
+  const isHidden = (node: Node) => node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(HIDDEN_RUN)
+  const walker = thing.ownerDocument.createTreeWalker(thing, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) => isHidden(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
   for (let node: Node | null = thing; node; node = walker.nextNode())
     if (node.nodeType === Node.TEXT_NODE ? (node as Text).data !== '' : /^(img|svg|math|br|canvas)$/i.test(node.nodeName)) drawn.push(node)
   return drawn
@@ -193,26 +212,27 @@ function seenPlaces(things: Element[], count: number): number {
 }
 /** The text of `root` with `character` for each thing that has a place and no letter. */
 export function textWithThings(root: Element, character: string): string {
-  if (!root.querySelector(PLACE_SELECTOR)) return domText(root)
+  if (!holdsThing(root)) return domText(root)
   const copy = root.cloneNode(true) as Element
   for (const one of [...copy.querySelectorAll(PLACE_SELECTOR)]) if (copy.contains(one) && isThing(one)) one.replaceWith(character)
   return domText(copy)
 }
-/** How many are before the caret after a step over one of the things at `offset` from behind `places` of them: never a second place that looks as this one does; null: none is there on that side. */
-export function stepOverThing(root: Element, offset: number, places: number, forward: boolean): number | null {
-  const things = thingsAt(root, offset), from = Math.min(places, things.length)
+/** How many are before the caret after a step over one of `things` from behind `places` of them: never a second place that looks as this one does; null: none is there on that side. */
+function stepOver(things: Element[], places: number, forward: boolean): number | null {
+  const from = Math.min(places, things.length)
   for (let to = from + (forward ? 1 : -1); to >= 0 && to <= things.length; to += forward ? 1 : -1) if (seenPlaces(things, to) === to) return to
   return null
 }
+export const stepOverThing = (root: Element, offset: number, places: number, forward: boolean): number | null => stepOver(thingsAt(root, offset), places, forward)
 /**
  * Where a step from `node`, `offset` over the thing beside it leaves the caret: the browser's own stops twice between two that touch (two pictures); null: none is
  * beside it, or the place is between a thing's own letters.
  */
 export function placeOverThing(root: Element, node: Node, offset: number, forward: boolean): { offset: number; places: number } | null {
-  const { places = 0, within } = placesBefore(root, node, offset)
-  if (within !== undefined) return null
-  const at = domOffset(root, node, offset), to = stepOverThing(root, at, places, forward)
-  return to === null ? null : { offset: at, places: to }
+  const beside = besideDrawn(root, node, offset)
+  if (!beside || beside.within !== undefined) return null
+  const to = stepOver(beside.things, beside.places, forward)
+  return to === null ? null : { offset: (beside.scope === root ? 0 : textBefore(root, beside.scope)) + beside.offset, places: to }
 }
 /** Whether the place is after what stands before it (`at`), or in the middle of what it draws. */
 function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
@@ -226,31 +246,57 @@ function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
   return at.comparePoint(isText(last) ? last : last.parentNode!, isText(last) ? (last as Text).data.length : indexOf(last) + 1) <= 0 ? 'after' : 'inside'
 }
 
+/** The part of `root` a place's things are looked for in: in a table the caret's own cell paragraph, never the whole table. */
+function scopeOf(root: Element, node: Node): Element {
+  const paragraph = (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)?.closest('p, h1, h2, h3, h4, h5, h6')
+  return paragraph && paragraph !== root && root.contains(paragraph) && cellOfParagraph(paragraph) && !lockedAncestor(root, paragraph) ? paragraph : root
+}
+/** The things beside a drawn place, and how many are before it (placesBefore), all in `scope`, `offset` its text's; null: none is there. */
+function besideDrawn(root: Element, node: Node, offset: number): { scope: Element; offset: number; things: Element[]; places: number; within?: number } | null {
+  const scope = scopeOf(root, node)
+  if (!holdsThing(scope)) return null
+  const own = domOffset(scope, node, offset), things = thingsAt(scope, own)
+  if (things.length === 0) return null
+  const at = root.ownerDocument.createRange()
+  at.setStart(node, offset)
+  const sides = things.map((thing) => sideOfThing(thing, at))
+  const inside = sides.indexOf('inside')
+  const count = sides.filter((side) => side !== 'before').length
+  if (inside < 0) return { scope, offset: own, things, places: seenPlaces(things, count) }
+  at.setStart(things[inside]!, 0)
+  return { scope, offset: own, things, places: count, within: at.toString().length }
+}
+
 /**
  * How many of the things standing at a drawn place's text offset are before it (the service's DocxParagraphEdit.PlacesBefore): offsets alone do not
  * tell the two sides of one; undefined: nothing stands there. `within`: the place is between letters a thing shows, after so many of them, where nothing is
  * typed; that thing is counted.
  */
 export function placesBefore(root: Element, node: Node, offset: number): { places?: number; within?: number } {
-  if (!root.querySelector(PLACE_SELECTOR)) return {}
-  const things = thingsAt(root, domOffset(root, node, offset))
-  if (things.length === 0) return {}
-  const at = root.ownerDocument.createRange()
-  at.setStart(node, offset)
-  const sides = things.map((thing) => sideOfThing(thing, at))
-  const inside = sides.indexOf('inside')
-  const count = sides.filter((side) => side !== 'before').length
-  if (inside < 0) return { places: seenPlaces(things, count) }
-  at.setStart(things[inside]!, 0)
-  return { places: count, within: at.toString().length }
+  const beside = besideDrawn(root, node, offset)
+  return beside ? { places: beside.places, ...(beside.within !== undefined && { within: beside.within }) } : {}
 }
 /** How many things stand at `offset` of `root`'s text. */
 export const placesAt = (root: Element, offset: number): number => thingsAt(root, offset).length
-
-/** The DOM position behind the first `places` of the things at `offset`; null: none stands there. */
-function positionBesideThings(root: Element, offset: number, places: number): DomPosition | null {
+/** How many of those are before a caret put behind them all (seenPlaces). */
+export function placesBehindAll(root: Element, offset: number): number {
   const things = thingsAt(root, offset)
-  if (things.length === 0) return null
+  return seenPlaces(things, things.length)
+}
+/**
+ * Where a delete key at a caret behind `places` of the things at `offset` acts from: the side of what draws nothing where the thing or the letter is that the user sees beside
+ * the caret (an empty content control, one of hidden text). `isThing`: it is a thing, no letter.
+ */
+export function deletedBeside(root: Element, offset: number, places: number, forward: boolean): { places: number; isThing: boolean } {
+  const things = thingsAt(root, offset)
+  let from = seenPlaces(things, places)
+  if (!forward) return { places: from, isThing: from > 0 }
+  while (from < things.length && drawnIn(things[from]!).length === 0) from++
+  return { places: from, isThing: from < things.length }
+}
+
+/** The DOM position behind the first `places` of `things`, which stand together. */
+function positionBeside(root: Element, things: Element[], places: number): DomPosition {
   if (places <= 0) return positionBefore(root, things[0]!)
   const last = things[Math.min(places, things.length) - 1]!
   const next = last.nextSibling
@@ -326,8 +372,8 @@ export function readDrawing(root: Element): DrawnText {
   const startParagraph = () => { paragraphs.push([]); link = null; open(null) }
   const add = (more: string) => { paragraphs.at(-1)!.at(-1)!.text += more; length += more.length }
   startParagraph()
-  walk(root, (node) => {
-    const own = isOwnTextNode(node) ? (node as Text).data : isBreak(node) ? '\n' : lockedText(node)
+  walk(root, (node, locked) => {
+    const own = isOwnTextNode(node) ? (node as Text).data : isBreak(node) ? '\n' : locked
     if (own === null) return false
     const isField = isFieldPart(node)
     if (own === '' && !isField) return false
@@ -448,10 +494,10 @@ function fit(pieces: DrawnPiece[], text: string, base: number): boolean {
 /** The block's text: every text node in order, a <br> or a page / column break as '\n'. */
 export function domText(root: Node): string {
   let text = ''
-  walk(root, (node) => {
+  walk(root, (node, locked) => {
     if (isOwnTextNode(node)) text += (node as Text).data
     else if (isBreak(node)) text += '\n'
-    else text += lockedText(node) ?? ''
+    else text += locked ?? ''
     return false
   }, undefined, (previous, next) => {
     text += cellOfParagraph(previous) === cellOfParagraph(next) ? PARAGRAPH_MARK : CELL_MARK
@@ -486,8 +532,8 @@ export function placeCaret(root: HTMLElement, offset: number, places = 0): numbe
   const selection = root.ownerDocument.defaultView?.getSelection()
   if (!selection) return places
   const range = root.ownerDocument.createRange()
-  const seen = places > 0 ? seenPlaces(thingsAt(root, offset), places) : 0
-  const found = domPosition(root, offset, seen)
+  const letter = domPosition(root, offset), things = thingsBeside(root, offset, letter), seen = seenPlaces(things, places)
+  const found = things.length > 0 ? positionBeside(root, things, seen) : letter
   if (found && !found.emptyParagraph) range.setStart(found.node, found.offset)
   else {
     // past the text, or no text at all (an empty paragraph): inside the last element that is not drawn-only, in a text node
@@ -519,19 +565,28 @@ export function placeCaret(root: HTMLElement, offset: number, places = 0): numbe
   return seen
 }
 
-/** The DOM position of text offset `offset` of `root`, or null past its end. `places`: behind how many of the things there (placesBefore); not told: beside the letters, whichever side. */
-export function domPosition(root: Node, offset: number, places?: number): DomPosition | null {
-  const beside = places === undefined ? null : positionBesideThings(root as Element, offset, places)
-  if (beside) return beside
+/** The things standing at `offset` of `root`'s text, whose letters are found at `letter`: read in that cell paragraph alone. */
+function thingsBeside(root: Element, offset: number, letter: DomPosition | null): Element[] {
+  const scope = letter && holdsThing(root) ? scopeOf(root, letter.node) : root
+  return thingsAt(scope, scope === root ? offset : domOffset(scope, letter!.node, letter!.offset))
+}
+/** domPosition behind the first `places` of the things there (placesBefore). */
+export function domPositionBeside(root: Element, offset: number, places: number): DomPosition | null {
+  const letter = domPosition(root, offset), things = thingsBeside(root, offset, letter)
+  return things.length > 0 ? positionBeside(root, things, places) : letter
+}
+
+/** The DOM position of text offset `offset` of `root`, or null past its end: beside its letters, on whichever side of the things there. */
+export function domPosition(root: Node, offset: number): DomPosition | null {
   let left = offset
   let target: DomPosition | null = null
-  walk(root, (node) => {
+  walk(root, (node, locked) => {
     if (isOwnTextNode(node)) {
       const length = (node as Text).data.length
       if (left <= length) { target = { node, offset: left }; return true }
       left -= length
     } else {
-      const length = isBreak(node) ? 1 : lockedText(node)?.length ?? 0
+      const length = ownLength(node, locked)
       if ((length > 0 || isLastLine(node)) && left === 0) { target = { node: node.parentNode!, offset: indexOf(node) }; return true }
       left -= length
     }
@@ -635,7 +690,7 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number, places =
   if (!paragraph) return null
   takeOwnLine(paragraph)
   const range = copy.ownerDocument.createRange()
-  const at = domPosition(paragraph, offset, places)
+  const at = domPositionBeside(paragraph, offset, places)
   if (at) range.setStart(at.node, at.offset)
   else { range.selectNodeContents(paragraph); range.collapse(false) }
   range.setEnd(paragraph, paragraph.childNodes.length)
@@ -666,14 +721,14 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   const from = drawnParagraph(drawnCopy(last))
   if (!into || !from) return null
   const after = into.ownerDocument.createRange()
-  const start = domPosition(into, startOffset, startPlaces)
+  const start = domPositionBeside(into, startOffset, startPlaces)
   if (!start) return null
   after.setStart(start.node, start.offset)
   after.setEnd(into, into.childNodes.length)
   after.deleteContents()
   const before = from.ownerDocument.createRange()
   before.setStart(from, 0)
-  const end = domPosition(from, endOffset, endPlaces)
+  const end = domPositionBeside(from, endOffset, endPlaces)
   if (end) before.setEnd(end.node, end.offset)
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
@@ -702,31 +757,29 @@ function lockedAncestor(root: Node, node: Node): Element | null {
 
 function textBefore(root: Node, stop: Node): number {
   let length = 0
-  walk(root, (node) => {
+  walk(root, (node, locked) => {
     if (node === stop) return true
-    if (isOwnTextNode(node)) length += (node as Text).data.length
-    else if (isBreak(node)) length += 1
-    else length += lockedText(node)?.length ?? 0
+    length += ownLength(node, locked)
     return false
   }, stop, () => { length += 1; return false })
   return length
 }
 
 /**
- * Depth-first over `root`'s descendants; `visit` returns true to stop. Stops at `stop` before entering it. `between`: told
+ * Depth-first over `root`'s descendants; `visit`, told each one's lockedText, returns true to stop. Stops at `stop` before entering it. `between`: told
  * before each table cell paragraph after the first (the mark between two of them), true to stop.
  */
-function walk(root: Node, visit: (node: Node) => boolean, stop?: Node, between?: (previous: Element, next: Element) => boolean,
+function walk(root: Node, visit: (node: Node, locked: string | null) => boolean, stop?: Node, between?: (previous: Element, next: Element) => boolean,
               seen: { paragraph: Element | null } = { paragraph: null }): boolean {
   for (let child = root.firstChild; child; child = child.nextSibling) {
     if (between && cellOfParagraph(child)) {
       if (seen.paragraph && between(seen.paragraph, child as Element)) return true
       seen.paragraph = child as Element
     }
-    if (child === stop) { visit(child); return true }
-    if (visit(child)) return true
+    const locked = lockedText(child)
+    if (visit(child, locked) || child === stop) return true
     // a drawn-only part counts as a whole (lockedText), never its inside
-    if (child.firstChild && lockedText(child) === null && walk(child, visit, stop, between, seen)) return true
+    if (child.firstChild && locked === null && walk(child, visit, stop, between, seen)) return true
   }
   return false
 }
@@ -763,8 +816,8 @@ export function meetsLinkEdge(root: Element, node: Node, offset: number, from: n
   // a selection: the links' places in one walk
   let length = 0, link: Element | null = null, start = 0, meets = false
   const close = () => { if (link && from <= length && to >= start && !(from > start && to < length)) meets = true }
-  walk(root, (one) => {
-    const own = isOwnTextNode(one) ? (one as Text).data : isBreak(one) ? '\n' : lockedText(one)
+  walk(root, (one, locked) => {
+    const own = isOwnTextNode(one) ? (one as Text).data : isBreak(one) ? '\n' : locked
     if (!own) return false
     const inLink = linkOf(root, one, LINK_OR_RANGE_FIELD)
     if (inLink !== link) { close(); link = inLink; start = length }
@@ -894,13 +947,12 @@ export function positionBeforeEmptyDrawnPart(root: Node, node: Node, offset: num
 }
 
 /** The place before a drawn part and every wrapper that holds nothing but it. */
-function positionBefore(root: Node, part: Node): { node: Node; offset: number } | null {
+function positionBefore(root: Node, part: Node): { node: Node; offset: number } {
   while (part.parentNode && part.parentNode !== root && part.parentNode.nodeType === Node.ELEMENT_NODE
          && domText(part.parentNode) === '' && !(part.parentNode as Element).hasAttribute('data-fast-doc-view-text-root')
          && (part.parentNode as Element).tagName !== 'P' && !/^H[1-6]$/.test((part.parentNode as Element).tagName))
     part = part.parentNode
-  const parent = part.parentNode
-  if (!parent) return null
+  const parent = part.parentNode!
   // the end of the text just before, when there is one: the browser types into that text node (its run, as the model does)
   const before = part.previousSibling
   if (before?.nodeType === Node.TEXT_NODE) return { node: before, offset: (before as Text).data.length }

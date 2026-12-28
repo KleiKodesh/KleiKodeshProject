@@ -588,7 +588,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const changed = change.oldLast === change.newLast ? change.changedBlocks : undefined
       const textChangeIn = (block: number) => {
         if (changed && !changed.some((from, k) => k % 2 === 0 && block >= from && block <= changed[k + 1]!)) return 'none'
-        if (change.textChange === 'none' && change.oldLast === change.newLast) return 'none'
+        if (change.textChange === 'none' && change.oldLast === change.newLast) return change.thingPut?.block === block ? change.thingPut.change : 'none'
         return change.first === change.oldLast && change.first === change.newLast ? change.textChange ?? null : null
       }
       for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin, textChangeIn, change.replaced, change)

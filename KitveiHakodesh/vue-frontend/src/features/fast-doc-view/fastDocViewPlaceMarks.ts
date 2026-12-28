@@ -2,11 +2,13 @@
  * The library marks what has a place of its own in the text but no length there (a picture, a symbol, a control, an insertion), so that an
  * edited page counts them beside the caret as the service does (DocxBlockHtmlRenderer.cs PlaceAttribute): the attribute last in the tag of the
  * one element drawn, else an element around what is drawn. Nothing else has a use for them: a view that is not edited and a copy take them
- * out, and have the text whole, not cut at a mark's tags.
+ * out, and have the text whole, not cut at a mark's tags. `kept`: it shows letters no press beside it takes (a content control, an insertion: the library's
+ * DocxRangeContent.Item.IsKept).
  */
 export const PLACE_SELECTOR = '[data-place], fdv-place'
 
-const PLACE_MARK = /<\/?fdv-place>| data-place(?=>)/g
+const PLACE_MARK = /<\/?fdv-place(?: kept)?>| data-place(?:="kept")?(?=>)/g
+export const KEPT_PLACE_SELECTOR = '[data-place="kept"], fdv-place[kept]'
 
 export function withoutPlaceMarks(html: string): string {
   return html.includes('-place') ? html.replace(PLACE_MARK, '') : html

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
+import { deletedBeside, thingsInText, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -444,6 +444,27 @@ describe('things with a place and no text', () => {
     expect(steps(1)).toEqual([[null, 2], [0, 2], [0, 3], [2, null]])
     expect(stepOverThing(block, 2, 0, true)).toBeNull()
     expect(stepOverThing(made('<p>ab</p>'), 1, 0, true)).toBeNull()
+  })
+
+  it('a hidden run in one shows nothing, and a delete goes over what shows nothing to what the user sees', () => {
+    const HIDDEN = '<fdv-place><span style="display:none;color:red">in</span></fdv-place>', HIDDEN_PICTURE = `<span style="color:red;display:none">${PICTURE}</span>`
+    const block = made(`<p>a${HIDDEN}${HIDDEN_PICTURE}b${NOTHING}${PICTURE}${NOTHING}<fdv-place kept>in</fdv-place>c</p>`)
+    expect(thingsInText(block)).toEqual([[1, false, false], [1, false, false], [2, false, false], [2, true, false], [2, false, false], [2, true, true]].map(([offset, isSeen, isKept]) => ({ offset, isSeen, isKept })))
+    const beside = (offset: number, places: number) => [false, true].map((forward) => { const { places: at, isThing } = deletedBeside(block, offset, places, forward); return isThing ? at : `letter ${at}` })
+    expect([beside(1, 0), beside(1, 2), beside(2, 0), beside(2, 2), beside(2, 3), beside(2, 4)]).toEqual([
+      ['letter 0', 'letter 2'], ['letter 0', 'letter 2'], ['letter 0', 1], [2, 3], [2, 3], [4, 'letter 4']])
+  })
+
+  it("what is read for the caret's side is its own cell paragraph, however long the table", () => {
+    const read = (cells: number) => {
+      const block = made(`<table>${`<tr><td><p>ab${PICTURE}cd</p></td></tr>`.repeat(cells)}</table>`), text = block.querySelectorAll('p')[1]!.lastChild!
+      const nodeType = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType')!
+      let count = 0
+      Object.defineProperty(Node.prototype, 'nodeType', { configurable: true, get() { count++; return nodeType.get!.call(this) } })
+      try { expect(placesBefore(block, text, 0)).toEqual({ places: 1 }) } finally { Object.defineProperty(Node.prototype, 'nodeType', nodeType) }
+      return count
+    }
+    expect(read(400)).toBe(read(4))
   })
 
   it('a floating picture has no place: the caret goes before it, but stays behind one that has', () => {

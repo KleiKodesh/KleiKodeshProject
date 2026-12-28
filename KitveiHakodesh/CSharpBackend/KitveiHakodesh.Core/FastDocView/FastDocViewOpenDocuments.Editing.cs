@@ -573,6 +573,8 @@ public sealed class FastDocViewEditResult
     public bool HasListItem { get; set; }
     /// <summary>"deleteBeside": how much of the paragraph's text the key took: a character's length; 0: a field that is a range of text went and its text stayed, or the place is a cell's edge.</summary>
     public int DeletedLength { get; set; }
+    /// <summary>"deleteBeside": on which side of what counts no text the taken part ends (<see cref="DocxParagraphEdit.EndPlacesBefore"/>; it starts at <see cref="CaretPlacesBefore"/>); null: nothing was taken, or a field that is a range of text.</summary>
+    public int? DeletedEndPlacesBefore { get; set; }
     /// <summary>"deleteBeside": nothing stands on that side of the caret, a paragraph's or a cell's edge: the page joins the paragraphs. False too for what is there and stays (a tracked insertion).</summary>
     public bool IsAtParagraphEdge { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
@@ -940,6 +942,7 @@ public sealed partial class FastDocViewOpenDocuments
             bool recovered = false, dropped = false, outlineKept = false, otherHeaders = false;
             string[] headerParts = [];
             int deletedLength = 0;
+            int? deletedEndPlaces = null;      // "deleteBeside": where the taken part ends among them
             int? caretPlaces = null;      // "deleteBeside" and "join": the caret's side of what counts no text there
             bool atParagraphEdge = false;
             DocxEditOutcome outcome = default;
@@ -1172,12 +1175,13 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = new DocxEditOutcome(false) { CaretOffset = args.Offset };
                     if (args.PlacesBefore is { } before) caretPlaces = Math.Min(before, docx.ThingsAt(args.Block, args.Offset));
                     int besides = caretPlaces ?? 0;
-                    switch (docx.ThingBeside(args.Block, args.Offset, besides, args.Backward))
+                    switch (docx.ThingBeside(args.Block, args.Offset, ref besides, args.Backward))
                     {
                         // a picture, a symbol, a note's mark: one press takes it, as a letter (LibreOffice delete.cxx SwWrtShell::DelLeft / DelRight: it is a character)
                         case DocxThingBeside.Deleted:
                             caretPlaces = besides - (args.Backward ? 1 : 0);
-                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.Block, args.Offset, [""]) { PlacesBefore = caretPlaces, EndPlacesBefore = caretPlaces + 1 }) with { CaretOffset = args.Offset };
+                            deletedEndPlaces = caretPlaces + 1;
+                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.Block, args.Offset, [""]) { PlacesBefore = caretPlaces, EndPlacesBefore = deletedEndPlaces }) with { CaretOffset = args.Offset };
                             break;
                         case DocxThingBeside.Kept:
                             throw new DocxEditRefusedException("What stands beside the caret holds text that is not edited.");
@@ -1185,8 +1189,10 @@ public sealed partial class FastDocViewOpenDocuments
                             outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
                             if (outcome.Changed || (deletedLength = docx.CharacterLengthBeside(args.Block, args.Offset, args.Backward)) == 0) { atParagraphEdge = !outcome.Changed; break; }
                             int deletedFrom = args.Backward ? args.Offset - deletedLength : args.Offset;
-                            if (args.Backward) caretPlaces = docx.ThingsAt(args.Block, deletedFrom);      // the letter's start is behind what stands there
-                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "") { PlacesBefore = caretPlaces, EndPlacesBefore = args.Backward ? besides : 0 }) with { CaretOffset = deletedFrom };
+                            // the letter alone: its start is behind what stands there, and what draws nothing between it and the caret stays
+                            caretPlaces = args.Backward ? docx.ThingsAt(args.Block, deletedFrom) : besides;
+                            deletedEndPlaces = args.Backward ? besides : 0;
+                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "") { PlacesBefore = caretPlaces, EndPlacesBefore = deletedEndPlaces }) with { CaretOffset = deletedFrom };
                             break;
                     }
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
@@ -1213,7 +1219,7 @@ public sealed partial class FastDocViewOpenDocuments
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
-                HasListItem = outcome.HasListItem, DeletedLength = deletedLength, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
+                HasListItem = outcome.HasListItem, DeletedLength = deletedLength, DeletedEndPlacesBefore = deletedEndPlaces, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
                 StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset, (storyFrom ?? storyCaret).PlacesBefore ?? 0, storyCaret.PlacesBefore ?? 0] : null,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,

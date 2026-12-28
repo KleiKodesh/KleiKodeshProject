@@ -10,7 +10,11 @@ import { FAST_DOC_VIEW_DOCUMENT_EDGE, type FastDocViewEditAction } from '@/webvi
  * not told: none.
  */
 export interface FastDocViewPlacesBefore { placesBefore?: number; endPlacesBefore?: number }
-export interface FastDocViewTextChange extends FastDocViewPlacesBefore { offset: number; length: number; text: string }
+export interface FastDocViewTextChange extends FastDocViewPlacesBefore {
+  offset: number; length: number; text: string
+  /** Such things put in there, nothing taken out (a note's mark). */
+  things?: number
+}
 
 /**
  * A change over paragraphs: the text from `offset` of the edit's first block to `endOffset` of `endBlock` became `lines`, one paragraph
@@ -24,22 +28,24 @@ const replacedEnds = ({ offset, endOffset }: { offset: number; endOffset: number
 const placesOf = ({ placesBefore, endPlacesBefore }: FastDocViewPlacesBefore): FastDocViewPlacesBefore =>
   ({ ...(placesBefore !== undefined && { placesBefore }), ...(endPlacesBefore !== undefined && { endPlacesBefore }) })
 
-/** What `action` replaced and by what; `joinedAt`: for a join, the length of its first paragraph and the number of its second one. Undefined: no text at one place, or not known. */
+/** What `action` replaced and by what; `joinedAt`: for a join, the end of its first paragraph and the number of its second one. Undefined: no text at one place, or not known. */
 export function replacedBy(action: FastDocViewEditAction, joinedAt?: FastDocViewTextPlace): FastDocViewReplacedRange | undefined {
   switch (action.action) {
     case 'text': return { offset: action.offset, endBlock: action.block, endOffset: action.offset + action.length, lines: [action.text], ...placesOf(action) }
     case 'split': return { offset: action.offset, endBlock: action.block, endOffset: action.offset, lines: ['', ''], ...placesOf({ placesBefore: action.placesBefore, endPlacesBefore: action.placesBefore }) }
-    case 'join': return joinedAt && { offset: joinedAt.offset, endBlock: joinedAt.block, endOffset: 0, lines: [''] }
+    case 'join': return joinedAt && { offset: joinedAt.offset, endBlock: joinedAt.block, endOffset: 0, lines: [''], ...placesOf({ placesBefore: joinedAt.places }) }
     case 'replace': return { ...replacedEnds(action), endBlock: action.endBlock, lines: action.lines, ...placesOf(action) }
     default: return undefined
   }
 }
 
-/** `action` as its answer says it was made: how much text a key with nothing selected took (none: a field that is a range of text). */
-export const madeAs = (action: FastDocViewEditAction, { deletedLength = 0 }: { deletedLength?: number }): FastDocViewEditAction => action.action !== 'deleteBeside' ? action
-  : { action: 'text', block: action.block, offset: action.backward ? action.offset - deletedLength : action.offset, length: deletedLength, text: '' }
+/** `action` as its answer says it was made: what a key with nothing selected took, a letter or a thing without one (neither: a field that is a range of text). */
+export const madeAs = (action: FastDocViewEditAction, { deletedLength = 0, caretPlacesBefore, deletedEndPlacesBefore }: { deletedLength?: number; caretPlacesBefore?: number | null; deletedEndPlacesBefore?: number | null }): FastDocViewEditAction =>
+  action.action !== 'deleteBeside' ? action
+    : { action: 'text', block: action.block, offset: action.backward ? action.offset - deletedLength : action.offset, length: deletedLength, text: '',
+      ...placesOf({ placesBefore: caretPlacesBefore ?? undefined, endPlacesBefore: deletedEndPlacesBefore ?? undefined }) }
 
-/** The edits that leave the paragraphs' text as it is (a note's mark is no text of it). */
+/** The edits that leave the paragraphs' text as it is (a note's mark is no text of it: where it was put, thingPutBy tells). */
 const KEEPS_TEXT = new Set<string>(['format', 'style', 'createStyle', 'updateStyle', 'paragraph', 'note', 'insertNote'])
 
 /** What `action` does to its paragraphs' text: 'none', the one change of its one paragraph; undefined: more, or not told. `isInOneBlock`: its lines are paragraphs of one block (a table's cell). */
@@ -53,6 +59,10 @@ export function textChangeOf(action: FastDocViewEditAction, isInOneBlock = false
   if (action.action === 'paragraph' && action.deleteTextStart) return action.block === action.endBlock ? { offset: 0, length: action.deleteTextStart, text: '' } : undefined
   return KEEPS_TEXT.has(action.action) ? 'none' : undefined
 }
+
+/** What without a letter `action` put into its paragraph; undefined: nothing. */
+export const thingPutBy = (action: FastDocViewEditAction): { block: number; change: FastDocViewTextChange } | undefined =>
+  action.action === 'insertNote' ? { block: action.block, change: { offset: action.offset, length: 0, text: '', things: 1, placesBefore: action.placesBefore } } : undefined
 
 export const withTextChange = (text: string, { offset, length, text: inserted }: FastDocViewTextChange) =>
   text.slice(0, offset) + inserted + text.slice(offset + length)
@@ -81,7 +91,7 @@ const endOf = ({ offset, length, placesBefore, endPlacesBefore }: FastDocViewTex
 function placeAfterTextChange(place: PlaceInText, change: FastDocViewTextChange): PlaceInText {
   const start = startOf(change), end = endOf(change), takes = comesBefore(start, end)
   if (comesBefore(place, start) || (takes && !comesBefore(start, place))) return { offset: place.offset, places: place.places }
-  const kept = change.text ? 0 : start.places ?? 0      // (what stood before the text taken out stands before the place now)
+  const kept = change.text ? 0 : (start.places ?? 0) + (change.things ?? 0)      // (what stood before the text taken out stands before the place now, what was put in too)
   if (comesBefore(place, end)) return { offset: place.offset > change.offset ? caretAfterTextChange(place.offset, change) : change.offset + change.text.length, places: kept || undefined }
   const isAtEnd = place.offset === end.offset
   return { offset: place.offset + change.text.length - change.length, places: isAtEnd ? kept + (place.places ?? 0) - (end.places ?? 0) || (place.places === undefined ? undefined : 0) : place.places }
@@ -285,13 +295,13 @@ export function movedAction(splice: FastDocViewSplice, action: FastDocViewEditAc
  * paragraph and the number of its second one.
  */
 export function spliceAfter(splice: FastDocViewSplice, own: FastDocViewEditAction, joinedAt?: FastDocViewTextPlace): FastDocViewSplice {
-  const made = splice.replaced && replacedBy(own, joinedAt)
+  const made = replacedBy(own, joinedAt)
   if (splice.replaced && made && 'block' in own) {
-    const { offset, endBlock, endOffset, lines } = splice.replaced
+    const { lines } = splice.replaced
     const oldLast = made.endBlock, newLast = own.action === 'join' ? oldLast - 1 : own.block + made.lines.length - 1
-    const range = followedRange({ first: own.block, oldLast, newLast, textIn: () => null, replaced: made }, { block: splice.first, offset }, { block: endBlock, offset: endOffset }, true)
+    const range = followedRange({ first: own.block, oldLast, newLast, textIn: () => null, replaced: made }, ...endsOf(splice.first, splice.replaced), true)
     if (range) return { first: range[0].block, oldLast: range[1].block, newLast: range[1].block + splice.newLast - splice.oldLast, textIn: () => null,
-      replaced: { offset: range[0].offset, endBlock: range[1].block, endOffset: range[1].offset, lines } }
+      replaced: { offset: range[0].offset, endBlock: range[1].block, endOffset: range[1].offset, lines, ...placesOf({ placesBefore: range[0].places, endPlacesBefore: range[1].places }) } }
   }
   splice = { ...splice, replaced: undefined }      // both changed the same text: only the blocks are known
   if (own.action === 'text') {
@@ -313,7 +323,8 @@ export function spliceAfter(splice: FastDocViewSplice, own: FastDocViewEditActio
   if (change) {
     if (splice.first === start.block && change.offset + change.length <= start.offset) return splice
     if (splice.first === end.block && change.offset >= end.offset)
-      return at(start.block + lines.length - 1, { ...change, offset: change.offset - end.offset + lines.at(-1)!.length + (lines.length === 1 ? start.offset : 0) })
+      return at(start.block + lines.length - 1, { ...change, offset: change.offset - end.offset + lines.at(-1)!.length + (lines.length === 1 ? start.offset : 0),
+        ...(made && change.offset === end.offset && change.placesBefore !== undefined && { placesBefore: caretAfterReplaced(own.block, made, { block: end.block, ...startOf(change) })?.places ?? 0 }) })
     // in what the own edit takes out
     if ((splice.first > start.block || change.offset >= start.offset) && (splice.first < end.block || change.offset + change.length <= end.offset)) return at(start.block, 'none')
   }
@@ -366,7 +377,6 @@ export function textChangeBetween(was: string, text: string, caret?: number): Fa
   const added = text.length - was.length
   if (caret !== undefined && added > 0 && caret >= added && text.slice(0, caret - added) + text.slice(caret) === was)
     return { offset: caret - added, length: 0, text: text.slice(caret - added, caret) }
-  if (caret !== undefined && added < 0 && was.slice(0, caret) + was.slice(caret - added) === text) return { offset: caret, length: -added, text: '' }
   if (caret !== undefined && added < 0 && was.slice(0, caret) + was.slice(caret - added) === text) return { offset: caret, length: -added, text: '' }
   let start = 0
   while (start < text.length && start < was.length && text[start] === was[start]) start++

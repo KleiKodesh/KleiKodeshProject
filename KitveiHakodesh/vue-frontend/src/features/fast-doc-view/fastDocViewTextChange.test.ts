@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
-import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, thingPutBy, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -299,5 +299,40 @@ describe('a selection made in a row that does not show an edit yet', () => {
     const enter: FastDocViewSplice = { first: 1, oldLast: 1, newLast: 2, textIn: () => null, replaced: { offset: 2, endBlock: 1, endOffset: 2, lines: ['', ''] } }
     expect(followedSelection(enter, at(1), at(3))).toEqual([at(1), at(1, 2)])
     expect(followedSelection(enter, at(3), at(4))).toEqual([at(1, 2), at(2, 2)])
+  })
+})
+
+describe("another window's caret beside what has a place and no letter", () => {
+  const inBlock = (action: FastDocViewEditAction): FastDocViewSplice => {
+    const put = thingPutBy(action), change = put?.change ?? textChangeOf(action)!
+    return { first: 0, oldLast: 0, newLast: 0, textIn: () => change }
+  }
+  const deleted = (offset: number, placesBefore: number, backward: boolean, answer: Parameters<typeof madeAs>[1]) => inBlock(madeAs({ action: 'deleteBeside', block: 0, offset, placesBefore, backward }, answer))
+  it('a letter taken out beside it: the caret stays on its side', () => {
+    // ab*|cd, the c taken by a Backspace behind it and by a Delete
+    expect(followedPlace(deleted(3, 0, true, { deletedLength: 1, caretPlacesBefore: 1, deletedEndPlacesBefore: 0 }), { block: 0, offset: 2, places: 1 })).toEqual({ block: 0, offset: 2, places: 1 })
+    expect(followedPlace(deleted(2, 1, false, { deletedLength: 1, caretPlacesBefore: 1, deletedEndPlacesBefore: 0 }), { block: 0, offset: 2, places: 1 })).toEqual({ block: 0, offset: 2, places: 1 })
+    // ab*c|d: beside the picture then
+    expect(followedPlace(deleted(3, 0, true, { deletedLength: 1, caretPlacesBefore: 1, deletedEndPlacesBefore: 0 }), { block: 0, offset: 3 })).toMatchObject({ offset: 2, places: 1 })
+  })
+  it('one of two taken: the caret between them is before the other', () => {
+    expect(followedPlace(deleted(2, 1, true, { caretPlacesBefore: 0, deletedEndPlacesBefore: 1 }), { block: 0, offset: 2, places: 1 })).toMatchObject({ offset: 2, places: 0 })
+    expect(followedPlace(deleted(2, 1, true, { caretPlacesBefore: 0, deletedEndPlacesBefore: 1 }), { block: 0, offset: 2, places: 2 })).toMatchObject({ offset: 2, places: 1 })
+    expect(followedPlace(deleted(2, 1, false, { caretPlacesBefore: 1, deletedEndPlacesBefore: 2 }), { block: 0, offset: 2, places: 1 })).toMatchObject({ offset: 2, places: 1 })
+  })
+  it("a note's mark put in before it: one more is before the caret, and before the letter that waits there", () => {
+    const put = inBlock({ action: 'insertNote', block: 0, offset: 2, placesBefore: 0 })
+    expect(followedPlace(put, { block: 0, offset: 2, places: 1 })).toMatchObject({ offset: 2, places: 2 })
+    expect(followedPlace(put, { block: 0, offset: 1 })).toMatchObject({ offset: 1 })
+    expect(followedPlace(put, { block: 0, offset: 3 })).toMatchObject({ offset: 3, places: undefined })
+    expect(movedAction(put, { action: 'text', block: 0, offset: 2, length: 0, text: 'x', placesBefore: 1, endPlacesBefore: 1 })).toMatchObject({ offset: 2, placesBefore: 2 })
+    expect(followedPlace(inBlock({ action: 'insertNote', block: 0, offset: 2, placesBefore: 1 }), { block: 0, offset: 2, places: 0 })).toMatchObject({ offset: 2, places: 0 })
+  })
+  it('two paragraphs joined behind it: the second one starts behind the picture', () => {
+    const joined: FastDocViewSplice = { first: 0, oldLast: 1, newLast: 0, textIn: () => null, replaced: replacedBy({ action: 'join', block: 0 }, { block: 1, offset: 2, places: 1 }) }
+    expect(followedPlace(joined, { block: 1, offset: 0 })).toEqual({ block: 0, offset: 2, places: 1 })
+    expect(followedPlace(joined, { block: 0, offset: 2, places: 1 })).toEqual({ block: 0, offset: 2, places: 1 })
+    expect(followedPlace(joined, { block: 0, offset: 2, places: 0 })).toEqual({ block: 0, offset: 2, places: 0 })
+    expect(followedPlace(joined, { block: 1, offset: 1 })).toMatchObject({ block: 0, offset: 3 })
   })
 })
