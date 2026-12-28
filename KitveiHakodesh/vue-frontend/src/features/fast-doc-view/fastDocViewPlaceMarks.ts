@@ -1,0 +1,17 @@
+/**
+ * The library marks what has a place of its own in the text but no length there (a picture, a symbol, a control, an insertion), so that an
+ * edited page counts them beside the caret as the service does (DocxBlockHtmlRenderer.cs PlaceAttribute): the attribute last in the tag of the
+ * one element drawn, else an element around what is drawn. Nothing else has a use for them: a view that is not edited and a copy take them
+ * out, and have the text whole, not cut at a mark's tags.
+ */
+const PLACE_MARK = /<\/?fdv-place>| data-place(?=>)/g
+
+export function withoutPlaceMarks(html: string): string {
+  return html.includes('-place') ? html.replace(PLACE_MARK, '') : html
+}
+
+/** The same in a drawing, a copy of what is on the page. */
+export function removePlaceMarks(drawing: HTMLElement): void {
+  for (const marked of drawing.querySelectorAll('[data-place]')) marked.removeAttribute('data-place')
+  for (const around of drawing.querySelectorAll('fdv-place')) around.replaceWith(...around.childNodes)
+}

@@ -267,7 +267,8 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await where.keyboard.press('Control+y')
       await comes('made again', { text })
       await where.keyboard.press('Control+z')
-      if (!(await comes('taken back again', { text: before.text }))) for (let i = 0; i < 4 && (await read(count)).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
+      // (its caret too: it lands after the text is drawn, and only a real press keeps it from landing over a caret put meanwhile)
+      if (!(await comes('taken back again', before))) for (let i = 0; i < 4 && (await read(count)).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
     }
     finish(wrong, pastes.length)
   }

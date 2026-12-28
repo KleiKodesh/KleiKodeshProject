@@ -214,7 +214,12 @@ describe('an edit tells the views what the file says it changed', () => {
   })
   it('which headers the sections show, with the blocks holding their properties', async () => {
     const told = await toldOnEdit({ hasOtherHeaders: true, headerStories: [2], blocksChanged: [{ first: 5, oldLast: 5, newLast: 5, isWhole: false }] })
-    expect(told.map((one) => [one.kind, one.stories])).toEqual([['blocks', undefined], ['headers', null]])
+    expect(told.map((one) => [one.kind, one.stories, one.othersShown])).toEqual([['blocks', undefined, undefined], ['headers', [2], true]])
+    // (the service does not know which changed)
+    const [, unknown] = await toldOnEdit({ hasOtherHeaders: true, headerStories: null, blocksChanged: [] })
+    expect(unknown).toMatchObject({ kind: 'headers', stories: null, othersShown: true })
+    const [, typed] = await toldOnEdit({ headerStories: [2], blocksChanged: [] })
+    expect(typed).toMatchObject({ kind: 'headers', stories: [2], othersShown: false })
   })
   it('an ordinary letter: its block alone', async () => {
     const [told] = await toldOnEdit({ blocksChanged: [{ first: 40, oldLast: 40, newLast: 40, renumbered: null, notesFrom: null, renumbersFrom: null, isReadElsewhere: false, isWhole: false }] })

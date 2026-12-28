@@ -56,8 +56,8 @@ export type FastDocViewContentChange =
   | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none'; replaced?: FastDocViewReplacedRange }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number }
-  /** headers and footers, every block stays: the text of `stories` alone (typing), or (null) any text and which ones the sections show */
-  | { kind: 'headers'; version: number; stories: readonly number[] | null }
+  /** headers and footers, every block stays: those whose text changed (null: any may have); `othersShown`: the sections may show others too */
+  | { kind: 'headers'; version: number; stories: readonly number[] | null; othersShown: boolean }
 
 /** One holder's hold on a shared copy. */
 export interface SharedOpenHandle {

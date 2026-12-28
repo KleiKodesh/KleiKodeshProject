@@ -396,7 +396,7 @@ async function main() {
     else if (heldEnter) await runHeldEnter({ page, check, waitFor, root, log, monacoResults: path.resolve(option('--monaco', 'monaco-held-enter.json')) })
     else if (semantic) await runSemanticChecks({ page, check, waitFor, log, query: option('--query', 'כבוד אב ואם') })
     else if (commandSpeed) await runCommandSpeed({ page, check, waitFor, root, log, frontendDir, part: commandSpeed, monacoResults: path.resolve(option('--monaco', 'monaco-command-speed.json')) })
-    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, consoleErrors, connectAgain, closeByX: (title) => closeWindowsOf(started.findLast((one) => one.name === 'host').child.pid, title), serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
+    else if (editorScenario) await EDITOR_SCENARIOS[editorScenario]({ page, check, waitFor, root, log, monacoResults: option('--monaco', null), consoleErrors, connectAgain, closeByX: (title) => closeWindowsOf(started.findLast((one) => one.name === 'host').child.pid, title), serviceErrors: () => started.find((one) => one.name === 'service')?.errors ?? '', part: notebookPart })
     else if (pdfGlyphDir) await runPdfGlyphDesktopChecks({ page, check, waitFor, log, testDir: pdfGlyphDir, hostDir })
     else if (userspace) await runUserSpaceChecks({ page, check, waitFor, log, consoleErrors, hostRelease: hostConfig === 'Release' })
     else if (api) await runApiChecks({ page, check, waitFor, root, launchPdf, bigPdf, appRoot, consoleErrors, pdfOnly })

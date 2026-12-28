@@ -334,23 +334,22 @@ async function notesChanged(kind: 'list' | 'text'): Promise<void> {
   } else await host.value?.blocksChanged(body - 1, body - 1 + before, body - 1 + now, {})
 }
 
-/** The headers and footers waiting for their turn: the stories whose text changed, or 'any'. Those told while one waits go with it. */
-let headersWaiting: Set<number> | 'any' | null = null
+/** The headers and footers waiting for their turn: the stories whose text changed (null: any may have), and whether the sections may show others. Those told while one waits go with it. */
+let headersWaiting: { stories: Set<number> | null; othersShown: boolean } | null = null
 let headersDone: Promise<unknown> = Promise.resolve()
-function headersChanged(stories: readonly number[] | null): Promise<unknown> {
-  const isWaiting = headersWaiting !== null
-  headersWaiting = stories === null || headersWaiting === 'any' ? 'any' : new Set([...headersWaiting ?? [], ...stories])
-  if (isWaiting) return headersDone
+function headersChanged(stories: readonly number[] | null, othersShown: boolean): Promise<unknown> {
+  const before = headersWaiting
+  headersWaiting = { stories: stories === null || before?.stories === null ? null : new Set([...before?.stories ?? [], ...stories]), othersShown: othersShown || !!before?.othersShown }
+  if (before) return headersDone
   return headersDone = headersDone.then(async () => {
-    const changed = headersWaiting
+    const changed = headersWaiting!
     headersWaiting = null
-    if (changed === 'any') await host.value?.headersChanged(null, () => source?.refreshHeaders() ?? Promise.resolve())
-    else if (changed) await host.value?.headersChanged([...changed])
+    await host.value?.headersChanged(changed.stories && [...changed.stories], changed.othersShown ? () => source?.refreshHeaders() ?? Promise.resolve() : undefined)
   }).catch(logged('FastDocViewPagedView: headers changed'))
 }
 
 defineExpose({
-  /** The headers and footers changed, no block did: the text of `stories`, or (null) any text and which ones the sections show. */
+  /** The headers and footers changed, no block did: those whose text did (null: any may have), and whether the sections may show others. */
   headersChanged,
   /** Resolves once the headers and footers changed until now are drawn. */
   headersDrawn: () => headersDone,

@@ -44,7 +44,10 @@ export function useFastDocViewNoteField(options: {
   prepareHtml: (html: string) => string
   /** One undo step in the note; false: not made (the reason is shown). */
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
-  undo: (redo: boolean, steps: number) => Promise<boolean>
+  /** Resolves with what the step selects in this text, null when it does not say: the end of what changed. */
+  undo: (redo: boolean, steps: number) => Promise<NoteRange | null>
+  /** Selected when it opens; none: its end. */
+  selected?: NoteRange | null
   /** The note read again; null: it is gone. */
   read: () => Promise<NoteContent | null>
   gone: () => void
@@ -61,7 +64,7 @@ export function useFastDocViewNoteField(options: {
   let isTypedSince = false
   /** Paragraphs not typed into: null in the service's texts, or their drawing is not their text. */
   const lockedText = new Map<Element, string>()
-  let selection: NoteRange = endOfNote()
+  let selection: NoteRange = options.selected ?? endOfNote()
   /** The selection was made by a triple click, not changed by a key since. */
   let isParagraphClicked = false
   let hasUnsent = false
@@ -495,7 +498,8 @@ export function useFastDocViewNoteField(options: {
       caretFormat = null
       const kept = selection
       void drawAgain(async () => {
-        await options.undo(redo, steps)
+        const told = await options.undo(redo, steps)
+        if (told) return told
         return (before, after) => {
           const change = noteTextChange(before, after)
           const caret = change && changeCaret(change)

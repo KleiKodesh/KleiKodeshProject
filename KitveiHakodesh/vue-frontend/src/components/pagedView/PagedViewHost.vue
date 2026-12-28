@@ -581,7 +581,7 @@ defineExpose({
     layoutSaved = false
     await shown.blocksChangedInPlace(pairs, reach)
   },
-  /** Headers and footers changed: the text of `stories`, or (null) any and which ones a section shows, once `refresh` read the sections again (PagedView.headersChanged). */
+  /** Headers and footers changed: those whose text did (null: any may have); `refresh`, where the sections may show others, reads those again (PagedView.headersChanged). */
   headersChanged: async (stories: readonly number[] | null, refresh?: () => Promise<void>) => {
     const shown = view.value
     if (!shown) { await refresh?.(); return }

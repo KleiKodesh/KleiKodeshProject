@@ -995,8 +995,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
     if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
     // (drawn whole: the headers with it, their text may be of a style that changed)
-    if (!changes || result.hasOtherHeaders) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories: null })
-    else if (result.headerStories?.length) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories: result.headerStories })
+    const stories = changes && result.headerStories !== null ? result.headerStories ?? [] : null, othersShown = !changes || !!result.hasOtherHeaders
+    if (othersShown || stories === null || stories.length > 0) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories, othersShown })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     if (isStep) editTrail('undo / redo blocks', () => ({ action: action.action, changes: result.blocksChanged ?? null, whole: !changes }))

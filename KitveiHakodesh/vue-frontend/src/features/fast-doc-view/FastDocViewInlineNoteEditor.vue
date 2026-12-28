@@ -11,7 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
-import { useFastDocViewNoteField, type NoteContent } from './useFastDocViewNoteField'
+import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 import { useWhenPlacesMove } from './useWhenPlacesMove'
 
 const props = defineProps<{
@@ -24,7 +24,9 @@ const props = defineProps<{
   clickedAt: { x: number; y: number } | null
   prepareHtml: (html: string) => string
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
-  undo: (redo: boolean, steps: number) => Promise<boolean>
+  undo: (redo: boolean, steps: number) => Promise<NoteRange | null>
+  /** Selected as it opens without a click (a header whose text an undo changed); none: the text's end. */
+  selected?: NoteRange | null
   read: () => Promise<NoteContent | null>
   /** The note is being brought into view: it may take long, and is not missing meanwhile. */
   isRevealing: () => boolean
@@ -38,6 +40,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** Esc, or the note is gone (an undo): back to the text. */
   close: []
+  /** Page Up / Page Down in a header or footer. */
+  page: [down: boolean, isSelecting: boolean]
   /** Typed into while it is not drawn: bring it into view. */
   reveal: []
   /** No drawn note found. */
@@ -62,6 +66,7 @@ let keepInViewUntil = 0
 const model = useFastDocViewNoteField({
   field,
   content: props.content,
+  selected: props.selected,
   prepareHtml: (html) => props.prepareHtml(html),
   send: (edits) => props.send(edits),
   undo: (redo, steps) => props.undo(redo, steps),
@@ -194,7 +199,8 @@ function follow(): boolean {
     // once the field stands there
     hostWindow.requestAnimationFrame(caretToStart)
   }
-  if (Date.now() < keepInViewUntil) keepInView(drawn.view, view)
+  // (moved: the field stands there only in the next frame, its caret is measured then)
+  if (!isMoved && Date.now() < keepInViewUntil) keepInView(drawn.view, view)
   return isMoved
 }
 
@@ -230,6 +236,12 @@ useEventListener(field, 'keydown', () => {
 }, { capture: true })
 useEventListener(field, 'keydown', (event: KeyboardEvent) => {
   if (event.isComposing) return
+  if (props.label && (event.key === 'PageUp' || event.key === 'PageDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('page', event.key === 'PageDown', event.shiftKey)
+    return
+  }
   const isSave = (event.ctrlKey || event.metaKey) && !event.altKey && event.code === 'KeyS'
   if (event.key !== 'Escape' && !isSave) return
   event.preventDefault()

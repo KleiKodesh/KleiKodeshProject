@@ -147,6 +147,13 @@ export function makeRigTools(log) {
       // the rig's own doing, not the app's - shown, not counted.
       for (const err of consoleErrors.splice(0)) log(`before the seeding reload (not counted): ${err}`)
     }
+    // a message over the page's corner (ToastBanner.vue) takes the presses that fall on it: told in the log, with its time
+    await page.evaluate(() => {
+      let told = null
+      const look = () => { const text = document.querySelector('.toast .toast-text')?.textContent ?? null; if (text !== told) { told = text; console.info(text === null ? '[toast] gone' : `[toast] ${text}`) } }
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true })
+      look()
+    })
     return consoleErrors
   }
 

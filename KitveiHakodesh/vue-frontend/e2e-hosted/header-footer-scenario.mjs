@@ -5,14 +5,19 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { installHeldMeter, typeKeys, TYPED_TEXT } from './held-enter-meter.mjs'
 import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
+import { inWindowOfApp } from './windows-of-app.mjs'
 
 const FIRST = 200, SECOND = 200
+/** One frame more than Monaco's is the measure's own grain (held-enter-scenario.mjs). */
+const FRAME_MS = 17
 const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const SIZE = '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
 
-export async function runHeaderFooter({ page, check, waitFor, root, log }) {
+/** `monacoResults`: the same letters typed in Monaco just before on this machine (monaco-held-enter.mjs); null where speed is not judged (run-linux-rig.mjs). `connectAgain`: another connection to the app's browser (rig-tools.mjs). */
+export async function runHeaderFooter({ page, check, waitFor, root, log, connectAgain, monacoResults = null }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const pages = () => page.evaluate(() => window.__fastDocViewTest?.pagesState() ?? null)
   const settled = (what) => waitFor(`${what}: every page laid out`, async () => { const s = await pages(); return s && s.dirtyBlocks === 0 && !s.hasLayoutWork }, 60_000)
@@ -88,23 +93,60 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
   /** The middle of page `index`'s empty strip above (below) its text. */
   const marginPoint = (index, kind) => page.evaluate(([i, k]) => {
     const one = document.querySelectorAll('.paged-page')[i], paper = one.getBoundingClientRect(), body = one.querySelector('.paged-page-body').getBoundingClientRect()
-    return { x: paper.left + paper.width * 0.05, y: k === 'header' ? (paper.top + body.top) / 2 : (paper.bottom + body.bottom) / 2 }
+    const view = one.closest('.paged-view-scroll').getBoundingClientRect(), left = Math.max(paper.left, view.left), right = Math.min(paper.right, view.right)      // (of a narrow window: what is seen of the paper)
+    return { x: left + (right - left) * 0.05, y: k === 'header' ? (paper.top + body.top) / 2 : (paper.bottom + body.bottom) / 2 }
   }, [index, kind])
+  /** A message in the window's corner lies over the pages and takes the presses there: closed first, as a user does, with a press on it (ToastBanner.vue onBannerClick). */
+  const closeToast = async () => {
+    for (let i = 0; i < 5; i++) {
+      const toast = page.locator('.toast .toast-text')
+      if (await toast.count() === 0) return
+      log(`closed a message over the page: ${await toast.first().textContent({ timeout: 1_000 }).catch(() => 'gone by itself')}`)
+      await toast.first().click({ timeout: 2_000 }).catch(() => {})
+      await waitFor('the message gone', async () => await page.locator('.toast').count() === 0, 2_000).catch(() => {})      // (another one may have waited behind it)
+    }
+    throw new Error('messages over the page do not end')
+  }
   const pressMargin = async (index, kind) => {
     await page.evaluate(([i, k]) => document.querySelectorAll('.paged-page')[i].querySelector(`.paged-page-body`).scrollIntoView({ block: k === 'header' ? 'start' : 'end' }), [index, kind])
     if (kind === 'footer') await page.evaluate((i) => { const one = document.querySelectorAll('.paged-page')[i]; one.closest('.paged-view-scroll').scrollTop += 90 }, index)
     else await page.evaluate((i) => { const one = document.querySelectorAll('.paged-page')[i]; one.closest('.paged-view-scroll').scrollTop -= 90 }, index)
     await page.waitForTimeout(200)
+    await closeToast()
     const at = await marginPoint(index, kind)
+    pressed = await page.evaluate(([x, y, i]) => {
+      const one = document.querySelectorAll('.paged-page')[i], view = one.closest('.paged-view-scroll'), under = document.elementFromPoint(x, y)
+      const box = (element) => { const { left, top, right, bottom } = element.getBoundingClientRect(); return [left, top, right, bottom].map(Math.round) }
+      return { at: [x, y].map(Math.round), window: [innerWidth, innerHeight, devicePixelRatio], view: box(view), scrollTop: view.scrollTop, page: one.dataset.number, paper: box(one), body: box(one.querySelector('.paged-page-body')),
+        under: under && `${under.tagName}.${under.className}`, isItsPage: under?.closest('.paged-page') === one }
+    }, [at.x, at.y, index])
     await page.mouse.click(at.x, at.y)
     await page.waitForTimeout(300)
   }
+  /** Where the last press on a margin went, for a failure's words; with a picture of the window. */
+  let pressed = null
+  const whereItWent = async () => {
+    if (process.env.NOTEBOOK_ARTIFACTS) {
+      fs.mkdirSync(process.env.NOTEBOOK_ARTIFACTS, { recursive: true })
+      await page.screenshot({ path: path.join(process.env.NOTEBOOK_ARTIFACTS, 'header-footer-press.png') }).catch((e) => log(`no picture: ${e.message}`))
+    }
+    return JSON.stringify(pressed)
+  }
   /** A press on the header (footer) of the page numbered `number`, at its middle. */
   const pressStory = async (number, kind = 'header') => {
-    const one = page.locator(`.paged-page[data-number^="${number}"]`).first()
-    await one.locator(`.paged-page-${kind}`).evaluate((story) => story.scrollIntoView({ block: 'center' }))
+    // (looked up anew each time: a command may draw the page again between two looks, and a page taken out scrolls nothing)
+    const boxInView = (scrolls) => page.evaluate(([n, k, scrolls]) => {
+      const story = [...document.querySelectorAll('.paged-page')].find((one) => parseInt(one.dataset.number, 10) === n)?.querySelector(`.paged-page-${k}`)
+      if (!story) return null
+      if (scrolls) story.scrollIntoView({ block: 'center' })
+      const { x, y, width, height } = story.getBoundingClientRect(), under = document.elementFromPoint(x + width / 2, y + height / 2)
+      return under && (story.contains(under) || under.closest('.paged-page') === story.closest('.paged-page')) ? { x, y, width, height } : null
+    }, [number, kind, scrolls])
+    await waitFor(`the ${kind} of page ${number} in view`, () => boxInView(true), 5_000)
     await page.waitForTimeout(250)
-    const box = await one.locator(`.paged-page-${kind}`).boundingBox()
+    await closeToast()
+    const box = await boxInView(false)
+    if (!box) throw new Error(`the ${kind} of page ${number} went out of view`)
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await typedIn()
   }
@@ -114,12 +156,12 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
   await check('headers: a press on an empty margin shows the control and hides it again; an empty footer leaves the caret where it is', async () => {
     const before = await caretBlock()
     await pressMargin(0, 'footer')
-    if (await controls('footer') < 1 || await controls('header') !== 0) throw new Error(`${await controls('footer')} footer and ${await controls('header')} header controls after a press on the footer's place`)
+    if (await controls('footer') < 1 || await controls('header') !== 0) throw new Error(`${await controls('footer')} footer and ${await controls('header')} header controls after a press on the footer's place: ${await whereItWent()}`)
     if (await caretBlock() !== before) throw new Error(`the caret went from ${before} to ${await caretBlock()}`)
     await pressMargin(0, 'footer')
     if (await controls('footer') !== 0) throw new Error('the control is still there after a second press')
     await pressMargin(0, 'header')
-    if (await controls('header') < 1) throw new Error('no header control')
+    if (await controls('header') < 1) throw new Error(`no header control: ${await whereItWent()}`)
     await page.locator('.paged-block[data-block="2"]:visible').first().click()
     await waitFor('the control gone after a press in the text', async () => await controls('header') === 0, 3_000)
     if (await field.count() !== 0) throw new Error('something is typed in')
@@ -192,22 +234,77 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     })
     await waitFor('typed in on page 2', async () => await place() === 2, 2_000)
     await page.keyboard.press('End')
+    await page.evaluate(installHeldMeter)
     await page.evaluate(() => {
-      window.__keyPaints = []
-      document.addEventListener('beforeinput', () => { const from = performance.now(); requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = () => window.__keyPaints.push(performance.now() - from); channel.port2.postMessage(0) }) }, { capture: true })
+      const letters = () => document.querySelector('.inline-note--story .inline-note-text')?.textContent.length ?? 0, at = letters()
+      window.__heldMeter.caret = () => letters() - at
     })
-    await page.keyboard.type(' הספר החדש של השנה', { delay: 60 })
-    const paints = (await page.evaluate(() => window.__keyPaints)).sort((a, b) => a - b), middle = paints[paints.length >> 1], longest = paints.at(-1)
-    log(`RESULT headers.keyToPaint ${JSON.stringify({ keys: paints.length, medianMs: Math.round(middle * 10) / 10, longestMs: Math.round(longest * 10) / 10 })}`)
+    const ours = await typeKeys(page, TYPED_TEXT)
+    for (const _ of TYPED_TEXT) await page.keyboard.press('Backspace')
+    await page.keyboard.type(' הספר החדש של השנה', { delay: 30 })
+    log(`RESULT headers.keyToPaint ${JSON.stringify(ours)}`)
     await sent()
     if (await place() !== 2) throw new Error(`the header moved to page ${await place()}`)
     const laidOut = await pages()
     if (laidOut.dirtyBlocks !== 0) throw new Error(`${laidOut.dirtyBlocks} blocks to lay out again after typing one line`)
     await page.keyboard.press('Escape')
     await closed()
-    if (longest > 50) throw new Error(`a key painted after ${Math.round(longest)} ms`)
-    return `median ${middle.toFixed(1)} ms; ${await everyPage('typed', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
+    if (ours.shown !== TYPED_TEXT.length) throw new Error(`${ours.shown} of ${TYPED_TEXT.length} letters drawn`)
+    if (ours.worst > 50) throw new Error(`a key painted after ${ours.worst} ms`)
+    let beside = ''
+    if (monacoResults !== null) {
+      const theirs = JSON.parse(fs.readFileSync(monacoResults, 'utf8')).sort((a, b) => a.median - b.median)[1]
+      beside = `, p95 ${ours.p95}, longest frame ${ours.longestFrame}; Monaco's ${theirs.median}, ${theirs.p95}, ${theirs.longestFrame}`
+      if (ours.median > theirs.median + FRAME_MS || ours.p95 > theirs.p95 + FRAME_MS) throw new Error(`slower than Monaco: median ${ours.median} ms${beside}`)
+    }
+    return `median ${ours.median} ms${beside}; ${await everyPage('typed', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
   }, 180_000)
+
+  await check('headers: an undo goes to its place in the header, in it and from the text', async () => {
+    // the caret's (the selection's) letters in the header typed in
+    const selected = () => page.evaluate(() => {
+      const root = document.activeElement?.closest('.inline-note--story'), selection = getSelection()
+      if (!root || !selection.rangeCount || !root.contains(selection.focusNode)) return null
+      const before = document.createRange(), range = selection.getRangeAt(0)
+      before.selectNodeContents(root.querySelector('p'))
+      before.setEnd(range.startContainer, range.startOffset)
+      return `${before.toString().length}+${range.toString().length}`
+    })
+    const at = (what, place) => waitFor(`${what}: ${place}`, async () => await selected() === place, 5_000).catch(async (error) => { throw new Error(`${error.message}; it is at ${await selected()}`) })
+    await pressStory(2)
+    await page.keyboard.press('Control+a')
+    // (three letters on, whatever way the keys go in a left-to-right paragraph of Hebrew)
+    await page.evaluate(() => { const selection = getSelection(); selection.collapseToStart(); for (let i = 0; i < 3; i++) selection.modify('move', 'forward', 'character') })
+    await at('three letters on', '3+0')
+    await page.keyboard.type('אבג', { delay: 30 })
+    await sent()
+    await page.keyboard.press('Control+z')
+    await at('undone in it', '3+0')
+    await page.keyboard.press('Control+y')
+    await at('made again in it', '6+0')
+    await page.keyboard.press('Escape')
+    await closed()
+    await page.keyboard.press('Control+z')
+    await at('undone from the text', '3+0')
+    await page.keyboard.press('Escape')
+    await closed()
+    await page.keyboard.press('Control+y')
+    await at('made again from the text', '6+0')
+    await page.keyboard.press('Control+z')
+    await at('undone again', '3+0')
+    // a look on a range: the range
+    await page.keyboard.press('Shift+End')
+    const range = await selected()
+    await page.keyboard.press('Control+b')
+    await sent()
+    await page.keyboard.press('Escape')
+    await closed()
+    await page.keyboard.press('Control+z')
+    await at('bold undone from the text', range)
+    await page.keyboard.press('Escape')
+    await closed()
+    return `the place each time, ${range} selected again; ${await everyPage('undone', () => ({ header: 'ראש הספר החדש של השנה', footer: null }))}`
+  }, 120_000)
 
   await check('headers: a footer with the page number', async () => {
     await choose('footer', 'footerAll')
@@ -223,10 +320,61 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     return everyPage('page numbers', ({ number, block }) => ({ header: 'ראש הספר החדש של השנה', footer: block < FIRST ? String(number) : '' }))
   }, 180_000)
 
+  await check('headers: Page Up and Page Down go from a header or footer into the text, a window away', async () => {
+    const seen = () => page.evaluate(() => {
+      const view = document.querySelector('.paged-page').closest('[class*="paged"]:not(.paged-page)')
+      let scroller = view
+      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
+      const { focusNode, focusOffset, isCollapsed } = getSelection()
+      const element = focusNode && (focusNode.nodeType === 1 ? focusNode : focusNode.parentElement), range = document.createRange()
+      if (focusNode) { range.setStart(focusNode, focusOffset); range.collapse(true) }
+      const top = focusNode ? (range.getClientRects()[0] ?? element.getBoundingClientRect()).top : null, box = scroller.getBoundingClientRect()
+      return { top, place: top === null ? null : scroller.scrollTop + top, scrollTop: scroller.scrollTop, height: scroller.clientHeight, isInView: top >= box.top && top < box.bottom, isCollapsed,
+        inHeader: !!element?.closest('.inline-note--story'), block: Number(element?.closest('.paged-block')?.dataset.block ?? -1) }
+    })
+    const told = []
+    const go = async (kind, key) => {
+      await page.evaluate(() => document.addEventListener('pointerdown', () => { for (let at = document.querySelector('.paged-page'); at; at = at.parentElement) if (at.scrollTop) window.__pressedAt = at.scrollTop }, { capture: true, once: true }))
+      await pressStory(2, kind)
+      await page.keyboard.press('End')
+      await page.waitForTimeout(100)
+      const before = await seen(), pressed = await page.evaluate(() => window.__pressedAt)
+      if (Math.abs(before.scrollTop - pressed) > 1) throw new Error(`the pages scrolled from ${pressed} to ${before.scrollTop} as the ${kind} opened, in view`)
+      if (!before.inHeader) throw new Error(`the caret is not in the ${kind}`)
+      await page.keyboard.press(key)
+      await closed()
+      await waitFor(`${key} from the ${kind}: the caret in the text`, async () => { const now = await seen(); return now.block >= 0 && now.isInView }, 5_000)
+      await page.waitForTimeout(200)
+      const now = await seen(), went = (now.place - before.place) / now.height
+      told.push(`${kind} ${key} ${went.toFixed(2)} (block ${now.block})`)
+      if (key === 'PageDown' ? went < 0.5 || went > 1.2 : went > -0.5 || went < -1.2) throw new Error(`${key} from the ${kind} went ${went.toFixed(2)} windows: ${JSON.stringify({ before, now })}`)
+    }
+    for (const kind of ['header', 'footer']) for (const key of ['PageDown', 'PageUp']) await go(kind, key)
+    // nothing is selected from a header into the text: the pages scroll alone
+    await pressStory(2)
+    const before = await seen()
+    await page.keyboard.press('Shift+PageDown')
+    await waitFor('the pages scrolled', async () => (await seen()).scrollTop > before.scrollTop + before.height / 2, 3_000)
+    if (await field.count() !== 1 || !(await seen()).isCollapsed) throw new Error('Shift+PageDown left the header or selected')
+    await page.keyboard.press('Escape')
+    await closed()
+    // the pages stand at the document's start: nothing
+    await pressStory(1)
+    await page.evaluate(() => { for (let at = document.querySelector('.paged-page'); at; at = at.parentElement) at.scrollTop = 0 })
+    await page.waitForTimeout(200)
+    await page.keyboard.press('PageUp')
+    await page.waitForTimeout(300)
+    if (await field.count() !== 1) throw new Error('PageUp at the start left the header')
+    await page.keyboard.press('Escape')
+    await closed()
+    return told.join(', ')
+  }, 120_000)
+
   /** The second section's footer is its own, and empty; `second`: its first block (one more with a paragraph put in above it). */
   const parity = ({ number, block, second }) => ({ header: number % 2 ? 'ראש הספר החדש של השנה' : 'זוגי', footer: block < second ? String(number) : '' })
   await check('headers: different odd and even pages, each typed in on its own page', async () => {
     await choose('header', 'oddEven')
+    await waitFor('page 2 an even page', () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].find((one) => parseInt(one.dataset.number, 10) === 2)?.dataset.headerKind === 'even'), 10_000)
     await settled('odd and even')
     await pressStory(2)
     await page.keyboard.press('Control+a')
@@ -280,4 +428,55 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     if ((documentXml.match(/<w:sectPr/g) ?? []).length !== 2) throw new Error('the sections changed')
     return `${headers.length} header parts`
   }, 120_000)
+
+  // one page draws every window: the header's box, its caret, menus and controls belong to the window the document is in
+  await check('headers: typed in and undone in a second window', async () => {
+    await page.evaluate(() => {
+      window.__firstHook = window.__fastDocViewTest
+      const { tabStore } = window.__khTest
+      tabStore.moveTabToWindow(tabStore.tabs.find((one) => one.localFileName === 'headers-live.docx').id, null)
+    })
+    await waitFor('the document in the second window', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__firstHook), 60_000)
+    await waitFor('its index', async () => (await state())?.isIndexComplete, 60_000)
+    let told = ''
+    await inWindowOfApp({ connectAgain, waitFor }, 'the document\'s window', () => !!document.querySelector('.paged-page, [data-fast-doc-view-text-root], [data-test="edit-file-enable"]'), async (other) => {
+      const problems = []
+      other.on('pageerror', (error) => problems.push(String(error)))
+      await other.bringToFront()
+      await other.locator('.paged-block[data-block][data-fast-doc-view-text-root]:visible, [data-test="edit-file-enable"]:visible').first().waitFor({ timeout: 60_000 })
+      if (await other.locator('[data-test="edit-file-enable"]:visible').count() > 0) await other.locator('[data-test="edit-file-enable"]:visible').click()
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(true))
+      await waitFor('its editor', async () => (await state())?.editorIdle === true, 60_000)
+      await settled('the second window')
+      const story = other.locator('.paged-page-header').filter({ visible: true }).first()
+      await story.waitFor({ timeout: 30_000 })
+      await story.scrollIntoViewIfNeeded()
+      const before = await story.textContent()
+      // (its text takes no pointer events: the page under it does)
+      const at = await story.boundingBox()
+      await other.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+      const box = other.locator('.inline-note--story .inline-note-text')
+      await box.waitFor({ timeout: 10_000 })
+      await waitFor('the caret in it', () => other.evaluate(() => !!document.activeElement?.closest('.inline-note--story')), 5_000)
+      if (await page.locator('.inline-note--story').count() > 0) throw new Error('the header opened in the first window')
+      if (await other.locator('[data-test="header-control"]').count() !== 1) throw new Error('no header control in the second window')
+      // (as wide and as high as the header it lies on, in this window)
+      const [drawnAt, boxAt] = [await story.boundingBox(), await box.boundingBox()]
+      if (Math.abs(drawnAt.y - boxAt.y) > 2) throw new Error(`the field stands at ${boxAt.y}, the header at ${drawnAt.y}`)
+      await other.keyboard.press('Control+End')
+      await other.keyboard.type('חלון', { delay: 30 })
+      await sent()
+      await other.keyboard.press('Escape')
+      await waitFor('the header left', async () => await box.count() === 0, 5_000)
+      await waitFor('typed there', async () => await story.textContent() === `${before}חלון`, 5_000)
+      for (let i = 0; i < 5 && await story.textContent() !== before; i++) { await other.keyboard.press('Control+z'); await sent() }
+      if (await story.textContent() !== before) throw new Error(`undone: "${await story.textContent()}", not "${before}"`)
+      await waitFor('the undo in the header there', () => other.evaluate(() => !!document.activeElement?.closest('.inline-note--story')), 5_000)
+      await other.keyboard.press('PageDown')
+      await waitFor('Page Down into the text there', () => other.evaluate(() => { const at = getSelection().focusNode; return !!(at?.nodeType === 1 ? at : at?.parentElement)?.closest('.paged-block') }), 5_000)
+      if (problems.length > 0) throw new Error(`errors in the second window: ${problems.join('; ')}`)
+      told = `"${before}" typed in, undone, left by Page Down`
+    })
+    return told
+  }, 180_000)
 }

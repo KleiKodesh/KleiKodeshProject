@@ -350,22 +350,24 @@ Read in LibreOffice 9360d142:
 | To Header / To Footer | txtcrsr.cxx `FN_TO_HEADER`, `FN_TO_FOOTER`: out again when in one, the page's first (last) line when it has none; Ctrl+PageUp / PageDown | `goToStory`, `doc.header.toHeader` / `toFooter`: **no default key**, those are the app's tabs; the user can set one |
 | Put on | wrtsh1.cxx `ChangeHeaderOrFooter`: typed in at once | `switchHeaders`, on the page it was put on from |
 | Taken out | the same function: asks once, the header typed in left first, the view stays | the same; "in all sections" always asks |
-| Undo | SwUndoPageDesc.cxx: the header is left, the text's cursor stays; a header's text: the cursor goes to it (unins.cxx) | `headersUndone` (`keepsCaret`). At the field's end, not at the change, when it was not open |
+| Undo | SwUndoPageDesc.cxx: the header is left, the text's cursor stays; a header's text: the cursor goes to it (unins.cxx) | `headersUndone` (`keepsCaret`), at the place the step names (`storySelection`), open or not. A note's undo still finds it by what changed |
+| Page Up / Page Down | viewport.cxx `SwView::PageDownCursor` -> move.cxx `SwWrtShell::PushCursor` -> trvlfrm.cxx `SwRootFrame::GetNextPrevContentPos`: into the body's text, a window's height on; with Shift nothing is selected from a header into the text (crsrsh.cxx `SetCursor`), the pages scroll alone | `pageFromStory`, `pageMoveHere`'s `left`. Not here: the key back right after returns to the header there (`PopCursor`); our text has no such stack |
 
 Ours, or Word's: the "Header & Footer" ribbon tab; Link to Previous (a page style in LibreOffice has no such link); "Go to footer" puts one on where there is none.
 Differences left: entered on the click, not the press (as notes are), so a drag does not select from its first press; a page without any text gives its section by the
-first block in view. Not checked: PageUp / PageDown in a header.
+first block in view.
 
 An object anchored in a header is not chosen from the text: the pages' headers take no presses while the document is edited (`fast-doc-view-pages--typed`).
 
 **What it costs.** A letter: the field alone, then one edit of one part and the pages in view that show it (`{ kind: 'headers', stories }`); no page is laid out
-while its height stays. A header put on or taken out: the sections, and the pages whose room changes (LibreOffice: `SwHeadFootFrame::GrowFrame`, page by page).
+while its height stays. A header put on or taken out: the sections, the headers the service tells as changed or a section shows for the first time (`stories`, `othersShown`), and the pages whose room changes (LibreOffice: `SwHeadFootFrame::GrowFrame`, page by page).
 The controls: the pages in view, when something moved (useWhenPlacesMove).
 
 A key pressed before the frame that puts the caret where the click was: the caret is put there first, then the key acts (`caretToStart`). It came after the key
 before, and took a Ctrl+A back; notes too.
 
-Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs.
+Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs. It ends in a second window
+(typed in, undone, Page Down), and sets a letter typed in a header beside Monaco's of the same run (monaco-held-enter.mjs `typed`), judged on Windows only.
 
 ## Selecting table cells (2026-12-28)
 

@@ -31,7 +31,7 @@ function open(...paragraphs: [string, string | null][]) {
   const model = scope.run(() => useFastDocViewNoteField({
     field: ref(element), content, prepareHtml: (html) => html,
     send: async (edits) => { sent.push(edits); return true },
-    undo: async () => true, read: async () => content, gone: () => {}, changed: () => {},
+    undo: async () => null, read: async () => content, gone: () => {}, changed: () => {},
   }))!
   model.draw()
   const paragraph = (index: number) => element.children[index] as HTMLElement

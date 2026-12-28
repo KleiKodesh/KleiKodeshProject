@@ -9,6 +9,7 @@ import { htmlToPlainText } from '@/composables/useLineCopy'
 import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
 import { withBlanksKept } from './fastDocViewCopiedBlanks'
 import { BLOCK_ROW, isOverRows, removeLastLines, rowBlock } from './fastDocViewEditableParts'
+import { removePlaceMarks } from './fastDocViewPlaceMarks'
 
 export interface DrawnPlace { node: Node; offset: number }
 
@@ -38,9 +39,10 @@ export function cutAround(copy: HTMLElement, start: DrawnPlace | null, end: Draw
   }
 }
 
-/** `copy` without the fillers that hold the empty line after a last break: another program would take one for a break more. */
-function withoutLastLines(copy: HTMLElement): HTMLElement {
+/** `copy` without what only an edited page reads: the fillers that hold the empty line after a last break (another program would take one for a break more), and the marks of places. */
+function withoutPageMarks(copy: HTMLElement): HTMLElement {
   removeLastLines(copy)
+  removePlaceMarks(copy)
   return copy
 }
 
@@ -54,7 +56,7 @@ export function drawnPart(row: HTMLElement, start: DrawnPlace | null, end: Drawn
       : domPosition(copy, domOffset(from, start.node, start.offset))
   cutAround(copy, startHere, end && placeInClone(row, copy, end))
   removePageDrawing(copy)
-  withoutLastLines(copy)
+  withoutPageMarks(copy)
   // the row's own element is the page's (its place, its margin): what it holds is the block
   const part = copy.ownerDocument.createElement('div')
   part.append(...copy.childNodes)
@@ -65,7 +67,7 @@ export function drawnPart(row: HTMLElement, start: DrawnPlace | null, end: Drawn
 export function selectedDrawing(range: Range): HTMLElement {
   const holder = range.startContainer.ownerDocument!.createElement('div')
   const first = drawnRowOf(range.startContainer), last = drawnRowOf(range.endContainer)
-  if (!first || !last || (!isOverRows(range) && !first.matches('.paged-block'))) { holder.append(range.cloneContents()); return withoutLastLines(holder) }
+  if (!first || !last || (!isOverRows(range) && !first.matches('.paged-block'))) { holder.append(range.cloneContents()); return withoutPageMarks(holder) }
   const start = { node: range.startContainer, offset: range.startOffset }, end = { node: range.endContainer, offset: range.endOffset }
   const from = rowBlock(first), to = rowBlock(last)
   if (from === to) {

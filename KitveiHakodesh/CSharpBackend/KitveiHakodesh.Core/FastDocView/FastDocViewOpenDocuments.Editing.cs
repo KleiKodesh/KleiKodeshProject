@@ -602,10 +602,13 @@ public sealed class FastDocViewEditResult
     public FastDocViewBlocksChange[] BlocksChanged { get; set; } = [];
     /// <summary>Which headers and footers the sections show may be others now: the page asks for the sections again. No block is drawn otherwise.</summary>
     public bool HasOtherHeaders { get; set; }
-    /// <summary>The headers and footers whose text changed (their ids; 0: another part beside the body): drawn again where they are shown.</summary>
-    public int[] HeaderStories { get; set; } = [];
+    /// <summary>The headers and footers whose text changed (their ids), drawn again where they are shown; null: any may have.</summary>
+    public int[]? HeaderStories { get; set; } = [];
     /// <summary>"undo" / "redo" of which headers are shown, or of a header's text: the body's caret stays, and <see cref="CaretBlock"/> is a block of the section it was made from.</summary>
     public bool KeepsCaret { get; set; }
+    /// <summary>"undo" / "redo" of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset] over the paragraphs of
+    /// <see cref="FastDocViewHeaderFooterText.Paragraphs"/>, the same place twice for a caret (<see cref="DocxUndoneChange.InStory"/>); null: the step names no place there.</summary>
+    public int[]? StorySelection { get; set; }
     /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
     public bool HasNoMatchLeft { get; set; }
     /// <summary>"replaceEach" / "replacePlain": where the places of <see cref="FastDocViewEditArgs.Keep"/> are now; null: none asked for.</summary>
@@ -1230,9 +1233,9 @@ public sealed partial class FastDocViewOpenDocuments
             }
             DocxBlocksChange[] told = args.Action is "undo" or "redo" ? undone?.Blocks ?? [] : outcome.Told;
             // the parts a step beside the body changed: a header's text, or what says which headers are shown (the settings)
-            headerParts = undone?.Parts ?? headerParts;
-            int[] stories = Array.ConvertAll(headerParts, docx.HeaderFooterId);
-            otherHeaders = otherHeaders || told.Any(change => change.HasOtherHeaders) || stories.Contains(0);
+            headerParts = undone?.Parts ?? (headerParts.Length > 0 ? headerParts : outcome.Parts);
+            (int[]? stories, bool othersShown) = docx.HeaderFootersOf(headerParts);
+            otherHeaders = otherHeaders || told.Any(change => change.HasOtherHeaders) || othersShown;
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is [{ ChangedBlocks: null }, ..])
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
@@ -1245,6 +1248,7 @@ public sealed partial class FastDocViewOpenDocuments
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
                 HasListItem = outcome.HasListItem, DeletedLength = deletedLength, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
+                StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset] : null,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
