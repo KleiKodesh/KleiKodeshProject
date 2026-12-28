@@ -237,8 +237,8 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
   }
 
   const noErrors = (consoleErrors) => {
-    // expected here: no library, no Hebrew spelling dictionary in the runner's Windows, and the conversion that must fail with no Word
-    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|converting to \.docx failed|convertFileToDocx failed/.test(e))
+    // expected here: no library, no Hebrew spelling dictionary in the runner's Windows, the conversion that must fail with no Word, and the clipboard the cut check refuses
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|converting to \.docx failed|convertFileToDocx failed|an edit could not be saved Error: refused by the check/.test(e))
     must(errors.length === 0, errors.join(' | '))
     return 'none'
   }

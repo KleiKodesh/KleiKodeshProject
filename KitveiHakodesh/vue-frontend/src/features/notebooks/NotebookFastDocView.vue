@@ -176,7 +176,7 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     filePath,
     startCaret,
     startFormat,
-    edit: (action, drawn, madeBy, atTurn) => notebook.edit(action, drawn, madeBy, atTurn),
+    edit: notebook.edit,      // (itself: an argument left out here would be an edit made without it - a cut deleted that no clipboard holds)
     opens: () => notebook.opens(),
     drawLocally: (first, removed, added, texts) => notebook.drawLocally(first, removed, added, texts),
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
