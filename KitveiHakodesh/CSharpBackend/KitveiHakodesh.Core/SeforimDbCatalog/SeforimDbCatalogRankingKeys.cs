@@ -9,6 +9,9 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog;
 /// </summary>
 internal struct RankKeys
 {
+    /// <summary>Found only through an added form (<see cref="SeforimDbCatalogAddedForms"/>, a
+    /// lamed): after EVERY row the plain search found, whatever the other keys say.</summary>
+    public bool AddedForm;
     /// <summary>Local files only: the file is of a type the query names ("pdf"). Above every other
     /// key: the real PDFs before files that only hold the word. False for every file when no type is typed.</summary>
     public bool FileTypeMatch;
@@ -119,6 +122,7 @@ internal static class SeforimDbCatalogRankingKeys
     /// </summary>
     internal static int Compare(in RankKeys a, in RankKeys b, bool proximity)
     {
+        if (a.AddedForm != b.AddedForm) return a.AddedForm ? 1 : -1;
         if (a.FileTypeMatch != b.FileTypeMatch) return a.FileTypeMatch ? -1 : 1;
         if (a.IsLiteral != b.IsLiteral) return a.IsLiteral ? -1 : 1;
         // Every typed word in the hit's own title / TOC path or author first: a book that needed

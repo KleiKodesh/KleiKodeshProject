@@ -234,8 +234,10 @@ public sealed partial class SeforimDbCatalogIndex
     /// truncate it — except that a book whose own title row is its best match collapses
     /// whole, every structure, to that row.
     /// </summary>
+    /// <remarks>Without the added forms (<see cref="AppendAddedForms"/>): its callers (the completion
+    /// clues) take the first hit or test for any hit, so a looser match must not answer them.</remarks>
     public List<CatalogTocHit> Search(string query, CancellationToken ct = default)
-        => Search(query, null, ct);
+        => Search(query, null, null, ct, addedForms: false);
 
     /// <summary><see cref="Search(string, CancellationToken)"/> limited to books filed (at any
     /// depth) under one of <paramref name="categoryIds"/> — a FILTER clause on every query the
@@ -249,7 +251,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// <paramref name="excludedCategoryIds"/> (the hidden shelf, SeforimDbHiddenShelf.cs): a
     /// query-time MUST_NOT on the category ancestors, no index change.</summary>
     public List<CatalogTocHit> Search(string query, IReadOnlyCollection<int>? categoryIds,
-        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default)
+        IReadOnlyCollection<int>? excludedCategoryIds, CancellationToken ct = default, bool addedForms = true)
     {
         if (categoryIds is { Count: 0 }) return [];
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
@@ -265,7 +267,7 @@ public sealed partial class SeforimDbCatalogIndex
         try
         {
             var entries = RankOnIndex(lease.Index, new VariantLookup(lease.Index), tokens, query, CategoryFilter(categoryIds),
-                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources);
+                CategoryFilter(excludedCategoryIds is { Count: > 0 } ? excludedCategoryIds : null), ct, out var sources, addedForms);
             try
             {
                 return MaterializeRange(entries, 0, Math.Min(MaterializeCap, entries.Count), categoryIds is not null, ct);
@@ -291,14 +293,14 @@ public sealed partial class SeforimDbCatalogIndex
     private List<RankedEntry> RankOnIndex(
         DocumentsIndex index, VariantLookup variants,
         List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
-        out List<DocumentMatches> sources)
+        out List<DocumentMatches> sources, bool addedForms = true)
     {
         // Every match set the passes open: the entries read their stored fields through them,
         // so the caller frees them (all of them, on any path) when it is done with the entries.
         sources = [];
         try
         {
-            return RankOnIndexCore(index, variants, tokens, query, scope, exclude, ct, sources);
+            return RankOnIndexCore(index, variants, tokens, query, scope, exclude, ct, sources, addedForms);
         }
         catch
         {
@@ -310,7 +312,7 @@ public sealed partial class SeforimDbCatalogIndex
     private List<RankedEntry> RankOnIndexCore(
         DocumentsIndex index, VariantLookup variants,
         List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
-        List<DocumentMatches> sources)
+        List<DocumentMatches> sources, bool addedForms)
     {
         // The query-side word sets every key is measured against, decided once per search.
         var queryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants);
@@ -362,7 +364,42 @@ public sealed partial class SeforimDbCatalogIndex
                     hits.Add(fh);
             }
 
+        if (addedForms) AppendAddedForms(index, query, literalQuery, hits, scope, exclude, ct, sources);
         return hits;
+    }
+
+    /// <summary>
+    /// ADDED-FORMS APPEND (user, 2026-12-28): other ways the library writes the typed words
+    /// (<see cref="SeforimDbCatalogAddedForms"/>, and a leading lamed on any word) are searched in
+    /// a pass of their own, and only rows not found yet are added, after everything else, the
+    /// fuzzy tail included. So no existing result moves down or disappears. No pass when the
+    /// query has no added form.
+    /// </summary>
+    private void AppendAddedForms(DocumentsIndex index, string query, string literalQuery, List<RankedEntry> hits,
+        string? scope, string? exclude, CancellationToken ct, List<DocumentMatches> sources)
+    {
+        var reading = SeforimDbCatalogAddedForms.Read(query);
+        var tokens = reading.Tokens;
+        if (tokens.Count == 0) return;
+        var variants = new VariantLookup(index, reading.Forms);
+        if (!reading.Changed && !tokens.Any(t => t.Alternatives.Any(alt => alt.Any(variants.HasAddedForm)))) return;
+
+        var queryCounts = SeforimDbCatalogRankingKeys.QueryWordCounts(tokens);
+        var coveredTitles = CoveredTitles(index, SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true), queryCounts.Values.Sum(), ct);
+        var pass = new PassInputs(tokens, variants, literalQuery, coveredTitles, SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants),
+            queryCounts, SeforimDbCatalogRankingKeys.OrderWords(tokens), SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(query), scope, exclude);
+        bool nothingElse = hits.Count == 0;
+        var seen = new HashSet<int>(hits.Count);
+        foreach (var h in hits) seen.Add(h.DocId);
+        foreach (var found in RankPass(index, pass, fuzzy: false, ct, sources))
+        {
+            if (!seen.Add(found.DocId)) continue;
+            var added = found;
+            added.Keys.AddedForm = true;
+            // The page pre-selects a lone exact row; an added one must not make the plain one "not alone".
+            added.Keys.IsExact &= nothingElse;
+            hits.Add(added);
+        }
     }
 
     /// <summary>
@@ -417,6 +454,18 @@ public sealed partial class SeforimDbCatalogIndex
         internal static CatalogOrderedMatches Empty(SeforimDbCatalogIndex index) => new(index, null, [], [], false);
 
         public int Count => _entries.Count;
+
+        /// <summary>The leading rows the plain search found; the rows after them came through an
+        /// added form (<see cref="RankKeys.AddedForm"/>).</summary>
+        public int PlainCount
+        {
+            get
+            {
+                int count = _entries.Count;
+                while (count > 0 && _entries[count - 1].Keys.AddedForm) count--;
+                return count;
+            }
+        }
 
         /// <summary>The rows [from, to) in order, read from stored fields now.</summary>
         public List<CatalogTocHit> Read(int from, int to, CancellationToken ct = default)
@@ -752,14 +801,60 @@ public sealed partial class SeforimDbCatalogIndex
     /// <see cref="Lookup"/> returns the extra literal terms (beyond the typed word itself)
     /// that should also be probed — always applied, not gated behind the fuzzy fallback.
     /// Memoized for the one search it serves.
+    ///
+    /// <paramref name="addedForms"/>: only for the added pass (<see cref="AppendAddedForms"/>):
+    /// each word also matches its forms there, and itself with a leading lamed put on or taken off.
     /// </summary>
-    internal sealed class VariantLookup(DocumentsIndex index)
+    internal sealed class VariantLookup(DocumentsIndex index, Dictionary<string, string[]>? addedForms = null)
     {
         private readonly Dictionary<string, List<string>> _memo = new(StringComparer.Ordinal);
 
         public List<string> Lookup(string word)
         {
             if (_memo.TryGetValue(word, out var known)) return known;
+            var extra = LookupSpellings(word);
+            if (addedForms is not null) AddAddedForms(word, extra);
+            _memo[word] = extra;
+            return extra;
+        }
+
+        /// <summary>The word has an indexed form the plain search does not try.</summary>
+        public bool HasAddedForm(string word) => Lookup(word).Count > LookupSpellings(word).Count;
+
+        /// <summary>Letters a word needs, without its lamed, for the lamed forms: shorter ones
+        /// are mostly numerals ("mh" = 45 is not "lmh").</summary>
+        private const int MinLamedStem = 3;
+
+        /// <summary>The indexed ones of the word's added forms, and of the word with "l" / "lh"
+        /// before it or a typed lamed taken off: headings write "Temim Deim lehaRaavad" as one word.</summary>
+        private void AddAddedForms(string word, List<string> extra)
+        {
+            void Add(string form)
+            {
+                if (form != word && !extra.Contains(form) && IsIndexed(form)) extra.Add(form);
+            }
+
+            if (addedForms!.TryGetValue(word, out var forms))
+                foreach (var form in forms) Add(form);
+
+            if (word.Length < MinLamedStem) return;
+            Add("ל" + word);
+            Add("לה" + word);
+            if (word.Length == MinLamedStem) return;
+            string rest = word[1..];
+            if (word[0] == 'ה') Add("ל" + rest);
+            if (word[0] != 'ל') return;
+            Add(rest);
+            Add("ה" + rest);
+            Add("לה" + rest);
+            if (rest[0] != 'ה' || rest.Length == MinLamedStem) return;
+            Add(rest[1..]);
+            Add("ל" + rest[1..]);
+        }
+
+        /// <summary>The he-prefix and full / short spelling variants alone.</summary>
+        private List<string> LookupSpellings(string word)
+        {
             var extra = new List<string>();
             void Add(string term)
             {
@@ -773,19 +868,18 @@ public sealed partial class SeforimDbCatalogIndex
 
             foreach (var candidate in SkeletonVariants(word)) Add(candidate);
 
-            _memo[word] = extra;
             return extra;
         }
 
         /// <summary>
-        /// <see cref="Lookup"/> plus the full / short spellings of the word's he-prefixed and
+        /// <see cref="LookupSpellings"/> plus the full / short spellings of the word's he-prefixed and
         /// he-stripped forms: "Zohar" (full) is "haZohar" (short) only through both at once.
         /// Used ONLY to decide whether the query names a book's whole title - matching the
         /// search with it pulls in unrelated words (tried 2026-11-19: Mizrachi, Eruvin lost #1).
         /// </summary>
         public List<string> LookupTitleForms(string word)
         {
-            var forms = new List<string>(Lookup(word));
+            var forms = LookupSpellings(word);
             void Add(string term)
             {
                 if (term != word && !forms.Contains(term)) forms.Add(term);

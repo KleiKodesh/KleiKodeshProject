@@ -13,6 +13,10 @@ public static class GlobalQuickSearchSegment
     public const int Files = 2;
     /// <summary>Otzaria add-in entry points: files too, a segment of their own so the page can pick them apart.</summary>
     public const int Addins = 3;
+    /// <summary>Catalog rows found only through an added form of a typed word (RankKeys.AddedForm):
+    /// always the list's last segment, so they move no row of any source down. It follows the
+    /// catalog's mask bit, and its rows are catalog rows (their Kind is <see cref="Catalog"/>).</summary>
+    public const int CatalogAdded = 4;
 }
 
 /// <summary>One row of the quick search's list (globalSearchRows wire shape). Kind is a
@@ -53,7 +57,7 @@ public sealed class GlobalQuickSearchResult
     /// <summary>Names the search for <c>globalSearchRows</c>; empty when nothing is open.</summary>
     public string SearchId { get; set; } = "";
     /// <summary>Row counts per segment, indexed by <see cref="GlobalQuickSearchSegment"/>.</summary>
-    public int[] Counts { get; set; } = [0, 0, 0, 0];
+    public int[] Counts { get; set; } = [0, 0, 0, 0, 0];
     /// <summary>The first rows of the list over every segment, in the search's segment order.</summary>
     public List<GlobalQuickSearchRow> FirstRows { get; set; } = new();
     /// <summary>The file index is still being built: no file rows because of it, not because nothing matched.</summary>
@@ -77,10 +81,13 @@ internal sealed class GlobalQuickSearchSession : IDisposable
     public required List<FileHit> Addins { get; init; }
     /// <summary>The segments in the order the list shows them (the source priority first).</summary>
     public required int[] SegmentOrder { get; init; }
+    /// <summary>The added catalog rows are a segment of their own; else the catalog segment ends with them.</summary>
+    public bool SplitCatalogAdded { get; init; }
 
     public int CountOf(int segment) => segment switch
     {
-        GlobalQuickSearchSegment.Catalog => Catalog?.Count ?? 0,
+        GlobalQuickSearchSegment.Catalog => (SplitCatalogAdded ? Catalog?.PlainCount : Catalog?.Count) ?? 0,
+        GlobalQuickSearchSegment.CatalogAdded => SplitCatalogAdded && Catalog is not null ? Catalog.Count - Catalog.PlainCount : 0,
         GlobalQuickSearchSegment.HebrewBooks => HebrewBooks.Count,
         GlobalQuickSearchSegment.Files => Files.Count,
         _ => Addins.Count,
@@ -114,10 +121,12 @@ internal sealed class GlobalQuickSearchSession : IDisposable
         switch (segment)
         {
             case GlobalQuickSearchSegment.Catalog:
-                foreach (var hit in Catalog!.Read(from, to, ct))
+            case GlobalQuickSearchSegment.CatalogAdded:
+                int skip = segment == GlobalQuickSearchSegment.CatalogAdded ? Catalog!.PlainCount : 0;
+                foreach (var hit in Catalog!.Read(skip + from, skip + to, ct))
                     rows.Add(new GlobalQuickSearchRow
                     {
-                        Kind = segment, BookId = hit.BookId, LineIndex = hit.LineIndex,
+                        Kind = GlobalQuickSearchSegment.Catalog, BookId = hit.BookId, LineIndex = hit.LineIndex,
                         TocPath = hit.TocPath, Level = hit.Level, TreeOrder = hit.TreeOrder, Exact = hit.IsExact,
                     });
                 break;
@@ -319,9 +328,10 @@ public static class GlobalQuickSearch
             Catalog = catalogMatches, HebrewBooks = hebrewBooks,
             Files = fileHits.Where(f => string.IsNullOrEmpty(f.AddinName)).ToList(),
             Addins = fileHits.Where(f => !string.IsNullOrEmpty(f.AddinName)).ToList(),
-            SegmentOrder = segmentOrder,
+            SegmentOrder = [.. segmentOrder, GlobalQuickSearchSegment.CatalogAdded], SplitCatalogAdded = true,
         };
-        result.Counts = [session.CountOf(0), session.CountOf(1), session.CountOf(2), session.CountOf(3)];
+        result.Counts = [session.CountOf(0), session.CountOf(1), session.CountOf(2), session.CountOf(3), session.CountOf(4)];
+        if ((segmentMask & (1 << GlobalQuickSearchSegment.Catalog)) != 0) segmentMask |= 1 << GlobalQuickSearchSegment.CatalogAdded;
         try { result.FirstRows = session.Read(segmentMask, 0, FirstWindowRows, ct); }
         catch { session.Dispose(); throw; }
         result.SearchId = sessions.Add(session);
