@@ -88,7 +88,10 @@ internal static class DtSearchAsUserCheck
 
                 // without the user's start the search refuses rather than run the program as SYSTEM
                 HebrewBooksDtSearchHost.StartAsUser = null;
-                var status = HebrewBooksDtSearchHost.StatusAsync(new HebrewBooksDtSearchConfig { ExePath = exe }, true, CancellationToken.None).GetAwaiter().GetResult();
+                string library = Path.Combine(AppContext.BaseDirectory, "dt-as-user-library");   // without one nothing would be started at all
+                Directory.CreateDirectory(Path.Combine(library, "App"));
+                File.WriteAllBytes(Path.Combine(library, "App", "Katalog.db"), []);
+                var status = HebrewBooksDtSearchHost.StatusAsync(new HebrewBooksDtSearchConfig { ExePath = exe, DataRoot = library }, true, CancellationToken.None).GetAwaiter().GetResult();
                 Check(!status.Running && status.Error.Contains("system account", StringComparison.Ordinal), "never started with SYSTEM's rights: " + status.Error);
             }
         }
