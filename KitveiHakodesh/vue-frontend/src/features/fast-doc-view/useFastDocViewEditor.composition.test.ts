@@ -648,6 +648,25 @@ describe("another view's edit while an IME composes behind an undo", () => {
     expect(t.rootOf(1)!.textContent).toBe('אחרגד')
   })
 
+  it("before the undo's caret, while the undo's texts are read: the word goes where that caret was moved to (live run 51776923175)", async () => {
+    const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
+    t.caretAt(1, 3)
+    t.editor.undo()
+    t.ime.start()
+    t.ime.draws('נ')
+    await vi.waitFor(() => expect(t.edits).toHaveLength(1))
+    let open!: () => void
+    t.state.gate = new Promise((resolve) => { open = resolve })
+    await t.answer()
+    t.othersEdit(1, { offset: 0, length: 0, text: 'אחר ' })
+    t.state.gate = null
+    open()
+    t.ime.end('נס')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', 'אחר גדנס'])
+    expect(showToast).not.toHaveBeenCalled()
+  })
+
   it('in another paragraph: the word goes in', async () => {
     const t = setUp(['אב', 'גדx'], [{ file: ['אב', 'גד'], caretBlock: 1, caretOffset: 2 }])
     t.caretAt(1, 3)
@@ -1118,6 +1137,75 @@ describe("another view's edit in the paragraph typed in here", () => {
     open()
     await t.idle()
     expect(t.file()).toEqual(['אב', 'אחר12קר34'])
+  })
+})
+
+describe('a selection to the document\'s end, its first row drawn again (live run 51776920836)', () => {
+  const selectedToEnd = () => {
+    const t = setUp(['אב', '1234', '5678'])
+    t.caretAt(1, 2)
+    t.host.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'End', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    document.dispatchEvent(new Event('selectionchange'))
+    return t
+  }
+  it('is still all selected: Delete takes all of it', async () => {
+    const t = selectedToEnd()
+    t.drawRow(1)
+    t.editor.keepCaret()      // (as the page does when it has drawn the row again)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(getSelection()!.toString()).toContain('34')
+    expect(getSelection()!.toString()).toContain('5678')
+    expect(getSelection()!.toString()).not.toContain('12')
+    t.send('deleteContentForward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12'])
+  })
+  it('is still all selected when that row is taken out: Delete takes all of it; shown from its place when the row is back', async () => {
+    const t = selectedToEnd()
+    t.host.querySelector('[data-index="1"]')!.remove()
+    document.dispatchEvent(new Event('selectionchange'))
+    document.dispatchEvent(new Event('selectionchange'))
+    const row = document.createElement('div')
+    row.dataset.index = '1'
+    row.innerHTML = '<div data-fast-doc-view-text-root><p>1234</p></div>'
+    const isBack = getSelection()!.toString()
+    t.host.insertBefore(row, t.host.querySelector('[data-index="2"]'))
+    t.editor.keepCaret()
+    expect(isBack).toContain('5678')
+    expect(getSelection()!.toString()).toContain('345678')
+    expect(getSelection()!.toString()).not.toContain('12')
+    row.remove()
+    document.dispatchEvent(new Event('selectionchange'))
+    t.send('deleteContentForward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12'])
+  })
+  for (const keeps of [true, false]) it(`is still all selected when that row is moved into another holder (a page kept, in another page row)${keeps ? '' : ', nobody told of it'}`, async () => {
+    const t = selectedToEnd()
+    const layer = document.createElement('div'), row = t.host.querySelector('[data-index="1"]')!
+    t.host.insertBefore(layer, row)
+    layer.append(row)
+    if (keeps) t.editor.keepCaret()
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(getSelection()!.toString()).toContain('345678')
+    expect(getSelection()!.toString()).not.toContain('12')
+    t.send('deleteContentForward')
+    await t.idle()
+    expect(t.file()).toEqual(['אב', '12'])
+  })
+  it('the user\'s own one, the row drawn before its selectionchange comes, is left', () => {
+    const t = selectedToEnd()
+    getSelection()!.collapse(t.rootOf(0)!.firstChild, 1)
+    t.drawRow(1)
+    t.editor.keepCaret()
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
+  })
+  it('the user\'s own selection made since is left', async () => {
+    const t = selectedToEnd()
+    t.caretAt(0, 1)
+    t.drawRow(1)
+    t.editor.keepCaret()
+    expect(t.caret()).toEqual({ block: 0, offset: 1 })
   })
 })
 
@@ -3116,6 +3204,42 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
     t.editor.keepCaret()
     await landed()
     expect(getSelection()!.toString()).toBe('234')
+  })
+
+  /** The row moved into another holder, as a page kept in place is into another page row. */
+  const moveRow = (t: ReturnType<typeof setUp>, block: number) => {
+    const layer = document.createElement('div'), row = t.host.querySelector(`[data-index="${block}"]`)!
+    t.host.insertBefore(layer, row)
+    layer.append(row)
+  }
+  for (const told of [true, false]) it(`its page kept and moved into another page row${told ? ', the selectionchange first' : ''}: no move of the user's, selected again`, async () => {
+    const t = setUp(['אב', '156'], [{ file: ['אב', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    moveRow(t, 1)
+    if (told) document.dispatchEvent(new Event('selectionchange'))
+    t.editor.keepCaret()
+    await landed()
+    expect(getSelection()!.toString()).toBe('234')
+  })
+
+  it('moved by the user with nothing told, then its page moved into another page row: the user\'s stays', async () => {
+    const t = setUp(['אבג', '156'], [{ file: ['אבג', '123456'], caretBlock: 1, caretOffset: 4, from: [1, 1] }])
+    t.caretAt(1, 1)
+    t.editor.undo()
+    await t.answer()
+    await t.idle()
+    await landed()
+    const text = t.rootOf(0)!.firstChild!
+    getSelection()!.setBaseAndExtent(text, 1, text, 3)
+    moveRow(t, 1)
+    t.editor.keepCaret()
+    document.dispatchEvent(new Event('selectionchange'))
+    await landed()
+    expect(getSelection()!.toString()).toBe('בג')
   })
 
   it.each([['End', { block: 1, offset: 1, endBlock: 1 }], ['Home', { block: 0, endBlock: 1, endOffset: 1 }]] as const)('its rows not drawn yet, Ctrl+Shift+%s: selected from its start on', async (key, range) => {

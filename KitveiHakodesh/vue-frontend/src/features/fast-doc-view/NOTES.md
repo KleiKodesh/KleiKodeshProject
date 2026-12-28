@@ -70,6 +70,20 @@ Known, a step of its own (touch handles, screen readers): a selection or caret p
 loses to it, and the next letter, or Ctrl+Shift+Home / End, goes to the put-back one (a drag does not: the mouse is down). `isMovedUntold` compares with what the editor drew, and a selection still landing is not drawn yet: telling the
 user's move from what a row drawn again does to the selection needs more than that comparison.
 
+## What a press of a held Enter costs here (2026-12-27)
+
+Local times on Linux (`run-linux-rig.mjs held-enter`, 50,000 paragraphs), one run each; the numbers that count are GitHub's (notebook-live.yml, `held-enter`).
+
+| What | Before | VS Code | Now |
+| --- | --- | --- | --- |
+| Continuous view: the rows after the new one | the cache made a new block object for each number that moved, so each of the 64 rows held was a changed one: its HTML was parsed and locked again (`useFastDocViewBlockHtml.ts`, 64 parses a press), and its component drawn | viewLayer.ts `RenderedLinesCollection.onLinesInserted`: the line objects stay, only their place in the list moves | `FastDocViewBlockCache.splice` numbers the same objects anew; a width's column style is one object (`columnStyles`, FastDocViewPage.vue). 3 parses a press; Vue's part 13.5 -> 4.7 ms, the median press 21 -> 13 |
+| Pages view: the caret's place | every page drawn measured where the caret stands (`pageFilled` -> `showCaret`), each a layout of its own | not looked up | only the page that holds the caret's or the anchor's block shows it again (`useFastDocViewPagedEditing.ts` `pageFilled`) |
+| Both: rows mounted ahead | a scroll that followed the caret counted as the reader's speed, so pages far below were made ready between the keys | not looked up | vue-windowed-scroller takes the speed from the reader's own scroll only |
+
+A copy handed out of the cache (`readBlocks`) is a copy: its number stays what it was when it was asked for.
+Left in the continuous view: finding the words at the top before the rows change (`findTextAnchor`, 0.8 ms; VS Code holds a line's number and the distance to it, viewModelImpl.ts `_captureStableViewport`),
+the first read of a style after they changed (`readDirection`, 0.7 ms; any next read would pay it).
+
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 
 What went wrong: with Enter held, each fetch an edit overtook was thrown away and asked twice. `staleFetch` bumped
@@ -187,6 +201,8 @@ the lines another page shows, hidden, and parts of the page's own (the mark's li
 header, spaces changed at a page's top).
 - Before a copy is laid out again, split, cut or joined, `removePageDrawing` (FastDocView, beside `buildFlow` that adds them, so that whoever adds one
   sees where it is taken off; `pagedDrawingCheck.mjs` there compares the two flows) takes them out.
+- A selection to the document's start or end (`virtual`) is the model's (VS Code cursor.ts `CursorsController.getSelections`): a row or page it is drawn in taken out
+  leaves the DOM's selection in what held it, and `keepVirtual` shows it again; one that stands anywhere else is the user's (`hasVirtualFallen`).
 - "The same block" does not mean "the browser can do it": the two ends of a selection may be in two pages' copies of one paragraph, with a footer and
   a header between. Ask `isOverRows`. Such a selection is copied, cut, deleted, typed over and composed over by the model;
   `selectedDrawing` gives its drawn text where that is all that is asked for.
