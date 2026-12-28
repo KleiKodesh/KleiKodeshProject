@@ -96,8 +96,23 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     else await page.evaluate((i) => { const one = document.querySelectorAll('.paged-page')[i]; one.closest('.paged-view-scroll').scrollTop -= 90 }, index)
     await page.waitForTimeout(200)
     const at = await marginPoint(index, kind)
+    pressed = await page.evaluate(([x, y, i]) => {
+      const one = document.querySelectorAll('.paged-page')[i], view = one.closest('.paged-view-scroll'), under = document.elementFromPoint(x, y)
+      const box = (element) => { const { left, top, right, bottom } = element.getBoundingClientRect(); return [left, top, right, bottom].map(Math.round) }
+      return { at: [x, y].map(Math.round), window: [innerWidth, innerHeight, devicePixelRatio], view: box(view), scrollTop: view.scrollTop, page: one.dataset.number, paper: box(one), body: box(one.querySelector('.paged-page-body')),
+        under: under && `${under.tagName}.${under.className}`, isItsPage: under?.closest('.paged-page') === one }
+    }, [at.x, at.y, index])
     await page.mouse.click(at.x, at.y)
     await page.waitForTimeout(300)
+  }
+  /** Where the last press on a margin went, for a failure's words; with a picture of the window. */
+  let pressed = null
+  const whereItWent = async () => {
+    if (process.env.NOTEBOOK_ARTIFACTS) {
+      fs.mkdirSync(process.env.NOTEBOOK_ARTIFACTS, { recursive: true })
+      await page.screenshot({ path: path.join(process.env.NOTEBOOK_ARTIFACTS, 'header-footer-press.png') }).catch((e) => log(`no picture: ${e.message}`))
+    }
+    return JSON.stringify(pressed)
   }
   /** A press on the header (footer) of the page numbered `number`, at its middle. */
   const pressStory = async (number, kind = 'header') => {
@@ -114,12 +129,12 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
   await check('headers: a press on an empty margin shows the control and hides it again; an empty footer leaves the caret where it is', async () => {
     const before = await caretBlock()
     await pressMargin(0, 'footer')
-    if (await controls('footer') < 1 || await controls('header') !== 0) throw new Error(`${await controls('footer')} footer and ${await controls('header')} header controls after a press on the footer's place`)
+    if (await controls('footer') < 1 || await controls('header') !== 0) throw new Error(`${await controls('footer')} footer and ${await controls('header')} header controls after a press on the footer's place: ${await whereItWent()}`)
     if (await caretBlock() !== before) throw new Error(`the caret went from ${before} to ${await caretBlock()}`)
     await pressMargin(0, 'footer')
     if (await controls('footer') !== 0) throw new Error('the control is still there after a second press')
     await pressMargin(0, 'header')
-    if (await controls('header') < 1) throw new Error('no header control')
+    if (await controls('header') < 1) throw new Error(`no header control: ${await whereItWent()}`)
     await page.locator('.paged-block[data-block="2"]:visible').first().click()
     await waitFor('the control gone after a press in the text', async () => await controls('header') === 0, 3_000)
     if (await field.count() !== 0) throw new Error('something is typed in')
