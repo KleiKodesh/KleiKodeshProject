@@ -37,7 +37,7 @@ import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParag
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
@@ -1727,7 +1727,7 @@ export function useFastDocViewEditor(options: {
    * `opens`: session.opens when its place was chosen: the file opened again since (another program saved it), it takes no text there.
    */
   function editHere(action: FastDocViewEditAction, drawn?: Parameters<typeof session.edit>[1],
-                    { ownTyping = false, isInRow = !drawn && running?.word?.drawnIn !== undefined, moves = running?.moves, joinedAt, opens = drawn ? opensNow() : workOpens ?? opensNow(), isChanged = () => false }: { ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
+                    { ownTyping = false, isInRow = !drawn && running?.word?.drawnIn !== undefined, moves = running?.moves, joinedAt, opens = drawn ? opensNow() : workOpens ?? opensNow(), isChanged = () => false, beforeEdit }: { beforeEdit?: FastDocViewBeforeEdit; ownTyping?: boolean; isInRow?: boolean; moves?: number; joinedAt?: Place; opens?: number; isChanged?: () => boolean } = {}): Promise<FastDocViewEditResult> {
     // any edit but the page's own typing changes the typed row's truth other than the drawing did: read it again
     if (!ownTyping) typedRootDirty()
     const sent: SentEdit = { action, isShown: !!drawn || ownTyping, isInRow, word: running?.word, moves, joinedAt, isLost: false, given: opensNow() }
@@ -1742,7 +1742,7 @@ export function useFastDocViewEditor(options: {
         if (sent.isLost || (sent.isAllChanged && opensNow() === sent.given)) throw new RefusedEdit()
         making = sent
         return sent.action
-      })
+      }, beforeEdit)
     } catch (error) {
       sentEdits.delete(sent)
       throw error
@@ -1778,9 +1778,9 @@ export function useFastDocViewEditor(options: {
    * Enter, a join, or a delete over paragraphs, drawn by the page when the paragraphs it changes are known and shown as
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
    */
-  function structureInPage(type: string, start: Place | null, end: Place | null, sent = viewSent(), text = ''): boolean {
+  function structureInPage(type: string, start: Place | null, end: Place | null, sent = viewSent(), text = '', beforeEdit?: FastDocViewBeforeEdit): boolean {
     if (pendingInputs > 0 || compositionStart || virtual || !start || !end || opensOf(null) !== opensNow()) return false
-    if (start.block !== end.block || start.offset !== end.offset) return replaceRangeInPage(type, start, end, text)
+    if (start.block !== end.block || start.offset !== end.offset) return replaceRangeInPage(type, start, end, text, beforeEdit)
     if (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteContentForward') return false
     sendTyping()
     let first: number, second: number
@@ -1835,7 +1835,7 @@ export function useFastDocViewEditor(options: {
     return true
   }
 
-  function sendDrawn(action: FastDocViewEditAction, joinedAt?: Place): void {
+  function sendDrawn(action: FastDocViewEditAction, joinedAt?: Place, beforeEdit?: FastDocViewBeforeEdit): void {
     // where the caret goes if it is refused: the page shows what was before it then (a split's offset; what was joined, at its seam)
     const place = joinedAt ?? ('block' in action ? { block: action.block, offset: 'offset' in action ? action.offset : 0 } : null)
     const undrawn: WaitingRange = { places: place && [{ ...placeOnly(place), inModel: true }, { ...placeOnly(place), inModel: true }], isLoose: true }
@@ -1843,7 +1843,7 @@ export function useFastDocViewEditor(options: {
     waiting.add(undrawn)
     let sent: Promise<unknown>
     try {
-      sent = editHere(action, { origin: fastDocument.origin }, { joinedAt })
+      sent = editHere(action, { origin: fastDocument.origin }, { joinedAt, beforeEdit })
     } catch (error) {
       sent = Promise.reject(error)
     }
@@ -1860,7 +1860,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A delete over paragraphs (Backspace, Delete, cut over a selection), or `text` typed over them: its two ends known as shown; the rows between need not be mounted. */
-  function replaceRangeInPage(type: string, start: Place, end: Place, text: string): boolean {
+  function replaceRangeInPage(type: string, start: Place, end: Place, text: string, beforeEdit?: FastDocViewBeforeEdit): boolean {
     const typed = type === 'insertText' || type === 'insertReplacementText' ? text : ''
     if (!(type.startsWith('delete') || typed && !/[\r\n]/.test(typed)) || start.block === end.block) return false
     sendTyping()
@@ -1873,7 +1873,7 @@ export function useFastDocViewEditor(options: {
     fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
     session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + typed + endText.slice(end.offset)]])
     caretAfterDrawnEdit({ block: start.block, offset: start.offset + typed.length })
-    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [typed], ofSelection: true })
+    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [typed], ofSelection: true }, undefined, beforeEdit)
     return true
   }
 
@@ -4381,25 +4381,53 @@ export function useFastDocViewEditor(options: {
     })
   }
 
-  /** Cuts a captured selection, queued as copyCaptured is. Resolves whether the clipboard holds it. Not made: the selection is as it was, if the user did nothing since. */
-  function cutCaptured(cut: CapturedCut): Promise<boolean> {
+  /** Cuts a captured selection, queued as copyCaptured is. Resolves once the clipboard holds it, or it is not made: the selection is then as it was, if the user did nothing since. */
+  function cutCaptured(cut: CapturedCut): Promise<void> {
+    if (cutInPage(cut)) return Promise.resolve()
     noteCut(cut)
-    return new Promise<boolean>((resolve) => {
+    return new Promise<void>((resolve) => {
       run(async () => {
         let isMade = false, isOldText = false
         try {
-          const caret = await cutRange(cut, checkRange, (start, end) => selectionForClipboard(start, end, true), () => resolve(true))
+          const caret = await cutRange(cut, checkRange, (start, end) => selectionForClipboard(start, end, true), resolve)
           isMade = true
           return caret
         } catch (error) {
           isOldText = error instanceof FastDocViewTextChanged
           throw error
         } finally {
-          resolve(false)
+          resolve()
           if (!isMade && !isOldText && cut.selected) selectAgain(cut.selected, cut.acts!, cut.presses!)
         }
       })
     })
+  }
+
+  /**
+   * A cut over paragraphs drawn in the frame of its key, as a delete over them is (replaceRangeInPage); false: not one the page draws. In the document nothing goes before the
+   * clipboard holds it (VS Code's order: clipboard.ts registerExecCommandImpl): the one edit reads the text and writes it in its turn, then deletes, and keys typed meanwhile
+   * are made after it. Refused by the clipboard or the service: drawn from the file again and told, as every edit the page drew (drawnEditFailed).
+   */
+  function cutInPage({ places, selected, acts }: CapturedCut): boolean {
+    // (an end beside a field, or at the document's edge: what is copied there takes reading the file first, copyEnds)
+    const isPlainEnd = (place: Place) => {
+      const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnParagraphText(place.block)
+      const read = element && text !== null ? readDrawing(element) : null
+      return !!read && readsAs(read, text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
+    }
+    if (selected || !places || acts !== undefined || places[0].block === places[1].block || !places.every(isPlainEnd)) return false
+    const beforeEdit: FastDocViewBeforeEdit = async (action, read) => {
+      if (action.action !== 'replace') throw new RefusedEdit()
+      const { block, offset, endBlock, endOffset } = action
+      const [text, html] = await Promise.all([
+        read.text(block, offset, endBlock, endOffset, { cutOffset: offset, cutEndOffset: endOffset }),
+        session.selectionHtml ? read.html(block, offset, endBlock, endOffset) : '',
+      ])
+      await writeClipboard(text, html)
+    }
+    if (!structureInPage('deleteByCut', places[0], places[1], undefined, '', beforeEdit)) return false
+    userActs++
+    return true
   }
 
   /** A cut asked for now (once: a queued one runs later): followed from here on. */
@@ -4526,12 +4554,15 @@ export function useFastDocViewEditor(options: {
       session.selectionText(start.block, start.offset, end.block, end.offset, cut ? { ...sides, ...cutOffsets(from, to) } : sides),
       session.selectionHtml?.(start.block, start.offset, end.block, end.offset, sides) ?? Promise.resolve(''),
     ])
+    return () => writeClipboard(text, html)
+  }
+  function writeClipboard(text: string, html: string): Promise<void> {
     const clipboard = hostWindow.navigator.clipboard
-    if (!html) return () => clipboard.writeText(text)
+    if (!html) return clipboard.writeText(text)
     const wrapped = `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`
     // the clipboard item and its blobs of the window the editor is drawn in (every window alike)
     const realm = hostWindow as unknown as typeof globalThis
-    return () => clipboard.write([new realm.ClipboardItem({
+    return clipboard.write([new realm.ClipboardItem({
       'text/html': new realm.Blob([wrapped], { type: 'text/html' }),
       'text/plain': new realm.Blob([text], { type: 'text/plain' }),
     })])

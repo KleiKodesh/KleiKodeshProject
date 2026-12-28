@@ -11,6 +11,7 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
   return { ...real, readDrawing: readDrawing.mockImplementation(real.readDrawing) }
 })
 
+import type { FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
@@ -43,8 +44,9 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
   const session = {
     filePath: 'x.docx',
-    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null) => {
+    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
       others.splice(0).forEach((edit) => edit())      // edits queued before this one, another window's
+      if (beforeEdit) await beforeEdit((atTurn ? atTurn() : action) as never, { text: session.selectionText, html: async () => '' })
       if (atTurn) { const now = atTurn(); if (!now) throw new Error('changed'); action = now }
       if (refuses && action.action !== 'undo') throw new Error('refused')
       edits.push(action)
@@ -52,7 +54,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     }),
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => texts[block] ?? ''),
-    knownText: (block: number) => texts[block],
+    knownText: (block: number): string | undefined => texts[block],
     save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(async (..._range: unknown[]) => 'copied'), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: () => {},
@@ -87,7 +89,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     ;[...host.children].forEach((one, index) => one.setAttribute('data-index', String(index)))
     spliced(block, block, block + 1, false)
   }
-  return { others, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  return { others, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -244,8 +246,55 @@ describe('copy and cut beside such a link', () => {
   })
 })
 
-describe('a cut while another window edits', () => {
-  const four = () => setUp(['<p>zero</p>', '<p>one</p>', '<p>two</p>', '<p>three</p>'], ['zero', 'one', 'two', 'three'])
+describe('a cut over paragraphs the page draws', () => {
+  const three = () => { const t = setUp(['<p>one</p>', '<p>two</p>', '<p>three</p>'], ['one', 'two', 'three']); t.select(t.at(0, 'one', 1), t.at(1, 'two', 2)); return t }
+  const cutHtml = [0, 1, [{ kind: 'paragraph', html: '<p>oo</p>' }]]
+
+  it('drawn at the press, before its text is read; the document changes once the clipboard holds it', async () => {
+    const t = three(), order: string[] = []
+    let written!: () => void
+    t.session.selectionText.mockImplementation(async () => { order.push(`read, ${t.edits.length} edits`); return 'copied' })
+    t.clipboard.writeText.mockImplementation(async () => { order.push(`write, ${t.edits.length} edits`); await new Promise<void>((go) => { written = go }) })
+    t.editor.cutSelection()
+    expect(t.drawLocally.mock.calls).toEqual([cutHtml])
+    await t.settled()
+    expect([order, t.edits]).toEqual([['read, 0 edits', 'write, 0 edits'], []])
+    written()
+    await t.settled()
+    expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 2, lines: [''] })])
+  })
+
+  for (const refusing of ['clipboard', 'service'] as const) it(`refused by the ${refusing}: nothing deleted, drawn from the file again, told`, async () => {
+    const t = three()
+    if (refusing === 'clipboard') t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
+    else t.session.selectionText.mockRejectedValue(new Error('refused'))
+    t.editor.cutSelection()
+    await t.settled()
+    expect([t.written, t.edits]).toEqual([[], []])
+    expect(t.session.reloadAll).toHaveBeenCalledTimes(1)
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('another window\'s edit made before its turn: what was selected is copied and goes, or nothing where its text changed', async () => {
+    const moved = three()
+    moved.others.push(() => moved.spliced(0, -1, 0, false))
+    moved.editor.cutSelection()
+    await moved.settled()
+    expect(moved.session.selectionText).toHaveBeenCalledWith(1, 1, 2, 2, { cutOffset: 1, cutEndOffset: 2 })
+    expect(moved.edits).toEqual([expect.objectContaining({ action: 'replace', block: 1, offset: 1, endBlock: 2, endOffset: 2 })])
+    moved.host.remove()
+    const changed = three()
+    changed.others.push(() => changed.spliced(1, 1, 1, false))
+    changed.editor.cutSelection()
+    await changed.settled()
+    expect([changed.written, changed.edits]).toEqual([[], []])
+    expect(showToast).toHaveBeenCalled()
+  })
+})
+
+describe('a cut the page does not draw, while another window edits', () => {
+  // (not drawn: what the file says there is not known here)
+  const four = () => { const t = setUp(['<p>zero</p>', '<p>one</p>', '<p>two</p>', '<p>three</p>'], ['zero', 'one', 'two', 'three']); t.session.knownText = () => undefined; return t }
   const start = (t: ReturnType<typeof setUp>) => { t.select(t.at(1, 'one', 1), t.at(2, 'two', 2)) }
   const waits = { 'its text is read': 'read', 'the clipboard is written': 'write', 'its delete waits its turn': 'turn' } as const
   /** `edit` runs while the cut waits at `at`. */

@@ -28,7 +28,7 @@ import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
 import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -812,8 +812,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
    * `drawn`: `view` has drawn it already (typing: the paragraph's new text; an Enter or a join: after `drawLocally`).
    * `atTurn`: asked when the edit's turn comes, after every edit queued before it (another view's too), for the edit to make then - null: none, it
    * throws; asked again when the file was opened again meanwhile. Moved by what other views did since, or refused by throwing: the editor's (editHere).
+   * `beforeEdit`: done in the edit's turn before it, nothing queued after it made till both are over.
    */
-  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult> {
+  function edit(view: NotebookView, action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, beforeEdit?: FastDocViewBeforeEdit): Promise<FastDocViewEditResult> {
     const drawnText = action.action === 'text' ? drawn?.text : undefined
     if (action.action === 'text' && drawnText !== undefined) paragraphTexts.set(action.block, drawnText)
     let place = placeOf(view, action, drawn)
@@ -838,6 +839,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       if (gate) await gate
       try {
         if (drawn && view.failed) throw new NotebookTypingSkipped('An earlier typing edit failed.')
+        if (beforeEdit) await beforeEdit(atTurn ? editAtTurn(atTurn) : action, { text: textNow, html: htmlNow })
         if (atTurn) {
           const now = editAtTurn(atTurn)
           if (now !== action) {
@@ -1220,18 +1222,18 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
 
   /** The text from [block, offset] to [endBlock, endOffset), after the edits queued before (copy / cut over a long selection). */
   function selectionText(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
-    return enqueue(async () => {
-      if (!summary.value) return ''
-      return (await onOpenCopy((id) => fastDocViewSelectionText(id, block, offset, endBlock, endOffset, sides))).value
-    })
+    return enqueue(() => textNow(block, offset, endBlock, endOffset, sides))
+  }
+  async function textNow(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
+    return summary.value ? (await onOpenCopy((id) => fastDocViewSelectionText(id, block, offset, endBlock, endOffset, sides))).value : ''
   }
 
   /** The same range as clipboard HTML (copy / cut over paragraphs), after the edits queued before. */
   function selectionHtml(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
-    return enqueue(async () => {
-      if (!summary.value) return ''
-      return (await onOpenCopy((id) => fastDocViewSelectionHtml(id, block, offset, endBlock, endOffset, sides))).value
-    })
+    return enqueue(() => htmlNow(block, offset, endBlock, endOffset, sides))
+  }
+  async function htmlNow(block: number, offset: number, endBlock: number, endOffset: number, sides?: FastDocViewSelectionSides): Promise<string> {
+    return summary.value ? (await onOpenCopy((id) => fastDocViewSelectionHtml(id, block, offset, endBlock, endOffset, sides))).value : ''
   }
 
   /**
@@ -1368,7 +1370,7 @@ export function useNotebookDocument() {
     hasUnsavedEdits: computed(() => shared.value?.hasUnsaved() ?? false),
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
-    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null) => current().edit(view, action, drawn, madeBy, atTurn),
+    edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, beforeEdit?: FastDocViewBeforeEdit) => current().edit(view, action, drawn, madeBy, atTurn, beforeEdit),
     drawLocally: (first: number, removed: number, added: number, texts: [number, string][]) =>
       current().drawLocally(view, first, removed, added, texts),
     isSaved: () => shared.value?.isSaved() ?? true,

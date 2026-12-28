@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
@@ -121,6 +122,24 @@ describe('the file saved by another program, and an edit over text chosen before
     t.editor.cutSelection()
     await told()
     expect(service.edits).toEqual([])
+  })
+  it('what is typed while a cut drawn in the page writes the clipboard is made after its delete; refused, neither is made', async () => {
+    for (const isRefused of [false, true]) {
+      const t = await open(`typed meanwhile ${isRefused}`), cut = { action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 2, lines: [''], ofSelection: true } satisfies FastDocViewEditAction
+      let end!: () => void
+      const written = new Promise<void>((go, refuse) => { end = isRefused ? () => refuse(new Error('no clipboard')) : go })
+      let copied = ''
+      const made = t.notebook.edit(cut, {}, undefined, undefined, async (action, read) => { copied = await read.text(0, 1, 1, 2); await written })
+      const typed = t.notebook.edit({ action: 'text', block: 0, offset: 1, length: 0, text: 'x' }, { text: 'oxo' })
+      const both = Promise.allSettled([made, typed])
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect([copied.startsWith('text of'), service.edits]).toEqual([true, []])
+      end()
+      expect((await both).map((one) => one.status)).toEqual(isRefused ? ['rejected', 'rejected'] : ['fulfilled', 'fulfilled'])
+      expect(service.edits.map((one) => one.action)).toEqual(isRefused ? [] : ['replace', 'text'])
+      await stop?.()
+      stop = null
+    }
   })
   it('a cut after the file was opened again deletes what is selected now', async () => {
     const t = await open('after')

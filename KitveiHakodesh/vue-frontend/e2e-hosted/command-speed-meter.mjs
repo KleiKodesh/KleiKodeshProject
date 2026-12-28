@@ -3,7 +3,10 @@
  * the rounds. Ours: command-speed-scenario.mjs; Monaco's: monaco-command-speed.mjs.
  */
 export const PARAGRAPHS = 50_000
-export const ROUNDS = 5
+/** Halves of 5 and 4: of 3 and 2, one slow round moved a half's median (the margin on Windows was 3.7 ms, run 52240936513). */
+export const ROUNDS = 9
+/** Between the selection and the press: the ribbon has read the selection's look (useWhenInputRests.ts, 200 ms after it), so its read is not in the command's time. Shorter by the environment: what a reader who presses sooner waits. */
+const REST_MS = Number(process.env.COMMAND_SPEED_REST ?? 300)
 export const PLACES = { start: 2, middle: 25_000, end: PARAGRAPHS - 14 }
 /** Headings to jump to from the side bar, far from every place. */
 export const HEADINGS = [12_500, 37_500]
@@ -207,7 +210,7 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
       throw new Error(`${round} rounds took ${ROUNDS_END_MS / 1000} s`)
     }
     await select()
-    await page.waitForTimeout(300)       // the ribbon has read the selection's look (useWhenInputRests.ts, 200 ms after it): not the command's time
+    await page.waitForTimeout(REST_MS)
     const press = await prepare()
     out.do.push(await timed(type, firstFrame ? null : after, press))
     if (undoable) {

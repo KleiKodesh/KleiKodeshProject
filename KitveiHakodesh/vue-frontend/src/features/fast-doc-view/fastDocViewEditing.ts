@@ -12,6 +12,9 @@ import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
  * gone or changed on disk goes to `recoverCopy`. The page's editor (useFastDocViewEditor) draws typing, Enter, joins and
  * deletes over paragraphs at once and sends them here as edits.
  */
+/** What an edit does in its turn before it is made, with the document as the edit finds it (a cut: its text to the clipboard); throwing, the edit is not made. `text`, `html`: selectionText and selectionHtml, not queued. */
+export type FastDocViewBeforeEdit = (action: FastDocViewEditAction, read: { text: FastDocViewEditingSession['selectionText']; html: FastDocViewEditingSession['selectionText'] }) => Promise<void>
+
 export interface FastDocViewEditingSession {
   /** The file edited; the page opens it after the owner did (it attaches to the owner's copy). */
   readonly filePath: string
@@ -20,7 +23,7 @@ export interface FastDocViewEditingSession {
   /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
   /** `madeBy`: the document view whose editor made the edit (drawn or not): its holders tell their own splices from others'. */
   /** `atTurn`: asked for the edit to make when its turn comes, after the edits queued before (another view's too); null: none, the edit fails (FastDocViewTextChanged). Asked again when the file was opened again. */
-  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult>
+  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, beforeEdit?: FastDocViewBeforeEdit): Promise<FastDocViewEditResult>
   /** How many times the file was opened again: a place chosen at another count may be other text now (another program saved the file). */
   opens?(): number
   /** The page drew an Enter, a join or a delete over paragraphs: `removed` blocks from `first` became `added`, with the paragraph texts it now knows there (by block). */

@@ -83,7 +83,7 @@ looks there as that frame begins (webview-host/serviceReplyBuffer.ts).
 | Which calls | edits (undo and redo too) and blocks, when a click's frame is still to come. Not a key's: nothing is held back for it. Not a click whose result the page drew itself (`shownByPage`): its answer changes nothing on screen, and read in the frame it made that 4 ms longer. Every other call goes as before: nothing a click shows waits for it alone |
 | How long it waits | not at all: one look, as the frame begins. Not there: the ordinary answer, always sent too, is drawn when it comes. A slow or dead service, a refusal, a closed window, a second command in the frame and a reply over 256 KB all end there |
 | Memory | 256 KB a page (the desktop app's windows are one page; a Word pane is one each), made at the first blocks or edit, freed when the page goes |
-| WebView2 | the API came with SDK 1.0.1661; the app takes no runtime under 125 (WebView2Requirement.cs), which is newer |
+| WebView2 | the shared buffer became stable in SDK 1.0.1661.34, which needs Runtime 111.0.1661.34 or later (Microsoft, release-notes/sdk/1-0-1661-34.md); the app takes none under 125 (WebView2Requirement.cs) |
 | Work | the size of the answer, copied once more |
 
 Real app, Windows, run 52240936513 (the trial, medians of 70 commands): 24 ms instead of 33.
@@ -111,9 +111,10 @@ A command never asks the service first for what the service can see itself in th
 | list, border, spacing buttons; align left / right | the format with `toggle`, or 'visualLeft' / 'visualRight', decided in the edit (FastDocView `DocxParagraphFormat.Toggle`) | LibreOffice txtnum.cxx `SwTextShell::ExecEnterNum`; borders and spacing: Word, asked (FastDocView NOTES.md) |
 | Replace, on a match of the list | the edit at once; the list is of this very text (`upToDate`) | VS Code findModel.ts `replace` searches again (`_getNextMatch`), in memory |
 | Cut in one paragraph, Ctrl+X and the menu | the browser copies what is drawn, the delete is drawn in the press (`typeInPage`), one undo step of its own | VS Code clipboard.ts `registerExecCommandImpl`, cursorDeleteOperations.ts `cut` |
+| Cut over paragraphs | drawn in the press (`cutInPage`), then one edit whose turn (`beforeEdit`) reads text and HTML together, writes the clipboard and only then deletes: keys typed meanwhile are made after it, and another window's edit cannot come between. Refused (clipboard or service): drawn from the file again and told, with what was typed behind it, as after any drawn edit that is refused | VS Code the same order, both at once in the page (clipboard.ts `registerExecCommandImpl`) |
 
 Still two trips: Replace whose new text is made from the match ($1, preserve case), or in a searched selection with an expression or whole words
-(`replaceOneOf`); a cut over several paragraphs (text and HTML read, the clipboard written, then the delete).
+(`replaceOneOf`); a cut the page does not draw (a table, everything selected, an end beside a field, a row not mounted): text and HTML read, the clipboard written, then the delete.
 
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 
