@@ -643,9 +643,15 @@ function giveLineToRuns(paragraph: HTMLElement, line: string): void {
   into(paragraph)
 }
 
+/** An empty paragraph looks as its mark does: its font size, and the run that stands ready for a letter (DocxBlockHtmlRenderer.AppendTypedLook). `first` gets those of `last`, the run with what `last` holds. */
+function giveMarkOf(first: HTMLElement, last: HTMLElement): void {
+  if (first.style.fontSize !== last.style.fontSize) first.style.fontSize = last.style.fontSize
+  for (const run of first.querySelectorAll(':scope > span[style]:not([class])')) run.remove()
+}
+
 /**
  * Two paragraphs' drawings as one, as the service joins them (DocxParagraphEditor.JoinContents): the first's look, or, where nothing is left in it but something in the
- * last, the last's (its label too), the page break before staying the first's. `typed`: text put between them, in a look of the first's (`isInFirst`) or the last's, which
+ * last, the last's (its label too), the page break before staying the first's; with nothing left in either, the first's with the last's mark (giveMarkOf). `typed`: text put between them, in a look of the first's (`isInFirst`) or the last's, which
  * does not count for that. Where the runs of one carry their lines, those of the other do too.
  */
 function joinedDrawing(first: HTMLElement, last: HTMLElement, lastLabel: Element | null, typed: Node | null = null, isInFirst = true): HTMLElement {
@@ -664,6 +670,7 @@ function joinedDrawing(first: HTMLElement, last: HTMLElement, lastLabel: Element
     own.style.lineHeight = '0'
   }
   if (!isLasts) {
+    if (!typed && holdsNothing(first)) giveMarkOf(first, last)
     first.append(...last.childNodes)
     return first
   }
@@ -714,7 +721,8 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   const end = domPosition(from, endOffset)
   if (end) before.setEnd(end.node, end.offset)
   else before.setEnd(from, from.childNodes.length)
-  before.deleteContents()
+  // (an empty one keeps the run that stands ready in it: its mark's look)
+  if (!holdsNothing(from)) before.deleteContents()
   const joined = joinedDrawing(into, from, label, over, isInFirst)
   if (typed) {
     // the text's direction, and the run it makes where that is not the run's, are the file's to say (DocxTextDirection.Directed)

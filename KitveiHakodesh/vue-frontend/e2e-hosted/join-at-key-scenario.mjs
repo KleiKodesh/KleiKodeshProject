@@ -7,8 +7,9 @@ import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { addShownDifferently } from './shown-differently.mjs'
 
-const PARAGRAPHS = 44
-const textOf = (i) => i === 28 || i < 28 && i % 7 === 5 ? '' : `פסקה ${i} words`
+const PARAGRAPHS = 54
+const EMPTY = [28, 45, 46, 50]
+const textOf = (i) => EMPTY.includes(i) || i < 28 && i % 7 === 5 ? '' : `פסקה ${i} words`
 
 function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
@@ -26,10 +27,15 @@ const LOOKS = {
   1: ['<w:jc w:val="center"/>', '<w:b/>'], 2: ['<w:ind w:left="720"/>', '<w:i/>'], 3: ['<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>', ''], 4: ['<w:jc w:val="right"/>', '<w:u w:val="single"/>'],
   28: ['<w:jc w:val="center"/>', ''], 29: ['<w:ind w:left="720"/>', '<w:b/>'], 30: ['', ''], 31: ['<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>', ''], 33: ['<w:jc w:val="center"/>', '<w:sz w:val="40"/>'], 34: ['<w:ind w:left="720"/>', ''],
   40: ['<w:jc w:val="center"/>', ''], 41: ['<w:ind w:left="720"/>', '<w:b/>'],
+  45: ['<w:jc w:val="center"/><w:rPr><w:b/></w:rPr>', ''], 46: ['<w:ind w:left="720"/><w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr>', ''],
+  49: ['<w:jc w:val="center"/><w:rPr><w:b/></w:rPr>', '<w:i/>'], 50: ['<w:ind w:left="720"/><w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr>', ''],
 }
 
 /** From the last to the first, so that each stands at paragraphs no key was near: [what, the key, the selection's start and end as [paragraph, offset (null: its end)], how often]. */
 const CASES = [
+  // nothing left in either: the first one's place, the last one's mark (LibreOffice, docedt.cxx sw_JoinText; Word: FastDocView scripts/word-emptied-runs-probe.ps1)
+  ['Delete over all of a paragraph and an empty one with another mark', 'Delete', [49, 0], [50, 0], 1],
+  ['Backspace between two empty paragraphs of other marks', 'Backspace', [46, 0], null, 1],
   ['a letter over two paragraphs from the start of the first', 'w', [40, 0], [41, 4], 1],
   ['a letter over two paragraphs of other looks', 'w', [33, 4], [34, 3], 1],
   ['Delete at the end of a paragraph before a list item', 'Delete', [30, null], null, 1],

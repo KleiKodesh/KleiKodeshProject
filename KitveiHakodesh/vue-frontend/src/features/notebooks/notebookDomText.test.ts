@@ -406,7 +406,14 @@ describe('paragraphs joined, and typed over, as the service joins them', () => {
     expect(joinDrawnParagraphs(root('<p style="text-align:center;" data-page-break-before=""></p>'), root(`<p style="margin-left:36pt;">${LABEL}ab</p>`))).toBe(`<p style="margin-left:36pt;" data-page-break-before="">${LABEL}ab</p>`)
     expect(cutDrawnParagraphs(root('<p style="text-align:center;">ab</p>'), 0, root(`<p style="margin-left:36pt;">${LABEL}cd</p>`), 1)).toBe(`<p style="margin-left:36pt;">${LABEL}d</p>`)
   })
-  it('nothing in either, or a picture in the first: the first\'s', () => {
+  it('nothing in either: the first\'s, with the last one\'s mark', () => {
+    const big = '<span style="font-size:20pt;"></span>', small = '<span style="font-weight:bold;"></span>'
+    expect(joinDrawnParagraphs(root(`<p style="text-align:center;">${small}</p>`), root(`<p style="margin-left:36pt; font-size:20pt;">${LABEL}${big}</p>`))).toBe(`<p style="text-align: center; font-size: 20pt;">${big}</p>`)
+    expect(joinDrawnParagraphs(root(`<p style="text-align: center; font-size: 20pt;">${LABEL}${big}</p>`), root(`<p>${small}</p>`))).toBe(`<p style="text-align: center;">${LABEL}${small}</p>`)
+    // the last one is empty as the file has it: its mark is known, whatever the first one held
+    expect(cutDrawnParagraphs(root('<p><span style="color:red">ab</span></p>'), 0, root(`<p>${small}</p>`), 0)).toBe(`<p>${small}</p>`)
+  })
+  it('nothing in either and marks alike, or a picture in the first: the first\'s', () => {
     expect(joinDrawnParagraphs(root('<p style="text-align:center;"></p>'), root('<p></p>'))).toBe('<p style="text-align:center;"></p>')
     expect(joinDrawnParagraphs(root('<p style="text-align:center;"><img></p>'), root('<p>ab</p>'))).toBe('<p style="text-align:center;"><img>ab</p>')
   })
