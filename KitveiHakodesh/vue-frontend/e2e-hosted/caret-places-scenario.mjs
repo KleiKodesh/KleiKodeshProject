@@ -15,6 +15,8 @@ const BESIDE = { 10: 'אבPגד', 11: 'אבPSגד', 12: 'אבP', 13: 'גד', 14:
 const CELL_BLOCK = 8, CELL = 'גPSדP', NOTE = 'הPCס', HEADER = 'וPSט', TAB_BLOCK = 22, TAB_CELL = 'בגP'
 /** The second cell of each table. */
 const CELLS = { [CELL_BLOCK]: CELL, [TAB_BLOCK]: TAB_CELL }
+/** Two rows of two cells, for selected cells. */
+const GRID_BLOCK = 24, GRID = ['P', 'כPP', 'ל', 'מN']
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 function writeDocument(file) {
@@ -36,7 +38,10 @@ function writeDocument(file) {
   }
   // (what is drawn of a line and of a box reads alike: B)
   const paragraph = (atoms, first = '') => `<w:p>${/[א-ת]/.test(atoms) ? `<w:pPr>${atoms.includes('L') ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:bidi/></w:pPr>` : ''}${first}${atoms.includes('b') ? '<w:bookmarkStart w:id="3" w:name="mark"/>' : ''}${[...atoms].map((one) => things[one]?.() ?? `<w:r><w:t xml:space="preserve">${one}</w:t></w:r>`).join('')}</w:p>`
-  const blocks = Array.from({ length: 60 }, (_, i) => CELLS[i]
+  const cells = (all) => all.map((atoms) => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(atoms)}</w:tc>`).join('')
+  const blocks = Array.from({ length: 60 }, (_, i) => i === GRID_BLOCK
+    ? `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>${cells(GRID.slice(0, 2))}</w:tr><w:tr>${cells(GRID.slice(2))}</w:tr></w:tbl>`
+    : CELLS[i]
     ? `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph('תא')}</w:tc><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(CELLS[i])}</w:tc></w:tr></w:tbl>`
     : paragraph(BODY[i] ?? BESIDE[i] ?? `שורה ${i}`))
   const relations = (types) => `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${types.map(([key, type, target]) => `<Relationship Id="${key}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join('')}</Relationships>`
@@ -382,6 +387,129 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       await shows(cell, TAB_CELL, 'undone')
     }, 60_000)
 
+    // selected cells and what stands in them without a letter
+    const cell = (paragraph) => ({ block: GRID_BLOCK, paragraph })
+    const grid = async (expected, when) => { for (let i = 0; i < 4; i++) await shows(cell(i), expected[i], `${when}, cell ${i}`) }
+    const taken = () => page.evaluate(() => new Set([...document.querySelectorAll('.fdv-selected-cell')].filter((one) => one.offsetParent !== null)).size)
+    const cellsTaken = async (count, when) => { let last; await waitFor(`${when}: ${count} cells selected`, async () => (last = await taken()) === count, 6_000, 20).catch((e) => { throw new Error(`${e.message}: ${last}`) }) }
+    /** Behind the picture that is all the first cell holds. */
+    const behindFirst = async () => { await go(cell(1), 0); await press('ArrowRight') }
+    const undoAll = async () => { await idle(); for (let i = 0; i < 5; i++) { if ((await Promise.all(GRID.map((_, at) => shown(cell(at))))).join() === GRID.join()) break; await undo() } await grid(GRID, 'all undone') }
+    await check(`caret places: ${view}, arrows and Shift with them from a picture that ends a cell into the next`, async () => {
+      await go(cell(1), 2)
+      await press('ArrowLeft', 2)
+      await page.keyboard.type('x')
+      await shows(cell(2), 'xל', 'over the picture, then into the next cell')
+      await undoAll()
+      await behindFirst()
+      await page.keyboard.type('x')
+      await shows(cell(0), 'Px', "back from the second cell's start, behind the picture")
+      await undoAll()
+      await go(cell(1), 2)
+      await press('Shift+ArrowLeft')
+      await cellsTaken(0, 'the picture alone selected')
+      await press('Shift+ArrowLeft')
+      await cellsTaken(4, "from behind the picture into the next row's first cell")
+      await behindFirst()
+      await press('ArrowLeft')
+      await press('Shift+ArrowRight')
+      await cellsTaken(0, 'the picture that is all its cell holds')
+      await press('Shift+ArrowRight')
+      await cellsTaken(2, 'and the cell beside')
+    }, 90_000)
+    await check(`caret places: ${view}, a picture alone in a selected cell deleted, typed over, undone`, async () => {
+      const column = async () => { await go(cell(2), 0); await press('Shift+ArrowUp'); await cellsTaken(2, 'the column') }
+      const alone = async () => { await behindFirst(); await press('Shift+ArrowDown'); await press('Shift+ArrowUp'); await cellsTaken(1, 'the one cell') }
+      for (const [what, select, key, expected] of [
+        ['the column deleted', column, 'Delete', ['', GRID[1], '', GRID[3]]], ['the column typed over', column, 'x', ['', GRID[1], 'x', GRID[3]]],
+        ['the cell alone deleted', alone, 'Backspace', ['', GRID[1], GRID[2], GRID[3]]], ['the cell alone typed over', alone, 'x', ['x', GRID[1], GRID[2], GRID[3]]],
+      ]) {
+        await select()
+        await press(key)
+        await grid(expected, what)
+        await undo()
+        await grid(GRID, `${what}, undone`)
+        await redo()
+        await grid(expected, `${what}, made again`)
+        await undoAll()
+      }
+    }, 120_000)
+    for (const [name, at, edit, expected, waits] of [
+      ['a column with a picture emptied, the caret between two pictures of another cell', 2, { offset: 0, length: 3 }, ['', 'כPxP', '', GRID[3]]],
+      ['the column of the caret emptied, that held two pictures', 2, { offset: 1, length: 4 }, ['P', 'x', 'ל', '']],
+      ['the other column emptied, the caret behind the picture its cell holds alone', 0, { offset: 1, length: 4 }, ['Px', '', 'ל', '']],
+      ['the row emptied, the caret behind that picture', 0, { offset: 0, length: 1 }, ['x', '', 'ל', GRID[3]]],
+      ['the other column emptied, a letter waits before the pictures', 1, { offset: 0, length: 3 }, ['', 'כwxPP', '', GRID[3]], true],
+      ['the other column typed over, the caret between two pictures', 2, { offset: 0, length: 3, text: 'אבג' }, ['', 'כPxP', 'אבג', GRID[3]]],
+    ]) await check(`caret places: ${view}, another window over cells: ${name}`, async () => {
+      if (at) await go(cell(1), at); else await behindFirst()
+      if (waits) await page.keyboard.press('w')
+      await other({ action: 'text', block: GRID_BLOCK, text: '', ofSelection: true, ...edit })
+      await page.keyboard.press('x')
+      try { await grid(expected, "a letter after the other window's edit") } finally { await undoAll() }
+    }, 60_000)
+    // [what is made, undone and made again by the other window, the caret here in the text as it was, in the text as made; what is shown after a letter here then]
+    for (const [name, block, edit, at, once] of [
+      ['a letter in another cell of the row', GRID_BLOCK, { action: 'text', block: GRID_BLOCK, offset: 0, length: 0, text: 'א', placesBefore: 0 }, [cell(1), 2, ['P', 'כPxP', 'ל', GRID[3]]], [cell(3), 1, ['אP', GRID[1], 'ל', 'מxN']]],
+      ['a letter in the row before', GRID_BLOCK, { action: 'text', block: GRID_BLOCK, offset: 1, length: 0, text: 'א', placesBefore: 0 }, [cell(3), 1, ['P', GRID[1], 'ל', 'מxN']], [cell(2), 1, ['P', 'אכPP', 'לx', GRID[3]]]],
+      ['two cells emptied', GRID_BLOCK, { action: 'text', block: GRID_BLOCK, offset: 0, length: 3, text: '', ofSelection: true }, [cell(3), 1, ['P', GRID[1], 'ל', 'מxN']], [cell(1), 2, ['', 'כPxP', '', GRID[3]]]],
+      ['an Enter in a cell', GRID_BLOCK, { action: 'split', block: GRID_BLOCK, offset: 1, placesBefore: 0 }, [cell(1), 2, ['P', 'כPxP', 'ל', GRID[3]]], null],
+    ]) await check(`caret places: ${view}, another window undoes ${name}, the caret in a cell`, async () => {
+      await other(edit)
+      const [where, places, expected] = at
+      if (name.includes('Enter')) { await waitFor('the Enter shown', async () => await shown(cell(2)) !== GRID[2], 6_000, 20); await go(cell(2), places) }
+      else await go(where, places)
+      await other({ action: 'undo', steps: 1 })
+      await page.keyboard.press('x')
+      try { await grid(expected, "a letter after the other window's undo") } finally { await undoAll() }
+      if (!once) return
+      await other(edit)
+      await other({ action: 'undo', steps: 1 })
+      await grid(GRID, 'made and undone')
+      await go(once[0], once[1])
+      await other({ action: 'redo', steps: 1 })
+      await page.keyboard.press('x')
+      try { await grid(once[2], "a letter after the other window's redo") } finally { await undoAll() }
+    }, 60_000)
+    for (const [name, at, expected] of [['in the paragraph it made', 0, 'אבPxגד'], ['before the picture', null, 'אבxPגד']]) await check(`caret places: ${view}, another window undoes an Enter behind a picture, the caret ${name}`, async () => {
+      const held = BESIDE[10]
+      await other({ action: 'split', block: 10, offset: 2, placesBefore: 1 })
+      await shows({ block: 10 }, 'אבP', 'the Enter')
+      await go({ block: at === null ? 10 : 11 }, at ?? 2)
+      await other({ action: 'undo', steps: 1 })
+      await page.keyboard.press('x')
+      try { await shows({ block: 10 }, expected, "a letter after the other window's undo") } finally {
+        await idle()
+        for (let i = 0; i < 5 && await shown({ block: 10 }) !== held; i++) await undo()
+      }
+      await shows({ block: 10 }, held, 'all undone')
+    }, 60_000)
+    await check(`caret places: ${view}, cells that hold pictures and a note's mark copied and pasted`, async () => {
+      await go(cell(3), 0)
+      await press('Shift+ArrowRight')
+      await cellsTaken(2, 'the second row')
+      await press('Control+c')
+      await idle()
+      await behindFirst()
+      await press('Control+v')
+      await grid(['ל', 'מ', GRID[2], GRID[3]], 'the second row over the first')
+      await undoAll()
+      await go(cell(1), 0)
+      await press('Shift+ArrowRight')
+      await cellsTaken(2, 'the first row')
+      await press('Control+x')
+      await grid(['', '', GRID[2], GRID[3]], 'the first row cut')
+      await go(cell(2), 0)
+      await press('Control+v')
+      await grid(['', '', '', 'כ'], 'and pasted over the second')
+      await undoAll()
+      // text of one cell, from between its pictures
+      await go(cell(1), 2)
+      await press('Shift+ArrowLeft')
+      await press('Control+x')
+      await grid(['P', 'כP', GRID[2], GRID[3]], 'the last picture alone cut')
+      await undoAll()
+    }, 90_000)
     await check(`caret places: ${view}, words beside pictures; Alt+Enter does nothing beside one, as elsewhere`, async () => {
       const line = { block: 19 }, held = BESIDE[19]
       for (const [at, key, expected] of [[6, 'Control+Backspace', 'אב Pגד'], [5, 'Control+Backspace', 'אב P גד'], [2, 'Control+Delete', 'אבPP גד'], [3, 'Control+Delete', 'אב P גד']]) {

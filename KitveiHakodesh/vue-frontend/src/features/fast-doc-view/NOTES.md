@@ -280,7 +280,7 @@ What an action reads: nothing where the drawing holds no such mark; else the car
 paragraph is the one with as many marks of the table's text before it (`paragraphsAt`; the browser counts the elements: 2.5 ms in 15,000 cells, 16 with the header rows a page repeats). **Not so yet**: `domOffset`, `domText` and
 `domPosition` read the whole table (24 to 30 ms in 15,000 cells, as before there were counts), so a key there waits for that. A word's move or delete reads the paragraph, in a table its neighbours too, with a letter for each thing (`thingsNear`,
 `TextWithThings`). A change told to other windows and to the letters that wait has the counts too (`madeAs`, `changeIn`, `replacedBy`), so a caret there stays on its side. An undo or a redo tells its change as well, the things it brings and
-takes among it (`stepText`; FastDocView NOTES.md), so nothing waits for the drawing; only one the service can not tell in one change (`isTextUnknown`: several paragraphs) is found by the letters, once the row shows it (`settleChanges`). A row that shows the paragraph's letters may not show yet that a picture or a note's mark was put in or taken out: `undrawnRows` compares the count of marks too (`placeMarksIn`, `placeMarksDrawn`),
+takes among it (`stepText`; FastDocView NOTES.md), so nothing waits for the drawing; an Enter, a join or a delete over paragraphs taken back too, and each cell of a table; only one at several places (`isTextUnknown`: a Replace All, rows that came or went) is found by the letters, once the row shows it (`settleChanges`). A row that shows the paragraph's letters may not show yet that a picture or a note's mark was put in or taken out: `undrawnRows` compares the count of marks too (`placeMarksIn`, `placeMarksDrawn`),
 and a caret lands, or is read, by what the row will show. A row drawn again keeps the caret's side (FastDocViewBlock.vue).
 
 | | The source | Here |
@@ -292,9 +292,9 @@ and a caret lands, or is read, by what the row will show. A row drawn again keep
 | One that draws nothing (an empty control, hidden text) | Asked: Delete steps into an empty control, then out, then takes the letter | one press takes the letter the user sees, the control stays (`deletedBeside`; the service: `DocxRangeContent.Beside`). An arrow passes it with the letter (`placeOverUndrawn`) |
 | Alt+Enter | Chromium: nothing, beside a picture or not (editing_behavior.cc `kKeyboardCodeKeyPressEntries` has it with no Alt; measured) | the same |
 | Enter | a paragraph, whatever stands beside | the same. Chromium gives Enter beside a part that is not typed in as a line break (insert_commands.cc `ExecuteInsertNewline`: `CanEditRichly` is asked of the caret's node): `pressedInputType` |
-| A caret inside a range another view replaced | VS Code: the end of the new text | lands in the new text; the change does not tell how many such things it brings |
+| A caret inside a range another view replaced | VS Code: the end of the new text | lands in the new text; behind the things at its end where an undo or a redo brings them (`things`), another edit does not tell how many it brings |
 
-A press on a picture itself puts no caret in the text (Chromium's, the picture is not typed in; as it was). Live test: `caret-places`: every place among them in the body, a cell and a note, both views, and the saved file.
+A press on a picture itself puts no caret in the text (Chromium's, the picture is not typed in; as it was). Live test: `caret-places`: every place among them in the body, a cell and a note, both views, and the saved file. In selected cells: a picture that is all a cell holds is taken with the cell, typed over and put back; the arrows and Shift with them go over a picture that ends a cell first and into the next cell then. The changes an edit over cells tells (`textChanges`) carry the counts, so that a caret beside a picture in another cell stays on its side. Back in the cell the selection was begun in, right at the place it was begun, that cell stays selected (LibreOffice crsrsh.cxx `SwCursorShell::UpdateCursor`: `HasMark() && m_pTableCursor`, the two places are not compared).
 
 ## Closing a tab while its .docx is being saved
 
@@ -394,3 +394,15 @@ before, and took a Ctrl+A back; notes too.
 
 Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs. It ends in a second window
 (typed in, undone, Page Down), and sets a letter typed in a header beside Monaco's of the same run (monaco-held-enter.mjs `typed`), judged on Windows only.
+
+## Selecting table cells (2026-12-28)
+
+`fastDocViewTableGrid.ts`, `useFastDocViewCellSelection.ts`; the rules, LibreOffice's function for each and every difference: FastDocView NOTES.md, "Selecting table cells". The DOM selection's two ends are the state,
+nothing else is kept but the first cell once others were selected. Work of a key or a drag step: the rows that come, go or hold an end (2 to 3, the same on 20 and on 20,000 rows). Live scenario: `cell-selection`.
+Edits over cells: a selection moved backwards is marked on its start (`Place.isPoint`) and sent as `pointIsStart` with `ofSelection` (`ofSelected`), for text in the body too: an undo then selects it the same way
+round (VS Code: the cursor state before the edit, direction and all; LibreOffice's undo always selects forwards in the body, `SwUndRng::SetPaM`). The caret after an edit over cells is the service's
+(`isOfCells`, `caretOverCells`), at a save or a close too (`typeClosingKeys`). The page never draws such an edit itself (`typeInPage`: "over cells"; `structureInPage`: paragraphs only).
+Copy, cut and paste of cells (`useFastDocViewClipboard.ts`, `pasteTableOf`, `pasteCells`): several cells, or one selected as a cell (`Place.isCell`), are always the service's copy, not the browser's; a cut says `isCut`, over a
+whole table the table goes. A clipboard that begins with a table is sent as one where a table is ('pasteTable'), as lines and paragraphs elsewhere. Our own two lines for the user: cells left out, only the table pasted.
+Another paste option goes over the places the first paste was put over, as the undo leaves the text (`pasteContent` `at`): before, a paste over a selection left the old text beside the new.
+The letters after the first are an undo step of their own, as in LibreOffice (its replace is a list action, which docundo.cxx `GetLastUndo` does not give to group with). Open: every change of any selection in a table reads the whole table's text several times (`placeOf`), 1.5 to 5.6 s on 20,000 rows, cells selected or not.

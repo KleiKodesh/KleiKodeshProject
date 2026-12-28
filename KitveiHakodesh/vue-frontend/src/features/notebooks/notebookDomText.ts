@@ -253,6 +253,8 @@ function drawnIn(thing: Element): Node[] {
   read(thing)
   return drawn
 }
+/** Whether a thing with a place (PLACE_SELECTOR) is seen. */
+export const drawsSomething = (thing: Element) => drawnIn(thing).length > 0
 /** How many of `things` a caret behind the first `count` of them has before it: what draws nothing there is left behind the caret, or two places would look alike. */
 function seenPlaces(things: Element[], count: number): number {
   let seen = Math.max(0, Math.min(count, things.length))
@@ -370,8 +372,8 @@ export function placesBehindAll(root: Element, offset: number, text?: string): n
  * Where a delete key at a caret behind `places` of the things at `offset` acts from: the side of what draws nothing where the thing or the letter is that the user sees beside
  * the caret (an empty content control, one of hidden text). `isThing`: it is a thing, no letter.
  */
-export function deletedBeside(root: Element, offset: number, places: number, forward: boolean): { places: number; isThing: boolean } {
-  const things = thingsAt(root, offset)
+export function deletedBeside(root: Element, offset: number, places: number, forward: boolean, text?: string): { places: number; isThing: boolean } {
+  const things = thingsAt(root, offset, text)
   let from = seenPlaces(things, places)
   if (!forward) return { places: from, isThing: from > 0 }
   while (from < things.length && drawnIn(things[from]!).length === 0) from++

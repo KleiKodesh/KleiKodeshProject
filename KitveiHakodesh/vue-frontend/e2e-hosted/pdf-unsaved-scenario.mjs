@@ -11,6 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeDocxParts } from './docx-files.mjs'
 import { PARTS } from './file-editing-scenario.mjs'
+import { inWindowOfApp } from './windows-of-app.mjs'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 const frontendDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -56,10 +57,7 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
   /** The windows the app itself shows the organizer in: they are drawn by its page (openDetachedWindow.ts), so the page is asked. */
   const organizersOpen = () => page.evaluate(() => window.__khTest.allHostWindows().filter((one) => one !== window && one.document.querySelector('.card[data-index="0"]')).length)
   /**
-   * The organizer opened (or already open), and `work` done in its window as a page, over a connection of its own made after it opened. The app's host
-   * puts the page's popup into a WebView2 of its own (AppViewerPopup.cs OnNewWindowRequested), and the first connection saw the popup's page close and
-   * never the one that stayed (Windows, runs 52053835606 and 52058385858); one made now is told of every window there is, as speed-audit.mjs `attach`
-   * finds them. Only for the while of `work`: each connection answers a window's "leave the page?" by itself, and two answers end the run.
+   * The organizer opened (or already open), and `work` done in its window as a page (windows-of-app.mjs).
    */
   async function inOrganizer(work) {
     if (!await organizersOpen()) await page.keyboard.press('KeyG')       // (its button may be in the bar's menu: shortcutRegistry.ts pdf organizer)
@@ -67,13 +65,7 @@ export async function runPdfUnsaved({ page, check, waitFor, root, connectAgain, 
       throw new Error(`${error.message}; ${JSON.stringify(await page.evaluate(() => ({ focus: document.activeElement?.outerHTML.slice(0, 200), dialog: document.querySelector('.dlg-card')?.innerText,
         windows: window.__khTest.allHostWindows().map((one) => `${one.document.title}: ${one.document.body.innerText.slice(0, 120)}`) })))}`)
     })
-    const browser = await connectAgain()
-    try {
-      await work(await waitFor('the organizer as a page', async () => {
-        for (const one of browser.contexts().flatMap((context) => context.pages()))
-          if (await one.evaluate(() => !!window.opener && !!document.querySelector('.card[data-index="0"]')).catch(() => false)) return one
-      }, 30_000).catch(async (error) => { throw new Error(`${error.message}; the browser has: ${JSON.stringify(await connectAgain.targets())}`) }))
-    } finally { await browser.close().catch(() => {}) }
+    await inWindowOfApp({ connectAgain, waitFor }, 'the organizer', () => !!document.querySelector('.card[data-index="0"]'), work)
   }
   /** The first page turned in the organizer. */
   const turnFirst = () => inOrganizer(async (window) => {

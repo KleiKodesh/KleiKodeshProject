@@ -22,6 +22,10 @@ export interface PasteStyleSheet {
   paragraphStyle(element: Element): FastDocViewPastedStyle | undefined
   /** The declarations of an inline element's character style ('' when it has none). */
   inlineCss(element: Element): string
+  /** The Word name of a table's style. */
+  tableStyle(table: Element): string | undefined
+  /** The declarations of a table's or a cell's class ('' when it has none), after a `;`: a spreadsheet's look of its cells is there. */
+  cellCss(element: Element): string
 }
 
 /** One declaration's value in CSS text (Word's mso-* included). */
@@ -43,9 +47,9 @@ function nameOf(css: string): string {
 const NOT_IN_XML = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}-${String.fromCharCode(159)}]|[\\uFFFE\\uFFFF]|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]`, 'g')
 
 /** Word's largest measure, 22 inches: anything beyond is cut to it. */
-const MAX_TWIPS = 31680
+export const MAX_TWIPS = 31680
 const TWIPS: Record<string, number> = { pt: 20, px: 15, in: 1440, cm: 1440 / 2.54, mm: 1440 / 25.4, pc: 240 }
-function twipsOf(css: string | null | undefined): number | undefined {
+export function twipsOf(css: string | null | undefined): number | undefined {
   const match = /^(-?\d*\.?\d+)(pt|px|in|cm|mm|pc)?$/i.exec(css?.trim() ?? '')
   if (!match || (!match[2] && Number(match[1]) !== 0)) return undefined
   const twips = Math.round(Number(match[1]) * (TWIPS[match[2]?.toLowerCase() ?? 'pt'] ?? 20)) || 0
@@ -131,9 +135,9 @@ export function readPasteStyleSheet(document: Document, colorOf: (css: string) =
       after = at + 1
       open = -1
       for (const selector of selectors.split(',')) {
-        const match = /^\s*(p|span)\.([^\s.:#>[\]]+)\s*$/i.exec(selector)
+        const match = /^\s*(p|span|table|td)?\.([^\s.:#>[\]]+)\s*$/i.exec(selector)
         if (!match) continue
-        const key = `${match[1]!.toLowerCase()}.${match[2]}`
+        const key = `${match[1]?.toLowerCase() ?? ''}.${match[2]}`
         const before = rules.get(key)
         rules.set(key, (before ? `${before};` : '') + declarations)
       }
@@ -164,6 +168,18 @@ export function readPasteStyleSheet(document: Document, colorOf: (css: string) =
     inlineCss(element) {
       let css = ''
       if (rules.size) for (const className of element.classList) { const rule = rules.get(`span.${className}`); if (rule) css += `;${rule}` }
+      return css
+    },
+    tableStyle(table) {
+      for (const className of table.classList) {
+        const name = nameOf(declaration(rules.get(`table.${className}`) ?? '', 'mso-style-name')?.split(/\\?,/)[0] ?? '')
+        if (name) return /^(table normal|normal table)$/i.test(name) ? undefined : name
+      }
+      return undefined
+    },
+    cellCss(element) {
+      let css = ''
+      if (rules.size) for (const className of element.classList) for (const key of [`${element.tagName.toLowerCase()}.${className}`, `.${className}`]) { const rule = rules.get(key); if (rule) css += `;${rule}` }
       return css
     },
   }

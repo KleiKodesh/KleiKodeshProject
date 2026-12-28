@@ -311,7 +311,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
         // (the service tells the one change of an undo in one paragraph: FastDocView DocxStepText)
         const change = now.length === 1 && was.length === 1 ? textChangeBetween(textOf(file[block]!), textOf(was[0]!), endOffset) : null
         file.splice(block, now.length, ...was)
-        spliced(block, block + now.length - 1, endBlock, () => change, undefined, !change)
+        spliced(block, block + now.length - 1, endBlock, () => change && [change], undefined, !change)
         return { caretBlock: endBlock, caretOffset: endOffset }
       },
     })
@@ -364,7 +364,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       const last = action.action === 'replace' ? action.endBlock : action.action === 'join' ? block + 1 : block
       const lines = action.action === 'split' ? 2 : action.action === 'replace' ? action.lines.length : 1
       const change = textChangeOf(action as never)
-      spliced(block, last, block + lines - 1, () => change ?? null, change ? undefined : replacedBy(action as never, joinedAt))
+      spliced(block, last, block + lines - 1, () => change && change !== 'none' ? [change] : change ?? null, change ? undefined : replacedBy(action as never, joinedAt))
       return { caretBlock: block, ...(asked.action === 'deleteBeside' && { deletedLength: 1 }) }
     })
   })

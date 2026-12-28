@@ -1,4 +1,4 @@
-import type { FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewPastedBlock, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -84,6 +84,18 @@ export interface FastDocViewEditingSession {
   openFailed?(): void
 }
 
+/** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table; the one that is asked for is made. */
+export interface FastDocViewPastedTables { blocks: () => FastDocViewPastedBlock[]; cells?: () => FastDocViewPastedTable }
+
+/** A paste that was made. */
+export interface FastDocViewPasteMade {
+  /** What it was put over. */
+  over: [{ block: number; offset: number }, { block: number; offset: number }]
+  /** It went in as cells of a table; `cellsLeftOut`: those there was no column for. */
+  isOfCells?: boolean
+  cellsLeftOut?: number
+}
+
 export interface FastDocViewEditorHooks {
   shapeOf: (action: FastDocViewEditAction) => { before: number; last: number }
   beforeRedraw: () => void
@@ -101,6 +113,8 @@ export class FastDocViewTextChanged extends Error {}
 export class RefusedEdit extends Error {}
 /** Its place was read from a row that does not show the file's text yet. */
 export class RefusedAsNotDrawn extends RefusedEdit {}
+/** The text at its place changed since it was asked for (another window's edit or undo, the file opened again), so the place is lost: it is not made anywhere. */
+export class RefusedAsChanged extends RefusedEdit {}
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}

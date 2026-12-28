@@ -401,7 +401,7 @@ export function useFastDocViewNoteField(options: {
   /** What a delete key at a caret finds: whether it is a picture or the like, which it takes alone, and the side of what draws nothing there it acts from. */
   const besideOf = ({ paragraph, offset, places = 0 }: NotePlace, type: string) => {
     const root = rootOf(paragraph)
-    return root ? deletedBeside(root, offset, places, type.endsWith('Forward')) : { places: 0, isThing: false }
+    return root ? deletedBeside(root, offset, places, type.endsWith('Forward'), texts[paragraph]) : { places: 0, isThing: false }
   }
 
   /** An input the browser does not draw. `range`: what it acts on (null: the selection, read when its turn comes). */
