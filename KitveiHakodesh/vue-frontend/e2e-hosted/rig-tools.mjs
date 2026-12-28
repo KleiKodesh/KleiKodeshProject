@@ -15,6 +15,7 @@ import { runEmptyRuns } from './empty-runs-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
 import { runLargeReply } from './large-reply-scenario.mjs'
+import { runNarrowColumn } from './narrow-column-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -30,6 +31,7 @@ export const EDITOR_SCENARIOS = {
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
   'large-reply': runLargeReply,
+  'narrow-column': runNarrowColumn,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */

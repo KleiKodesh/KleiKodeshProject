@@ -43,6 +43,8 @@ const SCENARIOS = {
   'justified-break': { rig: '--justified-break', minutes: 15 },
   // an answer larger than the memory the host shares with the page comes as the ordinary message
   'large-reply': { rig: '--large-reply', minutes: 5 },
+  // words beside an object: whole in a column of 160 pt or more, broken in a narrower one, whatever makes it narrow
+  'narrow-column': { rig: '--narrow-column', minutes: 12 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)

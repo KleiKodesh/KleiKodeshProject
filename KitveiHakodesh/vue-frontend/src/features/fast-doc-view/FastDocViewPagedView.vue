@@ -5,7 +5,7 @@ import { fastDocViewPaperColors } from './fastDocViewPaperColors'
 // source, pictures, footnotes at each page's foot, endnotes after the text, headers and footers, tab stops, equations,
 // Fontwork and shape text, and the document's own colour variables.
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { withEndnotes, type PagedDocumentSource, type PagedEditReach, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
+import { layoutFontwork, withEndnotes, type PagedDocumentSource, type PagedEditReach, type PagedSection, type ReadingAnchor, type PagedFit, type PagedScrollMode, type PagedSpreadMode } from '@fast-doc-view-paged'
 import PagedViewHost, { type PagedLayoutStore } from '@/components/pagedView/PagedViewHost.vue'
 import type { FastDocViewApi, FastDocViewBlock, FastDocViewNote, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import { logged } from '@/utils/errorLog'
@@ -14,7 +14,6 @@ import { fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { layoutTabs } from './fastDocViewTabs'
 import { layoutMath } from './fastDocViewMath'
-import { layoutFontwork } from './fastDocViewFontwork'
 import { layoutShapeText } from './fastDocViewShapeText'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
 import type { ReadAloudWordMark } from '@/composables/readAloud/readAloudWordMark'
@@ -191,7 +190,7 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
           index: block.index,
           html: await shownHtmlOf(block),
           // what an edit elsewhere is checked against (isReached): its footnotes, drawn on its page, too
-          list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks || notes.some(note => note.readsOtherBlocks), showsCounter: block.showsCounter,
+          list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks || notes.some(note => note.readsOtherBlocks), showsCounter: block.showsCounter, provisional: block.provisional || notes.some(note => note.provisional),
           notes: await Promise.all(notes.map(async note => ({
             kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
           }))),
