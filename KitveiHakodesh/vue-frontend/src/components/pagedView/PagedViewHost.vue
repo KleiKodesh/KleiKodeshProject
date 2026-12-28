@@ -581,6 +581,13 @@ defineExpose({
     layoutSaved = false
     await shown.blocksChangedInPlace(pairs, reach)
   },
+  /** Headers and footers changed: the text of `stories`, or (null) any and which ones a section shows, once `refresh` read the sections again (PagedView.headersChanged). */
+  headersChanged: async (stories: readonly number[] | null, refresh?: () => Promise<void>) => {
+    const shown = view.value
+    if (!shown) { await refresh?.(); return }
+    layoutSaved = false
+    await shown.headersChanged(stories, refresh)
+  },
   /** The browser changed the drawn block `node` is in (typing): it is drawn anew with its page (PagedView.typedInto). */
   typedInto: (node: Node) => view.value?.typedInto(node),
   /** The scrolling element (Ctrl+wheel zoom listens on it): the scroller's viewport, null until the view opened. */

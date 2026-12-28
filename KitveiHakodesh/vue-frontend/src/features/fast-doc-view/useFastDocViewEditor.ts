@@ -161,6 +161,8 @@ export function useFastDocViewEditor(options: {
   viewSent?: () => number
   /** A note being typed in: its text not sent yet goes as an edit now (a close or save comes next); resolves once all of it is sent. */
   beforeFlush?: () => Promise<void> | undefined
+  /** An undo or redo of which headers are shown, or of a header's text: the text's caret stays (FastDocViewEditResult.keepsCaret). */
+  headersUndone?: (result: FastDocViewEditResult) => void
 }) {
   const { session, fastDocument, host } = options
   const hostWindow = useHostWindow()
@@ -3188,6 +3190,7 @@ export function useFastDocViewEditor(options: {
       const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
       // where the undo step itself keeps it, a selection whose text it took out or that it formatted selected again (VS Code editStack.ts SingleModelEditStackElement.undo:
       // beforeCursorState; LibreOffice undobj.cxx SwUndRng::SetPaM)
+      if (result.keepsCaret) { options.headersUndone?.(result); return null }
       const { caretBlock, caretOffset, selectionStartBlock, selectionStartOffset } = result
       if (caretBlock < 0) return null
       if (running) running.caret = { block: caretBlock, offset: caretOffset ?? 0 }
@@ -3935,11 +3938,13 @@ export function useFastDocViewEditor(options: {
    * Edits inside a note (useFastDocViewNoteField), one undo step, in their turn; the body's caret is left alone. `note`: read
    * when the turn comes (an edit before it may have moved the paragraph). False: not made, the reason shown.
    */
-  function editNote(note: () => { block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind }, noteEdits: FastDocViewNoteEdit[]): Promise<boolean> {
+  const editNote = (note: () => { block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind }, noteEdits: FastDocViewNoteEdit[]) => editBesideText(() => ({ action: 'note', ...note(), noteEdits }))
+  /** The same of any edit beside the body's text: a header or footer typed in, put on or taken out. */
+  function editBesideText(action: () => FastDocViewEditAction): Promise<boolean> {
     return new Promise((resolve) => {
       run(async () => {
         try {
-          const result = await editHere({ action: 'note', ...note(), noteEdits })
+          const result = await editHere(action())
           if (result.unformattedRuns > 0) showToast(t('fastDocView.formatBar.partlyFormatted'), { duration: 6000 })
           resolve(true)
         } catch (error) {
@@ -3956,7 +3961,11 @@ export function useFastDocViewEditor(options: {
   function undoInNote(redo: boolean, steps = 1): Promise<boolean> {
     return new Promise((resolve) => {
       run(async () => {
-        try { await editHere({ action: redo ? 'redo' : 'undo', steps }); resolve(true) } catch (error) { resolve(false); throw error }
+        try {
+          const result = await editHere({ action: redo ? 'redo' : 'undo', steps })
+          resolve(true)
+          if (result.keepsCaret) options.headersUndone?.(result)
+        } catch (error) { resolve(false); throw error }
         return null
       })
     })
@@ -6003,6 +6012,7 @@ export function useFastDocViewEditor(options: {
     selectionEnds: () => textRange.value?.map((place) => place.block) ?? [],
     isOverCells,
     editNote,
+    editBesideText,
     undoInNote,
     setNoteProperties,
     caretToNoteReferenceInRow,

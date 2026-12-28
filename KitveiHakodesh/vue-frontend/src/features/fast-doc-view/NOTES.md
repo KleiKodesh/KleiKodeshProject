@@ -333,3 +333,36 @@ Every way out of the page while a replace runs (VS Code: each comes after it, fo
 | A new tab (Ctrl+T, a book opened in one), the tab moved to another window, the edit switch | not waited for. Sent already: made; shown again meanwhile, the page asks after a second. Not sent yet: not made, and the user is told |
 | The page loaded again (F5), another workspace | the browser's own question (`App.vue` beforeunload); left all the same, one not over is lost with the page's queue or finished by the service |
 | The service gone meanwhile | the file is opened again with the edits of its journal (`useNotebookDocument.ts` `onOpenCopy`); the replace, given for the text before, is not made on it (`useFastDocViewEditor.ts` `isForText`), and the user is told that the text changed. Read in the code, not tested |
+
+## Headers and footers in the Pages view (2026-12-28)
+
+A header (footer) is typed in where its page draws it, in the field notes are typed in (FastDocViewInlineNoteEditor.vue), over the page it was pressed on;
+the other pages follow. The library's part: FastDocView NOTES.md "The text of headers and footers edited", "Headers and footers on and off", and the pages' room.
+Read in LibreOffice 9360d142:
+
+| | LibreOffice | Here |
+|---|---|---|
+| Enter | edtwin.cxx `SwEditWin::MouseButtonDown`: one press above or below a page's text (`IsInHeaderFooter`) | one click: `pressOnMargin` in FastDocViewPage.vue, the only place that says it (Word's is a double click) |
+| A press where the page has none | shows the control, a second one hides it; nothing while a header (footer) of that kind is typed in; an empty footer's first press leaves the caret (tdf#84929), a header's does not | the same |
+| The control | paintfrm.cxx `SwPageFrame::PaintDecorators`, FrameControlsManager.cxx, HeaderFooterWin.cxx: dashed line and name on every page in view; "+" or a menu | FastDocViewHeaderControls.vue. The menu has not the page style's and the border's dialogs; its fields are disabled while no header is typed in |
+| What is dimmed | nothing | nothing |
+| Leave | `SwEditWin::KeyInput`, Esc: `SttPg` out of a header, `EndPg` out of a footer | `toPageEdge` / `pageTextEdge` |
+| To Header / To Footer | txtcrsr.cxx `FN_TO_HEADER`, `FN_TO_FOOTER`: out again when in one, the page's first (last) line when it has none; Ctrl+PageUp / PageDown | `goToStory`, `doc.header.toHeader` / `toFooter`: **no default key**, those are the app's tabs; the user can set one |
+| Put on | wrtsh1.cxx `ChangeHeaderOrFooter`: typed in at once | `switchHeaders`, on the page it was put on from |
+| Taken out | the same function: asks once, the header typed in left first, the view stays | the same; "in all sections" always asks |
+| Undo | SwUndoPageDesc.cxx: the header is left, the text's cursor stays; a header's text: the cursor goes to it (unins.cxx) | `headersUndone` (`keepsCaret`). At the field's end, not at the change, when it was not open |
+
+Ours, or Word's: the "Header & Footer" ribbon tab; Link to Previous (a page style in LibreOffice has no such link); "Go to footer" puts one on where there is none.
+Differences left: entered on the click, not the press (as notes are), so a drag does not select from its first press; a page without any text gives its section by the
+first block in view. Not checked: PageUp / PageDown in a header.
+
+An object anchored in a header is not chosen from the text: the pages' headers take no presses while the document is edited (`fast-doc-view-pages--typed`).
+
+**What it costs.** A letter: the field alone, then one edit of one part and the pages in view that show it (`{ kind: 'headers', stories }`); no page is laid out
+while its height stays. A header put on or taken out: the sections, and the pages whose room changes (LibreOffice: `SwHeadFootFrame::GrowFrame`, page by page).
+The controls: the pages in view, when something moved (useWhenPlacesMove).
+
+A key pressed before the frame that puts the caret where the click was: the caret is put there first, then the key acts (`caretToStart`). It came after the key
+before, and took a Ctrl+A back; notes too.
+
+Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs.

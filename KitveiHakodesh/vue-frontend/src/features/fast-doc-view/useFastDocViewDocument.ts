@@ -459,6 +459,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * but what a field in one shows of the body may be another now (the rule for a block that reads others, isReached).
    */
   const notesChangedListeners = new Set<(kind: 'list' | 'text' | 'fields') => void>()
+  /** Told when headers and footers changed (the Pages view draws them). */
+  const headersChangedListeners = new Set<(stories: readonly number[] | null) => void>()
   /**
    * Told whenever blocks change, for a view that lays them out itself (the Pages view): blocks [first, oldLast] are
    * [first, newLast] now. `typedHere`: this view's own typing in one paragraph, already drawn by the browser.
@@ -499,6 +501,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function followContentChange(held: SharedOpenHandle, change: FastDocViewContentChange) {
     if (copy !== held || !summary.value) return
+    if (change.kind === 'headers') {
+      fileChanged({ version: change.version, first: 0, oldLast: -1, newLast: -1, reach: {} })
+      for (const listener of [...headersChangedListeners]) listener(change.stories)
+      return
+    }
     const isOutlineKept = change.kind === 'blocks' && !!change.outlineKept
     if (!isOutlineKept) {
       outlineEpoch++
@@ -1424,6 +1431,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     onNotesChanged: (listener: (kind: 'list' | 'text' | 'fields') => void) => {
       notesChangedListeners.add(listener)
       return () => notesChangedListeners.delete(listener)
+    },
+    /** Told when headers and footers changed, no block did: the text of `stories`, or (null) any text and which ones the sections show. Returns the unsubscribe. */
+    onHeadersChanged: (listener: (stories: readonly number[] | null) => void) => {
+      headersChangedListeners.add(listener)
+      return () => { headersChangedListeners.delete(listener) }
     },
     /** Editing mode: told when another holder's change renumbered blocks [first, oldLast] to [first, newLast]. Returns the unsubscribe. */
     onSpliced: (listener: FastDocViewSpliceListener) => {
