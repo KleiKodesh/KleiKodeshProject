@@ -10,6 +10,7 @@ import { runFieldTyping } from './field-typing-scenario.mjs'
 import { runFieldCounters } from './field-counters-scenario.mjs'
 import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
+import { runJustifiedBreak } from './justified-break-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -20,6 +21,7 @@ export const EDITOR_SCENARIOS = {
   'field-counters': runFieldCounters,
   'pdf-unsaved': runPdfUnsaved,
   'find-expression': runFindExpression,
+  'justified-break': runJustifiedBreak,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */
