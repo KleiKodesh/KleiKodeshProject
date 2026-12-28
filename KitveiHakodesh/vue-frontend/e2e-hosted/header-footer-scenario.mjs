@@ -88,13 +88,26 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
   /** The middle of page `index`'s empty strip above (below) its text. */
   const marginPoint = (index, kind) => page.evaluate(([i, k]) => {
     const one = document.querySelectorAll('.paged-page')[i], paper = one.getBoundingClientRect(), body = one.querySelector('.paged-page-body').getBoundingClientRect()
-    return { x: paper.left + paper.width * 0.05, y: k === 'header' ? (paper.top + body.top) / 2 : (paper.bottom + body.bottom) / 2 }
+    const view = one.closest('.paged-view-scroll').getBoundingClientRect(), left = Math.max(paper.left, view.left), right = Math.min(paper.right, view.right)      // (of a narrow window: what is seen of the paper)
+    return { x: left + (right - left) * 0.05, y: k === 'header' ? (paper.top + body.top) / 2 : (paper.bottom + body.bottom) / 2 }
   }, [index, kind])
+  /** A message in the window's corner lies over the pages and takes the presses there: closed first, as a user does, with a press on it (ToastBanner.vue onBannerClick). */
+  const closeToast = async () => {
+    for (let i = 0; i < 5; i++) {
+      const toast = page.locator('.toast .toast-text')
+      if (await toast.count() === 0) return
+      log(`closed a message over the page: ${await toast.first().textContent({ timeout: 1_000 }).catch(() => 'gone by itself')}`)
+      await toast.first().click({ timeout: 2_000 }).catch(() => {})
+      await waitFor('the message gone', async () => await page.locator('.toast').count() === 0, 2_000).catch(() => {})      // (another one may have waited behind it)
+    }
+    throw new Error('messages over the page do not end')
+  }
   const pressMargin = async (index, kind) => {
     await page.evaluate(([i, k]) => document.querySelectorAll('.paged-page')[i].querySelector(`.paged-page-body`).scrollIntoView({ block: k === 'header' ? 'start' : 'end' }), [index, kind])
     if (kind === 'footer') await page.evaluate((i) => { const one = document.querySelectorAll('.paged-page')[i]; one.closest('.paged-view-scroll').scrollTop += 90 }, index)
     else await page.evaluate((i) => { const one = document.querySelectorAll('.paged-page')[i]; one.closest('.paged-view-scroll').scrollTop -= 90 }, index)
     await page.waitForTimeout(200)
+    await closeToast()
     const at = await marginPoint(index, kind)
     pressed = await page.evaluate(([x, y, i]) => {
       const one = document.querySelectorAll('.paged-page')[i], view = one.closest('.paged-view-scroll'), under = document.elementFromPoint(x, y)
@@ -116,10 +129,19 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
   }
   /** A press on the header (footer) of the page numbered `number`, at its middle. */
   const pressStory = async (number, kind = 'header') => {
-    const one = page.locator(`.paged-page[data-number^="${number}"]`).first()
-    await one.locator(`.paged-page-${kind}`).evaluate((story) => story.scrollIntoView({ block: 'center' }))
+    // (looked up anew each time: a command may draw the page again between two looks, and a page taken out scrolls nothing)
+    const boxInView = (scrolls) => page.evaluate(([n, k, scrolls]) => {
+      const story = [...document.querySelectorAll('.paged-page')].find((one) => parseInt(one.dataset.number, 10) === n)?.querySelector(`.paged-page-${k}`)
+      if (!story) return null
+      if (scrolls) story.scrollIntoView({ block: 'center' })
+      const { x, y, width, height } = story.getBoundingClientRect(), under = document.elementFromPoint(x + width / 2, y + height / 2)
+      return under && (story.contains(under) || under.closest('.paged-page') === story.closest('.paged-page')) ? { x, y, width, height } : null
+    }, [number, kind, scrolls])
+    await waitFor(`the ${kind} of page ${number} in view`, () => boxInView(true), 5_000)
     await page.waitForTimeout(250)
-    const box = await one.locator(`.paged-page-${kind}`).boundingBox()
+    await closeToast()
+    const box = await boxInView(false)
+    if (!box) throw new Error(`the ${kind} of page ${number} went out of view`)
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await typedIn()
   }
@@ -242,6 +264,7 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
   const parity = ({ number, block, second }) => ({ header: number % 2 ? 'ראש הספר החדש של השנה' : 'זוגי', footer: block < second ? String(number) : '' })
   await check('headers: different odd and even pages, each typed in on its own page', async () => {
     await choose('header', 'oddEven')
+    await waitFor('page 2 an even page', () => page.evaluate(() => [...document.querySelectorAll('.paged-page')].find((one) => parseInt(one.dataset.number, 10) === 2)?.dataset.headerKind === 'even'), 10_000)
     await settled('odd and even')
     await pressStory(2)
     await page.keyboard.press('Control+a')
