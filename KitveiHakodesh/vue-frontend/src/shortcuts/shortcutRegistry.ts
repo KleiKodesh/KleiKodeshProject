@@ -139,6 +139,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // RTL: Left = next.
   { id: 'book.nextSection', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextSection', fixed: true },
   { id: 'book.previousSection', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousSection', fixed: true },
+  { id: 'book.nextPage', group: 'bookView', scope: 'bookView', defaults: ['ArrowLeft'], label: L + 'nextPageInPagesView', fixed: true },
+  { id: 'book.previousPage', group: 'bookView', scope: 'bookView', defaults: ['ArrowRight'], label: L + 'previousPageInPagesView', fixed: true },
   { id: 'book.nextLine', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowDown'], label: L + 'nextLine', fixed: true },
   { id: 'book.previousLine', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowUp'], label: L + 'previousLine', fixed: true },
   { id: 'book.selectLine', group: 'bookView', scope: 'bookView', defaults: ['Enter'], label: L + 'selectLineAtCaret', fixed: true },
@@ -156,6 +158,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.findPrevious', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyG', 'Shift+F3'], label: L + 'findPreviousMatch' },
   { id: 'doc.nextHeading', group: 'documents', scope: 'docView', defaults: ['Ctrl+ArrowLeft'], label: L + 'nextHeading', fixed: true },
   { id: 'doc.previousHeading', group: 'documents', scope: 'docView', defaults: ['Ctrl+ArrowRight'], label: L + 'previousHeading', fixed: true },
+  { id: 'doc.nextPage', group: 'documents', scope: 'docView', defaults: ['ArrowLeft'], label: L + 'nextPageInPagesView', fixed: true },
+  { id: 'doc.previousPage', group: 'documents', scope: 'docView', defaults: ['ArrowRight'], label: L + 'previousPageInPagesView', fixed: true },
   { id: 'doc.copyIntoWord', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyV'], label: L + 'copyIntoWord', fixed: true },
   { id: 'doc.copyToSearch', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyC'], label: L + 'copyToLibrarySearch', fixed: true },
   { id: 'doc.cleanText', group: 'documents', scope: 'docView', defaults: ['Ctrl+Shift+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
