@@ -81,6 +81,7 @@ export type DocumentIconKey =
   | 'userSpaceSearch'
   | 'notebooks'
   | 'hbooksSearch'
+  | 'websites'
   | 'globe'
   | 'settings'
   | 'home'
@@ -122,7 +123,7 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   // Sidebar colours: Microsoft 365 / Outlook app colours, with two fixed anchors - library's
   // rust (first) and the classic folder gold (open file). Search: Outlook-blue glass with
   // gold sparkles; HebrewBooks PowerPoint orange; file search orange; user space Fluent
-  // teal; document search To Do blue; websites Teams purple.
+  // teal; document search To Do blue; websites the add-ins' purple.
   library:  { key: 'library',  color: '#B5451B', icon20: IconLibrary20Filled,       icon24: IconLibrary24Filled },
   hbooks:   { key: 'hbooks',   color: '#D35230', icon20: IconHebrewBooks,           icon24: IconHebrewBooks },
   dict:     { key: 'dict',     color: '#7b5ea7', icon20: IconBookLetter20Filled,    icon24: IconBookLetter24Filled },
@@ -140,7 +141,9 @@ const ICONS: Record<DocumentIconKey, DocumentIcon> = {
   hbooksSearch: { key: 'hbooksSearch', color: '#D35230', icon20: IconHebrewBooksSearch, icon24: IconHebrewBooksSearch },
   search:   { key: 'search',   color: '',        icon20: IconSearchSparkleCalm, icon24: IconSearchSparkleCalm },
   fileSearch: { key: 'fileSearch', color: '#E07B24', icon20: IconFolderSearch20Filled, icon24: IconFolderSearch24Filled },
-  // Torah websites (the Websites page and a site's tab before its own favicon loads).
+  // The Websites & add-ins page: the add-ins' puzzle piece.
+  websites: { key: 'websites', color: '#7b5ea7', icon20: IconPuzzlePiece20Regular,  icon24: IconPuzzlePiece24Regular },
+  // A website before its own favicon loads, or when it has none.
   globe:    { key: 'globe',    color: '#5B5FC7', icon20: IconGlobe20Filled,          icon24: IconGlobe24Filled },
   // Self-contained multi-colour icon: carries its own fills, takes no colour of its own.
   settings: { key: 'settings', color: '',        icon20: IconSettings24,            icon24: IconSettings24 },
@@ -185,6 +188,7 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
     case '/hebrewbooks':
       return 'hbooks'
     case '/websites':
+      return 'websites'
     case '/web-view':
       return 'globe'
     case '/file-search':

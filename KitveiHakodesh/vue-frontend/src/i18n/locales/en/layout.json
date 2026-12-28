@@ -48,7 +48,7 @@
       "installHint": "Click to install. Installing closes Word and the program.",
       "retryHint": "Click to try starting the installer again."
     },
-    "globe": {
+    "websites": {
       "label": "Websites & add-ins",
       "description": "Known Torah-book websites and Otzaria add-ins, inside the app"
     },

@@ -51,7 +51,7 @@ const ALL_NAV_ITEMS: AppNavItem[] = [
   ...(import.meta.env.DEV ? [navItem('מחברות', 'notebooks', '')] : []),
   // Dictionary, calendar and halachic units are not destinations any more: they are
   // widgets (features/widgets) and open from the title bar's widgets & tools menu.
-  navItem('אתרים ותוספים', 'globe', 'Alt+9'),
+  navItem('אתרים ותוספים', 'websites', 'Alt+9'),
 ]
 
 
