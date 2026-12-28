@@ -1105,6 +1105,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearch.HitPageAsync(
                         MsgPack.De<global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHitPageArgs>(req.Args), ct)));
 
+                // The one-time Windows permission an hbsearch without --listen needs (an administrator's consent); Cancelled = declined.
+                case "hebrewBooksDtSearchAllowPort":
+                    return RpcResponse.Ok(MsgPack.Ser(new PickFolderResult { Cancelled = !await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHost.AllowPortAsync(ct) }));
+
                 // Stops our own copy of hbsearch.exe (the page left the DT search); the installed service is never touched.
                 case "hebrewBooksDtSearchStop":
                 {

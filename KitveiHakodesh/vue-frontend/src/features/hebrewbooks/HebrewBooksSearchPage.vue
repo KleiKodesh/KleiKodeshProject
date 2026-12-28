@@ -38,7 +38,7 @@ import { folderHitCounts } from '@/features/user-space/folderFilterTree'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import {
-  folderIndexUnsearchableFiles, hebrewBooksDtSearchStatus, hebrewBooksDtSearchStop, listLocalFolder, navigatesDestinationsInPlace, pickFolder, pickHbsearchExe,
+  folderIndexUnsearchableFiles, hebrewBooksDtSearchAllowPort, hebrewBooksDtSearchStatus, hebrewBooksDtSearchStop, listLocalFolder, navigatesDestinationsInPlace, pickFolder, pickHbsearchExe,
   type HebrewBooksDtSearchStatus,
 } from '@/webview-host/bridge'
 import HebrewBooksSearchIndexPanel from './HebrewBooksSearchIndexPanel.vue'
@@ -132,6 +132,22 @@ async function refreshDt() {
     dtStatus.value = null
   } finally {
     dtChecking.value = false
+  }
+}
+/** The Windows permission HebrewBooks' own hbsearch needs: Windows asks for an administrator's consent. */
+const dtAllowing = ref(false)
+const dtAllowError = ref('')
+async function allowDtPort() {
+  if (dtAllowing.value) return
+  dtAllowing.value = true
+  dtAllowError.value = ''
+  try {
+    if (await hebrewBooksDtSearchAllowPort()) await refreshDt()
+  } catch (e) {
+    logError('hebrewbooks search: DT search port permission', e)
+    dtAllowError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    dtAllowing.value = false
   }
 }
 /** Switches what the page searches with (results of the other one go: they are another search's). */
@@ -556,6 +572,13 @@ onMounted(async () => {
               <span>{{ $t('hebrewBooks.fts.dt.noExe') }}</span>
               <button type="button" class="hb-search-btn primary" @click="chooseDtExe">{{ $t('hebrewBooks.fts.dt.chooseExe') }}</button>
             </div>
+            <template v-else-if="dtStatus?.needsPortPermission">
+              <div class="hb-search-noindex">
+                <span>{{ $t('hebrewBooks.fts.dt.needsPermission') }}</span>
+                <button type="button" class="hb-search-btn primary" :disabled="dtAllowing" @click="allowDtPort">{{ $t('hebrewBooks.fts.dt.allow') }}</button>
+              </div>
+              <SearchBanner v-if="dtAllowError" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.dt.failed', { error: dtAllowError })" />
+            </template>
             <SearchBanner v-else-if="dtStatus?.error" severity="error" :dismissible="false" :message="$t('hebrewBooks.fts.dt.failed', { error: dtStatus.error })" />
             <SearchBanner v-else-if="dtStatus && !dtStatus.searchable" severity="info" :dismissible="false" :message="dtStatus.reason || $t('hebrewBooks.fts.dt.notSearchable')" />
             <SearchBanner v-else-if="dtStatus?.warmingUp && !searched" severity="info" :dismissible="false" :message="$t('hebrewBooks.fts.dt.warmingUp')" />
