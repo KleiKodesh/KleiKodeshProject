@@ -91,7 +91,7 @@ the first read of a style after they changed (`readDirection`, 0.7 ms; any next 
 A command never asks the service first for what the service can see itself in the edit:
 | command | here | the model |
 |---|---|---|
-| list, border, spacing buttons; align left / right | the format with `toggle`, or 'visualLeft' / 'visualRight', decided in the edit (FastDocView `DocxParagraphFormat.Toggle`) | LibreOffice txtnum.cxx `SwTextShell::ExecEnterNum` |
+| list, border, spacing buttons; align left / right | the format with `toggle`, or 'visualLeft' / 'visualRight', decided in the edit (FastDocView `DocxParagraphFormat.Toggle`) | LibreOffice txtnum.cxx `SwTextShell::ExecEnterNum`; borders and spacing: Word, asked (FastDocView NOTES.md) |
 | Replace, on a match of the list | the edit at once; the list is of this very text (`upToDate`) | VS Code findModel.ts `replace` searches again (`_getNextMatch`), in memory |
 | Cut in one paragraph, Ctrl+X and the menu | the browser copies what is drawn, the delete is drawn in the press (`typeInPage`), one undo step of its own | VS Code clipboard.ts `registerExecCommandImpl`, cursorDeleteOperations.ts `cut` |
 

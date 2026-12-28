@@ -200,7 +200,7 @@ export function useFastDocViewParagraph(options: {
     apply({ shading: fill })
   }
 
-  /** A border choice, toggled from the paragraph's sides. */
+  /** A border choice; the outer sides are taken away when every paragraph has them (Word; FastDocView NOTES.md). */
   const lastBorder = ref<BorderChoice>('bottom')
   function border(choice: BorderChoice) {
     lastBorder.value = choice
@@ -209,7 +209,7 @@ export function useFastDocViewParagraph(options: {
       case 'none': return apply({ borders: 'none' })
       case 'all': return apply({ borders: sides('top', 'bottom', 'left', 'right', 'between') })
       case 'outside': return apply({ borders: sides('top', 'bottom', 'left', 'right'), toggle: 'borders' })
-      case 'inside': return apply({ borders: sides('between'), toggle: 'borders' })
+      case 'inside': return apply({ borders: sides('between') })      // Word: a second press leaves it
       default: return apply({ borders: sides(choice), toggle: 'borders' })
     }
   }
