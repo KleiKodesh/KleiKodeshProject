@@ -23,6 +23,9 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 const LINKED = '<p>see <a href="#x">Title <span data-field="PAGEREF" contenteditable="false">#</span></a> now, more text</p>'
 const LINKED_IN_FILE = 'see  now, more text'
 
+/** Behind all that stands at an offset. */
+const ALL_PLACES = 0x7fffffff
+
 type Texts = (string | undefined)[]
 let stop: (() => void) | null = null
 afterEach(() => { stop?.(); stop = null; showToast.mockClear() })
@@ -131,7 +134,7 @@ describe('a selection whose first row is gone, begun after a link the file does 
     const copied = t.editor.copySelection()
     t.row(0).remove()
     await copied
-    expect(t.session.selectionText).toHaveBeenCalledWith(0, LINKED_IN_FILE.indexOf('more') + 2, 2, 5, {})
+    expect(t.session.selectionText).toHaveBeenCalledWith(0, LINKED_IN_FILE.indexOf('more') + 2, 2, 5, { placesBefore: 0, endPlacesBefore: ALL_PLACES })
   })
 })
 
@@ -169,7 +172,7 @@ describe('copy and cut beside such a link', () => {
     const copied = t.editor.copySelection()
     if (!mounted) t.row(0).remove()
     await copied
-    expect(t.session.selectionText).toHaveBeenCalledWith(0, 4, 1, 2, { startsPastNested: true })
+    expect(t.session.selectionText).toHaveBeenCalledWith(0, 4, 1, 2, { placesBefore: ALL_PLACES })
     expect(t.written).toEqual(['copied'])
   })
 
@@ -183,8 +186,8 @@ describe('copy and cut beside such a link', () => {
     other.select(other.at(0, 'two', 1), other.at(1, 'Title', 2))
     await other.editor.copySelection()
     other.host.remove()
-    expect(t.session.selectionText.mock.calls).toEqual([[0, 4, 1, 2, {}], [0, 4, 1, 2, {}]])
-    expect(other.session.selectionText).toHaveBeenCalledWith(0, 1, 1, 4, { endsPastNested: true })
+    expect(t.session.selectionText.mock.calls).toEqual([[0, 4, 1, 2, { placesBefore: 0 }], [0, 4, 1, 2, { placesBefore: 0 }]])
+    expect(other.session.selectionText).toHaveBeenCalledWith(0, 1, 1, 4, { endPlacesBefore: ALL_PLACES })
   })
 
   it('a cut that is refused leaves the clipboard as it was', async () => {
@@ -333,7 +336,7 @@ describe('the document\'s own edges, and the last keys', () => {
     else press(t, type)
     await t.settled()
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: -1, endBlock: 0, endOffset: -1, lines: [''] })])
-    if (type === 'cut') expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 0, 0, { endsPastNested: true, cutOffset: -1, cutEndOffset: -1 })
+    if (type === 'cut') expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 0, 0, { endPlacesBefore: ALL_PLACES, cutOffset: -1, cutEndOffset: -1 })
   })
 
   it('select all of an empty document is a caret', async () => {
@@ -418,7 +421,7 @@ describe('the document\'s own edges, and the last keys', () => {
     t.editor.selectAll()
     t.editor.cutSelection()
     await t.settled()
-    expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 1, 3, { cutOffset: -1, cutEndOffset: -1 })
+    expect(t.session.selectionText).toHaveBeenCalledWith(0, 0, 1, 3, { cutOffset: -1, cutEndOffset: -1, endPlacesBefore: ALL_PLACES })
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', offset: -1, endOffset: -1 })])
   })
 
@@ -428,7 +431,7 @@ describe('the document\'s own edges, and the last keys', () => {
     await t.editor.copySelection()
     t.select(t.at(0, 'see ', 4), t.at(1, 'two', 2))
     await t.editor.copySelection()
-    expect(t.session.selectionText.mock.calls).toEqual([[0, 4, 1, 2, { startsPastNested: true }], [0, 4, 1, 2, {}]])
+    expect(t.session.selectionText.mock.calls).toEqual([[0, 4, 1, 2, { placesBefore: ALL_PLACES }], [0, 4, 1, 2, { placesBefore: 0 }]])
   })
 
   it('the drawing is read when a selection is used, not each time it changes', async () => {

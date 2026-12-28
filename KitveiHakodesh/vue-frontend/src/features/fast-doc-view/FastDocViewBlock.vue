@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onBeforeUpdate, onUpdated, ref, watch, type StyleValue } from 'vue'
-import { domOffset, placeCaret } from '@/features/notebooks/notebookDomText'
+import { domOffset, placeCaret, placesBefore } from '@/features/notebooks/notebookDomText'
 import { vFastDocViewFontwork } from './fastDocViewFontwork'
 import { vFastDocViewShapeText } from './fastDocViewShapeText'
 import { vFastDocViewMath } from './fastDocViewMath'
@@ -27,9 +27,10 @@ const props = defineProps<{
 const emit = defineEmits<{ beforeRedraw: [] }>()
 
 // Editing: a block drawn again from the file (after typing is saved) replaces its text nodes, which would put the
-// caret back at the paragraph's start - the caret inside it is kept at the same text offset.
+// caret back at the paragraph's start - the caret inside it is kept at the same text offset, on its side of a picture and the like there.
 const textRoot = ref<HTMLElement | null>(null)
-let caretOffset: number | null = null
+let caret: { offset: number; places: number } | null = null
+const placeIn = (root: HTMLElement, node: Node, offset: number) => ({ offset: domOffset(root, node, offset), places: placesBefore(root, node, offset).places ?? 0 })
 // The browser's typing changes the text element, not `html`. Read from the file again with the very HTML it had before (a letter
 // undone before it was read back), Vue writes nothing: the element is made anew when what it shows is not that HTML - its text or its
 // formatting (VS Code viewLine.ts ViewLine.renderLine compares the whole render input, decorations too). Only an element the browser
@@ -53,22 +54,23 @@ watch([() => props.block, () => props.html] as const, ([block, html], [, before]
 onBeforeUnmount(() => { if (textRoot.value) rootReplaced(textRoot.value) })
 onBeforeUpdate(() => {
   if (props.editable) emit('beforeRedraw')
-  caretOffset = null
+  caret = null
   const root = textRoot.value
   if (!props.editable || !root) return
   const selection = root.ownerDocument.defaultView?.getSelection()
   // the caret is in this row, asked of the DOM's own ends: `isCollapsed` lays out the page, once for each row drawn in the same update (a zoom)
   if (!selection?.focusNode || !root.contains(selection.focusNode) || selection.anchorNode !== selection.focusNode || selection.anchorOffset !== selection.focusOffset) return
-  caretOffset = domOffset(root, selection.focusNode, selection.focusOffset)
+  caret = placeIn(root, selection.focusNode, selection.focusOffset)
 })
 onUpdated(() => {
-  if (caretOffset === null || !textRoot.value) return
+  if (!caret || !textRoot.value) return
   const root = textRoot.value
   const selection = root.ownerDocument.defaultView?.getSelection()
   // only when the redraw took the caret away (the selection left this paragraph's new nodes)
-  if (selection?.focusNode && root.contains(selection.focusNode) && domOffset(root, selection.focusNode, selection.focusOffset) === caretOffset) return
-  placeCaret(root, caretOffset)
-  caretOffset = null
+  const now = selection?.focusNode && root.contains(selection.focusNode) ? placeIn(root, selection.focusNode, selection.focusOffset) : null
+  if (now?.offset === caret.offset && now.places === caret.places) return
+  placeCaret(root, caret.offset, caret.places)
+  caret = null
 })
 </script>
 

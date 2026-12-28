@@ -33,6 +33,19 @@ describe('an undo tells the views the blocks it changed', () => {
     expect(told[0]).toMatchObject({ kind: 'blocks', first: 40, oldLast: 41, newLast: 40 })
     expect(told[0].reach).toEqual({})
   })
+  it('over paragraphs: those its text is of, with the places in it, and the one beside that is drawn otherwise', async () => {
+    const [told] = await toldOnUndo({ blockCount: 99, blocksChanged: [{ first: 39, oldLast: 41, newLast: 40, isWhole: false }],
+      stepText: [{ block: 40, offset: 2, endBlock: 41, endOffset: 0, text: '', lines: 1, placesBefore: 1, endPlacesBefore: 0, things: 0 }] })
+    expect(told).toMatchObject({ first: 40, oldLast: 41, newLast: 40, reach: { beside: [39, 39] }, replaced: { offset: 2, endBlock: 41, endOffset: 0, lines: [''], placesBefore: 1 } })
+    expect(told.isTextUnknown).toBeUndefined()
+  })
+  it('over cells of a table: a change for each cell; at several places: to be read', async () => {
+    const cell = (offset: number) => ({ block: 40, offset, endBlock: 40, endOffset: offset + 1, text: 'x', lines: 1, placesBefore: 0, endPlacesBefore: 1, things: 0 })
+    const blocksChanged = [{ first: 40, oldLast: 40, newLast: 40, isWhole: false }]
+    const [told] = await toldOnUndo({ blocksChanged, stepText: [cell(1), cell(5)] })
+    expect(told).toMatchObject({ textChanges: 'none', changeIn: { block: 40, changes: [{ offset: 1, length: 1, endPlacesBefore: 1 }, { offset: 5, length: 1 }] } })
+    expect((await toldOnUndo({ blocksChanged, stepText: null }))[0]).toMatchObject({ isTextUnknown: true })
+  })
   it('several steps, a numbered note among them: each range, and where the numbers change from', async () => {
     const told = await toldOnUndo({ blockCount: 100, blocksChanged: [
       { first: 70, oldLast: 71, newLast: 70, isWhole: false }, { first: 5, oldLast: 5, newLast: 6, notesFrom: 7, isReadElsewhere: true, isWhole: false }] })

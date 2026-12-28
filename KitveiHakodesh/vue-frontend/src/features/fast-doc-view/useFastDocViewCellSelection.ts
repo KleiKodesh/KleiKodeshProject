@@ -10,6 +10,8 @@ import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowBlock } from './fastDocViewEditableParts'
+import { drawsSomething } from '@/features/notebooks/notebookDomText'
+import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 import { cellAt, cellBeside, cellOver, columnOf, edgesOf, rowOfCell, takenBy, type Cell, type Row } from './fastDocViewTableGrid'
 
 const TEXT_ROOT = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
@@ -180,12 +182,16 @@ export function useFastDocViewCellSelection(options: {
     const between = range.cloneContents()
     for (const label of between.querySelectorAll('.list-marker, .te-label')) label.remove()
     return between.textContent === '' && !between.querySelector('br:not(.last-line), img, table, [contenteditable="false"]') && between.querySelectorAll(PARAGRAPHS).length < 2
+      && ![...between.querySelectorAll(PLACE_SELECTOR)].some(drawsSomething)
   }
 
   /** Where Shift and a key take P from the selection as it is drawn now. `forward`: Left / Right by the text's direction there; `x`: the place across Up and Down keep. */
   function step(move: CellMove, forward: boolean, x: number | null): CellStep {
     const now = ends()
     if (!now?.from || !now.to || !inOneTable(now.from, now.to)) return null
+    // back in M's cell right where M stands P would leave nothing selected, and the cell stays selected (UpdateCursor): at the cell's other end then (keepEnds takes it whole)
+    const { anchorNode, anchorOffset } = now.selection, isAtM = (at: DrawnPosition) => at.node === anchorNode && at.offset === anchorOffset
+    const inCell = (cell: Cell, entry: DrawnPosition) => cell === now.from && isAtM(entry) ? textOf(cell)!.find((edge) => !isAtM(edge)) ?? entry : entry
     const { to } = now, isOver = inOneTable(now.from, to) !== to || crossed === now.from, place = { node: now.selection.focusNode!, offset: now.selection.focusOffset }
     if (move === 'textStart' || move === 'textEnd') return isOver ? textOf(to)?.[move === 'textStart' ? 0 : 1] ?? 'stays' : null
     // LibreOffice's words go on in P's paragraph, unseen, and past its last one to the table's end (wrtsh4.cxx SwWrtShell::NxtWrd_: IsEndPara asks the text's cursor, Right moves the
@@ -203,7 +209,7 @@ export function useFastDocViewCellSelection(options: {
       const entry = beside && entryOf(beside.cell, !isOver && !forward)
       if (!beside || !entry) return 'stays'
       entered = isOver ? beside : null
-      return entry
+      return inCell(beside.cell, entry)
     }
     const down = move === 'down', paragraph = elementOf(place.node)?.closest(PARAGRAPHS)
     // text selected in one cell goes to its paragraph's end where P may go no further (swcrsr.cxx SwCursor::UpDown): no cell there, or a table in its own cell comes next
@@ -213,7 +219,7 @@ export function useFastDocViewCellSelection(options: {
       if (beside && beside.closest('td, th') !== to) return textEnd
     }
     const next = cellOver(to, down, isNested(to.closest('table')!) && x !== null ? x : 'middle'), entry = next && entryOf(next, !down)
-    return entry ?? textEnd
+    return entry ? inCell(next!, entry) : textEnd
   }
   /** The start of the paragraph's next word after a place, or null. */
   function nextWordIn({ node, offset }: DrawnPosition): DrawnPosition | null {

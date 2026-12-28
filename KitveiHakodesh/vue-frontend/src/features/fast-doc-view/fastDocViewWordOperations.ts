@@ -18,15 +18,17 @@
  * ported: outside Hebrew the words stay exactly VS Code's.
  * A field is one character that no word holds: LibreOffice gives its text with the field's character in it to ICU
  * (swcrsr.cxx SwCursor::GoNextWordWT, SelectWordWT), where such a character breaks a word on both sides.
+ * What has a place and no letter (THING: a picture, a note's mark; the caller puts them in the text) is a word alone, two that touch are two (asked
+ * of LibreOffice 24.2: Ctrl+arrows stop on both sides of each, Ctrl+Backspace takes one, with the space between it and the caret).
  */
-import { FIELD_CHARACTER, lineAround } from '@/features/notebooks/notebookDomText'
+import { FIELD_CHARACTER, lineAround, THING } from '@/features/notebooks/notebookDomText'
 import { EXTEND_FORMAT, HEBREW_LETTER } from './unicodeWordBreak'
 
 /** VS Code's default editor.wordSeparators (core/wordHelper.ts USUAL_WORD_SEPARATORS). */
 export const USUAL_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?'
 
-const enum CharClass { Regular, Whitespace, WordSeparator }
-const enum WordType { None, Regular, Separator }
+const enum CharClass { Regular, Whitespace, WordSeparator, Thing }
+const enum WordType { None, Regular, Separator, Thing }
 
 /** The code point beside UTF-16 index `index` going `step`: its text and where it starts, or null at the edge. */
 function codePointBeside(text: string, index: number, step: 1 | -1): { char: string; at: number } | null {
@@ -52,6 +54,7 @@ function hebrewLetterBeside(text: string, index: number, step: 1 | -1): boolean 
 function classAt(text: string, index: number): CharClass {
   const char = text[index]!
   if (char === ' ' || char === '\t') return CharClass.Whitespace
+  if (char === THING) return CharClass.Thing
   if (char === FIELD_CHARACTER) return CharClass.WordSeparator
   if (!USUAL_WORD_SEPARATORS.includes(char)) return CharClass.Regular
   if ((char === '"' || char === "'") && hebrewLetterBeside(text, index, -1)
@@ -62,7 +65,7 @@ function classAt(text: string, index: number): CharClass {
 function findEndOfWord(text: string, wordType: WordType, startIndex: number): number {
   for (let index = startIndex; index < text.length; index++) {
     const kind = classAt(text, index)
-    if (kind === CharClass.Whitespace) return index
+    if (kind === CharClass.Whitespace || kind === CharClass.Thing) return index
     if (wordType === WordType.Regular && kind === CharClass.WordSeparator) return index
     if (wordType === WordType.Separator && kind === CharClass.Regular) return index
   }
@@ -72,7 +75,7 @@ function findEndOfWord(text: string, wordType: WordType, startIndex: number): nu
 function findStartOfWord(text: string, wordType: WordType, startIndex: number): number {
   for (let index = startIndex; index >= 0; index--) {
     const kind = classAt(text, index)
-    if (kind === CharClass.Whitespace) return index + 1
+    if (kind === CharClass.Whitespace || kind === CharClass.Thing) return index + 1
     if (wordType === WordType.Regular && kind === CharClass.WordSeparator) return index + 1
     if (wordType === WordType.Separator && kind === CharClass.Regular) return index + 1
   }
@@ -94,7 +97,7 @@ function previousWord(text: string, offset: number): FoundWord | null {
       wordType = WordType.Separator
     } else if (wordType !== WordType.None) {
       return { start: index + 1, end: findEndOfWord(text, wordType, index + 1), wordType, nextCharClass: kind }
-    }
+    } else if (kind === CharClass.Thing) return { start: index, end: index + 1, wordType: WordType.Thing, nextCharClass: kind }
   }
   return wordType !== WordType.None ? { start: 0, end: findEndOfWord(text, wordType, 0), wordType, nextCharClass: CharClass.Whitespace } : null
 }
@@ -112,7 +115,7 @@ function nextWord(text: string, offset: number): FoundWord | null {
       wordType = WordType.Separator
     } else if (wordType !== WordType.None) {
       return { start: findStartOfWord(text, wordType, index - 1), end: index, wordType, nextCharClass: kind }
-    }
+    } else if (kind === CharClass.Thing) return { start: index, end: index + 1, wordType: WordType.Thing, nextCharClass: kind }
   }
   return wordType !== WordType.None ? { start: findStartOfWord(text, wordType, text.length - 1), end: text.length, wordType, nextCharClass: CharClass.Whitespace } : null
 }

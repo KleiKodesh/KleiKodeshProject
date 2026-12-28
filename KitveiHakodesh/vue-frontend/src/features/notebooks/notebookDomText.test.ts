@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
+import { deletedBeside, placeOverThing, placesBehindAll, thingsInText, thingsNear, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -384,4 +384,147 @@ describe('the empty line after a break that ends the paragraph (a filler, no cha
     expect(joinDrawnParagraphs(root(`<p>ab<br><span class="mark-line">${LINE}</span></p>`), root('<p>cd</p>'))).toBe('<p>ab<br>cd</p>')
     expect(joinDrawnParagraphs(root('<p>ab</p>'), root(`<p>cd<br>${LINE}</p>`))).toBe(`<p>abcd<br>${LINE}</p>`)
   })
+})
+
+describe('things with a place and no text', () => {
+  const PICTURE = '<img src="" alt="" data-place>', SYMBOL = '<span style="font-family:x" data-place>\u263a</span>', NOTHING = '<fdv-place></fdv-place>'
+  const CONTROL = '<fdv-place><span>in</span> it</fdv-place>', NOTE = '<span style="x:y"><sup class="note-reference" data-note-kind="footnote" contenteditable="false" data-place>1</sup></span>'
+  const FLOAT = '<span class="word-shape" contenteditable="false">f</span>'
+  const made = (html: string) => {
+    const block = document.createElement('div')
+    block.innerHTML = html
+    document.body.replaceChildren(block)
+    return block
+  }
+  const standsAt = (block: HTMLElement) => {
+    const { anchorNode, anchorOffset } = window.getSelection()!
+    return { offset: domOffset(block, anchorNode!, anchorOffset), ...placesBefore(block, anchorNode!, anchorOffset) }
+  }
+
+  it('counts none of what they show as text', () => {
+    expect(domText(made(`<p>a${PICTURE}${SYMBOL}b${CONTROL}${NOTE}c</p>`))).toBe('abc')
+    // a field is a character, whatever it is marked with
+    expect(domText(made('<p>a<span class="field-object" contenteditable="false" data-place>7</span></p>'))).toBe('a\uFFFC')
+    expect(domText(made('<p>a<span class="tab-space" contenteditable="false" data-place></span></p>'))).toBe('a')
+  })
+
+  it('puts a caret behind each and reads it back, at a paragraph\'s start and end, in a cell and with nothing else', () => {
+    for (const html of [`<p>a${PICTURE}${SYMBOL}${CONTROL}${NOTE}b</p>`, `<p>${PICTURE}${SYMBOL}${NOTE}${CONTROL}b</p>`, `<p>ab${CONTROL}${NOTE}${SYMBOL}${PICTURE}</p>`, `<p><span>${PICTURE}</span>${NOTE}${SYMBOL}${CONTROL}</p>`,
+      `<table><tr><td><p>a</p></td><td><p>${PICTURE}${CONTROL}</p><p>${NOTE}${SYMBOL}x</p></td></tr></table>`]) {
+      const block = made(html), text = domText(block)
+      let stood = 0
+      for (let offset = 0; offset <= text.length; offset++) for (let places = 0; places <= placesAt(block, offset); places++) {
+        expect(placeCaret(block, offset, places)).toBe(places)
+        expect(standsAt(block)).toEqual({ offset, ...(placesAt(block, offset) && { places }) })
+        if (places > 0) stood++
+      }
+      expect(stood).toBe(4)
+    }
+  })
+
+  it('a place in what one shows: before its first letter, inside, behind its last', () => {
+    const block = made(`<p>a${PICTURE}${CONTROL}b</p>`), control = block.querySelector('fdv-place')!
+    const [first, last] = [control.firstChild!.firstChild!, control.lastChild!]
+    expect([placesBefore(block, first, 0), placesBefore(block, first, 1), placesBefore(block, last, 0), placesBefore(block, last, 3), placesBefore(block, control, 0), placesBefore(block, control, 2)]).toEqual([
+      { places: 1 }, { places: 2, within: 1 }, { places: 2, within: 2 }, { places: 2 }, { places: 1 }, { places: 2 }])
+    expect(afterEmptyDrawnPart(block, first, 1)).toBe(true)
+  })
+
+  it('one that shows nothing makes no second place', () => {
+    const block = made(`<p>a${NOTHING}b${PICTURE}${NOTHING}c</p>`)
+    expect([placeCaret(block, 1, 1), placeCaret(block, 2, 2)]).toEqual([0, 1])
+    expect(standsAt(block)).toEqual({ offset: 2, places: 1 })
+    expect(placesBefore(block, block.firstChild!.childNodes[2]!, 0).places).toBe(0)
+  })
+
+  it('a step goes over one at a time, never to a place that looks as the one it left', () => {
+    const block = made(`<p>${PICTURE}a${NOTHING}${PICTURE}${SYMBOL}b${NOTHING}c</p>`)
+    const steps = (offset: number) => [0, 1, 2, 3].slice(0, placesAt(block, offset) + 1).map((places) => [stepOverThing(block, offset, places, false), stepOverThing(block, offset, places, true)])
+    expect(steps(0)).toEqual([[null, 1], [0, null]])
+    expect(steps(1)).toEqual([[null, 2], [0, 2], [0, 3], [2, null]])
+    expect(stepOverThing(block, 2, 0, true)).toBeNull()
+    expect(stepOverThing(made('<p>ab</p>'), 1, 0, true)).toBeNull()
+  })
+
+  it('a hidden run in one shows nothing, and a delete goes over what shows nothing to what the user sees', () => {
+    const HIDDEN = '<fdv-place><span style="display:none;color:red">in</span></fdv-place>', HIDDEN_PICTURE = `<span style="color:red;display:none">${PICTURE}</span>`
+    const block = made(`<p>a${HIDDEN}${HIDDEN_PICTURE}b${NOTHING}${PICTURE}${NOTHING}<fdv-place kept>in</fdv-place>c</p>`)
+    expect(thingsInText(block)).toEqual([[1, false, false], [1, false, false], [2, false, false], [2, true, false], [2, false, false], [2, true, true]].map(([offset, isSeen, isKept]) => ({ offset, isSeen, isKept })))
+    const beside = (offset: number, places: number) => [false, true].map((forward) => { const { places: at, isThing } = deletedBeside(block, offset, places, forward); return isThing ? at : `letter ${at}` })
+    expect([beside(1, 0), beside(1, 2), beside(2, 0), beside(2, 2), beside(2, 3), beside(2, 4)]).toEqual([
+      ['letter 0', 'letter 2'], ['letter 0', 'letter 2'], ['letter 0', 1], [2, 3], [2, 3], [4, 'letter 4']])
+  })
+
+  it("the letters read for the caret's side are its own cell paragraph's, however long the table", () => {
+    const read = (cells: number) => {
+      const block = made(`<table>${`<tr><td><p>ab${PICTURE}cd</p></td></tr>`.repeat(cells)}</table>`), own = block.querySelectorAll('p')[2]!.lastChild!, text = domText(block), at = 12
+      const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data')!
+      let count = 0
+      const counted = (what: () => unknown, expected: unknown) => { count = 0; expect(what()).toEqual(expected); return count }
+      Object.defineProperty(CharacterData.prototype, 'data', { configurable: true, get() { count++; return data.get!.call(this) } })
+      try {
+        return [
+          counted(() => placesBefore(block, own, 0), { places: 1 }), counted(() => placesAt(block, at, text), 1), counted(() => placesBehindAll(block, at, text), 1),
+          counted(() => stepOverThing(block, at, 0, true, text), 1), counted(() => thingsNear(block, text, at, (offset) => offset).map(({ offset }) => offset), [7, 12, 17]),
+          // (a place past the thing: none is stepped over, nothing before the cell is read)
+          counted(() => placeOverThing(block, own, 1, true), null),
+        ]
+      } finally { Object.defineProperty(CharacterData.prototype, 'data', data) }
+    }
+    expect(read(400)).toEqual(read(4))
+  })
+
+  it('of a table, the paragraph an offset is in, in drawn order: what only a page adds and a box holds is none of it', () => {
+    const block = made(`<table class="paged-repeated-header" contenteditable="false"><tr><td><p>h${SYMBOL}</p></td></tr></table><table><tr><td><p>a${PICTURE}</p><p></p></td><td><p>${PICTURE}b<span class="word-shape" contenteditable="false"></span></p>`
+      + `<table><tr><td><p>c${SYMBOL}${PICTURE}d</p></td></tr></table></td></tr></table>`)
+    // (a paragraph in a paragraph: a parser would end the outer one)
+    block.querySelector('.word-shape')!.append(Object.assign(document.createElement('p'), { textContent: 'in' }))
+    const text = domText(block)
+    expect(text).toBe('a\r\x07b\x07cd')
+    expect([...Array(text.length + 1).keys()].map((offset) => placesAt(block, offset, text))).toEqual([0, 1, 0, 1, 0, 0, 2, 0])
+    expect([...Array(text.length + 1).keys()].map((offset) => placesAt(block, offset))).toEqual([0, 1, 0, 1, 0, 0, 2, 0])
+    // the things of a cell typed in and not drawn yet stand with their letters
+    expect(thingsNear(block, 'a\r\x07xxb\x07cd', 4, (offset, drawn, now) => offset + now.length - drawn.length).map(({ offset }) => offset)).toEqual([5, 8, 8])
+  })
+
+  it('a box, a line or a break is seen with nothing in it; what only holds the text is not', () => {
+    const seen = (html: string) => thingsInText(made(`<p>a${html}b</p>`)).map(({ isSeen }) => isSeen)
+    for (const inside of ['<span class="text-box" style="border:1px solid" contenteditable="false"><p></p></span>', '<span class="word-shape"></span>', '<span class="page-break"></span>', '<span class="column-break"></span>', '<sup></sup>', '<i></i>', '<svg><text>x</text></svg>'])
+      expect([inside, seen(`<fdv-place>${inside}</fdv-place>`), seen(`<fdv-place kept><span style="color:red">${inside}</span></fdv-place>`)]).toEqual([inside, [true], [true]])
+    for (const inside of ['', '<span style="color:red"></span>', '<a href="x"></a>', '<span class="bookmark"></span>', '<span class="paged-cut-hidden"></span>', '<span style="display:none"><span class="page-break"></span></span>'])
+      expect([inside, seen(`<fdv-place>${inside}</fdv-place>`)]).toEqual([inside, [false]])
+    const box = made('<p>a<fdv-place><span class="text-box" contenteditable="false"><p></p></span></fdv-place>b</p>')
+    expect([false, true].map((forward) => deletedBeside(box, 1, forward ? 0 : 1, forward).isThing)).toEqual([true, true])
+    placeCaret(box, 1, 1)
+    expect(standsAt(box)).toEqual({ offset: 1, places: 1 })
+    placeCaret(box, 1, 0)
+    expect(standsAt(box)).toEqual({ offset: 1, places: 0 })
+  })
+
+  it('a floating picture has no place: the caret goes before it, but stays behind one that has', () => {
+    const block = made(`<p>a${PICTURE}${FLOAT}b</p>`)
+    placeCaret(block, 1, 1)
+    expect(standsAt(block).places).toBe(1)
+    expect(positionBeforeEmptyDrawnPart(block, block.firstChild!, 3)).toEqual({ node: block.firstChild, offset: 2 })
+    expect(positionBeforeEmptyDrawnPart(block, block.firstChild!, 2)).toBeNull()
+  })
+
+  it('splits and cuts on the told side', () => {
+    const halves = (offset: number, places: number) => splitDrawnParagraph(made(`<p>${PICTURE}a${PICTURE}${SYMBOL}</p>`), offset, places)!.map((html) => html.replace(/<img[^>]*>/g, 'P').replace(/<span[^>]*>\u263a<\/span>/g, 'S').replace(/<[^>]*>/g, ''))
+    expect([halves(0, 0), halves(0, 1), halves(1, 0), halves(1, 1), halves(1, 2)]).toEqual([['', 'PaPS'], ['P', 'aPS'], ['Pa', 'PS'], ['PaP', 'S'], ['PaPS', '']])
+    const cut = (startPlaces: number, endPlaces: number) => {
+      const first = made(`<p>a${PICTURE}${SYMBOL}b</p>`), last = first.cloneNode(true) as HTMLElement
+      return cutDrawnParagraphs(first, 1, last, 1, startPlaces, endPlaces)!.replace(/<img[^>]*>/g, 'P').replace(/<span[^>]*>\u263a<\/span>/g, 'S').replace(/<[^>]*>/g, '')
+    }
+    expect([cut(0, 0), cut(1, 1), cut(0, 2), cut(2, 0)]).toEqual(['aPSb', 'aPSb', 'ab', 'aPSPSb'])
+  })
+})
+
+it('a picture last in a cell: both sides of it told', () => {
+  const root = document.createElement('div')
+  root.innerHTML = '<table><tbody><tr><td><p>תא</p></td><td><p>בג<img alt="" data-place></p></td></tr></tbody></table>'
+  document.body.append(root)
+  const paragraph = root.querySelectorAll('p')[1]!
+  expect([domOffset(paragraph, paragraph, 2), domOffset(root, paragraph, 2), placesBefore(root, paragraph, 1).places, placesBefore(root, paragraph, 2).places]).toEqual([2, 5, 0, 1])
+  root.remove()
 })

@@ -18,13 +18,18 @@ export interface FastDocViewEditResult {
   caretBlock: number
   /** 'insertTable' / 'table' / 'splitCell' / 'undo' / 'redo': the caret's place in `caretBlock`; 'join': where the two paragraphs met */
   caretOffset?: number
+  /** ... how many of the things standing there without text are before it (FastDocViewEditPlaces); 'join', 'deleteBeside' too */
+  caretPlacesBefore?: number | null
   /** 'undo' of an edit `ofSelection`, 'redo' of a format of one: the selection put back starts here and ends at the caret; none: a bare caret */
   selectionStartBlock?: number | null
   selectionStartOffset?: number | null
+  selectionStartPlacesBefore?: number | null
+  /** 'deleteBeside': nothing stood on that side of the caret in its paragraph, nothing was changed */
+  isAtParagraphEdge?: boolean
   /** The edit was over cells of a table: the caret goes to `caretOffset` of `caretBlock`, not to the end of what was put in */
   isOfCells?: boolean
   /** An edit over cells, or over several paragraphs of one: what it did to the text of its table, one change for each cell in order, all by the text before it (FastDocViewTextChanges) */
-  textChanges?: { offset: number; length: number; text: string; isBehind?: boolean }[] | null
+  textChanges?: { offset: number; length: number; text: string; isBehind?: boolean; placesBefore?: number; endPlacesBefore?: number; things?: number }[] | null
   /** 'pasteTable': copied cells there was no column for */
   cellsLeftOut?: number
   hasEdits: boolean
@@ -54,7 +59,7 @@ export interface FastDocViewEditResult {
   headerStories?: number[] | null
   /** 'undo' / 'redo' of which headers are shown, or of a header's text: the body's caret stays, `caretBlock` is a block of the section it was made from */
   keepsCaret?: boolean
-  /** 'undo' / 'redo' of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset] (the same place twice: a caret) */
+  /** 'undo' / 'redo' of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset, places before the start, before the end (FastDocViewEditPlaces)] (the same place twice: a caret) */
   storySelection?: number[] | null
   /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
   hasNoMatchLeft?: boolean
@@ -66,6 +71,10 @@ export interface FastDocViewEditResult {
   hasListItem?: boolean
   /** 'deleteBeside': how much text the key took, a character's length; 0: a field that is a range of text alone, or nothing (a cell's edge) */
   deletedLength?: number
+  /** 'deleteBeside': on which side of what counts no text the taken part ends (it starts at caretPlacesBefore); null: nothing was taken, or a field that is a range of text */
+  deletedEndPlacesBefore?: number | null
+  /** 'undo', 'redo': the change of text it made, in a table one for each cell; empty: none, only looks; null: at several places, its blocks are to be read */
+  stepText?: FastDocViewStepChange[] | null
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
@@ -73,6 +82,12 @@ export interface FastDocViewEditResult {
   /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
   noteOrdinal?: number
 }
+
+/**
+ * The text from `offset` of `block` to `endOffset` of `endBlock` became `text`, or `lines` paragraphs, the first `text` and the last `textLast`; the counts as for the edits (FastDocViewEditPlaces),
+ * `things`: how many without a letter were put in at its end.
+ */
+export interface FastDocViewStepChange { block: number; offset: number; endBlock: number; endOffset: number; text: string; lines: number; textLast?: string | null; placesBefore: number; endPlacesBefore: number; things: number }
 
 /** Blocks [first, oldLast] are [first, newLast] now, each change by the numbering the ones before it left. */
 export interface FastDocViewBlocksChange {
@@ -125,6 +140,12 @@ export const FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH = 'FastDocViewPlaceOutsidePar
 /** The service's error when a save could not write the file: Word holds it without sharing (try again later). */
 export const FAST_DOC_VIEW_FILE_BUSY = 'FastDocViewFileBusy'
 
+/**
+ * How many of the things with a place and no text (a picture, a symbol, a note's mark, a content control) that stand at an edit's `offset` are before it, and at
+ * `endOffset` before its end (DocxParagraphEdit.PlacesBefore, EndPlacesBefore). Not told: text goes in before all of them, a deletion leaves those at its ends.
+ */
+export interface FastDocViewEditPlaces { placesBefore?: number; endPlacesBefore?: number }
+
 export type FastDocViewEditAction =
   /** revert: the unsaved edits are dropped and the document closed (the user took the file's version); open it again */
   /** deleted: as revert, once the user deleted the file (edits of other app versions go too) */
@@ -135,21 +156,22 @@ export type FastDocViewEditAction =
   /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo. pointIsStart: its caret is its start; over a table's cells a delete and Enter leave the caret there */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
   /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
-  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean; pointIsStart?: boolean } & FastDocViewRunFormat)
-  | { action: 'split'; block: number; offset: number }
+  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean; pointIsStart?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
+  | { action: 'split'; block: number; offset: number; placesBefore?: number }
   | { action: 'join'; block: number }
   /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the character there, as long as the document says it is. `deletedLength` tells how much text went: 0 for such a field. */
-  | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
+  /** A thing with a place and no text that stands there goes alone. `isAtParagraphEdge`: nothing stands on that side, nothing was changed */
+  | { action: 'deleteBeside'; block: number; offset: number; backward: boolean; placesBefore?: number }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
   /** isCut: a cut of every cell of a table takes the table (LibreOffice). isCell: the range is one cell, selected as a cell */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean; isCut?: boolean; isCell?: boolean }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean; isCut?: boolean; isCell?: boolean } & FastDocViewEditPlaces
   /** the cells a clipboard begins with, pasted in a table: over its cells from the place on, or over the selected ones (LibreOffice); one undo step. The result says what was left out and what is selected again */
-  | { action: 'pasteTable'; block: number; offset: number; endBlock: number; endOffset: number; table: FastDocViewPastedTable; ofSelection?: boolean; pointIsStart?: boolean }
+  | { action: 'pasteTable'; block: number; offset: number; endBlock: number; endOffset: number; table: FastDocViewPastedTable; ofSelection?: boolean; pointIsStart?: boolean } & FastDocViewEditPlaces
   /** a clipboard with a table in it, pasted over the range: paragraphs, and tables that stand as tables where the place is (LibreOffice); one undo step. The result says where the caret is */
-  | { action: 'pasteBlocks'; block: number; offset: number; endBlock: number; endOffset: number; blocks: FastDocViewPastedBlock[]; ofSelection?: boolean; pointIsStart?: boolean }
+  | { action: 'pasteBlocks'; block: number; offset: number; endBlock: number; endOffset: number; blocks: FastDocViewPastedBlock[]; ofSelection?: boolean; pointIsStart?: boolean } & FastDocViewEditPlaces
   /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
-  | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat & FastDocViewEditPlaces)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
   /**
    * clearFormat: Word's "Clear character formatting" (every direct run property removed first); resetParagraphs: "Clear All
@@ -190,7 +212,7 @@ export type FastDocViewEditAction =
    */
   | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; keep?: number[]; stopId?: string } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
-  | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
+  | { action: 'insertNote'; block: number; offset: number; placesBefore?: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
   | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
@@ -201,10 +223,8 @@ export type FastDocViewEditAction =
   | { action: 'linkHeaderFooter'; block: number; headerFooter: 'header' | 'footer'; headerFooterKind: FastDocViewHeaderFooterKind; isOn: boolean }
   /** a header or footer edited where a page draws it: `noteEdits` in order, one undo step; `block`: the page's first, where an undo goes back to */
   | { action: 'headerFooterText'; block: number; partName: string; noteEdits: FastDocViewNoteEdit[] }
-  /** that reference deleted, and its note with it */
-  | { action: 'deleteNote'; block: number; ordinal: number }
   /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
-  | { action: 'insertTable'; block: number; offset: number; rows: number; columns: number }
+  | { action: 'insertTable'; block: number; offset: number; placesBefore?: number; rows: number; columns: number }
   /** a command on the innermost table at [offset, endOffset) of table `block`, one undo step */
   | { action: 'table'; block: number; offset: number; endOffset: number; command: FastDocViewTableCommand }
   /** the cell at [offset, endOffset) of table `block` made rows x columns cells, its text in the first; several cells are merged first (one undo step) */
@@ -212,9 +232,11 @@ export type FastDocViewEditAction =
 
 /** An edit inside a note, a header or a footer: the body's own, its blocks counting its paragraphs from 0 (no lists, styles or tables). */
 export type FastDocViewNoteEdit =
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] } & FastDocViewEditPlaces
+  /** one press beside a picture or the like, which stands with `placesBefore` of them before the caret; what has a letter is a 'replace' */
+  | { action: 'deleteBeside'; block: number; offset: number; placesBefore: number; backward: boolean }
   /** a field in place of [offset, endOffset): one character of the text after it; `fieldResult`: what it shows until it is counted */
-  | { action: 'insertField'; block: number; offset: number; endBlock: number; endOffset: number; fieldCode: string; fieldResult: string }
+  | { action: 'insertField'; block: number; offset: number; endBlock: number; endOffset: number; fieldCode: string; fieldResult: string } & FastDocViewEditPlaces
   | Extract<FastDocViewEditAction, { action: 'format' | 'paragraph' }>
 
 /** insertRowBelow: an empty row like the selection's last one, below it. */
@@ -618,11 +640,11 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
 }
 
 /**
- * On which side of content the offsets do not count (a link holding a field's code, no length in them) the range's ends are:
- * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
+ * Which of what the offsets do not count (a picture, a link holding a field's code) the range takes at its ends: FastDocViewEditPlaces (the end not told: only
+ * at the paragraph's end).
  * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
+export interface FastDocViewSelectionSides extends FastDocViewEditPlaces { cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 
