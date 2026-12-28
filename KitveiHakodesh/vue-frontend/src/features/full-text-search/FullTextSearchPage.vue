@@ -169,6 +169,7 @@ useZoomHandler({ zoom, target: computed(() => (layoutRef.value?.$el as HTMLEleme
 useFocusSearchOnClick(
   computed(() => layoutRef.value?.$el ?? null),
   () => searchBarRef.value?.focus({ silent: true }),
+  { afterButtons: true },
 )
 const filterPanelRef = ref<HTMLElement | null>(null)
 const resultsListRef = ref<InstanceType<typeof FullTextSearchResultsList> | null>(null)

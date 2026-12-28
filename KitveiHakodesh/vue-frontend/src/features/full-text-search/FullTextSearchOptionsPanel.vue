@@ -191,7 +191,7 @@ function onContextWordsInput(event: Event) {
 </script>
 
 <template>
-  <div class="options-panel" :class="{ 'as-card': asCard }" @keydown.esc.stop="emit('close')">
+  <div class="options-panel" data-keeps-focus :class="{ 'as-card': asCard }" @keydown.esc.stop="emit('close')">
     <div class="panel-header">
       <div class="tabs">
         <button

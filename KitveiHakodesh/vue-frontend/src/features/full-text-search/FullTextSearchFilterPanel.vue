@@ -354,7 +354,7 @@ function onInputKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="panel" @keydown.esc.stop="emit('close')">
+  <div class="panel" data-keeps-focus @keydown.esc.stop="emit('close')">
     <div class="panel-header">
       <div
         class="header-check"
