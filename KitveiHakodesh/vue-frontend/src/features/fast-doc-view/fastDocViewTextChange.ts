@@ -40,7 +40,7 @@ export const madeAs = (action: FastDocViewEditAction, { deletedLength = 0 }: { d
   : { action: 'text', block: action.block, offset: action.backward ? action.offset - deletedLength : action.offset, length: deletedLength, text: '' }
 
 /** The edits that leave the paragraphs' text as it is (a note's mark is no text of it). */
-const KEEPS_TEXT = new Set<string>(['format', 'style', 'createStyle', 'updateStyle', 'paragraph', 'note', 'insertNote', 'deleteNote'])
+const KEEPS_TEXT = new Set<string>(['format', 'style', 'createStyle', 'updateStyle', 'paragraph', 'note', 'insertNote'])
 
 /** What `action` does to its paragraphs' text: 'none', the one change of its one paragraph; undefined: more, or not told. `isInOneBlock`: its lines are paragraphs of one block (a table's cell). */
 export function textChangeOf(action: FastDocViewEditAction, isInOneBlock = false): FastDocViewTextChange | 'none' | undefined {

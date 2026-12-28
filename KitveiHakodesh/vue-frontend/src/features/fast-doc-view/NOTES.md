@@ -270,6 +270,24 @@ Headers and footers (requirement for the Insert tab's header work): a page break
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
 
+## The caret beside a picture and the like (2026-12-28)
+
+A picture in the line, a symbol, a note's mark, a content control, ... has a place but no letter in the text the offsets count (FastDocView NOTES.md, "The caret beside what counts no text"). The drawing marks each
+(`fastDocViewPlaceMarks.ts`); `placesBefore(root, node, offset)` in notebookDomText.ts is the one function that says on which side a DOM place is: `places`, how many of those at that offset are before it (none told: nothing
+stands there), `within`: between the letters a control shows, where nothing is typed. A `Place` (a `NotePlace`) carries the count; every edit with a place sends it for both ends (`sidesOfRange`), the letters drawn at
+the key too (`typing.sides`); undo and redo bring it back from the service, in a note from the note's two texts (`placeAfterChange`). What draws nothing is never a second place that looks the same (`seenPlaces`).
+An action walks the paragraph the caret is in, nothing else.
+
+| | The source | Here |
+|---|---|---|
+| One place on each side | LibreOffice: each is a character of the text (ndtxt.cxx `SwTextNode::InsertText`, CH_TXTATR); VS Code: one position per caret (cursorMoveOperations.ts `leftPosition` / `rightPosition`) | the same; `placeOverThing` steps over one, as Chromium's own arrow stops twice between two pictures that touch |
+| Backspace, Delete | delete.cxx `SwWrtShell::DelLeft` / `DelRight`: one press takes it | the same ('deleteBeside' with the count). A note's mark takes its note with it. A control is not taken by one key: the user is told (`Kept`) |
+| Ctrl+Backspace / Delete, Ctrl+arrows | swcrsr.cxx `GoNextWordWT` / `GoPrevWordWT`: by the break iterator, over the CH_TXTATR as over a letter | **ours**: they stop at one, and one right beside goes alone, so that no picture goes with a word unseen |
+| Enter | a paragraph, whatever stands beside | the same. Chromium gives Enter beside a part that is not typed in as a line break (insert_commands.cc `ExecuteInsertNewline`: `CanEditRichly` is asked of the caret's node): `pressedInputType` |
+| A caret inside a range another view replaced | VS Code: the end of the new text | lands in the new text; the change does not tell how many such things it brings |
+
+A press on a picture itself puts no caret in the text (Chromium's, the picture is not typed in; as it was). Live test: `caret-places`: every place among them in the body, a cell and a note, both views, and the saved file.
+
 ## Closing a tab while its .docx is being saved
 
 | | VS Code (`editorGroupView.ts`, main, read 2026-12-27) | Here |

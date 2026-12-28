@@ -21,7 +21,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// or an endnote when <see cref="NoteKind"/> is "endnote", at <see cref="Offset"/> of <see cref="Block"/>), "noteProperties"
 /// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
 /// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
-/// gets the plain text <see cref="Lines"/>), "note" (that note edited in place by <see cref="NoteEdits"/>, one undo step), "headerFooterText" (a header or footer the same way), "headerFooter", "linkHeaderFooter", "deleteNote" (that reference and its note deleted), "insertTable" (<see cref="Rows"/> x
+/// gets the plain text <see cref="Lines"/>), "note" (that note edited in place by <see cref="NoteEdits"/>, one undo step), "headerFooterText" (a header or footer the same way), "headerFooter", "linkHeaderFooter", "insertTable" (<see cref="Rows"/> x
 /// <see cref="Columns"/> empty cells at <see cref="Offset"/> of <see cref="Block"/>), "splitCell" (the cell made <see cref="Rows"/> x <see cref="Columns"/> cells), "table" (<see cref="Command"/> on the innermost
 /// table at <see cref="Offset"/>..<see cref="EndOffset"/> of table <see cref="Block"/>; one undo step each). A table block's text is its
 /// cells' paragraphs (FastDocView DocxTableText): every place above may be in a cell.
@@ -161,7 +161,7 @@ public sealed class FastDocViewEditArgs
     public int[]? Keep { get; set; }
     /// <summary>"replacePlain": the page's id for this Replace All: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it stops it while it searches, nothing changed (refused, "Stopped").</summary>
     public string? StopId { get; set; }
-    /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
+    /// <summary>"noteText" / "note": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
     /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>), its <see cref="NoteKind"/> with it (each kind counts its own ids); refused when the
     /// reference now points elsewhere. -1: not checked.</summary>
@@ -1121,10 +1121,6 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxEditHeaderFooter(args.PartName ?? "", NoteStepsOf(args), args.ContinuesUndoStep));
                     caret = -1;
                     if (outcome.Changed) headerParts = [args.PartName!];
-                    break;
-                case "deleteNote":
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal));
-                    caret = args.Block;
                     break;
                 case "insertTable":
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns) { PlacesBefore = args.PlacesBefore });

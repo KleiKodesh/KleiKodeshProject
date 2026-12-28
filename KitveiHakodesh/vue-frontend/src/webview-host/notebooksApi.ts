@@ -202,8 +202,6 @@ export type FastDocViewEditAction =
   | { action: 'linkHeaderFooter'; block: number; headerFooter: 'header' | 'footer'; headerFooterKind: FastDocViewHeaderFooterKind; isOn: boolean }
   /** a header or footer edited where a page draws it: `noteEdits` in order, one undo step; `block`: the page's first, where an undo goes back to */
   | { action: 'headerFooterText'; block: number; partName: string; noteEdits: FastDocViewNoteEdit[] }
-  /** that reference deleted, and its note with it */
-  | { action: 'deleteNote'; block: number; ordinal: number }
   /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
   | { action: 'insertTable'; block: number; offset: number; placesBefore?: number; rows: number; columns: number }
   /** a command on the innermost table at [offset, endOffset) of table `block`, one undo step */
