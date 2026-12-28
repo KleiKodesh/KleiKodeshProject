@@ -5,6 +5,7 @@ import { IconFolder20Filled } from '@iconify-prerendered/vue-fluent'
 import IconLibraryGradient from '@/components/IconLibraryGradient.vue'
 import { extensionFolderIcon, extensionLibraryIcon } from '@/components/extensionLibraryIcons'
 import { isExtensionLibraryId } from '@/utils/extensionLibrary'
+import AddGlyph from '@/components/AddGlyph.vue'
 import HomeSuggestionCard from '@/features/home/HomeSuggestionCard.vue'
 import type { HomeSuggestionCard as CardData } from '@/features/home/homeSuggestionCard'
 import type { FsItem } from './useBookCatalog'
@@ -25,6 +26,8 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
+  addItem?: { title: string; tooltip: string }
 }>()
 const emit = defineEmits<{
   selectBook: [BookRow, boolean?]
@@ -35,19 +38,26 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: a root dragged onto another root's place. */
   moveFolder: [CategoryNode, CategoryNode]
+  /** UserSpace only: the add item was chosen. */
+  addFolder: []
 }>()
 const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
 
 const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
 const FOLDER_ICON = markRaw(IconFolder20Filled)
+const ADD_ICON = markRaw(AddGlyph)
 const BOOK_ICON = markRaw(IconLibraryGradient)
 // the notebooks catalog: every book is a notebook
 const asNotebooks = useCatalogBooksAsNotebooks()
 const NOTEBOOK = documentIcon('notebooks')
 const NOTEBOOK_ICON = markRaw(NOTEBOOK.icon20)
 
+// The add item stands after the last item, so its index is items.length.
+const itemCount = () => props.items.length + (props.addItem ? 1 : 0)
+
 function activateIndex(index: number, openInNewTab = false) {
+  if (props.addItem && index === props.items.length) return emit('addFolder')
   const item = props.items[index]
   if (!item) return
   if (item.kind === 'folder') emit('enterFolder', item.node)
@@ -105,10 +115,26 @@ const cards = computed((): CardData[] =>
   })),
 )
 
+const addCard = computed((): CardData | null =>
+  props.addItem
+    ? {
+        key: 'add-folder',
+        title: props.addItem.title,
+        path: '',
+        tooltip: props.addItem.tooltip,
+        icon: ADD_ICON,
+        open: () => {
+          focusedIndex.value = props.items.length
+          emit('addFolder')
+        },
+      }
+    : null,
+)
+
 // Combobox model (see useInputListNavigation): DOM focus stays in the page's
 // search input, which forwards its keydown here. Nothing here may take focus.
 const { activeIndex: focusedIndex, onKeydown } = useInputListNavigation({
-  getCount: () => props.items.length,
+  getCount: itemCount,
   onActivate: activateIndex,
   containerElement: cardsEl,
   // The grid cells are the card wrappers. The card's inner button has its own
@@ -130,13 +156,13 @@ defineExpose({
   onSearchInputKeydown: (event: KeyboardEvent) => onKeydown(event),
   /** Highlights the first item — the page calls it after a keyboard drill-down. */
   highlightFirst: () => {
-    if (props.items.length) focusedIndex.value = 0
+    if (itemCount()) focusedIndex.value = 0
   },
 })
 </script>
 
 <template>
-  <p v-if="!items.length" class="empty">{{ $t('bookCatalog.noItems') }}</p>
+  <p v-if="!items.length && !addItem" class="empty">{{ $t('bookCatalog.noItems') }}</p>
   <!-- Host is the size container so the grid's cqi tracks the pane width. -->
   <div v-else class="catalog-cards-host">
     <div ref="cardsEl" class="catalog-cards" @mousedown.prevent>
@@ -146,6 +172,13 @@ defineExpose({
         :card="card"
         :class="{ 'is-focused': focusedIndex === i, 'is-drop-target': items[i]?.kind === 'folder' && reorder.over.value === folderOf(i), 'is-offline': folderOf(i)?.offline }"
         v-bind="folderOf(i) ? reorder.targetAttrs(folderOf(i)!) : {}"
+      />
+      <HomeSuggestionCard
+        v-if="addCard"
+        :key="addCard.key"
+        :card="addCard"
+        data-testid="add-folder-item"
+        :class="{ 'is-focused': focusedIndex === items.length }"
       />
     </div>
   </div>

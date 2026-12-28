@@ -10,6 +10,7 @@ import { useResizeObserver } from '@vueuse/core'
 import { useFolderReorder } from './useFolderReorder'
 import BookGlyph from '@/components/BookGlyph.vue'
 import FolderGlyph from '@/components/FolderGlyph.vue'
+import AddGlyph from '@/components/AddGlyph.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import { fileIcon, fileTitle, fileTooltip } from './fsItemFileIcon'
 import FileRowSide from './FileRowSide.vue'
@@ -29,6 +30,8 @@ const props = defineProps<{
   path: CategoryNode[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
+  addItem?: { title: string; tooltip: string }
   /** Folder picker: folders only, and a click on one also picks it (pickFolder). */
   foldersOnly?: boolean
 }>()
@@ -44,6 +47,8 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: a root dragged onto another root's place. */
   moveFolder: [CategoryNode, CategoryNode]
+  /** UserSpace only: the add item was chosen. */
+  addFolder: []
   /** foldersOnly: the clicked folder's chain from the root (root first). */
   pickFolder: [CategoryNode[]]
 }>()
@@ -91,7 +96,11 @@ const rows = computed((): TreeRow[] => {
   return out
 })
 
+// The add item stands after the last row, so its index is rows.length.
+const itemCount = () => rows.value.length + (props.addItem ? 1 : 0)
+
 function activateIndex(index: number, openInNewTab = false) {
+  if (props.addItem && index === rows.value.length) return emit('addFolder')
   const row = rows.value[index]
   if (!row) return
   if (row.kind === 'folder') {
@@ -171,7 +180,7 @@ function getTooltip(row: TreeRow) {
 // search input, which forwards its keydown here. Enter on a folder unfolds it,
 // Enter on a book opens it. Nothing here may take focus.
 const { activeIndex: focusedIndex, onKeydown } = useInputListNavigation({
-  getCount: () => rows.value.length,
+  getCount: itemCount,
   onActivate: activateIndex,
   containerElement: scrollEl,
 })
@@ -216,7 +225,7 @@ watch(
 defineExpose({
   onSearchInputKeydown: (event: KeyboardEvent) => onKeydown(event),
   highlightFirst: () => {
-    if (rows.value.length) focusedIndex.value = 0
+    if (itemCount()) focusedIndex.value = 0
   },
   /** Folds every shelf back up and returns to the top — the bar's home button. */
   reset: () => {
@@ -240,7 +249,7 @@ function selectRow(index: number, event?: MouseEvent) {
 </script>
 
 <template>
-  <p v-if="!rows.length" class="empty">{{ $t('bookCatalog.noItems') }}</p>
+  <p v-if="!rows.length && !addItem" class="empty">{{ $t('bookCatalog.noItems') }}</p>
   <div v-else ref="scrollEl" class="scroller" @scroll.passive="onScroll">
     <div v-if="stuck.length" class="sticky-path" :style="{ marginBottom: `-${stuck.length * rowHeight}px` }">
       <div
@@ -311,6 +320,20 @@ function selectRow(index: number, event?: MouseEvent) {
         >
           <IconDelete16Regular />
         </button>
+      </div>
+      <div
+        v-if="addItem"
+        class="fs-item"
+        data-nav-item
+        data-testid="add-folder-item"
+        :class="{ 'is-focused': focusedIndex === rows.length }"
+        :title="addItem.tooltip"
+        @mousedown.prevent
+        @click="selectRow(rows.length)"
+      >
+        <span class="chevron" />
+        <span class="icon"><AddGlyph /></span>
+        <span class="title">{{ addItem.title }}</span>
       </div>
     </div>
   </div>

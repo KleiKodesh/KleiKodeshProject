@@ -1,5 +1,6 @@
 {
   "notConnected": "not connected",
+  "addFolder": "Add folder",
   "addComputerFolder": "Add a folder from this computer",
   "addCatalogFolder": "Add a folder from the catalog",
   "removeRoot": "Remove from UserSpace",
