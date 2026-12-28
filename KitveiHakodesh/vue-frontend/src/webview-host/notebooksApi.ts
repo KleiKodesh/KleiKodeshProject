@@ -23,6 +23,8 @@ export interface FastDocViewEditResult {
   selectionStartOffset?: number | null
   /** The edit was over cells of a table: the caret goes to `caretOffset` of `caretBlock`, not to the end of what was put in */
   isOfCells?: boolean
+  /** An edit over cells, or over several paragraphs of one: what it did to the text of its table, one change for each cell in order, all by the text before it (FastDocViewTextChanges) */
+  textChanges?: { offset: number; length: number; text: string; isBehind?: boolean }[] | null
   /** 'pasteTable': copied cells there was no column for */
   cellsLeftOut?: number
   hasEdits: boolean

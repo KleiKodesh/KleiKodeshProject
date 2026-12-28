@@ -578,6 +578,8 @@ public sealed class FastDocViewEditResult
     public int? SelectionStartOffset { get; set; }
     /// <summary>The edit was over cells of a table: the caret goes to <see cref="CaretOffset"/> of <see cref="CaretBlock"/>, not to the end of what was put in.</summary>
     public bool IsOfCells { get; set; }
+    /// <summary>What an edit over cells, or over several paragraphs of one, did to the text of its table, a change for each cell (<see cref="DocxEditOutcome.TextChanges"/>); null: not told.</summary>
+    public FastDocViewCellsTextChange[]? TextChanges { get; set; }
     /// <summary>"pasteTable": copied cells there was no column for.</summary>
     public int CellsLeftOut { get; set; }
     public bool HasEdits { get; set; }
@@ -628,6 +630,17 @@ public sealed class FastDocViewEditResult
     public bool OutlineKept { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
+}
+
+/// <summary>One change of a table's text (<see cref="DocxCellsTextChange"/>), counted by the text before the edit.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCellsTextChange
+{
+    public int Offset { get; set; }
+    public int Length { get; set; }
+    public string Text { get; set; } = "";
+    /// <summary>Rows put in after a cell: a caret at that cell's end stays in it.</summary>
+    public bool IsBehind { get; set; }
 }
 
 /// <summary>Blocks [First, OldLast] are [First, NewLast] now, and what else reads otherwise, by the numbering after it (<see cref="DocxBlocksChange"/>).</summary>
@@ -1246,6 +1259,7 @@ public sealed partial class FastDocViewOpenDocuments
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = isOfCells ? outcome.CaretBlock : caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset, IsOfCells = isOfCells, CellsLeftOut = outcome.CellsLeftOut,
+                TextChanges = undone is null && outcome.TextChanges is { } ofCells ? Array.ConvertAll(ofCells, change => new FastDocViewCellsTextChange { Offset = change.Offset, Length = change.Length, Text = change.Text, IsBehind = change.IsBehind }) : null,
                 SelectionStartBlock = undone?.SelectedFrom?.Block ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.CaretBlock : null), SelectionStartOffset = undone?.SelectedFrom?.Offset ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.SelectedFrom : null), HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,

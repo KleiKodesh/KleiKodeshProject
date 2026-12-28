@@ -30,7 +30,7 @@ import { pastedTextLines } from './fastDocViewPasteText'
 import { afterEmptyDrawnPart, alignDrawing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped } from '@/features/notebooks/notebookDomText'
 import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
-import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
+import { caretAfterTextChanges, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, textChangesBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
@@ -605,8 +605,8 @@ export function useFastDocViewEditor(options: {
     if ((place.inModel && isBlockHeld(place.block)) || (!place.inModel && place.shown === text)) return place.offset
     if (domText(element) !== text) return null
     if (place.inModel || place.shown === undefined) return place.offset
-    const change = textChangeBetween(place.shown, text)
-    return isRangeEnd && change.offset >= place.offset ? place.offset : caretAfterTextChange(place.offset, change)
+    const changes = textChangesBetween(place.shown, text)
+    return caretAfterTextChanges(place.offset, isRangeEnd ? changes.filter((change) => change.offset < place.offset) : changes)
   }
   /** `place` still counts by the drawing it was read from (`drawn`): no other view changed its paragraph since (`shown` is moved then). */
   const isDrawnNow = ({ drawn, shown }: Place) => !drawn || shown === undefined || drawnTextBeside(drawn, shown) === shown
@@ -1033,8 +1033,8 @@ export function useFastDocViewEditor(options: {
       await checkEditable(at)
       const text = await textAt(at)
       if (!at.inModel && shown !== undefined && text[at.offset - 1] !== shown[offset - 1]) {      // another view's edit there, not drawn here yet
-        const change = textChangeBetween(shown, text)
-        if (change.length > 0 || change.offset !== offset) return at      // it took the letter out
+        const [change, other] = textChangesBetween(shown, text)
+        if (other || change!.length > 0 || change!.offset !== offset) return at      // it took the letter out
         at.offset = offset      // it typed right after the letter
       }
       return deleteCharacter(at, true)
@@ -1597,7 +1597,7 @@ export function useFastDocViewEditor(options: {
           const isOneBlock = from?.block === place.block, fromElement = from && (isOneBlock ? element : elementShowing(from))
           const fromOffset = from && fromElement ? drawnOffset(from, fromElement, isOneBlock ? text : fromText, tries) : from?.offset ?? 0
           if (element && offset !== null && fromOffset !== null && from) {
-            const start = { block: from.block, offset: fromOffset }, end = { block: place.block, offset }
+            const start: Place = { block: from.block, offset: fromOffset, ...((from.isCell ?? place.isCell) && { isCell: true }) }, end: Place = { block: place.block, offset }
             if (!selectPlaces(start, end)) {
               const model = modelCaret
               selectFromUndrawn(start, end)
@@ -2310,7 +2310,7 @@ export function useFastDocViewEditor(options: {
     /** What this view puts in now was behind the caret (VS Code puts it in at the key, before the letters between go: cursor.ts type -> _executeEditOperation). */
     const staysBefore = ({ isBefore, block, offset, isLost }: Place): boolean => {
       const change = made && isBefore?.has(made.moves) && !isLost ? textChangeAt(full, block) : null
-      return !!change && change !== 'none' && change.length === 0 && change.offset === offset
+      return !!change && change !== 'none' && change.some((one) => one.length === 0 && one.offset === offset)
     }
     const followed = (place: Place, moves?: number): Place | null => { const splice = isLater(moves) ? full : behindWords(moves); const at = staysBefore(place) ? place : followedPlace(splice, place); return at && { ...place, ...at, ...(place.from && { from: { ...place.from, ...(followedPlace(splice, place.from) ?? { isLost: true as const }) } }) } }
     // all of it told on the text before the edit: worked out first, then put in place
@@ -2384,12 +2384,12 @@ export function useFastDocViewEditor(options: {
     for (const { places, moves } of ranges) {
       if (!places || moves === undefined || places[0].isLost || places[0].block !== block || !samePlace(...places)) continue
       const change = textChangeAt(comes(moves), block)
-      if (!change || change === 'none' || change.length === 0) continue
-      const into = places[0].offset - change.offset
-      if (into < 0 || into > change.length) continue
-      const there = taken.get(change.offset)
+      if (!change || change === 'none') continue
+      const around = change.find((one) => one.length > 0 && places[0].offset >= one.offset && places[0].offset <= one.offset + one.length)
+      if (!around) continue
+      const into = places[0].offset - around.offset, there = taken.get(around.offset)
       if (there) there.push({ places, moves, into })
-      else taken.set(change.offset, [{ places, moves, into }])
+      else taken.set(around.offset, [{ places, moves, into }])
     }
     for (const carets of taken.values()) for (const { places, moves, into } of carets) {
       const behind = carets.filter((one) => one.into > into && one.moves < moves).map((one) => one.moves)
@@ -2504,7 +2504,7 @@ export function useFastDocViewEditor(options: {
   async function placeNow(place: Place): Promise<Place | null> {
     const text = await whereItIs(place, textOfCaretBlock)
     if (place.isLost && (text === undefined || place.shown === undefined || place.told && place.told.change.splice.oldLast !== place.told.change.splice.newLast)) return null
-    const offset = place.isLost ? caretAfterTextChange(place.offset, textChangeBetween(place.shown!, text!)) : place.offset
+    const offset = place.isLost ? caretAfterTextChanges(place.offset, textChangesBetween(place.shown!, text!)) : place.offset
     // found from the texts: the letters it stood between are not known, those beside it now are its own
     return { ...placeOnly(place), isEmptied: place.isEmptied, sides: place.isLost ? undefined : place.sides, offset: Math.min(offset, text?.length ?? offset) }
   }
@@ -2551,7 +2551,7 @@ export function useFastDocViewEditor(options: {
       const typed = one.typed && joinedTextChange(one.typed, change, shown)
       if (typed) one.splices.pop()
       const told = one.typed = typed ?? change
-      one.splices.push({ first: block, oldLast: block, newLast: block, textIn: () => told })
+      one.splices.push({ first: block, oldLast: block, newLast: block, textIn: () => [told] })
     }
   }
   const blockShownIn = (row: HTMLElement) => notRenumbered.reduce((at, before) => movedBlock(before, at), rowBlock(row))
@@ -2782,8 +2782,8 @@ export function useFastDocViewEditor(options: {
   const isEmptiedAt = (place: Place) => !!place.isEmptied && !place.isLost
   /** An emptied selection's place, for the next key: a caret like any other. */
   const caretOf = (place: Place): Place => ({ ...placeOnly(place), inModel: true })
-  /** `place` alone (and which text it counts), not how it was come by. */
-  const placeOnly = ({ block, offset, fields, inModel }: Place): Place => ({ block, offset, fields, ...(inModel ? { inModel } : {}) })
+  /** `place` alone (which text it counts, and that the selection it starts is a cell), not how it was come by. */
+  const placeOnly = ({ block, offset, fields, inModel, isCell }: Place): Place => ({ block, offset, fields, ...(inModel && { inModel }), ...(isCell && { isCell }) })
 
   let inputs: Promise<void> = Promise.resolve()
   /** Settles when the last queued input's edit work is done - never waits for its caret (animation frames stop in a hidden window). */
@@ -4327,7 +4327,7 @@ export function useFastDocViewEditor(options: {
       const asked = splices, [start, end] = word.places, { block, shown } = start
       const text = block < count() ? await session.paragraphText(block) : ''
       if (asked !== splices) continue
-      const change = shown === undefined || shown === text ? 'none' as const : textChangeBetween(shown, text)
+      const change = shown === undefined || shown === text ? 'none' as const : textChangesBetween(shown, text)
       const range = followedRange({ first: block, oldLast: block, newLast: block, textIn: () => change }, start, end)
       if (range && text.slice(range[0].offset, range[1].offset) === word.saved)
         word.places = [{ ...range[0], inModel: true, shown: text }, { ...range[1], inModel: true, shown: text }]
@@ -5537,7 +5537,7 @@ export function useFastDocViewEditor(options: {
     const [endNode, endOffset] = [endRange.startContainer, endRange.startOffset]
     placeCaret(startElement, start.offset)
     selection.extend(endNode, endOffset)
-    cells.putBack(!!(start.isCell ?? end.isCell))      // (put back backwards, the selection's start is `end`)
+    cells.putBack(!samePlace(start, end) && !!(start.isCell ?? end.isCell))      // (put back backwards, the selection's start is `end`)
     drawnSelection = new StaticRange(selection.getRangeAt(0))
     return true
   }

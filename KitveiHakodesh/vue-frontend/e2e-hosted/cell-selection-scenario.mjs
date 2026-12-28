@@ -543,6 +543,146 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     finish(wrong, pastes.length)
   }
 
+  /** A small document of its own, all on the screen in either window: a table, one with a merged cell, one with a table in a cell. */
+  const TWO = { plain: 'ta1|tb1/ta2|tb2/ta3|tb3', merged: '[v]ma1|mb1/[^]|mb2/ma3|mb3', nested: 'na1|{nb1|nc1/nd1|ne1}/nf1|ng1' }
+  const twoBlock = (name) => Object.keys(TWO).indexOf(name) * 3 + 1
+  const twoFile = path.join(root, 'cell-selection-two.docx')
+  /**
+   * What the presses of one window do to a selection: from one table into another, the right button on a cell selected as one, its menu's Copy (LibreOffice: swcrsr.cxx SwCursor::IsSelOvr,
+   * edtwin.cxx SwEditWin::SelectMenuPosition).
+   */
+  async function runPresses(where) {
+    const wrong = [], at = (tool, ...args) => where.evaluate(([tool, args]) => window.__cells[tool](...args), [tool, args])
+    const marked = () => where.evaluate(() => [...document.querySelectorAll('.fdv-selected-cell')].map((one) => one.textContent).join(' '))
+    const is = async (wanted, what) => { let got; for (let tries = 0; tries < 40; tries++) { got = await marked(); if (got === wanted) return; await page.waitForTimeout(25) } wrong.push({ ...what, wanted, got }) }
+    const from = await at('letter', twoBlock('plain'), 'tb1', 1)
+    await where.mouse.move(from.x, from.y)
+    await where.mouse.down()
+    for (const [name, text] of [['plain', 'tb3'], ['merged', 'mb1'], ['nested', 'nf1']]) {
+      const to = await at('middle', twoBlock(name), text)
+      await where.mouse.move(to.x, to.y, { steps: 6 })
+      await page.waitForTimeout(40)
+    }
+    await is('tb1 tb2 tb3', { press: 'a drag into another table', when: 'the button down' })
+    await where.mouse.up()
+    await page.waitForTimeout(60)
+    await is('tb1 tb2 tb3', { press: 'a drag into another table', when: 'the button up' })
+    // one cell as a cell: the right button on its letters and beside them, and Copy
+    for (const share of [0.08, 0.5, 0.92]) {
+      const what = { press: 'the right button on a selected cell', share }
+      await at('caret', twoBlock('plain'), 'ta2', 3)
+      await page.waitForTimeout(40)
+      for (const key of [KEYS.right, KEYS.left]) { await where.keyboard.press(key); await page.waitForTimeout(40) }
+      await is('ta2', { ...what, when: 'before it' })
+      const { x, y } = await at('middle', twoBlock('plain'), 'ta2', share)
+      await where.evaluate(() => navigator.clipboard.writeText('nothing copied'))
+      await where.mouse.click(x, y, { button: 'right' })
+      await is('ta2', { ...what, when: 'the menu open' })
+      await where.locator('.context-menu .context-menu-item').filter({ hasText: /^\s*העתק/ }).first().click({ timeout: 10_000 })
+      await waitFor('the copy', () => where.evaluate(async () => (await navigator.clipboard.readText()) !== 'nothing copied'), 10_000, 30)
+      const html = await where.evaluate(async () => { const [item] = await navigator.clipboard.read(); return item.types.includes('text/html') ? (await item.getType('text/html')).text() : '' })
+      if (!/<table/.test(html)) wrong.push({ ...what, wanted: 'a table in the clipboard', got: html.slice(0, 200) })
+      await page.keyboard.press('Escape')
+    }
+    finish(wrong, 5)
+  }
+
+  /**
+   * One window's edit over cells while letters are typed in another (`there`): each letter in its own cell, the caret behind it, both windows the same text. The answer held back while the
+   * letters are typed (`holdService`, Linux only), and typed at once after the edit, and after it was seen.
+   */
+  async function runTwoWindows(here, there) {
+    const wrong = [], paste = (data) => () => here.evaluate((data) => {
+      const transfer = new DataTransfer()
+      for (const [type, text] of Object.entries(data)) transfer.setData(type, text)
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+    }, data)
+    const TABLE = paste({ 'text/html': '<table><tr><td>w1</td><td>w2</td></tr><tr><td>w3</td><td>w4</td></tr></table>', 'text/plain': 'w' }), X = paste({ 'text/plain': 'X' })
+    const press = (key) => () => here.keyboard.press(key)
+    // [the table, selected here, the edit, the letters there (the text, behind which letter of it), the table then, the caret there]
+    // (`undone`: made and shown in both windows first, then taken back while the letters are typed. What an undo of another window changed is read when it is made: letters typed before that are
+    // not made, and that window is told so, as in a paragraph; none may be in another cell)
+    const edits = [
+      ['a column deleted', 'plain', ['ta1', ['down']], press('Delete'), ['tb2', 1], '|tb1/|txyzb2/ta3|tb3', 'r1c1 0:4'],
+      ['a deleted column taken back', 'plain', ['ta1', ['down']], press('Control+z'), ['tb1', 2], 'ta1|tbxyz1/ta2|tb2/ta3|tb3', 'r0c1 0:5', press('Delete')],
+      ['a pasted table with a row more taken back', 'plain', ['ta3', []], press('Control+z'), ['tb2', 1], 'ta1|tb1/ta2|txyzb2/ta3|tb3', 'r1c1 0:4', TABLE],
+      ['a column deleted, letters at a cell\'s start', 'plain', ['ta1', ['down']], press('Delete'), ['tb1', 0], '|xyztb1/|tb2/ta3|tb3', 'r0c1 0:3'],
+      ['typed over a column', 'plain', ['ta1', ['down']], press('Q'), ['tb2', 3], '|tb1/Q|tb2xyz/ta3|tb3', 'r1c1 0:6'],
+      ['pasted over four', 'plain', ['ta1', ['down', 'right']], X, ['tb3', 2], 'X|X/X|X/ta3|tbxyz3', 'r2c1 0:5'],
+      ['pasted over the cell typed in', 'plain', ['ta1', ['down', 'right']], X, ['tb2', 3], 'X|X/X|Xxyz/ta3|tb3', 'r1c1 0:4'],
+      ['a table pasted, a row added', 'plain', ['ta3', []], TABLE, ['tb3', 3], 'ta1|tb1/ta2|tb2/w1|w2xyz/w3|w4', 'r2c1 0:5'],
+      ['cells beside a merged one deleted', 'merged', ['mb1', ['down']], press('Delete'), ['ma3', 1], 'ma1|//mxyza3|mb3', 'r2c0 0:4'],
+      ['a merged cell and one beside it deleted', 'merged', ['ma1', ['right']], press('Delete'), ['mb3', 1], '|//ma3|mxyzb3', 'r2c1 0:4'],
+      ['cells of a table in a cell deleted', 'nested', ['nb1', ['down']], press('Delete'), ['ne1', 1], 'na1|{|nc1/|nxyze1}/nf1|ng1', null],
+      ['cells deleted after a table in a cell', 'nested', ['nf1', ['right']], press('Delete'), ['nc1', 1], 'na1|{nb1|nxyzc1/nd1|ne1}/|', null],
+    ]
+    let count = 0
+    for (const [name, table, [from, keys], act, [there0, letter], text, caret, undone] of edits) for (const when of [...(holdService ? ['held'] : []), 'at once', 'seen']) {
+      const block = twoBlock(table), what = { edit: name, when }, read = (where) => where.evaluate((block) => window.__cells.table(block), block)
+      count++
+      const before = (await read(here)).text
+      let from0 = before
+      const putThere = async () => { await there.bringToFront(); await there.evaluate((args) => window.__cells.caret(...args), [block, there0, letter]); await page.waitForTimeout(60) }
+      await putThere()
+      await here.bringToFront()
+      await here.evaluate((args) => window.__cells.caret(...args), [block, from, from.length])
+      await page.waitForTimeout(60)
+      for (const key of keys) { await here.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
+      if (undone) {
+        await undone()
+        for (let tries = 0; tries < 200 && (await read(there)).text === before; tries++) await page.waitForTimeout(25)
+        await page.waitForTimeout(150)
+        from0 = (await read(there)).text
+        await putThere()
+        await here.bringToFront()
+      }
+      if (when === 'held') holdService(true)
+      try {
+        await act()
+        if (when === 'held') await page.waitForTimeout(100)
+        if (when === 'seen') { for (let tries = 0; tries < 200 && (await read(there)).text === from0; tries++) await page.waitForTimeout(25); await page.waitForTimeout(100) }
+        await there.bringToFront()
+        for (const one of 'xyz') await there.keyboard.press(one)
+        if (when === 'held') await page.waitForTimeout(200)
+      } finally { if (when === 'held') holdService(false) }
+      let got = null
+      let isTold = false
+      const typed = (one) => one.replace(/[xyz]/g, ''), isRight = () => undone && when !== 'seen'
+        ? got[0].text === got[1].text && got[0].text.split(/[|/{}]/).every((cell, i) => cell === before.split(/[|/{}]/)[i] || (typed(cell) === there0 && 'xyz'.includes(cell.replace(/[^xyz]/g, ''))))
+          && typed(got[0].text) === before && (got[0].text === text || isTold)
+        : got[0].text === got[1].text && got[0].text === text && (caret === null || got[1].at === caret)
+      for (let tries = 0; tries < 200; tries++) { got = [await read(here), await read(there)]; if (undone) isTold ||= await there.evaluate(() => document.querySelector('.toast')?.textContent.trim() || false); if (isRight()) break; await page.waitForTimeout(25) }
+      await page.waitForTimeout(150)      // (and it stays so)
+      got = [await read(here), await read(there)]
+      if (isTold) log(`${name}, ${when}: "${got[1].text}", told "${isTold}"`)
+      if (!isRight()) wrong.push({ ...what, wanted: { text, caret }, got: { here: got[0].text, there: got[1].text, caret: got[1].at, isTold } })
+      if (isTold) await there.evaluate(() => document.querySelector('.toast')?.click())
+      for (let i = 0; i < 8 && (await read(there)).text !== before; i++) { await there.keyboard.press('Control+z'); await page.waitForTimeout(200) }
+      if ((await read(here)).text !== before) { wrong.push({ ...what, why: 'not taken back', got: (await read(here)).text }); break }
+    }
+    // a cell selected as a cell here stays one when the other window types in the table: before it, and in it
+    for (const [text, letter] of [['ta1', 2], ['tb3', 1], ['ta2', 2]]) {
+      const block = twoBlock('plain'), what = { edit: 'a cell selected as a cell, letters typed there', in: text }
+      count++
+      await here.bringToFront()
+      await here.evaluate((args) => window.__cells.caret(...args), [block, 'ta2', 3])
+      await page.waitForTimeout(60)
+      for (const key of [KEYS.right, KEYS.left]) { await here.keyboard.press(key); await page.waitForTimeout(40) }
+      await there.bringToFront()
+      await there.evaluate((args) => window.__cells.caret(...args), [block, text, letter])
+      await page.waitForTimeout(60)
+      await there.keyboard.press('x')
+      await waitFor('the letter here', () => here.evaluate(([block, text]) => window.__cells.table(block).text.includes(text), [block, `${text.slice(0, letter)}x${text.slice(letter)}`]), 10_000, 30)
+      await page.waitForTimeout(200)
+      await here.bringToFront()
+      const got = await here.evaluate(() => [...document.querySelectorAll('.fdv-selected-cell')].map((one) => one.textContent).join(' ')), wanted = text === 'ta2' ? 'tax2' : 'ta2'
+      if (got !== wanted) wrong.push({ ...what, wanted, got })
+      await there.bringToFront()
+      for (let i = 0; i < 3 && (await there.evaluate((block) => window.__cells.table(block).text, block)) !== TWO.plain; i++) { await there.keyboard.press('Control+z'); await page.waitForTimeout(200) }
+    }
+    finish(wrong, count)
+  }
+
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
   await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
   await check('cell selection: the mouse', () => runDrags(page))
@@ -672,6 +812,47 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     }
     log(`ROWS GONE OVER ${JSON.stringify(costs)}`)
     if (new Set(Object.values(costs)).size !== 1) throw new Error(`the rows gone over grow with the table: ${JSON.stringify(costs)}`)
+  })
+  let isTwoOpen = false
+  const openTwo = async () => {
+    if (isTwoOpen) return
+    writeDocument(twoFile, Object.values(TWO).map((table) => paragraphXml('before') + tableXml(table) + paragraphXml('after')).join('') + '<w:p/>')
+    await open(twoFile, 'ta1')
+    await page.evaluate(installTools)
+    isTwoOpen = true
+  }
+  await check('cell selection: presses, from one table into another and on a selected cell', async () => {
+    await openTwo()
+    await runPresses(page)
+    await view(true)
+    await runPresses(page)
+    await view(false)
+  })
+  await check('cell selection: edits over cells while a second window types in the table', async () => {
+    await openTwo()
+    const first = await page.evaluate((p) => {
+      const { tabStore } = window.__khTest, title = p.split(/[\\/]/).pop(), first = tabStore.activeTabId
+      window.__firstHook = window.__fastDocViewTest
+      tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' })
+      return first
+    }, twoFile)
+    await waitFor('the second view', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__firstHook), 60_000)
+    const second = await page.evaluate(() => { const { tabStore } = window.__khTest, { id } = tabStore.tabs.at(-1); window.__firstHook = window.__fastDocViewTest; tabStore.moveTabToWindow(id, null); return id })
+    await waitFor('its window', () => page.evaluate(() => window.__fastDocViewTest !== window.__firstHook && window.__khTest.allHostWindows().some((one) => one !== window && one.document.querySelector('[data-fast-doc-view-text-root]'))), 60_000)
+    await waitFor('its index', async () => (await state())?.isIndexComplete === true, 60_000)
+    await view(false)
+    await page.evaluate((id) => { window.__firstHook = window.__fastDocViewTest; window.__khTest.tabStore.activeTabId = id }, first)
+    await waitFor('the first view again', () => page.evaluate(() => window.__fastDocViewTest !== window.__firstHook && !!document.querySelector('[data-fast-doc-view-text-root]')), 60_000)
+    await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete === true && now.editorIdle === true }, 60_000)
+    await view(false)
+    await inWindowOfApp({ connectAgain, waitFor }, 'the second window', () => !!document.querySelector('[data-fast-doc-view-text-root]'), async (other) => {
+      await other.addLocatorHandler(other.locator('.service-banner'), () => other.locator('.service-banner .service-banner-close').click())
+      await waitFor('its text', () => other.evaluate(() => document.body.textContent.includes('ta1') && document.body.textContent.includes('ng1')), 60_000)
+      await other.evaluate(installTools)
+      await runTwoWindows(page, other)
+    })
+    await page.evaluate(([second, name]) => { const { tabStore } = window.__khTest; tabStore.closeTab(second); tabStore.activeTabId = tabStore.tabs.find((one) => one.title === name).id }, [second, path.basename(file)])
+    await waitFor('one window again', () => page.evaluate(() => window.__khTest.allHostWindows().length === 1), 30_000)
   })
   await check('cell selection: a window of its own', async () => {
     await page.evaluate((name) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.title === name); tabStore.moveTabToWindow(tab.id, null) }, path.basename(file))

@@ -9,7 +9,7 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE } from './fastDocViewEditableParts'
+import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowBlock } from './fastDocViewEditableParts'
 import { cellAt, cellBeside, cellOver, columnOf, edgesOf, rowOfCell, takenBy, type Cell, type Row } from './fastDocViewTableGrid'
 
 const TEXT_ROOT = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
@@ -25,6 +25,12 @@ export type CellStep = DrawnPosition | 'stays' | null
 
 const elementOf = (node: Node | null) => node && (node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement)
 const rootOf = (node: Node | null) => elementOf(node)?.closest<HTMLElement>(TEXT_ROOT) ?? null
+/** Whether two text roots draw one block: the same one, or copies of it on two pages (BLOCK_ROW; a text drawn in no row, a header's or a note's, is only itself). */
+function isOneBlock(one: HTMLElement, other: HTMLElement): boolean {
+  if (one === other) return true
+  const [row, otherRow] = [one.closest<HTMLElement>(BLOCK_ROW), other.closest<HTMLElement>(BLOCK_ROW)]
+  return !!row && !!otherRow && rowBlock(row) === rowBlock(otherRow)
+}
 /** The innermost cell a place is in (a page's repeated header rows are no cells of the text). */
 export function cellOfNode(node: Node | null): Cell | null {
   const cell = elementOf(node)?.closest<Cell>('td, th') ?? null
@@ -100,12 +106,15 @@ export function useFastDocViewCellSelection(options: {
   /** Whether two cells, in whichever copies of a block, are of one table; the first one's twin in the other's copy. */
   function inOneTable(from: Cell, to: Cell): Cell | null {
     const [one, other] = [rootOf(from), rootOf(to)]
-    if (!one || !other || (one !== other && one.dataset.block !== other.dataset.block)) return null
+    if (!one || !other || !isOneBlock(one, other)) return null
     const here = one === other ? from : twinIn(from, other)
     return here && here.closest('table') === to.closest('table') ? here : null
   }
 
+  /** The selection's M when a finger came down: a long press may select anew with no mouse button told of it. */
+  let touched: DrawnPosition | null = null
   function select(from: DrawnPosition, to: DrawnPosition): void {
+    if (touched) touched = from
     hostWindow.getSelection()!.setBaseAndExtent(from.node, from.offset, to.node, to.offset)
   }
 
@@ -117,6 +126,7 @@ export function useFastDocViewCellSelection(options: {
     const now = ends(), was = before
     before = now && { node: now.selection.focusNode!, offset: now.selection.focusOffset }
     if (!now || now.selection.isCollapsed) { crossed = last = null; return false }
+    if (touched && (touched.node !== now.selection.anchorNode || touched.offset !== now.selection.anchorOffset)) crossed = last = entered = touched = null
     const { selection, from, to } = now, anchor = { node: selection.anchorNode!, offset: selection.anchorOffset }
     if (crossed && crossed !== from) crossed = null
     const here = from && to && inOneTable(from, to)
@@ -148,8 +158,17 @@ export function useFastDocViewCellSelection(options: {
     select(start, end!)
     return true
   }
-  // a press begins a selection anew, one with Shift goes on with it
-  useEventListener(options.host, 'pointerdown', (event: PointerEvent) => { if (!event.shiftKey) crossed = last = entered = before = null }, { capture: true })
+  // The left button begins a selection anew, with Shift it goes on with it. The right one keeps what is selected where it is pressed (edtwin.cxx SwEditWin::SelectMenuPosition, crsrsh.cxx
+  // SwCursorShell::TestCurrPam: anywhere in a selected cell; the browser asks for its letters), elsewhere the browser puts the caret there. A finger that scrolls says nothing here; its tap comes as a
+  // left button, its long press is seen in what it selects (keepEnds).
+  useEventListener(options.host, 'pointerdown', (event: PointerEvent) => {
+    const selection = hostWindow.getSelection()
+    touched = event.pointerType === 'touch' && selection?.anchorNode ? { node: selection.anchorNode, offset: selection.anchorOffset } : null
+  }, { capture: true })
+  useEventListener(options.host, 'mousedown', (event: MouseEvent) => {
+    if (event.button === 0 && !event.shiftKey) crossed = last = entered = before = null
+    if (event.button === 2 && isOver() && elementOf(event.target as Node)?.closest(`.${SELECTED_CELL}`)) event.preventDefault()
+  }, { capture: true })
 
   /** Whether nothing of the cell stands between the place and the cell's end (start). */
   function isAtEdge(cell: Cell, { node, offset }: DrawnPosition, end: boolean): boolean {
@@ -272,6 +291,8 @@ export function useFastDocViewCellSelection(options: {
   /** What is drawn in a table: from which row to which, and the ends it was taken from. */
   interface Drawn { one: Cell; other: Cell; top: Row; bottom: Row; left: number; right: number }
   const drawn = new Map<HTMLTableElement, Drawn>()
+  /** Tables that got rows or cells since they were drawn: those are not marked yet. */
+  const changed = new Set<Element>()
   let visits = 0
   const isBelow = (row: Row, than: Row) => (than.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
   function lastRowOf(cell: Cell): Row {
@@ -298,8 +319,8 @@ export function useFastDocViewCellSelection(options: {
       drawn.delete(table)
       return
     }
-    const [one, other] = cells
-    if (was && was.one === one && was.other === other) return
+    const [one, other] = cells, isChanged = changed.has(table)
+    if (was && was.one === one && was.other === other && !isChanged) return
     const bottoms = [lastRowOf(one), lastRowOf(other)] as const, columns = [columnOf(one), columnOf(other)] as const
     const now: Drawn = {
       one, other, top: isBelow(rowOfCell(one), rowOfCell(other)) ? rowOfCell(other) : rowOfCell(one), bottom: isBelow(bottoms[0], bottoms[1]) ? bottoms[0] : bottoms[1],
@@ -307,7 +328,7 @@ export function useFastDocViewCellSelection(options: {
     }
     const taken = takenBy(one, other)
     const isIn = (row: Row) => !(isBelow(now.top, row) || isBelow(row, now.bottom))
-    if (!was || was.left !== now.left || was.right !== now.right) {
+    if (!was || isChanged || was.left !== now.left || was.right !== now.right) {
       if (was) for (const row of rowsFrom(was.top, was.bottom)) if (!isIn(row)) drawRow(row, null)
       for (const row of rowsFrom(now.top, now.bottom)) drawRow(row, taken)
     } else {
@@ -338,6 +359,7 @@ export function useFastDocViewCellSelection(options: {
     for (const table of drawn.keys()) if (!table.isConnected) drawn.delete(table)
     for (const table of [...drawn.keys()]) if (!wanted.has(table)) drawTable(table, null)
     for (const [table, cells] of wanted) drawTable(table, cells)
+    changed.clear()
     // rows and pages drawn while something is selected (scrolled to, drawn again) show it too
     const isSelected = wanted.size > 0 || !!range
     if (isSelected === isWatching) return
@@ -346,7 +368,12 @@ export function useFastDocViewCellSelection(options: {
     else redraws.disconnect()
   }
   let isWatching = false
-  const redraws = new MutationObserver((records) => { if (records.some((record) => record.addedNodes.length > 0)) draw() })
+  const redraws = new MutationObserver((records) => {
+    const added = records.filter((record) => record.addedNodes.length > 0)
+    if (!added.length) return
+    for (const { target } of added) if ((target as Element).matches('table, tbody, thead, tfoot, tr')) changed.add((target as Element).closest('table')!)
+    draw()
+  })
   watch(options.host, () => { redraws.disconnect(); isWatching = false; drawn.clear(); crossed = last = entered = before = null })
   onScopeDispose(() => redraws.disconnect())
 

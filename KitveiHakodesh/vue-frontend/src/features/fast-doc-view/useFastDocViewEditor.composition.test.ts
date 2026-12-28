@@ -154,7 +154,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       steps.push({ first: action.block, was: [text], now: 1, continues: !!(action as { continuesUndoStep?: boolean }).continuesUndoStep,
         caret: undoCaret(action.block, action.offset, action.block, action.offset + action.length, action.ofSelection) })
       file[action.block] = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
-      if (!drawn) splice(action.block, action.block, action.block, true, () => ({ offset: action.offset, length: action.length, text: action.text }))
+      if (!drawn) splice(action.block, action.block, action.block, true, () => [{ offset: action.offset, length: action.length, text: action.text }])
     } else if (action.action === 'replace' && state.cellsAt !== null) {
       file[action.block] = CELL_MARK.repeat(state.cellsAt) + action.lines.join('')
       splice(action.block, action.block, action.block, true, () => null)
@@ -276,7 +276,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       steps.push({ first: block, was: [file[block]!], now: 1, continues: false, caret: undoCaret(block, offset, block, offset + length) })
       file[block] = typeof change === 'string' ? change : withTextChange(file[block]!, change)
       known.delete(block)
-      splice(block, block, block, false, () => typeof change === 'string' ? null : change, undefined, { first: inFile, oldLast: inFile, newLast: inFile })
+      splice(block, block, block, false, () => typeof change === 'string' ? null : [change], undefined, { first: inFile, oldLast: inFile, newLast: inFile })
       hooks!.beforeRedraw()
       if (state.mountsRows) draw()
     },
