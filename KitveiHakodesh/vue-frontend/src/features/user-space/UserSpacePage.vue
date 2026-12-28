@@ -398,6 +398,7 @@ async function confirmRemove() {
           v-show="!isSearching || isEmpty"
           v-bind="activeViewProps"
           :can-remove="canRemove"
+          :can-move="canRemove"
           :can-index="canIndex"
           :add-item="addItem"
           @select-book="onSelectBook"

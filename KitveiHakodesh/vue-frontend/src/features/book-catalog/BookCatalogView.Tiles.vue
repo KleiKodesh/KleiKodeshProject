@@ -18,6 +18,8 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** Which folders can be dragged to another place (UserSpace's roots, the catalog's top shelves). */
+  canMove?: (node: CategoryNode) => boolean
   /** UserSpace only: which folders offer to be indexed for content search. */
   canIndex?: (node: CategoryNode) => boolean
   /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
@@ -32,12 +34,12 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: the index action on a folder that canIndex allows. */
   indexFolder: [CategoryNode]
-  /** UserSpace only: a root dragged onto another root's place. */
+  /** A folder that canMove allows, dragged onto another one's place. */
   moveFolder: [CategoryNode, CategoryNode]
   /** UserSpace only: the add item was chosen. */
   addFolder: []
 }>()
-const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
+const reorder = useFolderReorder(() => props.canMove, (from, to) => emit('moveFolder', from, to))
 
 const tilesEl = ref<HTMLElement | null>(null)
 
@@ -152,7 +154,7 @@ function selectItem(i: number, event?: MouseEvent) {
         <IconFolderSearch16Regular />
       </span>
       <span
-        v-if="item.kind === 'folder' && canRemove?.(item.node)"
+        v-if="item.kind === 'folder' && canMove?.(item.node)"
         class="tile-move"
         :title="$t('userSpace.moveRoot')"
         v-on="reorder.handleEvents(item.node)"

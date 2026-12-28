@@ -26,6 +26,8 @@ const props = defineProps<{
   items: FsItem[]
   /** UserSpace only: which folders carry a remove action (its roots). */
   canRemove?: (node: CategoryNode) => boolean
+  /** Which folders can be dragged to another place (UserSpace's roots, the catalog's top shelves). */
+  canMove?: (node: CategoryNode) => boolean
   /** UserSpace only: which folders offer to be indexed for content search. */
   canIndex?: (node: CategoryNode) => boolean
   /** UserSpace's top level only: a last item that adds a folder, with this title and tooltip. */
@@ -40,12 +42,12 @@ const emit = defineEmits<{
   removeFolder: [CategoryNode]
   /** UserSpace only: the index action on a folder that canIndex allows. */
   indexFolder: [CategoryNode]
-  /** UserSpace only: a root dragged onto another root's place. */
+  /** A folder that canMove allows, dragged onto another one's place. */
   moveFolder: [CategoryNode, CategoryNode]
   /** UserSpace only: the add item was chosen. */
   addFolder: []
 }>()
-const reorder = useFolderReorder(() => props.canRemove, (from, to) => emit('moveFolder', from, to))
+const reorder = useFolderReorder(() => props.canMove, (from, to) => emit('moveFolder', from, to))
 
 const cardsEl = ref<HTMLElement | null>(null)
 const CARD_CELL = ':scope > *'
@@ -113,7 +115,7 @@ const cards = computed((): CardData[] =>
       ? { remove: () => emit('removeFolder', item.node), removeTitle: t('userSpace.removeRoot') }
       : {}),
     move:
-      item.kind === 'folder' && props.canRemove?.(item.node)
+      item.kind === 'folder' && props.canMove?.(item.node)
         ? { title: t('userSpace.moveRoot'), events: reorder.handleEvents(item.node) as Record<string, (e: never) => void> }
         : undefined,
     open: (openInNewTab) => {
