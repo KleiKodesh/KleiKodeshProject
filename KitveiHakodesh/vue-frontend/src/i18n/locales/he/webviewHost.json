@@ -1,4 +1,5 @@
 {
   "fileOpenFailed": "פתיחת הקובץ נכשלה",
-  "taskbarJumpListCategory": "פתוחים לאחרונה"
+  "taskbarJumpListCategory": "פתוחים לאחרונה",
+  "taskbarJumpListWorkspace": "סביבת עבודה: {name}"
 }

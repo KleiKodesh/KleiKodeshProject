@@ -108,13 +108,11 @@ namespace KitveiHakodesh.Core.LocalFiles
         // BytesToWaitFor=1. The kernel parks the thread in kernel-wait (zero CPU,
         // negligible memory) until a new USN record arrives, then the thread wakes,
         // applies the delta to the index, and blocks again. CancellationToken
-        // cancellation closes the volume handle, which unblocks the DeviceIoControl
-        // immediately and lets the thread exit cleanly.
+        // cancellation wakes the thread, which cancels its own request and exits.
         private readonly List<Thread> _liveThreads = new List<Thread>();
         private volatile bool _liveUpdatesStopped;
 
-        // Cancelled by Dispose: closes every live thread's volume handle (unblocking its
-        // kernel wait) and wakes the rescan loop, so a disposed index leaves no thread
+        // Cancelled by Dispose: ends every live thread's wait and wakes the rescan loop, so a disposed index leaves no thread
         // behind. Linked with the caller's token in StartLiveUpdates/StartPeriodicRescan.
         private readonly CancellationTokenSource _stopCts = new CancellationTokenSource();
 
@@ -171,10 +169,7 @@ namespace KitveiHakodesh.Core.LocalFiles
             if (!formatCurrent)
             {
                 // Without the cursors Build crawls every drive in full (see EngineIndexFormatVersion).
-                foreach (var cursor in System.IO.Directory.GetFiles(indexPath, "usn_cursor_*.bin"))
-                    File.Delete(cursor);
-                foreach (var walkState in System.IO.Directory.GetFiles(indexPath, "walk_state_*.txt"))
-                    File.Delete(walkState);
+                RequireFullCrawl(indexPath);
                 DeleteLuceneFiles(indexPath);
                 docs = DocumentsIndex.Create(engineDir, EngineSchemaSpec);
             }
@@ -205,7 +200,18 @@ namespace KitveiHakodesh.Core.LocalFiles
         public static bool IsBuilt(string indexPath) =>
             File.Exists(System.IO.Path.Combine(indexPath, EngineSubfolder, EngineSchemaFile))
             && System.IO.Directory.Exists(indexPath)
-            && System.IO.Directory.EnumerateFiles(indexPath, "usn_cursor_*.bin").Any();
+            && System.IO.Directory.EnumerateFiles(indexPath, "usn_cursor_*.bin").Any(LocalFileIndexUsnJournal.IsCursorFileCurrent);
+
+        /// <summary>Forgets how far every drive was followed, so the next <see cref="Build"/> crawls each in full. The indexed
+        /// files stay searchable until then. The files are emptied, not deleted: their names still say which letters are in the
+        /// index (<see cref="DropLettersNotCrawled"/>).</summary>
+        internal static void RequireFullCrawl(string indexPath)
+        {
+            if (!System.IO.Directory.Exists(indexPath)) return;
+            foreach (string pattern in new[] { "usn_cursor_*.bin", "walk_state_*.txt" })
+                foreach (string file in System.IO.Directory.GetFiles(indexPath, pattern))
+                    File.WriteAllBytes(file, Array.Empty<byte>());
+        }
 
         /// <summary>Deletes an old Lucene index's own files from <paramref name="indexPath"/> (its
         /// segments files, write lock, codec files "_N.ext"), never anything else there.</summary>
@@ -312,7 +318,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             // A drive's USN cursor is saved only once its changes are committed (as ApplyDelta
             // does): a cursor saved before the commit would skip those changes after a crash.
-            var pendingCursors = new List<(char Letter, LocalFileIndexUsnJournal.Cursor Cursor)>();
+            var pendingCursors = new List<(char Letter, LocalFileIndexUsnJournal.Cursor Cursor, LocalFileIndexUsnJournal.CursorState State)>();
             var mftRebuiltDrives = new List<char>();
             ReportProgress(0);
             foreach (var drive in drives)
@@ -321,16 +327,23 @@ namespace KitveiHakodesh.Core.LocalFiles
                 char letter = drive.Name[0];
 
                 LocalFileIndexUsnJournal.Cursor cursor;
-                bool hasCursor = LocalFileIndexUsnJournal.TryLoadCursor(_indexPath, letter, out cursor);
+                bool hasCursor = LocalFileIndexUsnJournal.TryLoadCursor(_indexPath, letter, out cursor, out var state);
+                // Files of a folder that could not be listed are missing: only a crawl of the drive has them, once a day at most (as
+                // the pass over a drive without a journal), so a folder that is always refused does not bring one with every start.
+                bool crawlWhenMissing = WalkNeedOf(letter, previousEntryCount == 0) != DriveWalkNeed.None;
 
-                if (hasCursor)
+                if (hasCursor && crawlWhenMissing && state.HasFlag(LocalFileIndexUsnJournal.CursorState.CrawlDue))
+                {
+                    fullCrawlReason?.Invoke($"{letter}: a folder could not be listed, and the last full crawl is a day old");
+                }
+                else if (hasCursor)
                 {
                     progress?.Invoke($"Updating index for {letter}: via USN journal…");
                     LocalFileIndexUsnJournal.Cursor advancedCursor = default;
                     bool ok;
                     try
                     {
-                        ok = UpdateFromJournal(letter, cursor, out advancedCursor, progress, ct);
+                        ok = UpdateFromJournal(letter, cursor, ref state, crawlWhenMissing, out advancedCursor, progress, ct);
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
@@ -343,7 +356,7 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                     if (ok)
                     {
-                        pendingCursors.Add((letter, advancedCursor));   // saved after the commit
+                        pendingCursors.Add((letter, advancedCursor, state));   // saved after the commit
                         progress?.Invoke($"✓ {letter}: updated incrementally");
                         drivesDone++;
                         ReportProgress(0);
@@ -357,6 +370,13 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     fullCrawlReason?.Invoke($"{letter}: no saved journal cursor (first build, or an earlier run had no journal access)");
                 }
+                // The cursor of a full crawl is taken BEFORE it reads: a file changed while the crawl runs is replayed
+                // from the journal afterwards. That also puts right the paths the crawl made up of a folder's name from before a
+                // rename and another's from after it (LocalFileIndexJournalBatch, for an index that may be further).
+                LocalFileIndexUsnJournal.Cursor? cursorBeforeCrawl = null;
+                try { cursorBeforeCrawl = LocalFileIndexUsnJournal.GetCurrentCursor(letter); }
+                catch { /* no USN access (non-admin / non-NTFS): the folder watcher and the daily walk keep the drive current */ }
+
                 // Full rebuild for this drive: the MFT crawl when it can be read (elevated); else
                 // the resumable folder walk, and only when it is due (LocalFileIndex.ResumableWalk.cs).
                 if (!LocalFileIndexDirectoryCrawler.TryEnumerateMftPaths(
@@ -386,9 +406,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                             ReportProgress(count);
                         }, ct);
                         entriesInFinishedDrives += walked;
-                        // a cursor only after a walk: one taken after a skipped walk would hide what changed while closed
-                        try { pendingCursors.Add((letter, LocalFileIndexUsnJournal.GetCurrentCursor(letter))); }
-                        catch { /* no USN access (non-admin / non-NTFS): the folder watcher and the daily walk keep the drive current */ }
+                        // a cursor only with a walk: one saved after a skipped walk would hide what changed while closed
+                        if (cursorBeforeCrawl is { } walkCursor) pendingCursors.Add((letter, walkCursor, LocalFileIndexUsnJournal.CursorState.None));
                     }
                     drivesDone++;
                     ReportProgress(0);
@@ -397,18 +416,14 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                 ct.ThrowIfCancellationRequested();
                 progress?.Invoke($"Writing {paths.Count:N0} paths for {letter}:…");
+                // Closing the program midway commits a half-written drive: no older cursor may then pass for its state.
+                LocalFileIndexUsnJournal.ForgetCursor(_indexPath, letter);
                 RebuildDrive(letter, paths);
                 mftRebuiltDrives.Add(letter);
 
-                try
-                {
-                    pendingCursors.Add((letter, LocalFileIndexUsnJournal.GetCurrentCursor(letter)));   // saved after the commit
-                }
-                catch
-                {
-                    // No USN access — the drive is unwatched; its completed pass is recorded
-                    // after the commit, so the daily walk counts from now.
-                }
+                // No USN access: the drive is unwatched; its completed pass is recorded after the commit, so the daily walk
+                // counts from now.
+                if (cursorBeforeCrawl is { } crawlCursor) pendingCursors.Add((letter, crawlCursor, LocalFileIndexUsnJournal.CursorState.None));   // saved after the commit
                 progress?.Invoke($"✓ {letter}: full rebuild done ({paths.Count:N0} paths)");
                 entriesInFinishedDrives += paths.Count;
                 drivesDone++;
@@ -417,9 +432,9 @@ namespace KitveiHakodesh.Core.LocalFiles
 
             progressPercent?.Invoke(100);
             _writer.Commit();
-            foreach (var (letter, cursor) in pendingCursors)
+            foreach (var (letter, cursor, state) in pendingCursors)
             {
-                try { LocalFileIndexUsnJournal.SaveCursor(_indexPath, letter, cursor); }
+                try { LocalFileIndexUsnJournal.SaveCursor(_indexPath, letter, cursor, state); }
                 catch (Exception ex) { HandledErrorLog.Report("LocalFileIndex.SaveCursor", ex); }
             }
             foreach (var letter in mftRebuiltDrives) MarkWalkCompleted(letter);
@@ -434,92 +449,161 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         private bool UpdateFromJournal(
             char driveLetter, LocalFileIndexUsnJournal.Cursor cursor,
+            ref LocalFileIndexUsnJournal.CursorState state, bool crawlWhenMissing,
             out LocalFileIndexUsnJournal.Cursor advancedCursor,
             Action<string> progress, CancellationToken ct)
         {
-            var deleted  = new List<LocalFileIndexUsnJournal.ChangeRecord>();
-            var upserted = new List<LocalFileIndexUsnJournal.ChangeRecord>();
-
-            LocalFileIndexUsnJournal.ReadChangesResult readResult;
-            foreach (var rec in LocalFileIndexUsnJournal.ReadChanges(driveLetter, cursor, out readResult))
-            {
-                ct.ThrowIfCancellationRequested();
-                switch (rec.Reason)
-                {
-                    case LocalFileIndexUsnJournal.ChangeReason.Deleted:
-                    case LocalFileIndexUsnJournal.ChangeReason.RenamedOldName:
-                        deleted.Add(rec);  break;
-                    case LocalFileIndexUsnJournal.ChangeReason.Created:
-                    case LocalFileIndexUsnJournal.ChangeReason.RenamedNewName:
-                        upserted.Add(rec); break;
-                }
-            }
-
+            var changes = new List<LocalFileIndexUsnJournal.ChangeRecord>(
+                LocalFileIndexUsnJournal.ReadChanges(driveLetter, cursor, out var readResult));
             advancedCursor = readResult.AdvancedCursor;
+            if (!readResult.Ok) return false;
+            if (!ApplyJournalChanges(driveLetter, changes, cursor, advancedCursor, state, out var plan, progress, ct)) return false;
+            state |= LocalFileIndexUsnJournal.CursorState.Exact;
+            if (plan.NotListed.Count + plan.OnlineOnly.Count == 0) return true;
+            ReportNotListed(driveLetter, plan);
+            state |= LocalFileIndexUsnJournal.CursorState.CrawlDue;
+            return !crawlWhenMissing;   // only a full crawl has those files
+        }
 
-            if (!readResult.Ok)
-                return false;
+        /// <summary>The service takes no more rights than it has (no backup privilege), so a folder may be refused to it.</summary>
+        private static void ReportNotListed(char driveLetter, LocalFileIndexJournalBatch.Plan plan)
+        {
+            foreach (string folder in plan.NotListed)
+                HandledErrorLog.Report("LocalFileIndex.JournalChanges", new UnauthorizedAccessException(
+                    $"{folder} came from a place that is not indexed and cannot be listed: its files are missing until {char.ToUpper(driveLetter)}: is crawled in full (at a start, once a day at most)"));
+            foreach (string folder in plan.OnlineOnly)
+                HandledErrorLog.Report("LocalFileIndex.JournalChanges", new IOException(
+                    $"{folder} was moved and is only online: it is not listed, and its files are missing until {char.ToUpper(driveLetter)}: is crawled in full (at a start, once a day at most)"));
+        }
 
-            if (deleted.Count == 0 && upserted.Count == 0)
-                return true;
-
-            // ── Rebuild threshold ─────────────────────────────────────────────────
-            // If the delta is large relative to the index size, a full MFT rebuild
-            // is cheaper than resolving and applying thousands of individual changes.
-            // Counts the work the update really does, not raw journal records: each file once
-            // (the same file created, renamed and deleted is one change), folder creations not at
-            // all (they are not applied), and folder deletions only outside the skipped folders
-            // (nothing under a skipped folder is indexed). Raw records from browser caches and
-            // temp-file churn used to push a normal day of use over the threshold.
+        /// <summary>
+        /// Applies the journal records from <paramref name="position"/> to <paramref name="end"/> (oldest first) to the index, without committing: the startup
+        /// catch-up and the live updates.
+        /// Returns false when they exceed <see cref="RebuildThresholdFraction"/> of the index (a full crawl is cheaper).
+        /// <para>What they change is worked out by <see cref="LocalFileIndexJournalBatch"/>, by work that follows the records and
+        /// never the drive. Before the first write the saved position is marked: until the next one is saved, the index may be further
+        /// than it (the program may stop at any moment).</para>
+        /// </summary>
+        private bool ApplyJournalChanges(
+            char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> changes,
+            LocalFileIndexUsnJournal.Cursor position, LocalFileIndexUsnJournal.Cursor end, LocalFileIndexUsnJournal.CursorState state, out LocalFileIndexJournalBatch.Plan plan,
+            Action<string> progress, CancellationToken ct)
+        {
+            bool exact = state.HasFlag(LocalFileIndexUsnJournal.CursorState.Exact);
+            plan = new LocalFileIndexJournalBatch.Plan();
             var distinctChanges = new HashSet<ulong>();
-            foreach (var rec in upserted)
-                if (!rec.IsDirectory) distinctChanges.Add(rec.Frn);
-            foreach (var rec in deleted)
-                if (!rec.IsDirectory || !LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))
-                    distinctChanges.Add(rec.Frn);
-            int totalDelta   = distinctChanges.Count;
+            foreach (var rec in changes)
+            {
+                // a new folder is not a change of its own, and nothing under a skipped folder is indexed
+                if (rec.IsDirectory && (rec.Reason == LocalFileIndexUsnJournal.ChangeReason.Created
+                                        || rec.Reason != LocalFileIndexUsnJournal.ChangeReason.RenamedNewName && LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))) continue;
+                distinctChanges.Add(rec.Frn);
+            }
+            if (distinctChanges.Count == 0) return true;
+
+            // Counts the work the update really does, not raw journal records: each file once (created, renamed and deleted
+            // is one change). Raw records from browser caches and temp-file churn would push a normal day over the threshold.
             int currentCount = Count();
-            if (currentCount > 0 &&
-                totalDelta > currentCount * RebuildThresholdFraction)
+            if (currentCount > 0 && distinctChanges.Count > currentCount * RebuildThresholdFraction)
             {
                 progress?.Invoke(
-                    $"{driveLetter}: {totalDelta:N0} changes ({totalDelta * 100 / currentCount}% of index) " +
-                    $"— full rebuild is cheaper than incremental update");
-                return false;   // signal caller to do a full rebuild
+                    $"{driveLetter}: {distinctChanges.Count:N0} changes ({distinctChanges.Count * 100L / currentCount}% of index) " +
+                    "— full rebuild is cheaper than incremental update");
+                return false;
             }
 
-            progress?.Invoke(
-                $"Applying {upserted.Count} addition(s) and {deleted.Count} deletion(s) for {driveLetter}:…");
+            progress?.Invoke($"Applying {distinctChanges.Count:N0} change(s) for {driveLetter}:…");
 
-            foreach (var rec in deleted)
-            {
-                if (rec.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))
-                    continue;   // nothing under a skipped folder is indexed
-                if (rec.IsDirectory)
-                    RemoveByPathPrefix(char.ToLower(driveLetter) + ":", rec.Name);
-                else
-                    RemoveByName(char.ToLower(driveLetter) + ":", rec.Name);
-            }
+            using (var source = new JournalBatchSource(this, $@"\\.\{char.ToUpperInvariant(driveLetter)}:", () =>
+                   {
+                       var later = new List<LocalFileIndexUsnJournal.ChangeRecord>(LocalFileIndexUsnJournal.ReadChanges(driveLetter, end, out var result));
+                       return result.Ok ? later : throw new InvalidOperationException($"{driveLetter}: the USN journal cannot be read on");
+                   }))
+                plan = LocalFileIndexJournalBatch.Work(char.ToLowerInvariant(driveLetter) + ":", changes, exact, source, scope: null, ct);
 
-            if (upserted.Count > 0)
-            {
-                var frnSet = new HashSet<ulong>();
-                foreach (var rec in upserted) { frnSet.Add(rec.Frn); frnSet.Add(rec.ParentFrn); }
-
-                var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, frnSet, ct);
-                string root  = char.ToUpper(driveLetter) + ":";
-
-                foreach (var rec in upserted)
-                {
-                    if (rec.IsDirectory) continue;
-                    string fullPath = LocalFileIndexMftCrawler.ResolvePath(
-                        rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
-                    if (fullPath != null)
-                        _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
-                }
-            }
-
+            // on the disk before the index's own files: a power cut keeps no order. Files that go with an online-only folder are not found out again: that too.
+            var before = state & ~LocalFileIndexUsnJournal.CursorState.Exact;
+            if (plan.OnlineOnly.Count > 0) before |= LocalFileIndexUsnJournal.CursorState.CrawlDue;
+            if (before != state && !plan.IsEmpty) LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, position, before, toDisk: true);
+            Write(plan, ct);
             return true;
+        }
+
+        /// <summary>
+        /// A per-volume index: applies its volume's journal records (oldest first, to the journal's end) and commits. The index may hold
+        /// some of the changes already (a walk read them, or its last job stopped before it saved how far it came).
+        /// </summary>
+        /// <param name="aliasRoot">"\\?\Volume{...}\": how the stored paths begin.</param>
+        /// <param name="folders">The folders that the index holds (lower case, no trailing separator).</param>
+        /// <param name="readOn">The journal's records after those.</param>
+        /// <param name="walkOwed">Called before anything is written when files go with a folder that is only online now: only the walk tells whether they are there.</param>
+        internal void ApplyVolumeJournalChanges(string aliasRoot, IReadOnlyCollection<string> folders, List<LocalFileIndexUsnJournal.ChangeRecord> changes,
+            Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> readOn, Action walkOwed, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _backgroundWrites);
+            try
+            {
+                string device = aliasRoot.TrimEnd('\\');
+                LocalFileIndexJournalBatch.Plan plan;
+                using (var source = new JournalBatchSource(this, device, readOn))
+                    plan = LocalFileIndexJournalBatch.Work(device.ToLowerInvariant(), changes, exact: false, source, folders, ct);
+                // no walk for these: it lists folders with the same rights
+                foreach (string folder in plan.NotListed)
+                    HandledErrorLog.Report("LocalFileIndex.VolumeJournalChanges", new UnauthorizedAccessException($"{folder} was moved and cannot be listed"));
+                if (plan.IsEmpty) return;   // the writer is closed (and commits) after each job, so it holds nothing from before
+                if (plan.OnlineOnly.Count > 0) walkOwed();
+                Write(plan, ct);
+                _writer.Commit();
+                _view.RefreshBlocking();
+            }
+            finally { Interlocked.Decrement(ref _backgroundWrites); }
+        }
+
+        private void Write(LocalFileIndexJournalBatch.Plan plan, CancellationToken ct)
+        {
+            foreach (string folder in plan.GoneFolders) _writer.DeleteQuery(FolderRangeQuery(folder));
+            foreach (string path in plan.GoneFiles) _writer.DeletePath(path);
+            foreach (string path in plan.Files)
+            {
+                ct.ThrowIfCancellationRequested();
+                _writer.UpdateDocument(path, DocumentParts.Of(path, null));
+            }
+        }
+
+        /// <summary>What <see cref="LocalFileIndexJournalBatch"/> asks: the drive entry by entry, its journal, and the index as of the
+        /// last commit.</summary>
+        private sealed class JournalBatchSource : LocalFileIndexJournalBatch.ISource, IDisposable
+        {
+            private readonly LocalFileIndex _index;
+            private readonly LocalFileIndexNtfsEntries _entries;
+            private readonly Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> _readOn;
+
+            public JournalBatchSource(LocalFileIndex index, string device, Func<IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord>> readOn)
+            {
+                _index = index;
+                _readOn = readOn;
+                _entries = new LocalFileIndexNtfsEntries(device);
+            }
+
+            public void Dispose() => _entries.Dispose();
+
+            public LocalFileIndexJournalBatch.Entry? Now(ulong frn) => _entries.Now(frn);
+
+            public IReadOnlyList<LocalFileIndexJournalBatch.Child> ChildrenNow(ulong folder) => _entries.ChildrenNow(folder);
+
+            public bool IsOnlineOnly(ulong folder) => _entries.IsOnlineOnly(folder);
+
+            public IReadOnlyList<LocalFileIndexUsnJournal.ChangeRecord> ReadOn() => _readOn();
+
+            public bool AnyIndexed(string folder)
+            {
+                using (var found = _index._view.Index.Search(FolderRangeQuery(folder))) return found.Count > 0;
+            }
+
+            public IEnumerable<string> Indexed(string folder)
+            {
+                foreach (var (path, _) in _index.IndexedPathsAndDates(FolderRangeQuery(folder))) yield return path;
+            }
         }
 
         // ── Write ─────────────────────────────────────────────────────────────────
@@ -619,34 +703,6 @@ namespace KitveiHakodesh.Core.LocalFiles
             _writer.Commit();
             _view.RefreshBlocking();
         }
-
-        /// <summary>
-        /// Removes all indexed paths on <paramref name="drive"/> whose filename
-        /// matches <paramref name="name"/> (case-insensitive).
-        /// Used when a file is deleted and we only know its name, not its full path.
-        /// </summary>
-        internal void RemoveByName(string drive, string name)
-            => _writer.DeleteWildcard(RemoveByNamePattern(drive, name));
-
-        /// <summary>The path wildcard of <see cref="RemoveByName"/>: *\name on the drive.
-        /// Backslash is the wildcard ESCAPE character, so every literal separator has to be
-        /// doubled (see the note in Search).</summary>
-        internal static string RemoveByNamePattern(string drive, string name)
-            => drive.ToLowerInvariant() + "*\\\\" + EscapeWildcard(name.ToLowerInvariant());
-
-        /// <summary>
-        /// Removes all indexed paths on <paramref name="drive"/> under a directory
-        /// called <paramref name="dirName"/>. Used when a directory is deleted.
-        /// </summary>
-        internal void RemoveByPathPrefix(string drive, string dirName)
-            => _writer.DeleteWildcard(RemoveByPathPrefixPattern(drive, dirName));
-
-        /// <summary>The path wildcard of <see cref="RemoveByPathPrefix"/>: anything containing
-        /// \dirName\ on the drive. The separators must be doubled — a single trailing "\*" would
-        /// escape the asterisk into a literal '*' and the delete would silently match nothing,
-        /// leaving every file under a deleted directory in the index forever.</summary>
-        internal static string RemoveByPathPrefixPattern(string drive, string dirName)
-            => drive.ToLowerInvariant() + "*\\\\" + EscapeWildcard(dirName.ToLowerInvariant()) + "\\\\*";
 
         /// <summary>
         /// Escapes a literal string for use inside a path wildcard
@@ -1067,7 +1123,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     // is unwatched too, or the idle trimmer would close the index and the
                     // next search would crawl the whole drive again.
                     LocalFileIndexUsnJournal.Cursor cursor;
-                    if (!LocalFileIndexUsnJournal.TryLoadCursor(_indexPath, letter, out cursor))
+                    if (!LocalFileIndexUsnJournal.TryLoadCursor(_indexPath, letter, out cursor, out var state))
                     {
                         _unwatchedDrives.Add(letter);
                         continue;
@@ -1083,7 +1139,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                         continue;
                     }
 
-                    var thread = new Thread(() => LiveUpdateLoop(letter, cursor, ct, onError))
+                    var thread = new Thread(() => LiveUpdateLoop(letter, cursor, state, ct, onError))
                     {
                         IsBackground = true,
                         Name = $"pathindex-live-{char.ToUpper(letter)}",
@@ -1321,8 +1377,8 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// <summary>
         /// The per-drive live-update loop. Blocks on FSCTL_READ_USN_JOURNAL (kernel
         /// wait, zero CPU) until records arrive, then applies the delta. Exits cleanly
-        /// when the CancellationToken is cancelled (which causes the volume handle to
-        /// be closed, unblocking the kernel wait immediately).
+        /// when the CancellationToken is cancelled (which ends the
+        /// wait at once).
         ///
         /// Exits silently (no error callback) when the volume cannot be opened — which
         /// happens when the process is not elevated. <see cref="StartLiveUpdates"/>
@@ -1335,7 +1391,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// <see cref="StartPeriodicRescan"/> for the fallback that bounds staleness.
         /// </summary>
         private void LiveUpdateLoop(
-            char driveLetter, LocalFileIndexUsnJournal.Cursor cursor,
+            char driveLetter, LocalFileIndexUsnJournal.Cursor cursor, LocalFileIndexUsnJournal.CursorState state,
             CancellationToken ct, Action<string, Exception> onError)
         {
             // Probe admin access first. OpenVolume throws when not elevated;
@@ -1348,7 +1404,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     // Block until at least one new record is available on this drive.
                     // LocalFileIndexUsnJournal.WaitForChanges parks the thread in the kernel; when
-                    // the token fires it closes the volume handle to unblock the call.
+                    // the token fires it cancels its request and returns.
                     var waitResult = LocalFileIndexUsnJournal.WaitForChanges(driveLetter, cursor, ct);
                     if (ct.IsCancellationRequested || _liveUpdatesStopped) return;
 
@@ -1379,8 +1435,12 @@ namespace KitveiHakodesh.Core.LocalFiles
                         if (changeList.Count > 0)
                         {
                             bool ok;
+                            LocalFileIndexJournalBatch.Plan plan;
+                            // after a batch that failed, perhaps half written, the index may be further than the cursor
+                            var before = state;
+                            state &= ~LocalFileIndexUsnJournal.CursorState.Exact;
                             Interlocked.Increment(ref _backgroundWrites);
-                            try { ok = ApplyDelta(driveLetter, changeList, readResult.AdvancedCursor); }
+                            try { ok = ApplyDelta(driveLetter, changeList, cursor, readResult.AdvancedCursor, before, out plan, ct); }
                             finally { Interlocked.Decrement(ref _backgroundWrites); }
                             if (!ok)
                             {
@@ -1390,11 +1450,19 @@ namespace KitveiHakodesh.Core.LocalFiles
                                     null);
                                 return;
                             }
+                            state |= LocalFileIndexUsnJournal.CursorState.Exact;
+                            if (plan.NotListed.Count + plan.OnlineOnly.Count > 0)
+                            {
+                                ReportNotListed(driveLetter, plan);
+                                state |= LocalFileIndexUsnJournal.CursorState.CrawlDue;
+                            }
                         }
                     }
 
+                    // Stopped meanwhile (a reset, shutdown): the saved cursor is no longer this thread's to write.
+                    if (ct.IsCancellationRequested || _liveUpdatesStopped) return;
                     cursor = readResult.AdvancedCursor;
-                    LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, cursor);
+                    LocalFileIndexUsnJournal.SaveCursor(_indexPath, driveLetter, cursor, state);
                 }
                 catch (OperationCanceledException)
                 {
@@ -1411,62 +1479,16 @@ namespace KitveiHakodesh.Core.LocalFiles
             }
         }
 
-        /// <summary>
-        /// Apply a delta from the USN journal to the index. Returns false when the
-        /// delta exceeds <see cref="RebuildThresholdFraction"/> of the index size
-        /// (caller should trigger a full rebuild instead).
-        /// </summary>
+        /// <summary>Applies the live updates' journal records and commits; false = too many, a full rebuild is needed.</summary>
         private bool ApplyDelta(
             char driveLetter, List<LocalFileIndexUsnJournal.ChangeRecord> changes,
-            LocalFileIndexUsnJournal.Cursor advancedCursor)
+            LocalFileIndexUsnJournal.Cursor position, LocalFileIndexUsnJournal.Cursor end, LocalFileIndexUsnJournal.CursorState state,
+            out LocalFileIndexJournalBatch.Plan plan, CancellationToken ct)
         {
-            int totalDelta   = changes.Count;
-            int currentCount = Count();
-            if (currentCount > 0 && totalDelta > currentCount * RebuildThresholdFraction)
-                return false; // too large — signal caller to full-rebuild
-
-            var deleted  = new List<LocalFileIndexUsnJournal.ChangeRecord>();
-            var upserted = new List<LocalFileIndexUsnJournal.ChangeRecord>();
-            foreach (var rec in changes)
-            {
-                switch (rec.Reason)
-                {
-                    case LocalFileIndexUsnJournal.ChangeReason.Deleted:
-                    case LocalFileIndexUsnJournal.ChangeReason.RenamedOldName:
-                        deleted.Add(rec);  break;
-                    case LocalFileIndexUsnJournal.ChangeReason.Created:
-                    case LocalFileIndexUsnJournal.ChangeReason.RenamedNewName:
-                        upserted.Add(rec); break;
-                }
-            }
-
-            foreach (var rec in deleted)
-            {
-                if (rec.IsDirectory && LocalFileIndexMftCrawler.IsSkippedDirectoryName(rec.Name))
-                    continue;   // nothing under a skipped folder is indexed
-                if (rec.IsDirectory)
-                    RemoveByPathPrefix(char.ToLower(driveLetter) + ":", rec.Name);
-                else
-                    RemoveByName(char.ToLower(driveLetter) + ":", rec.Name);
-            }
-
-            if (upserted.Count > 0)
-            {
-                var frnSet = new HashSet<ulong>();
-                foreach (var rec in upserted) { frnSet.Add(rec.Frn); frnSet.Add(rec.ParentFrn); }
-
-                var snapshot = LocalFileIndexMftCrawler.SnapshotEntries(driveLetter, frnSet);
-                string root  = char.ToUpper(driveLetter) + ":";
-                foreach (var rec in upserted)
-                {
-                    if (rec.IsDirectory) continue;
-                    string fullPath = LocalFileIndexMftCrawler.ResolvePath(
-                        rec.Frn, rec.Name, rec.ParentFrn, snapshot, root);
-                    if (fullPath != null)
-                        _writer.UpdateDocument(fullPath.ToLowerInvariant(), DocumentParts.Of(fullPath, null));
-                }
-            }
-
+            if (!ApplyJournalChanges(driveLetter, changes, position, end, state, out plan, null, ct)) return false;
+            // Most batches have nothing of the index in them, so no commit. If the index is not known to stand at the position, the
+            // writer may hold what an earlier commit failed with.
+            if (plan.IsEmpty && state.HasFlag(LocalFileIndexUsnJournal.CursorState.Exact)) return true;
             _writer.Commit();
             _view.RefreshBlocking();
             return true;
@@ -1481,8 +1503,8 @@ namespace KitveiHakodesh.Core.LocalFiles
             try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
 
             // Let the live threads see the cancellation and exit before the writer closes, so
-            // none is mid-delta against a disposed writer. Their wait is a kernel call that the
-            // cancellation unblocks at once; the timeout only bounds a thread stuck applying a
+            // none is mid-delta against a disposed writer. Their wait ends at once
+            // with the cancellation; the timeout only bounds a thread stuck applying a
             // large delta (it then fails on the closed writer, and since its cursor was not
             // saved, that delta is simply replayed from the journal by the next Build).
             Thread[] live;
@@ -1497,6 +1519,10 @@ namespace KitveiHakodesh.Core.LocalFiles
             {
                 if (t != Thread.CurrentThread) t.Join(TimeSpan.FromSeconds(2));
             }
+            // The rescan too: it writes the walk state, which a reset empties next.
+            Thread rescan;
+            lock (_rescanLock) rescan = _rescanThread;
+            if (rescan != null && rescan != Thread.CurrentThread) rescan.Join(TimeSpan.FromSeconds(2));
 
             try
             {

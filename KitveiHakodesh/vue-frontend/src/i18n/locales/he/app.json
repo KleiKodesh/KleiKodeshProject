@@ -1,6 +1,12 @@
 {
   "unsavedDesc": "השינויים לא נשמרו ויאבדו אם תסגור.",
+  "replaceRunningTitle": "ההחלפה עדיין רצה",
+  "replaceRunningDesc": "האם לעצור אותה? אם תיעצר, שום דבר לא יוחלף.",
+  "replaceRunningStop": "עצור",
   "unsavedTitle": "שינויים שלא נשמרו",
   "closeWithoutSaving": "אל תשמור",
-  "save": "שמירה"
+  "save": "שמירה",
+  "saveAll": "שמירת הכול",
+  "savingLong": "שמירת הקבצים שלא נשמרו נמשכת מעט יותר מהרגיל...",
+  "revertingLong": "ביטול השינויים שלא נשמרו נמשך מעט יותר מהרגיל..."
 }

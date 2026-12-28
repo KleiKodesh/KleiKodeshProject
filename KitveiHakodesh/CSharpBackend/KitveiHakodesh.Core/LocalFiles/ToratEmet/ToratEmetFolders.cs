@@ -120,6 +120,7 @@ public static class ToratEmetFolders
     private static IEnumerable<string> ReadRegisteredInstallRoots()
     {
         var roots = new List<string>();
+        if (!OperatingSystem.IsWindows()) return roots;      // no registry
         // The user's records come from the bound user's hive (UserProfile.Hive): under a SYSTEM service the process's own HKCU is not theirs.
         foreach (string software in new[] { @"Software", @"Software\WOW6432Node" })
         {

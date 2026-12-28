@@ -77,8 +77,7 @@ export function useBookEditionOpen() {
    * after the reader agreed (the tab patches inside then pass the same guard without asking again).
    */
   function guardOtherPane(open: () => void): boolean {
-    const tab = tabStore.tabs.find((t) => t.id === paneNavigation.activeTabId)
-    const otherId = tab?.splitOf ?? (tab ? tabStore.splitPaneOf(tab.id)?.id : undefined)
+    const otherId = tabStore.otherPaneOf(paneNavigation.activeTabId)
     return !!otherId && tabStore.guardPdfLeave(otherId, open)
   }
 

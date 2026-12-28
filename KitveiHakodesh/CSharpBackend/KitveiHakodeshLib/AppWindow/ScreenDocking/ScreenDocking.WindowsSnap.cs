@@ -242,9 +242,10 @@ namespace KitveiHakodeshLib.AppWindow
         }
 
         /// <summary>The normal place of a minimized window (screen coordinates); false when it comes back maximized.</summary>
+        private const int WPF_RESTORETOMAXIMIZED = 2;
+
         private static bool TryGetPlaceBehindMinimized(IntPtr hwnd, out Rectangle normal)
         {
-            const int WPF_RESTORETOMAXIMIZED = 2;
             normal = Rectangle.Empty;
             var placement = new WINDOWPLACEMENT { length = Marshal.SizeOf(typeof(WINDOWPLACEMENT)) };
             if (!GetWindowPlacement(hwnd, ref placement) || (placement.flags & WPF_RESTORETOMAXIMIZED) != 0) return false;

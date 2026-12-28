@@ -5,6 +5,8 @@ import { t } from '@/i18n'
 import { useTabStore } from '@/stores/tabStore'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { switchWorkspaceAndReload } from '@/stores/switchWorkspaceAndReload'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import type { RecentLocation } from '@/stores/recentLocations'
 import type { Tab } from '@/stores/tabStore'
@@ -21,13 +23,20 @@ import { bookResumePath } from './homeResumePath'
 const MAX_ITEMS = 10
 
 /**
- * The home page history in the taskbar button's right-click menu (desktop app only):
- * the page sends the list to the host whenever it changes (C# TaskbarJumpList), and an
- * item clicked there comes back as 'hostOpenRecentLocation' and opens in a new tab, as a
- * Ctrl+click on its home card does.
+ * Windows draws the workspaces (the menu's tasks) first and gives the history the room that is
+ * left on the screen, so a long list of them must stop somewhere.
+ */
+const MAX_WORKSPACES = 10
+
+/**
+ * The home page history and the workspaces in the taskbar button's right-click menu (desktop
+ * app only): the page sends both to the host whenever they change (C# TaskbarJumpList). A
+ * history item clicked there comes back as 'hostOpenRecentLocation' and opens in a new tab, as
+ * a Ctrl+click on its home card does; a workspace comes back as 'hostSwitchWorkspace'.
  */
 export function installTaskbarJumpList(): void {
   const tabStore = useTabStore()
+  const workspaceStore = useWorkspaceStore()
   const { showRecentlyOpened } = storeToRefs(useSettingsStore())
 
   const items = computed((): TaskbarJumpListItem[] =>
@@ -41,15 +50,27 @@ export function installTaskbarJumpList(): void {
       : [],
   )
 
+  // A single workspace leaves nothing to switch to.
+  const workspaces = computed((): TaskbarJumpListItem[] =>
+    workspaceStore.workspaces.length > 1
+      ? workspaceStore.workspaces.slice(0, MAX_WORKSPACES).map((ws) => ({
+          id: ws.id,
+          title: t('webviewHost.taskbarJumpListWorkspace', { name: ws.name }),
+          description: '',
+          iconKey: 'apps',
+        }))
+      : [],
+  )
+
   // Icon keys already drawn for the host this session: each is drawn at most once, even when
   // saving it failed there (the item then keeps the app icon).
   const iconsSent = new Set<string>()
 
   // Debounced: a visit rewrites the list several times in a row (position, score).
   watchDebounced(
-    () => JSON.stringify(items.value),
+    () => JSON.stringify([items.value, workspaces.value]),
     async () => {
-      const missing = await sendTaskbarJumpList(t('webviewHost.taskbarJumpListCategory'), items.value)
+      const missing = await sendTaskbarJumpList(t('webviewHost.taskbarJumpListCategory'), items.value, workspaces.value)
         .catch((e: unknown) => { console.error('taskbarJumpList: send failed', e); return [] })
       const toDraw = missing.filter((key) => !iconsSent.has(key))
       if (!toDraw.length) return
@@ -62,6 +83,7 @@ export function installTaskbarJumpList(): void {
 
   onWebviewEvent((msg) => {
     if (msg.event === 'hostOpenRecentLocation' && typeof msg.id === 'string') void openRecentLocation(msg.id)
+    if (msg.event === 'hostSwitchWorkspace' && typeof msg.id === 'string') void switchWorkspaceAndReload(msg.id)
   })
 }
 

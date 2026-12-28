@@ -15,6 +15,10 @@ on:
         description: PDFs to generate
         type: string
         default: '48'
+      copies:
+        description: Copies of each PDF (more batches, segments and merges)
+        type: string
+        default: '1'
       rounds:
         description: Rounds (each runs every build once)
         type: string
@@ -42,6 +46,9 @@ jobs:
           python -m pip install --quiet fpdf2
           python KitveiHakodesh/CSharpBackend/Benchmarks/PdfIndexBench/make_pdfs.py "$env:RUNNER_TEMP\pdfs" ${{ inputs.files }} C:/Windows/Fonts/arial.ttf C:/Windows/Fonts/times.ttf C:/Windows/Fonts/verdana.ttf
           if ($LASTEXITCODE) { throw 'make_pdfs.py failed' }
+          foreach ($pdf in @(Get-ChildItem "$env:RUNNER_TEMP\pdfs" -Filter *.pdf)) {
+            for ($c = 1; $c -lt ${{ inputs.copies }}; $c++) { Copy-Item $pdf.FullName "$env:RUNNER_TEMP\pdfs\$($pdf.BaseName)-copy$c.pdf" }
+          }
       - name: Build
         env:
           BEFORE: ${{ inputs.before }}
@@ -64,10 +71,26 @@ jobs:
           foreach ($r in 1..${{ inputs.rounds }}) {
             foreach ($b in $builds) {
               "=== round $r, build $b"
-              $out = & "$env:RUNNER_TEMP\bench-$b\PdfIndexBench.exe" "$env:RUNNER_TEMP\pdfs" "$env:RUNNER_TEMP\work" "$b#$r" 2>&1
+              # the largest each index directory gets on disk while it is built, for either build alike
+              $peak = @{}; $files = @{}
+              $p = Start-Process "$env:RUNNER_TEMP\bench-$b\PdfIndexBench.exe" -ArgumentList "`"$env:RUNNER_TEMP\pdfs`"", "`"$env:RUNNER_TEMP\work`"", "$b#$r" -PassThru -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
+              $null = $p.Handle
+              while (-not $p.HasExited) {
+                foreach ($d in @(Get-ChildItem "$env:RUNNER_TEMP\work" -Directory -Filter "*-$b#$r" -ErrorAction SilentlyContinue)) {
+                  $m = Get-ChildItem $d.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum
+                  if ($m.Sum -gt $peak[$d.Name]) { $peak[$d.Name] = $m.Sum }
+                  if ($m.Count -gt $files[$d.Name]) { $files[$d.Name] = $m.Count }
+                }
+                Start-Sleep -Milliseconds 500
+              }
+              $out = @(Get-Content "$env:RUNNER_TEMP\out.txt") + @(Get-Content "$env:RUNNER_TEMP\err.txt")
               $out | ForEach-Object { "$_" }
-              if ($LASTEXITCODE) { $code = 1; "FAIL $b round $r exited $LASTEXITCODE" }
-              $log["$b#$r"] = @($out | ForEach-Object { "$_" } | Where-Object { $_ -like 'DIGEST *' } | ForEach-Object { ($_ -split ' ')[2,3] -join ' ' })
+              if ($p.ExitCode) { $code = 1; "FAIL $b round $r exited $($p.ExitCode)" }
+              foreach ($d in $peak.Keys) {
+                $end = (Get-ChildItem "$env:RUNNER_TEMP\work\$d" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                "DISK $d peak $([math]::Round($peak[$d] / 1MB, 1)) MB in up to $($files[$d]) files, at the end $([math]::Round($end / 1MB, 1)) MB"
+              }
+              $log["$b#$r"] = @($out | ForEach-Object { "$_" } | Where-Object { $_ -like 'DIGEST *' } | ForEach-Object { ($_ -split ' ')[2,3] -join ' ' } | Select-Object -Unique)
             }
           }
           "=== digests"

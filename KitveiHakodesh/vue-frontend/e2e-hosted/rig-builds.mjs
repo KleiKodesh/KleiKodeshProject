@@ -55,13 +55,13 @@ export function buildHost({ to, config = 'Debug', log }) {
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 }
 
-/** The production build plus the test hooks (VITE_KH_TEST_HOOKS=1). */
-export function buildFrontend({ to, keepsNames = false, log }) {
+/** The production build plus the test hooks (VITE_KH_TEST_HOOKS=1). `stdio`: where what it tells goes. */
+export function buildFrontend({ to, keepsNames = false, log, stdio = 'inherit' }) {
   runStep(log, 'frontend build', process.execPath, [
     path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js'), 'build',
     '--outDir', to, '--emptyOutDir',
     ...(keepsNames ? ['--minify', 'false'] : []),
-  ], { cwd: frontendDir, env: { ...process.env, VITE_KH_TEST_HOOKS: '1' } })
+  ], { cwd: frontendDir, env: { ...process.env, VITE_KH_TEST_HOOKS: '1' }, stdio })
 }
 
 export function publishService({ to, log }) {

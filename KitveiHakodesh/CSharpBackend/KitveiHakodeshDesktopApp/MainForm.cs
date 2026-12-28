@@ -135,12 +135,15 @@ namespace KitveiHakodeshDesktopApp
             HostLink link = HostLink.TryParse(request);
             DailyLearningLink dailyLearning;
             RecentLocationLink recent;
+            WorkspaceLink workspace;
             if (link != null)
                 _viewer.OpenBookFromHost(link);
             else if ((dailyLearning = DailyLearningLink.TryParse(request)) != null)
                 _viewer.OpenDailyLearningFromHost(dailyLearning);
             else if ((recent = RecentLocationLink.TryParse(request)) != null)
                 _viewer.OpenRecentLocationFromHost(recent);
+            else if ((workspace = WorkspaceLink.TryParse(request)) != null)
+                _viewer.SwitchWorkspaceFromHost(workspace);
             else if (System.IO.File.Exists(request))
                 _viewer.OpenFileFromPath(request);
         }

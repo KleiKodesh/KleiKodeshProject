@@ -251,6 +251,18 @@ namespace KitveiHakodeshLib
             else raise();
         }
 
+        /// <summary>
+        /// Set by the host: takes the saved layout of the workspace the page is about to reload into (null when it has
+        /// none: its window opens where the reader is) and gives back that of the windows open now ('swapWindowLayout').
+        /// </summary>
+        public Func<string, string> SwapWindowLayout { get; set; }
+
+        private void HandleSwapWindowLayout(JsonElement root, string id)
+        {
+            string next = root.TryGetProperty("next", out var n) ? n.GetString() : null;
+            RaiseOnUi(() => _bridge.Reply(id, new { current = SwapWindowLayout?.Invoke(string.IsNullOrEmpty(next) ? null : next) ?? "" }));
+        }
+
         private void HandleCaptionAreas(string id)
         {
             List<object> areas;

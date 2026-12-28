@@ -21,6 +21,12 @@ export interface FastDocViewEditResult {
   /** 'undo' of an edit `ofSelection`, 'redo' of a format of one: the selection put back starts here and ends at the caret; none: a bare caret */
   selectionStartBlock?: number | null
   selectionStartOffset?: number | null
+  /** The edit was over cells of a table: the caret goes to `caretOffset` of `caretBlock`, not to the end of what was put in */
+  isOfCells?: boolean
+  /** An edit over cells, or over several paragraphs of one: what it did to the text of its table, one change for each cell in order, all by the text before it (FastDocViewTextChanges) */
+  textChanges?: { offset: number; length: number; text: string; isBehind?: boolean }[] | null
+  /** 'pasteTable': copied cells there was no column for */
+  cellsLeftOut?: number
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -42,6 +48,20 @@ export interface FastDocViewEditResult {
   replaced?: number
   /** What the edit, undo or redo changed: the block ranges, in the order they were made, and what else reads otherwise (empty: nothing) */
   blocksChanged?: FastDocViewBlocksChange[]
+  /** Which headers and footers the sections show may be others now: the sections are read again, no block is drawn otherwise */
+  hasOtherHeaders?: boolean
+  /** The headers and footers whose text changed (their ids), drawn again where they are shown; null: any may have */
+  headerStories?: number[] | null
+  /** 'undo' / 'redo' of which headers are shown, or of a header's text: the body's caret stays, `caretBlock` is a block of the section it was made from */
+  keepsCaret?: boolean
+  /** 'undo' / 'redo' of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset] (the same place twice: a caret) */
+  storySelection?: number[] | null
+  /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
+  hasNoMatchLeft?: boolean
+  /** 'replaceEach' / 'replacePlain': matches left as they were, in locked content controls or over the end of a section; tell the user when > 0 */
+  leftOutMatches?: number
+  /** 'replaceEach' / 'replacePlain': where the places of `keep` are now */
+  kept?: number[] | null
   /** 'paragraph' with indentSteps: the range holds a list item (changed, or at its first / last level already) */
   hasListItem?: boolean
   /** 'deleteBeside': how much text the key took, a character's length; 0: a field that is a range of text alone, or nothing (a cell's edge) */
@@ -91,7 +111,7 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
  * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`. The reason (data `reason`, FastDocView's DocxEditRefusal)
  * is the place's: Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), StyleName (a name taken, or no style's name),
  * NotRectangle and TooManyColumns (table cells), Lists (a damaged numbering part), Other; or the document's, which takes no edit anywhere: ChangedOutside (a big file changed
- * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB). Data `block`: refusedBlock.
+ * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB); or TooMuchPasted (text of too many lines over table cells). Data `block`: refusedBlock.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
@@ -112,17 +132,22 @@ export type FastDocViewEditAction =
   /** steps: how many at once (a step picked in the undo list), one without it */
   | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
-  /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo */
+  /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo. pointIsStart: its caret is its start; over a table's cells a delete and Enter leave the caret there */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
   /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
-  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean; pointIsStart?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the character there, as long as the document says it is. `deletedLength` tells how much text went: 0 for such a field. */
   | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
+  /** isCut: a cut of every cell of a table takes the table (LibreOffice). isCell: the range is one cell, selected as a cell */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean; isCut?: boolean; isCell?: boolean }
+  /** the cells a clipboard begins with, pasted in a table: over its cells from the place on, or over the selected ones (LibreOffice); one undo step. The result says what was left out and what is selected again */
+  | { action: 'pasteTable'; block: number; offset: number; endBlock: number; endOffset: number; table: FastDocViewPastedTable; ofSelection?: boolean; pointIsStart?: boolean }
+  /** a clipboard with a table in it, pasted over the range: paragraphs, and tables that stand as tables where the place is (LibreOffice); one undo step. The result says where the caret is */
+  | { action: 'pasteBlocks'; block: number; offset: number; endBlock: number; endOffset: number; blocks: FastDocViewPastedBlock[]; ofSelection?: boolean; pointIsStart?: boolean }
   /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
   | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
@@ -131,20 +156,20 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
    * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -154,20 +179,28 @@ export type FastDocViewEditAction =
   | ({ action: 'replaceMatches'; block: number; endBlock: number; text: string; occurrence: number } & FastDocViewFindOptions)
   /**
    * the editor's own find / replace (useVsCodeFind): `places` holds four numbers a change - block, offset, end block, end offset -
-   * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step
+   * ascending, as the text was before any of them; `replacements` a text each, or one for all ('\n': a new paragraph); one undo step. `keep`: as in replacePlain
    */
-  | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[] }
+  | { action: 'replaceEach'; block: number; endBlock: number; places: number[]; replacements: string[]; keep?: number[] }
   /**
-   * the editor's own Replace All of a plain text (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from
-   * `offset` of paragraph `block` to `endOffset` of `endBlock` becomes `text` (no line end in it); one undo step
+   * the editor's own Replace All (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from `offset` of paragraph
+   * `block` to `endOffset` of `endBlock` becomes `text` (with `isRegex` its $1, \u and the like are read, as in VS Code; a line end in it starts a new paragraph); one undo step.
+   * `keep`: places (block and offset for each, the ends of the selection) told where they are after it (`kept`).
+   * `stopId`: fastDocViewStop with it stops the search, nothing changed (refused, 'Stopped')
    */
-  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string } & FastDocViewPlainFind)
+  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; keep?: number[]; stopId?: string } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
   | ({ action: 'noteProperties'; noteKind: FastDocViewNoteKind } & FastDocViewNoteKindPropertiesFields)
   /** the note referenced `ordinal`-th in paragraph `block` (body order, both kinds) edited where it is drawn: `noteEdits` in order, one undo step */
   | { action: 'note'; block: number; ordinal: number; noteId: number; noteKind: FastDocViewNoteKind; noteEdits: FastDocViewNoteEdit[] }
+  /** a header, a footer, a different first page, or different odd and even pages put on or off in the section of block `block` (`wholeDocument`: in all), one undo step */
+  | { action: 'headerFooter'; block: number; headerFooter: FastDocViewHeaderFooterSwitch; isOn: boolean; wholeDocument?: boolean }
+  /** Word's Link to Previous: that section shows the header or footer of the section before, or gets a copy of its own */
+  | { action: 'linkHeaderFooter'; block: number; headerFooter: 'header' | 'footer'; headerFooterKind: FastDocViewHeaderFooterKind; isOn: boolean }
+  /** a header or footer edited where a page draws it: `noteEdits` in order, one undo step; `block`: the page's first, where an undo goes back to */
+  | { action: 'headerFooterText'; block: number; partName: string; noteEdits: FastDocViewNoteEdit[] }
   /** that reference deleted, and its note with it */
   | { action: 'deleteNote'; block: number; ordinal: number }
   /** Insert > Table: rows x columns empty cells at `offset` (a paragraph is split there; in a cell: a table in it); caretBlock / caretOffset: its first cell */
@@ -177,15 +210,42 @@ export type FastDocViewEditAction =
   /** the cell at [offset, endOffset) of table `block` made rows x columns cells, its text in the first; several cells are merged first (one undo step) */
   | { action: 'splitCell'; block: number; offset: number; endOffset: number; rows: number; columns: number }
 
-/** An edit inside a note: the body's own, its blocks counting the note's paragraphs from 0 (no lists, styles or tables). */
+/** An edit inside a note, a header or a footer: the body's own, its blocks counting its paragraphs from 0 (no lists, styles or tables). */
 export type FastDocViewNoteEdit =
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] }
+  /** a field in place of [offset, endOffset): one character of the text after it; `fieldResult`: what it shows until it is counted */
+  | { action: 'insertField'; block: number; offset: number; endBlock: number; endOffset: number; fieldCode: string; fieldResult: string }
   | Extract<FastDocViewEditAction, { action: 'format' | 'paragraph' }>
 
 /** insertRowBelow: an empty row like the selection's last one, below it. */
 /** Columns go in the table's own order: in a right-to-left table "before" is at the right. */
 export type FastDocViewTableCommand = 'deleteTable' | 'insertRowBelow' | 'insertRowsAbove' | 'insertRowsBelow'
   | 'insertColumnsBefore' | 'insertColumnsAfter' | 'deleteRows' | 'deleteColumns' | 'mergeCells'
+
+export type FastDocViewHeaderFooterSwitch = 'header' | 'footer' | 'firstPage' | 'oddEven'
+export type FastDocViewHeaderFooterKind = 'default' | 'first' | 'even'
+/** The headers and footers of one section, for the buttons. The lists: the default, first and even header, then the footers. */
+export interface FastDocViewHeaderFooterState {
+  section: number
+  sectionCount: number
+  hasDifferentFirstPage: boolean
+  hasDifferentOddAndEven: boolean
+  /** the story ids shown, the section's own or the one before's; 0: none */
+  shown: number[]
+  isLinked: boolean[]
+}
+/** A document without headers and footers. */
+export const NO_HEADERS_FOOTERS: FastDocViewHeaderFooterState = { section: 0, sectionCount: 1, hasDifferentFirstPage: false, hasDifferentOddAndEven: false, shown: [0, 0, 0, 0, 0, 0], isLinked: [true, true, true, true, true, true] }
+/** The headers and footers of the section holding block `block`. */
+export async function fastDocViewHeaderFooterState(documentId: string, block: number): Promise<FastDocViewHeaderFooterState> {
+  return (await serviceCall<FastDocViewHeaderFooterState>('fastDocViewHeaderFooterState', { documentId, block }))!
+}
+/** A header or footer as it is drawn, to edit in place; its paragraphs' texts as the edit's offsets count them (null: not edited). */
+export interface FastDocViewHeaderFooterText { partName: string; html: string; paragraphs: (string | null)[] }
+export const NO_HEADER_FOOTER_TEXT: FastDocViewHeaderFooterText = { partName: '', html: '', paragraphs: [] }
+export async function fastDocViewHeaderFooterText(documentId: string, id: number): Promise<FastDocViewHeaderFooterText> {
+  return (await serviceCall<FastDocViewHeaderFooterText>('fastDocViewHeaderFooterText', { documentId, id }))!
+}
 
 export type FastDocViewNoteKind = 'footnote' | 'endnote'
 /** Where a note kind's notes go (ST_FtnPos / ST_EdnPos): a footnote's page bottom or below the text, an endnote's section or document end. */
@@ -242,6 +302,20 @@ export interface FastDocViewPastedParagraph {
   listKind?: 'bullet' | 'number'
   listLevel?: number
 }
+
+/**
+ * A copied table, or copied cells of one, its look (omitted: a new table's) as WordprocessingML: `properties` of the table (w:tblPr, its style by its name), of a row (w:trPr) and of a cell
+ * (w:tcPr); `widths` of its columns in twips; `styles`: the w:style elements of its style, for a document that lacks it. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it, it holds nothing. */
+export interface FastDocViewPastedTable {
+  properties?: string
+  widths?: number[]
+  styles?: string[]
+  /** The rows' and cells' own properties, each once: `look` is its place here. */
+  looks?: string[]
+  rows: { before?: number; look?: number; cells: { span?: number; isCovered?: boolean; look?: number; content: FastDocViewPastedBlock[] }[] }[]
+}
+/** A paragraph in a pasted cell, or a table there. */
+export type FastDocViewPastedBlock = { paragraph: FastDocViewPastedParagraph } | { table: FastDocViewPastedTable }
 
 /** A paragraph style a paste brings: its Word name and what of its look differs from Normal's (twips, half-points, RRGGBB; alignment as w:jc). */
 export interface FastDocViewPastedStyle {
@@ -341,8 +415,8 @@ export interface FastDocViewParagraphLooks {
 
 /** In a table: its cell paragraph at `offset`. null: the block has no paragraph to edit (a note drawn after the text). */
 /** `noteOrdinal`: a paragraph of the note referenced there in `block` instead, `offset` its number in the note. */
-export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
-  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset, noteOrdinal })) ?? null
+export async function fastDocViewParagraphLooks(documentId: string, block: number, offset = 0, noteOrdinal = -1, partName?: string): Promise<FastDocViewParagraphLooks | null> {
+  return (await serviceCall<FastDocViewParagraphLooks>('fastDocViewParagraphLooks', { documentId, block, offset, noteOrdinal, partName })) ?? null
 }
 
 /**
@@ -367,7 +441,7 @@ export interface FastDocViewQuickStyle {
 }
 
 export type FastDocViewEditStepKind = 'Other' | 'Typing' | 'Delete' | 'NewParagraph' | 'Paste' | 'Replace' | 'Format' | 'Style' | 'Paragraph'
-  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table'
+  | 'List' | 'Sort' | 'InsertNote' | 'Note' | 'DeleteNote' | 'InsertTable' | 'Table' | 'HeaderFooter'
 /** One undo step: what it did, and for typing the text typed (its start). */
 export interface FastDocViewEditStep { kind: FastDocViewEditStepKind; text: string }
 /** The undo and redo lists, the next step first. */
@@ -428,8 +502,23 @@ export async function moveNotebooks(from: string, to: string): Promise<{ moved: 
   return (await serviceCall<{ moved: number; skipped: number }>('notebooksMoveTo', { from, to }))!
 }
 
+/** Stops what was sent, or is about to be, with this `stopId`: a Replace All (past its search it is made all the same). */
+export async function fastDocViewStop(stopId: string): Promise<void> {
+  await serviceCall('fastDocViewCancelOpen', { openId: stopId })
+}
+/** The Replace Alls stopped and not over yet: one may still wait in the notebook's queue, and the service remembers a stop that comes first for a short time only. */
+const stoppedReplaces = new Set<string>()
+/** Stops a Replace All (fastDocViewStop), also one not sent yet. */
+export async function fastDocViewStopReplace(stopId: string): Promise<void> {
+  stoppedReplaces.add(stopId)
+  await fastDocViewStop(stopId)
+}
 export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditAction): Promise<FastDocViewEditResult> {
-  return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+  const stopId = edit.action === 'replacePlain' ? edit.stopId : undefined
+  try {
+    if (stopId && stoppedReplaces.has(stopId)) await fastDocViewStop(stopId)      // told again just ahead of it: refused as stopped
+    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit }))!
+  } finally { if (stopId) stoppedReplaces.delete(stopId) }
 }
 
 /**
@@ -446,24 +535,44 @@ export async function fastDocViewFind(documentId: string, options: FastDocViewFi
 export interface FastDocViewFindTexts {
   texts: (string | null)[]
   marks: (number[] | null)[]
+  /** What stands at each one's ends (vsCodeFindPlaces.ts EDGES). */
+  edges: number[]
   nextBlock: number
   reachedEnd: boolean
 }
 
 /** One bounded step of the page's own find: the texts of up to `maxBlocks` blocks (the service caps it at 2000) from `fromBlock`; with `containing` only those that have it (case aside). */
 export async function fastDocViewFindTexts(documentId: string, fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts> {
-  return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], nextBlock: -1, reachedEnd: true }
+  return (await serviceCall<FastDocViewFindTexts>('fastDocViewFindTexts', { documentId, fromBlock, maxBlocks, containing })) ?? { texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true }
 }
 
-/** A plain text to find, inside one line; with the case aside only ASCII letters and texts of one case (vsCodeFind.ts `plain`). */
-export interface FastDocViewPlainFind { query: string; matchCase: boolean; wholeWord: boolean }
+/** A text or an expression to find (a text over lines is sent as an expression); a text with the case aside: only ASCII letters and texts of one case (vsCodeFind.ts `inService`). */
+export interface FastDocViewPlainFind {
+  query: string; matchCase: boolean; wholeWord: boolean; isRegex: boolean
+  /** The expression's \p{...} and \P{...}, as written there, and the characters of each: first and last of every range (vsCodeFind.ts propertiesOf). */
+  propertyNames?: string[]; propertyRanges?: number[][]
+}
+/**
+ * `seesLines`: an expression sees what stands before the first place on its line, and past the last; else that part of the text is all there is.
+ * `startBlock`, `startOffset`: for an expression with a line end in it, where the range searched begins, as a step may begin after it; `isGoingOn`: a match ended where the step begins.
+ * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
+ */
+export interface FastDocViewPlainFindMore { seesLines?: boolean; startBlock?: number; startOffset?: number; isGoingOn?: boolean; replaceText?: string; preserveCase?: boolean }
 
-/** The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached. */
-export interface FastDocViewPlainMatches { places: number[]; nextBlock: number }
+/**
+ * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when its time was up before it
+ * got past it (one match may take any time); `nextOffset` not -1: a match ended there, and the next step goes on from it. `lengths` null: all as long as the text;
+ * `ends`: for an expression with a line end in it, block and offset of each match's end.
+ * `refused`: nothing was searched, for the service does not read this expression (the page does).
+ */
+export interface FastDocViewPlainMatches { places: number[]; nextBlock: number; nextOffset?: number; lengths?: number[] | null; ends?: number[] | null; texts?: string[] | null; refused?: 'FindNotRead' | null }
 
-/** One short step of the page's own find for a plain text, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all). */
-export async function fastDocViewFindPlain(documentId: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number): Promise<FastDocViewPlainMatches> {
-  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, ...find, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
+/**
+ * `finder`: who asks, step after step: a slow match is searched on between its steps, until it asks for something else or not at all.
+ * One short step of the page's own find, from `fromOffset` of `fromBlock` to `endOffset` of `endBlock`, at most `limit` matches (the last block's all).
+ */
+export async function fastDocViewFindPlain(documentId: string, finder: string, find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches> {
+  return (await serviceCall<FastDocViewPlainMatches>('fastDocViewFindPlain', { documentId, finder, ...find, ...more, fromBlock, fromOffset, endBlock, endOffset, limit })) ?? { places: [], nextBlock: -1 }
 }
 
 /** Where a find's matches are in the paragraphs `blocks` (the shown rows, 500 at most): the matches fastDocViewFind counts. */
@@ -513,7 +622,7 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
  * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
  * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
+export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 

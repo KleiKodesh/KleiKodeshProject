@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { afterEmptyDrawnPart, alignDrawing, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside } from './notebookDomText'
+import { afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeCaret, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, splitDrawnParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -176,6 +176,15 @@ describe('alignDrawing: a drawing whose fields and links read otherwise in the f
     const at = alignDrawing(drawn('<p>see <a href="#x">link</a></p>'), 'see ')
     expect([at.placeAt(4), at.placeAt(8), at.hasLinkIn(0, Infinity)]).toEqual([4, 4, true])
   })
+  it("a content control's paragraphs and table: as the service counts them", () => {
+    const root = drawn('<p>one</p><p>two</p><table><tbody><tr><td><p>in</p></td></tr></tbody></table><p>last</p>')
+    expect(domText(root)).toBe('one\rtwo\x07in\x07last')
+    for (const [at, text, offset] of [[4, 'two', 0], [9, 'in', 1], [15, 'last', 4]] as const) {
+      const place = domPosition(root, at)!
+      expect([place.node.textContent, place.offset]).toEqual([text, offset])
+      expect(domOffset(root, place.node, place.offset)).toBe(at)
+    }
+  })
   it('cells one by one', () => {
     const root = drawn(`<table><tbody><tr><td><p>ab${FIELD}</p></td><td><p>cd</p></td></tr></tbody></table>`)
     const at = alignDrawing(root, domText(root).replace('ab', 'ab7'))
@@ -240,12 +249,68 @@ describe('a page or column break (one character of the text, as the service coun
   it('the line a page draws for the mark after a break is not text', () => {
     const root = draw('<p>ab<span class="page-break"></span><span class="paged-mark-line">\u200B</span></p>')
     expect(domText(root)).toBe('ab\n')
-    expect(splitDrawnParagraph(root, 1)).toEqual(['<p>a</p>', '<p>b<span class="page-break"></span></p>'])
+    expect(splitDrawnParagraph(root, 1)).toEqual(['<p>a</p>', '<p data-enter-read="always">b<span class="page-break"></span></p>'])
+  })
+
+  it('an Enter: what the paragraph says itself of its page stays with the first half, what its style says does not', () => {
+    const [first, second] = splitDrawnParagraph(draw('<p data-keep-next data-page-break-before data-enter-pagination="keep-next">ab</p>'), 1)!
+    expect(first).toBe('<p data-keep-next="" data-page-break-before="" data-enter-pagination="keep-next">a</p>')
+    expect(second).toBe('<p data-keep-next="">b</p>')
+    expect(isDrawnAsFile(first) && isDrawnAsFile(second)).toBe(true)
+  })
+
+  it('an Enter in a style with contextual spacing: the second half has the space the file gives it, and so has a half of that', () => {
+    const [first, second] = splitDrawnParagraph(draw('<p style="margin-top:10pt;margin-bottom:8pt" data-enter-space="-8pt">abc</p>'), 1)!
+    expect(draw(first).querySelector('p')!.style.marginTop).toBe('10pt')
+    expect(draw(second).querySelector('p')!.style.marginTop).toBe('-8pt')
+    expect(draw(splitDrawnParagraph(draw(second), 1)![1]).querySelector('p')!.style.marginTop).toBe('-8pt')
+    expect(isDrawnAsFile(second)).toBe(true)
+  })
+
+  it('an Enter only the file can draw is one to read again: a box, an empty line after a heading, a break in the paragraph', () => {
+    const isKnown = (html: string, offset: number) => splitDrawnParagraph(draw(html), offset)!.every(isDrawnAsFile)
+    expect(isKnown('<p>ab</p>', 1)).toBe(true)
+    expect(isKnown('<p data-enter-read="always">ab</p>', 1)).toBe(false)
+    expect(isKnown('<h1 data-enter-read="end">ab</h1>', 1)).toBe(true)
+    expect(isKnown('<h1 data-enter-read="end">ab</h1>', 2)).toBe(false)
+    expect(isKnown('<p>ab<span class="page-break"></span>c</p>', 1)).toBe(false)
+  })
+
+  it('an empty half has the line of the run it was cut in: the paragraph has none where its runs carry the heights', () => {
+    const html = '<p style="line-height:0"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
+    for (const [offset, empty] of [[2, 1], [0, 0]] as const) {
+      const halves = splitDrawnParagraph(draw(html), offset)!, line = draw(halves[empty]!).querySelector('p')!
+      expect(line.textContent).toBe('')
+      expect([line.style.lineHeight, line.style.fontSize]).toEqual(['1.2', '20pt'])
+      expect(draw(halves[1 - empty]!).querySelector('p')!.style.lineHeight).toBe('0')
+      expect(halves.every(isDrawnAsFile)).toBe(true)
+    }
+    expect(splitDrawnParagraph(draw('<p style="line-height:0">ab</p>'), 2)!.every(isDrawnAsFile)).toBe(false)
+  })
+
+  it('an empty half typed into: its run carries the line again; text the browser put beside the run keeps the line given', () => {
+    const [, second] = splitDrawnParagraph(draw('<p style="line-height:0"><span style="line-height:1.2;font-size:20pt">ab</span></p>'), 2)!
+    const inRun = draw(second), beside = draw(second)
+    inRun.querySelector('span')!.append('c')
+    beside.querySelector('p')!.append('c')
+    for (const root of [inRun, beside]) takeOwnLineOfTyped(root)
+    expect([inRun, beside].map((root) => root.querySelector('p')!.style.lineHeight)).toEqual(['0', '1.2'])
+  })
+  it('an empty half joined with text again has no line of its own any more: its runs carry it, as in the file', () => {
+    const html = '<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
+    for (const offset of [0, 1, 2]) {
+      const [first, second] = splitDrawnParagraph(draw(html), offset)!
+      const joined = draw(joinDrawnParagraphs(draw(first), draw(second))!).querySelector('p')!
+      expect([joined.textContent, joined.style.lineHeight, joined.style.fontSize, joined.getAttributeNames()]).toEqual(['ab', '0', '11pt', ['style']])
+    }
+    // both halves empty: still a paragraph with no text, with the line it was given
+    const [, empty] = splitDrawnParagraph(draw(html), 2)!, [one, two] = splitDrawnParagraph(draw(empty), 0)!
+    expect(draw(joinDrawnParagraphs(draw(one), draw(two))!).querySelector('p')!.style.lineHeight).toBe('1.2')
   })
 
   it('a break a page before had is one that breaks again in a new drawing', () => {
     const root = draw('<p>ab<span class="page-break paged-break-done"></span>cd</p>')
-    expect(splitDrawnParagraph(root, 4)).toEqual(['<p>ab<span class="page-break"></span>c</p>', '<p>d</p>'])
+    expect(splitDrawnParagraph(root, 4)).toEqual(['<p>ab<span class="page-break"></span>c</p>', '<p data-enter-read="always">d</p>'])
   })
 
   it('a caret after a break that ends the paragraph has a line of its own, counted as nothing', () => {
@@ -291,5 +356,32 @@ describe('a link the file does not count, its page number drawn as a field', () 
     const table = drawn('<table><tbody><tr><td><p>ab</p><p>c</p></td><td><p></p></td></tr></tbody></table>')
     expect([readsAs(readDrawing(table), 'ab\rc\x07'), readsAs(readDrawing(table), 'ab\rc'), readsAs(readDrawing(table), 'a\rbc\x07')]).toEqual([true, false, false])
     expect(drawnTextBeside(readDrawing(table), 'x\ry\x07z')).toBe('ab\rc\x07')
+  })
+})
+
+describe('the empty line after a break that ends the paragraph (a filler, no character)', () => {
+  const LINE = '<br class="last-line">'
+  it('is not text, and a caret after the break stands before it', () => {
+    for (const html of [`<p><span>ab<br>${LINE}</span></p>`, `<p><span>ab<br></span><span class="mark-line">${LINE}</span></p>`]) {
+      const block = root(html), line = block.querySelector('br.last-line')!
+      expect(domText(block)).toBe('ab\n')
+      expect(readDrawing(block)[0]![0]!.text).toBe('ab\n')
+      const place = domPosition(block, 3)!
+      expect(place.node.childNodes[place.offset]).toBe(line)
+      expect(domOffset(block, line.parentNode!, 0 + [...line.parentNode!.childNodes].indexOf(line))).toBe(3)
+      expect(domOffset(block, line.parentNode!, line.parentNode!.childNodes.length)).toBe(3)
+    }
+  })
+  it('stands outside the run of the break only where it is drawn so', () => {
+    const apart = root(`<p><span>ab<br></span><span class="mark-line">${LINE}</span></p>`)
+    expect([2, 3].map((at) => isAfterRunsLastBreak(apart, at))).toEqual([false, true])
+    expect(isAfterRunsLastBreak(root(`<p>ab<br>${LINE}</p>`), 3)).toBe(false)
+  })
+  it('is there after a split, a cut and a join that leave a break last, and nowhere else', () => {
+    expect(splitDrawnParagraph(root('<p>ab<br>cd</p>'), 3)).toEqual([`<p>ab<br>${LINE}</p>`, '<p>cd</p>'])
+    expect(splitDrawnParagraph(root(`<p>ab<br>${LINE}</p>`), 1)).toEqual(['<p>a</p>', `<p>b<br>${LINE}</p>`])
+    expect(cutDrawnParagraphs(root('<p>ab<br>cd</p>'), 3, root('<p>ef</p>'), 2)).toBe(`<p>ab<br>${LINE}</p>`)
+    expect(joinDrawnParagraphs(root(`<p>ab<br><span class="mark-line">${LINE}</span></p>`), root('<p>cd</p>'))).toBe('<p>ab<br>cd</p>')
+    expect(joinDrawnParagraphs(root('<p>ab</p>'), root(`<p>cd<br>${LINE}</p>`))).toBe(`<p>abcd<br>${LINE}</p>`)
   })
 })

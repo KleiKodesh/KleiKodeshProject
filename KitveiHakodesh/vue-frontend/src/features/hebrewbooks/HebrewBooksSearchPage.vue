@@ -7,7 +7,7 @@ import { useIntervalFn, watchDebounced } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
+import { useOpenSearchResult } from '@/composables/useOpenSearchResult'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useTabStore } from '@/stores/tabStore'
 import { searchPageStateId } from '@/stores/tabStatePersistence'
@@ -61,6 +61,7 @@ const { t } = useI18n()
 const paneNavigation = usePaneNavigation()
 const hostWindow = useHostWindow()
 const inSidePanel = useIsInNavSidePanel()
+const { placeFor, openSearchResult } = useOpenSearchResult()
 const tabId = paneNavigation.activeTabId
 const stateId = searchPageStateId('hb', tabId, navigatesDestinationsInPlace)
 const tabStore = useTabStore()
@@ -372,10 +373,14 @@ function bookNumber(path: string): string {
   return name.replace(/\.pdf$/i, '')
 }
 
-/** Opens the book's PDF at the hit page, with the search in its search bar; in the results' own tab (Back returns to them). */
-async function openHit(path: string, page: number, _isNote = false, isPdfPage = false, openInNewTab = false) {
+/** Opens the book's PDF at the hit page, with the search in its search bar, at its place (useOpenSearchResult placeFor). */
+function openHit(path: string, page: number, _isNote = false, isPdfPage = false, openInNewTab = false) {
+  const chosen = placeFor(openInNewTab)
+  const place = inSidePanel && chosen === 'current' ? 'tab' : chosen
+  // The results stay beside the opened book (side panel, split view): the reader keeps working in them.
+  const keepFocus = inSidePanel || place === 'split'
+  let shown = true
   try {
-    openInNewTab = searchResultOpensNewTab(openInNewTab)
     const name = path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
     const title = pathDisplay.titleOf(path, false) || bookNumber(path)
     const searchedAs = folderSearch.searchedWith()
@@ -383,14 +388,11 @@ async function openHit(path: string, page: number, _isNote = false, isPdfPage = 
     const searched = searchedAs?.dt ? { ...searchedAs, query: searchedAs.dt.bookQuery, maxWordDistance: searchedAs.dt.bookDistance } : searchedAs
     const pdf = {
       route: '/pdf-view' as const, title, localFileName: name, localFilePath: path,
-      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: searched ? { ...searched, keepFocus: inSidePanel } : undefined,
+      pdfInitialPage: isPdfPage ? page : 1, pdfInitialSearch: searched ? { ...searched, keepFocus } : undefined,
     }
-    const pdfTabId = inSidePanel || openInNewTab
-      ? paneNavigation.openTab(pdf).id
-      : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)
-    await localFileStore.restoreTab(pdfTabId)
+    shown = openSearchResult(place, pdf, { opened: (id) => void localFileStore.restoreTab(id) })
   } finally {
-    if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
+    if (keepFocus && shown) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
   }
 }
 

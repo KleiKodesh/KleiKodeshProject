@@ -1,4 +1,4 @@
-import type { FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewPastedBlock, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -30,8 +30,12 @@ export interface FastDocViewEditingSession {
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
   knownText(block: number): string | undefined
   save(): Promise<void>
+  /** Every edit made is in the file and no save runs (the live tests read the file then). */
+  isSaved?(): boolean
   /** Typing drawn outside the page's own element (a note's field) and not sent yet; `composing`: an IME holds it. */
   noteTyped?(composing: boolean): void
+  /** Inputs wait in the editor, or are being made (a key pressed before its caret landed), and are given to no edit yet; or none does any more. */
+  inputsWait?(areWaiting: boolean): void
   /** No input now (the file is being written under another name). Reactive. */
   isLocked?(): boolean
   /** Draws every view from the file again (after a drawn edit failed, an IME changed the DOM). */
@@ -44,8 +48,12 @@ export interface FastDocViewEditingSession {
   noteText(block: number, ordinal: number): Promise<FastDocViewNoteText>
   /** The footnote and endnote properties (Word's "Footnote and Endnote" dialog), after the edits queued before. */
   noteProperties?(): Promise<FastDocViewNoteProperties>
-  /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; with `noteOrdinal` paragraph `offset` of that note of `block`; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
-  paragraphLooks?(block: number, offset?: number, noteOrdinal?: number): Promise<FastDocViewParagraphLooks | null>
+  /** The headers and footers of the section holding block `block` (the buttons), after the edits queued before. */
+  headerFooterState?(block: number): Promise<FastDocViewHeaderFooterState>
+  /** The header or footer `id` as it is edited in place, after the edits queued before. */
+  headerFooterText?(id: number): Promise<FastDocViewHeaderFooterText>
+  /** Paragraph `block`'s resolved look (in a table: its cell paragraph at `offset`; with `noteOrdinal` paragraph `offset` of that note of `block`, with `partName` of that header or footer; Home > Paragraph's lit buttons, the Paragraph dialog), after the edits queued before. */
+  paragraphLooks?(block: number, offset?: number, noteOrdinal?: number, partName?: string): Promise<FastDocViewParagraphLooks | null>
   /** Home > Styles' gallery (the document's Quick Styles), after the edits queued before; null before the notebook is made. */
   quickStyles?(): Promise<FastDocViewQuickStyle[] | null>
   /** The undo and redo steps (the ribbon's drop-downs), after the edits queued before. */
@@ -54,8 +62,8 @@ export interface FastDocViewEditingSession {
   find?(options: FastDocViewFindOptions, fromBlock: number, maxBlocks: number): Promise<FastDocViewSearchStep>
   /** Where the find's matches are in the paragraphs `blocks` (the shown ones), queued as `find`. */
   findPlaces?(options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]>
-  /** One short step of the page's own find for a plain text, searched in the service (fastDocViewFindPlain). */
-  findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number): Promise<FastDocViewPlainMatches>
+  /** One short step of the page's own find, searched in the service (fastDocViewFindPlain). */
+  findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches>
   /** Consecutive blocks' texts for the editor's own find (useVsCodeFind), queued as `find`. */
   findTexts?(fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts>
   /** Resolves once every edit queued before is made and its change told to the page. */
@@ -76,12 +84,26 @@ export interface FastDocViewEditingSession {
   openFailed?(): void
 }
 
+/** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table; the one that is asked for is made. */
+export interface FastDocViewPastedTables { blocks: () => FastDocViewPastedBlock[]; cells?: () => FastDocViewPastedTable }
+
+/** A paste that was made. */
+export interface FastDocViewPasteMade {
+  /** What it was put over. */
+  over: [{ block: number; offset: number }, { block: number; offset: number }]
+  /** It went in as cells of a table; `cellsLeftOut`: those there was no column for. */
+  isOfCells?: boolean
+  cellsLeftOut?: number
+}
+
 export interface FastDocViewEditorHooks {
   shapeOf: (action: FastDocViewEditAction) => { before: number; last: number }
   beforeRedraw: () => void
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
+  /** Inputs wait in the editor or are being made (a key pressed before the caret landed, Bold behind it): the owner has not been given their edits. */
+  isBusy?: () => boolean
 }
 
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */
@@ -91,6 +113,8 @@ export class FastDocViewTextChanged extends Error {}
 export class RefusedEdit extends Error {}
 /** Its place was read from a row that does not show the file's text yet. */
 export class RefusedAsNotDrawn extends RefusedEdit {}
+/** The text at its place changed since it was asked for (another window's edit or undo, the file opened again), so the place is lost: it is not made anywhere. */
+export class RefusedAsChanged extends RefusedEdit {}
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}

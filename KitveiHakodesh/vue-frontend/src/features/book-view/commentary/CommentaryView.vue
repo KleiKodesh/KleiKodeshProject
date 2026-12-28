@@ -1151,7 +1151,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
             v-if="scrollerStart"
             :key="scrollerGeneration"
             ref="windowedScroller"
-            class="scroller"
+            class="scroller reading-scroller"
             :count="rowCount"
             :end-padding-em="1"
             :initial-index="scrollerStart.index"
@@ -1313,6 +1313,10 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
   width: var(--sticky-header-w, 100%);
   z-index: 2;
   user-select: none;
+}
+/* Hidden scrollbars: moves with the list under it (main.css .reading-scroller). */
+:root.scrollbars-hidden .sticky-group-header {
+  margin-inline-start: var(--hidden-scrollbar-shift, 0px);
 }
 /* The bar always stays above the pinned header. */
 .scroller-host :deep(.windowed-scroller-main-bar) {

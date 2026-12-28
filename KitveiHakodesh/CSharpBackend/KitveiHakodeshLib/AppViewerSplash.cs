@@ -173,11 +173,15 @@ namespace KitveiHakodeshLib
         /// </summary>
         public event EventHandler ContentReady;
 
+        /// <summary>As <see cref="ContentReady"/>, for every load of the page: again after each reload.</summary>
+        public event EventHandler PageDrawn;
+
         /// <summary>True once <see cref="ContentReady"/> was raised.</summary>
         public bool IsContentReady { get; private set; }
 
         private void OnContentReady()
         {
+            PageDrawn?.Invoke(this, EventArgs.Empty);
             if (IsContentReady) return;
             IsContentReady = true;
             ContentReady?.Invoke(this, EventArgs.Empty);

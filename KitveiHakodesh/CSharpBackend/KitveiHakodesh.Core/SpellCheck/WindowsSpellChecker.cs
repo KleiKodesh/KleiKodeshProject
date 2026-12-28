@@ -67,6 +67,7 @@ public static unsafe class WindowsSpellChecker
 
     /// <summary>Runs `work` here when this thread is in the MTA, else on a thread-pool thread (never an STA) and waits.</summary>
     static T OnMtaThread<T>(Func<T> work) =>
+        !OperatingSystem.IsWindows() ? throw new SpellCheckLanguageNotSupportedException("There is no spell checking dictionary here: it is Windows' own, and this is not Windows.") :
         EnsureThreadInMta() ? work() : Task.Run(() => { if (!EnsureThreadInMta()) throw new InvalidOperationException("Windows spell checker: no MTA thread."); return work(); }).GetAwaiter().GetResult();
 
     /// <summary>The checker for `language`; throws when Windows has no dictionary for it.</summary>

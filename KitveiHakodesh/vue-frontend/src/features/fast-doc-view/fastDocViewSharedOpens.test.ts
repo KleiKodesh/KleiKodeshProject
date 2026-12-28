@@ -333,10 +333,10 @@ describe('fastDocViewSharedOpens', () => {
   it('the cache splice renumbers the blocks after an edit and keeps the changed ones shown', () => {
     const cache = new FastDocViewBlockCache<{ index: number; html: string }>(100)
     cache.store([0, 1, 2, 3, 4].map((index) => ({ index, html: `b${index}` })), [0, 5])
-    cache.splice(1, 1, 2, (block, index) => ({ ...block, index }))     // an Enter in block 1
+    cache.splice(1, 1, 2)     // an Enter in block 1
     expect([0, 1, 2, 3, 4, 5].map((index) => cache.get(index)?.html)).toEqual(['b0', 'b1', undefined, 'b2', 'b3', 'b4'])
     expect(cache.isFresh(1)).toBe(false)
-    cache.splice(0, 3, 0, (block, index) => ({ ...block, index }))     // a delete over blocks 0-3
+    cache.splice(0, 3, 0)     // a delete over blocks 0-3
     expect([0, 1, 2, 3].map((index) => cache.get(index)?.html)).toEqual(['b0', 'b3', 'b4', undefined])
   })
 

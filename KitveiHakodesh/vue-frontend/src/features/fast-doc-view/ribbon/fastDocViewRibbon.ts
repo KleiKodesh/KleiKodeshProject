@@ -11,6 +11,7 @@
  * ribbon-field, active), Fluent (MS Office) icons from @iconify-prerendered/vue-fluent, menus by useRibbonMenu, the window
  * by useHostWindow. Two rows at most; the less used controls inside <RibbonOverflow> (ribbonOverflow.ts), for narrow windows. Strings in both locales (he + en); keys in shortcutRegistry.ts, scope docEditing.
  */
+import type { HeaderField } from '../fastDocViewHeaderFields'
 import { computed, inject, markRaw, provide, ref, shallowRef, type Component, type InjectionKey, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -20,10 +21,11 @@ import type { FastDocViewFormatting } from '../useFastDocViewFormatting'
 import type { FastDocViewClipboard } from '../useFastDocViewClipboard'
 import type { FastDocViewParagraph } from '../useFastDocViewParagraph'
 import type { FastDocViewStyles } from '../useFastDocViewStyles'
-import type { FastDocViewEditHistory, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditHistory, FastDocViewHeaderFooterState, FastDocViewHeaderFooterSwitch, FastDocViewTableCommand } from '@/webview-host/notebooksApi'
 
 /** Word's tabs, in Word's order (cut, copy, paste and select all are in the text's right-click menu). A tab shows once a group is on it ('view': once the page has its reading toolbar, drawn there). */
-export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view'] as const
+/** `headerFooter`: only while a header or footer is typed in. */
+export const RIBBON_TABS = ['home', 'insert', 'layout', 'references', 'review', 'view', 'headerFooter'] as const
 export type RibbonTabId = (typeof RIBBON_TABS)[number]
 
 /**
@@ -87,6 +89,29 @@ export interface FastDocViewRibbonContext {
   styles: FastDocViewStyles | null
   /** Insert > Table: a table at the caret, commands on the table the selection is in. */
   table: FastDocViewRibbonTable | null
+  /** Insert > Header, Footer. */
+  headers?: FastDocViewRibbonHeaders | null
+}
+
+export interface FastDocViewRibbonHeaders {
+  /** The block the caret is in, or the first of the page whose header is typed in: its section is the one shown and changed. */
+  place(): number
+  current(place: number): Promise<FastDocViewHeaderFooterState>
+  /** Put on or off in the place's section, or in every one; one undo step. */
+  switch(which: FastDocViewHeaderFooterSwitch, isOn: boolean, wholeDocument: boolean, place: number): void
+  /** The Header & Footer tab: what acts on the header or footer typed in (none over a notebook not made yet). */
+  typed?: {
+    edited: Readonly<Ref<{ kind: 'header' | 'footer' } | null>>
+    /** Counts the changes of the document's headers and footers. */
+    version: Readonly<Ref<number>>
+    insertField(field: HeaderField): void
+    /** It shows the one of the section before. */
+    isLinked(state: FastDocViewHeaderFooterState): boolean
+    toggleLink(): void
+    /** From the page's header to its footer, or back; one it does not have is put on. */
+    goToOther(): void
+    close(): void
+  }
 }
 
 export interface FastDocViewRibbonTable {

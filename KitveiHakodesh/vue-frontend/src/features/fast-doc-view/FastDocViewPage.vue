@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { fastDocViewEdit, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { fastDocViewEdit, fastDocViewStopReplace, refusedBlock, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { applyRevealScroll, futureScrollTop, lineHeightOf, revealScroll } from './fastDocViewReveal'
+import { applyRevealScroll, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
 import { useWorkspaceDisplayRef } from '@/composables/useWorkspaceDisplayRef'
@@ -55,9 +55,13 @@ import FastDocViewPasteOptions from './FastDocViewPasteOptions.vue'
 import FastDocViewDetailsDialog from './FastDocViewDetailsDialog.vue'
 import FastDocViewInlineNoteEditor from './FastDocViewInlineNoteEditor.vue'
 import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
-import type { NoteContent } from './useFastDocViewNoteField'
+import type { NoteContent, NoteRange } from './useFastDocViewNoteField'
 import { moveNotes } from './fastDocViewEditReach'
-import type { FastDocViewNoteEdit, FastDocViewNoteKind } from '@/webview-host/notebooksApi'
+import FastDocViewHeaderControls from './FastDocViewHeaderControls.vue'
+import { drawnCaretBox } from './fastDocViewCaretLines'
+import { drawnStory, isStory, marginAt, nearestIn, pageTextEdge, STORY_KINDS, storyLabel, storyOfPage, storySlot, type EditedStory, type HeaderOrFooter } from './fastDocViewStories'
+import { headerField, type HeaderField } from './fastDocViewHeaderFields'
+import { NO_HEADERS_FOOTERS, type FastDocViewEditResult, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterSwitch, type FastDocViewNoteEdit, type FastDocViewNoteKind } from '@/webview-host/notebooksApi'
 import FastDocViewToc, { type FastDocViewTocState } from './FastDocViewToc.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useWindowedRowLanding } from '@/composables/useWindowedRowLanding'
@@ -100,7 +104,7 @@ import { useReadAloudHighlight } from '@/composables/readAloud/useReadAloudHighl
 import { FastDocViewTextChanged, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { BLOCK_ROW, blockNoteReferences, rowBlock } from './fastDocViewEditableParts'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
-import { documentRefusal, editRefusalReason } from './fastDocViewRefusals'
+import { documentRefusal, editRefusalReason, isNotRead, isStopped } from './fastDocViewRefusals'
 import { editorInlineCompletionTarget, noteInlineCompletionTarget, useFastDocViewInlineCompletion } from './useFastDocViewInlineCompletion'
 import DocumentCommentaryShell from '@/features/book-view/commentary/DocumentCommentaryShell.vue'
 import { useFastDocViewPagedEditing } from './useFastDocViewPagedEditing'
@@ -173,7 +177,9 @@ const pagedEditing = props.editing ? useFastDocViewPagedEditing({
   host: pagedHostElement,
   editor: () => editor,
   pages: () => pagesView.value ? pagedView.value : null,
+  blockHtml: (index) => fastDocument.blockAt(index)?.html,
   onBlocksChanged: fastDocument.onBlocksChanged,
+  isFileBehind: () => fastDocument.unacknowledgedDraws() > 0,
 }) : null
 if (props.editing) {
   editor = useFastDocViewEditor({
@@ -183,11 +189,11 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     renumbered: (index) => pagesView.value ? pagedEditing?.renumbered(index) ?? null : null,
-    isShownAt: (node, offset) => !pagesView.value || (pagedEditing?.isShownAt(node, offset) ?? true),
+    isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
-      if (pagesView.value) void pagedView.value?.revealBlock(index, offset)
-      else windowedScroller.value?.revealIndex(index)
+      if (pagesView.value) return pagedView.value?.revealBlock(index, offset && pagedEditing?.pageOffset(index, offset), offset === undefined ? undefined : (page) => pagedEditing?.sideOf(page, index, offset) ?? null)
+      windowedScroller.value?.revealIndex(index)
     },
     scrollToIndex: (index, align) => {
       Promise.resolve(pagesView.value ? jumpInPages(index) : jumpInText(index, { align }))
@@ -195,6 +201,7 @@ if (props.editing) {
     },
     viewSent: () => viewSent,
     beforeFlush: () => inlineNoteEditor.value?.model.sendNow(),
+    headersUndone: (undone) => { headersUndone(undone).catch(logged('FastDocViewPage: to the header undone')) },
   })
 }
 // Library quotes as ghost text in the line (VS Code's inline completions), in the text and in a note typed where it stands;
@@ -230,7 +237,7 @@ const paragraph = typing ? useFastDocViewParagraph({
   looksOf: props.editing?.paragraphLooks ? (block, offset) => {
     if (block < 0) {
       const note = noteEditing.value
-      return note ? props.editing!.paragraphLooks!(note.block, noteParagraphOf(block), note.ordinal) : Promise.resolve(null)
+      return note ? props.editing!.paragraphLooks!(note.block, noteParagraphOf(block), isStory(note) ? undefined : note.ordinal, isStory(note) ? note.partName : undefined) : Promise.resolve(null)
     }
     if (block >= fastDocument.blockCount.value) return Promise.resolve(null)
     const kind = fastDocument.isBlockFresh(block) ? fastDocument.blockAt(block)?.kind : undefined
@@ -426,6 +433,9 @@ const documentFontPx = computed(() => {
   const points = match ? Number(match[1]) : 12
   return (points > 0 ? points : 12) * (96 / 72)
 })
+const READING_COLUMN = { '--fast-doc-view-column-max-width': 'var(--lines-content-max-width, none)' }
+/** One object for each width in the document, at this scale: a new one for each row would draw every row again with each edit. */
+const columnStyles = computed(() => { void textScale.value; return new Map<number, Record<string, string>>() })
 /** The column style of block `index`: its section's width (twips / 15 = CSS px at 96 dpi) at the text's scale. */
 function blockColumnStyle(index: number): Record<string, string> | undefined {
   // The document's own text width is the only margin (plus the page's fixed gutter); the book
@@ -435,9 +445,13 @@ function blockColumnStyle(index: number): Record<string, string> | undefined {
   // A file with no page width of its own (.txt, a web archive without one) takes the book view's
   // reading-column width too, instead of the whole pane.
   const twips = settingsStore.fastDocViewIgnoreMargins ? undefined : fastDocument.textWidthTwipsAt(index)
-  if (twips == null) return { '--fast-doc-view-column-max-width': 'var(--lines-content-max-width, none)' }
-  const widthPx = (twips / 15) * textScale.value
-  return { '--fast-doc-view-column-max-width': `calc(${widthPx.toFixed(1)}px + 2 * var(--fast-doc-view-column-padding))` }
+  if (twips == null) return READING_COLUMN
+  let style = columnStyles.value.get(twips)
+  if (!style) {
+    style = { '--fast-doc-view-column-max-width': `calc(${((twips / 15) * textScale.value).toFixed(1)}px + 2 * var(--fast-doc-view-column-padding))` }
+    columnStyles.value.set(twips, style)
+  }
+  return style
 }
 /**
  * How much larger than the document's own sizes its text is shown. The library writes Word's
@@ -567,7 +581,32 @@ function openSearch() {
   searchKeepsFocus.value = false
   searchVisible.value = true
 }
+/** Closed after a replace: the focus stays where the user has put it meanwhile. */
+function closeSearchAfter() {
+  const { activeElement, body } = hostWindow.document
+  const isHere = !activeElement || activeElement === body || !!vsCodeFindBar.value?.contains(activeElement) || !!editingHost.value?.contains(activeElement)
+  closeSearch()
+  if (!isHere) (activeElement as HTMLElement).focus({ preventScroll: true })
+}
+/** What was asked while a replace runs comes after it, as in VS Code, whose window handles nothing meanwhile. True: it waits. */
+const askedMeanwhile = new Map<string, () => void>()
+let isAskedWaiting = false
+function waitsForReplace(what: string, run: () => void): boolean {
+  const running = vsCodeFind?.runningReplace.value
+  if (!running) return false
+  const isFirst = askedMeanwhile.size === 0 && !isAskedWaiting
+  isAskedWaiting = true
+  askedMeanwhile.set(what, run)
+  if (isFirst) void running.over.then(() => {
+    isAskedWaiting = false
+    const later = [...askedMeanwhile.values()]
+    askedMeanwhile.clear()
+    for (const one of later) one()
+  })
+  return true
+}
 function closeSearch() {
+  if (waitsForReplace('close', closeSearchAfter)) return
   searchVisible.value = false
   if (findReplace) findReplace.replaceVisible.value = false      // opened again for a search: the search field alone
   vsCodeFind?.close()
@@ -760,16 +799,14 @@ function editingHostElementOf(block: number): HTMLElement | null {
   return scrollerElement.value?.querySelector<HTMLElement>(`[data-index="${block}"]`) ?? null
 }
 /**
- * VS Code's revealRangeInCenterIfOutsideViewport (ScrollType.Smooth) for a match's places (viewLines.ts, read from main):
+ * VS Code's revealRangeInCenterIfOutsideViewport for a match's places (viewLines.ts, read from main):
  * - _computeScrollTopToRevealRange, VerticalRevealType.CenterIfOutsideViewport: the box is the whole lines of the range
  *   (rule a: the blocks' rows); no scroll when it lies inside the viewport, else its middle goes to the viewport's middle.
  *   A block box taller than the viewport: VS Code's lines are wrapped view lines, never that tall, so the match's own rect
  *   is the box (inside: no scroll); a match rect taller than the viewport goes to its top (newScrollTop = boxStartY).
  * - Padding 0: paddingTop is max(cursorSurroundingLines, sticky lines) lines; cursorSurroundingLines is 0 by default and
  *   there is no sticky scroll here.
- * - The future viewport (getFutureViewport: a smooth scroll's target) is the base.
- * - onRevealRangeRequest: scrollTopDelta <= lineHeight scrolls with ScrollType.Immediate, else as asked (smooth):
- *   revealScroll / applyRevealScroll (fastDocViewReveal.ts).
+ * - At once: its smooth scroll takes no time by default (applyRevealScroll, fastDocViewReveal.ts).
  * The find widget overlays the text and is not taken off the viewport (findWidget.ts adds a view zone above line 1 only).
  */
 function revealInCenterIfOutsideViewport(places: [{ block: number; offset: number }, { block: number; offset: number }]) {
@@ -792,11 +829,8 @@ function revealInCenterIfOutsideViewport(places: [{ block: number; offset: numbe
     const rect = range.getBoundingClientRect()
     return rect.height ? { top: rect.top, bottom: rect.bottom } : null
   }
-  // from the future viewport (a smooth reveal still running: its target), as viewLayout.ts getFutureViewport
-  const ahead = futureScrollTop(viewport) - viewport.scrollTop
-  const future = (span: { top: number; bottom: number }) => ({ top: span.top - ahead, bottom: span.bottom - ahead })
-  const delta = revealScroll({ top: view.top, bottom: view.bottom }, future(box), () => { const rect = matchRect(); return rect && future(rect) })
-  if (delta !== null) applyRevealScroll(viewport, delta, lineHeightOf(root))
+  const delta = revealScroll({ top: view.top, bottom: view.bottom }, box, matchRect)
+  if (delta !== null) applyRevealScroll(viewport, delta)
 }
 /** A block's HTML with the search query's matches marked (only while searching, only rendered blocks). */
 // Pictures: the block HTML names them by id; their sources come one by one, for the shown blocks only.
@@ -825,7 +859,19 @@ const { blockHtml } = useFastDocViewBlockHtml({
 
 onMounted(async () => {
   scrollerElement.value = windowedScroller.value?.scrollerElement ?? null
-  const saved = await tabStore.getTabViewState(tabId)
+  // Opened from a folder search's hit: its place and query become this file's saved state, over what this tab kept before.
+  const hit = paneNavigation.activeTab.fastDocViewInitialHit
+  const hitState = hit && {
+    fastDocViewFile: filePath ?? undefined, fastDocViewPositionFile: undefined, fastDocViewToc: undefined, fastDocViewPendingBookmark: undefined,
+    fastDocViewBlockIndex: hit.blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: undefined, fastDocViewPagesView: false,
+    fastDocViewPendingSearch: hit.search,
+  }
+  if (hitState) {
+    tabStore.updateTabWithoutHistory(tabId, { fastDocViewInitialHit: undefined })
+    void patchTabState(hitState)
+  }
+  const stored = await tabStore.getTabViewState(tabId)
+  const saved = hitState ? { ...stored, ...hitState } : stored
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
   if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
@@ -1056,7 +1102,15 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
-  replace: (action, opens) => editor!.replaceMatches(action, opens),
+  replace: async (action, opens) => {
+    const result = await editor!.replaceMatches(action, opens)
+    if (result.leftOutMatches) showToast(t('fastDocView.findReplace.leftOut', { count: result.leftOutMatches }), { duration: 6000 })
+    return result
+  },
+  stopReplace: fastDocViewStopReplace,
+  isStopped,
+  isNotRead,
+  onStopped: () => showToast(t('fastDocView.findReplace.stopped'), { duration: 6000 }),
   refusedBlock,
   opens: () => props.editing?.opens?.() ?? 0,
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
@@ -1070,6 +1124,8 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
       : t(error instanceof FastDocViewTextChanged ? 'notebooks.textChanged' : 'fastDocView.findReplace.failed')), { variant: 'error', duration: 6000 })
   },
 }) : null
+// leaving the page or closing it waits for a replace (tabStore.ts); one sent is the document's edit, and stays listed when the page goes
+watch(() => vsCodeFind?.runningReplace.value, (running) => { if (running) useBookViewStore().noteRunningReplace(tabId, running) }, { flush: 'sync' })
 useEventListener(editingHost, 'focusin', () => vsCodeFind?.dropMove())
 useEventListener(editingHost, 'wheel', () => { viewSent++ }, { passive: true })
 const vsCodeFindBar = ref<InstanceType<typeof VsCodeFindBar> | null>(null)
@@ -1089,6 +1145,7 @@ useEventListener(() => hostWindow.document, 'selectionchange', () => {
 function openVsCodeFind(kind: 'find' | 'replace') {
   if (!vsCodeFind || !editor) return
   leaveNoteForFind()
+  askedMeanwhile.delete('close')      // asked for again: the close that waits for a replace is taken back
   const isFresh = !vsCodeFindShown.value
   const held = editor.holdSelection()
   const wasFindFocused = vsCodeFindBar.value?.isFindFocused() ?? false
@@ -1161,9 +1218,12 @@ function openReplace() {
     if (search.query.value.trim()) replaceInputRef.value?.focus()
   })
 }
+function searchNotesInstead() {
+  if (!waitsForReplace('notes', searchNotesInstead)) searchMode.value = `commentary-${notesSearchSlot.value}`
+}
 /** The search button: opens the find bar, or closes it (its replace row is opened inside it, or by Ctrl+H). */
 function toggleSearchBar() {
-  if (searchVisible.value) closeSearch()
+  if (searchVisible.value && !askedMeanwhile.has('close')) closeSearch()
   else openSearch()
 }
 /** Undo and redo in the ribbon's tab strip, and the caret kept over a dialog. */
@@ -1188,8 +1248,71 @@ const ribbonTable = typing ? { insert: typing.insertTable, command: typing.apply
 const notebookDelete = useNotebookDelete()
 /** A file of the user's own being edited: Save and Save As in the File menu. */
 const fileSaving = useFileSaving()
+/** Counts the changes of the document's headers and footers. */
+const headersVersion = ref(0)
+/** The header or footer typed in. */
+const editedStory = (): EditedStory | null => { const one = noteEditing.value; return one && isStory(one) ? one : null }
+const headersOf = (block: number) => props.editing?.headerFooterState?.(block) ?? Promise.resolve(NO_HEADERS_FOOTERS)
+/** The page the caret is on; null: not drawn. */
+function pageOfCaret(): HTMLElement | null {
+  const one = editedStory()
+  if (one) return one.page
+  const block = editor?.caretOrLast()?.block
+  return block === undefined ? null : pagedHostElement.value?.querySelector<HTMLElement>(`.paged-block[data-block="${block}"]`)?.closest<HTMLElement>('.paged-page') ?? null
+}
+/** Insert > Header, Footer and the Header & Footer tab. */
+const ribbonHeaders = editor ? {
+  place: () => editedStory()?.block ?? editor.caretOrLast()?.block ?? Math.max(0, firstVisibleIndex.value),
+  current: headersOf,
+  switch: (which: FastDocViewHeaderFooterSwitch, isOn: boolean, wholeDocument: boolean, place: number) => {
+    void switchHeaders(which, isOn, wholeDocument, place, pageOfCaret()).catch(logged('FastDocViewPage: a header or footer switched'))
+  },
+  typed: {
+    edited: computed(() => { const one = editedStory(); return one && { kind: one.kind } }),
+    version: headersVersion,
+    insertField: (field: HeaderField) => {
+      const model = inlineNoteEditor.value?.model, { code, result } = headerField(field, locale.value)
+      if (editedStory()) model?.insertField(model.selection(), code, result)
+    },
+    isLinked: (state: FastDocViewHeaderFooterState) => { const one = editedStory(); return !!one && state.isLinked[storySlot(one.kind, one.noteId, state)] === true },
+    toggleLink: () => { toggleStoryLink().catch(logged('FastDocViewPage: a header linked to the section before')) },
+    goToOther: () => {
+      const one = editedStory(), kind = one?.kind === 'header' ? 'footer' : 'header'
+      if (one && !(one.page && openStoryOfPage(one.page, kind))) ribbonHeaders?.switch(kind, true, false, one.block)
+    },
+    close: () => { if (editedStory()) closeNoteEditor() },
+  },
+} : null
+/**
+ * One put on is typed in at once, on the page it was put on from or the nearest that shows it; taken out, the view stays where it is and a header typed in is
+ * left first: wrtsh1.cxx SwWrtShell::ChangeHeaderOrFooter (SetCursorInHdFt; ToggleHeaderFooterEdit, LockView).
+ */
+async function switchHeaders(which: FastDocViewHeaderFooterSwitch, isOn: boolean, wholeDocument: boolean, place: number, page: HTMLElement | null): Promise<void> {
+  const entries = findEntries, one = editedStory()
+  if (one && which === one.kind && !isOn) closeNoteEditor()
+  const isMade = await editor!.editBesideText(() => ({ action: 'headerFooter', block: place, headerFooter: which, isOn, wholeDocument }))
+  if (!isMade || !isOn || !pagesView.value || (which !== 'header' && which !== 'footer') || entries !== findEntries) return
+  await pagedView.value?.headersDrawn()
+  if (page?.isConnected && openStoryOfPage(page, which)) return
+  const story = (await headersOf(place)).shown[which === 'header' ? 0 : 3] ?? 0
+  if (story > 0) await openStoryEditor(which, story, null)
+}
+/** The header typed in linked to the one of the section before, or not (Word's Link to Previous); it is another one then, typed in on the same page. */
+async function toggleStoryLink(): Promise<void> {
+  const one = editedStory()
+  if (!one || !editor) return
+  const { block, kind } = one, state = await headersOf(block), slot = storySlot(kind, one.noteId, state)
+  if (state.section === 0 || editedStory() !== one) return
+  await inlineNoteEditor.value?.model.sendNow()
+  noteEditing.value = null
+  const isMade = await editor.editBesideText(() => ({ action: 'linkHeaderFooter', block, headerFooter: kind, headerFooterKind: STORY_KINDS[slot % 3]!, isOn: !state.isLinked[slot] }))
+  await pagedView.value?.headersDrawn()
+  const story = isMade ? (await headersOf(block)).shown[slot] ?? 0 : one.noteId
+  if (story > 0) await openStoryEditor(kind, story, one.page)
+  else backToText()
+}
 // a notebook just made: the ribbon presses made on its draft run on these once the editor is up
-if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable })
+if (formatting) props.editing?.ribbonReady?.({ formatting, clipboard, editing: ribbonEditing, notes: ribbonNotes, paragraph, styles, table: ribbonTable, headers: ribbonHeaders })
 function onReplaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') { closeSearch(); return }
   if (event.key !== 'Enter' || !findReplace) return
@@ -1346,6 +1469,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const focused = hostWindow.document.activeElement
   if (!vsCodeFindBar.value?.contains(focused) && !editingHost.value?.contains(focused)) return
   event.preventDefault()
+  if (vsCodeFind!.isReplaceSlow.value) { vsCodeFind!.runningReplace.value?.stop(); return }      // the way out the bar tells of; it stays open
   closeSearch()
 })
 // Ctrl+Arrow, as in the book view (RTL: Ctrl+Left = next). On the text, outside inputs.
@@ -1421,7 +1545,7 @@ const saveNotesLayoutSoon = useDebounceFn(saveNotesLayout, 300)
 watch([notesVisible, notesFractions, notesSync, notesPlace], () => void saveNotesLayoutSoon())
 // "Open as PDF": the same file through the existing Word -> PDF conversion (an explicit
 // choice; FastDocView is the default). The tab becomes a PDF (or HTML fallback) tab.
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 /** A failure's banner text: the translated message for a known open-failure code, the raw text as the detail line. */
 function describeFailure(failure: unknown, fallbackKey: string): { message: string; details: string } {
@@ -1523,12 +1647,15 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         tocState: tocState.value ?? null,
         /** Editing: no key waiting for its caret or replay, no edit running (null: not editing). */
         editorIdle: editor?.inputIdle() ?? null,
+        /** Every edit is in the file and no save runs (null: not editing). */
+        isSaved: props.editing?.isSaved?.() ?? null,
         /** The note typed in: all its typing in the document (null: no note is open). */
         noteEditorSettled: inlineNoteEditor.value?.model.isSettled() ?? null,
         editorPendingInputs: editor?.pendingInputs() ?? null,
         editorKeysViaModel: editor?.keysViaModel() ?? null,
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
+        editorCellRowsDrawn: editor?.cellRowsDrawn() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),
         unacknowledgedDraws: fastDocument.unacknowledgedDraws(),
         asksUnderWay: fastDocument.asksUnderWay(),
@@ -1549,8 +1676,17 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     pictureSourceCount: () => pictures.sourceCount(),
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
-    /** Rows stay as they are drawn: every reading of blocks waits till false. */
-    holdRows: (on: boolean) => {
+    /**
+     * Rows stay as they are drawn: every reading of blocks is answered at false, or, `atEvent`, right after the next mouse event of that type did what it does in the
+     * browser: before its `selectionchange` is told (a task of its own).
+     */
+    holdRows: (on: boolean, atEvent?: 'mousedown' | 'mousemove' | 'mouseup') => {
+      if (!on && atEvent) {
+        const channel = new MessageChannel()
+        channel.port1.onmessage = () => { heldRows?.letGo(); heldRows = null }
+        hostWindow.addEventListener(atEvent, () => channel.port2.postMessage(null), { once: true, capture: true })
+        return
+      }
       heldRows?.letGo()
       heldRows = null
       if (!on) return
@@ -1558,7 +1694,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       let release!: () => void
       const released = new Promise<void>((resolve) => { release = resolve })
       const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; release() } }
-      fastDocViewApi.blocks = async (...asked) => { held.asks++; await released; return blocks(...asked) }
+      fastDocViewApi.blocks = async (...asked) => { held.asks++; return (await Promise.all([blocks(...asked), released]))[0] }
     },
     /** The readings that wait so. */
     heldRowAsks: () => heldRows?.asks ?? 0,
@@ -1575,14 +1711,6 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     editAsAnotherView: async (edit: FastDocViewEditAction) => { await props.editing?.edit(edit, undefined, {}) },
     /** Editing: every view drawn again from the file (the session's reloadAll), windowed. */
     reloadAll: () => props.editing?.reloadAll(),
-    /** Scrolls the editing host by `delta` px as a find reveal does (instant up to one line, else smooth); its line height. */
-    revealScrollBy: (delta: number) => {
-      const viewport = editingHost.value
-      const root = viewport?.querySelector<HTMLElement>('[data-fast-doc-view-text-root]')
-      if (!viewport || !root) return null
-      const lineHeight = lineHeightOf(root)
-      return { ...applyRevealScroll(viewport, delta, lineHeight), lineHeight }
-    },
     /** Editing: the clipboard group's state (a paste running, the last paste's option, the options shown, the painter). */
     clipboardState: () => clipboard ? {
       pasting: clipboard.pasting.value,
@@ -1633,6 +1761,20 @@ onScopeDispose(fastDocument.onNotesChanged((kind) => {
   inlineNoteEditor.value?.model.followOutside()
 }))
 
+onScopeDispose(fastDocument.onHeadersChanged((stories, othersShown) => {
+  if (othersShown) headersVersion.value++
+  pagedView.value?.headersChanged(stories, othersShown)
+  const one = noteEditing.value
+  if (!one || !isStory(one)) return
+  if (!othersShown) { if (!stories || stories.includes(one.noteId)) inlineNoteEditor.value?.model.followOutside(); return }
+  // it may be gone, or another one by now (LibreOffice leaves the header then: SwUndoPageDesc.cxx ExitHeaderFooterEdit)
+  void readEditedNote(one).then((content) => {
+    if (noteEditing.value !== one) return
+    if (content) inlineNoteEditor.value?.model.followOutside()
+    else closeNoteEditor()
+  })
+}))
+
 // ── Notes in editing mode: insert (doc.insertFootnote), and typing in a note where it is drawn ──
 /** The selection (or caret) when the note was opened: put back when it closes - focusing the text alone puts it at the start. */
 let noteEditorCaret: ReturnType<NonNullable<typeof editor>['selectionOrCaret']> = null
@@ -1641,7 +1783,9 @@ interface EditedNote {
   block: number; ordinal: number; noteId: number; kind: FastDocViewNoteKind; content: NoteContent
   clickedAt: { x: number; y: number } | null
 }
-const noteEditing = shallowRef<EditedNote | null>(null)
+/** What is typed in beside the text: a note, a header or a footer. */
+type EditedPart = EditedNote | EditedStory
+const noteEditing = shallowRef<EditedPart | null>(null)
 let noteEditorRequest = 0
 /** Counts the find taking the keys: a note being inserted then does not open over it. */
 let findEntries = 0
@@ -1656,10 +1800,14 @@ function endnoteBlockOf(note: EditedNote): number | null {
   return index === null ? null : pagedView.value?.endnoteBlock(index) ?? null
 }
 /** Where the note is drawn now: at its page's foot, after the text, or in the notes pane. Asked every frame. */
-function drawnNote(note: EditedNote): { note: HTMLElement; view: HTMLElement } | null {
+function drawnNote(note: EditedPart): { note: HTMLElement; view: HTMLElement } | null {
   const pages = pagesView.value
   const view = pages ? pagedHostElement.value : notesPaneRef.value?.scrollerElement ?? null
   if (!view) return null
+  if (isStory(note)) {
+    const story = pages ? drawnStory(view, note) : null
+    return story && { note: story, view }
+  }
   let element: HTMLElement | null | undefined
   if (!pages) {
     const index = noteIndexOf(note)
@@ -1678,12 +1826,13 @@ function drawnNote(note: EditedNote): { note: HTMLElement; view: HTMLElement } |
 }
 /** Brings the note into view: its page, the endnotes after the text, or the notes pane opened on it. */
 let revealsUnderWay = 0
-async function revealNote(note: EditedNote): Promise<void> {
+async function revealNote(note: EditedPart): Promise<void> {
   revealsUnderWay++
   try { await bringNoteIntoView(note) } finally { revealsUnderWay-- }
 }
-async function bringNoteIntoView(note: EditedNote): Promise<void> {
+async function bringNoteIntoView(note: EditedPart): Promise<void> {
   if (drawnNote(note)) return
+  if (isStory(note)) { await jumpInPages(note.pageBlock); return }
   if (pagesView.value && note.kind === 'footnote') { await jumpInPages(note.block); return }
   if (!pagesView.value) notesVisible.value = true
   // a note just made: the list is being read again
@@ -1715,9 +1864,144 @@ async function openNoteEditor(block: number, ordinal: number, kind: FastDocViewN
     if (request === noteEditorRequest) showToast(t('notebooks.cannotEditHere'))
   }
 }
-/** The note read again after an edit; null when its reference is gone (an undo) or names another note. */
-async function readEditedNote(note: EditedNote): Promise<NoteContent | null> {
+/** The header or footer `story` typed in, on `page` (none: the nearest page drawn that shows it). */
+async function openStoryEditor(kind: HeaderOrFooter, story: number, page: HTMLElement | null, clickedAt: { x: number; y: number } | null = null,
+  near: number | null = null, selected: NoteRange | null = null): Promise<void> {
+  if (!props.editing?.headerFooterText) return
+  const request = ++noteEditorRequest
+  // from one header to another: the text's caret is the one it had before
+  const caret = editedStory() ? noteEditorCaret : editor?.selectionOrCaret() ?? null
+  const pageBlock = Number(page?.dataset.block ?? near ?? caret?.places?.[0].block ?? firstVisibleIndex.value)
+  const block = Math.max(0, Math.min(pageBlock, fastDocument.blockCount.value - 1))
   try {
+    const { partName, html, paragraphs } = await props.editing.headerFooterText(story)
+    const state = await headersOf(block)
+    if (request !== noteEditorRequest || !partName) return
+    noteEditorCaret = caret
+    noteEditing.value = { kind, noteId: story, partName, ordinal: 0, block, pageBlock, page, number: parseInt(page?.dataset.number ?? '', 10), content: { html, paragraphs }, clickedAt, selected, label: storyLabel(kind, story, state) }
+    showHeaderControls(kind === 'header', kind === 'footer')
+    revealNote(noteEditing.value).catch(logged('FastDocViewPage: revealing a header'))
+  } catch (error) {
+    console.error('[FastDocView] reading a header or footer to type in it failed', { story, error })
+    if (request === noteEditorRequest) showToast(t('notebooks.cannotEditHere'))
+  }
+}
+/**
+ * An undo (a redo) of a header's text goes to its place in that header, as the undo's cursor does (unins.cxx SwUndoInsert::UndoImpl, undobj.cxx SwUndRng::SetPaM); one of which headers are shown leaves
+ * the header typed in (SwUndoPageDesc.cxx ExitHeaderFooterEdit) and the text's caret where it is.
+ */
+async function headersUndone(undone: FastDocViewEditResult): Promise<void> {
+  const { hasOtherHeaders, headerStories, caretBlock } = undone
+  if (hasOtherHeaders) { if (editedStory()) closeNoteEditor(); return }
+  const story = headerStories?.length === 1 ? headerStories[0]! : 0
+  if (story === 0 || caretBlock < 0 || !pagesView.value || editedStory()?.noteId === story) return
+  const request = noteEditorRequest, slot = (await headersOf(caretBlock)).shown.indexOf(story)
+  if (slot < 0 || request !== noteEditorRequest) return
+  const kind = slot < 3 ? 'header' : 'footer', page = pageOfCaret()
+  await openStoryEditor(kind, story, page && storyOfPage(page, kind)?.dataset.story === String(story) ? page : null, null, caretBlock, storySelectionOf(undone))
+}
+function storySelectionOf({ storySelection }: FastDocViewEditResult): NoteRange | null {
+  const [paragraph, offset, endParagraph, endOffset] = storySelection ?? []
+  return endOffset === undefined ? null : [{ paragraph: paragraph!, offset: offset! }, { paragraph: endParagraph!, offset: endOffset }]
+}
+/** The header (footer) that page shows typed in, the caret at its start or in the text nearest to the press; false: the page has none. */
+function openStoryOfPage(page: HTMLElement, kind: HeaderOrFooter, press: { x: number; y: number } | null = null): boolean {
+  const story = storyOfPage(page, kind)
+  if (!story) return false
+  const box = story.getBoundingClientRect()
+  void openStoryEditor(kind, Number(story.dataset.story), page, nearestIn(box, press?.x ?? (isRightToLeft.value ? box.right : box.left), press?.y ?? box.top))
+  return true
+}
+/** The lines and names of the pages' headers and footers (FastDocViewHeaderControls): wrtsh1.cxx SwWrtShell::SetShowHeaderFooterSeparator. */
+const headerControls = shallowRef({ header: false, footer: false })
+function showHeaderControls(header: boolean, footer: boolean) {
+  if (headerControls.value.header !== header || headerControls.value.footer !== footer) headerControls.value = { header, footer }
+}
+watch(noteEditing, (now, before) => { if (before && isStory(before) && !(now && isStory(now))) showHeaderControls(false, false) })
+watch(pagesView, () => showHeaderControls(false, false))
+/**
+ * A press above or below a page's text (edtwin.cxx SwEditWin::MouseButtonDown): one press enters the page's header or footer. Of a page without one the control
+ * to put it on is shown, or hidden again; nothing where the caret is in another page's of that kind already. An empty footer's first press leaves the caret where it is
+ * (tdf#84929), an empty header's does not. This is the one place that says how a header is entered.
+ */
+function pressOnMargin(margin: { page: HTMLElement; kind: HeaderOrFooter }, press: { x: number; y: number }) {
+  const { page, kind } = margin, one = editedStory()
+  const field = inlineNoteEditor.value?.element
+  if (one?.page === page && one.kind === kind && field) {
+    const at = nearestIn(field.getBoundingClientRect(), press.x, press.y), range = hostWindow.document.caretRangeFromPoint?.(at.x, at.y)
+    const place = range && inlineNoteEditor.value!.model.placeOf(range.startContainer, range.startOffset)
+    if (place) inlineNoteEditor.value!.model.focus([place, place])
+    return
+  }
+  if (openStoryOfPage(page, kind, press) || one?.kind === kind) return
+  const { header, footer } = headerControls.value
+  showHeaderControls(kind === 'header' ? !header : header, kind === 'footer' ? !footer : footer)
+}
+/** The margin a press began on: the click that follows it is that margin's. */
+let pressedMargin: ReturnType<typeof marginAt> = null
+const marginOf = (event: MouseEvent) => event.button === 0 && pagesView.value && isEditable && props.editing?.headerFooterText ? marginAt(event.target as Element | null, event.clientY) : null
+/** The browser's own press puts the caret in the text: only an empty header's does. */
+useEventListener(editingHost, 'mousedown', (event: MouseEvent) => {
+  const margin = marginOf(event)
+  if (!margin) return
+  const isEmptyHeader = margin.kind === 'header' && !storyOfPage(margin.page, 'header')
+  const isEmptyFooterAgain = margin.kind === 'footer' && !storyOfPage(margin.page, 'footer') && headerControls.value.footer
+  if (!editedStory() && (isEmptyHeader || isEmptyFooterAgain)) return
+  event.preventDefault()
+  event.stopPropagation()
+}, { capture: true })
+/** Taken out or put on from its control on the page. */
+const switchOnPage = (kind: HeaderOrFooter, isOn: boolean, page: HTMLElement) =>
+  void switchHeaders(kind, isOn, false, Number(page.dataset.block ?? firstVisibleIndex.value), page).catch(logged('FastDocViewPage: a header or footer switched on its page'))
+/** LibreOffice's "To Header" and "To Footer" (txtcrsr.cxx, FN_TO_HEADER, FN_TO_FOOTER): out of it where the caret is in one already; to the page's first (last) line where the page has none. */
+function goToStory(kind: HeaderOrFooter) {
+  if (editedStory()?.kind === kind) { closeNoteEditor(); return }
+  const page = pageOfCaret()
+  if (!page || openStoryOfPage(page, kind)) return
+  if (editedStory()) noteEditing.value = null
+  toPageEdge(page, kind === 'footer')
+}
+/** The caret at the start (end) of the page's text; a page without text: where it was. */
+function toPageEdge(page: HTMLElement, isEnd: boolean, then?: () => void) {
+  const view = pagedHostElement.value
+  view?.focus({ preventScroll: true })
+  // once the field and the names over the pages are gone: the place is asked for by a point
+  showHeaderControls(false, false)
+  void nextTick(() => {
+    const edge = view && !noteEditing.value ? pageTextEdge(view, page, isEnd) : null
+    if (!edge) { if (!noteEditing.value) backToText(); return }
+    noteEditorCaret = null
+    hostWindow.getSelection()?.collapse(edge.startContainer, edge.startOffset)
+    then?.()
+  })
+}
+/**
+ * Page Up / Page Down in a header or footer, as LibreOffice (viewport.cxx SwView::PageUpCursor / PageDownCursor, move.cxx SwWrtShell::PushCursor): the caret goes to the document's text a window's
+ * height further (SwRootFrame::GetNextPrevContentPos looks in the body only). With Shift nothing is selected from a header into the text (SwCursorShell::SetCursor, CheckNodesRange): the pages scroll
+ * alone. Where they can go no further, nothing (GetPageScrollUpOffset / DownOffset).
+ */
+function pageFromStory(down: boolean, isSelecting: boolean) {
+  const one = editedStory(), view = pagedHostElement.value
+  if (!one || !view || (down ? view.scrollHeight - view.clientHeight - view.scrollTop : view.scrollTop) < 1) return
+  if (isSelecting) { view.scrollTop += (down ? 1 : -1) * view.clientHeight * 0.9; return }
+  const { focusNode, focusOffset } = hostWindow.getSelection()!
+  const caret = focusNode && drawnCaretBox(focusNode, focusOffset), field = inlineNoteEditor.value?.element?.getBoundingClientRect()
+  // where its page draws it: the field over it may not stand there yet
+  const story = drawnStory(view, one)?.getBoundingClientRect()
+  if (!one.page?.isConnected || !story) { closeNoteEditor(); return }
+  const top = story.top + (caret && field ? caret.top - field.top : 0), x = caret && field ? story.left + caret.left - field.left : story.left + story.width / 2
+  const place = view.scrollTop + top
+  noteEditorRequest++
+  noteEditing.value = null
+  toPageEdge(one.page, one.kind === 'footer', () => { editor?.pageMoveFrom(down, { top, x, place }) })
+}
+/** The note read again after an edit; null when its reference is gone (an undo) or names another note. */
+async function readEditedNote(note: EditedPart): Promise<NoteContent | null> {
+  try {
+    if (isStory(note)) {
+      const { partName, html, paragraphs } = await props.editing!.headerFooterText!(note.noteId)
+      return partName === note.partName ? { html, paragraphs } : null
+    }
     const { noteId, noteKind, html, paragraphs } = await props.editing!.noteText(note.block, note.ordinal)
     return noteId === note.noteId && noteKind === note.kind ? { html, paragraphs } : null
   } catch (error) {
@@ -1727,7 +2011,10 @@ async function readEditedNote(note: EditedNote): Promise<NoteContent | null> {
 }
 function closeNoteEditor() {
   noteEditorRequest++
+  const one = noteEditing.value
   noteEditing.value = null
+  // out of a header to the start of its page's text, out of a footer to its end (edtwin.cxx SwEditWin::KeyInput, Esc)
+  if (one && isStory(one) && one.page?.isConnected) { toPageEdge(one.page, one.kind === 'footer'); return }
   backToText()
 }
 /** The focus is in the note being typed in (its field is drawn outside the page). */
@@ -1739,8 +2026,8 @@ function leaveNoteForFind() {
   else noteEditorRequest++
 }
 /** The notes whose edits are still sent, also after they were left: each keeps the block of its reference. */
-const notesSending = new Map<EditedNote, number>()
-async function sendToNote<T>(note: EditedNote, work: () => Promise<T>): Promise<T> {
+const notesSending = new Map<EditedPart, number>()
+async function sendToNote<T>(note: EditedPart, work: () => Promise<T>): Promise<T> {
   notesSending.set(note, (notesSending.get(note) ?? 0) + 1)
   try { return await work() } finally {
     const left = notesSending.get(note)! - 1
@@ -1749,12 +2036,19 @@ async function sendToNote<T>(note: EditedNote, work: () => Promise<T>): Promise<
   }
 }
 /** The field of `note`: bound to that note, also for what it still sends while another one opens. */
-const noteFieldOf = (note: EditedNote) => ({
+const noteFieldOf = (note: EditedPart) => ({
   content: note.content,
   clickedAt: note.clickedAt,
   drawn: () => drawnNote(note),
-  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
-  undo: (redo: boolean, steps: number) => editor!.undoInNote(redo, steps),
+  label: isStory(note) ? t(`fastDocView.headerFooterGroup.${note.label}`) : undefined,
+  send: (edits: FastDocViewNoteEdit[]) => sendToNote(note, () => isStory(note)
+    ? editor!.editBesideText(() => ({ action: 'headerFooterText', block: note.block, partName: note.partName, noteEdits: edits }))
+    : editor!.editNote(() => ({ block: note.block, ordinal: note.ordinal, noteId: note.noteId, noteKind: note.kind }), edits)),
+  undo: async (redo: boolean, steps: number) => {
+    const undone = await editor!.undoInNote(redo, steps)
+    return undone && isStory(note) && undone.headerStories?.length === 1 && undone.headerStories[0] === note.noteId ? storySelectionOf(undone) : null
+  },
+  selected: isStory(note) ? note.selected : undefined,
   read: () => readEditedNote(note),
   isRevealing: () => revealsUnderWay > 0,
   onTyped: (composing: boolean) => props.editing?.noteTyped?.(composing),
@@ -1768,6 +2062,8 @@ function leaveNote(event: Event) {
   // the view's own scroll bar leaves nothing
   if (event.type === 'pointerdown') {
     if (event.target === editingHost.value) return
+    pressedMargin = marginOf(event as PointerEvent)
+    if (pressedMargin && editedStory()) return      // the click says where it goes
     noteEditorRequest++      // one still opening does not take the caret from the press
   }
   if (!noteEditing.value) return
@@ -1829,6 +2125,29 @@ function insertNoteAtCaret(kind: FastDocViewNoteKind) {
   const entries = findEntries
   typing?.insertNote((block, ordinal) => { if (entries === findEntries) void openNoteEditor(block, ordinal, kind) }, kind)
 }
+// to the page's header or footer and back, from the text and from one typed in (no key of their own: LibreOffice's are the app's tab keys)
+const goToStoryKey = (event: KeyboardEvent) => {
+  const kind = event.isComposing || !pagesView.value ? null : shortcuts.is('doc.header.toHeader', event) ? 'header' : shortcuts.is('doc.header.toFooter', event) ? 'footer' : null
+  if (!kind) return
+  event.preventDefault()
+  event.stopPropagation()
+  goToStory(kind)
+}
+if (editor) {
+  useEventListener(editingHost, 'keydown', goToStoryKey, { capture: true })
+  useEventListener(() => inlineNoteEditor.value?.element ?? null, 'keydown', goToStoryKey, { capture: true })
+}
+// the Header & Footer tab's keys, Word's, in the header or footer typed in (its field is outside the pages)
+useEventListener(() => inlineNoteEditor.value?.element ?? null, 'keydown', (event: KeyboardEvent) => {
+  const typed = ribbonHeaders?.typed
+  if (!editedStory() || !typed || event.isComposing) return
+  const run = shortcuts.is('doc.header.pageNumber', event) ? () => typed.insertField('PAGE') : shortcuts.is('doc.header.date', event) ? () => typed.insertField('DATE')
+    : shortcuts.is('doc.header.time', event) ? () => typed.insertField('TIME') : shortcuts.is('doc.header.link', event) ? typed.toggleLink : null
+  if (!run) return
+  event.preventDefault()
+  event.stopPropagation()
+  run()
+}, { capture: true })
 // doc.insertFootnote (Ctrl+Alt+F) / doc.insertEndnote (Ctrl+Alt+D), Word's keys, in the text
 useEventListener(editingHost, 'keydown', (event: KeyboardEvent) => {
   if (!editor) return
@@ -1951,8 +2270,8 @@ function landPagedNote(element: HTMLElement) {
   if (!found || element.dataset.noteKind !== 'footnote') return
   const page = element.closest<HTMLElement>('.paged-page')
   const note = page?.querySelector<HTMLElement>(`.paged-note[data-note-block="${found.block}"][data-note-ordinal="${found.ordinal}"]`)
-  // scrolled to smoothly, no highlight
-  note?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  // at once, no highlight (VS Code: editorOptions.ts smoothScrolling is false, viewLayout.ts _configureSmoothScrollDuration then sets 0 ms)
+  note?.scrollIntoView({ behavior: 'instant', block: 'nearest' })
 }
 /** A click on a footnote's number at a page's foot (Pages view): scroll back to its reference in the text of that page. */
 function landPagedNoteReference(event: MouseEvent): boolean {
@@ -1963,10 +2282,16 @@ function landPagedNoteReference(event: MouseEvent): boolean {
   const row = page.querySelector<HTMLElement>(`.paged-block[data-block="${note.dataset.noteBlock}"]`)
   const reference = (row ? blockNoteReferences(row, 'footnote') : [])[Number(note.dataset.noteOrdinal)]
   if (!reference) return false
-  reference.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  reference.scrollIntoView({ behavior: 'instant', block: 'nearest' })
   return true
 }
 function onContentClick(event: MouseEvent) {
+  if (pressedMargin) {
+    const margin = pressedMargin, now = marginAt(event.target as Element | null, event.clientY)
+    pressedMargin = null
+    // a selection drawn from an empty header into the text is no press on it
+    if (now?.page === margin.page && now.kind === margin.kind) { pressOnMargin(margin, { x: event.clientX, y: event.clientY }); return }
+  } else if (editedStory() === null && (headerControls.value.header || headerControls.value.footer)) showHeaderControls(false, false)
   if (pagesView.value && landPagedNoteReference(event)) return
   if (pagesView.value && isEditable && editClickedNote(event)) return
   onLinkClick(event)
@@ -2148,7 +2473,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
     <template #default="{ toggle, open, canUseSidePanel }">
     <div class="fast-doc-view-frame reading-frame" :class="`toolbar-at-${toolbarPosition}`">
     <!-- a notebook's ribbon is its toolbar: the reading toolbar is drawn in its View tab -->
-    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :search-open="searchVisible" @toggle-search="toggleSearchBar()" :zoom="{ text: zoom, notes: notesZoom, min: zoomMin }" @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))" @zoom-out="zoomBoth((current) => zoomOut(current, zoomMin))" :read-aloud-open="readAloudOpen" @toggle-read-aloud="toggleReadAloud" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" />
+    <FastDocViewRibbon v-if="formatting" ref="ribbonRef" navigate :file-items="fileMenuItems" :side-open="tocVisible" @toggle-side="toggleToc" :search-open="searchVisible" @toggle-search="toggleSearchBar()" :zoom="{ text: zoom, notes: notesZoom, min: zoomMin }" @zoom-in="zoomBoth((current) => zoomIn(current, zoomMin))" @zoom-out="zoomBoth((current) => zoomOut(current, zoomMin))" :read-aloud-open="readAloudOpen" @toggle-read-aloud="toggleReadAloud" :formatting="formatting" :clipboard="clipboard" :editing="ribbonEditing" :notes="ribbonNotes" :paragraph="paragraph" :styles="styles" :table="ribbonTable" :headers="ribbonHeaders" />
     <Teleport v-if="!formatting || ribbonRef?.navigateHost" :to="ribbonRef?.navigateHost" :disabled="!formatting">
     <FastDocViewToolbar
       v-if="formatting || toolbarVisible"
@@ -2219,8 +2544,15 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       :locked="editing?.isLocked?.() ?? false"
       :is-find-shown="vsCodeFindShown"
       @close="closeNoteEditor"
+      @page="pageFromStory"
       @missing="noteNotDrawn"
       @menu="contextMenuRef?.showAtPosition($event.clientX, $event.clientY)"
+    />
+    <FastDocViewHeaderControls
+      v-if="pagesView && pagedHostElement && (headerControls.header || headerControls.footer)"
+      :view="pagedHostElement" :is-header-shown="headerControls.header" :is-footer-shown="headerControls.footer" :is-typing="!!noteEditing && isStory(noteEditing)"
+      :locked="editing?.isLocked?.() ?? false"
+      @put="(kind, page) => switchOnPage(kind, true, page)" @remove="(kind, page) => switchOnPage(kind, false, page)" @field="(field) => ribbonHeaders?.typed.insertField(field)"
     />
     <FastDocViewDetailsDialog v-if="detailsOpen" :file-path="filePath" :summary="fastDocument.summary.value" :reopen-if-source-changed="fastDocument.reopenIfSourceChanged" @close="detailsOpen = false" />
     <div class="fast-doc-view-body reading-frame-body">
@@ -2282,7 +2614,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :can-search-notes="notesVisible && hasNotes"
           @close="closeSearch"
           @focus-text="editingHost?.focus({ preventScroll: true })"
-          @search-notes="searchMode = `commentary-${notesSearchSlot}`"
+          @search-notes="searchNotesInstead"
           @enter="enterVsCodeFind"
         />
         <!-- the book view's floating search bar (same component, same behaviour); editing mode: the notes, and the query of a search result -->
@@ -2393,6 +2725,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :editable="isEditable"
           :is-edited-elsewhere="isEditedElsewhere"
           :page-filled="pagedEditing?.pageFilled"
+          :before-page-filled="editor?.readUntoldSelection"
           :row-drawn="pagedEditing?.rowDrawn"
           @contextmenu="isEditable ? onScrollerContextMenu($event) : undefined"
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
@@ -2422,7 +2755,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
               />
               <WindowedScroller
                 :ref="onScrollerMounted"
-                class="fast-doc-view-scroller"
+                class="fast-doc-view-scroller reading-scroller"
                 :class="flowPaper.class"
                 :style="[scrollerEndsStyle, flowPaper.style]"
                 :count="fastDocument.blockCount.value"
@@ -2449,6 +2782,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
                     :html="blockHtml(index)"
                     :block="fastDocument.isBlockFresh(index) ? fastDocument.blockAt(index) : undefined"
                     :editable="isEditable"
+                    @before-redraw="editor?.readUntoldSelection()"
                   />
                 </template>
               </WindowedScroller>
@@ -2503,6 +2837,13 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 :global(::highlight(fast-doc-view-inactive-selection)) {
   /* VS Code's editor.inactiveSelectionBackground: the selection while the focus is outside the text */
   background-color: color-mix(in srgb, Highlight 35%, transparent);
+}
+/* selected cells (useFastDocViewCellSelection.ts): the whole cell under the tint of selected text, over its own shading; the letters between the selection's ends are not drawn as selected */
+:global(.fdv-selected-cell) {
+  background-image: linear-gradient(color-mix(in srgb, var(--accent-color) 28%, transparent) 0 0) !important;
+}
+:global(.word-document .fdv-cells-row ::selection) {
+  background: transparent !important;
 }
 :global(::highlight(fast-doc-view-spelling)) {
   text-decoration: underline wavy #d13438;

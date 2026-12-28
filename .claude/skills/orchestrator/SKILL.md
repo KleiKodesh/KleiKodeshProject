@@ -26,6 +26,8 @@ large, risky or touches core behaviour. In doubt, use one.
    - Every cost, limit, wait or refusal in a report has beside it what its source of truth does, opened in the source or
      measured: Monaco for editing on screen, drawing and speed; LibreOffice for layout and for changes to the file off
      screen; Word for what is saved. Worse than the source = a bug to fix, never "a cost to know about" (user, 2026-12-26).
+   - Every behaviour the user can notice (closing, stopping, asking, messages, keys) has beside it which known app does so, opened in
+     its source. None named = not accepted, whoever proposed it (CLAUDE.md "never invented", user, 2026-12-27).
    - An agent's report is only a claim. The orchestrator opens the code or runs the test itself before accepting it
      or telling the user.
    - Not checked = say "not checked", and build nothing on it.
@@ -87,3 +89,9 @@ large, risky or touches core behaviour. In doubt, use one.
     - **Look whether a Windows test can run on Linux** where the work is done: seconds a turn; the Windows run stays the
       proof before landing (branch `wip/linux-live`, in work on 2026-12-26).
     - Landing only some commits of a branch: check that every file the workflows call came along.
+12. **Stay inside your own task (user, 2026-12-27).** A coordinator works only on what its user gave it, and directs only the agents and sessions
+    IT started. It does not stop, wrap up, steer or give work to any other session, also when the user says "the other sessions": that means its own.
+    - Work outside the task (another part of the app, another repo's area, a release) is not begun, not taken over and not queued: one line to the
+      user, who decides. A handoff names the scope at its top, and what lies outside it only as "not this session's".
+    - Writing to a session it did not start is only for what the shared rules ask (GitHub Actions turns, a file both change), and never an order.
+    - Cause: a coordinator of the notebook editor told the search engine's session to finish for the day, and took on the PDF viewer's work.

@@ -17,7 +17,8 @@ import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField } from './fastDoc
 import { changeCaret, notePasteEdits, noteTextChange, type NotePlace } from './fastDocViewNoteText'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending } from './sentFormats'
-import { layoutTabs, PARAGRAPH_SELECTOR } from './fastDocViewTabs'
+import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
+import { layoutTabs } from './fastDocViewTabs'
 import { deleteWordLeftFrom, deleteWordRightTo } from './fastDocViewWordOperations'
 
 /** The note as the service has it; a paragraph null: it is not typed into (a tracked change, an end of a field over paragraphs). */
@@ -43,7 +44,10 @@ export function useFastDocViewNoteField(options: {
   prepareHtml: (html: string) => string
   /** One undo step in the note; false: not made (the reason is shown). */
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
-  undo: (redo: boolean, steps: number) => Promise<boolean>
+  /** Resolves with what the step selects in this text, null when it does not say: the end of what changed. */
+  undo: (redo: boolean, steps: number) => Promise<NoteRange | null>
+  /** Selected when it opens; none: its end. */
+  selected?: NoteRange | null
   /** The note read again; null: it is gone. */
   read: () => Promise<NoteContent | null>
   gone: () => void
@@ -60,7 +64,7 @@ export function useFastDocViewNoteField(options: {
   let isTypedSince = false
   /** Paragraphs not typed into: null in the service's texts, or their drawing is not their text. */
   const lockedText = new Map<Element, string>()
-  let selection: NoteRange = endOfNote()
+  let selection: NoteRange = options.selected ?? endOfNote()
   /** The selection was made by a triple click, not changed by a key since. */
   let isParagraphClicked = false
   let hasUnsent = false
@@ -494,7 +498,8 @@ export function useFastDocViewNoteField(options: {
       caretFormat = null
       const kept = selection
       void drawAgain(async () => {
-        await options.undo(redo, steps)
+        const told = await options.undo(redo, steps)
+        if (told) return told
         return (before, after) => {
           const change = noteTextChange(before, after)
           const caret = change && changeCaret(change)
@@ -561,6 +566,13 @@ export function useFastDocViewNoteField(options: {
       idleListeners.push(() => resolve(samePlace(selection[1], caret) ? [at[0], caret] : null))
     }))
   }
+  /** A field in place of `range`, the caret after it (one character of the text). */
+  function insertField(range: NoteRange, fieldCode: string, fieldResult: string): void {
+    inTurn(range, ([start, end]) => {
+      const after = { paragraph: start.paragraph, offset: start.offset + 1 }
+      edit([{ action: 'insertField', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, fieldCode, fieldResult }], [after, after])
+    })
+  }
   /** The selection to the clipboard (the browser's copy), and out of the note. */
   function cut(): void {
     const [start, end] = selectionNow()
@@ -591,7 +603,7 @@ export function useFastDocViewNoteField(options: {
     draw: () => draw(options.content),
     /** All that was typed is in the document, and no edit runs or waits (the live test's settle flag). */
     isSettled: () => !isBusy && !isComposing && !hasUnsent && sentNow === 0 && waiting.length === 0,
-    focus, sendNow, followOutside, undo, cut, selectAll, paste, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
+    focus, sendNow, followOutside, undo, cut, selectAll, paste, insertField, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
     /** The caret's paragraph text before and after it; null for a selection, an IME or an edit under way (an inline suggestion's read). */
     caretText: (): { before: string; after: string } | null => {
       if (isBusy || isComposing) return null

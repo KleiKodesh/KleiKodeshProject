@@ -42,14 +42,23 @@ namespace KitveiHakodesh.Core.LocalFiles
             IntPtr lpOutBuffer, uint nOutBufferSize,
             out uint lpBytesReturned, IntPtr lpOverlapped);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CancelIoEx(IntPtr hFile, IntPtr lpOverlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetOverlappedResult(
+            IntPtr hFile, IntPtr lpOverlapped, out uint lpNumberOfBytesTransferred, bool bWait);
+
         private const uint GENERIC_READ               = 0x80000000;
         private const uint FILE_SHARE_READ            = 0x00000001;
         private const uint FILE_SHARE_WRITE           = 0x00000002;
         private const uint OPEN_EXISTING              = 3;
         private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+        private const uint FILE_FLAG_OVERLAPPED       = 0x40000000;
         private const uint FSCTL_QUERY_USN_JOURNAL    = 0x000900F4;
         private const uint FSCTL_READ_USN_JOURNAL     = 0x000900BB;
         private const int  ERROR_HANDLE_EOF           = 38;
+        private const int  ERROR_IO_PENDING           = 997;
         private const int  ERROR_JOURNAL_NOT_ACTIVE   = 1179;
         private const int  ERROR_JOURNAL_ENTRY_DELETED = 1181;  // cursor too old — must full-rebuild
         private static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
@@ -59,6 +68,9 @@ namespace KitveiHakodesh.Core.LocalFiles
         private const uint USN_REASON_FILE_DELETE      = 0x00000200;
         private const uint USN_REASON_RENAME_NEW_NAME  = 0x00002000;
         private const uint USN_REASON_RENAME_OLD_NAME  = 0x00001000;
+        private const uint USN_REASON_HARD_LINK_CHANGE = 0x00010000;
+        private const uint ReasonMask = USN_REASON_FILE_CREATE | USN_REASON_FILE_DELETE | USN_REASON_RENAME_OLD_NAME
+            | USN_REASON_RENAME_NEW_NAME | USN_REASON_HARD_LINK_CHANGE;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct USN_JOURNAL_DATA
@@ -89,7 +101,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         public struct ChangeRecord
         {
-            /// <summary>File Reference Number of the changed entry.</summary>
+            /// <summary>File Reference Number of the changed entry, whole: with the sequence part, by which a number used again
+            /// by a new file is another one.</summary>
             public ulong Frn;
             /// <summary>FRN of the parent directory.</summary>
             public ulong ParentFrn;
@@ -97,6 +110,11 @@ namespace KitveiHakodesh.Core.LocalFiles
             public string Name;
             public bool   IsDirectory;
             public ChangeReason Reason;
+            /// <summary>The record of the creation itself. The later records of the same open file repeat the creation's flag beside
+            /// theirs (the journal adds up the reasons until the last close), so those do not tell that it is new.</summary>
+            public bool   JustCreated;
+            /// <summary>One of the file's several names (hard links) was added or removed; which of the two is not told.</summary>
+            public bool   LinkChanged;
         }
 
         /// <summary>
@@ -136,8 +154,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         /// <summary>
         /// Queries the current journal state and returns a cursor pointing to the
-        /// end of the journal (i.e. "no changes yet"). Call this after a full MFT
-        /// build to establish the baseline for future incremental updates.
+        /// end of the journal (i.e. "no changes yet"). Call this before a full
+        /// crawl reads: what changes while it runs is then replayed.
         /// </summary>
         public static Cursor GetCurrentCursor(char driveLetter)
         {
@@ -193,10 +211,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     var req = new READ_USN_JOURNAL_DATA
                     {
                         StartUsn          = cursor.NextUsn,
-                        ReasonMask        = USN_REASON_FILE_CREATE      |
-                                            USN_REASON_FILE_DELETE      |
-                                            USN_REASON_RENAME_OLD_NAME  |
-                                            USN_REASON_RENAME_NEW_NAME,
+                        ReasonMask        = LocalFileIndexUsnJournal.ReasonMask,
                         ReturnOnlyOnClose = 0,
                         Timeout           = 0,
                         BytesToWaitFor    = 0,
@@ -241,8 +256,8 @@ namespace KitveiHakodesh.Core.LocalFiles
 
                             uint   reason = (uint)Marshal.ReadInt32(outBuf, offset + 40);
                             uint   attrs  = (uint)Marshal.ReadInt32(outBuf, offset + 52);
-                            ulong  frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8)  & 0x0000FFFFFFFFFFFF;
-                            ulong  parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16) & 0x0000FFFFFFFFFFFF;
+                            ulong  frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8);
+                            ulong  parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16);
                             short  fnLen  = Marshal.ReadInt16(outBuf, offset + 56);
                             short  fnOff  = Marshal.ReadInt16(outBuf, offset + 58);
 
@@ -256,14 +271,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                                     bool isDir = (attrs & 0x10) != 0;
                                     if (isDir || LocalFileIndexMftCrawler.IsAllowedExtension(name))
                                     {
-                                        records.Add(new ChangeRecord
-                                        {
-                                            Frn         = frn,
-                                            ParentFrn   = parent,
-                                            Name        = name,
-                                            IsDirectory = isDir,
-                                            Reason      = ReasonFromFlags(reason)
-                                        });
+                                        records.Add(RecordOf(frn, parent, name, isDir, reason));
                                     }
                                 }
                             }
@@ -309,15 +317,13 @@ namespace KitveiHakodesh.Core.LocalFiles
         }
 
         /// <summary>
-        /// Blocks the calling thread in a kernel wait (zero CPU, ~4 KB buffer) until
-        /// at least one new USN record is available on the specified drive.
+        /// Blocks the calling thread (no CPU) until at least one new USN record is available on the specified drive.
         ///
-        /// Uses <c>FSCTL_READ_USN_JOURNAL</c> with <c>BytesToWaitFor=1</c> — the
-        /// kernel parks the thread until data arrives; no polling, no Sleep loop.
-        ///
-        /// Cancellation is handled by a registered callback that closes the volume
-        /// handle, which causes the blocked <c>DeviceIoControl</c> to return
-        /// immediately with <c>ERROR_OPERATION_ABORTED</c> (error 995).
+        /// Uses <c>FSCTL_READ_USN_JOURNAL</c> with <c>BytesToWaitFor=1</c>: the kernel holds the request until data arrives; no
+        /// polling, no Sleep loop. The request is an overlapped one, so this thread waits for its event or for
+        /// <paramref name="ct"/>, whichever comes first, and cancels it itself (CancelIoEx, then GetOverlappedResult waits for
+        /// its end). Only this thread closes the handle. A synchronous request cannot be ended by closing its handle from
+        /// another thread: on a drive where nothing is written, closing the index hung on that.
         ///
         /// Returns <c>Ok=false</c> on cancellation, journal recreation, or a stale
         /// cursor — the caller must exit the loop or trigger a full rebuild.
@@ -326,73 +332,58 @@ namespace KitveiHakodesh.Core.LocalFiles
         {
             char drive = char.ToUpper(driveLetter);
 
+            // The journal's identity through a handle of its own: on an overlapped one every request must be overlapped.
+            try { if (GetCurrentCursor(drive).JournalId != cursor.JournalId) return new WaitResult { Ok = false }; }
+            catch (InvalidOperationException) { return new WaitResult { Ok = false }; }
+
             IntPtr hVol;
-            try { hVol = OpenVolume(drive); }
-            catch { return new WaitResult { Ok = false }; }
+            try { hVol = OpenVolume(drive, FILE_FLAG_OVERLAPPED); }
+            catch (InvalidOperationException) { return new WaitResult { Ok = false }; }
 
-            // Cancellation: close the handle so DeviceIoControl returns immediately.
-            CancellationTokenRegistration reg = ct.Register(() =>
-            {
-                try { CloseHandle(hVol); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexUsnJournal.WaitForChanges", swallowed); }
-            });
-
+            const int BUF = 4096; // minimal — we only need the new USN, not the records
+            IntPtr outBuf  = Marshal.AllocHGlobal(BUF);
+            IntPtr inBuf   = Marshal.AllocHGlobal(Marshal.SizeOf<READ_USN_JOURNAL_DATA>());
+            IntPtr request = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+            using var done = new ManualResetEvent(false);
             try
             {
-                USN_JOURNAL_DATA jd;
-                try { jd = QueryJournal(hVol, drive); }
-                catch { return new WaitResult { Ok = false }; }
-
-                if (jd.UsnJournalID != cursor.JournalId)
-                    return new WaitResult { Ok = false }; // journal recreated
-
-                const int BUF = 4096; // minimal — we only need the new USN, not the records
-                IntPtr outBuf = Marshal.AllocHGlobal(BUF);
-                IntPtr inBuf  = Marshal.AllocHGlobal(Marshal.SizeOf<READ_USN_JOURNAL_DATA>());
-                try
+                Marshal.StructureToPtr(new READ_USN_JOURNAL_DATA
                 {
-                    var req = new READ_USN_JOURNAL_DATA
-                    {
-                        StartUsn          = cursor.NextUsn,
-                        ReasonMask        = USN_REASON_FILE_CREATE     |
-                                            USN_REASON_FILE_DELETE     |
-                                            USN_REASON_RENAME_OLD_NAME |
-                                            USN_REASON_RENAME_NEW_NAME,
-                        ReturnOnlyOnClose = 0,
-                        Timeout           = 0,
-                        BytesToWaitFor    = 1, // ← kernel blocks until ≥1 byte of new data
-                        UsnJournalID      = cursor.JournalId,
-                    };
-                    Marshal.StructureToPtr(req, inBuf, false);
+                    StartUsn          = cursor.NextUsn,
+                    ReasonMask        = LocalFileIndexUsnJournal.ReasonMask,
+                    ReturnOnlyOnClose = 0,
+                    Timeout           = 0,
+                    BytesToWaitFor    = 1, // ← the request stays open until ≥1 byte of new data
+                    UsnJournalID      = cursor.JournalId,
+                }, inBuf, false);
+                Marshal.StructureToPtr(new NativeOverlapped { EventHandle = done.SafeWaitHandle.DangerousGetHandle() }, request, false);
 
-                    uint bytesOut;
-                    bool ok = DeviceIoControl(
-                        hVol, FSCTL_READ_USN_JOURNAL,
-                        inBuf,  (uint)Marshal.SizeOf<READ_USN_JOURNAL_DATA>(),
-                        outBuf, BUF, out bytesOut, IntPtr.Zero);
+                bool ok = DeviceIoControl(
+                    hVol, FSCTL_READ_USN_JOURNAL,
+                    inBuf,  (uint)Marshal.SizeOf<READ_USN_JOURNAL_DATA>(),
+                    outBuf, BUF, out _, request);
+                int err = ok ? 0 : Marshal.GetLastWin32Error();
 
-                    if (!ok)
-                    {
-                        int err = Marshal.GetLastWin32Error();
-                        if (ct.IsCancellationRequested)         return new WaitResult { Ok = false };
-                        if (err == ERROR_JOURNAL_ENTRY_DELETED) return new WaitResult { Ok = false };
-                        if (err == ERROR_HANDLE_EOF)            return new WaitResult { Ok = true };  // no new data yet — harmless
-                        return new WaitResult { Ok = false };
-                    }
-
-                    return new WaitResult { Ok = true };
-                }
-                finally
+                if (err == ERROR_IO_PENDING)
                 {
-                    Marshal.FreeHGlobal(inBuf);
-                    Marshal.FreeHGlobal(outBuf);
+                    // Cancelled: the request must have ended before its memory is freed and the handle closed. It may
+                    // still have ended by itself (CancelIoEx then finds none); the wait below is right for both.
+                    if (WaitHandle.WaitAny(new[] { done, ct.WaitHandle }) == 1) CancelIoEx(hVol, request);
+                    ok  = GetOverlappedResult(hVol, request, out _, true);
+                    err = ok ? 0 : Marshal.GetLastWin32Error();
                 }
+
+                if (ct.IsCancellationRequested) return new WaitResult { Ok = false };
+                // at the journal's end with no new data yet — harmless; any other error: the cursor is too old, or the
+                // journal is gone
+                return new WaitResult { Ok = ok || err == ERROR_HANDLE_EOF };
             }
             finally
             {
-                reg.Dispose();
-                // Only close the handle if cancellation didn't already do it.
-                if (!ct.IsCancellationRequested)
-                    try { CloseHandle(hVol); } catch (Exception swallowed) { HandledErrorLog.Report("LocalFileIndexUsnJournal.WaitForChanges", swallowed); }
+                Marshal.FreeHGlobal(request);
+                Marshal.FreeHGlobal(inBuf);
+                Marshal.FreeHGlobal(outBuf);
+                CloseHandle(hVol);
             }
         }
 
@@ -405,22 +396,56 @@ namespace KitveiHakodesh.Core.LocalFiles
         public static string CursorPath(string indexPath, char driveLetter)
             => Path.Combine(indexPath, $"usn_cursor_{char.ToUpper(driveLetter)}.bin");
 
-        public static void SaveCursor(string indexPath, char driveLetter, Cursor cursor)
+        /// <summary>Written after the position. A cursor without it (or with another) is not used, so the drive is crawled in
+        /// full once: before 2, new and renamed files were dropped while the cursor moved past them (issue #461).</summary>
+        private const int CursorVersion = 2;
+
+        private const int CursorFileBytes = 8 + 8 + 4;
+
+        /// <summary>What is known of the index at the saved position: one more byte after the version, when there is any.</summary>
+        [Flags]
+        internal enum CursorState : byte
+        {
+            /// <summary>The index may hold changes from after the position: a crawl's was taken before it, or a batch was being
+            /// written (and nothing says how far it came).</summary>
+            None = 0,
+            /// <summary>The index holds what the drive had at the position, no more and no less.</summary>
+            Exact = 1,
+            /// <summary>Files are missing: a folder came from a place that is not indexed and could not be listed, or files went with one that is only online now.</summary>
+            CrawlDue = 2,
+        }
+
+        /// <summary>Cheap check that a cursor file is one this version saved (an older or a forgotten one is shorter).</summary>
+        internal static bool IsCursorFileCurrent(string path) => new FileInfo(path).Length is CursorFileBytes or CursorFileBytes + 1;
+
+        /// <summary>Empties a drive's saved cursor, if it has one: the next build crawls that drive in full.</summary>
+        internal static void ForgetCursor(string indexPath, char driveLetter)
+        {
+            string path = CursorPath(indexPath, driveLetter);
+            if (File.Exists(path)) File.WriteAllBytes(path, Array.Empty<byte>());
+        }
+
+        internal static void SaveCursor(string indexPath, char driveLetter, Cursor cursor, CursorState state, bool toDisk = false)
         {
             string path = CursorPath(indexPath, driveLetter);
             using (var w = new BinaryWriter(File.Open(path, FileMode.Create, FileAccess.Write)))
             {
                 w.Write(cursor.JournalId);
                 w.Write(cursor.NextUsn);
+                w.Write(CursorVersion);
+                if (state != CursorState.None) w.Write((byte)state);
+                w.Flush();
+                if (toDisk) ((FileStream)w.BaseStream).Flush(flushToDisk: true);
             }
         }
 
         /// <summary>
-        /// Loads the saved cursor. Returns false if no cursor file exists
+        /// Loads the saved cursor. Returns false if no cursor file of this <see cref="CursorVersion"/> exists
         /// (first run — caller should do a full MFT build).
         /// </summary>
-        public static bool TryLoadCursor(string indexPath, char driveLetter, out Cursor cursor)
+        internal static bool TryLoadCursor(string indexPath, char driveLetter, out Cursor cursor, out CursorState state)
         {
+            state = CursorState.None;
             string path = CursorPath(indexPath, driveLetter);
             cursor = default;
             if (!File.Exists(path)) return false;
@@ -430,22 +455,25 @@ namespace KitveiHakodesh.Core.LocalFiles
                 {
                     cursor.JournalId = r.ReadUInt64();
                     cursor.NextUsn   = r.ReadInt64();
+                    if (r.ReadInt32() != CursorVersion) return false;   // an older file ends here: the read throws
+                    int more = r.BaseStream.ReadByte();
+                    if (more >= 0) state = (CursorState)more;
+                    return true;
                 }
-                return true;
             }
             catch { return false; }
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────────
 
-        private static IntPtr OpenVolume(char drive)
+        private static IntPtr OpenVolume(char drive, uint moreFlags = 0)
         {
             IntPtr h = CreateFileW(
                 $@"\\.\{drive}:",
                 GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 IntPtr.Zero, OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
+                FILE_FLAG_BACKUP_SEMANTICS | moreFlags,
                 IntPtr.Zero);
 
             if (h == INVALID_HANDLE)
@@ -477,6 +505,18 @@ namespace KitveiHakodesh.Core.LocalFiles
             }
             finally { Marshal.FreeHGlobal(buf); }
         }
+
+        /// <summary>A record by its raw USN reason flags.</summary>
+        internal static ChangeRecord RecordOf(ulong frn, ulong parentFrn, string name, bool isDirectory, uint reason) => new()
+        {
+            Frn = frn,
+            ParentFrn = parentFrn,
+            Name = name,
+            IsDirectory = isDirectory,
+            Reason = ReasonFromFlags(reason),
+            JustCreated = reason == USN_REASON_FILE_CREATE,
+            LinkChanged = (reason & USN_REASON_HARD_LINK_CHANGE) != 0,
+        };
 
         private static ChangeReason ReasonFromFlags(uint reason)
         {

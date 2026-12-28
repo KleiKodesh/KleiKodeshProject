@@ -248,6 +248,9 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         // ── Public API ────────────────────────────────────────────────────────────
 
+        /// <summary>Selftests: the drives to report instead of the computer's (a small drive of the test's own).</summary>
+        internal static Func<List<DriveInfo>> TestDrives;
+
         /// <summary>
         /// Returns all ready FIXED, not hot-pluggable NTFS drives: the drives the shared file index crawls whole. Removable and external drives (USB sticks, SD
         /// cards, even NTFS ones) are not crawled whole: only the folders the user added to user space are, by volume identity, in
@@ -255,6 +258,7 @@ namespace KitveiHakodesh.Core.LocalFiles
         /// </summary>
         public static List<DriveInfo> GetNtfsDrives()
         {
+            if (TestDrives != null) return TestDrives();
             var list = new List<DriveInfo>();
             foreach (var d in DriveInfo.GetDrives())
                 if (d.DriveType == DriveType.Fixed && d.IsReady && d.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase)
@@ -323,7 +327,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                     $"Cannot open volume {drive} (error {Marshal.GetLastWin32Error()}). " +
                     "Run as Administrator.");
 
-            Dictionary<ulong, MftEntry> entries;
+            Dictionary<ulong, MftSnapshotEntry> entries;
             try
             {
                 // Verify NTFS
@@ -358,8 +362,9 @@ namespace KitveiHakodesh.Core.LocalFiles
             {
                 ct.ThrowIfCancellationRequested();
                 if (entry.IsDirectory) continue;
-                string fullPath = BuildPath(entry, entries, root);
-                if (IsInSkippedDirectory(fullPath)) continue;
+                // null: in a skipped folder, or its folder was made while the crawl ran (the journal has it then)
+                string fullPath = ResolvePath(entry.Name, entry.ParentFrn, entries, root);
+                if (fullPath == null) continue;
                 string lower = fullPath.ToLowerInvariant();
                 if (keep == null || keep(lower)) results.Add(lower);
             }
@@ -368,18 +373,10 @@ namespace KitveiHakodesh.Core.LocalFiles
 
         // ── MFT reading ───────────────────────────────────────────────────────────
 
-        private struct MftEntry
-        {
-            public ulong  Frn;
-            public ulong  ParentFrn;
-            public string Name;
-            public bool   IsDirectory;
-        }
-
-        private static Dictionary<ulong, MftEntry> ReadMftEntries(
+        private static Dictionary<ulong, MftSnapshotEntry> ReadMftEntries(
             IntPtr hVol, Action<int> progress, CancellationToken ct)
         {
-            var entries = new Dictionary<ulong, MftEntry>(300_000);
+            var entries = new Dictionary<ulong, MftSnapshotEntry>(300_000);
 
             const int BUF = 512 * 1024;
             IntPtr outBuf = Marshal.AllocHGlobal(BUF);
@@ -426,8 +423,8 @@ namespace KitveiHakodesh.Core.LocalFiles
                         uint  recLen = (uint)Marshal.ReadInt32(outBuf, offset);
                         if (recLen < 60) break;
 
-                        ulong frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8)  & 0x0000FFFFFFFFFFFF;
-                        ulong parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16) & 0x0000FFFFFFFFFFFF;
+                        ulong frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8);
+                        ulong parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16);
                         short fnLen  = Marshal.ReadInt16(outBuf, offset + 56);
                         short fnOff  = Marshal.ReadInt16(outBuf, offset + 58);
 
@@ -447,7 +444,7 @@ namespace KitveiHakodesh.Core.LocalFiles
                                 // enters the dictionary, never costs memory or Pass 2 work.
                                 if (isDirectory || AllowedExtensions.Contains(Path.GetExtension(name)))
                                 {
-                                    entries[frn] = new MftEntry
+                                    entries[frn] = new MftSnapshotEntry
                                     {
                                         Frn         = frn,
                                         ParentFrn   = parent,
@@ -478,184 +475,39 @@ namespace KitveiHakodesh.Core.LocalFiles
             return entries;
         }
 
-        // ── Path resolution ───────────────────────────────────────────────────────
+        /// <summary>The volume's root folder: NTFS always keeps it in MFT record 5. FSCTL_ENUM_USN_DATA does not list it, so a
+        /// parent chain ends at this number, not at an entry of the snapshot.</summary>
+        internal const ulong RootFrn = 5;
 
-        private static string BuildPath(
-            MftEntry entry,
-            Dictionary<ulong, MftEntry> all,
-            string root)
-        {
-            var parts = new List<string>(8) { entry.Name };
-            MftEntry cur = entry;
-
-            for (int depth = 0; depth < 64; depth++)
-            {
-                if (cur.ParentFrn == cur.Frn) break;  // reached volume root
-
-                MftEntry parent;
-                if (!all.TryGetValue(cur.ParentFrn, out parent)) break;
-
-                // Skip the MFT root entry (named ".") — it's not a real path component.
-                // Stop walking when we reach it; the drive letter will be prepended below.
-                if (parent.Name == ".")
-                    break;
-
-                parts.Add(parent.Name);
-                cur = parent;
-            }
-
-            parts.Reverse();
-            // Prepend the drive root ("C:") — do NOT overwrite parts[0] which is
-            // the top-most real directory (e.g. "Users").
-            parts.Insert(0, root);
-
-            return string.Join("\\", parts);
-        }
-
-        // ── Targeted FRN snapshot (for incremental USN updates) ───────────────────
+        /// <summary>The record's place in the table: a file number without its sequence part (the high 16 bits). Entries are known by
+        /// the whole number, so a file read before its folder was deleted never lands in a new folder that got the same record.</summary>
+        internal const ulong RecordNumber = 0x0000FFFFFFFFFFFF;
 
         /// <summary>
-        /// Reads a minimal set of MFT entries — just enough to resolve the paths
-        /// of recently changed files identified by the USN journal.
-        ///
-        /// Does a full MFT pass but discards everything not in
-        /// <paramref name="frnsNeeded"/> or on their ancestor chains.
-        /// Much faster than a full EnumeratePaths when the change set is small.
-        /// </summary>
-        public static Dictionary<ulong, MftSnapshotEntry> SnapshotEntries(
-            char driveLetter, HashSet<ulong> frnsNeeded, CancellationToken ct = default)
-        {
-            char drive = char.ToUpper(driveLetter);
-
-            IntPtr hVol = CreateFileW(
-                $@"\\.\{drive}:",
-                GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                IntPtr.Zero, OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
-                IntPtr.Zero);
-
-            if (hVol == INVALID_HANDLE)
-                throw new InvalidOperationException(
-                    $"Cannot open volume {drive}: (error {Marshal.GetLastWin32Error()}). " +
-                    "Run as Administrator.");
-
-            var result = new Dictionary<ulong, MftSnapshotEntry>(frnsNeeded.Count * 8);
-
-            const int BUF = 512 * 1024;
-            IntPtr outBuf = Marshal.AllocHGlobal(BUF);
-            IntPtr inBuf  = Marshal.AllocHGlobal(Marshal.SizeOf<MFT_ENUM_DATA>());
-
-            try
-            {
-                var req = new MFT_ENUM_DATA
-                {
-                    StartFileReferenceNumber = 0,
-                    LowUsn  = 0,
-                    HighUsn = long.MaxValue
-                };
-
-                while (true)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    Marshal.StructureToPtr(req, inBuf, false);
-
-                    uint bytesOut;
-                    bool ok = DeviceIoControl(
-                        hVol, FSCTL_ENUM_USN_DATA,
-                        inBuf, (uint)Marshal.SizeOf<MFT_ENUM_DATA>(),
-                        outBuf, BUF, out bytesOut, IntPtr.Zero);
-
-                    if (!ok)
-                    {
-                        if (Marshal.GetLastWin32Error() == ERROR_HANDLE_EOF) break;
-                        break;
-                    }
-                    if (bytesOut <= 8) break;
-
-                    req.StartFileReferenceNumber = (ulong)Marshal.ReadInt64(outBuf, 0);
-
-                    int offset = 8;
-                    while (offset + 60 <= (int)bytesOut)
-                    {
-                        uint  recLen = (uint)Marshal.ReadInt32(outBuf, offset);
-                        if (recLen < 60) break;
-
-                        ulong frn    = (ulong)Marshal.ReadInt64(outBuf, offset + 8)  & 0x0000FFFFFFFFFFFF;
-                        ulong parent = (ulong)Marshal.ReadInt64(outBuf, offset + 16) & 0x0000FFFFFFFFFFFF;
-                        uint  attrs  = (uint)Marshal.ReadInt32(outBuf, offset + 52);
-                        short fnLen  = Marshal.ReadInt16(outBuf, offset + 56);
-                        short fnOff  = Marshal.ReadInt16(outBuf, offset + 58);
-
-                        bool isDir = (attrs & 0x10) != 0;
-
-                        // Keep if it's one of the FRNs we need, OR if it's a directory
-                        // (we need directories to resolve ancestor chains).
-                        if ((frnsNeeded.Contains(frn) || isDir) &&
-                            fnLen > 0 && fnOff + fnLen <= (int)recLen)
-                        {
-                            string name = Marshal.PtrToStringUni(
-                                IntPtr.Add(outBuf, offset + fnOff), fnLen / 2);
-
-                            if (!string.IsNullOrEmpty(name))
-                            {
-                                result[frn] = new MftSnapshotEntry
-                                {
-                                    Frn       = frn,
-                                    ParentFrn = parent,
-                                    Name      = name,
-                                    IsDirectory = isDir
-                                };
-                            }
-                        }
-
-                        offset += (int)recLen;
-                    }
-                }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(inBuf);
-                Marshal.FreeHGlobal(outBuf);
-                CloseHandle(hVol);
-            }
-
-            return result;
-        }
-
-        /// <summary>
-        /// Resolves a full path for an FRN using a snapshot dictionary.
-        /// Returns null if the ancestor chain cannot be resolved (e.g. entry was deleted)
+        /// The full path of <paramref name="name"/> in the folder <paramref name="parentFrn"/>, by the folders of
+        /// <paramref name="snapshot"/>. Null if a folder on the way is not there (deleted)
         /// or if the path falls inside a skipped system directory.
         /// </summary>
         public static string ResolvePath(
-            ulong frn, string name, ulong parentFrn,
+            string name, ulong parentFrn,
             Dictionary<ulong, MftSnapshotEntry> snapshot, string root)
         {
             var parts = new List<string>(8) { name };
-            ulong curParent = parentFrn;
-
-            for (int depth = 0; depth < 64; depth++)
+            for (ulong folder = parentFrn; (folder & RecordNumber) != RootFrn;)
             {
-                MftSnapshotEntry entry;
-                if (!snapshot.TryGetValue(curParent, out entry)) return null;
-                // Stop at the MFT volume root (self-referential FRN or the "." entry).
-                // Do not add it — the drive letter is prepended below.
-                if (entry.ParentFrn == entry.Frn || entry.Name == ".") break;
+                // the bound only stops a cycle: a path has at most 32,767 characters
+                if (parts.Count > 16_384 || !snapshot.TryGetValue(folder, out MftSnapshotEntry entry)) return null;
                 parts.Add(entry.Name);
-                curParent = entry.ParentFrn;
+                folder = entry.ParentFrn;
             }
-
+            parts.Add(root);
             parts.Reverse();
-            // Prepend the drive root ("C:") — do NOT overwrite parts[0] which is
-            // the top-most real directory (e.g. "Users").
-            parts.Insert(0, root);
 
             string fullPath = string.Join("\\", parts);
             return IsInSkippedDirectory(fullPath) ? null : fullPath;
         }
 
-        /// <summary>Minimal MFT entry used by SnapshotEntries / ResolvePath.</summary>
+        /// <summary>One MFT record: a file or folder, its name and the folder it is in.</summary>
         public struct MftSnapshotEntry
         {
             public ulong  Frn;

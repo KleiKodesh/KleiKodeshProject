@@ -38,11 +38,12 @@ internal static class UserSpaceFolderIndexPass
     /// <param name="report">Called after each file and on each phase change.</param>
     /// <param name="queuePdf">Hands a PDF found new or changed (already listed as waiting) to the background extraction at once, so
     /// its text is extracted beside the pass, not after it; false when it cannot (shutting down).</param>
-    /// <returns>Whether the pass changed the index (its merge then follows, once, after the pass and its PDFs: the caller's
-    /// <see cref="UserSpaceFolderIndexPdfText.HoldForPass"/>).</returns>
+    /// <remarks>What it commits marks the index for its merge (<see cref="UserSpaceFolderIndexEntry.NeedsMerge"/>), which follows
+    /// once, after the pass and its PDFs (the caller's <see cref="UserSpaceFolderIndexPdfText.HoldForPass"/>); a pass that ends
+    /// leaves the index's writer open for them.</remarks>
     /// <param name="stillThere">False once the folder's drive (kept by identity) is gone: a listing cut short by an unplug must not
     /// read as files deleted.</param>
-    internal static bool Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, Func<string, bool> queuePdf, CancellationToken token,
+    internal static void Run(UserSpaceFolderIndexEntry entry, IReadOnlyList<string> skippedFolders, Action report, Func<string, bool> queuePdf, CancellationToken token,
         Func<bool>? stillThere = null)
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
@@ -90,18 +91,17 @@ internal static class UserSpaceFolderIndexPass
 
         var waitingPdfs = new HashSet<string>(meta.PdfsWaitingForText, StringComparer.OrdinalIgnoreCase);
         var failedFiles = new Dictionary<string, string>(meta.FailedFiles, StringComparer.OrdinalIgnoreCase);
-        bool wroteAnything = false;
+        bool completed = false;
         // counted as files go in and out, not listed: Documents() returns every document (per commit that grows quadratic)
         int documents = stamps.Count;
-        UserSpaceWriter? writer = null;
         int sinceCommit = 0;
         DateTime lastCommit = DateTime.UtcNow;
-        UserSpaceWriter Writer() => writer ??= entry.Engine.OpenWriter(0, threads: Math.Clamp(Environment.ProcessorCount / 2, 1, 2), lowPriority: true);
         void CommitIfDue(bool force)
         {
-            if (writer is null || sinceCommit == 0) return;
+            if (sinceCommit == 0) return;
             if (!force && sinceCommit < CommitEveryFiles && DateTime.UtcNow - lastCommit < CommitEvery) return;
-            writer.Commit();
+            entry.Writer().Commit();
+            entry.NeedsMerge = true;   // here, not at the pass's end: a pass cut off later has still changed the index
             sinceCommit = 0;
             lastCommit = DateTime.UtcNow;
             lock (entry.State) entry.State.Documents = documents;
@@ -111,7 +111,7 @@ internal static class UserSpaceFolderIndexPass
         {
             if (deleted.Count > 0)
             {
-                Writer().DeleteDocuments(deleted.Select(UserSpaceFolderIndexPaths.EngineForm));
+                entry.Writer().DeleteDocuments(deleted.Select(UserSpaceFolderIndexPaths.EngineForm));
                 documents -= deleted.Count;
                 foreach (string path in deleted)
                 {
@@ -120,7 +120,6 @@ internal static class UserSpaceFolderIndexPass
                     failedFiles.Remove(path);
                 }
                 sinceCommit += deleted.Count;
-                wroteAnything = true;
                 lock (entry.State) { entry.State.FilesChecked += deleted.Count; entry.State.FilesIndexed += deleted.Count; }
             }
 
@@ -132,13 +131,12 @@ internal static class UserSpaceFolderIndexPass
                 {
                     isNew = !stamps.ContainsKey(UserSpaceFolderIndexPaths.EngineForm(path));
                     failedFiles.Remove(path);
-                    if (IndexFile(entry, path, stamps, waitingPdfs, Writer, token))
+                    if (IndexFile(entry, path, stamps, waitingPdfs, entry.Writer, token))
                     {
                         // a PDF is counted when its text is put: a changed one's old document was deleted here
                         if (IsPdf(path)) documents--;
                         else if (isNew) documents++;
                         sinceCommit++;
-                        wroteAnything = true;
                         lock (entry.State) entry.State.FilesIndexed++;
                     }
                 }
@@ -151,7 +149,7 @@ internal static class UserSpaceFolderIndexPass
                     if (gone) throw new OperationCanceledException("the folder's drive was disconnected", exception);
                     // one unreadable file never stops the pass; it is tried again on the next pass that sees it changed. A changed
                     // FastDocView file's old document went with its failed put (IndexFile takes the partial one out)
-                    if (!isNew && !IsPdf(path)) { documents--; wroteAnything = true; }
+                    if (!isNew && !IsPdf(path)) { documents--; sinceCommit++; }
                     lock (entry.State) entry.State.FilesFailed++;
                     try { failedFiles[path] = StampOf(new FileInfo(path)); }
                     catch (Exception stampError) when (stampError is IOException or UnauthorizedAccessException) { }
@@ -172,12 +170,7 @@ internal static class UserSpaceFolderIndexPass
             }
 
             CommitIfDue(force: true);
-            if (writer is not null)
-            {
-                UserSpaceWriter closing = writer;
-                writer = null;
-                closing.Dispose();
-            }
+            completed = true;   // all committed: the writer stays open for the PDFs' texts, its merges go on
             // the merge to one segment and the FM sidecar (leading-* and fuzzy words) come ONCE per change, after the pass and
             // its PDFs, from the PDF thread (the caller's HoldForPass): never in the middle of a pass and again after it
             meta.Marker = nextMarker;
@@ -192,11 +185,11 @@ internal static class UserSpaceFolderIndexPass
                 entry.State.Documents = documents;
             }
             meta.Write(entry.Directory);
-            return wroteAnything;
         }
         finally
         {
-            writer?.Dispose();   // a cancelled pass: what was committed stays, the rest is rolled back and found again next pass
+            // a cancelled or failed pass: what was committed stays, the rest is rolled back and found again next pass
+            if (!completed) entry.CloseWriter();
             lock (entry.State)
             {
                 if (!waitingPdfs.SetEquals(meta.PdfsWaitingForText))

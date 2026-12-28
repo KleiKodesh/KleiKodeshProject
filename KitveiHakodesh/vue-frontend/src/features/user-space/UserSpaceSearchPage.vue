@@ -6,7 +6,7 @@ import { useIsInNavSidePanel } from '@/layout/useNavSidePanel'
 import { watchDebounced } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
-import { searchResultOpensNewTab } from '@/composables/useOpenInNewTab'
+import { useOpenSearchResult } from '@/composables/useOpenSearchResult'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { CategoryNode } from '@/features/book-catalog/bookCatalogTree'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -55,6 +55,7 @@ import { useFolderIndexes } from './useFolderIndexes'
 const paneNavigation = usePaneNavigation()
 const hostWindow = useHostWindow()
 const inSidePanel = useIsInNavSidePanel()
+const { placeFor, openSearchResult } = useOpenSearchResult()
 const tabId = paneNavigation.activeTabId
 const stateId = searchPageStateId('us', tabId, navigatesDestinationsInPlace)
 const settings = useSettingsStore()
@@ -232,50 +233,29 @@ function fileName(path: string): string {
   return path.substring(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
 }
 
-/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), in the current tab or a new one (the search bar's toggle, Ctrl / ⌘ flips it). */
-async function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false, openInNewTab = false) {
-  try {
-    await openHitTab(path, blockIndex, isNote, isPdfPage, openInNewTab)
-  } finally {
-    // In the side panel the reader keeps working in the results: the opened page took the focus, so it goes back to the search field.
-    if (inSidePanel) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
-  }
-}
-
-async function openHitTab(path: string, blockIndex: number, isNote: boolean, isPdfPage: boolean, openInNewTab: boolean) {
-  // The search bar's toggle picks a plain click's tab, Ctrl/middle-click the other (searchResultOpensNewTab) - in the side
-  // panel too, where the current tab is the main area's active tab (openTargetTabId).
-  openInNewTab = searchResultOpensNewTab(openInNewTab)
+/** Opens the file in FastDocView at the hit paragraph (a PDF page hit: the PDF reader at the page), at its place (useOpenSearchResult placeFor). */
+function openHit(path: string, blockIndex: number, isNote = false, isPdfPage = false, openInNewTab = false) {
+  const place = placeFor(openInNewTab)
+  // The results stay beside the opened file (side panel, split view): the reader keeps working in them.
+  const keepFocus = inSidePanel || place === 'split'
   const name = fileName(path)
   const dot = name.lastIndexOf('.')
   const title = dot > 0 ? name.substring(0, dot) : name
-  if (isPdfPage) {
-    // The same rule as a document: the current tab (Back returns to the results) or a new tab, as the toggle and Ctrl / ⌘ say.
-    // The search's query goes in the PDF's search bar, so the hit shows marked (the bar reads the same query language).
-    const searched = folderSearch.searchedWith()
-    const pdf = { route: '/pdf-view' as const, title, localFileName: name, localFilePath: path, pdfInitialPage: blockIndex, pdfInitialSearch: searched ? { ...searched, keepFocus: inSidePanel } : undefined }
-    const pdfTabId = openInNewTab
-      ? paneNavigation.openTab(pdf).id
-      : (tabStore.updateTab(paneNavigation.openTargetTabId, { ...pdf, localFileVirtualUrl: undefined, isOtzariaAddin: false }), paneNavigation.openTargetTabId)
-    await localFileStore.restoreTab(pdfTabId)
-    return
-  }
-  const route = '/fast-doc-view' as const
-  const destination = { route, title, localFileName: name, localFilePath: path, localFileVirtualUrl: undefined, isOtzariaAddin: false }
-  // The search's query goes in the document's search bar, so the hit shows marked (the page reads the same query language).
-  const opened = folderSearch.searchedWith()
-  const hitState = { fastDocViewBlockIndex: blockIndex, fastDocViewBlockOffset: 0, fastDocViewPagesView: false, ...(opened ? { fastDocViewPendingSearch: { ...opened, inNotes: isNote, keepFocus: inSidePanel } } : {}) }
-  // The page reads its start block from the tab's view state when it mounts, so the state is written BEFORE the tab navigates.
-  if (openInNewTab) {
-    // A NEW tab, opened complete (one history frame - a bare tab patched afterwards left a blank first frame).
-    const targetTabId = paneNavigation.openTab(destination).id
-    await tabStore.setTabViewState(targetTabId, hitState)
-    return
-  }
-  // In the results' own tab: ONE navigation of that tab (like a book hit), so Back returns to the results.
-  const targetTabId = paneNavigation.openTargetTabId
-  await tabStore.setTabViewState(targetTabId, { ...((await tabStore.getTabViewState(targetTabId)) ?? {}), ...hitState })   // merged: the results' own saved scroll place survives for Back
-  tabStore.updateTab(targetTabId, { ...destination, navNonce: tabStore.nextNavNonce() })
+  // The search's query goes in the opened file's search bar, so the hit shows marked (the bar reads the same query language).
+  const searched = folderSearch.searchedWith()
+  const file = { title, localFileName: name, localFilePath: path }
+  const shown = isPdfPage
+    ? openSearchResult(
+        place,
+        { ...file, route: '/pdf-view', pdfInitialPage: blockIndex, pdfInitialSearch: searched ? { ...searched, keepFocus } : undefined },
+        { opened: (id) => void localFileStore.restoreTab(id) },
+      )
+    : openSearchResult(place, {
+        ...file, route: '/fast-doc-view',
+        fastDocViewInitialHit: { blockIndex, search: searched ? { ...searched, inNotes: isNote, keepFocus } : undefined },
+      })
+  // The opened page took the focus, so it goes back to the search field (not from the unsaved-PDF question).
+  if (keepFocus && shown) void nextTick(() => hostWindow.requestAnimationFrame(() => searchBarRef.value?.focus({ silent: true })))
 }
 
 // ── Filter: every book and file in UserSpace, checked by default ─────────────

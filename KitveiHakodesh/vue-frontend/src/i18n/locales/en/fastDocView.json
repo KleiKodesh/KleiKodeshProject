@@ -144,6 +144,12 @@
     "replaceAll": "Replace all",
     "replaceAllTitle": "Replace all (Ctrl+Enter)",
     "replacedAll": "Replaced {count}",
+    "leftOut": "Not replaced: {count} in content controls that cannot be edited, or across the end of a section",
+    "replacing": "Replacing... (Esc to stop)",
+    "stopped": "Replace was stopped and was not made",
+    "saveWaits": "The save waits for Replace to finish. Press Esc to stop Replace.",
+    "saveWaitsElsewhere": "The save waits for Replace in another view of the file to finish.",
+    "searching": "Searching...",
     "notTogether": "The words are not next to each other: not replaced",
     "refused": "Nothing was replaced: the match now selected can't be, {reason}",
     "failed": "Replace failed"
@@ -211,6 +217,8 @@
     "changedOutsideKept": "The file was changed on disk while it was being edited, so nothing more can be edited here. Your unsaved changes are kept in {path}, and their text can be saved to a new file.",
     "indexing": "The document is still being opened. Try again in a moment.",
     "waitingEdits": "Unsaved changes of another version of this file are waiting. Recover or discard them first.",
+    "tooMuchPasted": "The copied text is too long to paste into each of the selected cells. Nothing was pasted.",
+    "findNotRead": "This expression cannot be searched here. Nothing was changed.",
     "tooBig": "The document is too big for this change (over 2 GB)."
   },
   "noteEditor": {
@@ -242,7 +250,8 @@
         "Note": "Edit note",
         "DeleteNote": "Delete note",
         "InsertTable": "Insert table",
-        "Table": "Table change"
+        "Table": "Table change",
+        "HeaderFooter": "Header or footer"
       }
     },
     "more": "More commands",
@@ -262,8 +271,43 @@
       "layout": "Layout",
       "references": "References",
       "review": "Review",
+      "headerFooter": "Header & Footer",
       "view": "View"
     }
+  },
+  "headerFooterGroup": {
+    "title": "Header & Footer",
+    "header": "Header",
+    "footer": "Footer",
+    "headerFirst": "First page header",
+    "headerEven": "Even page header",
+    "headerOdd": "Odd page header",
+    "footerFirst": "First page footer",
+    "footerEven": "Even page footer",
+    "footerOdd": "Odd page footer",
+    "pageNumber": "Page number",
+    "pageCount": "Number of pages",
+    "date": "Date",
+    "time": "Time",
+    "linkToPrevious": "Same as in the section before",
+    "goToHeader": "Go to the header",
+    "goToFooter": "Go to the footer",
+    "close": "Close (Esc)",
+    "headerSection": "Header in this section",
+    "footerSection": "Footer in this section",
+    "headerAll": "Header in all sections",
+    "footerAll": "Footer in all sections",
+    "headerRemoveAll": "Remove the header from all sections",
+    "footerRemoveAll": "Remove the footer from all sections",
+    "firstPage": "Different first page",
+    "oddEven": "Different odd and even pages",
+    "headerRemove": "Remove the header",
+    "footerRemove": "Remove the footer",
+    "remove": "Remove",
+    "headerRemoveTitle": "Remove the header?",
+    "footerRemoveTitle": "Remove the footer?",
+    "headerRemoveText": "Its text goes with it.",
+    "footerRemoveText": "Its text goes with it."
   },
   "tableGroup": {
     "title": "Table",
@@ -338,7 +382,10 @@
     "merge": "Merge Formatting (M)",
     "textOnly": "Keep Text Only (T)",
     "noFormatCopied": "Copy formatting first (Ctrl+Shift+C or the Format Painter).",
-    "picturesNotPasted": "Pictures can't be pasted yet."
+    "picturesNotPasted": "Pictures can't be pasted yet.",
+    "cellsLeftOut": "Some of the copied cells were left out: the table has no columns for them.",
+    "onlyTablePasted": "Only the table was pasted, without the text after it.",
+    "tableTooBig": "The copied table is too big to paste as a table: its text was pasted."
   },
   "font": {
     "title": "Font",

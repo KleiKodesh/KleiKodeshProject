@@ -4,9 +4,10 @@
 //
 // 1. Stages, one after another on this thread, with the production calls: PDFium extraction per file
 //    (PdfiumTextExtractor.ExtractFile, and once more split into open / FPDF_LoadPage / FPDFText_LoadPage / get text),
-//    the engine lines, PutDocument, Commit (32 PDFs per writer, as the PDF thread commits), merge, FM sidecar.
+//    the engine lines, PutDocument, Commit (every 32 PDFs, one writer, as the PDF thread commits), merge, FM sidecar.
 // 2. The whole pipeline as the app runs it: a folder pass over <pdfDir> (UserSpaceFolderIndexPass) handing each PDF to
 //    the background PDF text (UserSpaceFolderIndexPdfText), until its last commit and merge are done.
+// 3. The same build cut off by a pause, an exit among the PDFs and an exit at the merge, gone on with each time (CutOff).
 // Prints "RESULT <label> <name> <value>" timings and "DIGEST <label> <name> <sha256>" of what was indexed: every engine
 // line (path, page, text), the documents (path, line count) and the hits of fixed words (path, page, line) - equal
 // digests between two builds = the same index content and the same search results.
@@ -48,7 +49,7 @@ internal static class Program
             Console.WriteLine($"FAIL {_label}: the pipeline's index differs from the stages' index");
             return 1;
         }
-        return StopMidway(pdfDir, Path.Combine(work, "stop-" + _label)) ? 0 : 1;
+        return CutOff(pdfDir, Path.Combine(work, "cutoff-" + _label), pipelineDigest) ? 0 : 1;
     }
 
     private static void Result(string name, double value, string unit = "ms") => Console.WriteLine($"RESULT {_label} {name} {value:F0} {unit}");
@@ -97,15 +98,15 @@ internal static class Program
         long putTicks = 0, commitTicks = 0;
         using (var engine = UserSpaceIndex.Create(Path.Combine(indexDir, "engine")))
         {
+            // one writer over all batches, as the app keeps it (UserSpaceFolderIndexEntry.Writer)
+            UserSpaceWriter writer = engine.OpenWriter(0, threads: 1, lowPriority: true);
             for (int start = 0; start < documents.Count; start += BatchMaxPdfs)
             {
                 long t0 = Stopwatch.GetTimestamp();
-                UserSpaceWriter writer = engine.OpenWriter(0, threads: 1, lowPriority: true);
                 foreach (var document in documents.Skip(start).Take(BatchMaxPdfs))
                     writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(document.Path), document.Stamp, document.Lines, storeText: false);
                 long t1 = Stopwatch.GetTimestamp();
                 writer.Commit();
-                writer.Dispose();
                 long t2 = Stopwatch.GetTimestamp();
                 putTicks += t1 - t0;
                 commitTicks += t2 - t1;
@@ -113,6 +114,7 @@ internal static class Program
             Result("stage.put", Ms(putTicks));
             Result("stage.commit", Ms(commitTicks));
             long m0 = Stopwatch.GetTimestamp();
+            writer.Dispose();
             engine.OpenWriter(0, threads: 1, lowPriority: false).MergeAndClose();
             long m1 = Stopwatch.GetTimestamp();
             engine.Index.BuildFmSidecar();
@@ -189,8 +191,8 @@ internal static class Program
         var entry = new UserSpaceFolderIndexEntry(pdfDir, indexDir, engine, meta);
         var pdfText = new UserSpaceFolderIndexPdfText(() => { });
         var clock = Stopwatch.StartNew();
-        using (UserSpaceFolderIndexPdfText.PassHold hold = pdfText.HoldForPass(entry))
-            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, path => pdfText.Queue(entry, path), CancellationToken.None);
+        using (pdfText.HoldForPass(entry))
+            UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, path => pdfText.Queue(entry, path), CancellationToken.None);
         pdfText.QueueWaiting(entry);
         double pass = clock.Elapsed.TotalMilliseconds;
         // done = nothing waiting and the PDF thread idle (its merge after the pass's end marker included), seen 3 times
@@ -204,6 +206,7 @@ internal static class Program
         }
         double total = clock.Elapsed.TotalMilliseconds - 40;   // the two confirming polls after the end
         pdfText.Dispose();
+        entry.CloseWriter();
         Result("pipeline.pass", pass);
         Result("pipeline.total", total);
         using (var workers = new PdfTextWorkers()) Console.WriteLine($"{_label}: {workers.Parallelism} PDF readers at once");
@@ -211,31 +214,100 @@ internal static class Program
         return IndexDigest("pipeline", pdfDir, engine);
     }
 
-    /// <summary>A shutdown while PDFs are read: it returns promptly and leaves no helper process behind.</summary>
-    private static bool StopMidway(string pdfDir, string indexDir)
+    /// <summary>A build cut off three ways, each gone on with and ending as the build that was not (the same digest, one segment,
+    /// no file of another): a pause (its writer closes, nothing merges), an exit while PDFs are read (prompt, no helper process
+    /// left; the index opened again does not merge before its PDFs are in) and an exit during the merge of all segments.</summary>
+    private static bool CutOff(string pdfDir, string indexDir, string wantedDigest)
     {
         Fresh(indexDir);
-        using var engine = UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
+        string engineDir = Path.Combine(indexDir, "engine");
+        bool ok = true;
+        void Check(bool good, string what) { Console.WriteLine($"{(good ? "ok" : "FAIL")} {_label}: {what}"); ok &= good; }
         var meta = new UserSpaceFolderIndexMeta { Folder = pdfDir };
-        var entry = new UserSpaceFolderIndexEntry(pdfDir, indexDir, engine, meta);
-        var pdfText = new UserSpaceFolderIndexPdfText(() => { });
-        using (UserSpaceFolderIndexPdfText.PassHold hold = pdfText.HoldForPass(entry))
-            hold.Wrote = UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, path => pdfText.Queue(entry, path), CancellationToken.None);
-        Thread.Sleep(1500);
-        var clock = Stopwatch.StartNew();
-        pdfText.Dispose();
-        double stop = clock.Elapsed.TotalMilliseconds;
-        Thread.Sleep(500);
-        string name = Process.GetCurrentProcess().ProcessName;
-        int others = Process.GetProcessesByName(name).Count(p => p.Id != Environment.ProcessId);
-        int waiting;
-        lock (entry.State) waiting = meta.PdfsWaitingForText.Count;
-        Result("stop.dispose", stop);
-        Console.WriteLine($"{_label}: stopped midway: {engine.Documents().Count} documents put, {waiting} PDFs still waiting, {others} helper processes left");
-        bool ok = others == 0 && stop < 10_000;
-        if (!ok) Console.WriteLine($"FAIL {_label}: the stop left helpers or took too long");
+        int Waiting(UserSpaceFolderIndexEntry entry) { lock (entry.State) return meta.PdfsWaitingForText.Count; }
+        void Pass(UserSpaceFolderIndexEntry entry, UserSpaceFolderIndexPdfText pdfText)
+        {
+            entry.WriteGate.Wait();
+            try
+            {
+                using (pdfText.HoldForPass(entry))
+                    UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, path => pdfText.Queue(entry, path), CancellationToken.None);
+            }
+            finally { entry.WriteGate.Release(); }
+            pdfText.QueueWaiting(entry);
+        }
+        void Idle(UserSpaceFolderIndexPdfText pdfText) { for (int idle = 0; idle < 3; idle = pdfText.IsBusy ? 0 : idle + 1) Thread.Sleep(20); }
+        void UntilPut(UserSpaceFolderIndexEntry entry, int documents) { while (entry.Engine.Documents().Count < documents && Waiting(entry) > 0) Thread.Sleep(5); }
+        int total;
+
+        using (var engine = UserSpaceIndex.Create(engineDir))
+        {
+            var entry = new UserSpaceFolderIndexEntry(pdfDir, indexDir, engine, meta);
+            var pdfText = new UserSpaceFolderIndexPdfText(() => { });
+            Pass(entry, pdfText);
+            total = engine.Documents().Count + Waiting(entry);
+            UntilPut(entry, total / 4);
+            // the pause, as UserSpaceFolderIndexes.SetPausedAsync does it
+            var clock = Stopwatch.StartNew();
+            meta.Paused = true;
+            entry.PauseStop.Cancel();
+            entry.WriteGate.Wait();
+            entry.StopMerging();
+            entry.WriteGate.Release();
+            Result("pause", clock.Elapsed.TotalMilliseconds);
+            Idle(pdfText);
+            int put = engine.Documents().Count;
+            Check(put < total && entry.NeedsMerge, $"paused midway ({put} of {total} documents), its merge still to come");
+            Thread.Sleep(500);
+            Check(engine.Documents().Count == put, "nothing is put while paused");
+            meta.Paused = false;
+            entry.PauseStop = new CancellationTokenSource();
+            Pass(entry, pdfText);
+            UntilPut(entry, total / 2);
+            clock.Restart();
+            pdfText.Dispose();
+            entry.CloseWriter();
+            double stop = clock.Elapsed.TotalMilliseconds;
+            Result("stop.dispose", stop);
+            Thread.Sleep(500);
+            string name = Process.GetCurrentProcess().ProcessName;
+            int others = Process.GetProcessesByName(name).Count(p => p.Id != Environment.ProcessId);
+            Check(others == 0 && stop < 10_000, $"stopped midway: {engine.Documents().Count} documents put, {Waiting(entry)} PDFs still waiting, {others} helper processes left");
+        }
+
+        using (var engine = UserSpaceIndex.Open(engineDir))
+        {
+            var entry = new UserSpaceFolderIndexEntry(pdfDir, indexDir, engine, meta);
+            entry.StopMerging();   // as UserSpaceFolderIndexes.OpenEntry: PDFs wait
+            Check(Waiting(entry) > 0 && !engine.Index.BackgroundMergeRunning, "opened again with PDFs waiting: no merge before them");
+            var pdfText = new UserSpaceFolderIndexPdfText(() => { });
+            Pass(entry, pdfText);
+            while (Waiting(entry) > 0) Thread.Sleep(1);
+            // all put: the merge of all segments is starting or running now
+            var clock = Stopwatch.StartNew();
+            pdfText.Dispose();
+            entry.CloseWriter();
+            Result("stop.merge", clock.Elapsed.TotalMilliseconds);
+            Check(engine.Documents().Count == total, $"every PDF is in ({engine.Documents().Count} of {total})");
+            Console.WriteLine($"{_label}: stopped at the merge with {Segments(engineDir)} segments");
+        }
+
+        using (var engine = UserSpaceIndex.Open(engineDir))
+        {
+            engine.Index.WaitBackgroundMerge();   // the engine starts it again by itself on the open
+            Check(!engine.Index.BackgroundMergePending, "opened again: the merge that was cut off is done");
+            Check(IndexDigest("cut off", pdfDir, engine) == wantedDigest, "the index equals the one built in one go");
+        }
+        int left = Segments(engineDir);
+        Check(left == 1, $"files of {left} segment(s) are left");
+        try { Directory.Delete(indexDir, recursive: true); Check(true, "the closed index's directory can be deleted at once"); }
+        catch (IOException exception) { Check(false, "the closed index's directory is held: " + exception.Message); }
         return ok;
     }
+
+    /// <summary>The segments that have files in the directory (a file name starts with its segment's id), the index's or left over.</summary>
+    private static int Segments(string engineDir) =>
+        Directory.GetFiles(engineDir).Select(f => Path.GetFileName(f)).Where(n => n.Length > 32 && n[..32].All(char.IsAsciiHexDigit)).Select(n => n[..32]).Distinct().Count();
 
     private static string IndexDigest(string name, string pdfDir, UserSpaceIndex engine)
     {

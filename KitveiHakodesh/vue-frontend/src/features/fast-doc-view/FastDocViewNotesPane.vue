@@ -145,7 +145,7 @@ export function fastDocViewNoteKey(kind: string, number: number, label: string):
     <div v-else class="notes-body">
       <WindowedScroller
         :ref="onScrollerMounted"
-        class="notes-scroller"
+        class="notes-scroller reading-scroller"
         :count="noteCount"
         :initial-index="landIndex ?? followIndex ?? 0"
         :ensure-rows="ensureNotes"

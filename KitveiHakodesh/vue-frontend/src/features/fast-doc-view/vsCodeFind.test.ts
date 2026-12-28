@@ -29,9 +29,10 @@ describe('VS Code find', () => {
     expect(found('AB', 'ab AB')).toEqual([[0, 2], [3, 2]])
     expect(found('AB', 'ab AB', { matchCase: true })).toEqual([[3, 2]])
   })
-  it('bounds whole words by VS Code\'s separators', () => {
+  it('bounds whole words as LibreOffice does: all but letters and digits part them', () => {
     expect(found('בית', 'בית הבית (בית) בית.', { wholeWord: true })).toEqual([[0, 3], [10, 3], [15, 3]])
-    expect(found('בית', 'בית־ספר', { wholeWord: true })).toEqual([])      // the maqaf is no separator of VS Code's
+    expect(found('בית', 'בית־ספר', { wholeWord: true })).toEqual([[0, 3]])
+    expect(found('בית', 'ביתָ', { wholeWord: true })).toEqual([])      // a point goes with its letter
   })
   it('counts empty matches as VS Code does, and stops at the line end', () => {
     expect(found('^', 'abc', { isRegex: true })).toEqual([[0, 0]])
@@ -42,7 +43,7 @@ describe('VS Code find', () => {
   it('reads JavaScript\'s expressions, across lines with \\n', () => {
     expect(found('\\p{Script=Hebrew}+', 'ab גד', { isRegex: true })).toEqual([[3, 2]])
     expect(found('a\\nb', 'a\nb', { isRegex: true })).toEqual([[0, 3]])
-    expect(parseSearch(options('\\W', { isRegex: true }))!.multiline).toBe(true)
+    expect(parseSearch(options('\\W', { isRegex: true }))!.multiline).toBe(false)
     expect(parseSearch(options('\\\\n', { isRegex: true }))!.multiline).toBe(false)
   })
   it('finds nothing for an expression that does not parse, and says why', () => {

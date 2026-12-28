@@ -13,6 +13,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useBookViewStore } from '@/stores/bookViewStore'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import FastDocViewPage from '@/features/fast-doc-view/FastDocViewPage.vue'
@@ -181,7 +182,9 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     paragraphText: (block, keepsCodes) => notebook.paragraphText(block, keepsCodes),
     knownText: (block) => notebook.knownText(block),
     save: () => notebook.save().catch(reportSaveFailed),
+    isSaved: () => notebook.isSaved(),
     noteTyped: (composing) => notebook.noteTyped(composing),
+    inputsWait: (areWaiting) => notebook.inputsWait(areWaiting),
     isLocked: () => savingAs.value,
     reloadAll: () => notebook.reloadAll(),
     recoverCopy: (documentId) => notebook.recover(documentId),
@@ -189,7 +192,9 @@ function sessionFor(filePath: string, startCaret?: { block: number; offset: numb
     selectionHtml: (block, offset, endBlock, endOffset, sides) => notebook.selectionHtml(block, offset, endBlock, endOffset, sides),
     noteText: (block, ordinal) => notebook.noteText(block, ordinal),
     noteProperties: () => notebook.noteProperties(),
-    paragraphLooks: (block, offset, noteOrdinal) => notebook.paragraphLooks(block, offset, noteOrdinal),
+    headerFooterState: (block) => notebook.headerFooterState(block),
+    headerFooterText: (story) => notebook.headerFooterText(story),
+    paragraphLooks: (block, offset, noteOrdinal, partName) => notebook.paragraphLooks(block, offset, noteOrdinal, partName),
     quickStyles: () => notebook.quickStyles(),
     editHistory: () => notebook.editHistory(),
     settled: () => notebook.settled(),
@@ -421,11 +426,28 @@ function endHandOver() {
 
 provideRibbonTab()
 
+/**
+ * What a save asked for by the user waits for: the typing sent, and this window's replaces, one not sent yet too. Held up for a second by a replace, this one's or another
+ * window's of the same file, it says so (VS Code tells of a slow save after 3 s, textFileEditorModel.ts doSave; that a replace holds it up cannot happen there).
+ */
+const ownTabId = usePaneNavigation().activeTabId
+// the tab was left and is shown again while its replace runs: nothing is drawn before that is over, so the question comes here too
+useBookViewStore().afterReplaces([ownTabId], () => {})
+function saveInTurn<T>(save: (ready: Promise<unknown>) => Promise<T>): Promise<T> {
+  const store = useBookViewStore(), own = store.runningReplacesOf([ownTabId])
+  if (own.length === 0 && !notebook.isReplacing()) return save(flushEditor())
+  const told = setTimeout(() => {
+    if (store.runningReplacesOf([ownTabId]).length > 0) showToast(t('fastDocView.findReplace.saveWaits'), { duration: 6000 })
+    else if (notebook.isReplacing()) showToast(t('fastDocView.findReplace.saveWaitsElsewhere'), { duration: 6000 })
+  }, 1000)
+  return save(Promise.all(own.map((one) => one.over)).then(flushEditor)).finally(() => clearTimeout(told))
+}
+
 // ---- A file of the user's own: File > Save / Save As, the AutoSave switch ----
 if (props.location.filePath) provideFileSaving({
   unsaved: notebook.hasUnsavedEdits,
   save: () => {
-    flushEditor().then(() => notebook.saveHeld())
+    saveInTurn(notebook.saveHeld)
       .then((saved) => { if (saved) showToast(t('fastDocView.saveFile.saved')) })
       .catch(reportSaveFailed)
   },
@@ -445,10 +467,10 @@ async function saveFileAs() {
   const target = await pickDocxSavePath(from)
   if (!target) return
   if (target.toLowerCase() === from.toLowerCase()) {
-    await flushEditor()
-    if (await notebook.saveHeld()) showToast(t('fastDocView.saveFile.saved'))
+    if (await saveInTurn(notebook.saveHeld)) showToast(t('fastDocView.saveFile.saved'))
     return
   }
+  await saveInTurn((ready) => ready)      // before the page takes no input: Escape may be needed to stop a replace
   savingAs.value = true
   try {
     await nextTick()
@@ -540,7 +562,7 @@ function saveNow(event: KeyboardEvent) {
   const inside = !!rootElement.value?.contains(event.target as Node | null)
   if (!inside && (event.target !== document.body || paneNavigation.takesKeys === false || document.querySelector('[aria-modal="true"]'))) return
   event.preventDefault()
-  flushEditor().then(() => notebook.save()).catch(reportSaveFailed)
+  saveInTurn(notebook.save).catch(reportSaveFailed)
 }
 </script>
 
@@ -615,6 +637,10 @@ function saveNow(event: KeyboardEvent) {
   overflow: auto;
   scrollbar-gutter: stable; /* the page's zoom follows the width: never the scrollbar's coming and going */
   background: var(--bg-secondary);
+}
+/* hidden scrollbars: centred as the Pages view that takes over is (main.css .reading-scroller) */
+:root.scrollbars-hidden .notebook-draft-pages {
+  padding-inline-start: calc(2 * var(--hidden-scrollbar-shift, 0px));
 }
 /* the template's page and text (NotebookTemplate.cs): A4, 2.54 cm margins, 14 pt, 1.25 of the font's single line (1.15) */
 .notebook-draft {

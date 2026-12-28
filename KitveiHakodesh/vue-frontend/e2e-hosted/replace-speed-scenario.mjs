@@ -1,7 +1,7 @@
 /**
  * `--replace-speed <file.docx>` scenario of the hosted rig: Replace All, its undo and its redo over a big document in the real
  * desktop host, timed INSIDE the page from the key press to the frame that shows the changed text. Prints RESULT lines.
- *   --find <text> --replace <text>: what is replaced (the rig's default: a word the sample holds 52,000 times, by one it does not hold)
+ *   --cases <names>: what is replaced (replace-speed-cases.mjs), one after the other on the same open document; "plain" when not given
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -10,7 +10,7 @@ const FIND_INPUT = '.fast-doc-view-main [data-test="find-input"]'
 const REPLACE_INPUT = '.fast-doc-view-main [data-test="replace-input"]'
 const ROUNDS = 3
 
-export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, find, replace, profileTo }) {
+export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, cases, profileTo }) {
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   const result = (name, ms) => log(`RESULT ${name} ${ms}`)
   const file = path.join(root, 'replace-speed.docx')
@@ -26,7 +26,7 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
   const session = profileTo ? await page.context().newCDPSession(page) : null
 
   /**
-   * Presses `keys`; the ms from just before the key is sent until no drawn row holds `gone` (and one holds `come`), seen in a frame,
+   * Presses `keys`; the ms from just before the key is sent until no drawn row holds `gone` (and one holds `come`; either may be left out), seen in a frame,
    * and until the find has counted again. (The app's key handler stops the event, so it is not timed from the event itself.)
    */
   async function timed(keys, gone, come) {
@@ -41,7 +41,7 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
           last = now
           if (!shown) {
             const text = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((row) => row.offsetParent).map((row) => row.textContent).join('\n')
-            if (text.includes(to) && !text.includes(from)) shown = now - rig.t0
+            if ((!to || text.includes(to)) && (!from || !text.includes(from))) shown = now - rig.t0
           }
           const { isSearching, matchCount } = window.__fastDocViewTest.state().search
           if (isSearching || !shown) counted = now - rig.t0
@@ -96,12 +96,18 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
     return `${(await state()).blockCount} blocks`
   }, 300_000)
 
-  await check('replace speed: Replace All, undo, redo', async () => {
+  const setToggle = async (name, on) => {
+    const button = page.locator(`.fast-doc-view-main [data-test="${name}"]`).first()
+    if ((await button.getAttribute('aria-pressed') === 'true') !== on) await button.click()
+  }
+  for (const { name: caseName, find, replace, gone, come, isRegex = false, preserveCase = false } of cases) await check(`replace speed (${caseName}): Replace All, undo, redo`, async () => {
     await page.locator('[data-fast-doc-view-text-root]:visible').first().click()
     await page.keyboard.press('Control+h')
+    await setToggle('find-regex', isRegex)
+    await setToggle('replace-preserve-case', preserveCase)
     await page.locator(FIND_INPUT).first().fill(find)
     await page.locator(REPLACE_INPUT).first().fill(replace)
-    await waitFor('the matches', async () => { const s = (await state()).search; return s.resultsQuery === find && !s.isSearching && s.matchCount > 0 }, 60_000)
+    await waitFor('the matches', async () => { const s = (await state()).search; return s.resultsQuery === find && !s.isSearching && s.matchCount > 0 }, 120_000)
     await page.waitForTimeout(1500)
     const out = []
     for (let round = 1; round <= ROUNDS; round++) {
@@ -113,36 +119,36 @@ export async function runReplaceSpeed({ page, check, waitFor, root, log, doc, fi
         try { return await run() }
         finally {
           const { profile } = await session.send('Profiler.stop')
-          fs.writeFileSync(profileTo.replace(/(\.cpuprofile)?$/, `-${name}.cpuprofile`), JSON.stringify(profile))
-          logProfile(name, profile)
+          fs.writeFileSync(profileTo.replace(/(\.cpuprofile)?$/, `-${caseName}-${name}.cpuprofile`), JSON.stringify(profile))
+          logProfile(`${caseName}.${name}`, profile)
         }
       }
       await page.locator(REPLACE_INPUT).first().focus()
-      const all = await profiled('replaceAll', () => timed('Control+Alt+Enter', find, replace))
-      result(`replaceAll.${round}`, JSON.stringify(all))
+      const all = await profiled('replaceAll', () => timed('Control+Alt+Enter', gone, come))
+      result(`${caseName}.replaceAll.${round}`, JSON.stringify(all))
       await page.waitForTimeout(1000)
       await page.evaluate(() => document.querySelector('[contenteditable="true"]:has([data-fast-doc-view-text-root])').focus())
-      const undo = await profiled('undo', () => timed('Control+z', replace, find)).catch((e) => { throw new Error(`undo: ${e.message}`) })
+      const undo = await profiled('undo', () => timed('Control+z', come, gone)).catch((e) => { throw new Error(`undo: ${e.message}`) })
       await page.waitForTimeout(1000)
-      const redo = await profiled('redo', () => timed('Control+y', find, replace)).catch((e) => { throw new Error(`redo: ${e.message}`) })
+      const redo = await profiled('redo', () => timed('Control+y', gone, come)).catch((e) => { throw new Error(`redo: ${e.message}`) })
       await page.waitForTimeout(1000)
-      await timed('Control+z', replace, find)
+      await timed('Control+z', come, gone)
       await page.waitForTimeout(1000)
-      result(`undo.${round}`, JSON.stringify(undo)); result(`redo.${round}`, JSON.stringify(redo))
+      result(`${caseName}.undo.${round}`, JSON.stringify(undo)); result(`${caseName}.redo.${round}`, JSON.stringify(redo))
       out.push(`${all.shown}/${undo.shown}/${redo.shown}`)
     }
     return `shown after (Replace All/undo/redo): ${out.join(', ')} ms`
   }, 900_000)
 }
 
-/** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log. */
-export function logProfile(name, profile, top = 30) {
+/** The profile's heaviest functions (self and with what they call), as PROFILE lines in the log; `sourceOf`: where a place of the built page (its url path, line and column from 0) is in the source. */
+export function logProfile(name, profile, top = 30, sourceOf = () => null) {
   const byId = new Map(profile.nodes.map((node) => [node.id, node]))
   const parent = new Map()
   for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id)
   const label = (node) => {
     const f = node.callFrame
-    return `${f.functionName || '(anonymous)'} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`
+    return `${f.functionName || '(anonymous)'} ${sourceOf(f) ?? ''} ${(f.url || '').split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`
   }
   const self = new Map(), total = new Map()
   for (let i = 0; i < profile.samples.length; i++) {
@@ -161,5 +167,5 @@ export function logProfile(name, profile, top = 30) {
   const list = (map) => [...map].filter(([key]) => !/^\((root|idle|program|garbage collector)\)/.test(key)).sort((a, b) => b[1] - a[1]).slice(0, top)
   for (const [key, ms] of list(self)) console.log(`PROFILE ${name} self ${ms.toFixed(1)}ms ${key}`)
   for (const [key, ms] of list(total)) console.log(`PROFILE ${name} total ${ms.toFixed(1)}ms ${key}`)
-  for (const key of ['(garbage collector)', '(program)', '(idle)']) console.log(`PROFILE ${name} self ${(self.get(key + ' :0:0') ?? 0).toFixed(1)}ms ${key}`)
+  for (const key of ['(garbage collector)', '(program)', '(idle)']) console.log(`PROFILE ${name} self ${(self.get(key + '  :0:0') ?? 0).toFixed(1)}ms ${key}`)
 }

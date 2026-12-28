@@ -4,6 +4,8 @@ name: Completion clues bench
 # full-text and catalog indexes with the checked-out Core, types each quote letter by letter after
 # the text before it, without and with the source clue (SeforimDbCompletionClues), and prints
 # right/wrong counts, keystrokes saved and timings. Read the RESULTS block at the end of the log.
+# A library sample (40 to 80 minutes of typing) is typed in parts side by side, a job each, and "sum" has its RESULTS: only counts, and
+# the same whatever the parts. A .docx is timed key by key: one job, one runner.
 
 on:
   workflow_dispatch:
@@ -18,12 +20,39 @@ on:
         description: "Library sample: the matched phrase must start at the quote's start"
         type: boolean
         default: false
+      parts:
+        description: "Library sample: jobs side by side (1 = whole in one job, to compare)"
+        default: "4"
 
 permissions:
   contents: read
 
 jobs:
+  # what every part must have the same: the library
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sample: ${{ steps.plan.outputs.sample }}
+      parts: ${{ steps.plan.outputs.parts }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      library: ${{ steps.plan.outputs.library }}
+    steps:
+      - id: plan
+        env: { GH_TOKEN: "${{ github.token }}", DOCX: "${{ inputs.docx }}", PARTS: "${{ inputs.parts }}" }
+        run: |
+          sample=false; parts=1
+          case "$DOCX" in *.txt) sample=true; parts="$PARTS" ;; esac
+          [[ "$parts" =~ ^([1-9]|1[0-9])$ ]] || { echo "::error::parts: 1 to 19"; exit 1; }
+          library=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
+          [ -n "$library" ]
+          printf '%s\n' "sample=$sample" "parts=$parts" "matrix=[$(seq -s, 0 $((parts - 1)))]" "library=$library" | tee -a "$GITHUB_OUTPUT"
+
   bench:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: { part: "${{ fromJSON(needs.plan.outputs.matrix) }}" }
     runs-on: windows-latest
     timeout-minutes: 300
     defaults: { run: { shell: bash } }
@@ -41,22 +70,42 @@ jobs:
             -p:CoreDir="$GITHUB_WORKSPACE/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core"
       - name: Download Otzaria seforim.db (streamed)
         timeout-minutes: 40
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", tag: "${{ needs.plan.outputs.library }}" }
         run: |
           command -v zstd >/dev/null || choco install zstandard -y --no-progress
           mkdir -p /c/dlwork
-          tag=$(gh api "repos/Otzaria/SeforimLibrary/releases?per_page=30" --jq '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name')
           urls=$(gh api "repos/Otzaria/SeforimLibrary/releases/tags/$tag" --jq '.assets|map(select(.name|startswith("seforim-schema7.db.zst.part")))|sort_by(.name)|.[].browser_download_url')
           for u in $urls; do curl -sSL --retry 5 "$u"; done | zstd -d -q -o /c/dlwork/seforim.db
           echo "Otzaria release: $tag"; ls -l /c/dlwork/seforim.db
       - name: Build the indexes and type the quotes
         timeout-minutes: 200
-        env: { BENCH_ANCHOR_QUOTE: "${{ inputs.anchor_quote && '1' || '0' }}", BENCH_RANK_ORDER: "${{ inputs.rank_order || 'default' }}" }
+        env: { BENCH_ANCHOR_QUOTE: "${{ inputs.anchor_quote && '1' || '0' }}", BENCH_RANK_ORDER: "${{ inputs.rank_order || 'default' }}", LIBRARY: "${{ needs.plan.outputs.library }}" }
         run: |
           set -o pipefail
-          rig/CompletionCluesBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/work' "${{ inputs.docx || 'KitveiHakodesh/FastDocView/test-data/paged-real/hon-yosef-libreoffice.docx' }}" | tee bench.txt
-          echo; echo "RESULTS"; grep -E '^(MODE|QUOTES|BUILD|BASE|TOTAL|TIME|BOOK|WRONG)' bench.txt; grep -c '^QUOTE F-' bench.txt || true
+          echo "LIBRARY $LIBRARY" | tee bench.txt
+          rig/CompletionCluesBench.exe 'C:/dlwork/seforim.db' 'C:/dlwork/work' "${{ inputs.docx || 'KitveiHakodesh/FastDocView/test-data/paged-real/hon-yosef-libreoffice.docx' }}" "${{ matrix.part }}/${{ needs.plan.outputs.parts }}" | tee -a bench.txt
+          echo; echo "RESULTS"; grep -E '^(MODE|QUOTES|BUILD|BASE|TOTAL|COUNTS|TIME|BOOK|WRONG)' bench.txt; grep -c '^QUOTE F-' bench.txt || true
       - uses: actions/upload-artifact@v4
         if: always()
         timeout-minutes: 5
-        with: { name: completion-clues-bench, path: bench.txt }
+        with: { name: "completion-clues-bench-${{ matrix.part }}", path: bench.txt }
+
+  # The whole sample's lines out of its parts'; red when a part is missing.
+  sum:
+    needs: [plan, bench]
+    if: ${{ needs.plan.outputs.sample == 'true' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: actions/download-artifact@v4
+        with: { pattern: completion-clues-bench-*, path: parts }
+      - name: RESULTS
+        run: |
+          set -o pipefail
+          python3 -I -X utf8 .github/parity/CompletionCluesBench/sum_parts.py parts/*/bench.txt | tee results.txt
+          echo "wrong first: $(cat parts/*/bench.txt | grep -c '^QUOTE F-' || true)"
+      - uses: actions/upload-artifact@v4
+        timeout-minutes: 5
+        with: { name: completion-clues-bench, path: results.txt }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
-import { PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
-import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { CELL_MARK, PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
+import { shownAfter, textChangesBetween, caretAfterTextChanges, withTextChanges, followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, followedRange, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -62,7 +62,7 @@ describe('a change of a paragraph and what another view typed there', () => {
 
 describe("an edit of this view's that waits, and another view's made before it", () => {
   const texts = ['abcd', 'efgh', 'ijkl']
-  const typedIn = (block: number, change: FastDocViewTextChange): FastDocViewSplice => ({ first: block, oldLast: block, newLast: block, textIn: () => change })
+  const typedIn = (block: number, change: FastDocViewTextChange): FastDocViewSplice => ({ first: block, oldLast: block, newLast: block, textIn: () => [change] })
   const make = (file: string[], action: FastDocViewEditAction): string[] => {
     const now = [...file]
     if (action.action === 'text') now[action.block] = withTextChange(now[action.block]!, action)
@@ -91,8 +91,8 @@ describe("an edit of this view's that waits, and another view's made before it",
       const inFile = make(make(texts, { action: 'text', block, ...change }), moved)
       // on the page: this view's edit first, the other's as it comes to that
       const after = spliceAfter(splice, action, joinedAt), then = textChangeAt(after, after.first)
-      if (then === null) continue
-      const onPage = then === 'none' ? make(texts, action) : make(make(texts, action), { action: 'text', block: after.first, ...then })
+      if (then === null || (then !== 'none' && then.length > 1)) continue      // (one become two: "over cells", below)
+      const onPage = then === 'none' ? make(texts, action) : make(make(texts, action), { action: 'text', block: after.first, ...then[0]! })
       known++
       expect(onPage, JSON.stringify({ action, block, change })).toEqual(inFile)
     }
@@ -150,7 +150,7 @@ describe("an edit of this view's that waits, and another view's made before it",
     expect(spliceAfter(typedIn(6, { offset: 0, length: 0, text: 'x' }), join, joinedAt)).toMatchObject({ first: 5, oldLast: 5, newLast: 5 })
     const inSecond = spliceAfter(typedIn(4, { offset: 1, length: 0, text: 'x' }), join, joinedAt)
     expect(inSecond).toMatchObject({ first: 1, oldLast: 1, newLast: 1 })
-    expect(textChangeAt(inSecond, 1)).toEqual({ offset: 5, length: 0, text: 'x' })
+    expect(textChangeAt(inSecond, 1)).toEqual([{ offset: 5, length: 0, text: 'x' }])
   })
 
   it('moves with the paragraphs added or taken away above it, and is not known among them', () => {
@@ -181,14 +181,14 @@ describe('what an undo changed, from the texts alone', () => {
   })
   it('a join taken back; one paragraph among several', async () => {
     expect(await between(['abcd'], ['ab', 'cd'])).toMatchObject({ first: 5, oldLast: 5, newLast: 6, replaced: { offset: 2, endBlock: 5, endOffset: 2, lines: ['', ''] } })
-    expect(await between(['ab', 'cd', 'ef'], ['ab', 'cxd', 'ef'])).toMatchObject({ first: 6, oldLast: 6, newLast: 6, change: { offset: 1, length: 0, text: 'x' } })
+    expect(await between(['ab', 'cd', 'ef'], ['ab', 'cxd', 'ef'])).toMatchObject({ first: 6, oldLast: 6, newLast: 6, change: [{ offset: 1, length: 0, text: 'x' }] })
   })
   it('one among its like: the one the undo left the caret at', async () => {
     const at = async (was: string, now: string, offset: number) => (await replacedBetween(5, [was], 5, async () => now, { block: 5, offset })).textIn(5)
-    expect(await at('abab', 'ab', 0)).toEqual({ offset: 0, length: 2, text: '' })
-    expect(await at('abab', 'ab', 2)).toEqual({ offset: 2, length: 2, text: '' })
-    expect(await at('ab', 'abab', 2)).toEqual({ offset: 0, length: 0, text: 'ab' })
-    expect(await at('ab', 'abab', 4)).toEqual({ offset: 2, length: 0, text: 'ab' })
+    expect(await at('abab', 'ab', 0)).toEqual([{ offset: 0, length: 2, text: '' }])
+    expect(await at('abab', 'ab', 2)).toEqual([{ offset: 2, length: 2, text: '' }])
+    expect(await at('ab', 'abab', 2)).toEqual([{ offset: 0, length: 0, text: 'ab' }])
+    expect(await at('ab', 'abab', 4)).toEqual([{ offset: 2, length: 0, text: 'ab' }])
   })
   it('many paragraphs put back: no more read than there were and one, from each end', async () => {
     const now = Array.from({ length: 1000 }, (_, index) => `p${index}`)
@@ -213,9 +213,89 @@ describe('changes one after the other, as one', () => {
   })
 })
 
+describe("another view's edit over a table's cells", () => {
+  const was = 'aa|bb|cc|dd|ee|ff'
+  const spliced = (...changes: FastDocViewTextChange[]): FastDocViewSplice => ({ first: 1, oldLast: 1, newLast: 1, textIn: () => changes })
+  const one = (offset: number, text = '', length = 2): FastDocViewTextChange => ({ offset, length, text })
+  const edits: [string, FastDocViewTextChange[], string][] = [
+    ['a column deleted', [one(0), one(6)], '|bb||dd|ee|ff'],
+    ['typed over a column', [one(0), one(6, 'X')], '|bb|X|dd|ee|ff'],
+    ['a cell pasted over four', [one(0, 'X'), one(3, 'X'), one(6, 'X'), one(9, 'X')], 'X|X|X|X|ee|ff'],
+    ['longer text pasted', [one(3, 'long'), one(9, 'er')], 'aa|long|cc|er|ee|ff'],
+    ['rows added', [one(12, 'X'), one(15, 'Y'), { offset: 17, length: 0, text: '|1|2', isBehind: true }], 'aa|bb|cc|dd|X|Y|1|2'],
+  ]
+  /** Which cell a place is in, and how far. */
+  const cellAt = (text: string, offset: number) => { const cells = text.slice(0, offset).split('|'); return [cells.length - 1, cells.at(-1)!.length] }
+
+  it.each(edits)('%s: a place stays in its cell, at its letter in those left alone', (_what, changes, now) => {
+    expect(withTextChanges(was, changes)).toBe(now)
+    for (let offset = 0; offset <= was.length; offset++) {
+      const [cell, into] = cellAt(was, offset), place = followedPlace(spliced(...changes), { block: 1, offset })!, [cellNow, intoNow] = cellAt(now, place.offset)
+      expect(cellNow, `at ${offset}`).toBe(cell)
+      if (now.split('|')[cell!] === was.split('|')[cell!]) expect(intoNow, `at ${offset}`).toBe(into)
+    }
+  })
+
+  it.each(edits)('%s: a letter that waits goes into its own cell, and the page shows what the file says, whichever is made first', (_what, changes, now) => {
+    for (let offset = 0; offset <= was.length; offset++) {
+      const typed = { action: 'text', block: 1, offset, length: 0, text: 'z' } as const, moved = movedAction(spliced(...changes), typed) as typeof typed
+      const inFile = withTextChange(now, moved), [cell] = cellAt(was, offset)
+      expect(cellAt(inFile, inFile.indexOf('z'))[0], `at ${offset}`).toBe(cell)
+      const after = textChangeAt(spliceAfter(spliced(...changes), typed), 1)
+      expect(withTextChanges(withTextChange(was, typed), after as FastDocViewTextChange[]), `at ${offset}`).toBe(inFile)
+      // the next letter, behind that one
+      expect(followedPlace(spliceAfter(spliced(...changes), typed), { block: 1, offset: offset + 1 })!.offset, `behind ${offset}`).toBe(inFile.indexOf('z') + 1)
+    }
+  })
+
+  it.each(edits)('%s, and taken back, only the texts known: the same places', async (_what, _changes, now) => {
+    const marked = (text: string) => text.split('|').join(CELL_MARK)
+    for (const [from, to] of [[was, now], [now, was]] as const) {
+      const changes = textChangesBetween(marked(from), marked(to)), cells = [from.split('|'), to.split('|')] as const
+      expect(withTextChanges(marked(from), changes)).toBe(marked(to))
+      const read = await replacedBetween(1, [marked(from)], 1, async () => marked(to), { block: 1, offset: to.length })
+      for (let offset = 0; offset <= from.length; offset++) {
+        const [cell, into] = cellAt(from, offset), place = caretAfterTextChanges(offset, changes)
+        if (cell! < cells[1].length) expect(cellAt(to, place)[0], `at ${offset}`).toBe(cell)
+        if (cells[0][cell!] === cells[1][cell!]) expect(cellAt(to, place)[1], `at ${offset}`).toBe(into)
+        expect(cellAt(to, followedPlace(read, { block: 1, offset })!.offset)[0], `an undo, at ${offset}`).toBe(Math.min(cell!, cells[1].length - 1))
+      }
+    }
+  })
+  it('a row taken out or put in between others, only the texts known: the cells after it keep their places', () => {
+    const [all, less] = ['a|b|c|d|e|f', 'a|b|e|f'].map((text) => text.split('|').join(CELL_MARK)) as [string, string]
+    expect(caretAfterTextChanges(all.indexOf('e'), textChangesBetween(all, less))).toBe(less.indexOf('e'))
+    expect(caretAfterTextChanges(less.indexOf('e'), textChangesBetween(less, all))).toBe(all.indexOf('e'))
+    expect(caretAfterTextChanges(3, textChangesBetween(less, all))).toBe(3)      // (the end of b)
+    const first = 'e|f'.replace('|', CELL_MARK)
+    expect(caretAfterTextChanges(1, textChangesBetween(first, less))).toBe(5)
+    expect(withTextChanges(first, textChangesBetween(first, less))).toBe(less)
+    expect(withTextChanges(less, textChangesBetween(less, first))).toBe(first)
+  })
+
+  it('20,000 cells changed are gone through once', () => {
+    const cells = Array.from({ length: 40_000 }, (_, i) => `cell${i}`), now = cells.map((cell, i) => i % 2 ? cell : ''), text = cells.join(CELL_MARK)
+    const from = performance.now(), changes = textChangesBetween(text, now.join(CELL_MARK))
+    expect(changes).toHaveLength(20_000)
+    expect(shownAfter(spliced(...changes), { block: 1, offset: text.length }, text)).toBe(now.join(CELL_MARK))
+    const after = spliceAfter(spliced(...changes), { action: 'text', block: 1, offset: text.length, length: 0, text: 'z' })
+    expect(followedPlace(after, { block: 1, offset: text.length + 1 })!.offset).toBe(now.join(CELL_MARK).length + 1)
+    expect(performance.now() - from).toBeLessThan(1000)      // (some 20 ms; each change made on the whole text of its own: many seconds)
+  })
+
+  it('what is selected: in a cell left alone the same letters; over cells their ends in their cells', () => {
+    const at = (offset: number) => ({ block: 1, offset }), column = spliced(one(0), one(6))
+    expect(followedRange(column, at(9), at(11))).toEqual([at(5), at(7)])
+    expect(followedSelection(column, at(9), at(11))).toEqual([at(5), at(7)])
+    expect(followedSelection(column, at(3), at(10))).toEqual([at(1), at(6)])
+    expect(followedSelection(column, at(6), at(8))).toEqual([{ ...at(4), isEmptied: true }, { ...at(4), isEmptied: true }])
+    expect(followedRange(column, at(5), at(10))).toBeNull()      // (the other took letters of it)
+  })
+})
+
 describe('a Backspace or a Delete with nothing selected (deleteBeside)', () => {
   const key = (backward: boolean) => ({ action: 'deleteBeside', block: 1, offset: 3, backward }) as const
-  const others = (offset: number, length: number, text: string): FastDocViewSplice => ({ first: 1, oldLast: 1, newLast: 1, textIn: () => ({ offset, length, text }) })
+  const others = (offset: number, length: number, text: string): FastDocViewSplice => ({ first: 1, oldLast: 1, newLast: 1, textIn: () => [{ offset, length, text }] })
   it("goes with its letter, not with what another view typed right at the caret; none when that view took the letter", () => {
     expect(movedAction(others(0, 0, 'xy'), key(true))).toEqual({ ...key(true), offset: 5 })
     expect(movedAction(others(3, 0, 'xy'), key(true))).toEqual(key(true))
@@ -234,7 +314,7 @@ describe('a Backspace or a Delete with nothing selected (deleteBeside)', () => {
 
 describe('a selection made in a row that does not show an edit yet', () => {
   const at = (offset: number, block = 1) => ({ block, offset })
-  const typed: FastDocViewSplice = { first: 1, oldLast: 1, newLast: 1, textIn: () => ({ offset: 2, length: 2, text: 'XYZ' }) }
+  const typed: FastDocViewSplice = { first: 1, oldLast: 1, newLast: 1, textIn: () => [{ offset: 2, length: 2, text: 'XYZ' }] }
   it('keeps the letters that are left', () => {
     expect(followedSelection(typed, at(0), at(2))).toEqual([at(0), at(2)])
     expect(followedSelection(typed, at(4), at(6))).toEqual([at(5), at(7)])

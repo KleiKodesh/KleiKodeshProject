@@ -70,6 +70,20 @@ Known, a step of its own (touch handles, screen readers): a selection or caret p
 loses to it, and the next letter, or Ctrl+Shift+Home / End, goes to the put-back one (a drag does not: the mouse is down). `isMovedUntold` compares with what the editor drew, and a selection still landing is not drawn yet: telling the
 user's move from what a row drawn again does to the selection needs more than that comparison.
 
+## What a press of a held Enter costs here (2026-12-27)
+
+Local times on Linux (`run-linux-rig.mjs held-enter`, 50,000 paragraphs), one run each; the numbers that count are GitHub's (notebook-live.yml, `held-enter`).
+
+| What | Before | VS Code | Now |
+| --- | --- | --- | --- |
+| Continuous view: the rows after the new one | the cache made a new block object for each number that moved, so each of the 64 rows held was a changed one: its HTML was parsed and locked again (`useFastDocViewBlockHtml.ts`, 64 parses a press), and its component drawn | viewLayer.ts `RenderedLinesCollection.onLinesInserted`: the line objects stay, only their place in the list moves | `FastDocViewBlockCache.splice` numbers the same objects anew; a width's column style is one object (`columnStyles`, FastDocViewPage.vue). 3 parses a press; Vue's part 13.5 -> 4.7 ms, the median press 21 -> 13 |
+| Pages view: the caret's place | every page drawn measured where the caret stands (`pageFilled` -> `showCaret`), each a layout of its own | not looked up | only the page that holds the caret's or the anchor's block shows it again (`useFastDocViewPagedEditing.ts` `pageFilled`) |
+| Both: rows mounted ahead | a scroll that followed the caret counted as the reader's speed, so pages far below were made ready between the keys | not looked up | vue-windowed-scroller takes the speed from the reader's own scroll only |
+
+A copy handed out of the cache (`readBlocks`) is a copy: its number stays what it was when it was asked for.
+Left in the continuous view: finding the words at the top before the rows change (`findTextAnchor`, 0.8 ms; VS Code holds a line's number and the distance to it, viewModelImpl.ts `_captureStableViewport`),
+the first read of a style after they changed (`readDirection`, 0.7 ms; any next read would pay it).
+
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)
 
 What went wrong: with Enter held, each fetch an edit overtook was thrown away and asked twice. `staleFetch` bumped
@@ -187,6 +201,8 @@ the lines another page shows, hidden, and parts of the page's own (the mark's li
 header, spaces changed at a page's top).
 - Before a copy is laid out again, split, cut or joined, `removePageDrawing` (FastDocView, beside `buildFlow` that adds them, so that whoever adds one
   sees where it is taken off; `pagedDrawingCheck.mjs` there compares the two flows) takes them out.
+- A selection to the document's start or end (`virtual`) is the model's (VS Code cursor.ts `CursorsController.getSelections`): a row or page it is drawn in taken out
+  leaves the DOM's selection in what held it, and `keepVirtual` shows it again; one that stands anywhere else is the user's (`hasVirtualFallen`).
 - "The same block" does not mean "the browser can do it": the two ends of a selection may be in two pages' copies of one paragraph, with a footer and
   a header between. Ask `isOverRows`. Such a selection is copied, cut, deleted, typed over and composed over by the model;
   `selectedDrawing` gives its drawn text where that is all that is asked for.
@@ -253,3 +269,114 @@ takes no room (`.paged-break-line`): the pages were laid out without it, and wha
 Headers and footers (requirement for the Insert tab's header work): a page break put in, removed or undone shifts the pages
 after it, and each takes its header anew from its own number: odd / even, first page, page number, also when it is laid out only
 later. Different odd and even is a command (`w:evenAndOddHeaders`), together with `w:titlePg`, number starts and sections.
+
+## Closing a tab while its .docx is being saved
+
+| | VS Code (`editorGroupView.ts`, main, read 2026-12-27) | Here |
+|---|---|---|
+| One editor closed, its save running | `handleCloseConfirmation`: awaits `joinPendingSave()`, no limit of time, nothing drawn; asks then only if still dirty | `tabStore.ts` `waitsForSave`, then `guardPdfClose`; a split tab waits for both panes' saves |
+| The editor left the group meanwhile | `contains(editor, strictEquals)`: nothing more | the tab gone, in another window, or showing something else: nothing more |
+| Closed again meanwhile | each call awaits, one question (`mapEditorToPendingConfirmation`) | the second joins the first; a later close, also of more tabs, waits for the question that is up and goes on after its answer (`askedAbout`) |
+| "Save" answered, and something typed while it saved, or it failed | `doHandleCloseConfirmation`: `return editor.isDirty()`, stays open, not asked again; Close All alone asks about what is left (`editorActions.ts` `AbstractCloseAllAction`) | the same (`tabStore.ts` `guardPdfClose`, `asksAgain`) |
+| Several files unsaved | `abstractFileDialogService.ts` `showSaveConfirm`: Save All, Don't Save, Cancel; the first is the default (`dialogMainUtils.ts`) | the same (`WindowOverlays.vue`) |
+| A save that takes long | `doSave` shows its progress after 3 s | nothing shows it: open, to be done |
+| A short auto-save delay | `isSaving`: neither waits nor asks | AutoSave on: waits for the save that runs, and asks about what is in none |
+| Several closed at once | `closeEditors`: `waitForSave` only for one; `handleCloseConfirmation` asks about each in turn before any closes, the first Cancel (or a save that left something) stops: all stay, those answered before are saved or reverted | the same (`tabStore.ts` `allAnswered`); the tab asked about is named, not switched to |
+| Typed during the save | in the model at once: dirty | the editor holds it while the save runs: it is sent before the question (`useNotebookDocument.ts` `afterPendingSave`) |
+| A key pressed just before | in the model at once: dirty | it may wait in the editor for its caret: counted as unsaved from the press on (`inputsWait`), and the close, the app's too, waits till it is given, then asks |
+| The app quits (electron-browser/`workingCopyBackupTracker.ts`) | `onBeforeShutdownWithModified`: what AutoSave would save is saved, the rest asked about; `confirmBeforeShutdown`: "Save" that left something keeps the app open | `unsavedQuitGuard.ts` `mayQuit`: the same. No quit without a question (hot exit) |
+| The app's X again meanwhile | electron-main/`lifecycleMainService.ts` `unload`: one unload at a time, a second press gets its promise | one quit, from the first press to the last save. A replace that runs, and a tab's question that is up, come first; the quit goes on after any answer, or when the question goes by itself (`dialog.contribution.ts` `processDialogs`: one dialog after the other), and saves that run are waited for before the question, as at a tab's close |
+| The quit's saves take long | `withProgressAndCancellation`: after 800 ms a dialog with Cancel, which stops the waiting, not the save; then asked about what is unsaved. "Don't Save" the same, and the app closes | the same (`waitedFor`, `bookViewStore.longWait`). Beside a file whose save asks something itself: a strip at the window's foot, as there the status bar |
+| What "Save" saves | `AbstractCloseAllAction`: the editors the question named; `editorService.ts` `save`: those with a file side by side, those that ask for a place one after the other, till one is cancelled | the same (`bookViewStore.ts` `saveFiles`): a tab's PDF alone when only it was named, not a .docx held behind it |
+| Saved again while a save runs | `textFileEditorModel.ts` `doSave`: the same version joins it, a newer one is saved after it | `oneSaveAtATime.ts` (PDF, organizer); a .docx: its edit queue |
+
+Unsaved is: edits the service told of, edits it has not answered yet, and letters the editor still holds. The letters are counted; a save or a flush
+marks them sent, else a timer a second after the last one, never while a save or an edit is in the way or an IME holds a word.
+
+A drag over a row drawn again meanwhile (right after an undo) keeps its start, and the mouse has its moving end (`useFastDocViewEditor.ts` `dragMoved`,
+`readUntoldSelection`; VS Code `mouseHandler.ts` `MouseDownOperation`). Open: after a double or triple click such a drag keeps the first word or
+paragraph at its first move only, then goes on by letters (VS Code keeps the whole first range and moves by words: `cursorMoveCommands.ts` `moveTo`, `cursorCommon.ts`
+`_computeSelection`). Chromium forgets the unit once a selection is put by script, so every later move of the mouse would have to be put again by us.
+
+A file opened again while its close still runs (`textFileEditorModelManager.ts`, main, read 2026-12-27): VS Code's `resolve` waits for a pending
+resolve, and `doResolve` disposes a model whose first resolve failed, so the next one starts anew. Here the notebook of a file stays in its registry
+until the close is over, and the view that opens it waits its turn in the edit queue (`attach`). Whatever leaves nothing open (the edits given up, an
+opening that failed) must leave `located` false, or that view takes the file for a notebook not made yet and stays blank.
+
+## Replace and Replace All: what the user notices, and where it comes from
+
+Read 2026-12-27: VS Code main (`findModel.ts`, `findController.ts`, `editorGroupView.ts`, `terminalEditorInput.ts`, `textFileEditorModel.ts`), LibreOffice master (`viewsrch.cxx`, `swcrsr.cxx`, `findtxt.cxx`).
+The expressions and new texts (`replacePattern.ts`, `textModelSearch.ts`): FastDocView's NOTES.md.
+
+| What the user notices | Source | Here |
+|---|---|---|
+| A replace always finishes; what is pressed meanwhile (closing the bar or the tab, another tab, quitting) comes after it | VS Code `replaceAll` -> `_largeReplaceAll` / `_regularReplaceAll`: in one go on the window's thread. LibreOffice `SvxSearchCmd::REPLACE_ALL`: under `SwWait` | the same: `useVsCodeFind.ts` `runningReplace`, `bookViewStore.ts` `afterReplaces`, `FastDocViewPage.vue` `waitsForReplace`. Not waited for: a new tab, the tab moved to another window, the edit switch. The page goes at once there, and a replace already sent is made all the same, as the document's edit. The bar closed right after a single Replace may close before the next match is selected; VS Code selects it first |
+| It begins at once, without the count of the matches | VS Code: the same | the same for what the service finds and replaces in one step. A single Replace, a new text with a line end, and an expression only the page reads wait for the search; when their page goes first they are not made, and the user is told |
+| Text typed in the find box meanwhile | VS Code: looked for after the replace | the same, for a replace at work. One still waiting for the count of the matches is not made of the new text; the user is told that nothing was replaced |
+| A close, or leaving the page, that waited a second: "Replace is still running. Do you want to stop it?" | none has the case: one without an end holds both apps up for good. The nearest: VS Code asks before it closes a terminal with work in it (`confirm`: "Do you want to terminate running processes?") | OUR CHOICE. Over by itself meanwhile: the question goes, the close goes on. Enter answers Cancel, as in our unsaved question; VS Code's answers Terminate |
+| "Replacing... (Esc to stop)" after a second, and Escape stops it, nothing changed, told by a message | VS Code: no way out. LibreOffice: none by a key; after 60,000 replacements, not after a time, it asks (`swcrsr.cxx` `lcl_FindSelection` -> `viscrs.cxx` `SwShellCursor::MaxReplaceArived`): Yes goes on and throws the undo history away, else it ends there, and what was replaced up to there stays, as one undo step (`findtxt.cxx` `EndUndo`). Word: not checked | OUR CHOICE, for one without an end. Before that second Escape closes the bar after the replace, as in VS Code |
+| A save (Ctrl+S) held up by a replace for a second: "The save waits for Replace to finish" | VS Code: cannot happen; it tells of a slow save after 3 s (`doSave`) | OUR CHOICE |
+| "Searching..." after a second; the matches shown until then are of the search before | VS Code: the window stands still meanwhile | OUR CHOICE |
+| A slow find ends when something else is looked for or the bar is closed, and gives way to an edit | VS Code: the next key is handled after it | OUR CHOICE: nothing the user made is lost by it |
+| Groups, `$1`, case kept, whole word, `^` and `$` at paragraphs | VS Code `replacePattern.ts`, `textModelSearch.ts` | the same; the differences are in FastDocView's NOTES.md (expressions) |
+| Matches in locked content controls are left, their number told | Word's data: a locked control is not edited | FastDocView's NOTES.md |
+| One undo takes a Replace All back, however many it made | VS Code: the same. LibreOffice: up to 60,000 replacements | VS Code's |
+| The page loaded again (F5, another workspace) while a replace runs | VS Code: handled after it | the browser's own question ("leave the page?"), as with unsaved edits |
+
+Every way out of the page while a replace runs (VS Code: each comes after it, for the window stands still):
+
+| Way out | What becomes of the replace |
+|---|---|
+| The tab or its second pane closed, all tabs, a window, "close page" | waited for, asked about after a second (`tabStore.ts` `closeTab`, `closeSplitPane`, `guardPdfClose`) |
+| Another tab, Back or Forward, another page or file in the tab, another hit in the same file | the same (`switchTab`, `guardPdfLeave`, `applyTabPatch`) |
+| The app closed | the same, then what is unsaved is asked about (`unsavedQuitGuard.ts`) |
+| A new tab (Ctrl+T, a book opened in one), the tab moved to another window, the edit switch | not waited for. Sent already: made; shown again meanwhile, the page asks after a second. Not sent yet: not made, and the user is told |
+| The page loaded again (F5), another workspace | the browser's own question (`App.vue` beforeunload); left all the same, one not over is lost with the page's queue or finished by the service |
+| The service gone meanwhile | the file is opened again with the edits of its journal (`useNotebookDocument.ts` `onOpenCopy`); the replace, given for the text before, is not made on it (`useFastDocViewEditor.ts` `isForText`), and the user is told that the text changed. Read in the code, not tested |
+
+## Headers and footers in the Pages view (2026-12-28)
+
+A header (footer) is typed in where its page draws it, in the field notes are typed in (FastDocViewInlineNoteEditor.vue), over the page it was pressed on;
+the other pages follow. The library's part: FastDocView NOTES.md "The text of headers and footers edited", "Headers and footers on and off", and the pages' room.
+Read in LibreOffice 9360d142:
+
+| | LibreOffice | Here |
+|---|---|---|
+| Enter | edtwin.cxx `SwEditWin::MouseButtonDown`: one press above or below a page's text (`IsInHeaderFooter`) | one click: `pressOnMargin` in FastDocViewPage.vue, the only place that says it (Word's is a double click) |
+| A press where the page has none | shows the control, a second one hides it; nothing while a header (footer) of that kind is typed in; an empty footer's first press leaves the caret (tdf#84929), a header's does not | the same |
+| The control | paintfrm.cxx `SwPageFrame::PaintDecorators`, FrameControlsManager.cxx, HeaderFooterWin.cxx: dashed line and name on every page in view; "+" or a menu | FastDocViewHeaderControls.vue. The menu has not the page style's and the border's dialogs; its fields are disabled while no header is typed in |
+| What is dimmed | nothing | nothing |
+| Leave | `SwEditWin::KeyInput`, Esc: `SttPg` out of a header, `EndPg` out of a footer | `toPageEdge` / `pageTextEdge` |
+| To Header / To Footer | txtcrsr.cxx `FN_TO_HEADER`, `FN_TO_FOOTER`: out again when in one, the page's first (last) line when it has none; Ctrl+PageUp / PageDown | `goToStory`, `doc.header.toHeader` / `toFooter`: **no default key**, those are the app's tabs; the user can set one |
+| Put on | wrtsh1.cxx `ChangeHeaderOrFooter`: typed in at once | `switchHeaders`, on the page it was put on from |
+| Taken out | the same function: asks once, the header typed in left first, the view stays | the same; "in all sections" always asks |
+| Undo | SwUndoPageDesc.cxx: the header is left, the text's cursor stays; a header's text: the cursor goes to it (unins.cxx) | `headersUndone` (`keepsCaret`), at the place the step names (`storySelection`), open or not. A note's undo still finds it by what changed |
+| Page Up / Page Down | viewport.cxx `SwView::PageDownCursor` -> move.cxx `SwWrtShell::PushCursor` -> trvlfrm.cxx `SwRootFrame::GetNextPrevContentPos`: into the body's text, a window's height on; with Shift nothing is selected from a header into the text (crsrsh.cxx `SetCursor`), the pages scroll alone | `pageFromStory`, `pageMoveHere`'s `left`. Not here: the key back right after returns to the header there (`PopCursor`); our text has no such stack |
+
+Ours, or Word's: the "Header & Footer" ribbon tab; Link to Previous (a page style in LibreOffice has no such link); "Go to footer" puts one on where there is none.
+Differences left: entered on the click, not the press (as notes are), so a drag does not select from its first press; a page without any text gives its section by the
+first block in view.
+
+An object anchored in a header is not chosen from the text: the pages' headers take no presses while the document is edited (`fast-doc-view-pages--typed`).
+
+**What it costs.** A letter: the field alone, then one edit of one part and the pages in view that show it (`{ kind: 'headers', stories }`); no page is laid out
+while its height stays. A header put on or taken out: the sections, the headers the service tells as changed or a section shows for the first time (`stories`, `othersShown`), and the pages whose room changes (LibreOffice: `SwHeadFootFrame::GrowFrame`, page by page).
+The controls: the pages in view, when something moved (useWhenPlacesMove).
+
+A key pressed before the frame that puts the caret where the click was: the caret is put there first, then the key acts (`caretToStart`). It came after the key
+before, and took a Ctrl+A back; notes too.
+
+Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs. It ends in a second window
+(typed in, undone, Page Down), and sets a letter typed in a header beside Monaco's of the same run (monaco-held-enter.mjs `typed`), judged on Windows only.
+
+## Selecting table cells (2026-12-28)
+
+`fastDocViewTableGrid.ts`, `useFastDocViewCellSelection.ts`; the rules, LibreOffice's function for each and every difference: FastDocView NOTES.md, "Selecting table cells". The DOM selection's two ends are the state,
+nothing else is kept but the first cell once others were selected. Work of a key or a drag step: the rows that come, go or hold an end (2 to 3, the same on 20 and on 20,000 rows). Live scenario: `cell-selection`.
+Edits over cells: a selection moved backwards is marked on its start (`Place.isPoint`) and sent as `pointIsStart` with `ofSelection` (`ofSelected`), for text in the body too: an undo then selects it the same way
+round (VS Code: the cursor state before the edit, direction and all; LibreOffice's undo always selects forwards in the body, `SwUndRng::SetPaM`). The caret after an edit over cells is the service's
+(`isOfCells`, `caretOverCells`), at a save or a close too (`typeClosingKeys`). The page never draws such an edit itself (`typeInPage`: "over cells"; `structureInPage`: paragraphs only).
+Copy, cut and paste of cells (`useFastDocViewClipboard.ts`, `pasteTableOf`, `pasteCells`): several cells, or one selected as a cell (`Place.isCell`), are always the service's copy, not the browser's; a cut says `isCut`, over a
+whole table the table goes. A clipboard that begins with a table is sent as one where a table is ('pasteTable'), as lines and paragraphs elsewhere. Our own two lines for the user: cells left out, only the table pasted.
+Another paste option goes over the places the first paste was put over, as the undo leaves the text (`pasteContent` `at`): before, a paste over a selection left the old text beside the new.
+The letters after the first are an undo step of their own, as in LibreOffice (its replace is a list action, which docundo.cxx `GetLastUndo` does not give to group with). Open: every change of any selection in a table reads the whole table's text several times (`placeOf`), 1.5 to 5.6 s on 20,000 rows, cells selected or not.

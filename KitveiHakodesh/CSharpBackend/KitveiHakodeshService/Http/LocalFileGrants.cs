@@ -52,7 +52,7 @@ public sealed class LocalFileGrants
     {
         full = ""; needsConvert = false; error = "";
 
-        string p = (rawPath ?? "").Trim().Trim('"').Replace('/', '\\');
+        string p = (rawPath ?? "").Trim().Trim('"').Replace('/', Path.DirectorySeparatorChar);
         if (string.IsNullOrWhiteSpace(p)) { error = "empty path"; return false; }
         if (!Path.IsPathFullyQualified(p)) { error = "not an absolute path"; return false; }
         if (p.StartsWith(@"\\", StringComparison.Ordinal)) { error = "UNC/device paths are not allowed"; return false; }
@@ -89,7 +89,7 @@ public sealed class LocalFileGrants
     {
         full = ""; error = "";
 
-        string p = (rawPath ?? "").Trim().Trim('"').Replace('/', '\\');
+        string p = (rawPath ?? "").Trim().Trim('"').Replace('/', Path.DirectorySeparatorChar);
         if (string.IsNullOrWhiteSpace(p)) { error = "empty path"; return false; }
         if (!Path.IsPathFullyQualified(p)) { error = "not an absolute path"; return false; }
         if (p.StartsWith(@"\\", StringComparison.Ordinal)) { error = "UNC/device paths are not allowed"; return false; }

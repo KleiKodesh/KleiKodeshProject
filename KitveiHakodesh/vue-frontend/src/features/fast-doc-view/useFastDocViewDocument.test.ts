@@ -180,11 +180,11 @@ describe('useFastDocViewDocument', () => {
     const holder = await acquireSharedOpen(api, 'C:/changed.docx', 'holder')
     const told: unknown[] = []
     document.onSpliced((first, _oldLast, _newLast, _own, textChangeIn) => { told.push(textChangeIn!(first), textChangeIn!(first + 1)) })
-    const textChange = { offset: 0, length: 0, text: 'x' }
-    holder.noteContentChanged({ kind: 'blocks', version: 1, first: 4, oldLast: 4, newLast: 4, textChange })
+    const textChanges = [{ offset: 0, length: 0, text: 'x' }]
+    holder.noteContentChanged({ kind: 'blocks', version: 1, first: 4, oldLast: 4, newLast: 4, textChanges })
     holder.noteContentChanged({ kind: 'blocks', version: 2, first: 4, oldLast: 9, newLast: 9, changedBlocks: [5, 6] })
     holder.noteContentChanged({ kind: 'blocks', version: 3, first: 4, oldLast: 5, newLast: 5 })
-    expect(told).toEqual([textChange, textChange, 'none', null, null, null])
+    expect(told).toEqual([textChanges, textChanges, 'none', null, null, null])
     await holder.release()
     scope.stop()
   })

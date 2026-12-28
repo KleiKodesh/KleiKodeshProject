@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Dev only, Linux only: the service's own code (KitveiHakodeshService, Core, FastDocView: the real projects, nothing copied or linked) behind
+    its own loopback HTTP door, for the live notebook scenarios in Chromium: vue-frontend/e2e-hosted/run-linux-rig.mjs, which builds and runs it.
+
+    It cannot reach a release: releases are built on Windows, where this project refuses to build (below); it has no publish; no project, solution
+    or build script names it but the rig.
+  -->
+  <PropertyGroup>
+    <!-- the service's own framework: a net10.0-windows library runs on Linux as long as nothing of Windows is called -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <IsPublishable>false</IsPublishable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- as the service -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KitveiHakodeshService\KitveiHakodeshService.csproj" />
+  </ItemGroup>
+
+  <Target Name="LinuxOnly" BeforeTargets="PrepareForBuild" Condition="'$(OS)' == 'Windows_NT'">
+    <Error Text="KitveiHakodeshService.LinuxDevHost is for the live scenarios on Linux only. On Windows run the app itself (vue-frontend/e2e-hosted/run-hosted-rig.mjs)." />
+  </Target>
+</Project>
