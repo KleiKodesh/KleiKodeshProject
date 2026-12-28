@@ -30,6 +30,7 @@ import { makeFixtures } from './torat-emet-fixtures.mjs'
 import { runToratEmetChecks, toratEmetEnv } from './torat-emet-scenario.mjs'
 import { runApiChecks, runPdfLinkChecks } from './api-scenario.mjs'
 import { runIssueChecks, runIssueWindowChecks } from './issue-checks.mjs'
+import { runTabHoverCardChecks } from './tab-hover-card-scenario.mjs'
 import { runTwoHostsChecks } from './two-hosts-scenario.mjs'
 import { fileEditingScenario } from './file-editing-scenario.mjs'
 import { runReplaceSpeed } from './replace-speed-scenario.mjs'
@@ -423,7 +424,10 @@ async function main() {
     const env = { ...hostEnv, KH_TEST_CDP_PORT: String(nextPort), KH_TEST_FULL_START: '1' }
     startProcess('host', hostExe, [], env)
     const launchAgain = (argument) => { spawnSync(hostExe, [argument], { cwd: hostDir, env: { ...process.env, ...env }, timeout: 30_000 }) }
-    await attachAndRun(nextPort, (page) => runPdfLinkChecks({ page, check, waitFor, root, launchAgain }))
+    await attachAndRun(nextPort, async (page) => {
+      await runPdfLinkChecks({ page, check, waitFor, root, launchAgain })
+      await runTabHoverCardChecks({ page, check, waitFor })
+    })
   }
 
   if (issueChecks) {
