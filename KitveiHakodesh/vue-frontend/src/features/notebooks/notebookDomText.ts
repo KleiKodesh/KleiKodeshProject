@@ -572,11 +572,72 @@ export function splitDrawnParagraph(block: HTMLElement, offset: number): [string
   return [withLastLine(paragraph).outerHTML, withLastLine(second).outerHTML]
 }
 
+const LABEL = '.list-marker, .te-label'
+/** Whether a paragraph's drawing holds nothing, its label aside (the service's DocxParagraphEditor.HoldsNothing). */
+const holdsNothing = (paragraph: Element) => [...paragraph.childNodes].every((node) => node.nodeType === Node.ELEMENT_NODE && (node as Element).matches(LABEL)
+  || node.textContent === '' && (node.nodeType !== Node.ELEMENT_NODE || !(node as Element).matches('img, svg, math, br, [contenteditable="false"]') && !(node as Element).querySelector('img, svg, math, br, [contenteditable="false"]')))
+
+/** What the stylesheet gives a paragraph that says no line height (WordParagraphFormatting.SetAutoLineHeight). */
+const STYLESHEET_LINE = '1.15'
+/** The runs of a paragraph that has one line height of its own carry it: they stand among runs of several from now on (WordParagraphLineBoxes.ApplyRuns). Blanks set no line, a raised run has its own. */
+function giveLineToRuns(paragraph: HTMLElement, line: string): void {
+  const into = (element: Element) => {
+    for (const node of [...element.childNodes]) {
+      if (node.textContent!.trim() === '') continue
+      if (node.nodeType === Node.TEXT_NODE) {
+        const run = element.ownerDocument.createElement('span')
+        run.style.lineHeight = line
+        node.replaceWith(run)
+        run.append(node)
+      } else if (node.nodeName !== 'SPAN') into(node as Element)
+      else if (!(node as HTMLElement).style.lineHeight) (node as HTMLElement).style.lineHeight = line
+    }
+  }
+  into(paragraph)
+}
+
 /**
- * A delete over paragraphs drawn by the page: the first block's paragraph up to `startOffset`, then the last block's
- * from `endOffset` (the first's formatting kept), or null (see splitDrawnParagraph).
+ * Two paragraphs' drawings as one, as the service joins them (DocxParagraphEditor.JoinContents): the first's look, or, where nothing is left in it but something in the
+ * last, the last's (its label too), the page break before staying the first's. Where the runs of one carry their lines, those of the other do too.
  */
-export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number): string | null {
+function joinedDrawing(first: HTMLElement, last: HTMLElement, lastLabel: Element | null): HTMLElement {
+  takeOwnLine(first)
+  takeOwnLine(last)
+  const isLasts = holdsNothing(first) && !holdsNothing(last)
+  for (const label of last.querySelectorAll(LABEL)) label.remove()
+  const [own, other] = isLasts ? [last, first] : [first, last]
+  const line = own.style.lineHeight || STYLESHEET_LINE, otherLine = other.style.lineHeight || STYLESHEET_LINE
+  const areMultiples = [line, otherLine].every((one) => /^[\d.]+$/.test(one))
+  if (areMultiples && Number(line) === 0 && Number(otherLine) !== 0) giveLineToRuns(other, otherLine)
+  else if (areMultiples && Number(line) !== 0 && Number(otherLine) === 0) {
+    giveLineToRuns(own, line)
+    own.style.lineHeight = '0'
+  }
+  if (!isLasts) {
+    first.append(...last.childNodes)
+    return first
+  }
+  for (const label of first.querySelectorAll(LABEL)) label.remove()
+  last.toggleAttribute('data-page-break-before', first.hasAttribute('data-page-break-before'))
+  last.prepend(...(lastLabel ? [lastLabel] : []), ...first.childNodes)
+  return last
+}
+
+/** Text typed over what `cutDrawnParagraphs` takes: in the run of the character before it, at the paragraph's start in its first (DocxParagraphEditor.RunAt); false: what stands there is no run's text, or a link's or a field's. */
+function typeAt(paragraph: HTMLElement, offset: number, text: string): boolean {
+  const at = domPosition(paragraph, offset), node = at?.node
+  if (!node || node.nodeType !== Node.TEXT_NODE || offset > 0 && at.offset === 0) return false
+  const around = node.parentElement!
+  if (around.closest(`.${FAST_DOC_VIEW_FIELD_CLASS}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}`) || offset === 0 && around.closest('a')) return false
+  ;(node as Text).insertData(at.offset, text)
+  return true
+}
+
+/**
+ * A delete over paragraphs drawn by the page: the first block's paragraph up to `startOffset`, `typed` over it, then the last block's
+ * from `endOffset` (whose formatting: joinedDrawing), or null (see splitDrawnParagraph).
+ */
+export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last: HTMLElement, endOffset: number, typed = ''): string | null {
   const into = drawnParagraph(drawnCopy(first))
   const from = drawnParagraph(drawnCopy(last))
   if (!into || !from) return null
@@ -586,25 +647,29 @@ export function cutDrawnParagraphs(first: HTMLElement, startOffset: number, last
   after.setStart(start.node, start.offset)
   after.setEnd(into, into.childNodes.length)
   after.deleteContents()
+  const label = from.querySelector(LABEL)
   const before = from.ownerDocument.createRange()
   before.setStart(from, 0)
   const end = domPosition(from, endOffset)
   if (end) before.setEnd(end.node, end.offset)
   else before.setEnd(from, from.childNodes.length)
   before.deleteContents()
-  into.append(...from.childNodes)
-  takeOwnLine(into)
-  return withLastLine(into).outerHTML
+  // which of the two looks it has is told by what is left, before the text is typed
+  const joined = joinedDrawing(into, from, label)
+  if (typed) {
+    if (!typeAt(joined, startOffset, typed)) return null
+    // the text's direction, and the run it makes where that is not the run's, are the file's to say (DocxTextDirection.Directed)
+    joined.setAttribute(READ_FROM_FILE_ATTRIBUTE, 'always')
+  }
+  return withLastLine(joined).outerHTML
 }
 
-/** A join drawn by the page: the first block's paragraph with the second's content after its own, or null (see splitDrawnParagraph). */
+/** A join drawn by the page: the first block's paragraph with the second's content after its own (joinedDrawing), or null (see splitDrawnParagraph). */
 export function joinDrawnParagraphs(first: HTMLElement, second: HTMLElement): string | null {
   const into = drawnParagraph(drawnCopy(first))
   const from = drawnParagraph(drawnCopy(second))
   if (!into || !from) return null
-  into.append(...from.childNodes)
-  takeOwnLine(into)
-  return withLastLine(into).outerHTML
+  return withLastLine(joinedDrawing(into, from, from.querySelector(LABEL))).outerHTML
 }
 
 /** The drawn-only element (up to `root`) holding `node`, or null. */

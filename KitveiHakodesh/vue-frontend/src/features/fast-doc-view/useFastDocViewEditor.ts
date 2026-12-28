@@ -1773,9 +1773,9 @@ export function useFastDocViewEditor(options: {
    * Enter, a join, or a delete over paragraphs, drawn by the page when the paragraphs it changes are known and shown as
    * their text: the cache spliced at once (only the changed blocks; the rest renumbered), then one edit to the service.
    */
-  function structureInPage(type: string, start: Place | null, end: Place | null, sent = viewSent()): boolean {
+  function structureInPage(type: string, start: Place | null, end: Place | null, sent = viewSent(), text = ''): boolean {
     if (pendingInputs > 0 || compositionStart || virtual || !start || !end || opensOf(null) !== opensNow()) return false
-    if (start.block !== end.block || start.offset !== end.offset) return deleteRangeInPage(type, start, end)
+    if (start.block !== end.block || start.offset !== end.offset) return replaceRangeInPage(type, start, end, text)
     if (type !== 'insertParagraph' && type !== 'deleteContentBackward' && type !== 'deleteContentForward') return false
     sendTyping()
     let first: number, second: number
@@ -1854,20 +1854,21 @@ export function useFastDocViewEditor(options: {
     }).finally(() => waiting.delete(undrawn))
   }
 
-  /** A delete over paragraphs (Backspace, Delete, cut over a selection): its two ends known as shown; the rows between need not be mounted. */
-  function deleteRangeInPage(type: string, start: Place, end: Place): boolean {
-    if (!type.startsWith('delete') || start.block === end.block) return false
+  /** A delete over paragraphs (Backspace, Delete, cut over a selection), or `text` typed over them: its two ends known as shown; the rows between need not be mounted. */
+  function replaceRangeInPage(type: string, start: Place, end: Place, text: string): boolean {
+    const typed = type === 'insertText' || type === 'insertReplacementText' ? text : ''
+    if (!(type.startsWith('delete') || typed && !/[\r\n]/.test(typed)) || start.block === end.block) return false
     sendTyping()
     const startText = drawnParagraphText(start.block), endText = drawnParagraphText(end.block)
     const firstElement = blockElement(start.block), lastElement = blockElement(end.block)
     if (!firstElement || !lastElement || startText === null || endText === null) return false
-    const html = cutDrawnParagraphs(firstElement, start.offset, lastElement, end.offset)
+    const html = cutDrawnParagraphs(firstElement, start.offset, lastElement, end.offset, typed)
     if (html === null) return false
     lastTyping = null
     fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
-    session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + endText.slice(end.offset)]])
-    caretAfterDrawnEdit(start)
-    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [''], ofSelection: true })
+    session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + typed + endText.slice(end.offset)]])
+    caretAfterDrawnEdit({ block: start.block, offset: start.offset + typed.length })
+    sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [typed], ofSelection: true })
     return true
   }
 
@@ -3398,7 +3399,7 @@ export function useFastDocViewEditor(options: {
     const lost = pendingInputs === 0 && !virtual ? lostTypingCaret() : null
     if (lost) sendTyping()
     const caretAt = lost ? [{ ...lost, inModel: true }, { ...lost, inModel: true }] as [Place, Place] : pendingInputs === 0 && !virtual ? selectionPlaces() : null
-    if (!lost && structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null)) return       // the page draws it
+    if (!lost && structureInPage(type, caretAt?.[0] ?? null, caretAt?.[1] ?? null, undefined, text)) return       // the page draws it
     const selected = virtualToTake()
     virtual = null
     // VS Code: a key edits the model at the model's cursor (cursor.ts type -> _executeEditOperation), never at a place read

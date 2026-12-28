@@ -391,3 +391,34 @@ describe('the empty line after a break that ends the paragraph (a filler, no cha
     expect(joinDrawnParagraphs(root('<p>ab</p>'), root(`<p>cd<br>${LINE}</p>`))).toBe(`<p>abcd<br>${LINE}</p>`)
   })
 })
+
+describe('paragraphs joined, and typed over, as the service joins them', () => {
+  const LABEL = '<span class="list-marker" contenteditable="false">1.</span>'
+  it('nothing left in the first: the look and the label are the last one\'s, the page break before the first\'s', () => {
+    expect(joinDrawnParagraphs(root('<p style="text-align:center;" data-page-break-before=""></p>'), root(`<p style="margin-left:36pt;">${LABEL}ab</p>`))).toBe(`<p style="margin-left:36pt;" data-page-break-before="">${LABEL}ab</p>`)
+    expect(cutDrawnParagraphs(root('<p style="text-align:center;">ab</p>'), 0, root(`<p style="margin-left:36pt;">${LABEL}cd</p>`), 1)).toBe(`<p style="margin-left:36pt;">${LABEL}d</p>`)
+  })
+  it('nothing in either, or a picture in the first: the first\'s', () => {
+    expect(joinDrawnParagraphs(root('<p style="text-align:center;"></p>'), root('<p></p>'))).toBe('<p style="text-align:center;"></p>')
+    expect(joinDrawnParagraphs(root('<p style="text-align:center;"><img></p>'), root('<p>ab</p>'))).toBe('<p style="text-align:center;"><img>ab</p>')
+  })
+  it('a list item joined to the paragraph before it leaves its label', () => {
+    expect(joinDrawnParagraphs(root('<p>ab</p>'), root(`<p>${LABEL}cd</p>`))).toBe('<p>abcd</p>')
+  })
+  it('runs that carry their lines beside a paragraph with a line of its own: all carry theirs', () => {
+    const mixed = '<p style="line-height:0;"><span style="line-height:1.2;font-size:20pt;">ab</span></p>'
+    const one = root(joinDrawnParagraphs(root(mixed), root('<p style="line-height:1.3;">cd<a href="#x">ef</a> </p>'))!)
+    expect([...one.querySelectorAll<HTMLElement>('p, span')].map((run) => [run.textContent, run.style.lineHeight])).toEqual([['abcdef ', '0'], ['ab', '1.2'], ['cd', '1.3'], ['ef', '1.3']])
+    const other = root(joinDrawnParagraphs(root('<p>cd</p>'), root(mixed))!)
+    expect([...other.querySelectorAll<HTMLElement>('p, span')].map((run) => [run.textContent, run.style.lineHeight])).toEqual([['cdab', '0'], ['cd', '1.15'], ['ab', '1.2']])
+  })
+  it('a letter typed over them stands in the run of the one before it, and the file is asked how it is drawn', () => {
+    const typed = (first: string, from: number, last = '<p>cd</p>', to = 1) => cutDrawnParagraphs(root(first), from, root(last), to, 'x')
+    expect(typed('<p>a<b>bc</b></p>', 2)).toBe('<p data-enter-read="always">a<b>bx</b>d</p>')
+    expect(typed('<p><b>ab</b></p>', 0)).toBe('<p data-enter-read="always"><b>x</b>d</p>')
+  })
+  it('not where no run\'s text is before it: an empty paragraph, after a break, at a link\'s start, in a field', () => {
+    for (const [first, from] of [['<p></p>', 0], ['<p>ab<br>cd</p>', 3], ['<p><a href="#x">ab</a></p>', 0], ['<p><span class="range-field">ab</span></p>', 1]] as const)
+      expect(cutDrawnParagraphs(root(first), from, root('<p>cd</p>'), 1, 'x')).toBeNull()
+  })
+})

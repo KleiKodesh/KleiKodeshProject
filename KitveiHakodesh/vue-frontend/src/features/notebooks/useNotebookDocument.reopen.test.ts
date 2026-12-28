@@ -6,7 +6,7 @@ import { effectScope, ref } from 'vue'
  * Another program (Word) saved the file while nothing here was unsaved: the first call on it opens it again
  * (useNotebookDocument onOpenCopy), whatever call that is. An edit over text chosen before is not made on the new file.
  */
-const service = vi.hoisted(() => ({ open: 0, stamp: 'file 0', version: 0, changed: false, edits: [] as Record<string, unknown>[], calls: [] as string[], opening: null as (() => void | Promise<void>) | null, fresh: true, texts: ['one', 'two', 'three'], newTexts: null as string[] | null, restarted: false }))
+const service = vi.hoisted(() => ({ open: 0, stamp: 'file 0', version: 0, changed: false, edits: [] as Record<string, unknown>[], calls: [] as string[], reading: null as Promise<void> | null, opening: null as (() => void | Promise<void>) | null, fresh: true, texts: ['one', 'two', 'three'], newTexts: null as string[] | null, restarted: false }))
 vi.mock('@/webview-host/notebooksApi', async (original) => {
   /** Refused on a copy the file changed under, as the service does. */
   const on = (documentId: string, call: string) => {
@@ -24,7 +24,7 @@ vi.mock('@/webview-host/notebooksApi', async (original) => {
     }),
     fastDocViewSelectionText: vi.fn(async (id: string) => { on(id, 'selectionText'); return `text of ${id}` }),
     fastDocViewSelectionHtml: vi.fn(async (id: string) => { on(id, 'selectionHtml'); return '<p></p>' }),
-    fastDocViewParagraphText: vi.fn(async (id: string, block: number) => { on(id, 'paragraphText'); return service.texts[block] }),
+    fastDocViewParagraphText: vi.fn(async (id: string, block: number) => { on(id, 'paragraphText'); const text = service.texts[block]; await service.reading; return text }),
   }
 })
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
@@ -251,6 +251,29 @@ describe('the file saved by another program, and an edit over text chosen before
     expect(known(6)).toEqual([undefined, 'two', 'th', 'ree', 'four', undefined])
     t.notebook.drawLocally(1, 2, 1, [[1, 'twoth']])
     expect(known(5)).toEqual([undefined, 'twoth', 'ree', undefined, undefined])
+  })
+  it('a paragraph read ahead slowly, an Enter or a join drawn meanwhile: the answer, by the old numbers, is not taken for the text there now', async () => {
+    for (const [first, removed, texts, action] of [
+      [1, 1, [[1, ''], [2, 'two']], { action: 'split', block: 1, offset: 0 }],      // the caret at the start of "two": an Enter there, then a Backspace joins the empty one
+      [0, 2, [[0, 'onetwo']], { action: 'join', block: 0 }],
+    ] as [number, number, [number, string][], Parameters<ReturnType<typeof useNotebookDocument>['edit']>[0]][]) {
+      const t = await open(`slow ${action.action}`)
+      let answer = () => {}
+      service.reading = new Promise((resolve) => { answer = resolve })
+      const asked = [0, 1, 2].map((block) => t.notebook.paragraphText(block))
+      await new Promise((resolve) => setTimeout(resolve, 20))      // the first is at the service, the others wait their turn
+      t.notebook.drawLocally(first, removed, texts.length, texts)
+      const made = t.notebook.edit(action, {}).catch(() => {})      // (this service does not take the paragraphs apart)
+      const now = [0, 1, 2, 3].map((block) => t.notebook.knownText(block))
+      service.reading = null
+      answer()
+      await Promise.all(asked)
+      const then = [0, 1, 2, 3].map((block) => t.notebook.knownText(block))
+      expect(now.filter((text) => text !== undefined)).toEqual(texts.map(([, text]) => text))
+      expect(then).toEqual(now)
+      await made
+      await stop!()
+    }
   })
   it('a letter typed before another call opened the file again', async () => {
     const t = await open('another call')
