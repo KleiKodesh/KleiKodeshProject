@@ -27,8 +27,8 @@ import {
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsInText, placesBefore, domPositionBeside, placeOverThing, stepOverThing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped } from '@/features/notebooks/notebookDomText'
-import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isParagraphEnter, pressedInputType } from './fastDocViewEditableParts'
+import { afterEmptyDrawnPart, alignDrawing, placesAt, placesBehindAll, deletedBeside, thingsInText, placesBefore, domPositionBeside, placeOverThing, placeOverUndrawn, stepOverThing, stepOverBreak, fieldPartsBefore, isAfterRunsLastBreak, CELL_MARK, PARAGRAPH_MARK, cellParagraphIn, crossesCellParagraph, cutDrawnParagraphs, sameCellParagraph, lineAround, positionBeforeEmptyDrawnPart, domOffset, domPosition, domText, joinDrawnParagraphs, placeCaret, placeInOther, splitDrawnParagraph, UNLABELLED_ITEM_ATTRIBUTE, meetsLinkEdge, alignDrawn, drawnTextBeside, readDrawing, readsAs, type DrawnText, drawnCharacterBeside, rangeFieldBeside, FIELD_CHARACTER, takeOwnLineOfTyped } from '@/features/notebooks/notebookDomText'
+import { BLOCK_ROW, FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, MARK_LINE_CLASS, PAGE_MARK_LINE_CLASS, blockNoteReferences, isOverRows, rowBlock, rowTextRoot, selectClickedField, FAST_DOC_VIEW_RANGE_FIELD_CLASS, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { rootTypedInto } from './fastDocViewTypedRoots'
 import { caretAfterTextChange, followedPlace, followedRange, followedSelection, movedAction, movedBlock, joinedTextChange, replacedBetween, replacedBy, shownAfter, spliceAfter, textChangeAt, textChangeBetween, type FastDocViewSplice, type FastDocViewTextChange } from './fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTrail } from './editTrail'
@@ -3320,8 +3320,8 @@ export function useFastDocViewEditor(options: {
     if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed
         && (targetPlaces[0].block > targetPlaces[1].block
           || (targetPlaces[0].block === targetPlaces[1].block && targetPlaces[0].offset > targetPlaces[1].offset))) targetPlaces = null
-    // a picture or the like beside the caret: the model takes it alone, what the browser would take with it stays
-    if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed && isBesideThing(type)) targetPlaces = null
+    // something with a place and no letter where the caret stands, shown or not: the model says what the key takes, that alone; what the browser would take with it stays
+    if (targetPlaces?.[0] && targetPlaces[1] && type.startsWith('delete') && hostWindow.getSelection()?.isCollapsed && selectionPlaces()?.[0]?.places !== undefined) targetPlaces = null
     // a word deleted at a page's first letter may begin in the copy the page before shows: the model says what the word is
     if (target && targetPlaces?.[0]?.block === targetPlaces?.[1]?.block && isOverRows(target)) targetPlaces = null
     // a field is one character, whatever it shows (LibreOffice delete.cxx DelLeft); beside a page or column break the browser's range is empty (it draws the break as a block, and joins nothing): the model
@@ -3473,13 +3473,6 @@ export function useFastDocViewEditor(options: {
           return null
       }
     }), true, { places: typedPlaces?.[0] && typedPlaces[1] ? [typedPlaces[0], typedPlaces[1]] : asked, selected, isLoose: !!asked }, opensOf(selected))
-  }
-
-  /** Whether a thing with a place and no text stands on the side of the drawn caret that delete key `type` takes. */
-  function isBesideThing(type: string): boolean {
-    const root = caretRoot(), at = root && selectionPlaces()?.[0]
-    if (!root || !at || at.places === undefined) return false
-    return at.within !== undefined || deletedBeside(root, at.offset, at.places, type.endsWith('Forward')).isThing
   }
 
   /** Whether [start, end) leaves a table, enters one, or goes over the edge of a cell's paragraph. */
@@ -4840,7 +4833,7 @@ export function useFastDocViewEditor(options: {
     // any key but a modifier ends a drag: it takes what was dragged till then (editorDom.ts GlobalEditorPointerMoveMonitor.startMonitoring)
     if (!MODIFIER_KEYS.has(event.key)) endDrag()
     isKeyRepeat = event.repeat
-    isPlainEnter = isParagraphEnter(event)
+    isPlainEnter = isEnterAlone(event)
     keyLetter = event.isComposing || event.keyCode === 229 ? null : event.key
     if (!event.repeat) isHeldOff = false
     else if (isHeldOff) {
@@ -5066,6 +5059,8 @@ export function useFastDocViewEditor(options: {
     const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode)
     const block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!), over = placeOverThing(root, selection.focusNode, selection.focusOffset, forward)
     if (over) return stepTo(() => ({ block, ...over }), extend)
+    const beyond = placeOverUndrawn(root, selection.focusNode, selection.focusOffset, forward)
+    if (beyond) selection.setBaseAndExtent(extend ? selection.anchorNode! : beyond.node, extend ? selection.anchorOffset : beyond.offset, beyond.node, beyond.offset)
     if (!isDrawnCharacterAtCaret(forward)) return false
     const offset = stepOverBreak(root, domOffset(root, selection.focusNode, selection.focusOffset), forward)
     // (only hidden breaks to the paragraph's edge: on into the text beside)

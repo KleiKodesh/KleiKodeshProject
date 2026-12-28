@@ -234,6 +234,15 @@ export function placeOverThing(root: Element, node: Node, offset: number, forwar
   const to = stepOver(beside.things, beside.places, forward)
   return to === null ? null : { offset: (beside.scope === root ? 0 : textBefore(root, beside.scope)) + beside.offset, places: to }
 }
+/**
+ * The place on the other side of what stands beside `node`, `offset` and draws nothing (an empty content control), from which the browser's step then goes over a letter: its
+ * own stops on both sides of it, which look alike; null: nothing such is there.
+ */
+export function placeOverUndrawn(root: Element, node: Node, offset: number, forward: boolean): DomPosition | null {
+  const beside = besideDrawn(root, node, offset)
+  if (!beside || beside.within !== undefined || beside.places !== (forward ? seenPlaces(beside.things, beside.things.length) : 0)) return null
+  return drawnIn(beside.things[forward ? beside.things.length - 1 : 0]!).length > 0 ? null : positionBeside(beside.scope, beside.things, forward ? beside.things.length : 0)
+}
 /** Whether the place is after what stands before it (`at`), or in the middle of what it draws. */
 function sideOfThing(thing: Element, at: Range): 'before' | 'inside' | 'after' {
   const parent = thing.parentNode!, index = indexOf(thing)

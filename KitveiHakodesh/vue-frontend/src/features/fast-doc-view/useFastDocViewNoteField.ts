@@ -11,10 +11,10 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, THING } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { TextWithThings } from './fastDocViewTextWithThings'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isParagraphEnter, pressedInputType } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, placeAfterChange, samePlace, sidesOfRange, withoutThings, type NotePlace } from './fastDocViewNoteText'
 import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
@@ -199,7 +199,11 @@ export function useFastDocViewNoteField(options: {
     const overLetter = () => forward && root.querySelector('.note-mark') && domOffset(root, node!, now!.focusOffset) === 0
       ? deletedFrom({ paragraph: drawnParagraphs().indexOf(root), offset: 0 }, 'deleteContentForward')?.[1] : null
     const over = placeOverThing(root, node!, now!.focusOffset, forward) ?? overLetter()
-    if (!over || ('paragraph' in over && over.paragraph !== drawnParagraphs().indexOf(root))) return false
+    if (!over || ('paragraph' in over && over.paragraph !== drawnParagraphs().indexOf(root))) {
+      const beyond = placeOverUndrawn(root, node!, now!.focusOffset, forward)
+      if (beyond) now!.setBaseAndExtent(extend ? anchorNode! : beyond.node, extend ? anchorOffset : beyond.offset, beyond.node, beyond.offset)
+      return false
+    }
     placeCaret(root, over.offset, over.places)
     if (extend) now!.setBaseAndExtent(anchorNode!, anchorOffset, now!.focusNode!, now!.focusOffset)
     return true
@@ -550,7 +554,7 @@ export function useFastDocViewNoteField(options: {
   useEventListener(field, 'dblclick', (event: MouseEvent) => { selectClickedField(event, hostWindow.getSelection()) })
   useEventListener(field, 'keydown', (event: KeyboardEvent) => {
     isParagraphClicked = false
-    isPlainEnter = isParagraphEnter(event)
+    isPlainEnter = isEnterAlone(event)
     if (event.isComposing || event.altKey) return
     const isControl = event.ctrlKey || event.metaKey
     // by the key's place: a Hebrew layout types other letters on these keys
