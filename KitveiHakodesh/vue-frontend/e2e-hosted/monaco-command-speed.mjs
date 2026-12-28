@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, PARAGRAPHS, PLACES, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const [part, monacoDir, output] = process.argv.slice(2)
 const base = PLACES[part.split('-')[1]]
@@ -56,7 +56,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const browser = await chromium.launch(process.platform === 'win32' ? { channel: 'msedge', headless: false } : {})
 const results = {}, failures = []
 try {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 700 } })
+  const page = await browser.newPage({ viewport: { width: 1200, height: 700 }, permissions: ['clipboard-read', 'clipboard-write'] })
   await page.addInitScript(installMeter)
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.waitForFunction(() => window.monacoReady, null, { timeout: 120_000 })
@@ -107,11 +107,20 @@ try {
   const show = (line) => page.evaluate((one) => window.editor.setScrollTop(window.editor.getTopForLineNumber(Math.max(1, one - 1))), line)
   const chord = (letter) => `Control+Alt+Shift+${letter}`
   const edits = ['caret', 'word', 'lines'], ranges = ['word', 'paragraph', 'lines'], perLine = ['caret', 'paragraph', 'lines', 'table']
+  /** A row of Monaco's own right-click menu, the pointer on it: its paste asks the browser for the clipboard's text (clipboard.ts, navigator.clipboard.readText), as ours does. */
+  const fromMenu = (name) => async () => {
+    const at = await page.evaluate(() => { const { top, left, height } = window.editor.getScrolledVisiblePosition(window.editor.getPosition()), box = window.editor.getDomNode().getBoundingClientRect(); return { x: box.left + left - 2, y: box.top + top + height / 2 } })
+    await page.mouse.click(at.x, at.y, { button: 'right' })
+    await page.getByRole('menuitem', { name, exact: false }).first().hover({ timeout: 10_000 })
+    await page.waitForTimeout(200)       // a menu just opened takes no button yet (menu.ts, runOnceToEnableMouseUp: 100 ms)
+    return mousePress(page, 'mouseup')
+  }
   const back = (run) => ({ undoable: false, cleanup: () => page.evaluate(run) })
   const commands = [
     ['type', edits, 'q'], ['enter', edits, 'Enter'], ['backspace', edits, 'Backspace'], ['joinBack', ['lineStart'], 'Backspace'], ['delete', ['caret'], 'Delete'], ['deleteWord', ['caret'], 'Control+Backspace'],
     ['cut', ['word', 'lines'], 'Control+x'], ['copy', ['word', 'lines'], 'Control+c', { firstFrame: true, undoable: false }],
     ['paste', ['caret'], 'Control+v', { clip: 'word' }], ['pasteLines', ['caret'], 'Control+v', { clip: 'lines' }],
+    ['menuCut', ['word'], null, { menu: 'Cut' }], ['menuPaste', ['caret'], null, { menu: 'Paste', clip: 'word' }],
     ['selectAll', ['caret'], 'Control+a', { firstFrame: true, undoable: false }], ['replaceOne', ['caret'], 'Control+Shift+Digit1', { find: true }],
     ['mark', ranges, chord('b')], ['lineMark', perLine, 'Control+Slash'], ['case', ranges, chord('u')], ['indent', perLine, 'Control+BracketRight'], ['outdent', perLine, 'Control+BracketLeft'],
     ['sort', ['lines'], chord('s')], ['snippet', ['caret'], chord('n')], ['tableSnippet', ['caret'], chord('t')],
@@ -137,9 +146,9 @@ try {
         controller.getState().change({ searchString: text, replaceString: 'other words', isReplaceRevealed: true }, false)
       }, textOf(base).slice(0, textOf(base).indexOf(WORD) + WORD.length))
       const timed = await timeCommand({
-        page, type: 'keydown', firstFrame: how.firstFrame, undoable: how.undoable, cleanup: how.cleanup,
+        page, type: how.menu ? 'mouseup' : 'keydown', firstFrame: how.firstFrame, undoable: how.undoable, cleanup: how.cleanup,
         select: async () => { if (how.scrolls) await show(line); await select(scope); if (how.find) await find() },
-        prepare: async () => keyPress(page, key), beforeUndo: () => page.evaluate(() => window.editor.focus()),
+        prepare: how.menu ? fromMenu(how.menu) : async () => keyPress(page, key), beforeUndo: () => page.evaluate(() => window.editor.focus()),
       })
       for (const action of ['do', 'undo', 'redo']) {
         if (!timed[action].length) continue

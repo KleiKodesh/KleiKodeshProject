@@ -71,8 +71,8 @@ const COMMANDS = [
   { id: 'copy (keys)', scopes: ['word', 'lines'], key: 'Control+c', monaco: 'copy', firstFrame: true, undoable: false },
   { id: 'paste (keys)', scopes: ['caret'], key: 'Control+v', monaco: 'paste', clip: 'word' },
   { id: 'paste 5 paragraphs (keys)', scopes: ['caret'], key: 'Control+v', monaco: 'pasteLines', clip: 'lines' },
-  { id: 'cut (right-click menu)', scopes: ['word'], menu: (b) => b.edit.cut, monaco: 'cut' },
-  { id: 'paste (right-click menu)', scopes: ['caret'], menu: (b) => b.edit.paste, monaco: 'paste', clip: 'word' },
+  { id: 'cut (right-click menu)', scopes: ['word'], menu: (b) => b.edit.cut, monaco: 'menuCut' },
+  { id: 'paste (right-click menu)', scopes: ['caret'], menu: (b) => b.edit.paste, monaco: 'menuPaste', clip: 'word' },
   { id: 'select all (keys)', scopes: ['caret'], key: 'Control+a', monaco: 'selectAll', undoable: false, firstFrame: true },
   { id: 'replace one (find bar)', scopes: ['find'], test: 'replace-one', monaco: 'replaceOne', monacoScope: 'caret' },
   { id: 'undo (tab strip)', scopes: ['word'], strip: 'undo', monaco: 'mark', monacoAction: 'undo', undoable: false },
@@ -573,6 +573,12 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
     }, 600_000)      // (its rounds end sooner by themselves: timeCommand; a check that ends here stops the checks after it)
     fs.writeFileSync(path.join(artifacts, `command-speed-${part}.json`), JSON.stringify({ part, monaco, results, failures }, null, 1))
   }
+
+  await check(`command speed ${part}: the clicks' answers are read in their own frames`, async () => {
+    const { taken, missed } = await page.evaluate(() => window.__khReplies)
+    if (wanted.some((one) => !one.key) && taken <= missed) throw new Error(`${taken} read in the click's frame, ${missed} not there by then (serviceReplyBuffer.ts)`)
+    return `${taken} read in the click's frame, ${missed} not there by then`
+  })
 
   // why: the commands furthest over Monaco (by more than a frame) once more under the CPU profiler, its own cost in the numbers
   await check(`command speed ${part}: CPU profiles of the commands over Monaco`, async () => {

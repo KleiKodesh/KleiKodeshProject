@@ -19,6 +19,7 @@ import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './
 import { isSameDrawing } from './fastDocViewFormatDrawing'
 import { isDrawnAsFile } from '@/features/notebooks/notebookDomText'
 import { logged } from '@/utils/errorLog'
+import { shownByPage } from '@/webview-host/serviceReplyBuffer'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
@@ -678,6 +679,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function drawLocally(first: number, oldLast: number, drawn: readonly { kind: string; html: string }[]) {
     if (!summary.value) return
+    shownByPage()
     noteChanged(first, oldLast, true)
     outlineEpoch++
     const newLast = first + drawn.length - 1
@@ -700,6 +702,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * nothing moves and nobody else is told; the edit's reply brings them as the file has them (keepReply), and a refused one reads them again (refetchBlocks).
    */
   function drawFormatLocally(drawn: readonly (readonly [number, string])[]) {
+    shownByPage()
     for (const [index, html] of drawn) {
       const block = cache.get(index)
       if (block) cache.store([{ ...block, html, isDrawnHere: true }], [index, index + 1], retainedRanges())

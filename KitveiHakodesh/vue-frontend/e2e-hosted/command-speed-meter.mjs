@@ -39,7 +39,7 @@ export function installMeter() {
     new PerformanceObserver((list) => { for (const one of list.getEntries()) if (one.name.includes('/rpc')) calls.push(one); calls.splice(0, calls.length - 200) }).observe({ type: 'resource' })
   } catch { /* not in this browser */ }
   const isModifier = (event) => event.type === 'keydown' && ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)
-  for (const type of ['keydown', 'click', 'pointerdown']) window.addEventListener(type, (event) => {
+  for (const type of ['keydown', 'click', 'mouseup', 'pointerdown']) window.addEventListener(type, (event) => {
     const run = meter.armed
     if (!run || run.t0 || !event.isTrusted || run.type !== type || isModifier(event)) return
     run.t0 = event.timeStamp
@@ -207,7 +207,7 @@ export async function timeCommand({ page, select, prepare, type, firstFrame = fa
       throw new Error(`${round} rounds took ${ROUNDS_END_MS / 1000} s`)
     }
     await select()
-    await page.waitForTimeout(150)       // the ribbon has read the selection's look (its 60-80 ms timers): not the command's time
+    await page.waitForTimeout(300)       // the ribbon has read the selection's look (useWhenInputRests.ts, 200 ms after it): not the command's time
     const press = await prepare()
     out.do.push(await timed(type, firstFrame ? null : after, press))
     if (undoable) {

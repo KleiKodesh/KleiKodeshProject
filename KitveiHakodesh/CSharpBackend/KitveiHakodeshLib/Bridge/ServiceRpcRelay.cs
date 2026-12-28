@@ -42,6 +42,9 @@ namespace KitveiHakodeshLib.Bridge
     ///                               every frame into the page faster than it can consume them
     ///                               and the renderer runs out of memory.
     ///
+    ///   <c>POST /rpc?reply=N</c>    the reply also goes, numbered N, to memory the page reads in the frame
+    ///                               of a click (<see cref="ServiceReplyBuffer"/>), which <c>POST /reply-buffer</c> hands it.
+    ///
     /// Every open stream is closed when the page navigates away (reload, app reset): the new
     /// page knows none of the old ids, so pumping on would only leak pipes.
     ///
@@ -79,6 +82,9 @@ namespace KitveiHakodeshLib.Bridge
         private const int StreamFrameWindow = 32;
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _streamCredits = new ConcurrentDictionary<string, SemaphoreSlim>();
 
+        /// <summary>The page's now; UI thread only. A request holds the one it came with.</summary>
+        private ServiceReplyBuffer _replyBuffer;
+
         public ServiceRpcRelay(CoreWebView2 core, WebBridge bridge, IKitveiHakodeshServiceChannel channel)
         {
             _core = core;
@@ -103,6 +109,7 @@ namespace KitveiHakodeshLib.Bridge
             try { _core.WebResourceRequested -= OnWebResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             try { _core.NavigationStarting -= OnNavigationStarting; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             CloseAllStreams();
+            FreeReplyBuffer();
         }
 
         /// <summary>Closes every streaming connection. Called on page navigation and teardown.</summary>
@@ -114,7 +121,24 @@ namespace KitveiHakodeshLib.Bridge
         private void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
             // Only a top-level navigation replaces the page; iframes (local files) keep it.
-            if (!e.IsRedirected) CloseAllStreams();
+            if (e.IsRedirected) return;
+            CloseAllStreams();
+            FreeReplyBuffer();
+        }
+
+        private void FreeReplyBuffer()
+        {
+            ServiceReplyBuffer buffer = _replyBuffer;
+            _replyBuffer = null;
+            try { buffer?.Dispose(); } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.FreeReplyBuffer", swallowed); }
+        }
+
+        /// <summary>The service's reply; with a number, written for the page's frame on the thread it came on, before the UI thread has its turn.</summary>
+        private async Task<byte[]> CallAsync(byte[] request, ServiceReplyBuffer buffer, int number)
+        {
+            byte[] reply = await _channel.CallAsync(request, CancellationToken.None).ConfigureAwait(false);
+            buffer?.Write(number, reply);
+            return reply;
         }
 
         private async void OnWebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -177,7 +201,8 @@ namespace KitveiHakodeshLib.Bridge
                 case "/rpc":
                 {
                     long pipeStart = RelayTiming.Now();
-                    byte[] reply = await _channel.CallAsync(ReadAll(request.Content), CancellationToken.None);
+                    ServiceReplyBuffer buffer = int.TryParse(QueryValue(uri, "reply"), out int number) ? _replyBuffer : null;
+                    byte[] reply = await CallAsync(ReadAll(request.Content), buffer, number);
                     long pipeEnd = RelayTiming.Now();
                     // Back on the UI thread here: "handed" = when the answer reaches WebView2.
                     if (RelayTiming.On)
@@ -187,6 +212,12 @@ namespace KitveiHakodeshLib.Bridge
                         CorsHeaders +
                         "Content-Type: application/octet-stream\r\n" +
                         "Content-Length: " + reply.Length);
+                }
+                case "/reply-buffer":
+                {
+                    FreeReplyBuffer();
+                    _replyBuffer = new ServiceReplyBuffer(_core);
+                    return TextResponse(200, "OK", "");
                 }
                 case "/rpc-stream":
                 {

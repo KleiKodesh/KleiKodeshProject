@@ -15,7 +15,7 @@
  *
  * A GREEN RUN HERE IS NO PROOF BEFORE A LANDING: that is notebook-live.yml, on Windows. What a run here cannot show:
  *   - AOT: the service runs on JIT here, so what only the native build cannot do passes ("a typed service error round-trips the pipe" too).
- *   - The pipe and the app's relay in WebView2 (ServiceRpcRelay.cs): here the calls go by the service's HTTP door. Streamed calls (/rpc-stream:
+ *   - The pipe and the app's relay in WebView2 (ServiceRpcRelay.cs), and the memory it shares with the page (ServiceReplyBuffer.cs; here a worker writes it): here the calls go by the service's HTTP door. Streamed calls (/rpc-stream:
  *     search results, progress, changes told between processes) get no answer; the editor's scenarios make none they wait for.
  *   - File locks: Linux lets a file be replaced, deleted or written while it is open. A document held by Word, the "file busy" answers
  *     (told by Windows' error codes) and the ways File.Replace fails on Windows are not met here.
@@ -196,10 +196,21 @@ function answerApp(request, response) {
   })
 }
 
+/** To the page's worker that stands for ServiceReplyBuffer.cs (bridgeScript): each reply asked for with a number, written before the ordinary answer. */
+let replies = null
+function writeReply(number, reply) {
+  if (!replies || !number || reply.length > 256 * 1024 - 8) return
+  const head = Buffer.alloc(8)
+  head.writeInt32LE(number, 0)
+  head.writeInt32LE(reply.length, 4)
+  replies.write(Buffer.concat([head, reply]))
+}
+
 /** As ServiceRpcRelay.cs: the body goes to the service untouched, its answer comes back untouched. */
 function answerService(request, response) {
-  const { pathname } = new URL(request.url, `http://${SERVICE}`)
+  const { pathname, searchParams } = new URL(request.url, `http://${SERVICE}`)
   if (request.method === 'OPTIONS') { response.writeHead(204, CORS); response.end(); return }
+  if (pathname === '/replies') { response.writeHead(200, CORS); response.flushHeaders(); replies = response; return }
   if (pathname !== '/rpc') { request.resume(); response.writeHead(202, CORS); response.end(); return }      // a stream: no answer here (above)
   const unavailable = (why) => { response.writeHead(503, { ...CORS, 'X-KHS-Unavailable': 'NotRunning' }); response.end(String(why)) }
   if (!service) { request.resume(); unavailable('the service is not running'); return }
@@ -211,6 +222,7 @@ function answerService(request, response) {
       const bytes = []
       answer.on('data', (part) => bytes.push(part)).on('error', unavailable).on('end', () => {
         const whole = Buffer.concat(bytes)
+        if (answer.statusCode === 200) writeReply(Number(searchParams.get('reply')), whole)
         response.writeHead(answer.statusCode, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': whole.length })
         response.end(whole)
       })
@@ -229,6 +241,33 @@ function bridgeScript() {
   const host = () => {
     const listeners = new EventTarget()
     const errors = { convertFileToDocx: 'there is no Word here' }
+    // The memory the host shares with the page: here a worker's, which no click holds back, written as ServiceReplyBuffer.Write does.
+    const writer = async () => {
+      const memory = new SharedArrayBuffer(256 * 1024), head = new Int32Array(memory, 0, 2), bytes = new Uint8Array(memory, 8)
+      const reader = (await fetch('http://kitvei-service/replies')).body.getReader()
+      postMessage(memory)
+      let held = new Uint8Array(0)
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) return
+        const joined = new Uint8Array(held.length + value.length)
+        joined.set(held); joined.set(value, held.length); held = joined
+        while (held.length >= 8) {
+          const [number, length] = new Int32Array(held.slice(0, 8).buffer)
+          if (held.length < 8 + length) break
+          bytes.set(held.subarray(8, 8 + length))
+          head[1] = length
+          Atomics.store(head, 0, number)
+          held = held.slice(8 + length)
+        }
+      }
+    }
+    const realFetch = window.fetch.bind(window)
+    window.fetch = (url, how) => { if (url === 'http://kitvei-service/reply-buffer') shareMemory(); return realFetch(url, how) }
+    const shareMemory = () => {
+      new Worker(URL.createObjectURL(new Blob([`(${writer})()`]))).onmessage = ({ data }) =>
+        listeners.dispatchEvent(Object.assign(new Event('sharedbufferreceived'), { additionalData: { event: 'serviceReplyBuffer' }, getBuffer: () => data }))
+    }
     ;(window.chrome ??= {}).webview = {
       addEventListener: (...args) => listeners.addEventListener(...args),
       removeEventListener: (...args) => listeners.removeEventListener(...args),
@@ -252,7 +291,7 @@ async function startApp(root, run) {
     // the app's own (AppViewer.cs)
     `--unsafely-treat-insecure-origin-as-secure=http://${APP}`, '--js-flags=--max_old_space_size=512 --max_semi_space_size=4',
     '--disable-background-networking', '--disable-extensions', '--disable-sync', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-    '--disable-features=IntensiveWakeUpThrottling', 'about:blank'])
+    '--disable-features=IntensiveWakeUpThrottling', '--enable-features=SharedArrayBuffer', 'about:blank'])
   await waitFor('the browser', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).ok, 30_000, 50)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
   refuseGivenUp(browser)

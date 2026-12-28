@@ -3,6 +3,7 @@
  * FastDocViewOpenDocuments.Editing + NotebookFiles; one Dispatcher case per op).
  */
 import { ServiceError, serviceCall, typedServiceError } from './serviceClient'
+import { clickedWindow } from './serviceReplyBuffer'
 import type { FastDocViewBlocks, FastDocViewSearchStep, FastDocViewSummary } from './fastDocViewApi'
 
 export interface NotebookFile {
@@ -457,7 +458,7 @@ export async function fastDocViewEdit(documentId: string, edit: FastDocViewEditA
   const stopId = edit.action === 'replacePlain' ? edit.stopId : undefined
   try {
     if (stopId && stoppedReplaces.has(stopId)) await fastDocViewStop(stopId)      // told again just ahead of it: refused as stopped
-    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(shown ? { shownFirst: shown[0], shownEnd: shown[1] } : {}) }))!
+    return (await serviceCall<FastDocViewEditResult>('fastDocViewEdit', { documentId, block: 0, offset: 0, length: 0, ...edit, ...(shown ? { shownFirst: shown[0], shownEnd: shown[1] } : {}) }, undefined, { frameOf: clickedWindow() }))!
   } finally { if (stopId) stoppedReplaces.delete(stopId) }
 }
 

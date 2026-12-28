@@ -23,6 +23,7 @@
 import { encode as mpEncode, decode as mpDecode, Decoder } from '@msgpack/msgpack'
 import { hasHostBridge, onWebviewEvent } from './seforimDb'
 import { serviceCallEnded, serviceCallStarted } from './serviceIdle'
+import { replyInFrame } from './serviceReplyBuffer'
 import {
   isPersistentReason,
   markServiceAvailable,
@@ -84,12 +85,14 @@ function getEndpoint(): Promise<KhsEndpoint> {
  * changes the ephemeral port AND the bearer token) — during which a direct fetch to the loopback
  * host rejects with a TypeError. A 401 means our token is stale (new service instance). Either
  * way we invalidate the cached endpoint, re-discover, and retry. A retried fetch replays the
- * same ArrayBuffer body safely (it is not a consumed stream).
+ * same ArrayBuffer body safely (it is not a consumed stream). `isAnswered`: the answer came another way, so the request is
+ * never sent again (an edit would be made twice).
  */
-async function postRpc(path: string, body: BodyInit, signal?: AbortSignal): Promise<Response> {
+async function postRpc(path: string, body: BodyInit, signal?: AbortSignal, isAnswered?: () => boolean): Promise<Response> {
   let lastReason: ServiceUnavailableReason = 'NotRunning'
   let lastDetail = ''
   for (let attempt = 0; attempt < 6; attempt++) {
+    if (isAnswered?.()) throw new Error('answered in the frame')
     // Checked at the top of every attempt, not only around the fetch: the caller can abort
     // while we are in a backoff delay or inside endpoint discovery's own retry loop.
     if (signal?.aborted) throw signal.reason ?? new Error('aborted')
@@ -245,7 +248,7 @@ export async function serviceCall<T = unknown>(
   if (counted) serviceCallStarted()
   const t0 = performance.now()
   try {
-    return await serviceCallCore<T>(op, args, signal)
+    return await serviceCallCore<T>(op, args, signal, options?.frameOf)
   } finally {
     if (counted) serviceCallEnded()
     noteStartupCall(op, t0)
@@ -256,6 +259,8 @@ export interface ServiceCallOptions {
   /** Nothing on screen waits for this answer (diagnostics, an offer, an icon, a setting only one page
    *  uses): it does not hold the startup snapshot up (serviceIdle's whenStartupContentDrawn). */
   background?: boolean
+  /** The window whose click this answers: the answer is also read in that click's own frame (serviceReplyBuffer.ts). Not with a signal. */
+  frameOf?: Window | null
 }
 
 /** Every service call made before the first content is drawn (op, start, ms), for the speed rig. Recorded only where the rig
@@ -272,19 +277,34 @@ function noteStartupCall(op: string, t0: number): void {
   startupCalls.push({ op, at: Math.round(t0), ms: Math.round(performance.now() - t0) })
 }
 
-async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal): Promise<T> {
+/** A good answer read in the frame; anything else never ends: the ordinary answer brings it. */
+async function envelopeInFrame(read: Promise<Uint8Array | null>): Promise<Envelope> {
+  const bytes = await read
+  const env = bytes && mpDecode(bytes) as Envelope
+  return env?.Ok ? env : new Promise<never>(() => {})
+}
+
+async function serviceCallCore<T>(op: string, args: object, signal?: AbortSignal, frameOf?: Window | null): Promise<T> {
   const t0 = performance.now()
   console.debug(`[service] -> ${op}`, args)
   // Hosted: the op rides in the URL so the host's relay can name it in its timing log (RelayTiming).
   // Not in dev: the service's own HTTP host matches the path with its query.
   const path = typeof window.__webviewAction === 'function' ? `/rpc?op=${encodeURIComponent(op)}` : '/rpc'
-  const res = await postRpc(path, encodeRequest(op, args), signal)
-  if (!res.ok) {
-    const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
-    console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)
-    throw new Error(msg)
+  // (one given up may still be answered, over a later one's: not there)
+  const inFrame = frameOf && !signal ? replyInFrame(frameOf) : null
+  let isAnswered = false
+  const ordinary = async (): Promise<Envelope> => {
+    const res = await postRpc(inFrame ? `${path}&reply=${inFrame.number}` : path, encodeRequest(op, args), signal, () => isAnswered)
+    if (!res.ok) {
+      const msg = `service '${op}' failed: ${res.status} ${res.statusText}`
+      console.error(`[service] ${msg}\n${await res.text().catch(logged('serviceClient: res.text', ''))}`)
+      throw new Error(msg)
+    }
+    return mpDecode(new Uint8Array(await res.arrayBuffer())) as Envelope
   }
-  const env = mpDecode(new Uint8Array(await res.arrayBuffer())) as Envelope
+  // The first of the two is the answer, the other is dropped; the ordinary one always comes, and alone tells of a failure.
+  const env = inFrame ? await Promise.race([ordinary().finally(inFrame.over), envelopeInFrame(inFrame.bytes)]) : await ordinary()
+  isAnswered = true
   printHandledErrors(env)
   if (!env.Ok) throwEnvelopeError(op, env, `service '${op}' error`)
   // An op that caught its own failure still answers Ok; Detail carries the exception.

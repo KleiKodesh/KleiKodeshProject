@@ -72,6 +72,22 @@ Once drawn it is told also when that drawing is gone (another view, a row or pag
 selection), so an end anywhere else is the user's. VS Code asks this of its text area, not of the drawn text: textAreaEditContextInput.ts _installSelectionChangeListener takes a selection
 reported there as the cursor's, unless it comes within 100 ms of its own change, while composing, or when the area's text is not what it wrote (Chrome only).
 
+## The answer to a click, read in the click's own frame (2026-12-28)
+
+After a click Chromium holds the page's tasks back, a service's answer too, until the frame the click asked for is drawn (main_thread_scheduler_impl.cc, kDeferRendererTasksAfterInput): what the
+service had ready in 5 ms was drawn a frame late. The host therefore writes the answer into memory it shares with the page as well (ServiceReplyBuffer.cs, WebView2's shared buffer), and the page
+looks there as that frame begins (webview-host/serviceReplyBuffer.ts).
+
+| | |
+|---|---|
+| Which calls | edits (undo and redo too) and blocks, when a click's frame is still to come. Not a key's: nothing is held back for it. Not a click whose result the page drew itself (`shownByPage`): its answer changes nothing on screen, and read in the frame it made that 4 ms longer. Every other call goes as before: nothing a click shows waits for it alone |
+| How long it waits | not at all: one look, as the frame begins. Not there: the ordinary answer, always sent too, is drawn when it comes. A slow or dead service, a refusal, a closed window, a second command in the frame and a reply over 256 KB all end there |
+| Memory | 256 KB a page (the desktop app's windows are one page; a Word pane is one each), made at the first blocks or edit, freed when the page goes |
+| WebView2 | the API came with SDK 1.0.1661; the app takes no runtime under 125 (WebView2Requirement.cs), which is newer |
+| Work | the size of the answer, copied once more |
+
+Real app, Windows, run 52240936513 (the trial, medians of 70 commands): 24 ms instead of 33.
+
 ## What a press of a held Enter costs here (2026-12-27)
 
 Local times on Linux (`run-linux-rig.mjs held-enter`, 50,000 paragraphs), one run each; the numbers that count are GitHub's (notebook-live.yml, `held-enter`).
