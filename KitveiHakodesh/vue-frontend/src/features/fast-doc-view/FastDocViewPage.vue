@@ -2738,6 +2738,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :editable="isEditable"
           :is-edited-elsewhere="isEditedElsewhere"
+          :when-draws-in-file="fastDocument.whenDrawsInFile"
           :page-filled="pagedEditing?.pageFilled"
           :before-page-filled="editor?.readUntoldSelection"
           :row-drawn="pagedEditing?.rowDrawn"

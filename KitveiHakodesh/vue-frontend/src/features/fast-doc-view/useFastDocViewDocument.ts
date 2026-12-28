@@ -1463,6 +1463,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     /** Enters / joins drawn here whose change has not come back (the live test reads it). */
     unacknowledgedDraws: () => draws.length,
+    /** Resolves once the file holds every edit drawn here; null while it does. */
+    whenDrawsInFile: () => drawsInFile?.promise ?? null,
     /**
      * Test builds: the file is of `version` now, changed behind the page's back. Told that it changed, not what: untold, the next read
      * (whenTold) or edit (useNotebookDocument.ts applyEdit) would find a change missed and draw everything again.
