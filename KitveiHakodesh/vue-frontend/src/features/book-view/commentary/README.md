@@ -6,6 +6,8 @@ Commentary display, filtering, and navigation for the book view. All commentary-
 
 **CommentaryView.vue** - main commentary display grouped by book. Renders commentary groups with headers and content. Handles scroll restoration and group rendering.
 
+**SingleCommentaryView.vue** / **SingleCommentaryText.vue** - a panel's single mode (the toolbar's book button): ONE commentary as a whole book, in the lines view (`lines/BookViewLinesBase.vue`), under the same toolbar. Takes `CommentaryView`'s place in `CommentaryPanelHost` and answers the same calls; the picker offers every commentary on the book, whatever the line.
+
 **CommentaryHeader.vue** - header for a commentary book group with connection type selector and navigation buttons.
 
 **CommentaryHeaderNav.vue** - previous/next section navigation within a commentary book.
@@ -50,6 +52,10 @@ DB names map to canonical types as follows:
 `SOURCE`, `TARGUM`, `COMMENTARY`, and `EIN_MISHPAT` are **static filter types** — checked by default in the filter panel. `OTHER` and `REFERENCE` are unchecked by default.
 
 `EIN_MISHPAT` is its own canonical type (not merged into `REFERENCE`) because its links are forward-direction and must be kept in the forward query path. `SOURCE` is the only type skipped in the forward query — its forward links are unreliable, so it is fetched via a reverse lookup instead. `TARGUM` is an ordinary forward link and travels the same path as `COMMENTARY`.
+
+**useSingleCommentary.ts** - the single mode's state, kept by the panel so it outlives its view (closed, detached, restored): the book shown (the panel's own commentator), its lines (`useLines`) and search (`useBookViewSearch`), and its place. It follows the panel's line (`panel.source.commentaryLineId`: click, sync mode, "follow the book", linked book) through the service's `resolveParallelPlace`; no match = it stays. While it is on, the commentators' list is not read.
+
+**usePanelSearch.ts** - the panel's search as the search bars see it: the list's, or the whole commentary's in single mode.
 
 **useCommentaryRender.ts** - manages content rendering for commentary lines: diacritics filtering, divine name censoring, search highlighting, and render caching to avoid re-running expensive DOM operations on every render cycle.
 

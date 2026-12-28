@@ -199,6 +199,7 @@ const interactions = useBookViewTextInteractions({
   searchHighlightTerms: () => props.searchHighlightTerms,
   getActiveTocEntry: props.getActiveTocEntry,
   getTocPath: props.getTocPath,
+  currentTocPath: () => tabStore.activeTab.tocPath,
   onCtrlF: () => emit('ctrl-f'),
   onCreateBookmark: () => emit('createBookmark'),
   onShowCommentator: (lineId, commentaryBookId) => emit('showCommentator', lineId, commentaryBookId),

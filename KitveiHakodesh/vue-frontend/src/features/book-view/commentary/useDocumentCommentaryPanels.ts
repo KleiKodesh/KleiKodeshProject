@@ -204,6 +204,7 @@ export function useDocumentCommentaryPanels(options: {
         pinnedGroup: pinned ? { ...pinned } : null,
         fraction: panel.fraction.value,
         linkedBook: book ? { bookId: book.bookId, title: book.title, tocEntryId: book.savedEntryId() } : null,
+        single: panel.single.persistState(),
       }
     }
     return result
@@ -219,6 +220,7 @@ export function useDocumentCommentaryPanels(options: {
       if (state.fraction != null) panel.fraction.value = state.fraction
       if (state.linkedBook) panel.linkBook(state.linkedBook)
       if (state.pinnedGroup) panel.restorePin(state.pinnedGroup)
+      panel.single.restore(state.single)
       if (state.scrollIndex != null && state.scrollOffset != null) {
         panel.scrollIndex.value = state.scrollIndex
         panel.scrollOffset.value = state.scrollOffset

@@ -21,6 +21,8 @@ const props = defineProps<{
   activeIndex: number
   /** Loads every commentator's name: the list shows them all, and they load lazily with the text. */
   loadNames?: () => Promise<void>
+  /** The closed box names the current commentator (a panel showing one commentary has no header that does). */
+  showsCurrent?: boolean
 }>()
 const emit = defineEmits<{ pick: [index: number] }>()
 
@@ -224,7 +226,7 @@ const listStyle = computed(() => ({
 </script>
 
 <template>
-  <div ref="wrapperRef" class="picker" :class="{ open: isOpen }" :title="activeTitle || undefined">
+  <div ref="wrapperRef" class="picker" :class="{ open: isOpen, 'shows-current': showsCurrent && activeTitle }" :title="activeTitle || undefined">
     <input
       ref="inputRef"
       v-model="query"
@@ -233,7 +235,7 @@ const listStyle = computed(() => ({
       role="combobox"
       :aria-expanded="isOpen"
       aria-autocomplete="list"
-      :placeholder="isOpen ? $t('bookView.commentary.typeToFilter') : $t('bookView.commentary.chooseCommentator')"
+      :placeholder="isOpen ? $t('bookView.commentary.typeToFilter') : (showsCurrent && activeTitle) || $t('bookView.commentary.chooseCommentator')"
       @click="open"
       @input="onInput"
       @keydown="onKeydown"
@@ -297,6 +299,7 @@ const listStyle = computed(() => ({
   color: var(--text-secondary);
   white-space: nowrap;
 }
+.picker.shows-current:not(.open) .picker-input::placeholder { color: var(--text-primary); }
 .picker-chevron {
   position: absolute;
   inset-inline-end: 2px;

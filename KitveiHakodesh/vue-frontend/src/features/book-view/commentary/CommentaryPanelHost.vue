@@ -4,6 +4,8 @@
  * (its line and commentary included - panel.source), plus the line-level data every
  * panel shares.
  *
+ * In the panel's single mode it draws SingleCommentaryView instead (one commentary as a whole book).
+ *
  * It exists so BookViewPage does not carry one near-identical thirty-prop
  * CommentaryView block per panel - the panels differ only in which slot they are
  * handed. The inner instance is re-exposed as `view` because useBookView drives
@@ -18,6 +20,7 @@
  */
 import { computed, ref } from 'vue'
 import CommentaryView from './CommentaryView.vue'
+import SingleCommentaryView from './SingleCommentaryView.vue'
 import CommentaryFilterTabs from './CommentaryFilterTabs.vue'
 import ReadingSearchBar from '@/components/ReadingSearchBar.vue'
 import { useCommentaryPanelFind } from './useCommentaryPanelFind'
@@ -25,7 +28,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { searchModeForSlot } from '../bookViewTypes'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { isSideCommentarySlot } from '../bookViewTypes'
-import type { CommentaryPanel } from './useCommentaryPanelSlot'
+import type { CommentaryPanel, CommentaryViewInstance } from './useCommentaryPanelSlot'
 import type { CommentarySlot, PinnedCommentaryGroup } from '../bookViewTypes'
 import type { Highlight } from '../lines/useBookViewHighlights'
 import type { Note } from '../lines/useBookViewNotes'
@@ -77,7 +80,8 @@ const emit = defineEmits<{
   'toggle-search': []
 }>()
 
-const view = ref<InstanceType<typeof CommentaryView> | null>(null)
+/** What is drawn: the commentators' list, or one commentary as a whole book. */
+const view = ref<CommentaryViewInstance | null>(null)
 
 // ── This panel's filter tree ────────────────────────────────────────────────
 // A side column hosts its own tree as a popup over itself: it must not borrow the
@@ -153,7 +157,20 @@ defineExpose({ view })
 
 <template>
   <div class="panel-host" :class="{ 'find-open': hasOwnFind && find.visible.value }">
+    <SingleCommentaryView
+      v-if="panel.single.isOn.value"
+      ref="view"
+      :panel="panel"
+      :search-active="searchActive"
+      :search-bar-visible="hasOwnFind && find.visible.value"
+      :min-zoom="minZoom"
+      @close="emit('close')"
+      @toggle-filter-panel="onToggleFilter"
+      @toggle-search="onToggleSearch"
+      @open-book="(id, lineIndex) => emit('open-book', id, lineIndex)"
+    />
     <CommentaryView
+      v-else
       ref="view"
       :key="`${bookId}:${panel.source.generation.value}`"
       :slot-name="panel.slot"
@@ -165,6 +182,7 @@ defineExpose({ view })
       :pinned-group="pinnedGroup"
       :detached="panel.detachment.isDetached.value"
       :follows-book="panel.detachment.followsBook.value"
+      @toggle-single="panel.toggleSingle()"
       @toggle-detached="panel.detachment.toggleDetached()"
       @toggle-follows-book="panel.detachment.toggleFollowsBook()"
       :sync-mode="panel.syncMode.value"
