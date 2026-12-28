@@ -67,6 +67,8 @@ public sealed class FastDocViewEditArgs
     public FastDocViewPastedParagraph[]? Paragraphs { get; set; }
     /// <summary>"pasteTable": the cells the clipboard begins with, pasted in table <see cref="Block"/> from <see cref="Offset"/> to <see cref="EndOffset"/>.</summary>
     public FastDocViewPastedTable? Table { get; set; }
+    /// <summary>"pasteBlocks": a clipboard with a table in it, over the range (<see cref="DocxPasteBlocks"/>).</summary>
+    public FastDocViewPastedBlock[]? Blocks { get; set; }
     /// <summary>"format": true / false sets it on / off, null leaves it (the page toggles from what the selection shows).</summary>
     public bool? Bold { get; set; }
     public bool? Italic { get; set; }
@@ -201,6 +203,10 @@ public sealed class FastDocViewPastedParagraph
 public sealed class FastDocViewPastedTable
 {
     public FastDocViewPastedRow[] Rows { get; set; } = [];
+    /// <summary>Its look (<see cref="DocxPastedTable.Properties"/>): w:tblPr, its columns' widths and its style's definitions; null: a new table's.</summary>
+    public string? Properties { get; set; }
+    public int[]? Widths { get; set; }
+    public string[]? Styles { get; set; }
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -208,6 +214,8 @@ public sealed class FastDocViewPastedRow
 {
     /// <summary>The columns left out before its first cell.</summary>
     public int Before { get; set; }
+    /// <summary>Its w:trPr.</summary>
+    public string? Properties { get; set; }
     public FastDocViewPastedCell[] Cells { get; set; } = [];
 }
 
@@ -217,6 +225,8 @@ public sealed class FastDocViewPastedCell
     public int Span { get; set; } = 1;
     /// <summary>The cell above goes down over it.</summary>
     public bool IsCovered { get; set; }
+    /// <summary>Its w:tcPr.</summary>
+    public string? Properties { get; set; }
     public FastDocViewPastedBlock[] Content { get; set; } = [];
 }
 
@@ -1033,6 +1043,11 @@ public sealed partial class FastDocViewOpenDocuments
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxPasteTable(args.Offset, args.EndBlock, args.EndOffset, PastedTableOf(table, PastedAs(docx, ParagraphsOf(table)))) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
                     caret = args.Block;
                     break;
+                case "pasteBlocks":
+                    FastDocViewPastedBlock[] blocks = args.Blocks is { Length: > 0 } sent ? sent : throw new ArgumentException("A paste of blocks without them.", nameof(args));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxPasteBlocks(args.Offset, args.EndBlock, args.EndOffset, PastedBlocksOf(blocks, PastedAs(docx, ParagraphsOf(blocks)))) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    caret = outcome.CaretBlock;
+                    break;
                 case "format":
                     outcome = docx.ApplyParagraphEdit(args.Block, FormatEditOf(args));
                     caret = outcome.Changed ? args.Block : -1;
@@ -1707,12 +1722,16 @@ public sealed partial class FastDocViewOpenDocuments
             paragraph.ListKind, paragraph.ListLevel);
     }
 
-    private static IEnumerable<FastDocViewPastedParagraph> ParagraphsOf(FastDocViewPastedTable table) => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Content)
-        .SelectMany(block => block.Table is { } inner ? ParagraphsOf(inner) : block.Paragraph is { } paragraph ? [paragraph] : []);
+    private static IEnumerable<FastDocViewPastedParagraph> ParagraphsOf(FastDocViewPastedTable table) => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => ParagraphsOf(cell.Content));
+    private static IEnumerable<FastDocViewPastedParagraph> ParagraphsOf(FastDocViewPastedBlock[] blocks) =>
+        blocks.SelectMany(block => block.Table is { } inner ? ParagraphsOf(inner) : block.Paragraph is { } paragraph ? [paragraph] : []);
 
     private static DocxPastedTable PastedTableOf(FastDocViewPastedTable table, Converter<FastDocViewPastedParagraph, DocxPastedParagraph> paragraphOf) =>
-        new(Array.ConvertAll(table.Rows, row => new DocxPastedRow(Array.ConvertAll(row.Cells, cell => new DocxPastedCell(Array.ConvertAll(cell.Content, block => new DocxPastedBlock(
-            block.Paragraph is { } paragraph ? paragraphOf(paragraph) : null, block.Table is { } inner ? PastedTableOf(inner, paragraphOf) : null)), cell.Span, cell.IsCovered)), row.Before)));
+        new(Array.ConvertAll(table.Rows, row => new DocxPastedRow(Array.ConvertAll(row.Cells, cell => new DocxPastedCell(PastedBlocksOf(cell.Content, paragraphOf), cell.Span, cell.IsCovered) { Properties = cell.Properties }), row.Before)
+            { Properties = row.Properties })) { Properties = table.Properties, Widths = table.Widths, Styles = table.Styles };
+
+    private static DocxPastedBlock[] PastedBlocksOf(FastDocViewPastedBlock[] blocks, Converter<FastDocViewPastedParagraph, DocxPastedParagraph> paragraphOf) => Array.ConvertAll(blocks, block => new DocxPastedBlock(
+        block.Paragraph is { } paragraph ? paragraphOf(paragraph) : null, block.Table is { } inner ? PastedTableOf(inner, paragraphOf) : null));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

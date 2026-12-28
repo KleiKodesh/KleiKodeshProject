@@ -110,6 +110,23 @@ function installTools() {
       }
       return { text: root ? [...root.querySelectorAll('table')].filter((one) => !one.parentElement.closest('td')).map(rowsOf).join(' ') : 'not drawn', at: !selection.rangeCount ? 'none' : selection.isCollapsed ? place(selection.focusNode, selection.focusOffset) : `${place(selection.anchorNode, selection.anchorOffset)} > ${place(selection.focusNode, selection.focusOffset)}` }
     },
+    /** Blocks from `first` on, in the notation of FastDocView's test-data/cell-selection/body-pastes.txt; and where the caret stands: block.letter. */
+    body(first, count) {
+      const selection = getSelection(), found = []
+      let at = 'none'
+      for (let block = first; block < first + count; block++) {
+        const root = copies(block)[0]
+        if (!root) { found.push('?'); continue }
+        found.push(root.querySelector('table') ? `{${this.table(block).text}}` : root.textContent || '-')
+        const own = copies(block).find((one) => one.contains(selection.focusNode))
+        if (own) { const range = document.createRange(); range.selectNodeContents(own); range.setEnd(selection.focusNode, selection.focusOffset); at = `${block - first}.${range.toString().length}` }
+      }
+      return { text: found.join(' '), at }
+    },
+    /** How a table is drawn: each cell's width, colour and borders. */
+    drawn(block) {
+      return [...copies(block)[0].querySelectorAll('td')].map((cell) => { const style = getComputedStyle(cell); return `${Math.round(cell.getBoundingClientRect().width)} ${style.backgroundColor} ${['Top', 'Right', 'Bottom', 'Left'].map((side) => `${style[`border${side}Style`]} ${style[`border${side}Color`]}`).join(', ')}` })
+    },
     /** What is selected of the paragraphs before and after a table and of its cells, as the list names it. */
     taken(first, names) {
       const selection = getSelection(), found = new Map(), wrong = []
@@ -186,6 +203,73 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await page.waitForTimeout(25)
     }
     wrong.push({ ...what, wanted, got })
+  }
+  /**
+   * A clipboard with a table in it, pasted into the text (body-pastes.txt has LibreOffice's and Word's answers), the caret after it (a letter typed goes there), and all of it taken back.
+   * [name, the copy (from, keys, or another program's), the place (block after `before`, letter), the blocks then, the caret]
+   */
+  async function runTablePastes(where) {
+    const wrong = [], T = `{${SQUARE}}`, first = await show(where, SQUARE)
+    const html = '<table border=0 style="border-collapse:collapse"><tr><td width=100 style="background:#00FF00;border:3px solid #FF0000">w1</td><td width=200>w2</td></tr></table>'
+    const pastes = [
+      ['all its cells, in a paragraph', ['abcd', ['down', 'down', 'right', 'right']], [2, 2], `before ${T} af ${T} ter`, '4.0'],
+      ['at a paragraph\'s start', ['abcd', ['down', 'down', 'right', 'right']], [0, 0], `${T} before ${T} after`, '1.0'],
+      ['at its end', ['abcd', ['down', 'down', 'right', 'right']], [2, 5], `before ${T} after ${T} before`, '4.0'],
+      ['with the text around it', ['before+3', ['down', 'end']], [0, 0], `ore ${T} afterbefore ${T} after`, '2.5'],
+      ['another program\'s, text around it', { html: `<p>s</p>${html}<p>e</p>`, text: 's' }, [2, 2], `before ${T} afs {w1|w2} eter`, '4.1'],
+    ]
+    const read = (count) => where.evaluate((args) => window.__cells.body(...args), [first, count])
+    for (const [name, copied, [place, letter], text, at] of pastes) {
+      const count = text.replace(/\{[^}]*\}/g, 'T').split(' ').length
+      const comes = async (when, wanted) => {
+        let got = null
+        for (let tries = 0; tries < 80; tries++) {
+          got = await read(count)
+          if (got.text === wanted.text && (wanted.at === undefined || got.at === wanted.at)) return true
+          await page.waitForTimeout(25)
+        }
+        wrong.push({ tablePaste: name, when, wanted, got })
+        return false
+      }
+      if (Array.isArray(copied)) {
+        const [word, from = '1'] = copied[0].split('+')
+        await where.evaluate(() => navigator.clipboard.writeText('nothing copied'))
+        await where.evaluate((args) => window.__cells.caret(...args), [first + (word === 'before' ? 0 : 1), word, Number(from)])
+        await page.waitForTimeout(40)
+        for (const key of copied[1]) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
+        await where.keyboard.press('Control+c')
+        await waitFor(`${name}: the copy`, () => where.evaluate(async () => (await navigator.clipboard.readText()) !== 'nothing copied'), 10_000, 30)
+      }
+      await where.evaluate((args) => window.__cells.caret(...args), [first + place, place ? 'after' : 'before', letter])
+      await page.waitForTimeout(60)
+      const before = { text: (await read(count)).text, at: `${place}.${letter}` }, own = await where.evaluate((block) => window.__cells.drawn(block), first + 1)
+      if (Array.isArray(copied)) await where.keyboard.press('Control+v')
+      else await where.evaluate(({ html, text }) => {
+        const data = new DataTransfer()
+        data.setData('text/html', html)
+        data.setData('text/plain', text)
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, copied)
+      await comes('done', { text, at })
+      const tables = text.split(/ (?![^{]*\})/).map((one, i) => one.startsWith('{') ? first + i : -1).filter((one) => one >= 0)
+      for (const block of tables) {
+        const drawn = await where.evaluate((block) => window.__cells.drawn(block), block), [red] = drawn
+        if (drawn.length === own.length ? drawn.join() !== own.join() : !/^\d+ rgb\(0, 255, 0\) solid rgb\(255, 0, 0\)/.test(red) || Math.abs(parseInt(drawn[1]) / parseInt(red) - 2) > 0.05) wrong.push({ tablePaste: name, when: 'its look', wanted: drawn.length === own.length ? own : html, got: drawn })
+      }
+      // the next key goes where the caret is
+      await where.keyboard.type('Z')
+      const [block, letters] = at.split('.').map(Number), blocks = text.split(/ (?![^{]*\})/)
+      await comes('a letter after it', { text: blocks.map((one, i) => i === block ? `${one.slice(0, letters)}Z${one.slice(letters)}` : one).join(' '), at: `${block}.${letters + 1}` })
+      await where.keyboard.press('Control+z')
+      await comes('the letter taken back', { text })
+      await where.keyboard.press('Control+z')
+      await comes('taken back', before)
+      await where.keyboard.press('Control+y')
+      await comes('made again', { text })
+      await where.keyboard.press('Control+z')
+      if (!(await comes('taken back again', { text: before.text }))) for (let i = 0; i < 4 && (await read(count)).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
+    }
+    finish(wrong, pastes.length)
   }
   const finish = (wrong, count) => { for (const one of wrong) log(`WRONG ${JSON.stringify(one)}`); if (wrong.length) throw new Error(`${wrong.length} of ${count}: ${wrong.slice(0, 4).map((one) => JSON.stringify(one)).join(' ')}`); log(`${count} as wanted`) }
 
@@ -405,6 +489,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the mouse', () => runDrags(page))
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
+  await check('cell selection: a table pasted into the text', () => runTablePastes(page))
   await check('cell selection: keys one on the other, with no wait', async () => {
     const wrong = [], first = await show(page, SQUARE)
     for (const [text, keys, wanted] of [['abcd', ['down', 'down', 'right', 'right', 'left'], 'r0c0 r0c1 r1c0 r1c1 r2c0 r2c1'], ['cdef', ['up', 'up', 'left', 'down'], 'r1c0 r1c1 r2c0 r2c1']]) {
@@ -434,6 +519,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the Pages view, the keys', async () => { await view(true); await runKeys(page) })
   await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
   await check('cell selection: the Pages view, cells copied and pasted', async () => { await view(true); await runPastes(page) })
+  await check('cell selection: the Pages view, a table pasted into the text', async () => { await view(true); await runTablePastes(page) })
   await check('cell selection: a cell over two pages is one step', async () => {
     await view(true)
     const wrong = [], first = blockOf(OVER)
@@ -517,6 +603,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await runDrags(other)
       await runEdits(other)
       await runPastes(other)
+      await runTablePastes(other)
     })
   })
 }

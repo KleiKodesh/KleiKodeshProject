@@ -22,7 +22,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import {
   FAST_DOC_VIEW_DOCUMENT_EDGE, isEditRefused, NO_EDIT_HISTORY,
-  type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedParagraph, type FastDocViewPastedTable, type FastDocViewRunFormat,
+  type FastDocViewSelectionSides, type FastDocViewEditAction, type FastDocViewEditHistory, type FastDocViewEditResult, type FastDocViewTableCommand, type FastDocViewNoteEdit, type FastDocViewNoteKind, type FastDocViewNoteKindProperties, type FastDocViewParagraphStyleId, type FastDocViewParagraphFormat, type FastDocViewPastedBlock, type FastDocViewPastedParagraph, type FastDocViewPastedTable, type FastDocViewRunFormat,
 } from '@/webview-host/notebooksApi'
 import { documentRefusal, editRefusalReason, failureText, isRefusal } from './fastDocViewRefusals'
 import { PARAGRAPH_SELECTOR } from '@fast-doc-view-paged'
@@ -35,7 +35,7 @@ import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession, type FastDocViewPasteMade } from './fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession, type FastDocViewPastedTables, type FastDocViewPasteMade } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
@@ -4625,11 +4625,11 @@ export function useFastDocViewEditor(options: {
   /**
    * A paste the clipboard handler built (useFastDocViewClipboard; VS Code clipboardUtils.ts createClipboardPasteEvent ->
    * setHandled, the editor then makes the edit itself): `lines` over the selection (the virtual one too) or at `at`, one
-   * edit / one undo step, in its turn after the keys before it. `paragraphs`: a rich paste's runs and styles; `table`: the cells
-   * it begins with, which are pasted instead where a table is. `at`: over these places of the text
+   * edit / one undo step, in its turn after the keys before it. `paragraphs`: a rich paste's runs and styles; `tables`: the same with
+   * the tables in it, which is what is pasted (the lines and paragraphs are for a note), or the cells it begins with, where a table is. `at`: over these places of the text
    * as the edits asked for before it leave it (another option: the undo). Null when nothing was pasted.
    */
-  function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: [Place, Place], table?: FastDocViewPastedTable): Promise<FastDocViewPasteMade | null> {
+  function pasteContent(lines: string[], paragraphs?: FastDocViewPastedParagraph[], at?: [Place, Place], tables?: FastDocViewPastedTables): Promise<FastDocViewPasteMade | null> {
     userActs++
     const asked = refusals, opens = at ? opensOfRow(at[0].block) : opensOf(virtual)
     // a key before it was refused meanwhile: what was selected is not
@@ -4659,9 +4659,10 @@ export function useFastDocViewEditor(options: {
         }
         try {
           const over: [Place, Place] = [{ ...range[0] }, { ...range[1] }]
-          if (table && range[0].block === range[1].block && kindAt(range[0].block) === 'table') {
-            const { caret, cellsLeftOut } = await pasteCells(range[0], range[1], table)
-            resolve({ over, isOfCells: true, cellsLeftOut })
+          if (tables) {
+            const cells = range[0].block === range[1].block && kindAt(range[0].block) === 'table' ? tables.cells : undefined
+            const { caret, cellsLeftOut } = await pasteTables(range[0], range[1], cells ? { action: 'pasteTable', table: cells } : { action: 'pasteBlocks', blocks: tables.blocks })
+            resolve(cells ? { over, isOfCells: true, cellsLeftOut } : { over })
             return caret
           }
           const end = await replaceLines(range[0], range[1], lines, paragraphs, { ofSelection: true, isPasted: true })
@@ -4674,14 +4675,17 @@ export function useFastDocViewEditor(options: {
       }, false, { places, selected, isLoose: isBehind }, selected ? opensOf(selected) : opens)
     }))
   }
-  /** Cells pasted in the table [start, end) is in (LibreOffice fecopy.cxx SwFEShell::Paste): the service knows which are filled, how many had no place, and what is selected again. */
-  async function pasteCells(start: Place, end: Place, table: FastDocViewPastedTable): Promise<{ caret: Place | null; cellsLeftOut: number }> {
+  /**
+   * Tables pasted over [start, end), or cells in the table it is in (LibreOffice fecopy.cxx SwFEShell::Paste): only the service knows where the caret is then, and of cells which are filled,
+   * how many had no place, and what is selected again.
+   */
+  async function pasteTables(start: Place, end: Place, pasted: { action: 'pasteTable'; table: FastDocViewPastedTable } | { action: 'pasteBlocks'; blocks: FastDocViewPastedBlock[] }): Promise<{ caret: Place | null; cellsLeftOut: number }> {
     const waited: WaitingRange = { places: [start, end] }
     waiting.add(waited)
     try {
       ;[start, end] = await checkRange(start, end, waited)
-      const made = await editHere({ action: 'pasteTable', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, table, ...ofSelected(start, end) })
-      const caret = caretOverCells(made)
+      const made = await editHere({ ...pasted, block: start.block, offset: replacedOffset(start), endBlock: end.block, endOffset: replacedOffset(end), ...ofSelected(start, end) })
+      const caret: Place | null = pasted.action === 'pasteTable' ? caretOverCells(made) : made.caretBlock >= 0 ? { block: made.caretBlock, offset: made.caretOffset ?? 0, inModel: true } : null
       const from = caret && made.selectionStartBlock != null ? { from: { block: made.selectionStartBlock, offset: made.selectionStartOffset ?? 0, inModel: true as const } } : {}
       return { caret: caret && { ...caret, ...from }, cellsLeftOut: made.cellsLeftOut ?? 0 }
     } finally {

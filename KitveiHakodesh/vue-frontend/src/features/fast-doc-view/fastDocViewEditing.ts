@@ -1,4 +1,4 @@
-import type { FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
+import type { FastDocViewPastedBlock, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
 
@@ -83,6 +83,9 @@ export interface FastDocViewEditingSession {
   /** The page could not show the file: its message is to be seen, not the draft over it. */
   openFailed?(): void
 }
+
+/** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table. */
+export interface FastDocViewPastedTables { blocks: FastDocViewPastedBlock[]; cells?: FastDocViewPastedTable }
 
 /** A paste that was made. */
 export interface FastDocViewPasteMade {

@@ -142,6 +142,8 @@ export type FastDocViewEditAction =
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean; isCut?: boolean; isCell?: boolean }
   /** the cells a clipboard begins with, pasted in a table: over its cells from the place on, or over the selected ones (LibreOffice); one undo step. The result says what was left out and what is selected again */
   | { action: 'pasteTable'; block: number; offset: number; endBlock: number; endOffset: number; table: FastDocViewPastedTable; ofSelection?: boolean; pointIsStart?: boolean }
+  /** a clipboard with a table in it, pasted over the range: paragraphs, and tables that stand as tables where the place is (LibreOffice); one undo step. The result says where the caret is */
+  | { action: 'pasteBlocks'; block: number; offset: number; endBlock: number; endOffset: number; blocks: FastDocViewPastedBlock[]; ofSelection?: boolean; pointIsStart?: boolean }
   /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
   | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
@@ -297,9 +299,14 @@ export interface FastDocViewPastedParagraph {
   listLevel?: number
 }
 
-/** A copied table, or copied cells of one. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it, it holds nothing. */
+/**
+ * A copied table, or copied cells of one, its look (omitted: a new table's) as WordprocessingML: `properties` of the table (w:tblPr, its style by its name), of a row (w:trPr) and of a cell
+ * (w:tcPr); `widths` of its columns in twips; `styles`: the w:style elements of its style, for a document that lacks it. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it, it holds nothing. */
 export interface FastDocViewPastedTable {
-  rows: { before?: number; cells: { span?: number; isCovered?: boolean; content: FastDocViewPastedBlock[] }[] }[]
+  properties?: string
+  widths?: number[]
+  styles?: string[]
+  rows: { before?: number; properties?: string; cells: { span?: number; isCovered?: boolean; properties?: string; content: FastDocViewPastedBlock[] }[] }[]
 }
 /** A paragraph in a pasted cell, or a table there. */
 export type FastDocViewPastedBlock = { paragraph: FastDocViewPastedParagraph } | { table: FastDocViewPastedTable }

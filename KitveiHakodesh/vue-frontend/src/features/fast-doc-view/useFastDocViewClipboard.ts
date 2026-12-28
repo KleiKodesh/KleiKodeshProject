@@ -29,9 +29,10 @@ import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
 import { logged } from '@/utils/errorLog'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pastedTable, pasteParagraphLines, pasteTableOf, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
+import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import { htmlToPasteBlocks, htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pastedBlocks, pastedTable, pasteParagraphLines, pasteTableOf, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
 import { pastedTextLines } from './fastDocViewPasteText'
+import type { FastDocViewPastedTables } from './fastDocViewEditing'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
@@ -90,14 +91,14 @@ export function useFastDocViewClipboard(options: {
   /** Counts dismissals (a key, a click): a paste that finishes after one shows no options (its undo would take back that key). */
   let dismissals = 0
 
-  /** What a paste of `content` sends as `option`: its lines, for a rich paste the paragraphs' runs and styles, and the table it begins with (`isAll`: with nothing after it). */
-  function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; table?: FastDocViewPastedTable; isAll?: boolean } {
+  /** What a paste of `content` sends as `option`: its lines, for a rich paste the paragraphs' runs and styles, and one with a table in it, with the table it begins with (`isAll`: with nothing after it). */
+  function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables; isAll?: boolean } {
     if (option === 'textOnly' || !content.html) return { lines: pastedTextLines(content.text) }
     const copied = new hostWindow.DOMParser().parseFromString(content.html, 'text/html')
-    const parsed = htmlToPasteParagraphs(copied), cells = pasteTableOf(copied)
-    const table = cells ? { table: pastedTable(cells.table, option), isAll: cells.isAll } : {}
-    if (parsed.length === 0) return { lines: pastedTextLines(content.text), ...table }
-    return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option), ...table }
+    const parsed = htmlToPasteParagraphs(copied), blocks = htmlToPasteBlocks(copied), cells = blocks && pasteTableOf(copied)
+    const tables = blocks ? { tables: { blocks: pastedBlocks(blocks, option), ...(cells && { cells: pastedTable(cells.table, option) }) }, isAll: cells?.isAll } : {}
+    if (parsed.length === 0) return { lines: pastedTextLines(content.text), ...tables }
+    return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option), ...tables }
   }
 
   /** Pastes `content` as `option` over the selection (or over `at`: an option changed); the options button follows it. */
@@ -105,7 +106,7 @@ export function useFastDocViewClipboard(options: {
     pasting.value++
     const dismissedBefore = dismissals
     try {
-      const { lines, paragraphs, table, isAll } = buildPaste(content, option)
+      const { lines, paragraphs, tables, isAll } = buildPaste(content, option)
       // STOPGAP, goes when pictures can be pasted: LibreOffice then deletes the selection and puts the picture in its place,
       // one undo step (swdtflvr.cxx SwTransferable::PasteData bDelSel, wrtsh1.cxx SwWrtShell::InsertGraphic). Without a
       // picture to put there, a clipboard holding nothing else leaves the text and the selection as they are.
@@ -115,7 +116,7 @@ export function useFastDocViewClipboard(options: {
         if (!at) showToast(t('fastDocView.clipboard.picturesNotPasted'))
         if (!holdsText) return
       }
-      const made = await editor.pasteContent(lines, paragraphs, at, table)
+      const made = await editor.pasteContent(lines, paragraphs, at, tables)
       if (!made) { lastPaste.value = null; return }
       // ours, not LibreOffice's, which leaves them out without a word (tblcpy.cxx SwTable::InsNewTable; fecopy.cxx SwFEShell::Paste: the first table alone)
       if (made.cellsLeftOut) showToast(t('fastDocView.clipboard.cellsLeftOut'))

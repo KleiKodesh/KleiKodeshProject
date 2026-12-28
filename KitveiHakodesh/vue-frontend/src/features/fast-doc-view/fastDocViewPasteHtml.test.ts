@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { cssColorToHex, htmlToPasteParagraphs, pastedParagraphs, pastedTable, pasteParagraphLines, pasteTableOf, type PasteTable } from './fastDocViewPasteHtml'
+import { cssColorToHex, htmlToPasteBlocks, htmlToPasteParagraphs, pastedBlocks, pastedParagraphs, pastedTable, pasteParagraphLines, pasteTableOf, type PasteTable } from './fastDocViewPasteHtml'
 
 const parse = (html: string) => htmlToPasteParagraphs(new DOMParser().parseFromString(html, 'text/html'))
 
@@ -135,5 +135,61 @@ describe('pasteTableOf', () => {
     const { table } = read('<table><tr><td rowspan=2>a</td><td colspan=2>b</td></tr><tr><td>c</td><td>d</td></tr></table>')!
     const sent = pastedTable(table, 'merge').rows.map((row) => ({ ...row, cells: row.cells.map(({ content, ...cell }) => ({ ...cell, of: content.length })) }))
     expect(sent).toEqual([{ cells: [{ of: 1 }, { span: 2, of: 1 }] }, { cells: [{ isCovered: true, of: 0 }, { of: 1 }, { of: 1 }] }])
+  })
+})
+
+describe('htmlToPasteBlocks', () => {
+  const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
+  const short = (html: string) => htmlToPasteBlocks(parse(html))?.map((one) => 'rows' in one ? `{${one.rows.map((row) => row.cells.map((cell) => cell.content.map((part) => 'rows' in part ? '{}' : part.runs.map((run) => run.text).join('')).join()).join('|')).join('/')}}` : one.runs.map((run) => run.text).join('')).join(' ')
+  const T = '<table><tr><td>a</td><td>b</td></tr></table>'
+  for (const [name, html, wanted] of [
+    ['a table', T, '{a|b}'],
+    ['between paragraphs', `<p>s</p>${T}<p>e</p>`, 's {a|b} e'],
+    ['an empty paragraph between two', `${T}<p></p>${T}`, '{a|b}  {a|b}'],
+    ['text around it with no paragraph of its own', `<div>s${T}e</div>`, 's {a|b} e'],
+    ['its caption is a paragraph before it', '<table><caption>c</caption><tr><td>a</td></tr></table>', 'c {a}'],
+    ['the paragraph Word ends its copy with is nothing', `${T}<p class=MsoNormal><o:p>&nbsp;</o:p></p>`, '{a|b}'],
+    ['no table', '<p>s</p>', undefined],
+    ['a table without a cell', '<p>s</p><table></table>', undefined],
+  ] as const) it(name, () => { expect(short(html)).toBe(wanted) })
+
+  /** What is sent of the first table: its w:tblPr, its columns, and each row's w:trPr and cells' w:tcPr. */
+  const looks = (html: string, option: 'keepSource' | 'merge' = 'keepSource') => {
+    const { table } = pastedBlocks(htmlToPasteBlocks(parse(html))!, option).find((one) => 'table' in one) as { table: { properties?: string; widths?: number[]; styles?: string[]; rows: { properties?: string; cells: { properties?: string }[] }[] } }
+    return { table: table.properties, widths: table.widths, styles: table.styles, rows: table.rows.map((row) => row.properties), cells: table.rows.flatMap((row) => row.cells.map((cell) => cell.properties)) }
+  }
+  it('our own copy: as the file has it', () => {
+    const html = `<table style="border:solid red 1pt" data-word-properties='<w:tblPr><w:tblStyle w:val="Mine"/></w:tblPr>' data-word-grid="1000 2000" data-word-styles='<w:style w:type="table" w:styleId="A"/><w:style w:type="table" w:styleId="B"/>'><tr data-word-properties="<w:trPr><w:cantSplit/></w:trPr>"><td style="background:red" data-word-properties="<w:tcPr><w:noWrap/></w:tcPr>">a</td><td>b</td></tr></table>`
+    expect(looks(html)).toEqual({ table: '<w:tblPr><w:tblStyle w:val="Mine"/></w:tblPr>', widths: [1000, 2000], styles: ['<w:style w:type="table" w:styleId="A"/>', '<w:style w:type="table" w:styleId="B"/>'], rows: ['<w:trPr><w:cantSplit/></w:trPr>'], cells: ['<w:tcPr><w:noWrap/></w:tcPr>', undefined] })
+    expect(looks(html, 'merge')).toEqual({ table: undefined, widths: undefined, styles: undefined, rows: [undefined], cells: [undefined, undefined] })
+  })
+  it('a style goes once', () => {
+    const one = `<table data-word-properties="<w:tblPr></w:tblPr>" data-word-styles='<w:style w:styleId="A"/>'><tr><td>a</td></tr></table>`
+    expect(pastedBlocks(htmlToPasteBlocks(parse(`${one}<p>m</p>${one}`))!, 'keepSource').map((block) => 'table' in block ? (block.table as { styles?: string[] }).styles?.length ?? 0 : '-')).toEqual([1, '-', 0])
+  })
+  it('of Word: its style by its name, the direction, widths, heights, borders, what differs from the table\'s margins', () => {
+    const got = looks(`<html><head><style>table.MsoTable15Grid4Accent1 {mso-style-name:"Grid Table 4 - Accent 1"; mso-style-priority:49;}</style></head><body><div align=center><table class=MsoTable15Grid4Accent1 dir=rtl border=1 cellspacing=0 cellpadding=0 style='border-collapse:collapse;border:none;mso-border-alt:solid #45B0E1 .5pt;mso-yfti-tbllook:1184;mso-padding-alt:0in 5.4pt 0in 5.4pt'>
+      <thead><tr style='mso-yfti-irow:-1'><td width=80 valign=top style='width:60.0pt;border:solid #156082 1.0pt;border-right:none;mso-border-top-alt:solid #156082 .5pt;mso-border-left-alt:solid #156082 .5pt;mso-border-bottom-alt:solid #156082 .5pt;background:#156082;padding:0in 5.4pt 0in 5.4pt'>1</td></tr></thead>
+      <tr style='page-break-inside:avoid;height:56.7pt;mso-height-rule:exactly'><td style='width:60.0pt;border:none;border-bottom:double red 4.5pt;padding:6.0pt 5.4pt 0in 5.4pt' valign=bottom>2</td></tr></table></div></body></html>`)
+    expect(got.table).toBe('<w:tblPr><w:tblStyle w:val="Grid Table 4 - Accent 1"/><w:bidiVisual/><w:jc w:val="center"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0"/></w:tblPr>')
+    expect(got.widths).toEqual([1200])
+    expect(got.rows).toEqual(['<w:trPr><w:tblHeader/></w:trPr>', '<w:trPr><w:cantSplit/><w:trHeight w:val="1134" w:hRule="exact"/></w:trPr>'])
+    expect(got.cells[0]).toBe('<w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:tcBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="156082"/><w:left w:val="single" w:sz="4" w:space="0" w:color="156082"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="156082"/></w:tcBorders><w:shd w:val="clear" w:color="auto" w:fill="156082"/></w:tcPr>')
+    expect(got.cells[1]).toBe('<w:tcPr><w:tcW w:w="1200" w:type="dxa"/><w:tcBorders><w:bottom w:val="double" w:sz="36" w:space="0" w:color="FF0000"/></w:tcBorders><w:tcMar><w:top w:w="120" w:type="dxa"/></w:tcMar><w:vAlign w:val="bottom"/></w:tcPr>')
+  })
+  it('of a web page or a spreadsheet: its attributes, its classes, plain CSS', () => {
+    const got = looks('<style>.xl65 {border:.5pt solid windowtext; background:#FFFF00; white-space:nowrap}</style><table border=1 align=right cellpadding=4><tr height=20><td class=xl65 width=64>a</td><td width=100 style="border:2px dashed rgb(1, 2, 3); vertical-align:middle" bgcolor="#00FF00">b</td></tr></table>')
+    expect(got.table).toContain('<w:jc w:val="right"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>')
+    expect(got.widths).toEqual([960, 1500])
+    expect(got.rows).toEqual(['<w:trPr><w:trHeight w:val="300"/></w:trPr>'])
+    expect(got.cells[0]).toContain('<w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>')
+    expect(got.cells[0]).toContain('<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/><w:noWrap/>')
+    expect(got.cells[1]).toContain('<w:top w:val="dashed" w:sz="12" w:space="0" w:color="010203"/>')
+    expect(got.cells[1]).toContain('w:fill="00FF00"')
+    expect(got.cells[1]).toContain('<w:vAlign w:val="center"/>')
+  })
+  it('no borders: none; a name is text', () => {
+    expect(looks('<table><tr><td>a</td></tr></table>')).toEqual({ table: '<w:tblPr></w:tblPr>', widths: undefined, styles: undefined, rows: [undefined], cells: [undefined] })
+    expect(looks(`<style>table.x {mso-style-name:"A&<\\0022>"}</style><table class=x><tr><td>a</td></tr></table>`).table).toBe('<w:tblPr><w:tblStyle w:val="A&amp;&lt;&quot;>"/></w:tblPr>')
   })
 })
