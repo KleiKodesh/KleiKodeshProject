@@ -159,7 +159,7 @@ function installTools() {
   }
 }
 
-export async function runCellSelection({ page, check, waitFor, root, log, connectAgain }) {
+export async function runCellSelection({ page, check, waitFor, root, log, connectAgain, holdService = null }) {
   const cases = fs.readFileSync(CASES, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => { const [name, table, place, keys, taken] = line.split(';').map((one) => one.trim()); return { name, table, place, keys: keys.split(' '), taken } })
   const tables = [...new Set(cases.map((one) => one.table))], SQUARE = tables[0], MERGED = tables.find((one) => one.includes('[v]')), NESTED = tables.find((one) => one.includes('stuv'))
   const RTL = 'ra|rb|rc/rd|re|rf/rg|rh|ri', FITTED = `fa|fb|fc/f${'w'.repeat(24)}|fe|ff/[2]fg|fi`
@@ -271,6 +271,56 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       if (!(await comes('taken back again', before))) for (let i = 0; i < 4 && (await read(count)).text !== before.text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(150) }
     }
     finish(wrong, pastes.length)
+  }
+  /**
+   * A press while the caret of an undo is on its way: the mouse's place wins, an arrow goes on from the undo's caret (VS Code: the undo is made at the press, so the next key or click comes
+   * after it), and the next letter goes there. The answer held back (`holdService`, Linux only), and presses at any moment of a real undo.
+   */
+  async function runPressesOverUndo(where, waits = [0, 4, 8, 12, 16, 20, 25, 30, 40, 60, 90]) {
+    const wrong = [], T = `{${SQUARE}}`, first = await show(where, SQUARE), text = `before ${T} after`
+    const read = (count = 3) => where.evaluate((args) => window.__cells.body(...args), [first, count])
+    const comes = async (wanted, count) => { let got; for (let tries = 0; tries < 120; tries++) { got = await read(count); if (got.text === wanted.text && (!wanted.at || got.at === wanted.at)) return null; await page.waitForTimeout(25) } return got }
+    const press = async () => { const { x, y } = await where.evaluate((args) => window.__cells.letter(...args), [first, 'before', 3]); await where.mouse.click(x, y) }
+    const put = async (offset) => { const { x, y } = await where.evaluate((args) => window.__cells.letter(...args), [first + 2, 'after', offset]); await where.mouse.click(x, y); await page.waitForTimeout(40); return (await read()).at }
+    await press()
+    await page.waitForTimeout(100)
+    const pressed = (await read()).at, html = '<table><tr><td>w1</td><td>w2</td></tr></table>'
+    const edits = {
+      letter: async () => { await where.keyboard.press('Q') },
+      table: async () => {
+        await where.evaluate((html) => { const data = new DataTransfer(); data.setData('text/html', html); data.setData('text/plain', 'w'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }, html)
+      },
+    }
+    let count = 0
+    for (const edit of Object.keys(edits)) for (const key of ['mouse', 'ArrowRight', 'ArrowLeft']) for (const wait of [...(holdService ? ['held'] : []), ...waits]) {
+      const at = await put(2), was = Number(at.split('.')[1]), what = { edit, key, wait }
+      if (!at.startsWith('2.')) { wrong.push({ ...what, why: 'the caret was not put', at }); continue }
+      await edits[edit]()
+      for (let tries = 0; tries < 80 && (await read()).text === text; tries++) await page.waitForTimeout(25)
+      await page.waitForTimeout(120)
+      count++
+      if (wait === 'held') holdService(true)
+      try {
+        await where.keyboard.press('Control+z')
+        await page.waitForTimeout(wait === 'held' ? 150 : wait)
+        if (key === 'mouse') await press(); else await where.keyboard.press(key)
+        if (wait === 'held') { await page.waitForTimeout(100); if ((await read()).text === text) wrong.push({ ...what, why: 'the undo was made before the answer was let go' }) }
+      } finally { if (wait === 'held') holdService(false) }
+      const wanted = { text, at: key === 'mouse' ? pressed : `2.${was + (key === 'ArrowRight' ? 1 : -1)}` }
+      let got = await comes(wanted)
+      await page.waitForTimeout(250)      // (and it stays there)
+      const later = await read()
+      if (got || later.at !== wanted.at) wrong.push({ ...what, wanted, got: got ?? later })
+      await where.keyboard.press('Z')
+      const [block, offset] = later.at.split('.').map(Number), one = ['before', T, 'after']
+      if (block !== 1 && one[block]) {
+        one[block] = `${one[block].slice(0, offset)}Z${one[block].slice(offset)}`
+        got = await comes({ text: one.join(' ') })
+        if (got) wrong.push({ ...what, why: 'the next letter', wanted: one.join(' '), got })
+      }
+      for (let i = 0; i < 4 && (await read()).text !== text; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(200) }
+    }
+    finish(wrong, count)
   }
   const finish = (wrong, count) => { for (const one of wrong) log(`WRONG ${JSON.stringify(one)}`); if (wrong.length) throw new Error(`${wrong.length} of ${count}: ${wrong.slice(0, 4).map((one) => JSON.stringify(one)).join(' ')}`); log(`${count} as wanted`) }
 
@@ -499,6 +549,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
   await check('cell selection: a table pasted into the text', () => runTablePastes(page))
+  await check('cell selection: a press while an undo is on its way', () => runPressesOverUndo(page))
   await check('cell selection: keys one on the other, with no wait', async () => {
     const wrong = [], first = await show(page, SQUARE)
     for (const [text, keys, wanted] of [['abcd', ['down', 'down', 'right', 'right', 'left'], 'r0c0 r0c1 r1c0 r1c1 r2c0 r2c1'], ['cdef', ['up', 'up', 'left', 'down'], 'r1c0 r1c1 r2c0 r2c1']]) {
@@ -529,6 +580,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
   await check('cell selection: the Pages view, cells copied and pasted', async () => { await view(true); await runPastes(page) })
   await check('cell selection: the Pages view, a table pasted into the text', async () => { await view(true); await runTablePastes(page) })
+  await check('cell selection: the Pages view, a press while an undo is on its way', async () => { await view(true); await runPressesOverUndo(page) })
   await check('cell selection: a cell over two pages is one step', async () => {
     await view(true)
     const wrong = [], first = blockOf(OVER)
@@ -613,6 +665,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await runEdits(other)
       await runPastes(other)
       await runTablePastes(other)
+      await runPressesOverUndo(other, [0, 12, 30])
     })
   })
 }
