@@ -58,6 +58,7 @@ import { noteParagraphOf, withNoteTyping } from './fastDocViewNoteTyping'
 import type { NoteContent } from './useFastDocViewNoteField'
 import { moveNotes } from './fastDocViewEditReach'
 import FastDocViewHeaderControls from './FastDocViewHeaderControls.vue'
+import { drawnCaretBox } from './fastDocViewCaretLines'
 import { drawnStory, isStory, marginAt, nearestIn, pageTextEdge, STORY_KINDS, storyLabel, storyOfPage, storySlot, type EditedStory, type HeaderOrFooter } from './fastDocViewStories'
 import { headerField, type HeaderField } from './fastDocViewHeaderFields'
 import { NO_HEADERS_FOOTERS, type FastDocViewEditResult, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterSwitch, type FastDocViewNoteEdit, type FastDocViewNoteKind } from '@/webview-host/notebooksApi'
@@ -1954,7 +1955,7 @@ function goToStory(kind: HeaderOrFooter) {
   toPageEdge(page, kind === 'footer')
 }
 /** The caret at the start (end) of the page's text; a page without text: where it was. */
-function toPageEdge(page: HTMLElement, isEnd: boolean) {
+function toPageEdge(page: HTMLElement, isEnd: boolean, then?: () => void) {
   const view = pagedHostElement.value
   view?.focus({ preventScroll: true })
   // once the field and the names over the pages are gone: the place is asked for by a point
@@ -1964,7 +1965,28 @@ function toPageEdge(page: HTMLElement, isEnd: boolean) {
     if (!edge) { if (!noteEditing.value) backToText(); return }
     noteEditorCaret = null
     hostWindow.getSelection()?.collapse(edge.startContainer, edge.startOffset)
+    then?.()
   })
+}
+/**
+ * Page Up / Page Down in a header or footer, as LibreOffice (viewport.cxx SwView::PageUpCursor / PageDownCursor, move.cxx SwWrtShell::PushCursor): the caret goes to the document's text a window's
+ * height further (SwRootFrame::GetNextPrevContentPos looks in the body only). With Shift nothing is selected from a header into the text (SwCursorShell::SetCursor, CheckNodesRange): the pages scroll
+ * alone. Where they can go no further, nothing (GetPageScrollUpOffset / DownOffset).
+ */
+function pageFromStory(down: boolean, isSelecting: boolean) {
+  const one = editedStory(), view = pagedHostElement.value
+  if (!one || !view || (down ? view.scrollHeight - view.clientHeight - view.scrollTop : view.scrollTop) < 1) return
+  if (isSelecting) { view.scrollTop += (down ? 1 : -1) * view.clientHeight * 0.9; return }
+  const { focusNode, focusOffset } = hostWindow.getSelection()!
+  const caret = focusNode && drawnCaretBox(focusNode, focusOffset), field = inlineNoteEditor.value?.element?.getBoundingClientRect()
+  // where its page draws it: the field over it may not stand there yet
+  const story = drawnStory(view, one)?.getBoundingClientRect()
+  if (!one.page?.isConnected || !story) { closeNoteEditor(); return }
+  const top = story.top + (caret && field ? caret.top - field.top : 0), x = caret && field ? story.left + caret.left - field.left : story.left + story.width / 2
+  const place = view.scrollTop + top
+  noteEditorRequest++
+  noteEditing.value = null
+  toPageEdge(one.page, one.kind === 'footer', () => { editor?.pageMoveFrom(down, { top, x, place }) })
 }
 /** The note read again after an edit; null when its reference is gone (an undo) or names another note. */
 async function readEditedNote(note: EditedPart): Promise<NoteContent | null> {
@@ -2511,6 +2533,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
       :locked="editing?.isLocked?.() ?? false"
       :is-find-shown="vsCodeFindShown"
       @close="closeNoteEditor"
+      @page="pageFromStory"
       @missing="noteNotDrawn"
       @menu="contextMenuRef?.showAtPosition($event.clientX, $event.clientY)"
     />

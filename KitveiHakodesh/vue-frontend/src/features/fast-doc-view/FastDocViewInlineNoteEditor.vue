@@ -38,6 +38,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** Esc, or the note is gone (an undo): back to the text. */
   close: []
+  /** Page Up / Page Down in a header or footer. */
+  page: [down: boolean, isSelecting: boolean]
   /** Typed into while it is not drawn: bring it into view. */
   reveal: []
   /** No drawn note found. */
@@ -194,7 +196,8 @@ function follow(): boolean {
     // once the field stands there
     hostWindow.requestAnimationFrame(caretToStart)
   }
-  if (Date.now() < keepInViewUntil) keepInView(drawn.view, view)
+  // (moved: the field stands there only in the next frame, its caret is measured then)
+  if (!isMoved && Date.now() < keepInViewUntil) keepInView(drawn.view, view)
   return isMoved
 }
 
@@ -230,6 +233,12 @@ useEventListener(field, 'keydown', () => {
 }, { capture: true })
 useEventListener(field, 'keydown', (event: KeyboardEvent) => {
   if (event.isComposing) return
+  if (props.label && (event.key === 'PageUp' || event.key === 'PageDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('page', event.key === 'PageDown', event.shiftKey)
+    return
+  }
   const isSave = (event.ctrlKey || event.metaKey) && !event.altKey && event.code === 'KeyS'
   if (event.key !== 'Escape' && !isSave) return
   event.preventDefault()

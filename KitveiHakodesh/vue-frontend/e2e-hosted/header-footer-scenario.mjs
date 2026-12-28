@@ -260,6 +260,56 @@ export async function runHeaderFooter({ page, check, waitFor, root, log }) {
     return everyPage('page numbers', ({ number, block }) => ({ header: 'ראש הספר החדש של השנה', footer: block < FIRST ? String(number) : '' }))
   }, 180_000)
 
+  await check('headers: Page Up and Page Down go from a header or footer into the text, a window away', async () => {
+    const seen = () => page.evaluate(() => {
+      const view = document.querySelector('.paged-page').closest('[class*="paged"]:not(.paged-page)')
+      let scroller = view
+      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
+      const { focusNode, focusOffset, isCollapsed } = getSelection()
+      const element = focusNode && (focusNode.nodeType === 1 ? focusNode : focusNode.parentElement), range = document.createRange()
+      if (focusNode) { range.setStart(focusNode, focusOffset); range.collapse(true) }
+      const top = focusNode ? (range.getClientRects()[0] ?? element.getBoundingClientRect()).top : null, box = scroller.getBoundingClientRect()
+      return { top, place: top === null ? null : scroller.scrollTop + top, scrollTop: scroller.scrollTop, height: scroller.clientHeight, isInView: top >= box.top && top < box.bottom, isCollapsed,
+        inHeader: !!element?.closest('.inline-note--story'), block: Number(element?.closest('.paged-block')?.dataset.block ?? -1) }
+    })
+    const told = []
+    const go = async (kind, key) => {
+      await page.evaluate(() => document.addEventListener('pointerdown', () => { for (let at = document.querySelector('.paged-page'); at; at = at.parentElement) if (at.scrollTop) window.__pressedAt = at.scrollTop }, { capture: true, once: true }))
+      await pressStory(2, kind)
+      await page.keyboard.press('End')
+      await page.waitForTimeout(100)
+      const before = await seen(), pressed = await page.evaluate(() => window.__pressedAt)
+      if (Math.abs(before.scrollTop - pressed) > 1) throw new Error(`the pages scrolled from ${pressed} to ${before.scrollTop} as the ${kind} opened, in view`)
+      if (!before.inHeader) throw new Error(`the caret is not in the ${kind}`)
+      await page.keyboard.press(key)
+      await closed()
+      await waitFor(`${key} from the ${kind}: the caret in the text`, async () => { const now = await seen(); return now.block >= 0 && now.isInView }, 5_000)
+      await page.waitForTimeout(200)
+      const now = await seen(), went = (now.place - before.place) / now.height
+      told.push(`${kind} ${key} ${went.toFixed(2)} (block ${now.block})`)
+      if (key === 'PageDown' ? went < 0.5 || went > 1.2 : went > -0.5 || went < -1.2) throw new Error(`${key} from the ${kind} went ${went.toFixed(2)} windows: ${JSON.stringify({ before, now })}`)
+    }
+    for (const kind of ['header', 'footer']) for (const key of ['PageDown', 'PageUp']) await go(kind, key)
+    // nothing is selected from a header into the text: the pages scroll alone
+    await pressStory(2)
+    const before = await seen()
+    await page.keyboard.press('Shift+PageDown')
+    await waitFor('the pages scrolled', async () => (await seen()).scrollTop > before.scrollTop + before.height / 2, 3_000)
+    if (await field.count() !== 1 || !(await seen()).isCollapsed) throw new Error('Shift+PageDown left the header or selected')
+    await page.keyboard.press('Escape')
+    await closed()
+    // the pages stand at the document's start: nothing
+    await pressStory(1)
+    await page.evaluate(() => { for (let at = document.querySelector('.paged-page'); at; at = at.parentElement) at.scrollTop = 0 })
+    await page.waitForTimeout(200)
+    await page.keyboard.press('PageUp')
+    await page.waitForTimeout(300)
+    if (await field.count() !== 1) throw new Error('PageUp at the start left the header')
+    await page.keyboard.press('Escape')
+    await closed()
+    return told.join(', ')
+  }, 120_000)
+
   /** The second section's footer is its own, and empty; `second`: its first block (one more with a paragraph put in above it). */
   const parity = ({ number, block, second }) => ({ header: number % 2 ? 'ראש הספר החדש של השנה' : 'זוגי', footer: block < second ? String(number) : '' })
   await check('headers: different odd and even pages, each typed in on its own page', async () => {

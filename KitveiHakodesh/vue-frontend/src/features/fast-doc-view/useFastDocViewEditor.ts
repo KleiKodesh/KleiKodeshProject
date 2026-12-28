@@ -3668,16 +3668,18 @@ export function useFastDocViewEditor(options: {
   /**
    * Page Up / Page Down in the Pages view: line by line as Up / Down is made, up to one window's height, and the pages scroll
    * by what the caret went (LibreOffice viewport.cxx SwView::PageDownCursor, by GetPageScrollDownOffset: the visible height);
-   * `lines` at the most (VS Code coreCommands.ts CursorMoveBasedCommand: pageSize wrapped lines).
+   * `lines` at the most (VS Code coreCommands.ts CursorMoveBasedCommand: pageSize wrapped lines). `left`: out of a header or footer, the caret stood there
+   * (`top` and `x` on the screen, `place` in the pages) and the window's height counts from there.
    */
-  function pageMoveHere(down: boolean, extend: boolean, lines: number): boolean {
+  function pageMoveHere(down: boolean, extend: boolean, lines: number, left?: { top: number; x: number; place: number }): boolean {
     const root = host.value
     if (!root || !caretRoot()?.matches('.paged-block')) return false
     const caretTop = () => {
       const selection = hostWindow.getSelection()
       return selection?.focusNode ? shownCaretBox(selection.focusNode, selection.focusOffset)?.top ?? null : null
     }
-    const screen = caretTop(), from = screen === null ? null : root.scrollTop + screen
+    const screen = left?.top ?? caretTop(), from = left?.place ?? (screen === null ? null : root.scrollTop + screen)
+    if (left) { const { focusNode: node, focusOffset: offset } = hostWindow.getSelection()!; lineGoal = { x: left.x, node, offset } }
     const moves = caretMoves
     /**
      * As far as the page plainly shows text, in one step: the place under the point that many lines away (LibreOffice
@@ -3729,6 +3731,13 @@ export function useFastDocViewEditor(options: {
     }
     go(lines)
     return true
+  }
+
+  /** The lines of a window's height. */
+  function pageLines(): number {
+    const root = host.value?.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
+    const line = root ? parseFloat(hostWindow.getComputedStyle(root).lineHeight) || 20 : 20
+    return Math.max(1, Math.floor((host.value?.clientHeight ?? 600) / line) - 1)
   }
 
   async function editTable(start: Place, end: Place, command: FastDocViewTableCommand | { rows: number; columns: number }, fromModel = false): Promise<Place | null> {
@@ -4616,11 +4625,6 @@ export function useFastDocViewEditor(options: {
   function caretMoveOf(event: KeyboardEvent): { alter: 'move' | 'extend'; direction: 'left' | 'right' | 'backward' | 'forward'; granularity: 'character' | 'word' | 'line' | 'lineboundary'; times: number } | null {
     const alter = event.shiftKey ? 'extend' : 'move'
     const control = event.ctrlKey || event.metaKey
-    const pageLines = () => {
-      const root = host.value?.querySelector<HTMLElement>(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-      const line = root ? parseFloat(hostWindow.getComputedStyle(root).lineHeight) || 20 : 20
-      return Math.max(1, Math.floor((host.value?.clientHeight ?? 600) / line) - 1)
-    }
     switch (event.key) {
       case 'ArrowLeft': return { alter, direction: 'left', granularity: control ? 'word' : 'character', times: 1 }
       case 'ArrowRight': return { alter, direction: 'right', granularity: control ? 'word' : 'character', times: 1 }
@@ -6059,6 +6063,8 @@ export function useFastDocViewEditor(options: {
       if (captured) cutInTurn(captured)
     },
     pasteContent,
+    /** Page Up / Page Down in a header or footer, the caret put at its page's text already: pageMoveHere. */
+    pageMoveFrom: (down: boolean, left: { top: number; x: number; place: number }) => pageMoveHere(down, false, pageLines(), left),
     /** Undo, as Ctrl+Z (the paste options take a paste back before they make it again another way, VS Code postEditWidget.ts). */
     undo: () => undoOrRedo(false, 1, viewSent(), takeComposed()),
     /** The ribbon's Undo / Redo: as Ctrl+Z / Ctrl+Y, after the keys typed before the press. */
