@@ -373,7 +373,8 @@ export function useBookView(
   }
 
   /**
-   * Ctrl+Down / Ctrl+Up with no commentary open: brings the next / previous line to
+   * The toolbar's next / previous line buttons (always: they only move the view, never the
+   * selected line), and Ctrl+Down / Ctrl+Up with no commentary open: brings the next / previous line to
    * the top. A line cut off at the top counts as the current one's neighbour: Down
    * lands on the first whole line, Up on the cut one.
    */
@@ -389,7 +390,7 @@ export function useBookView(
     content.scrollToLine(target, { force: true })
   }
 
-  /** Next / previous line: the toolbar's chevrons and Ctrl+Down / Ctrl+Up (selects it with a commentary open). */
+  /** Ctrl+Down / Ctrl+Up: next / previous line (selects it with a commentary open). */
   function stepLine(delta: 1 | -1) {
     if (anyCommentaryVisible.value) void stepSelectedLine(delta)
     else scrollOneLine(delta)
@@ -989,7 +990,7 @@ export function useBookView(
     contentSearch,
     // handlers
     onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
-    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
+    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, scrollOneLine,
     openBookTarget,
     showCommentatorOnLine,
     openLinkedBook,

@@ -120,7 +120,7 @@ const {
   openPassage,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
-  onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
+  onLineSelected, onNavigateSection, navigateToAdjacentTocSection, scrollOneLine,
   openBookTarget, showCommentatorOnLine, openLinkedBook,
   openContentSearch, closeSearch, openCommentarySearch, toggleSearch, tocKeepsFocus,
   onQueryChange, onSearchNext, onSearchPrev, onModeChange,
@@ -677,7 +677,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                 @export-to-word="onExportToWord"
                 @print-pages="onPrintPages"
                 @cancel-export-to-word="onCancelExportToWord"
-                @go-to-next-line="stepLine(1)"
+                @go-to-next-line="scrollOneLine(1)"
                 @add-bookmark="createBookmark"
                 :note-tool-armed="noteToolArmed"
                 @toggle-note-tool="noteToolArmed = !noteToolArmed"
@@ -687,7 +687,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
                 @set-pages-scroll="setPagesSetting({ scroll: $event })"
                 @set-pages-spread="setPagesSetting({ spread: $event })"
                 @go-to-page="pagesViewRef?.goToPage($event)"
-                @go-to-previous-line="stepLine(-1)"
+                @go-to-previous-line="scrollOneLine(-1)"
                 @navigate-to-previous-section="navigateToAdjacentTocSection('previous')"
                 @navigate-to-next-section="navigateToAdjacentTocSection('next')"
                 @select-version="selectVersion"
