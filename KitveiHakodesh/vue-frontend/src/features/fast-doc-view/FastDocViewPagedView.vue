@@ -190,7 +190,7 @@ function createSource(): PagedDocumentSource & { refresh(isIndexNew?: boolean): 
           index: block.index,
           html: await shownHtmlOf(block),
           // what an edit elsewhere is checked against (isReached): its footnotes, drawn on its page, too
-          list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks || notes.some(note => note.readsOtherBlocks), showsCounter: block.showsCounter,
+          list: block.list, levels: block.levels, readsOtherBlocks: block.readsOtherBlocks || notes.some(note => note.readsOtherBlocks), showsCounter: block.showsCounter, provisional: block.provisional || notes.some(note => note.provisional),
           notes: await Promise.all(notes.map(async note => ({
             kind: note.kind as 'footnote' | 'endnote', number: note.number, label: note.label, html: await shownHtmlOf(note),
           }))),
