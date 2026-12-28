@@ -105,5 +105,8 @@ public sealed class HebrewBooksDtSearchHitPage
 /// <summary>Windows does not let this user serve on the port an hbsearch without --listen needs.</summary>
 public sealed class HebrewBooksDtSearchPortException() : Exception("Windows has not allowed the DT search its port yet: allow it on the search page.");
 
+/// <summary>A started hbsearch.exe and what it prints.</summary>
+public sealed record HebrewBooksDtSearchProcess(System.Diagnostics.Process Process, TextReader Output, TextReader Errors);
+
 /// <summary>One book hbsearch found: a row of its /search stream.</summary>
 public sealed record HebrewBooksDtSearchRow(string FileId, string SourceType, string RelativePath, int HitCount);

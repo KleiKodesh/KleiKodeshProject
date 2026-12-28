@@ -38,6 +38,22 @@ jobs:
         timeout-minutes: 40
         run: python -I -X utf8 .github/scripts/run_service_selftests.py KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/bin/Debug/net10.0-windows10.0.19041.0 ${{ inputs.selftest_rounds || '1' }}
 
+      # The installed service is SYSTEM, the user's own hbsearch.exe must never be: the same start, done by SYSTEM (a scheduled task).
+      - name: The DT search runs with the user's rights
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'KitveiHakodesh/CSharpBackend/KitveiHakodeshService.Tests/bin/Debug/net10.0-windows10.0.19041.0/KitveiHakodeshService.Tests.exe'
+          $said = "$env:PUBLIC\dt-search-as-user.txt"
+          $action = New-ScheduledTaskAction -Execute $exe -Argument "--dt-search-as-user-selftest --expect-system --out `"$said`""
+          Register-ScheduledTask -TaskName DtSearchAsUser -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
+          Start-ScheduledTask -TaskName DtSearchAsUser
+          foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path $said) -and (Select-String -Quiet -Path $said -Pattern 'selftest: (PASS|\d+ FAILED)')) { break } }
+          if (-not (Test-Path $said)) { Get-ScheduledTaskInfo DtSearchAsUser | Format-List; throw 'the selftest did not run' }
+          Get-Content $said
+          if (-not (Select-String -Quiet -Path $said -Pattern 'selftest: PASS')) { throw 'the DT search selftest failed' }
+
   # On Linux: no test of it asks the system (paths in them are text, no process, no platform), and its runner is there and done sooner.
   # The page is built and run on Windows by the live tests and the release.
   frontend:
