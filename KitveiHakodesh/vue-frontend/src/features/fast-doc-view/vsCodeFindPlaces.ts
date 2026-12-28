@@ -12,6 +12,8 @@ export interface FindChange extends FindRange { text: string }
 
 /** A block's text and its note marks ([start, end, ...]); text null: nothing to find or replace there (a break, a chart). */
 export interface FindBlock { text: string | null; marks: readonly number[] | null }
+/** In a block's marks, the end of a field that is one character of the text, and of a page or column break: one line end there, which no match takes (DocxParagraphFind.FieldMark, BreakMark). */
+const FIELD = -1, BREAK = -2
 /** What stands at a block's ends, as the service tells it (DocxFindEdges, added up). */
 export const EDGES = { none: 0, start: 1, end: 2, paragraph: 3, markup: 4, marks: 8 }
 /** A block to join with those beside it. */
@@ -37,14 +39,15 @@ export function lineBounds(text: string, offset: number): { start: number; end: 
 
 /**
  * A match that takes a part of a note's own mark (a custom one is text here) is passed over: its replace would leave the rest. Over a
- * numbered mark a match runs on, and its replace takes the note with it (searchedText). The service's DocxParagraphFind.SpansMark.
+ * numbered mark a match runs on, and its replace takes the note with it (searchedText). One that takes a page or column break is passed over
+ * too: LibreOffice's \n finds line breaks alone, as Word's ^l. The service's DocxParagraphFind.SpansMark.
  */
 export function spansMark(marks: readonly number[] | null, start: number, end: number): boolean {
   if (!marks) return false
   for (let i = 0; i + 1 < marks.length; i += 2) {
     const from = marks[i]!
     const to = marks[i + 1]!
-    if (from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to)) return true
+    if (to === BREAK ? from >= start && from < end : from === to ? from > start && from < end : start < to && end > from && !(start <= from && end >= to)) return true
   }
   return false
 }
@@ -63,7 +66,7 @@ function searchedText(search: VsCodeSearch, content: FindBlock) {
   const numbered: number[] = [], custom: number[] = [], fields = new Set<number>()
   for (let i = 0; content.marks && i + 1 < content.marks.length; i += 2) {
     const from = content.marks[i]!, to = content.marks[i + 1]!
-    if (to < 0) fields.add(from)
+    if (to === FIELD) fields.add(from)
     else if (from === to) numbered.push(from)
     else custom.push(from, to)
   }
@@ -102,7 +105,7 @@ function searchedText(search: VsCodeSearch, content: FindBlock) {
   const startIn = (place: number) => firstAt(place, place === 0 || whole[place - 1] === '\n')
   const endIn = (place: number) => (place >= whole.length ? text.length : firstAt(place, true))
   return {
-    text, raw, marks: custom.length > 0 ? custom.map((place) => firstAt(place, false)) : null, startIn, endIn,
+    text, raw, marks: custom.length > 0 ? custom.map((place) => (place < 0 ? place : firstAt(place, false))) : null, startIn, endIn,
     range: (start: number, length: number) => {
       const from = places[start] ?? whole.length
       return { start: from, end: length === 0 ? from : ends[start + length - 1]! }

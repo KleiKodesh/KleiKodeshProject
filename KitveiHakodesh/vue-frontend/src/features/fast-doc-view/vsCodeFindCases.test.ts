@@ -22,10 +22,10 @@ it.each([['find-cases.txt', 1400], ['find-property-cases.txt', 850]])('finds and
   }
 }, 60_000)
 
-/** A block as that file writes it: a paragraph's text, a table's, null for one without a text, or one with its ends told. */
-type CaseBlock = string | null | { text: string | null; edges: number }
+/** A block as that file writes it: a paragraph's text, a table's, null for one without a text, or one with its ends told, and its marks. */
+type CaseBlock = string | null | { text: string | null; edges: number; marks?: number[] }
 const blockOf = (block: CaseBlock): JoinedBlock =>
-  block !== null && typeof block === 'object' ? { ...block, marks: null } : { text: block, marks: null, edges: block === null ? EDGES.none : isTableText(block) ? EDGES.marks : EDGES.paragraph }
+  block !== null && typeof block === 'object' ? { marks: null, ...block } : { text: block, marks: null, edges: block === null ? EDGES.none : isTableText(block) ? EDGES.marks : EDGES.paragraph }
 
 it('finds over line ends what the service does: the cases of FastDocView\'s find-joined-cases.txt, its own test\'s too (DocxExpressionFindTest.RunJoinedChecks)', () => {
   const rows = rowsOf('find-joined-cases.txt')
