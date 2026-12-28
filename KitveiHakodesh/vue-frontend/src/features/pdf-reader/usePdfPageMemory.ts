@@ -27,6 +27,8 @@ export function usePdfPageMemory(
   eventBus: EventBus,
   viewer: ShallowRef<PDFViewer | null>,
   pdfDocument: ShallowRef<PDFDocumentProxy | null>,
+  /** Everything on screen is drawn and nothing happened for a while. */
+  onIdle: () => void,
 ) {
   // --- drawn pages kept (PDFPageViewBuffer with 3): page numbers, least recently used first ---
   const drawn = new Set<number>()
@@ -63,6 +65,7 @@ export function usePdfPageMemory(
     const v = viewer.value
     const doc = pdfDocument.value
     if (!v || !doc) return
+    onIdle()
     v.cleanup()
     // Refused while a page (e.g. a thumbnail) is still drawing; the next idle tries again.
     void doc.cleanup().catch(logged('usePdfPageMemory: doc.cleanup'))
