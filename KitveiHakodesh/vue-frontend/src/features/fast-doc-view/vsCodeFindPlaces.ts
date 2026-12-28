@@ -70,8 +70,9 @@ function placesAmong(few: readonly string[], many: readonly string[], isLate: bo
  * which cells.)
  */
 export function movedCells(cells: Omit<FindCells, 'places'>, before: string, after: string, { added, removed }: { added: number; removed: number }): Omit<FindCells, 'places'> | null {
-  if (before === after || (added === 0 && removed === 0)) return cells
+  if (before === after) return cells
   const old = before.split(CELL_END), now = after.split(CELL_END)
+  if (added === 0 && removed === 0) return now.length === old.length ? cells : null
   if ((added > 0 && removed > 0) || (now.length < old.length ? added > 0 : removed > 0)) return null
   // (the cells that came are another table's)
   if (now.length === old.length) return cells

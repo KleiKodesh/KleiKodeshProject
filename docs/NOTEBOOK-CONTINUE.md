@@ -36,6 +36,12 @@ FDV 3bd3d219, scroller dd600143. In since 26 Dec: find and Replace All by expres
 leaving it (new tab confirmed on Windows, run 52074911710), Save all, one question at a close, the freeze cure, live tests on Linux
 (`node KitveiHakodesh/vue-frontend/e2e-hosted/run-linux-rig.mjs <scenario>`), one open Word run for all.
 
+## NO NEW WORK until the user says so (user, 2026-12-28, evening; wins over every "next" and "then" below)
+As said: "finish all what [you are] working on now but don't start working on new stuff till I tell you; fixing bugs is allowed no matter what".
+- To finish: command speed, caret places, page-ends, text beside objects, find in selected cells, the copy for Word (indents, line spacing, fonts).
+- Bugs go on: typing while an undo waits, an input method's word beside a box, cells over several rows across a page's end.
+- Waiting for the user's word: the Layout tab, body control, tables laid out page by page, the older Word modes, headers in a copy, steps 17-20.
+
 ## State of Monday 2026-12-28, 12:00 Jerusalem (wins over everything below, the steps too)
 On master: the Pages view (B), with its golden files recorded anew; C's first parts; D, Replace All over line ends, in two speed steps; G; missing list definitions;
 text put at a paragraph's end. Old item "document 1 stops partway / its cut table of contents" and "Letters found on no page" (below): cured with B.

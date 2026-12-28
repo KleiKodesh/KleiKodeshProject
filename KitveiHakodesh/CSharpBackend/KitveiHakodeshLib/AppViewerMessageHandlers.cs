@@ -195,6 +195,7 @@ namespace KitveiHakodeshLib
                         case "captionAreas": HandleCaptionAreas(id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "swapWindowLayout": HandleSwapWindowLayout(root, id); break;
+                        case "raiseAppWindow": HandleRaiseAppWindow(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
                         // The home page history and the workspaces, for the taskbar jump list (desktop app only; a no-op elsewhere).
                         case "taskbarJumpList": HandleTaskbarJumpList(root, id); break;
@@ -532,6 +533,12 @@ namespace KitveiHakodeshLib
                 var dailyLearning = _pendingDailyLearning;
                 _pendingDailyLearning = null;
                 PushOpenDailyLearning(dailyLearning);
+            }
+            if (_pendingPdf != null)
+            {
+                var pdf = _pendingPdf;
+                _pendingPdf = null;
+                PushOpenPdf(pdf);
             }
             if (_pendingRecentLocation != null)
             {

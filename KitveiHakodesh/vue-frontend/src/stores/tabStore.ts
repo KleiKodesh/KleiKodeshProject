@@ -1,3 +1,4 @@
+import type { LinkPassage } from '@/utils/appDeepLink'
 import { defineStore } from 'pinia'
 import { ref, computed, watch, nextTick, toRaw } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
@@ -142,6 +143,8 @@ export interface Tab {
   // Triggers a momentary background flash on the target line, then fades. Consumed
   // and cleared on open like the openToc* fields.
   flashOpenLine?: boolean
+  // The exact text a link opened: landed on and lit briefly. Consumed on open.
+  openPassage?: LinkPassage
   searchHighlightLineIndex?: number
   // A library search's query, opened in the book view's search bar (marked through the bar,
   // dismissed by closing it), with that search's word distance and order. Consumed on open.
@@ -310,6 +313,7 @@ const POSITION_FIELDS = [
   'openTocLineIndex',
   'openTocLineOffsetPx',
   'flashOpenLine',
+  'openPassage',
   'searchHighlightLineIndex',
   'searchHighlightQuery',
   'searchHighlightMaxWordDistance',

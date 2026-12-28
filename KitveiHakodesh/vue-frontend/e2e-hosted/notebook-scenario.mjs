@@ -3702,10 +3702,10 @@ try { $d = $w.Documents.Open('${file}', $false, $true, $false); $n = $d.Paragrap
     return checkBreakKeys(page, waitFor)
   })
 
-  await check('notebook: keys beside and inside a tracked insertion and a content control (both views)', async () => {
+  await check('notebook: keys beside a tracked insertion and a content control (both views)', async () => {
     const title = 'מחברת הוספה'
     await openWrittenNotebook(BOOK_ID + 7, title, NESTED_NOTEBOOK)
-    await waitFor('the notebook with an insertion drawn', async () => (await pageParagraphs(page)).includes('ab new cd'), 30_000)
+    await waitFor('the notebook with an insertion drawn', async () => (await page.locator('[data-fast-doc-view-text-root]:visible').allTextContents()).some((text) => text.includes('ab new cd')), 30_000)
       .catch(async (e) => { throw new Error(`${e.message}: page ${JSON.stringify(await pageParagraphs(page))}`) })
     const nested = path.join(folder, `${title}.docx`)
     return checkNestedKeys(page, waitFor, () => readDocx(nested).documentXml, async () => (await saveAndReadDocx(page, waitFor, nested)).documentXml)

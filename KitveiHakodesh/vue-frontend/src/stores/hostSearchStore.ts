@@ -6,7 +6,7 @@ import { dailyLearningTab } from '@/features/home/useHomeDailyLearning'
 import { dateFromLocalKey, type DailyLearningCycle } from '@/utils/dailyLearningLink'
 import { getAllTocEntries, getBookSummaries, getLinePosition, resolveCatalogBook } from '@/webview-host/seforimApi'
 import { searchBookTitleIds } from '@/features/book-catalog/bookTitleSearch'
-import type { ParsedBookLink } from '@/utils/appDeepLink'
+import { passageOf, type ParsedBookLink } from '@/utils/appDeepLink'
 import { t } from '@/i18n'
 
 /**
@@ -25,7 +25,8 @@ import { t } from '@/i18n'
  * 2. hostOpenBook — "פתח קישור בכתבי הקודש": an otzaria://, kitveihakodeshapp:// or zayit://
  *    deep link found in the selection's hyperlinks, parsed C#-side into:
  *      { event: 'hostOpenBook', scheme: 'otzaria' | 'kitveihakodeshapp' | 'zayit', bookId,
- *        index, lineId, mark, markText }
+ *        index, from, endIndex, to, lineId, mark, markText }
+ *    `from` / `endIndex` / `to` (this app's own links) name the exact text (LinkPassage).
  *    Otzaria and kitveihakodeshapp (this app's own links, see @/utils/appDeepLink) both
  *    carry a positional line `index` used directly; Zayit carries a DB `lineId` we
  *    convert to a positional index via getLinePosition. Branch on which of
@@ -98,6 +99,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
       title: typeof msg.title === 'string' && msg.title ? msg.title : undefined,
       headings: Array.isArray(msg.headings) ? msg.headings.filter((h): h is string => typeof h === 'string') : undefined,
       index: numberOf(msg.index),
+      passage: passageOf(numberOf(msg.index), numberOf(msg.from), numberOf(msg.endIndex), numberOf(msg.to)),
       lineId: numberOf(msg.lineId),
       otherLibrary: msg.otherLibrary === true,
     })
@@ -139,6 +141,7 @@ export const useHostSearchStore = defineStore('hostSearch', () => {
       openTocLineIndex: lineIndex,
       // Briefly flash the target line so the user sees where the link landed.
       flashOpenLine: lineIndex != null,
+      openPassage: link.passage,
     })
     return true
   }

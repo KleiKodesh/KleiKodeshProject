@@ -109,7 +109,7 @@ namespace KleiKodesh.Ribbon
         {
             if (!AddinCommands.IsKitveiHakodeshEnabled())
                 return false;
-            try { return AddinCommands.FindSelectionHostLink() != null; }
+            try { return AddinCommands.FindSelectionHostLink() != null || AddinCommands.FindSelectionPdfLink() != null; }
             catch { return false; }
         }
 

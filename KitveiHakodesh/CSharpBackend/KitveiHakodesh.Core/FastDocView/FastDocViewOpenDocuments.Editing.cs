@@ -21,7 +21,7 @@ namespace KitveiHakodesh.Core.FastDocView;
 /// or an endnote when <see cref="NoteKind"/> is "endnote", at <see cref="Offset"/> of <see cref="Block"/>), "noteProperties"
 /// (Word's "Footnote and Endnote" dialog: the <see cref="NoteKind"/> notes of every section get <see cref="NotePosition"/>,
 /// <see cref="NoteFormat"/>, <see cref="NoteStart"/>, <see cref="NoteRestart"/>; one undo step), "noteText" (note reference <see cref="Ordinal"/> of <see cref="Block"/>
-/// gets the plain text <see cref="Lines"/>), "note" (that note edited in place by <see cref="NoteEdits"/>, one undo step), "headerFooterText" (a header or footer the same way), "headerFooter", "linkHeaderFooter", "deleteNote" (that reference and its note deleted), "insertTable" (<see cref="Rows"/> x
+/// gets the plain text <see cref="Lines"/>), "note" (that note edited in place by <see cref="NoteEdits"/>, one undo step), "headerFooterText" (a header or footer the same way), "headerFooter", "linkHeaderFooter", "insertTable" (<see cref="Rows"/> x
 /// <see cref="Columns"/> empty cells at <see cref="Offset"/> of <see cref="Block"/>), "splitCell" (the cell made <see cref="Rows"/> x <see cref="Columns"/> cells), "table" (<see cref="Command"/> on the innermost
 /// table at <see cref="Offset"/>..<see cref="EndOffset"/> of table <see cref="Block"/>; one undo step each). A table block's text is its
 /// cells' paragraphs (FastDocView DocxTableText): every place above may be in a cell.
@@ -61,6 +61,11 @@ public sealed class FastDocViewEditArgs
     /// <summary>"replace": where the range ends.</summary>
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
+    /// <summary>How many of what counts no text and stands at <see cref="Offset"/> (a picture, a note's mark, a symbol, a content control) are before the caret, or before the range's start
+    /// (<see cref="DocxParagraphEdit.PlacesBefore"/>); null: none stands there. Read of "text", "replace", "split", "deleteBeside", "insertNote", "insertTable" and "insertField".</summary>
+    public int? PlacesBefore { get; set; }
+    /// <summary>"text" / "replace": the same count at the range's end.</summary>
+    public int? EndPlacesBefore { get; set; }
     /// <summary>"replace": the new text, one paragraph per line (at least one; '' for a delete).</summary>
     public string[]? Lines { get; set; }
     /// <summary>"replace" as a rich paste (Keep Source / Merge Formatting): the lines' paragraphs with their runs' formatting and styles (their texts are <see cref="Lines"/>).</summary>
@@ -168,7 +173,7 @@ public sealed class FastDocViewEditArgs
     public int[]? Cells { get; set; }
     /// <summary>"replacePlain": the page's id for this Replace All: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it stops it while it searches, nothing changed (refused, "Stopped").</summary>
     public string? StopId { get; set; }
-    /// <summary>"noteText" / "note" / "deleteNote": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
+    /// <summary>"noteText" / "note": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
     public int Ordinal { get; set; }
     /// <summary>"noteText" / "note": the note the editor was opened on (<see cref="FastDocViewNoteText.NoteId"/>), its <see cref="NoteKind"/> with it (each kind counts its own ids); refused when the
     /// reference now points elsewhere. -1: not checked.</summary>
@@ -595,9 +600,14 @@ public sealed class FastDocViewEditResult
     public int CaretBlock { get; set; } = -1;
     /// <summary>"insertTable" / "table" / "splitCell" / "deleteBeside": the caret's place in <see cref="CaretBlock"/>'s text; "join": where the two paragraphs met (the other views' places move with their letters).</summary>
     public int CaretOffset { get; set; }
+    /// <summary>"undo" / "redo" / "deleteBeside" / "join": on which side of what counts no text there the caret is (<see cref="FastDocViewEditArgs.PlacesBefore"/>); null: not told.</summary>
+    public int? CaretPlacesBefore { get; set; }
     /// <summary>"undo" of an edit <see cref="FastDocViewEditArgs.OfSelection"/>, or "redo" of a format: where the selection put back starts (it ends at the caret); null: a bare caret.</summary>
     public int? SelectionStartBlock { get; set; }
     public int? SelectionStartOffset { get; set; }
+    public int? SelectionStartPlacesBefore { get; set; }
+    /// <summary>"undo" / "redo": the change of text it made, in a table one for each cell; empty: none, only looks; null: at several places (<see cref="DocxStepText"/>).</summary>
+    public FastDocViewStepChange[]? StepText { get; set; }
     /// <summary>The edit was over cells of a table: the caret goes to <see cref="CaretOffset"/> of <see cref="CaretBlock"/>, not to the end of what was put in.</summary>
     public bool IsOfCells { get; set; }
     /// <summary>What an edit over cells, or over several paragraphs of one, did to the text of its table, a change for each cell (<see cref="DocxEditOutcome.TextChanges"/>); null: not told.</summary>
@@ -633,7 +643,7 @@ public sealed class FastDocViewEditResult
     public int[]? HeaderStories { get; set; } = [];
     /// <summary>"undo" / "redo" of which headers are shown, or of a header's text: the body's caret stays, and <see cref="CaretBlock"/> is a block of the section it was made from.</summary>
     public bool KeepsCaret { get; set; }
-    /// <summary>"undo" / "redo" of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset] over the paragraphs of
+    /// <summary>"undo" / "redo" of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset, places before the start, before the end (<see cref="FastDocViewEditArgs.PlacesBefore"/>)] over the paragraphs of
     /// <see cref="FastDocViewHeaderFooterText.Paragraphs"/>, the same place twice for a caret (<see cref="DocxUndoneChange.InStory"/>); null: the step names no place there.</summary>
     public int[]? StorySelection { get; set; }
     /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
@@ -646,12 +656,38 @@ public sealed class FastDocViewEditResult
     public bool HasListItem { get; set; }
     /// <summary>"deleteBeside": how much of the paragraph's text the key took: a character's length; 0: a field that is a range of text went and its text stayed, or the place is a cell's edge.</summary>
     public int DeletedLength { get; set; }
+    /// <summary>"deleteBeside": on which side of what counts no text the taken part ends (<see cref="DocxParagraphEdit.EndPlacesBefore"/>; it starts at <see cref="CaretPlacesBefore"/>); null: nothing was taken, or a field that is a range of text.</summary>
+    public int? DeletedEndPlacesBefore { get; set; }
+    /// <summary>"deleteBeside": nothing stands on that side of the caret, a paragraph's or a cell's edge: the page joins the paragraphs. False too for what is there and stays (a tracked insertion).</summary>
+    public bool IsAtParagraphEdge { get; set; }
     /// <summary>Counts up when the notes may have changed (a reference came, went or moved, a number or a note's text changed): the page lists them again.</summary>
     public int NoteVersion { get; set; }
     /// <summary>"text": the paragraph is no heading and was none, so the page's outline holds and is not read again (a letter only moves its own length).</summary>
     public bool OutlineKept { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
+}
+
+/// <summary>The text from <see cref="Offset"/> of <see cref="Block"/> to <see cref="EndOffset"/> of <see cref="EndBlock"/> became <see cref="Text"/>, or <see cref="Lines"/> paragraphs from it to <see cref="TextLast"/> (<see cref="DocxChangedText"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewStepChange
+{
+    public int Block { get; set; }
+    public int Offset { get; set; }
+    public int EndBlock { get; set; }
+    public int EndOffset { get; set; }
+    public string Text { get; set; } = "";
+    public int Lines { get; set; } = 1;
+    public string? TextLast { get; set; }
+    public int PlacesBefore { get; set; }
+    public int EndPlacesBefore { get; set; }
+    public int Things { get; set; }
+
+    internal static FastDocViewStepChange[]? Of(DocxStepText step) => !step.IsKnown ? null : Array.ConvertAll(step.Changes ?? [], change => new FastDocViewStepChange
+    {
+        Block = change.Block, Offset = change.Offset, EndBlock = change.EndBlock, EndOffset = change.EndOffset, Text = change.Put, Lines = change.Lines, TextLast = change.PutLast,
+        PlacesBefore = change.PlacesBefore, EndPlacesBefore = change.EndPlacesBefore, Things = change.Things,
+    });
 }
 
 /// <summary>One change of a table's text (<see cref="DocxCellsTextChange"/>), counted by the text before the edit.</summary>
@@ -663,6 +699,13 @@ public sealed class FastDocViewCellsTextChange
     public string Text { get; set; } = "";
     /// <summary>Rows put in after a cell: a caret at that cell's end stays in it.</summary>
     public bool IsBehind { get; set; }
+    /// <summary>How many of what counts no text (a picture, a note's mark) are before its start and its end there, and how many were put in at the end of <see cref="Text"/>.</summary>
+    public int PlacesBefore { get; set; }
+    public int EndPlacesBefore { get; set; }
+    public int Things { get; set; }
+
+    internal static FastDocViewCellsTextChange Of(DocxCellsTextChange change) =>
+        new() { Offset = change.Offset, Length = change.Length, Text = change.Text, IsBehind = change.IsBehind, PlacesBefore = change.PlacesBefore, EndPlacesBefore = change.EndPlacesBefore, Things = change.Things };
 }
 
 /// <summary>Blocks [First, OldLast] are [First, NewLast] now, and what else reads otherwise, by the numbering after it (<see cref="DocxBlocksChange"/>).</summary>
@@ -772,10 +815,10 @@ public sealed class FastDocViewSelectionTextArgs
     public int Offset { get; set; }
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
-    /// <summary>The selection starts after the content standing at <see cref="Offset"/> that offsets do not count (a link holding a field's code).</summary>
-    public bool StartsPastNested { get; set; }
-    /// <summary>The selection takes such content at <see cref="EndOffset"/>; null: not told, taken at the paragraph's end only.</summary>
-    public bool? EndsPastNested { get; set; }
+    /// <summary>How many of what counts no text and stands at <see cref="Offset"/> are before the selection (<see cref="FastDocViewEditArgs.PlacesBefore"/>); null: none.</summary>
+    public int? PlacesBefore { get; set; }
+    /// <summary>How many of those at <see cref="EndOffset"/> are before its end, and so taken; null: not told, taken at the paragraph's end only.</summary>
+    public int? EndPlacesBefore { get; set; }
     /// <summary>The range is one cell of a table, selected as a cell and not as its text.</summary>
     public bool IsCell { get; set; }
     /// <summary>The text is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
@@ -1027,6 +1070,9 @@ public sealed partial class FastDocViewOpenDocuments
             bool recovered = false, dropped = false, outlineKept = false, otherHeaders = false;
             string[] headerParts = [];
             int deletedLength = 0;
+            int? deletedEndPlaces = null;      // "deleteBeside": where the taken part ends among them
+            int? caretPlaces = null;      // "deleteBeside" and "join": the caret's side of what counts no text there
+            bool atParagraphEdge = false;
             DocxEditOutcome outcome = default;
             // the timing log only: whether a one-step undo / redo takes back a Replace All, and the block count before it
             bool replaceStep = LogsEditTimings && (args.Action is "replacePlain" or "replaceEach"
@@ -1057,7 +1103,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
                     outlineKept = !docx.IsHeadingBlock(args.Block);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore });
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
@@ -1067,19 +1113,19 @@ public sealed partial class FastDocViewOpenDocuments
                     {
                         DocxPastedParagraph[] pasted = Array.ConvertAll(pastedParagraphs, PastedAs(docx, pastedParagraphs));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
-                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore });
                     }
                     // (LibreOffice swdtflvr.cxx SwTransferable::DeleteSelection)
                     else if (args.IsCut && args.EndBlock == args.Block && docx.IsWholeTable(args.Block, args.Offset, args.EndOffset, args.IsCell))
                     {
-                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, DocxTableCommand.DeleteTable) { OfSelection = true, PointIsStart = args.PointIsStart }) with { IsOfCells = true };
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, DocxTableCommand.DeleteTable) { OfSelection = true, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore }) with { IsOfCells = true };
                         caret = outcome.CaretBlock;
                         break;
                     }
                     // Enter with a look chosen at the caret (Bold, then Enter)
-                    else if (lines is ["", ""] && args.EndBlock == args.Block && args.EndOffset == args.Offset && PendingLookOf(args) is { } chosen)
-                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphEnter(args.Offset, chosen));
-                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    else if (lines is ["", ""] && args.EndBlock == args.Block && args.EndOffset == args.Offset && args.EndPlacesBefore == args.PlacesBefore && PendingLookOf(args) is { } chosen)
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphEnter(args.Offset, chosen) { PlacesBefore = args.PlacesBefore });
+                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart, PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.EndPlacesBefore });
                     caret = args.Block + lines.Length - 1;
                     break;
                 case "pasteTable":
@@ -1160,7 +1206,7 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 }
                 case "insertNote":
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind)));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphInsertNote(args.Offset, NoteKindOf(args.NoteKind)) { PlacesBefore = args.PlacesBefore });
                     caret = args.Block;
                     break;
                 case "noteProperties":
@@ -1211,12 +1257,8 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = -1;
                     if (outcome.Changed) headerParts = [args.PartName!];
                     break;
-                case "deleteNote":
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphDeleteNote(args.Ordinal));
-                    caret = args.Block;
-                    break;
                 case "insertTable":
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxInsertTable(args.Offset, args.Rows, args.Columns) { PlacesBefore = args.PlacesBefore });
                     caret = outcome.CaretBlock;
                     break;
                 case "splitCell":
@@ -1242,6 +1284,10 @@ public sealed partial class FastDocViewOpenDocuments
                     caret = outcome.Changed ? outcome.CaretBlock : -1;
                     break;
                 }
+                case "split" when args.PlacesBefore is not null:
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.Block, args.Offset, ["", ""]) { PlacesBefore = args.PlacesBefore, EndPlacesBefore = args.PlacesBefore });
+                    caret = args.Block + 1;
+                    break;
                 case "split":
                     int run, offset;
                     // the place is read here, before the document's edit: the refusal is told with its block as the document's own are
@@ -1252,17 +1298,35 @@ public sealed partial class FastDocViewOpenDocuments
                     break;
                 case "join":
                     int joinedAt = docx.ParagraphText(args.Block, keepsCodes: true).Length;
+                    caretPlaces = docx.ThingsAt(args.Block, joinedAt);
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphJoinNext()) with { CaretOffset = joinedAt };
                     caret = args.Block;
                     break;
                 case "deleteBeside":
                     outlineKept = !docx.IsHeadingBlock(args.Block);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
-                    if (!outcome.Changed) deletedLength = docx.CharacterLengthBeside(args.Block, args.Offset, args.Backward);
-                    if (deletedLength > 0)
+                    outcome = new DocxEditOutcome(false) { CaretOffset = args.Offset };
+                    if (args.PlacesBefore is { } before) caretPlaces = Math.Min(before, docx.ThingsAt(args.Block, args.Offset));
+                    int besides = caretPlaces ?? 0;
+                    switch (docx.ThingBeside(args.Block, args.Offset, ref besides, args.Backward))
                     {
-                        int deletedFrom = args.Backward ? args.Offset - deletedLength : args.Offset;
-                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "")) with { CaretOffset = deletedFrom };
+                        // a picture, a symbol, a note's mark: one press takes it, as a letter (LibreOffice delete.cxx SwWrtShell::DelLeft / DelRight: it is a character)
+                        case DocxThingBeside.Deleted:
+                            caretPlaces = besides - (args.Backward ? 1 : 0);
+                            deletedEndPlaces = caretPlaces + 1;
+                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.Block, args.Offset, [""]) { PlacesBefore = caretPlaces, EndPlacesBefore = deletedEndPlaces }) with { CaretOffset = args.Offset };
+                            break;
+                        case DocxThingBeside.Control: break;
+                        case DocxThingBeside.Kept:
+                            throw new DocxEditRefusedException("What stands beside the caret holds text that is not edited.");
+                        case DocxThingBeside.Nothing:
+                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphRemoveField(args.Offset, args.Backward)) with { CaretOffset = args.Offset };
+                            if (outcome.Changed || (deletedLength = docx.CharacterLengthBeside(args.Block, args.Offset, args.Backward)) == 0) { atParagraphEdge = !outcome.Changed; break; }
+                            int deletedFrom = args.Backward ? args.Offset - deletedLength : args.Offset;
+                            // the letter alone: its start is behind what stands there, and what draws nothing between it and the caret stays
+                            caretPlaces = args.Backward ? docx.ThingsAt(args.Block, deletedFrom) : besides;
+                            deletedEndPlaces = args.Backward ? besides : 0;
+                            outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(deletedFrom, deletedLength, "") { PlacesBefore = caretPlaces, EndPlacesBefore = deletedEndPlaces }) with { CaretOffset = deletedFrom };
+                            break;
                     }
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
@@ -1284,13 +1348,15 @@ public sealed partial class FastDocViewOpenDocuments
             return new FastDocViewEditResult
             {
                 BlockCount = docx.BlockCount, CaretBlock = isOfCells ? outcome.CaretBlock : caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset, IsOfCells = isOfCells, CellsLeftOut = outcome.CellsLeftOut,
-                TextChanges = undone is null && outcome.TextChanges is { } ofCells ? Array.ConvertAll(ofCells, change => new FastDocViewCellsTextChange { Offset = change.Offset, Length = change.Length, Text = change.Text, IsBehind = change.IsBehind }) : null,
-                SelectionStartBlock = undone?.SelectedFrom?.Block ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.CaretBlock : null), SelectionStartOffset = undone?.SelectedFrom?.Offset ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.SelectedFrom : null), HasEdits = docx.HasEdits,
+                CaretPlacesBefore = undone is null ? caretPlaces : undone.Caret.PlacesBefore, IsAtParagraphEdge = atParagraphEdge,
+                TextChanges = undone is null && outcome.TextChanges is { } ofCells ? Array.ConvertAll(ofCells, FastDocViewCellsTextChange.Of) : null, StepText = undone is null ? null : FastDocViewStepChange.Of(undone.Text),
+                SelectionStartBlock = undone?.SelectedFrom?.Block ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.CaretBlock : null), SelectionStartOffset = undone?.SelectedFrom?.Offset ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.SelectedFrom : null),
+                SelectionStartPlacesBefore = undone?.SelectedFrom?.PlacesBefore, HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
-                HasListItem = outcome.HasListItem, DeletedLength = deletedLength, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
-                StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset] : null,
+                HasListItem = outcome.HasListItem, DeletedLength = deletedLength, DeletedEndPlacesBefore = deletedEndPlaces, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
+                StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset, (storyFrom ?? storyCaret).PlacesBefore ?? 0, storyCaret.PlacesBefore ?? 0] : null,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
@@ -1507,12 +1573,14 @@ public sealed partial class FastDocViewOpenDocuments
     private static DocxNoteStep[] NoteStepsOf(FastDocViewEditArgs args) =>
         Array.ConvertAll(args.NoteEdits ?? [], step => new DocxNoteStep(step.Block, step.Action switch
         {
-            "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]),
+            "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]) { PlacesBefore = step.PlacesBefore, EndPlacesBefore = step.EndPlacesBefore },
+            // one press beside a picture or the like (the texts tell the page of every letter)
+            "deleteBeside" => new DocxParagraphReplaceRange(step.Offset, step.Block, step.Offset, [""]) { PlacesBefore = (step.PlacesBefore ?? 0) - (step.Backward ? 1 : 0), EndPlacesBefore = (step.PlacesBefore ?? 0) + (step.Backward ? 0 : 1) },
             "format" => FormatEditOf(step),
             "paragraph" => ParagraphEditOf(step),
-            "insertField" => new DocxInsertField(step.Offset, step.FieldCode ?? "", step.FieldResult ?? "", step.EndBlock, step.EndOffset),
+            "insertField" => new DocxInsertField(step.Offset, step.FieldCode ?? "", step.FieldResult ?? "", step.EndBlock, step.EndOffset) { PlacesBefore = step.PlacesBefore, EndPlacesBefore = step.EndPlacesBefore },
             _ => throw new ArgumentException($"A note, header or footer does not take the edit '{step.Action}'.", nameof(args)),
-        }));
+        }) { IsOfOneThing = step.Action == "deleteBeside" });
 
     /// <summary>A header or footer to edit in place.</summary>
     public FastDocViewHeaderFooterText HeaderFooterText(FastDocViewHeaderFooterTextArgs args) =>
@@ -1743,8 +1811,8 @@ public sealed partial class FastDocViewOpenDocuments
         Refusable(() => Use(args.DocumentId, document =>
         {
             DocxWindowedDocument docx = Editable(document);
-            if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to);
-            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested, args.IsCell);
+            if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to, args.PlacesBefore, args.EndPlacesBefore);
+            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell);
         }));
 
     /// <summary>
@@ -1752,7 +1820,7 @@ public sealed partial class FastDocViewOpenDocuments
     /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
     /// </summary>
     public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested, args.IsCell)));
+        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell)));
 
     /// <summary>
     /// What makes the document's paragraphs of a paste's. The styles it brings, for a document that lacks them: each definition once, with its first paragraph (the document has the style

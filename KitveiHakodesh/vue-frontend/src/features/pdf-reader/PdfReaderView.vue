@@ -84,6 +84,7 @@ import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
 import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
+import { buildPdfPageLink } from '@/utils/appDeepLink'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
@@ -782,6 +783,7 @@ const selectionActions = usePdfSelectionActions({
 const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   isBlocked: () => ocr.isActive.value || editing.mode.value !== AnnotationEditorType.NONE,
   copyPageAsImage: () => void output.copyPageAsImage(),
+  pageLink: (page) => buildPdfPageLink(props.filePath, page),
   searchInLibrary: (q) => paneNavigation.openBookTarget({ route: '/search', title: t('bookView.copy.searchTabTitle', { query: q }), searchQuery: q }),
   searchInCatalog: (q) => useHostSearchStore().openCatalogSearch(q),
   noteAtSelection: notes.noteAtSelection,
@@ -879,7 +881,19 @@ usePdfReaderShortcuts(root, container, pdf, {
 })
 /** The option after `current` in `options` (the first when `current` is not among them). */
 /** For the commentary panels around the PDF (PdfReaderPage): the outline rows and the one the current page is in. */
-defineExpose({ outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
+/** The document whose first place is set: before that a jump would be overridden by it. */
+let placedDocument: unknown = null
+pdf.eventBus.on('documentinit', () => { placedDocument = pdf.pdfDocument.value })
+/** Go to a page of the document already opened here; one still loading goes there once it is in. False before the first open. */
+function showPage(page: number): boolean {
+  if (!firstOpenDone) return false
+  if (pdf.pdfDocument.value && placedDocument === pdf.pdfDocument.value) {
+    pdf.jumpHistory.pushCurrentPosition()
+    pdf.goToPage(page)
+  } else pdf.eventBus.on('documentinit', () => pdf.goToPage(page), { once: true })
+  return true
+}
+defineExpose({ showPage, outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
 /**
  * The text book's line of the page shown, when the PDF's outline runs parallel to the book's TOC there: the page's
  * bookmark with its neighbours (outline order) looked up in Core; else null.

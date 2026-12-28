@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isLibraryAppLink, parseBookLink, parseSearchLink } from './appDeepLink'
+import { buildLineLink, buildPassageLink, buildPdfPageLink, isLibraryAppLink, parseBookLink, parseSearchLink } from './appDeepLink'
 
 const TITLE = '\u05d1\u05e8\u05d0\u05e9\u05d9\u05ea'
 const HEADING = '\u05e4\u05e8\u05e7 \u05d0'
@@ -66,6 +66,18 @@ describe('parseBookLink', () => {
   })
 })
 
+describe('links to exact text', () => {
+  it('reads back what it builds', () => {
+    for (const passage of [{ index: 120, from: 15, endIndex: 120, to: 40 }, { index: 120, from: 15, endIndex: 122, to: 4 }])
+      expect(parseBookLink(buildPassageLink(7, passage))).toEqual({ scheme: 'kitveihakodeshapp', bookId: 7, index: 120, passage })
+    expect(buildPassageLink(7, { index: 120, from: 15, endIndex: 120, to: 40 })).toBe('kitveihakodeshapp://book/7?index=120&from=15&to=40')
+  })
+  it('opens at the line when the values name no text, and reads the older links', () => {
+    for (const rest of ['', '&from=3', '&to=3', '&from=5&to=5', '&from=1&endIndex=2&to=9', '&from=x&to=9'])
+      expect(parseBookLink(buildLineLink(7, 3) + rest)).toEqual({ scheme: 'kitveihakodeshapp', bookId: 7, index: 3 })
+  })
+})
+
 describe('parseSearchLink', () => {
   it('reads Otzaria and Zayit search links', () => {
     expect(parseSearchLink(`otzaria://open/search?q=${ENCODED}&mode=exact`)).toBe(TITLE)
@@ -82,5 +94,14 @@ describe('isLibraryAppLink', () => {
       expect(isLibraryAppLink(url)).toBe(true)
     for (const url of ['https://example.com', 'mailto:a@b.c', '#bookmark-x', 'file:///c:/x'])
       expect(isLibraryAppLink(url)).toBe(false)
+  })
+})
+
+describe('buildPdfPageLink', () => {
+  it('escapes the path', () => {
+    expect(buildPdfPageLink('C:\\my scans\\a&b #1+' + TITLE + '.PDF', 5)).toBe(`kitveihakodeshapp://pdf?file=C%3A%5Cmy%20scans%5Ca%26b%20%231%2B${ENCODED}.PDF&page=5`)
+  })
+  it('gives no link to a file PdfLink.cs would refuse', () => {
+    for (const path of [null, '', 'a.pdf', '\\\\server\\a.pdf', '//server/a.pdf', 'C:\\a.docx', 'C:\\a.txt:b.pdf']) expect(buildPdfPageLink(path, 1)).toBeNull()
   })
 })

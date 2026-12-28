@@ -82,6 +82,9 @@ portable, dev). Registry settings and file associations are outside this rule; a
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
   SendMessage; none found: ask the user); then commit only your hunks (patch + `git apply --cached`).
+- Cloud sessions run tests with `Build/cloud/test.py` (user, 2026-12-28): `changed`, or the one part being worked on (`ui tabStore`,
+  `service fts-scope`, `docs table-edit`, `live notebook-text`); it builds only what that part needs. GitHub Actions for what only Windows
+  can show and before a landing. Table: `Build/cloud/README.md`.
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff: as in the orchestrator skill.
 

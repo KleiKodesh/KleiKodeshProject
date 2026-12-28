@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import DialogShell from '@/components/DialogShell.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { showToast } from '@/composables/useToast'
@@ -69,6 +69,9 @@ const settingsStore = useSettingsStore()
 const errorDetails = ref('')
 const senderEmail = ref(settingsStore.errorReportSenderEmail)
 const isSending = ref(false)
+const errorDetailsInput = useTemplateRef<HTMLTextAreaElement>('errorDetailsInput')
+/** Set by a send or save tried without a description; the field shows it until filled. */
+const wasDescriptionMissing = ref(false)
 
 // The correction editor is always open, seeded with the text as it reads now. What
 // makes a proposal a proposal is therefore the user having CHANGED it: leaving the
@@ -101,6 +104,9 @@ const context = computed(() =>
 // the text should change, and the correction editor is pre-filled with the current
 // text, so "the user touched it" is far too easy to do by accident to stand alone.
 const hasSomethingToReport = computed(() => errorDetails.value.trim() !== '')
+const isDescriptionMissing = computed(
+  () => wasDescriptionMissing.value && !hasSomethingToReport.value,
+)
 
 function buildPayload() {
   // An untouched box sends null (no proposal). An edited one sends its text verbatim
@@ -147,17 +153,18 @@ function rememberSenderEmail(): void {
 
 /**
  * The description is what makes a report actionable, and the always-open correction
- * box invites a user to write the fix there and press send. Saying so beats a dead
- * button: the keyboard path (Ctrl+Enter) has no hover affordance to explain itself.
+ * box invites a user to write the fix there and press send. So the buttons stay live,
+ * and an empty description is pointed out at the field itself, with the caret put there.
  */
-function warnDescriptionRequired(): boolean {
-  if (hasSomethingToReport.value) return false
-  showToast(t('bookView.report.needDescription'), { variant: 'error' })
+function promptForMissingDescription(): boolean {
+  wasDescriptionMissing.value = !hasSomethingToReport.value
+  if (!wasDescriptionMissing.value) return false
+  errorDetailsInput.value?.focus()
   return true
 }
 
 async function onSendNow(): Promise<void> {
-  if (isSending.value || warnDescriptionRequired()) return
+  if (isSending.value || promptForMissingDescription()) return
   isSending.value = true
   try {
     // A send that beats the database reads would stamp the report as unverifiable and
@@ -176,7 +183,7 @@ async function onSendNow(): Promise<void> {
 }
 
 async function onSaveForLater(): Promise<void> {
-  if (isSending.value || warnDescriptionRequired()) return
+  if (isSending.value || promptForMissingDescription()) return
   isSending.value = true
   try {
     // Same reason as onSendNow: a queued report is sent later unchanged, so it has to
@@ -233,13 +240,20 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
         </label>
 
         <label class="report-field">
-          <span class="report-label">{{ $t('bookView.report.whatIsWrong') }} <span class="report-required">{{ $t('bookView.report.required') }}</span></span>
+          <span class="report-label">{{ $t('bookView.report.whatIsWrong') }} <span class="report-required" :title="$t('bookView.report.required')" aria-hidden="true">*</span></span>
           <textarea
+            ref="errorDetailsInput"
             v-model="errorDetails"
             class="report-textarea"
+            :class="{ 'is-missing': isDescriptionMissing }"
             rows="3"
             :placeholder="$t('bookView.report.descriptionPlaceholder')"
+            aria-required="true"
+            :aria-invalid="isDescriptionMissing"
           ></textarea>
+          <span v-if="isDescriptionMissing" class="report-missing" role="alert">
+            {{ $t('bookView.report.needDescription') }}
+          </span>
         </label>
 
         <div class="report-field">
@@ -292,10 +306,10 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
     <template #actions>
       <div class="dlg-actions">
         <button class="dlg-btn" type="button" @click="emit('close')">{{ $t('bookView.cancel') }}</button>
-        <button class="dlg-btn" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSaveForLater">
+        <button class="dlg-btn" type="button" :disabled="isSending" @click="onSaveForLater">
           {{ $t('bookView.report.saveForLater') }}
         </button>
-        <button class="dlg-btn primary" type="button" :disabled="!hasSomethingToReport || isSending" @click="onSendNow">
+        <button class="dlg-btn primary" type="button" :disabled="isSending" @click="onSendNow">
           {{ isSending ? $t('bookView.report.sending') : $t('bookView.report.send') }}
         </button>
       </div>
@@ -341,8 +355,12 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 
 /* Sits inside the label, so it stays attached to the field it qualifies. */
 .report-required {
-  font-weight: 400;
-  color: var(--text-secondary);
+  color: var(--status-danger);
+}
+
+.report-missing {
+  font-size: 12px;
+  color: var(--status-danger);
 }
 
 /* The location block is reference data, not something to fill in — a definition list
@@ -418,6 +436,10 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
 .report-textarea:focus,
 .report-input:focus {
   outline: 1px solid var(--accent-color, #3478f6);
+}
+.report-textarea.is-missing {
+  border-color: var(--status-danger);
+  outline-color: var(--status-danger);
 }
 
 .report-context {

@@ -17,6 +17,7 @@ File search = חיפוש קבצים
 Open file = פתח קובץ
 Dictionary = מילון
 Notebooks (one notebook per catalog book) = מחברות
+UserSpace (the user's own folders) = אזור אישי
 Calendar = לוח שנה
 Daily learning = לימוד יומי
 Zmanim = זמני היום

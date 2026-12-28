@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { LinkPassage } from '@/utils/appDeepLink'
 import { useStretchWeights } from './useStretchWeights'
 import { useTextHitCursor } from '@/composables/useTextHitCursor'
 import { computed, ref, watch, nextTick, onMounted, inject } from 'vue'
@@ -80,6 +81,8 @@ const props = defineProps<
     searchWords?: readonly string[] | null
     currentMatchLineIndex?: number
     currentMatchOccurrence?: number
+    /** The exact text a link opened: landed on, and lit briefly. */
+    openPassage?: LinkPassage
     /** Raw-text position of the clicked result's snippet in its line: where the view lands. */
     searchHighlightOffset?: number
     searchHighlightMarks?: number[]
@@ -285,6 +288,7 @@ const { lineContent, forgetLines: forgetRenderedLines } = useBookViewLineRendere
   searchHighlightLineIndex: props.searchHighlightLineIndex,
   searchHighlightOffset: props.searchHighlightOffset,
   searchHighlightMarks: props.searchHighlightMarks,
+  openPassage: props.openPassage,
   getHighlightsForLine,
   getNotesForLine,
   getWordLinkAnchorsForLine,

@@ -7,6 +7,8 @@ vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
+import { THING } from '@/features/notebooks/notebookDomText'
+import { placeAfterChange } from './fastDocViewNoteText'
 import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 
 const FIELD = '\uFFFC'
@@ -52,6 +54,110 @@ function open(...paragraphs: [string, string | null][]) {
   return { model, element, paragraph, select, press, sent, made }
 }
 const replace = (block: number, offset: number, endBlock: number, endOffset: number, ...lines: string[]) => ({ action: 'replace', block, offset, endBlock, endOffset, lines })
+
+const PICTURE = '<img src="" alt="" data-place>', CONTROL = '<fdv-place><span>in</span></fdv-place>'
+describe('beside what has a place and no letter', () => {
+  /** The paragraph's node `child`, the caret before (behind) it. */
+  const beside = (t: ReturnType<typeof open>, child: number) => getSelection()!.collapse(t.paragraph(0), child)
+  const key = (t: ReturnType<typeof open>, key: string, shiftKey = false) => {
+    const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+    t.element.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('an arrow goes once over each of two that touch, and on from the text\'s start whatever side of the note\'s number the caret is', () => {
+    const t = open([`${mark}ab${PICTURE}${PICTURE}cd`, 'abcd'])
+    const places = () => t.model.selection()[0]
+    getSelection()!.collapse(t.paragraph(0), 0)
+    expect(key(t, 'ArrowRight')).toBe(true)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(places()).toEqual({ paragraph: 0, offset: 1 })
+    getSelection()!.collapse(t.paragraph(0), 2)
+    for (const count of [1, 2]) {
+      expect(key(t, 'ArrowRight')).toBe(true)
+      expect(places()).toEqual({ paragraph: 0, offset: 2, places: count })
+    }
+    expect(key(t, 'ArrowRight')).toBe(false)      // (a letter is the browser's)
+    for (const count of [1, 0]) {
+      expect(key(t, 'ArrowLeft')).toBe(true)
+      expect(places()).toEqual({ paragraph: 0, offset: 2, places: count })
+    }
+    expect(key(t, 'ArrowLeft')).toBe(false)
+  })
+  it('Enter that comes as a line break is a paragraph, Shift+Enter a break', async () => {
+    for (const [isShift, lines] of [[false, ['', '']], [true, ['\n']]] as const) {
+      const t = open([`ab${PICTURE}cd`, 'abcd'])
+      beside(t, 2)
+      key(t, 'Enter', isShift)
+      t.press('insertLineBreak')
+      await t.made()
+      expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 2, ...lines), placesBefore: 1, endPlacesBefore: 1 }])
+      scope?.stop()
+    }
+  })
+
+  it('typed on each side of a picture: told which, the caret behind the letter', async () => {
+    for (const [child, places] of [[1, 0], [2, 1], [3, 2]] as const) {
+      const t = open([`ab${PICTURE}${CONTROL}cd`, 'abcd'])
+      beside(t, child)
+      expect(t.press('insertText', 'X')).toBe(false)
+      await t.made()
+      expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 2, 'X'), placesBefore: places, endPlacesBefore: places }])
+      scope?.stop()
+    }
+  })
+  it('one press takes the thing alone, whatever the browser would take; the letter past it by its own edge', async () => {
+    for (const [type, child, expected] of [
+      ['deleteContentBackward', 2, { action: 'deleteBeside', block: 0, offset: 2, placesBefore: 1, backward: true }],
+      ['deleteWordBackward', 3, { action: 'deleteBeside', block: 0, offset: 2, placesBefore: 2, backward: true }],
+      ['deleteContentForward', 1, { action: 'deleteBeside', block: 0, offset: 2, placesBefore: 0, backward: false }],
+      ['deleteWordForward', 3, { ...replace(0, 2, 0, 4, ''), placesBefore: 2 }],
+      ['deleteSoftLineBackward', 3, { ...replace(0, 0, 0, 2, ''), endPlacesBefore: 2 }],
+    ] as const) {
+      const t = open([`ab${PICTURE}${CONTROL}cd`, 'abcd'])
+      beside(t, child)
+      const wide = document.createRange()
+      wide.setStart(t.paragraph(0).firstChild!, 0)
+      wide.setEnd(t.paragraph(0), child)
+      const isPress = expected.action === 'deleteBeside'
+      expect(t.press(type, null, isPress ? wide : undefined)).toBe(false)
+      await t.made()
+      expect(t.sent[0]).toEqual([expected])
+      scope?.stop()
+    }
+  })
+  it('a word\'s delete ends at one', async () => {
+    const t = open([`ab${PICTURE}cd ef`, 'abcd ef'])
+    t.select(0, 4)
+    t.press('deleteWordBackward')
+    await t.made()
+    expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 4, ''), placesBefore: 1 }])
+  })
+  it('inside what one shows nothing is typed', () => {
+    const t = open([`ab${CONTROL}cd`, 'abcd'])
+    getSelection()!.collapse(t.paragraph(0).querySelector('fdv-place span')!.firstChild!, 1)
+    expect(t.press('insertText', 'X')).toBe(false)
+    expect(t.sent).toEqual([])
+    expect(showToast).toHaveBeenCalled()
+  })
+  it('letters the browser drew among equal ones are sent on their side of the picture', async () => {
+    const t = open([`ab${PICTURE}bb`, 'abbb'])
+    const text = t.paragraph(0).firstChild as Text
+    getSelection()!.collapse(text, 1)
+    expect(t.press('insertText', 'b')).toBe(true)
+    text.insertData(1, 'b')
+    t.element.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await t.made()
+    expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 2, 'b'), placesBefore: 0, endPlacesBefore: 0 }])
+  })
+  it('a field and a paste behind it', async () => {
+    const t = open([`ab${PICTURE}`, 'ab'])
+    beside(t, 2)
+    t.model.insertField(t.model.selection(), 'PAGE', '1')
+    await t.made()
+    expect(t.sent[0]).toEqual([{ action: 'insertField', block: 0, offset: 2, endBlock: 0, endOffset: 2, fieldCode: 'PAGE', fieldResult: '1', placesBefore: 1, endPlacesBefore: 1 }])
+  })
+})
 
 describe('a note that holds fields', () => {
   it('a field is one character of the text, whatever it shows', () => {
@@ -165,11 +271,22 @@ describe('formatting a whole note', () => {
 })
 
 it('a triple click in a note is the clicked paragraph alone for a command, any other selection takes the paragraph it comes to', () => {
-  for (const [clicks, end] of [[3, { paragraph: 0, offset: 3 }], [1, { paragraph: 1, offset: 0 }]] as const) {
+  for (const [clicks, end] of [[3, { paragraph: 0, offset: 3, places: 0x7fffffff }], [1, { paragraph: 1, offset: 0 }]] as const) {
     const t = open(['one', 'one'], ['two', 'two'])
     t.element.dispatchEvent(new MouseEvent('mousedown', { button: 0, detail: clicks, bubbles: true }))
     t.select(0, 0, 1, 0)
     expect(t.model.selection()).toEqual([{ paragraph: 0, offset: 0 }, end])
     scope?.stop()
   }
+})
+
+it('an undo leaves the caret behind what it brought back, on its side of the pictures there', () => {
+  const T = THING
+  for (const [before, after, place] of [
+    [[`ab${T}xcd`], [`ab${T}cd`], { paragraph: 0, offset: 2, places: 1 }],
+    [[`abx${T}cd`], [`ab${T}cd`], { paragraph: 0, offset: 2, places: 0 }],
+    [['abcd'], [`ab${T}cd`], { paragraph: 0, offset: 2, places: 1 }],
+    [['ab', 'cd'], ['abcd'], { paragraph: 0, offset: 2 }],
+    [['ab'], ['ab'], null],
+  ] as const) expect(placeAfterChange(before, after)).toEqual(place)
 })

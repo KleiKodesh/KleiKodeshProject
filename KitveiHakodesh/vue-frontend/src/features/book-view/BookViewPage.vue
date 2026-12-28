@@ -117,6 +117,7 @@ const {
   currentScrollLineIndex,
   idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
   flashOpenLine,
+  openPassage,
   activeMatchCount, activeMatchIdx, contentSearch,
   onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
   onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
@@ -701,6 +702,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               :current-match-line-index="contentSearchShown ? contentSearch.currentMatchLineIndex.value : undefined"
               :current-match-occurrence="contentSearchShown ? contentSearch.currentMatchOccurrence.value : undefined"
               :read-aloud-word="readAloudWord"
+              :open-passage="openPassage"
               :fit="pagesFit"
               :paper="bookPaper"
               :scroll-mode="pagesSettings.scroll"
@@ -752,6 +754,7 @@ const searchableCommentarySlots = computed(() => openCommentarySlots.value.filte
               :initial-scroll-index="initialScrollTop"
               :initial-scroll-offset="initialScrollOffset"
               :flash-line-on-open="flashOpenLine"
+              :open-passage="openPassage"
               :search-highlight-line-index="searchHighlightLineIndex"
               :search-highlight-offset="searchHighlightOffset"
               :search-highlight-marks="searchHighlightMarks"

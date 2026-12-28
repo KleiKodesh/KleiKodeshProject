@@ -1,12 +1,13 @@
-import { SourceAtStartIcon, SourceAtEndIcon } from '@/components/textGlyphIcon'
-import { IconLink20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconOptions20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
+import { strippedOffsetOfPoint } from '@/utils/lineTextOffsets'
+import { IconLink20Regular, IconSlideTextCursor20Regular, IconFlag20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconHighlight20Regular, IconComment20Regular, IconBookmarkAdd20Regular, IconBookOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import { nextTick, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
-import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsSubmenu } from '@/components/copyOptionsSubmenu'
+import { copyOptionsInUse, withCopyOptions, type CopyOptions } from '@/composables/copyOptions'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { buildLineLink } from '@/utils/appDeepLink'
 import {
@@ -24,8 +25,6 @@ import BookViewAnnotationMenuRow from '../lines/BookViewAnnotationMenuRow.vue'
 import BookViewAddNoteMenuRow from '../lines/BookViewAddNoteMenuRow.vue'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, htmlToText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
-import { applyCopyExclusivity, type CopyExclusivityToggle } from '../copyFlagExclusivity'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { triggerCopy } from '@/composables/useLineCopy'
@@ -44,7 +43,8 @@ type CommentaryGroupRef = {
 }
 
 export function useCommentaryCopy(
-  getActiveGroup: () => CommentaryGroupRef | null,
+  /** The commentary a copy's source line names. */
+  getSourceGroup: () => CommentaryGroupRef | null,
   /** Takes the group, not its bookId — one book can span several groups with
    *  different TOC paths (see commentaryGroupKey). */
   getTocPath: (group: CommentaryGroupRef) => string | undefined,
@@ -125,32 +125,12 @@ export function useCommentaryCopy(
   onCreateBookmark?: () => void,
   /** Opens the pressed commentary's book, as a click on its header does. */
   onOpenCommentaryBook?: () => void,
+  /** A link to the selected text itself; null when there is none to name. */
+  selectedPassageLink?: () => string | null,
 ) {
   const hostWindow = useHostWindow()
   const resolveWordLinkTarget = exportData?.resolveWordLinkTarget
-  const settingsStore = useSettingsStore()
   const paneNavigation = usePaneNavigation()
-
-  /**
-   * Applies one copy-flag toggle through the shared exclusivity model and writes
-   * the enforced result back to the store. Kept identical to the lines menu so the
-   * two copy menus can't drift; the rule rationale lives in copyFlagExclusivity.ts
-   * (notably: notes ⊗ END-source is intentional, notes + start-source is allowed).
-   */
-  function toggleCopyFlag(toggle: CopyExclusivityToggle, value: boolean): void {
-    const next = applyCopyExclusivity(
-      {
-        copySourcePosition: settingsStore.copySourcePosition,
-        copyWithNotes: settingsStore.copyWithNotes,
-        copyAsSourceWithQuotation: settingsStore.copyAsSourceWithQuotation,
-      },
-      toggle,
-      value,
-    )
-    settingsStore.copySourcePosition = next.copySourcePosition
-    settingsStore.copyWithNotes = next.copyWithNotes
-    settingsStore.copyAsSourceWithQuotation = next.copyAsSourceWithQuotation
-  }
 
   // ── Source builder ──────────────────────────────────────────────────────────
 
@@ -166,7 +146,8 @@ export function useCommentaryCopy(
   /**
    * The same reference as HTML, linked back into the app — the reader of a pasted
    * quote can reach its place, and it still reads as plain text where a link means
-   * nothing. The target is the group's first line, the same place the app itself
+   * nothing. The target is the selected text; with none to name (a select-all) it is the group's
+   * first line, the same place the app itself
    * opens when you pick that commentary, which is exactly what the reference names.
    * Falls back to escaped text when the group carries no line to point at.
    */
@@ -176,7 +157,7 @@ export function useCommentaryCopy(
     // lineIndex < 0 is real: a group with no text for the current line carries a -1
     // placeholder line, which would otherwise link to "?index=-1".
     if (group.bookId <= 0 || lineIndex == null || lineIndex < 0) return escapeHtml(source)
-    return appLinkHtml(source, buildLineLink(group.bookId, lineIndex))
+    return appLinkHtml(source, selectedPassageLink?.() ?? buildLineLink(group.bookId, lineIndex))
   }
 
   // ── Selection extraction (for highlight/note offset tracking) ───────────────
@@ -218,26 +199,14 @@ export function useCommentaryCopy(
 
       const strippedText = (lineEl.textContent ?? '').replace(/[\u0591-\u05C7]/g, '')
 
-      // Any DOM position, not just a text node inside this line: a drag across lines
-      // often ends on a row wrapper or an element boundary. A position before the
-      // line counts as 0, one after it as the line's full length.
-      function countStrippedOffset(node: Node, offsetInNode: number): number {
-        const lineRange = lineEl.ownerDocument.createRange()
-        lineRange.selectNodeContents(lineEl)
-        if (lineRange.comparePoint(node, offsetInNode) < 0) return 0
-        if (lineRange.comparePoint(node, offsetInNode) > 0) return strippedText.length
-        lineRange.setEnd(node, offsetInNode)
-        return lineRange.toString().replace(/[\u0591-\u05C7]/g, '').length
-      }
-
       const isFirstLine = i === 0
       const isLastLine = i === intersected.length - 1
 
       let startOffset = 0
       let endOffset = strippedText.length
 
-      if (isFirstLine) startOffset = countStrippedOffset(range.startContainer, range.startOffset)
-      if (isLastLine) endOffset = countStrippedOffset(range.endContainer, range.endOffset)
+      if (isFirstLine) startOffset = strippedOffsetOfPoint(lineEl, range.startContainer, range.startOffset)
+      if (isLastLine) endOffset = strippedOffsetOfPoint(lineEl, range.endContainer, range.endOffset)
 
       if (startOffset < endOffset) {
         result.push({
@@ -454,6 +423,7 @@ export function useCommentaryCopy(
    * See the copy flag semantics block at the top of the file for a full description.
    */
   function buildFormattedHtml(): string | null {
+    const copyOptions = copyOptionsInUse()
     // ── Acquire raw HTML ──────────────────────────────────────────────────────
     // TWO INDEPENDENT decisions — do not conflate them (mirrors the lines menu):
     //   WHICH content  → isSelectAll (select-all/copy-all): the whole (filtered)
@@ -490,7 +460,7 @@ export function useCommentaryCopy(
     // ── Step 1: note markers ─────────────────────────────────────────────────
     let html: string
     let endnotesHtml = ''
-    if (settingsStore.copyWithNotes) {
+    if (copyOptions.copyWithNotes) {
       const { html: extracted, endnotes } = extractEndnotes(joined)
       // The DB's own citations travel with the user's notes: a range citation becomes
       // a real link on the cited words, a point citation becomes an endnote in its own
@@ -511,7 +481,7 @@ export function useCommentaryCopy(
     // cleaning state. The source decoration (Step 4) is added AFTER cleaning on
     // purpose — a מקור reference is not book text and must not be stripped.
     // Commentary: a short plain heading before the dash also counts as a dibbur hamatchil.
-    const flags = cleanTextFlagsFor(settingsStore.copyCleanFlags, true)
+    const flags = cleanTextFlagsFor(copyOptions.copyCleanFlags, true)
     if (flags) {
       html = cleanHebrewText(html, flags)
       if (endnotesHtml) endnotesHtml = cleanHebrewText(endnotesHtml, flags)
@@ -527,7 +497,7 @@ export function useCommentaryCopy(
     // contributes its own trailing paragraph mark — which is exactly the break
     // join-lines mode exists to avoid. A <span> is inline content and merges into
     // the paragraph at the paste caret instead of opening a new one.
-    if (settingsStore.copyJoinLines) {
+    if (copyOptions.copyJoinLines) {
       html = `<span>${flattenToInlineHtml(html)}</span>`
     }
 
@@ -535,16 +505,16 @@ export function useCommentaryCopy(
     // Skipped when quotation is on: quotation OWNS the whole output (Step 5) and
     // uses the same position to lay out its own parenthesised מקור, so decorating
     // html here would be discarded.
-    const position = settingsStore.copySourcePosition
-    if (!settingsStore.copyAsSourceWithQuotation && (position === 'start' || position === 'end')) {
-      const activeGroup = getActiveGroup()
-      if (activeGroup) {
-        const source = buildCommentarySourceHtml(activeGroup, getTocPath(activeGroup))
+    const position = copyOptions.copySourcePosition
+    if (!copyOptions.copyAsSourceWithQuotation && (position === 'start' || position === 'end')) {
+      const sourceGroup = getSourceGroup()
+      if (sourceGroup) {
+        const source = buildCommentarySourceHtml(sourceGroup, getTocPath(sourceGroup))
         if (position === 'start') {
           html = `<h2 dir="rtl">${source}</h2>${html}`
         } else {
           // Inside the joined run too: text after the span would paste as a paragraph of its own.
-          html = settingsStore.copyJoinLines ? `${html.slice(0, -'</span>'.length)} (${source})</span>` : appendToLastLine(html, ` (${source})`)
+          html = copyOptions.copyJoinLines ? `${html.slice(0, -'</span>'.length)} (${source})</span>` : appendToLastLine(html, ` (${source})`)
         }
       }
     }
@@ -554,10 +524,10 @@ export function useCommentaryCopy(
     //   start → (מקור) "ציטוט"      end → "ציטוט" (מקור)
     // (no position → just "ציטוט"). Always
     // one inline paragraph of the selected text, regardless of the copyJoinLines setting.
-    if (settingsStore.copyAsSourceWithQuotation) {
-      const activeGroup = getActiveGroup()
+    if (copyOptions.copyAsSourceWithQuotation) {
+      const sourceGroup = getSourceGroup()
       // Already escaped (and linked) — unlike the quote, which is escaped below.
-      const source = activeGroup ? buildCommentarySourceHtml(activeGroup, getTocPath(activeGroup)) : ''
+      const source = sourceGroup ? buildCommentarySourceHtml(sourceGroup, getTocPath(sourceGroup)) : ''
       // From the selection as collected above (lines that are not drawn included), so the
       // quotation holds exactly what a plain copy would. Cleaned while it still has its tags:
       // the cleaning rules read them. Escaped once - the clipboard writer treats this as HTML.
@@ -594,7 +564,8 @@ export function useCommentaryCopy(
    * happened (watch below). Were the await to outlast that window,
    * execCommand('copy') would quietly do nothing.
    */
-  async function prepareAndCopy(afterCopy?: () => void): Promise<void> {
+  async function prepareAndCopy(ownOptions: CopyOptions | null, afterCopy?: () => void): Promise<void> {
+    const copyOptions = ownOptions ?? copyOptionsInUse()
     // The text itself first: a select-all or a selection that spans unmounted rows
     // is built from the model, and the model has text only for lines the scroller
     // fetched. Same activation budget as the notes warm-up below.
@@ -618,7 +589,7 @@ export function useCommentaryCopy(
         }
       } catch { /* the copy goes ahead with the text that arrived */ }
     }
-    if (settingsStore.copyWithNotes && exportData) {
+    if (copyOptions.copyWithNotes && exportData) {
       // A failed warm-up costs endnotes, not the copy itself.
       try {
         // Select-all builds from the model, so re-rendering during the await is
@@ -637,7 +608,7 @@ export function useCommentaryCopy(
       } catch { /* export degrades; proceed */ }
     }
     try {
-      triggerCopy(afterCopy, hostWindow.document)
+      withCopyOptions(ownOptions, () => triggerCopy(afterCopy, hostWindow.document))
     } finally {
       copied = true
       ;(release as (() => void) | null)?.()
@@ -647,15 +618,16 @@ export function useCommentaryCopy(
   // Select-all alone reads nothing: the document's text (and the notes) are read when the copy happens
   // (prepareAndCopy), so a select-all that is never copied costs no memory.
 
-  function onCopy(): void {
-    void prepareAndCopy()
+  /** `ownOptions`: this copy's own, from the copy options menu; else the defaults. */
+  function onCopy(ownOptions: CopyOptions | null = null): void {
+    void prepareAndCopy(ownOptions)
   }
 
   // Uses the same copy path as onCopy — triggerCopy fires the copy event so useScopedCopy
   // writes the formatted HTML to the clipboard — then calls pasteIntoWord() from inside
   // the copy event handler, after the clipboard write is guaranteed complete.
-  function onPasteIntoWord(): void {
-    void prepareAndCopy(() => pasteIntoWord().catch(logged('useCommentaryCopy: pasteIntoWord')))
+  function onPasteIntoWord(ownOptions: CopyOptions | null = null): void {
+    void prepareAndCopy(ownOptions, () => pasteIntoWord().catch(logged('useCommentaryCopy: pasteIntoWord')))
   }
 
   function onSearchInRepository(): void {
@@ -697,6 +669,7 @@ export function useCommentaryCopy(
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
     { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
+    copyOptionsSubmenu(onCopy, onPasteIntoWord, true),
     // The icon row, in this order.
     annotationRow,
     // No Ctrl+Shift+D label: that key bookmarks the base book, not the commentary.
@@ -705,47 +678,6 @@ export function useCommentaryCopy(
     ...(onOpenCommentaryBook ? [{ label: t('bookView.commentary.openThisBook'), icon: IconBookOpen20Regular, action: onOpenCommentaryBook }] : []),
     ...(onCopyLineLink ? [{ label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: onCopyLineLink }] : []),
     { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: onReportError ?? (() => {}) },
-    {
-      type: 'submenu',
-      label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
-      items: [
-        // Independent checkboxes — all can be active simultaneously
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.joinLines'), icon: IconTextWrapOff20Regular,
-          get checked() { return settingsStore.copyJoinLines },
-          onChange: (value: boolean) => { settingsStore.copyJoinLines = value },
-        },
-        // start/end are a mutually-exclusive pair rendered as two checkboxes (ticking
-        // one clears the other). All exclusivity is enforced by toggleCopyFlag →
-        // copyFlagExclusivity.ts; do not add ad-hoc clears here.
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.sourceStart'), icon: SourceAtStartIcon,
-          get checked() { return settingsStore.copySourcePosition === 'start' },
-          onChange: (value: boolean) => toggleCopyFlag('sourceStart', value),
-        },
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.sourceEnd'), icon: SourceAtEndIcon,
-          get checked() { return settingsStore.copySourcePosition === 'end' },
-          onChange: (value: boolean) => toggleCopyFlag('sourceEnd', value),
-        },
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.quote'), icon: IconTextQuote20Regular,
-          get checked() { return settingsStore.copyAsSourceWithQuotation },
-          onChange: (value: boolean) => toggleCopyFlag('sourceWithQuotation', value),
-        },
-        {
-          type: 'checkbox',
-          label: t('bookView.copy.withNotes'), icon: IconTextFootnote20Regular,
-          get checked() { return settingsStore.copyWithNotes },
-          onChange: (value: boolean) => toggleCopyFlag('withNotes', value),
-        },
-        ...copyCleanMenuItems(),
-      ],
-    },
   ]
 
   return {
