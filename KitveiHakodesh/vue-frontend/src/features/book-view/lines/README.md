@@ -4,7 +4,9 @@ The book view's main text: a `WindowedScroller` (the vue-windowed-scroller packa
 
 ## Components
 
-**BookViewLinesContent.vue** - the main text, rendered through `WindowedScroller.vue` (vue-windowed-scroller): the scroller asks for each range of lines (`ensureLines`) before mounting it, so no row is ever a placeholder, and it is created AT the saved line (`initialIndex`, read once at creation) — never opened at the top and moved. Handles line selection, scroll position persistence, and communicates the selected line to the commentary panel. Any change to how lines are rendered or selected belongs here.
+**BookViewLinesBase.vue** - the lines view itself, for any book: it knows no tab and saves nothing (book, title, zoom, font size and clean-text flags are props, `bookViewLinesProps.ts`). Wrapped twice: `BookViewLinesContent.vue` (the main text) and `commentary/SingleCommentaryText.vue` (a commentary panel's single mode). What both need goes here, never copied; no "am I in a panel" checks. Rendered through `WindowedScroller.vue` (vue-windowed-scroller): the scroller asks for each range of lines (`ensureLines`) before mounting it, so no row is ever a placeholder, and it is created AT the saved line (`initialIndex`, read once at creation) — never opened at the top and moved. Any change to how lines are rendered or selected belongs here.
+
+**BookViewLinesContent.vue** - the book view's main text: `BookViewLinesBase` on the tab's book, with the tab's zoom, font and clean text, the click that picks a line for the commentary panels, and the position save (`useBookViewLinesSave`).
 
 **BookViewAnnotationMenuRow.vue** - the highlight colours, unfolded under the context menu's icon row by its marker icon. Uses `HIGHLIGHT_COLORS_LIST` from `bookViewAnnotationColors.ts`. Color swatches and an eraser to clear highlights.
 
@@ -20,7 +22,7 @@ The book view's main text: a `WindowedScroller` (the vue-windowed-scroller packa
 
 **useBookViewLineRenderer.ts** - line content rendering with diacritics filtering, divine name censoring, and search highlighting. Caches rendered HTML per line to avoid re-running expensive transformations on every render cycle.
 
-**useBookViewLineCopyMenu.ts** - context menu for copying selected lines with optional source attribution. Provides three copy modes: block copy (selected HTML as-is), copy with source appended inline as "(Book Title, TOC Path)", and copy with source prepended as an `<h2>` block. The source is built from `getActiveTocEntry()` and `getTocPath()` for the selection's first line, falling back to `tabStore.activeTab.tocPath` for the live scroll position.
+**useBookViewLineCopyMenu.ts** - context menu for copying selected lines with optional source attribution. Provides three copy modes: block copy (selected HTML as-is), copy with source appended inline as "(Book Title, TOC Path)", and copy with source prepended as an `<h2>` block. The source is built from `getActiveTocEntry()` and `getTocPath()` for the selection's first line, falling back to the view's `currentTocPath` for the live scroll position.
 
 **useBookViewLineLink.ts** - the "העתק קישור לקטע זה" context menu action. Builds the deep link (`buildLineLink` in `@/utils/appDeepLink`, the one place the
 scheme and URL shape are defined: `kitveihakodeshapp://book/<bookId>?index=<lineIndex>`) — deliberately shaped like the `otzaria://open/book/<bookId>?index=<lineIndex>` links `HostLink.cs` already parses, with `index` meaning a 0-based positional line index in both — for the selected text (`buildPassageLink`: `?index=&from=[&endIndex=]&to=`, see `linkPassage.ts`), or with nothing selected for the line the user pressed to open the menu (recorded on pointerdown, since both right-click and long-press begin with one) and copies it to the clipboard with a toast. The installer registers the app as the scheme's handler. `HostLink.cs` still parses the previous `seforimapp://` spelling so links already copied keep opening.
@@ -39,7 +41,9 @@ scheme and URL shape are defined: `kitveihakodeshapp://book/<bookId>?index=<line
 
 **useBookViewLinesNavigation.ts** - programmatic scroll navigation. `scrollToLine(index, {occurrence, force, skipIfVisible, direction})` is the one scroller every jump goes through (TOC click, section nav, search match, commentary jump); `scrollToLineId(id, fallbackIndex, options)` resolves a line id to its index over the same core. A jump is `WindowedScroller.scrollToIndex`: the target's lines are fetched, the window is mounted around them, and the scroll is set from the row's real position — exact, no retry. Owns `SCROLL_LANDING_GAP_PX`, the sliver a landing leaves above its target.
 
-**useBookViewLinesScroll.ts** - the lines pane's position save, and what runs once its scroller's first window is on screen. Save: the first visible row's index and the pixel offset into it, read from the DOM. There is no restore step: the saved line (or a requested one) is the row the `WindowedScroller` is CREATED at (`initialIndex` / `initialOffsetPx`), and `BookViewPage` creates this pane only once the saved position has been read. On the scroller's `opened` event this composable releases the save hold and runs what needs the rows in the DOM: focus, the caret, scrolling an FTS mark into view, the deep-link flash.
+**useBookViewLinesSave.ts** - the main text's position save (per tab + book, and the book's last-read record), with everything saved beside it: zoom, clean text, fonts, the commentary panels, the TOC panel, the version.
+
+**useBookViewLinesScroll.ts** - where the lines view stands, and what runs once its scroller's first window is on screen. The place: the first visible row's index and the pixel offset into it, read from the DOM (`savablePosition`). There is no restore step: the saved line (or a requested one) is the row the `WindowedScroller` is CREATED at (`initialIndex` / `initialOffsetPx`), and `BookViewPage` creates this pane only once the saved position has been read. On the scroller's `opened` event this composable releases the save hold and runs what needs the rows in the DOM: focus, the caret, scrolling an FTS mark into view, the deep-link flash.
 
 ## Utilities
 

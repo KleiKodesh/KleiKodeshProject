@@ -1107,6 +1107,10 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearch.HitPageAsync(
                         MsgPack.De<global::KitveiHakodesh.Core.HebrewBooks.DtSearch.HebrewBooksDtSearchHitPageArgs>(req.Args), ct)));
 
+                // The one-time Windows permission an hbsearch without --listen needs (an administrator's consent); Cancelled = declined.
+                case "hebrewBooksDtSearchAllowPort":
+                    return RpcResponse.Ok(MsgPack.Ser(new PickFolderResult { Cancelled = !await Hosting.DtSearchAsUser.AllowPortAsync(ct) }));
+
                 // Stops our own copy of hbsearch.exe (the page left the DT search); the installed service is never touched.
                 case "hebrewBooksDtSearchStop":
                 {
@@ -1503,6 +1507,19 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfViewHistoryArgs>(req.Args);
                     global::KitveiHakodesh.Core.PdfText.PdfViewHistoryStore.Set(a.Fingerprint, a.Properties ?? "{}");
+                    return RpcResponse.Ok(MsgPack.Ser(true));
+                }
+
+                // What the reader needs to show each PDF again at once, on disk beside the app (Core).
+                case "pdfStartPagesLoad":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfStartPageArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.PdfText.PdfStartPageStore.Load(a.File, a.StampOnly)));
+                }
+                case "pdfStartPagesSave":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfStartPageArgs>(req.Args);
+                    global::KitveiHakodesh.Core.PdfText.PdfStartPageStore.Save(a.File, a.Data);
                     return RpcResponse.Ok(MsgPack.Ser(true));
                 }
 
@@ -2371,7 +2388,7 @@ public sealed class Dispatcher(
             // view: a broken pipe), that write fails too: the stream simply ends - a normal
             // disconnect, not an error. Any other write failure is still reported.
             try { await writeFrame(RpcResponse.Err(req!.Op!, ex)); }
-            catch (Exception gone) when (gone is System.IO.IOException or ObjectDisposedException)
+            catch (Exception gone) when (gone is System.IO.IOException or ObjectDisposedException or OperationCanceledException)
             {
                 // Client disconnected: end the stream quietly - unless the op itself failed for
                 // another reason, which still deserves a trace.

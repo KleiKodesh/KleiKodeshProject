@@ -115,10 +115,11 @@ const emit = defineEmits<{
 }>()
 
 const container = ref<HTMLDivElement | null>(null)
-const pdf = usePdfScroller(container)
+const pdf = usePdfScroller(container, () => props.filePath ?? props.searchPath ?? null)
 /** How far the open is (usePdfScroller's steps to the first drawn page), for PdfReaderPage's bar. */
 watch(() => pdf.loadProgress.value, (percent) => emit('progress', percent), { immediate: true })
-watch(() => pdf.loading.value && !pdf.loadFailure.value, (loading) => emit('loading', loading))
+// Not when the viewer starts on the file's saved pages (back to its tab): the reader never left it.
+watch([() => pdf.loading.value && !pdf.loadFailure.value, pdf.startsOnSaved], ([loading, saved]) => emit('loading', loading && !saved))
 // Page thumbnails (panel and organizer) share one engine per document: it renders behind this
 // view's pages and takes their drawn canvases; a closed document's thumbnails are freed.
 let detachThumbnails: (() => void) | null = null
@@ -448,7 +449,19 @@ const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
   if (!props.initialSearch) findBar.restore()
   queueMicrotask(() => stopFindBarRestore())
 }, { immediate: true })
+/** The query closing the bar emptied: find again brings it back. */
+let lastQuery = ''
+/** Find again pressed before its results are in: the step is made when they come. */
+let owedStep: { query: string; direction: 'forward' | 'backward' } | null = null
+watch(docSearch.matchCount, (count) => {
+  if (!count || !owedStep) return
+  const { query: owedQuery, direction } = owedStep
+  owedStep = null
+  if (owedQuery === query.value) docSearch.step(direction)
+})
 function closeSearch() {
+  if (query.value.trim()) lastQuery = query.value
+  owedStep = null
   searchVisible.value = false
   searchKeepsFocus.value = false      // opened again by the reader: it takes the focus
   openedSearch.value = null
@@ -470,10 +483,17 @@ function openSearchWithSelection() {
   }
   searchVisible.value = true
 }
-/** F3 / Shift+F3: the next / previous match of the current query. */
+/** Ctrl+G / F3, with Shift the previous: the next / previous match of the current query. */
 function findAgain(previous: boolean): boolean {
-  if (!searchVisible.value || !query.value.trim()) return false
-  docSearch.step(previous ? 'backward' : 'forward')
+  // the bar closed: it opens on the selected text or the last query, as Chromium's Find Next
+  if (!searchVisible.value && !query.value.trim()) {
+    openSearchWithSelection()
+    if (!query.value.trim()) onQueryChange(lastQuery)
+  }
+  if (!query.value.trim()) return false
+  const direction = previous ? 'backward' : 'forward'
+  if (docSearch.matchCount.value) docSearch.step(direction)
+  else owedStep = { query: query.value, direction }
   return true
 }
 /** Why the document did not open, in the reader's words (pdfLoadErrors). */
@@ -567,7 +587,9 @@ const outlineEntries = computed<BridgeOutlineEntry[]>(() => {
 if (props.tabId) {
   const tabId = props.tabId
   // No outline: "page X of Y" (the page label when the document has them), as the old viewer.
-  watch([outline.activeNodeId, outlineEntries, pdf.pageNumber, pdf.pageCount, pdf.pageLabels], ([id]) => {
+  watch([outline.activeNodeId, outlineEntries, pdf.pageNumber, pdf.pageCount, pdf.pageLabels, pdf.loading], ([id]) => {
+    // While the file opens the title keeps the place it had: the viewer is not at the reader's page yet.
+    if (pdf.loading.value) return
     const tab = tabStore.tabs.find((t) => t.id === tabId)
     if (!tab || tab.route !== '/pdf-view') return
     const tocPath = outlineEntries.value.length
@@ -792,7 +814,7 @@ const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   addBookmark: () => addBookmark(),
   deleteHighlightsAt,
 })
-// Add a bookmark at the current place (toolbar button, Ctrl+Shift+D): the app's dropdown
+// Add a bookmark at the current place (toolbar button, Ctrl+D): the app's dropdown
 // (ContextMenu) under the toolbar's bookmark button - its heading the page, a name box under it
 // (BookmarkNameMenuRow): saved on Enter or with a name, dropped when closed empty / Esc. The side
 // panel is left as it is.
@@ -881,13 +903,10 @@ usePdfReaderShortcuts(root, container, pdf, {
 })
 /** The option after `current` in `options` (the first when `current` is not among them). */
 /** For the commentary panels around the PDF (PdfReaderPage): the outline rows and the one the current page is in. */
-/** The document whose first place is set: before that a jump would be overridden by it. */
-let placedDocument: unknown = null
-pdf.eventBus.on('documentinit', () => { placedDocument = pdf.pdfDocument.value })
 /** Go to a page of the document already opened here; one still loading goes there once it is in. False before the first open. */
 function showPage(page: number): boolean {
   if (!firstOpenDone) return false
-  if (pdf.pdfDocument.value && placedDocument === pdf.pdfDocument.value) {
+  if (pdf.placed.value) {
     pdf.jumpHistory.pushCurrentPosition()
     pdf.goToPage(page)
   } else pdf.eventBus.on('documentinit', () => pdf.goToPage(page), { once: true })
@@ -932,11 +951,11 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       @toggle-commentary="emit('toggleCommentary', $event)"
       :shown-book-line="shownBookLine"
       :file-path="filePath ?? null"
-      :page-number="pdf.pageNumber.value"
-      :page-count="pdf.pageCount.value"
-      :page-label="pdf.pageLabels.value ? pdf.pageLabel(pdf.pageNumber.value) : null"
-      :scale="pdf.scale.value"
-      :preset="pdf.preset.value"
+      :page-number="pdf.toolbarPlace.value.pageNumber"
+      :page-count="pdf.toolbarPlace.value.pageCount"
+      :page-label="pdf.toolbarPlace.value.pageLabel"
+      :scale="pdf.toolbarPlace.value.scale"
+      :preset="pdf.toolbarPlace.value.preset"
       :search-visible="searchVisible"
       :hand-tool="handTool.enabled.value"
       :edit-visible="editBarVisible"

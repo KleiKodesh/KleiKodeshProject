@@ -16,6 +16,8 @@ type PanelSearch = {
   matchCount: Ref<number>
   currentMatchFlatIndex: Ref<number>
   currentMatchOccurrence: Ref<number>
+  /** Which text is searched (usePanelSearch). */
+  searchedText: Ref<number | null | undefined>
   gotoNearestMatch?: (direction: 'forward' | 'backward') => void
   next: () => void
   prev: () => void
@@ -80,6 +82,8 @@ export function useCommentaryPanelFind(
     if (search.currentMatchFlatIndex.value !== -1)
       scrollToMatch(search.currentMatchFlatIndex.value, search.currentMatchOccurrence.value)
   }
+
+  watch(search.searchedText, () => { hasStepped = false })
 
   watch(search.matchCount, (count) => {
     const owed = owedStep

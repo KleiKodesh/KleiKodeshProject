@@ -38,6 +38,7 @@ import {
   isCommentaryBookUnchecked,
 } from './commentary/uncheckedCommentaryBooks'
 import { logged } from '@/utils/errorLog'
+import type { CommentaryPanel } from './commentary/useCommentaryPanelSlot'
 
 /** The slice of a commentary panel that session restore writes into. */
 export interface RestorableCommentaryPanel {
@@ -49,6 +50,7 @@ export interface RestorableCommentaryPanel {
   treeState: CommentaryTreeState
   restorePin: (group: PinnedCommentaryGroup) => void
   linkBook: (book: { bookId: number; title: string; tocEntryId?: number | null } | null) => void
+  single: Pick<CommentaryPanel['single'], 'restore'>
 }
 
 /** What session restore needs in order to bring the TOC panel back. */
@@ -228,6 +230,11 @@ export function useBookViewSessionRestore(
     // The linked book before the commentator: linking another book clears the pin.
     if (saved.linkedBook) panel.linkBook(saved.linkedBook)
     if (saved.pinnedGroup != null) panel.restorePin(saved.pinnedGroup)
+    // A line already picked is the reader's; else the panel opens on the selected line restored above.
+    panel.single.restore(saved.single, {
+      selectedLineId: commentaryLineId.value == null ? selectedLineId.value : null,
+      atSamePlace: openTocLineIndex == null,
+    })
 
     // Publish the persisted place into the panel's refs. This is ALL session restore
     // does for commentary scroll: the place is what the panel's scroller is CREATED

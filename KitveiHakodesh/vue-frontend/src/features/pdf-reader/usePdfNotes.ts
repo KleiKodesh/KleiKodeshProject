@@ -230,7 +230,9 @@ export function usePdfNotes(pdf: PdfScroller, container: Ref<HTMLElement | null>
   watch([noteMode, container], ([on, el]) => el?.classList.toggle('kk-note-mode', on), { immediate: true })
 
   /** A new note with its tip at window point (x, y) on `pageDiv`; opens the note box. */
-  function placeAt(pageDiv: HTMLElement, clientX: number, clientY: number) {
+  const placeAt = (pageDiv: HTMLElement, clientX: number, clientY: number) => pdf.whenOpen(() => placeNow(pageDiv, clientX, clientY))
+  function placeNow(pageDiv: HTMLElement, clientX: number, clientY: number) {
+    if (!pageDiv.isConnected) return
     const pageIndex = Number(pageDiv.dataset.pageNumber) - 1
     const view = pageView(pageIndex)
     const vp = view?.viewport

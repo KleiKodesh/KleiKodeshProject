@@ -8,7 +8,7 @@ export interface SearchScope {
   skipped: string[]
 }
 
-function norm(path: string): string {
+export function norm(path: string): string {
   return path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
 }
 

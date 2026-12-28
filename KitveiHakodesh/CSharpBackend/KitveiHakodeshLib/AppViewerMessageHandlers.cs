@@ -193,6 +193,7 @@ namespace KitveiHakodeshLib
                         case "tabsChanged": HandleTabsChanged(root, id); break;
                         case "tabIcons": HandleTabIcons(root, id); break;
                         case "captionAreas": HandleCaptionAreas(id); break;
+                        case "captureTabPreview": HandleCaptureTabPreview(root, id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "swapWindowLayout": HandleSwapWindowLayout(root, id); break;
                         case "raiseAppWindow": HandleRaiseAppWindow(root, id); break;

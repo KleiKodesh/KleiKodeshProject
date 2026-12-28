@@ -129,7 +129,7 @@ function applyDetails(group: CommentaryGroup, details: CommentaryGroupDetails): 
 }
 
 /** A filter-tree group (details, no lines). */
-function detailedGroup(details: Omit<CommentaryGroupDetails, 'groupIndex' | 'type' | 'lineCount' | 'placeholder' | 'tocPath' | 'firstLineIndex'> & Partial<CommentaryGroupDetails>): CommentaryGroup {
+export function detailedGroup(details: Omit<CommentaryGroupDetails, 'groupIndex' | 'type' | 'lineCount' | 'placeholder' | 'tocPath' | 'firstLineIndex'> & Partial<CommentaryGroupDetails>): CommentaryGroup {
   const group = newGroup({ bookId: details.bookId, type: details.type ?? '', lineCount: details.lineCount ?? 0, placeholder: details.placeholder ?? false, connectionTypes: details.connectionTypes })
   applyDetails(group, { groupIndex: -1, type: '', lineCount: 0, placeholder: false, tocPath: '', firstLineIndex: -1, ...details })
   return group

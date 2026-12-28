@@ -29,6 +29,8 @@ type CommentarySearch = {
   currentMatchIdx: import('vue').Ref<number>
   currentMatchFlatIndex: import('vue').Ref<number>
   currentMatchOccurrence: import('vue').Ref<number>
+  /** Which text is searched (usePanelSearch). */
+  searchedText: import('vue').Ref<number | null | undefined>
   gotoNearestMatch?: (direction: 'forward' | 'backward') => void
   next: () => void
   prev: () => void
@@ -97,6 +99,10 @@ export function useBookViewSearchPanel(
     searchNavigationState.content = false
   })
 
+  // A panel that shows another text (its single mode, another commentary) is searched afresh.
+  for (const slot of COMMENTARY_SLOTS)
+    watch(commentarySearches[slot].searchedText, () => { searchNavigationState[searchModeForSlot(slot)] = false })
+
   const activeSearch = computed(() => searchForMode(searchMode.value))
   const activeMatchCount = computed(() => activeSearch.value.matchCount.value)
   const activeMatchIdx = computed(() => activeSearch.value.currentMatchIdx.value)
@@ -130,7 +136,7 @@ export function useBookViewSearchPanel(
 
   /**
    * Which commentary panel the selection/caret is inside, or null for the book text.
-   * Every panel renders a CommentaryView, so the slot comes from the data attribute
+   * Every panel's view (CommentaryView, SingleCommentaryView) looks alike here, so the slot comes from the data attribute
    * each one stamps on its root rather than from the shared `.commentary-view` class.
    */
   function selectionCommentarySlot(): CommentarySlot | null {

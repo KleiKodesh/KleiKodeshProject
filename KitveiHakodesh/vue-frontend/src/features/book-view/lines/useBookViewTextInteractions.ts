@@ -1,4 +1,4 @@
-// Everything the reader does ON the book's text, whatever draws it - the lines view (BookViewLinesContent) or the Pages
+// Everything the reader does ON the book's text, whatever draws it - the lines view (BookViewLinesBase) or the Pages
 // view (pages/BookViewPagesView): select and copy (Ctrl+C / Ctrl+A / the context menu / the selection toolbar / copy into
 // Word), highlights and notes (the note bubble, the "add note" tool), word-link and inline-note tooltips, abbreviations,
 // a line's link, the error report. The text's container only has to hold `[data-index]` rows (the line's index) with a
@@ -67,6 +67,8 @@ export interface BookViewTextInteractionsOptions {
   searchHighlightTerms: () => string[] | undefined
   getActiveTocEntry?: (lineIndex: number) => TocEntry | null
   getTocPath?: (entry: TocEntry) => string
+  /** The TOC path of the reader's place (a copy whose first line is not known). */
+  currentTocPath?: () => string | undefined
   onCtrlF: () => void
   onCreateBookmark: () => void
   /** "Commentaries on this paragraph": show this commentator in the commentary panel, on this line. */
@@ -238,12 +240,13 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     isSelectAll,
     selectAllInContainer,
     selectedRowIndexRange,
-    bookTitle: o.bookTitle,
+    get bookTitle() { return o.bookTitle },
     bookId: o.bookId,
     tabStore,
     paneNavigation,
     getActiveTocEntry: o.getActiveTocEntry,
     getTocPath: o.getTocPath,
+    currentTocPath: o.currentTocPath,
     getNoteById,
     getRenderedLineContent: o.renderedLineContent,
     cleanTextFlags: o.cleanTextFlags,

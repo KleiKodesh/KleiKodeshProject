@@ -38,10 +38,11 @@ vi.mock('@/utils/persistence', async (importOriginal) => {
 import { useTabStore } from '@/stores/tabStore'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useBookViewLinesScroll } from './useBookViewLinesScroll'
+import { useBookViewLinesSave } from './useBookViewLinesSave'
 
 const BOOK_ID = 7
 
-/** Mounts the composable the way BookViewLinesContent does, on a scroller sitting at line 3. */
+/** Mounts the lines view's scroll and the main text's save the way BookViewLinesContent + Base do, on a scroller sitting at line 3. */
 function mountScroll(
   tabId: string,
   props: Parameters<typeof useBookViewLinesScroll>[1] = {},
@@ -73,9 +74,9 @@ function mountScroll(
       scroll = useBookViewLinesScroll(
         () => scroller,
         props,
-        { tabStore: useTabStore(), bookViewStore: useBookViewStore(), zoom: ref(100), tabId, bookId: BOOK_ID },
         () => undefined,
       )
+      useBookViewLinesSave(() => scroll, props, { tabStore: useTabStore(), bookViewStore: useBookViewStore(), zoom: ref(100), tabId, bookId: BOOK_ID })
       return () => null
     },
   })

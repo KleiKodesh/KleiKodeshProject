@@ -67,7 +67,20 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
   const capturing = ref(false)
 
   function combosFor(id: string): readonly Combo[] {
-    return overrides.value[id] ?? SHORTCUTS_BY_ID.get(id)?.defaults ?? []
+    const own = overrides.value[id]
+    if (own) return own
+    const def = SHORTCUTS_BY_ID.get(id)
+    if (!def) return []
+    // A default added in a later version never takes a key the user gave to another row before it.
+    return def.fixed ? def.defaults : def.defaults.filter((combo) => !isTakenByUser(def, combo))
+  }
+
+  /** The user gave `combo` to another row active together with `def` (not one meant to share it, see conflictsFor). */
+  function isTakenByUser(def: ShortcutDef, combo: Combo): boolean {
+    return Object.entries(overrides.value).some(([id, combos]) => {
+      const other = SHORTCUTS_BY_ID.get(id)!
+      return id !== def.id && combos.includes(combo) && !other.defaults.includes(combo) && scopesOverlap(def.scope, other.scope)
+    })
   }
 
   /** combination → ids (several when they live in views never active together). */

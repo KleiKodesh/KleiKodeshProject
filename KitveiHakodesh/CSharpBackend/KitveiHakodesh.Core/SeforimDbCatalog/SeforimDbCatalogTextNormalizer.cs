@@ -144,7 +144,7 @@ public static class SeforimDbCatalogTextNormalizer
     private static bool IsWordSeparator(char c)
         => char.IsWhiteSpace(c) || c is '-' or '־' or '‐' or '‑' or '–' or '—';
 
-    private static string[] SplitWords(string text)
+    internal static string[] SplitWords(string text)
     {
         var words = new List<string>();
         int start = -1;
@@ -218,13 +218,16 @@ public static class SeforimDbCatalogTextNormalizer
     /// OR-expanded by the query builder. Plain words become single-alternative,
     /// single-word tokens.
     /// </summary>
-    public static List<QueryToken> TokenizeQuery(string text)
+    public static List<QueryToken> TokenizeQuery(string text) => TokenizeQueryWords(SplitWords(text), null);
+
+    /// <summary><see cref="TokenizeQuery"/> on words already split. <paramref name="rawOf"/>, when
+    /// given, receives per token the index of the (first) word it came from.</summary>
+    internal static List<QueryToken> TokenizeQueryWords(string[] raws, List<int>? rawOf)
     {
         var result = new List<QueryToken>();
         // A scratch list reused for the daf/amud lookback: the amud rule keys off the
         // PREVIOUS emitted plain token being "דף".
         var flat = new List<string>();
-        var raws = SplitWords(text);
         for (int i = 0; i < raws.Length; )
         {
             if (!IsNumeralAfterCounter(raws, i) && TryMatchAbbrev(raws, i, out var alts, out int consumed, indexSide: false))
@@ -244,12 +247,14 @@ public static class SeforimDbCatalogTextNormalizer
                         Array.Copy(alts, withLiteral, alts.Length);
                         withLiteral[alts.Length] = [literal[0]];
                         result.Add(new QueryToken(withLiteral, preferLiteral: true));
+                        rawOf?.Add(i);
                         flat.Add(literal[0]);
                         i += consumed;
                         continue;
                     }
                 }
                 result.Add(new QueryToken(alts));
+                rawOf?.Add(i);
                 // An abbreviation's expansion is never "דף", so the amud lookback below
                 // simply sees a non-"דף" previous token.
                 flat.Add(alts[0].Length > 0 ? alts[0][^1] : "");
@@ -263,7 +268,10 @@ public static class SeforimDbCatalogTextNormalizer
             EmitNormalizedToken(raws[i], flat, anyWordAmud: IsDafNumeralWithMark(raws[i])
                 || raws[i] is "." or ":" && i > 0 && IsDafNumeralWithMark(raws[i - 1] + raws[i]));
             for (int j = before; j < flat.Count; j++)
+            {
                 result.Add(new QueryToken(flat[j]));
+                rawOf?.Add(i);
+            }
             i++;
         }
         return result;
@@ -325,11 +333,15 @@ public static class SeforimDbCatalogTextNormalizer
             return true;
 
         if (i == 0) return false;
-        string prev = StripQuoteGlyphs(TrimEdgeNonWord(raws[i - 1]));
-        if (prev.Length > 1 && prev[0] == '\u05D4' && CounterWords.Contains(prev.Substring(1)))
-            prev = prev.Substring(1);
-        return CounterWords.Contains(prev);
+        return IsCounterWord(StripQuoteGlyphs(TrimEdgeNonWord(raws[i - 1])));
     }
+
+    /// <summary>One of <see cref="CounterWords"/>, with or without a leading he.</summary>
+    internal static bool IsCounterWord(string word)
+        => CounterWords.Contains(word) || word.Length > 1 && word[0] == '\u05D4' && CounterWords.Contains(word.Substring(1));
+
+    /// <summary>The expansions of an abbreviation key (its quote stripped), or null when it is not one.</summary>
+    internal static string[][]? AbbreviationOf(string key) => Abbrev.TryGetValue(key, out var alts) ? alts : null;
 
     /// <summary>Greedy longest-match abbreviation lookup starting at raw token
     /// <paramref name="start"/>. Tries the longest window first (up to
@@ -532,7 +544,7 @@ public static class SeforimDbCatalogTextNormalizer
         return completions;
     }
 
-    private static string TrimEdgeNonWord(string s)
+    internal static string TrimEdgeNonWord(string s)
     {
         int start = 0, end = s.Length - 1;
         while (start <= end && !char.IsLetter(s[start]) && !char.IsNumber(s[start])) start++;

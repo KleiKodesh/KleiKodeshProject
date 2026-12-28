@@ -248,9 +248,34 @@ public sealed class HttpHostServer(
 
     /// <summary>Streaming op: the dispatcher pushes many envelope frames; each is wrapped in the
     /// same 4-byte-LE frame the pipe uses, then written as one chunk. The chunked header is sent
-    /// lazily on the first frame. A write throwing (client gone) propagates up and cancels the op,
-    /// exactly like a broken pipe does on the named-pipe path.</summary>
-    private async Task HandleStreamAsync(NetworkStream stream, HttpProtocol.Request req, CancellationToken ct)
+    /// lazily on the first frame. The op ends when the client goes: a write throws, and a stream
+    /// that has nothing to write (it waits for a change) is cancelled by <see cref="WatchForCloseAsync"/>.
+    /// Without that each page load left its waiting streams' connections open, until
+    /// MaxConcurrentConnections was full and every request was refused.</summary>
+    private async Task HandleStreamAsync(NetworkStream stream, HttpProtocol.Request req, CancellationToken stopping)
+    {
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        CancellationToken ct = ended.Token;
+        Task watch = WatchForCloseAsync(stream, ended);
+        try { await WriteStreamAsync(stream, req, ct); }
+        finally
+        {
+            ended.Cancel();
+            await watch;
+        }
+    }
+
+    /// <summary>Cancels <paramref name="ended"/> when the client closes the connection. One connection
+    /// carries one request, so after its body the client sends nothing: a read ends only by the close.</summary>
+    private static async Task WatchForCloseAsync(NetworkStream stream, CancellationTokenSource ended)
+    {
+        byte[] ignored = new byte[64];
+        try { while (await stream.ReadAsync(ignored, ended.Token) > 0) { } }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { /* over, or reset by the client */ }
+        ended.Cancel();
+    }
+
+    private async Task WriteStreamAsync(NetworkStream stream, HttpProtocol.Request req, CancellationToken ct)
     {
         bool headerSent = false;
 

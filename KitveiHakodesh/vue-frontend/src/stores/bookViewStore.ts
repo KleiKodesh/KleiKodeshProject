@@ -141,6 +141,7 @@ export const useBookViewStore = defineStore('bookView', () => {
   })
   const toggleCommentaryPanelSignal = ref<{ count: number; slot: CommentarySlot }>({ count: 0, slot: 'bottom' })
   const openSearchSignal = ref<{ count: number }>({ count: 0 })
+  const findAgainSignal = ref<{ count: number; direction: 'forward' | 'backward' }>({ count: 0, direction: 'forward' })
   const toggleTocPanelSignal = ref<{ count: number }>({ count: 0 })
   const toggleSearchPanelSignal = ref<{ count: number }>({ count: 0 })
 
@@ -151,6 +152,11 @@ export const useBookViewStore = defineStore('bookView', () => {
 
   function openSearch() {
     openSearchSignal.value = { count: openSearchSignal.value.count + 1 }
+  }
+
+  /** Ctrl+G / F3 and Ctrl+Shift+G / Shift+F3: the next / previous match of the book's search. */
+  function findAgain(direction: 'forward' | 'backward') {
+    findAgainSignal.value = { count: findAgainSignal.value.count + 1, direction }
   }
 
   function toggleTocPanel() {
@@ -186,7 +192,7 @@ export const useBookViewStore = defineStore('bookView', () => {
   // in a book's dropdown pins it to that book and becomes the "last choice" for the rest.
   const cleanOptionsMap = ref<Map<string, number>>(new Map())
 
-  // Tab+book keys whose cleaning is paused (Ctrl+D): the text shows raw while the switches keep
+  // Tab+book keys whose cleaning is paused (Ctrl+Shift+D): the text shows raw while the switches keep
   // their choice. Session only - never saved, so a reopened book cleans again.
   const cleanPausedSet = ref<Set<string>>(new Set())
   const pauseKey = (tabId: string, bookId: number | null | undefined) => bookId == null ? `${tabId}:-` : zoomKey(tabId, bookId)
@@ -767,6 +773,8 @@ export const useBookViewStore = defineStore('bookView', () => {
     toggleCommentaryPanel,
     openSearchSignal,
     openSearch,
+    findAgainSignal,
+    findAgain,
     toggleTocPanelSignal,
     toggleTocPanel,
     toggleSearchPanelSignal,

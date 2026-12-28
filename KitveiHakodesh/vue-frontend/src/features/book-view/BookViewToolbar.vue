@@ -182,7 +182,7 @@ const wordLinkMarkersRef = ref<InstanceType<typeof BookViewWordLinkMarkersDropdo
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
 const fontSettingsRef = ref<InstanceType<typeof BookViewFontSettingsDropdown> | null>(null)
 
-/** Add a bookmark (the button, the "more" row, Ctrl+Shift+D): the page reads the point and
+/** Add a bookmark (the button, the "more" row, Ctrl+D): the page reads the point and
  *  opens the new-bookmark dropdown under this button (BookViewPage.createBookmark). */
 function createBookmark() {
   emit('addBookmark')
@@ -474,7 +474,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
   return items
 })
 
-/** Ctrl+D: pauses / resumes the cleaning (opens the options while no switch is on). */
+/** Ctrl+Shift+D: pauses / resumes the cleaning (opens the options while no switch is on). */
 function openCleanText() {
   cleanTextRef.value?.toggleCleaning()
 }

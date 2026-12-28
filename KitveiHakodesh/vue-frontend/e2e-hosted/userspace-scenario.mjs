@@ -4,7 +4,7 @@
  * --userspace: a FAT32 VHD as a removable drive. Its folder is added to the user-space catalog through the page's
  * "add a folder from this computer" button, then the drive is detached (greyed "not connected" root, files hidden),
  * attached again (files back), given another letter (paths follow) and detached again (remove works). The same folder
- * is then added to the user-space FTS only (index management tab): searchable while connected, "not connected" in
+ * is then added in the user-space FTS (index management tab), which also puts it back in the catalog: searchable while connected, "not connected" in
  * the panel when detached. Plus the Settings row "open setup" (a console copy serves; Release host only).
  *
  * --service-banner: the host with no service at all (nothing on its pipe, no exe to start): the banner, "Open setup"
@@ -254,7 +254,7 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
     return 'removed, stays removed after a reload'
   })
 
-  // ── user-space FTS only (not the catalog) ──
+  // ── added in user-space FTS: joins the catalog ──
   const panelText = () => textOf(page, '.folder-index-panel')
   async function openIndexPanel() {
     // the first time (no folder index yet) the panel asks where indexes are kept: answered as a user would, the
@@ -287,7 +287,7 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
     }
   }
 
-  await check('FTS only: add the VHD folder in "index management" (catalog untouched)', async () => {
+  await check('index management: add the VHD folder in "index management" (it joins the catalog)', async () => {
     vhd(`Mount-Vhd '${vhdPath}' R`, 'attach')
     await waitFor('R: mounted', async () => fs.existsSync(`R:\\${FOLDER}\\${NOTE_FILE}`), 30_000)
     await openIndexPanel()
@@ -299,11 +299,11 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
       return t.includes(FOLDER) && t.includes(filesText) ? t : false
     }, 120_000).catch(async (e) => { throw new Error(`${e.message}; panel: ${oneLine(await panelText(), 500)}`) })
     await freshUserSpace() // waits for the roots to be drawn
-    if ((await content()).includes(FOLDER) || JSON.stringify(await storedRoots()).includes(FOLDER)) throw new Error('the folder showed up in the catalog')
+    await waitFor('the indexed folder in the catalog', async () => (await content()).includes(FOLDER) && JSON.stringify(await storedRoots()).includes(FOLDER), 15_000)
     return `panel: ${oneLine(status, 200)}`
   })
 
-  await check('FTS only: the folder is searchable while connected', async () => {
+  await check('index management: the folder is searchable while connected', async () => {
     await openRoute(page, '/user-space-search', 'user space search')
     await waitFor('search page', () => page.evaluate(() => !!document.querySelector('.us-search-page')), 30_000)
     // the folder button asks for a folder (pickFolder): the seam answers with the VHD folder
@@ -324,12 +324,12 @@ async function userSpaceChecks({ page, check, waitFor, consoleErrors, hostReleas
       .catch(async (e) => { throw new Error(`${e.message}; panel: ${oneLine(await panelText(), 500)}`) })
     return oneLine(t, 200)
   }
-  await check(`FTS only: detached -> "not connected" in the panel (${lang})`, async () => {
+  await check(`index management: detached -> "not connected" in the panel (${lang})`, async () => {
     vhd(`Dismount-Vhd '${vhdPath}'`, 'detach')
     return expectPanelNotConnected(lang)
   })
   lang = lang === 'en' ? 'he' : 'en'
-  await check(`FTS only: same, other UI language (${lang})`, async () => {
+  await check(`index management: same, other UI language (${lang})`, async () => {
     await reloadInLanguage(page, waitFor, lang)
     return expectPanelNotConnected(lang)
   })

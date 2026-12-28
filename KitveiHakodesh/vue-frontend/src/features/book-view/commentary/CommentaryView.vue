@@ -159,6 +159,8 @@ const emit = defineEmits<{
   'toggle-search': []
   'toggle-detached': []
   'toggle-follows-book': []
+  /** Show the commentator being read as a whole book. */
+  'toggle-single': []
   'set-sync-mode': [mode: CommentarySyncMode]
   scroll: [scrollIndex: number, scrollOffset: number]
   /** The reader put this panel on a commentator (scrolled it there, or picked it). */
@@ -1120,6 +1122,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
           :filter-visible="props.filterVisible"
           :detached="props.detached"
           :follows-book="props.followsBook"
+          @toggle-single="emit('toggle-single')"
           @toggle-detached="emit('toggle-detached')"
           @toggle-follows-book="emit('toggle-follows-book')"
           :sync-mode="props.syncMode"
@@ -1382,7 +1385,7 @@ const { scrollbarTocTooltip, onScrollerMove } = useBookViewScrollbarTocTooltip(s
   color: var(--text-primary);
   text-align: justify;
 }
-/* Exact line spacing — see the long note in BookViewLinesContent.vue, including
+/* Exact line spacing — see the long note in BookViewLinesBase.vue, including
    why the attribute is matched via `html[...]` and never `:global()`. Same opt-in
    attribute drives the commentary column, so the two panes stay in step. */
 html[data-fixed-line-height='true'] .line {
@@ -1406,7 +1409,7 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
   line-height: 1;
 }
 /* Headings stay heavier than the body at every slider stop — see the matching rule
-   in BookViewLinesContent.vue for why this is 800 and not bold. */
+   in BookViewLinesBase.vue for why this is 800 and not bold. */
 .line :deep(h1),
 .line :deep(h2),
 .line :deep(h3),

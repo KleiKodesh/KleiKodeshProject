@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The clean-text dropdown button in the BookView toolbar (Ctrl+D pauses / resumes the cleaning;
+ * The clean-text dropdown button in the BookView toolbar (Ctrl+Shift+D pauses / resumes the cleaning;
  * while paused an "Enable cleaning" row tops the list): five toggle switches,
  * each cleaning on its own - nikkud, teamim, remove all punctuation, remove only modern
  * punctuation (with the dibbur hamatchil dash), quotes. No switch on = nothing cleaned.
@@ -22,7 +22,7 @@ const { t } = useI18n()
 const dropdownRef = ref<InstanceType<typeof ToolbarSplitDropdown> | null>(null)
 // This book's own choice (global last choice in FastDocView); saved with the book's position.
 const { cleanTextOptions, paused, removeAll, removeModern, removeQuotes, toggleFlag, toggleAll, toggleModern, toggleQuotes } = useCleanTextChoices()
-/** Cleaning in force: some switch on and not paused (Ctrl+D). Drives the button's colour and icon. */
+/** Cleaning in force: some switch on and not paused (Ctrl+Shift+D). Drives the button's colour and icon. */
 const cleaningActive = computed(() => cleanTextOptions.value !== 0 && !paused.value)
 
 /**
@@ -32,7 +32,7 @@ const cleaningActive = computed(() => cleanTextOptions.value !== 0 && !paused.va
 function moreMenuRow() {
   const items: ContextMenuLeafItem[] = [
     ...(paused.value && cleanTextOptions.value !== 0
-      ? [{ label: t('bookView.toolbar.cleanResume'), shortcut: 'Ctrl+D', action: resume }]
+      ? [{ label: t('bookView.toolbar.cleanResume'), shortcut: 'Ctrl+Shift+D', action: resume }]
       : []),
     { type: 'checkbox', label: t('bookView.toolbar.cleanMenuNikkud'), checked: (cleanTextOptions.value & CLEAN_TEXT.NIKKUD) !== 0, disabled: paused.value, onChange: () => toggleFlag(CLEAN_TEXT.NIKKUD) },
     { type: 'checkbox', label: t('bookView.toolbar.cleanMenuTeamim'), checked: (cleanTextOptions.value & CLEAN_TEXT.TEAMIM) !== 0, disabled: paused.value, onChange: () => toggleFlag(CLEAN_TEXT.TEAMIM) },
@@ -50,7 +50,7 @@ function resume() {
   paused.value = false
 }
 /**
- * Ctrl+D: pauses the cleaning the switches set (text shows raw, switches keep their choice; session
+ * Ctrl+Shift+D: pauses the cleaning the switches set (text shows raw, switches keep their choice; session
  * only), or resumes it. With no switch on there is nothing to pause, so the options open instead.
  */
 function toggleCleaning() {
@@ -66,7 +66,7 @@ defineExpose({ moreMenuRow, toggleCleaning, open: toggleDropdown })
     class="clean-text-combo"
     single
     :active="cleaningActive"
-    :main-title="`${$t('bookView.toolbar.cleanTextOptions')} (Ctrl+D)`"
+    :main-title="`${$t('bookView.toolbar.cleanTextOptions')} (Ctrl+Shift+D)`"
     :options-title="$t('bookView.toolbar.cleanTextOptions')"
     @toggle="toggleDropdown()"
   >
@@ -77,7 +77,7 @@ defineExpose({ moreMenuRow, toggleCleaning, open: toggleDropdown })
     </template>
     <template #label>{{ $t('bookView.toolbar.cleanText') }}</template>
     <button v-if="paused && cleanTextOptions !== 0" type="button" class="option-row resume-row" @click="resume">
-      <span class="option-label">{{ $t('bookView.toolbar.cleanResume') }} (Ctrl+D)</span>
+      <span class="option-label">{{ $t('bookView.toolbar.cleanResume') }} (Ctrl+Shift+D)</span>
     </button>
     <label class="option-row">
       <input type="checkbox" role="switch" class="switch" :checked="(cleanTextOptions & CLEAN_TEXT.NIKKUD) !== 0" :disabled="paused" @change="toggleFlag(CLEAN_TEXT.NIKKUD)" />

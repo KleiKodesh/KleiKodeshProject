@@ -36,30 +36,35 @@ describe('fullTextSearchFilterTree', () => {
     expect(folderOff.get(1)).toEqual({ checked: false, indet: true })
     const allOn = categoryCheckStates(roots(), new Set(), new Set(['a', 'b']), new Set())
     expect(allOn.get(1)).toEqual({ checked: true, indet: false })
+    const partial = categoryCheckStates(roots(), new Set(), new Set(['a', 'b']), new Set(), new Set([3]))
+    expect(partial.get(3)).toEqual({ checked: false, indet: true })
+    expect(partial.get(1)).toEqual({ checked: false, indet: true })
   })
 
-  it('lists rows in tree order, hiding what has no results after a search', () => {
+  it('lists every row in tree order, and keeps the row objects', () => {
     const roots = tree()
-    const counts = new Map([[10, 2], [12, 5]])
     const build = createFilterTreeRows()
-    const all = build(roots, false, counts, categoryResultTotals(roots, counts))
+    const all = build(roots)
     expect(all.map((r) => r.text)).toEqual(['c1', 'c2', 'b10', 'b11', 'b12', 'c3', 'b13'])
-    expect(expandableCategoryRowIds(all)).toHaveLength(3)
-    const searched = build(roots, true, counts, categoryResultTotals(roots, counts))
-    expect(searched.map((r) => r.text)).toEqual(['c1', 'c2', 'b10', 'b12'])
     // Same rows keep their objects, so TreeView sees the change as spans.
-    expect(searched[0]).toBe(all[0])
-    expect(searched[2]).toBe(all[2])
+    const again = build(roots)
+    all.forEach((row, i) => expect(again[i]).toBe(row))
     // A book row carries the folder it is filed in.
     const b10 = all[2]!.item
     expect(b10.kind === 'book' && b10.parent.id).toBe(2)
   })
 
+  it('"expand all" opens only the categories with results', () => {
+    const roots = tree()
+    const rows = createFilterTreeRows()(roots)
+    const ids = expandableCategoryRowIds(rows, categoryResultTotals(roots, new Map([[10, 2]])))
+    expect(rows.filter((r) => ids.includes(r.id)).map((r) => r.text)).toEqual(['c1', 'c2'])
+  })
+
   it('leaves lazily titled book rows without text, and opens folders known to hold books', () => {
     const lazyFolder = { id: 4, title: 'c4', children: [], books: [], bookCount: 3 } as unknown as CategoryNode
     const roots = [...tree(), lazyFolder]
-    const counts = new Map<number, number>()
-    const rows = createFilterTreeRows()(roots, false, counts, categoryResultTotals(roots, counts), false)
+    const rows = createFilterTreeRows()(roots, false)
     expect(rows.map((r) => r.text)).toEqual(['c1', 'c2', '', '', '', 'c3', '', 'c4'])
     expect(rows[rows.length - 1]!.hasChildren).toBe(true)
   })

@@ -49,6 +49,31 @@ export async function runViewSwitch({ page, check, waitFor, root, log }) {
     return `${(await state()).blockCount} blocks`
   }, 300_000)
 
+  await check('view switch: Left / Right turn the pages of a document read in the Pages view', async () => {
+    /** The number of the first page showing at the top of the view. */
+    const pageShown = () => page.evaluate(() => {
+      const pages = [...document.querySelectorAll('.windowed-scroller .paged-page')], top = pages[0]?.closest('.windowed-scroller').getBoundingClientRect().top
+      const shown = pages.filter((one) => one.getBoundingClientRect().bottom > top + 30).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]
+      return shown ? parseInt(shown.dataset.number, 10) : null
+    })
+    const at = (wanted) => waitFor(`page ${wanted}`, async () => (await pageShown()) === wanted, 10_000).catch(async () => { throw new Error(`page ${await pageShown()} shown, not ${wanted}`) })
+    const press = async (key, wanted) => { await page.keyboard.press(key); await at(wanted) }
+    await page.evaluate(() => { document.activeElement?.blur(); return window.__fastDocViewTest.scrollToBlock(0) })
+    await at(1)
+    // the first pages are laid out one after another: there is no page 2 to turn to before
+    await waitFor('more pages', () => page.evaluate(() => { const view = document.querySelector('.paged-page')?.closest('.windowed-scroller-viewport'); return !!view && view.scrollHeight > view.clientHeight * 3 }), 30_000)
+    // nothing focused, then the pages clicked; Left is the next page
+    await press('ArrowLeft', 2)
+    // by its place on the screen: a click on an element would scroll to it first
+    const box = await page.locator('.paged-view-scroll').boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await at(2)
+    await press('ArrowLeft', 3)
+    await press('ArrowRight', 2)
+    await press('ArrowRight', 1)
+    return 'pages 1, 2, 3, 2, 1'
+  }, 120_000)
+
   await check('view switch: Pages to continuous while the pages are laid out leaves no blank rows', async () => {
     const { blockCount } = await state()
     const faults = []

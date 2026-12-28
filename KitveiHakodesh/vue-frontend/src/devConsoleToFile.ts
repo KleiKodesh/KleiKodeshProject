@@ -5,11 +5,15 @@
  */
 const LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const
 
+/** Binary data as its size: a page picture written out as numbers was 17 MB of text and held the page up for 2 s. */
+const withoutBytes = (_key: string, value: unknown) =>
+  value instanceof ArrayBuffer || ArrayBuffer.isView(value) ? `${value.byteLength} bytes` : value
+
 function format(value: unknown): string {
   if (typeof value === 'string') return value
   if (value instanceof Error) return `${value.name}: ${value.message}\n${value.stack ?? ''}`
   if (value instanceof Element) return `<${value.tagName.toLowerCase()} class="${value.className}">`
-  try { return JSON.stringify(value) } catch { return String(value) }
+  try { return JSON.stringify(value, withoutBytes) } catch { return String(value) }
 }
 
 export function forwardConsoleToFile(): void {

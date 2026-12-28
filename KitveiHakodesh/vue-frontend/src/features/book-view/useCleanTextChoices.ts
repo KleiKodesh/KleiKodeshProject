@@ -10,7 +10,7 @@ import { ALL_PUNCTUATION, MODERN_PUNCTUATION, PUNCTUATION_MASK, QUOTES_MASK, QUO
  * quotes. Shared by the toolbar's clean-text combo and the display-settings bar. Call it in setup.
  */
 export function useCleanTextChoices() {
-  // The switches show the saved choice even while the cleaning is paused (Ctrl+D).
+  // The switches show the saved choice even while the cleaning is paused (Ctrl+Shift+D).
   const { savedOptions: cleanTextOptions, paused } = useBookCleanTextSwitches()
 
   /** Punctuation bits other than quotes - what picks "all" vs "modern only". */

@@ -672,7 +672,7 @@ export function useCommentaryCopy(
     copyOptionsSubmenu(onCopy, onPasteIntoWord, true),
     // The icon row, in this order.
     annotationRow,
-    // No Ctrl+Shift+D label: that key bookmarks the base book, not the commentary.
+    // No Ctrl+D label: that key bookmarks the base book, not the commentary.
     ...(onCreateBookmark ? [{ label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: onCreateBookmark }] : []),
     addNoteRow,
     ...(onOpenCommentaryBook ? [{ label: t('bookView.commentary.openThisBook'), icon: IconBookOpen20Regular, action: onOpenCommentaryBook }] : []),

@@ -46,13 +46,14 @@ export interface CategoryCheckState {
  * The tri-state box of every category: its subtree's books plus its own computer files
  * (a computer folder's files count only once it has been opened). A computer folder not
  * opened yet has nothing to count: its own checked state stands (any unloaded folder when
- * `uncheckedFolderIds` is passed).
+ * `uncheckedFolderIds` is passed), partial when it is in `partialFolderIds` (something inside it is unchecked).
  */
 export function categoryCheckStates(
   roots: readonly CategoryNode[],
   checkedBookIds: ReadonlySet<number>,
   checkedFilePaths?: ReadonlySet<string>,
   uncheckedFolderIds?: ReadonlySet<number>,
+  partialFolderIds?: ReadonlySet<number>,
 ): Map<number, CategoryCheckState> {
   const states = new Map<number, CategoryCheckState>()
   // Counts books, files AND unopened folders (one item each, by their own box), so a file
@@ -74,6 +75,10 @@ export function categoryCheckStates(
     // only computer folders do.
     if ((node.files !== undefined || uncheckedFolderIds !== undefined) && items === 0) {
       const checked = !uncheckedFolderIds?.has(node.id)
+      if (checked && partialFolderIds?.has(node.id)) {
+        states.set(node.id, { checked: false, indet: true })
+        return { items: 2, checkedItems: 1 }   // some of it: every folder above is partial too
+      }
       states.set(node.id, { checked, indet: false })
       return { items: 1, checkedItems: checked ? 1 : 0 }
     }
@@ -87,9 +92,11 @@ export function categoryCheckStates(
   return states
 }
 
-/** Every category with something to reveal - what "expand all" opens. */
-export function expandableCategoryRowIds(rows: readonly FilterTreeRow[]): number[] {
-  return rows.filter((row) => row.item.kind === 'category' && row.hasChildren).map((row) => row.id)
+/** The categories with results - what "expand all" opens after a search. */
+export function expandableCategoryRowIds(rows: readonly FilterTreeRow[], totals: ReadonlyMap<number, number>): number[] {
+  return rows
+    .filter((row) => row.item.kind === 'category' && row.hasChildren && (totals.get(row.item.category.id) ?? 0) > 0)
+    .map((row) => row.id)
 }
 
 /**
@@ -113,27 +120,22 @@ export function createFilterTreeRows() {
   }
 
   /**
-   * After a search, only categories and books with results are shown. Every node is
-   * listed, collapsed or not (TreeView shows what its expanded ancestors reveal).
+   * Every node is listed, with results or without (the filter never hides what can be checked;
+   * the rows only show counts), collapsed or not (TreeView shows what its expanded ancestors reveal).
    */
   return function build(
     roots: readonly CategoryNode[],
-    hasSearched: boolean,
-    resultCounts: ReadonlyMap<number, number>,
-    totals: ReadonlyMap<number, number>,
     /** False for lazily titled books (summaryBook rows): the row reads the title when drawn, so only drawn rows fetch it. */
     bookTitlesInText = true,
   ): FilterTreeRow[] {
     const rows: FilterTreeRow[] = []
     const visit = (node: CategoryNode, parentId: number | null, level: number) => {
-      if (hasSearched && !((totals.get(node.id) ?? 0) > 0)) return
       // `files` is set on every computer folder, loaded or not: it can always be opened.
       const hasChildren = node.children.length > 0 || node.books.length > 0 || node.files !== undefined || (node.bookCount ?? 0) > 0
       const own = row(`c${node.id}`, parentId, level, hasChildren, node.title, { kind: 'category', category: node })
       rows.push(own)
       for (const child of node.children) visit(child, own.id, level + 1)
       for (const book of node.books) {
-        if (hasSearched && !resultCounts.get(book.id)) continue
         rows.push(row(`b${node.id}/${book.id}`, own.id, level + 1, false, bookTitlesInText ? book.title : '', { kind: 'book', book, parent: node }))
       }
       for (const file of node.files ?? []) {
