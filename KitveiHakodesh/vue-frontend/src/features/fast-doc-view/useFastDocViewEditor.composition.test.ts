@@ -176,7 +176,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   const session = {
     filePath: 'x.docx', edit,
     // an Enter or a join the page draws: the texts are this view's at once
-    drawLocally: vi.fn((first: number, _was: number, now: [number, string][]) => {
+    drawLocally: vi.fn((first: number, _was: number, _now: number, now: [number, string][]) => {
       const isSplit = now.length > 1
       const was = file.splice(first, isSplit ? 1 : file.length - count.value + 1, ...now.map(([, text]) => text))
       drawn0.push({ first, was, now: now.length })

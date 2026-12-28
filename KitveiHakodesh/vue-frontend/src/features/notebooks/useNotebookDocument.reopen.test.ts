@@ -232,7 +232,7 @@ describe('the file saved by another program, and an edit over text chosen before
       const t = await open(`Enter drawn ${!texts}`)
       savedOutside()
       service.newTexts = texts
-      t.notebook.drawLocally(0, 1, [[0, 'o'], [1, 'ne']])
+      t.notebook.drawLocally(0, 1, 2, [[0, 'o'], [1, 'ne']])
       const made = t.notebook.edit({ action: 'split', block: 0, offset: 1 }, {})
       if (texts) await expect(made).rejects.toThrow(FastDocViewTextChanged)
       else await made
@@ -241,6 +241,16 @@ describe('the file saved by another program, and an edit over text chosen before
       stop = null
       Object.assign(service, { texts: ['one', 'two', 'three'], newTexts: null, edits: [] })
     }
+  })
+  it('an Enter and a join drawn here: the texts beside them stay known under their new numbers, the rest is asked again', async () => {
+    Object.assign(service, { texts: ['one', 'two', 'three', 'four', 'five'] })
+    const t = await open('texts beside')
+    for (const block of [0, 1, 2, 3, 4]) await t.notebook.paragraphText(block)
+    const known = (count: number) => Array.from({ length: count }, (_, block) => t.notebook.knownText(block))
+    t.notebook.drawLocally(2, 1, 2, [[2, 'th'], [3, 'ree']])
+    expect(known(6)).toEqual([undefined, 'two', 'th', 'ree', 'four', undefined])
+    t.notebook.drawLocally(1, 2, 1, [[1, 'twoth']])
+    expect(known(5)).toEqual([undefined, 'twoth', 'ree', undefined, undefined])
   })
   it('a letter typed before another call opened the file again', async () => {
     const t = await open('another call')

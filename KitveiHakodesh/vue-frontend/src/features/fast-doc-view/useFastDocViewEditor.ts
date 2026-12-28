@@ -1794,7 +1794,7 @@ export function useFastDocViewEditor(options: {
       const halves = splitDrawnParagraph(firstElement, start.offset)
       if (!halves) return false
       fastDocument.drawLocally(first, first, [{ kind: 'paragraph', html: halves[0] }, { kind: 'paragraph', html: halves[1] }])
-      session.drawLocally(first, 1, [[first, firstText.slice(0, start.offset)], [first + 1, firstText.slice(start.offset)]])
+      session.drawLocally(first, 1, 2, [[first, firstText.slice(0, start.offset)], [first + 1, firstText.slice(start.offset)]])
       action = { action: 'split', block: first, offset: start.offset }
       caret = { block: first + 1, offset: 0 }
     } else {
@@ -1810,7 +1810,7 @@ export function useFastDocViewEditor(options: {
       // the join's extent counted before the page draws it (its count then has one block less)
       joinLast = second
       fastDocument.drawLocally(first, second, [{ kind: 'paragraph', html: joined }, ...between])
-      session.drawLocally(first, 1, [[first, firstText + secondText]])
+      session.drawLocally(first, second - first + 1, 1 + between.length, [[first, firstText + secondText]])
       action = { action: 'join', block: first }
       caret = { block: first, offset: firstText.length }
       joinedAt = { block: second, offset: firstText.length }
@@ -1857,7 +1857,7 @@ export function useFastDocViewEditor(options: {
     if (html === null) return false
     lastTyping = null
     fastDocument.drawLocally(start.block, end.block, [{ kind: 'paragraph', html }])
-    session.drawLocally(start.block, end.block - start.block + 1, [[start.block, startText.slice(0, start.offset) + endText.slice(end.offset)]])
+    session.drawLocally(start.block, end.block - start.block + 1, 1, [[start.block, startText.slice(0, start.offset) + endText.slice(end.offset)]])
     caretAfterDrawnEdit(start)
     sendDrawn({ action: 'replace', block: start.block, offset: start.offset, endBlock: end.block, endOffset: end.offset, lines: [''], ofSelection: true })
     return true
@@ -2088,12 +2088,35 @@ export function useFastDocViewEditor(options: {
       readSelectionEnds(range)
       isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
     }
-    // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
-    if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined
-        && fastDocument.isBlockFresh(places[0].block) && isTextKind(kindAt(places[0].block)))
-      // only for a fresh block: a stale drawing's kind (a whole redraw under way) may name a block that is no paragraph
-      // now, which the service refuses. Best effort (the first key reads it anyway): a failure is a warning
-      void session.paragraphText(places[0].block).catch((error) => isEditRefused(error) || console.warn('[FastDocView] reading the caret\'s paragraph ahead failed', error))
+    if (places) knowTextsAhead(places)
+  }
+  /**
+   * The texts the next key needs, fetched ahead so that the page draws it at once: the caret's paragraph, the one Backspace or Delete joins it with, or both ends of a
+   * selection. VS Code's model holds every line (cursorMoveOperations.ts leftPosition, which a delete at a line's start goes by, asks it for the line before).
+   */
+  function knowTextsAhead([start, end]: [Place, Place]): void {
+    // only of a fresh block: a stale drawing's kind (a whole redraw under way) may name a block that is no paragraph
+    // now, which the service refuses. Best effort (the first key reads it anyway): a failure is a warning
+    const know = async (block: number, isText: (kind: string | undefined) => boolean): Promise<string | undefined> => {
+      if (block < 0 || block >= count() || !isText(kindAt(block)) || !fastDocument.isBlockFresh(block)) return
+      try { return session.knownText(block) ?? await session.paragraphText(block) } catch (error) {
+        if (!isEditRefused(error)) console.warn('[FastDocView] reading a paragraph of the selection ahead failed', error)
+      }
+    }
+    const isParagraph = (kind: string | undefined) => kind === 'paragraph'
+    if (start.block !== end.block) {
+      void know(start.block, isParagraph)
+      void know(end.block, isParagraph)
+      return
+    }
+    if (start.offset === 0 && end.offset === 0) void know(previousParagraph(start.block), isParagraph)
+    const moves = caretMoves
+    void know(start.block, isTextKind).then((text) => {
+      if (text === undefined || end.offset !== text.length || caretMoves !== moves || !samePlace(start, end)) return
+      let next = end.block + 1
+      while (kindAt(next) === 'other') next++
+      void know(next, isParagraph)
+    })
   }
   /** The DOM selection as the editor's own was drawn (selectPlaces, selectVirtual). */
   let drawnSelection: StaticRange | null = null

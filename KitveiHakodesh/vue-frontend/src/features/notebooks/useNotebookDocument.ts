@@ -673,11 +673,17 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // each view fetches the change itself (the copy tells it, windowed); its typing not sent goes first
     for (const view of caughtUp(targets)) view.beforeRedraw()
   }
-  /** `view` drew an Enter or a join itself (in its own blocks): `texts` are the paragraph texts it now knows, by block. */
-  function drawLocally(view: NotebookView, first: number, removed: number, texts: [number, string][]): void {
-    editTrail('drawn locally', () => ({ first, removed, texts }))
+  /**
+   * `view` drew an Enter, a join or a delete over paragraphs itself (in its own blocks): the `removed` blocks from `first` became `added`, and `texts` are the
+   * paragraph texts it now knows there, by block. The texts of the paragraphs beside them stay known, so the next key can join with one of them at once.
+   */
+  function drawLocally(view: NotebookView, first: number, removed: number, added: number, texts: [number, string][]): void {
+    editTrail('drawn locally', () => ({ first, removed, added, texts }))
+    const before = paragraphTexts.get(first - 1), after = paragraphTexts.get(first + removed)
     paragraphTexts.clear()
     if (othersAhead(view)) return      // (as in edit)
+    if (before !== undefined) paragraphTexts.set(first - 1, before)
+    if (after !== undefined) paragraphTexts.set(first + added, after)
     for (const [index, text] of texts) paragraphTexts.set(index, text)
   }
 
@@ -1363,8 +1369,8 @@ export function useNotebookDocument() {
     isLoading: computed(() => shared.value?.isLoading.value ?? false),
     load, close,
     edit: (action: FastDocViewEditAction, drawn?: NotebookDrawnEdit, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null) => current().edit(view, action, drawn, madeBy, atTurn),
-    drawLocally: (first: number, removed: number, texts: [number, string][]) =>
-      current().drawLocally(view, first, removed, texts),
+    drawLocally: (first: number, removed: number, added: number, texts: [number, string][]) =>
+      current().drawLocally(view, first, removed, added, texts),
     isSaved: () => shared.value?.isSaved() ?? true,
     /** A replace is asked for and not over: what is asked after it waits. */
     isReplacing: () => shared.value?.isReplacing() ?? false,
