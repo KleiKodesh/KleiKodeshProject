@@ -30,7 +30,7 @@ import { logged } from '@/utils/errorLog'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { hasTooManyCells, htmlToPasteBlocks, htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pastedBlocks, pastedTable, pasteParagraphLines, pasteTableOf, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
+import { htmlToPasteBlocks, htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pastedBlocks, pastedTable, pasteParagraphLines, pasteTableOf, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
 import { pastedTextLines } from './fastDocViewPasteText'
 import type { FastDocViewPastedTables } from './fastDocViewEditing'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
@@ -95,8 +95,8 @@ export function useFastDocViewClipboard(options: {
   function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables; isAll?: boolean; isTooBig?: boolean } {
     if (option === 'textOnly' || !content.html) return { lines: pastedTextLines(content.text) }
     const copied = new hostWindow.DOMParser().parseFromString(content.html, 'text/html')
-    const isTooBig = hasTooManyCells(copied)
-    const parsed = htmlToPasteParagraphs(copied), blocks = isTooBig ? null : htmlToPasteBlocks(copied), cells = blocks && pasteTableOf(copied, blocks)
+    const read = htmlToPasteBlocks(copied), isTooBig = read === 'tooBig'
+    const parsed = htmlToPasteParagraphs(copied), blocks = isTooBig ? null : read, cells = blocks && pasteTableOf(copied, blocks)
     const tables = blocks ? { tables: { blocks: () => pastedBlocks(blocks, option), ...(cells && { cells: () => pastedTable(cells.table, option) }) }, isAll: cells?.isAll } : {}
     if (parsed.length === 0) return { lines: pastedTextLines(content.text), ...tables }
     return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option), ...tables, isTooBig }

@@ -111,7 +111,7 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
  * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`. The reason (data `reason`, FastDocView's DocxEditRefusal)
  * is the place's: Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), StyleName (a name taken, or no style's name),
  * NotRectangle and TooManyColumns (table cells), Lists (a damaged numbering part), Other; or the document's, which takes no edit anywhere: ChangedOutside (a big file changed
- * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB). Data `block`: refusedBlock.
+ * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB); or TooMuchPasted (text of too many lines over table cells). Data `block`: refusedBlock.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED

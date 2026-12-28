@@ -217,6 +217,7 @@
     "changedOutsideKept": "The file was changed on disk while it was being edited, so nothing more can be edited here. Your unsaved changes are kept in {path}, and their text can be saved to a new file.",
     "indexing": "The document is still being opened. Try again in a moment.",
     "waitingEdits": "Unsaved changes of another version of this file are waiting. Recover or discard them first.",
+    "tooMuchPasted": "The copied text is too long to paste into each of the selected cells. Nothing was pasted.",
     "findNotRead": "This expression cannot be searched here. Nothing was changed.",
     "tooBig": "The document is too big for this change (over 2 GB)."
   },

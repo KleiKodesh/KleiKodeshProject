@@ -96,7 +96,7 @@ span.a2 {mso-style-name:"char";color:#00B050;}
 })
 
 describe('pasteTableOf', () => {
-  const tableIn = (document: Document) => { const blocks = htmlToPasteBlocks(document); return blocks && pasteTableOf(document, blocks) }
+  const tableIn = (document: Document) => { const blocks = htmlToPasteBlocks(document); return blocks && blocks !== 'tooBig' ? pasteTableOf(document, blocks) : null }
   const read = (html: string) => tableIn(new DOMParser().parseFromString(html, 'text/html'))
   /** Rows by /, cells by |, paragraphs by commas, a table in braces; [2] over two columns, ^ covered from above, <1 columns left out before. */
   const short = ({ rows }: PasteTable): string => rows.map(({ before, cells }) => (before ? `<${before} ` : '') + cells.map(({ span, isCovered, content }) =>
@@ -112,7 +112,8 @@ describe('pasteTableOf', () => {
     ['head, body and foot, in the order drawn', '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>b</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>', 'h/b/f'],
     ['a table in a cell, between its paragraphs', '<table><tr><td><p>a</p><table><tr><td>x</td><td>y</td></tr></table><p>b</p></td></tr></table>', 'a,{x|y},b'],
     ['in divs, past styles and comments', '<html><head><style>td{color:red}</style></head><body><!--StartFragment--><style>p{}</style>\n<div dir=rtl><div><table><tr><td>a</td></tr></table></div></div><!--EndFragment--></body></html>', 'a'],
-    ['a cell to the end of its part of the table (rowspan 0), and none past it', '<table><thead><tr><th rowspan=0>h</th><th>i</th></tr><tr><th>j</th></tr></thead><tbody><tr><td rowspan=9>a</td><td>b</td></tr><tr><td>c</td></tr></tbody><tfoot><tr><td>f</td><td>g</td></tr></tfoot></table>', 'h|i/^|j/a|b/^|c/f|g'],
+    ['a cell to the end of its thead, tbody or tfoot (rowspan 0), one of more rows on past it', '<table><thead><tr><th rowspan=0>h</th><th>i</th></tr><tr><th>j</th></tr></thead><tbody><tr><td rowspan=9>a</td><td>b</td></tr><tr><td>c</td></tr></tbody><tfoot><tr><td>f</td><td>g</td></tr></tfoot></table>', 'h|i/^|j/a|b/^|c/^|f|g'],
+    ['a header cell merged down into the body', '<table><thead><tr><th rowspan=2>H1</th><th>H2</th><th>H3</th></tr></thead><tbody><tr><td>b2</td><td>b3</td></tr><tr><td>c1</td><td>c2</td><td>c3</td></tr></tbody></table>', 'H1|H2|H3/^|b2|b3/c1|c2|c3'],
   ] as const) it(name, () => { expect(tableOf(html)).toBe(wanted) })
 
   it('widths no table has are cut to the widest one, or are none', () => {
@@ -133,10 +134,10 @@ describe('pasteTableOf', () => {
 
   it('many rows', () => {
     const document = new DOMParser().parseFromString('<table><tbody><tr><td>a</td></tr></tbody></table>', 'text/html'), body = document.querySelector('tbody')!
-    const rows = Array.from({ length: 130_000 }, () => ({ parentElement: body, cells: [], hasAttribute: () => false, getAttribute: () => null, tagName: 'TR' }))
+    const rows = Array.from({ length: 99_999 }, () => ({ parentElement: body, cells: [], hasAttribute: () => false, getAttribute: () => null, tagName: 'TR' }))
     Object.defineProperty(document.querySelector('table')!, 'rows', { value: [...rows, document.querySelector('tr')!] })
     expect(read('')).toBeNull()
-    expect(tableIn(document)!.table.rows).toHaveLength(130_001)
+    expect(tableIn(document)!.table.rows).toHaveLength(100_000)
   })
 
   it('null where it does not begin with a table', () => {
@@ -167,7 +168,8 @@ describe('pasteTableOf', () => {
 
 describe('htmlToPasteBlocks', () => {
   const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html')
-  const short = (html: string) => htmlToPasteBlocks(parse(html))?.map((one) => 'rows' in one ? `{${one.rows.map((row) => row.cells.map((cell) => cell.content.map((part) => 'rows' in part ? '{}' : part.runs.map((run) => run.text).join('')).join()).join('|')).join('/')}}` : one.runs.map((run) => run.text).join('')).join(' ')
+  const read = (html: string) => { const blocks = htmlToPasteBlocks(parse(html)); if (blocks === 'tooBig') throw new Error('too big'); return blocks }
+  const short = (html: string) => read(html)?.map((one) => 'rows' in one ? `{${one.rows.map((row) => row.cells.map((cell) => cell.content.map((part) => 'rows' in part ? '{}' : part.runs.map((run) => run.text).join('')).join()).join('|')).join('/')}}` : one.runs.map((run) => run.text).join('')).join(' ')
   const T = '<table><tr><td>a</td><td>b</td></tr></table>'
   for (const [name, html, wanted] of [
     ['a table', T, '{a|b}'],
@@ -182,7 +184,7 @@ describe('htmlToPasteBlocks', () => {
 
   /** What is sent of the first table: its w:tblPr, its columns, and each row's w:trPr and cells' w:tcPr. */
   const looks = (html: string, option: 'keepSource' | 'merge' = 'keepSource') => {
-    const { table } = pastedBlocks(htmlToPasteBlocks(parse(html))!, option).find((one) => 'table' in one) as { table: FastDocViewPastedTable }
+    const { table } = pastedBlocks(read(html)!, option).find((one) => 'table' in one) as { table: FastDocViewPastedTable }
     const lookOf = ({ look }: { look?: number }) => look === undefined ? undefined : table.looks![look]
     return { table: table.properties, widths: table.widths, styles: table.styles, rows: table.rows.map(lookOf), cells: table.rows.flatMap((row) => row.cells.map(lookOf)) }
   }
@@ -193,7 +195,7 @@ describe('htmlToPasteBlocks', () => {
   })
   it('a style goes once', () => {
     const one = `<table data-word-properties="<w:tblPr></w:tblPr>" data-word-styles='<w:style w:styleId="A"/>'><tr><td>a</td></tr></table>`
-    expect(pastedBlocks(htmlToPasteBlocks(parse(`${one}<p>m</p>${one}`))!, 'keepSource').map((block) => 'table' in block ? (block.table as { styles?: string[] }).styles?.length ?? 0 : '-')).toEqual([1, '-', 0])
+    expect(pastedBlocks(read(`${one}<p>m</p>${one}`)!, 'keepSource').map((block) => 'table' in block ? (block.table as { styles?: string[] }).styles?.length ?? 0 : '-')).toEqual([1, '-', 0])
   })
   it('of Word: its style by its name, the direction, widths, heights, borders, what differs from the table\'s margins', () => {
     const got = looks(`<html><head><style>table.MsoTable15Grid4Accent1 {mso-style-name:"Grid Table 4 - Accent 1"; mso-style-priority:49;}</style></head><body><div align=center><table class=MsoTable15Grid4Accent1 dir=rtl border=1 cellspacing=0 cellpadding=0 style='border-collapse:collapse;border:none;mso-border-alt:solid #45B0E1 .5pt;mso-yfti-tbllook:1184;mso-padding-alt:0in 5.4pt 0in 5.4pt'>
@@ -217,12 +219,12 @@ describe('htmlToPasteBlocks', () => {
     expect(got.cells[1]).toContain('<w:vAlign w:val="center"/>')
   })
   it('each look goes once', () => {
-    const { table } = pastedBlocks(htmlToPasteBlocks(parse('<table>' + '<tr height=20><td width=10>a</td><td width=20>b</td><td width=10>c</td></tr>'.repeat(3) + '</table>'))!, 'keepSource')[0] as { table: FastDocViewPastedTable }
+    const { table } = pastedBlocks(read(('<table>' + '<tr height=20><td width=10>a</td><td width=20>b</td><td width=10>c</td></tr>'.repeat(3) + '</table>'))!, 'keepSource')[0] as { table: FastDocViewPastedTable }
     expect(table.looks).toHaveLength(3)
     expect(table.rows.map((row) => [row.look, ...row.cells.map((cell) => cell.look)])).toEqual(Array(3).fill([0, 1, 2, 1]))
   })
   it('the same cell in rows of another look: its text is that row\'s', () => {
-    const { table } = pastedBlocks(htmlToPasteBlocks(parse('<table><tr style="color:red"><td width=10>a</td></tr><tr><td width=10>b</td></tr></table>'))!, 'keepSource')[0] as { table: FastDocViewPastedTable }
+    const { table } = pastedBlocks(read(('<table><tr style="color:red"><td width=10>a</td></tr><tr><td width=10>b</td></tr></table>'))!, 'keepSource')[0] as { table: FastDocViewPastedTable }
     expect(table.rows.map((row) => row.cells[0]!.content.map((one) => 'paragraph' in one && one.paragraph.runs[0]!.color))).toEqual([['FF0000'], [undefined]])
   })
   it('no borders: none; a name is text', () => {

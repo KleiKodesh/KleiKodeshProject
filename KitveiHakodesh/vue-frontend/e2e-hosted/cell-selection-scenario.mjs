@@ -12,7 +12,9 @@ const CASES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..'
 const KEYS = { right: 'Shift+ArrowRight', left: 'Shift+ArrowLeft', down: 'Shift+ArrowDown', up: 'Shift+ArrowUp', home: 'Shift+Home', end: 'Shift+End', 'word-right': 'Control+Shift+ArrowRight', 'word-left': 'Control+Shift+ArrowLeft', all: 'Control+a' }
 const BIG_ROWS = 20_000
 /** The page's messages about a paste, in the rig's language (i18n he). */
-const TOASTS = { 'too big': 'הודבק הטקסט שלה', 'no columns': 'אין להם עמודות בטבלה', 'without the text': 'בלי הטקסט שאחריה' }
+const TOASTS = { 'too big': 'הודבק הטקסט שלה', 'over cells': 'דבר לא הודבק', 'no columns': 'אין להם עמודות בטבלה', 'without the text': 'בלי הטקסט שאחריה' }
+/** What a window is told of letters it typed where another window's undo changed the text meanwhile: that, and that they were not written. */
+const TEXT_CHANGED = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', 'notebooks.json'), 'utf8')).changedMeanwhile
 /** LibreOffice loses the end the selection was begun at there (the cell gh itself is not selected any more); ours stay, as LibreOffice's do the other way ("right into it with cells"). */
 const OURS = { 'left into it with cells': 'r1c0 r1c0>r0c0 r1c0>r0c1 r1c1 r2c0 r2c1' }
 
@@ -646,17 +648,17 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
         if (when === 'held') await page.waitForTimeout(200)
       } finally { if (when === 'held') holdService(false) }
       let got = null
-      let isTold = false
+      let told = ''
       const typed = (one) => one.replace(/[xyz]/g, ''), isRight = () => undone && when !== 'seen'
         ? got[0].text === got[1].text && got[0].text.split(/[|/{}]/).every((cell, i) => cell === before.split(/[|/{}]/)[i] || (typed(cell) === there0 && 'xyz'.includes(cell.replace(/[^xyz]/g, ''))))
-          && typed(got[0].text) === before && (got[0].text === text || isTold)
+          && typed(got[0].text) === before && (got[0].text === text || told === TEXT_CHANGED)
         : got[0].text === got[1].text && got[0].text === text && (caret === null || got[1].at === caret)
-      for (let tries = 0; tries < 200; tries++) { got = [await read(here), await read(there)]; if (undone) isTold ||= await there.evaluate(() => document.querySelector('.toast')?.textContent.trim() || false); if (isRight()) break; await page.waitForTimeout(25) }
+      for (let tries = 0; tries < 200; tries++) { got = [await read(here), await read(there)]; if (undone) told ||= await there.evaluate(() => document.querySelector('.toast .toast-text')?.textContent.trim() ?? ''); if (isRight()) break; await page.waitForTimeout(25) }
       await page.waitForTimeout(150)      // (and it stays so)
       got = [await read(here), await read(there)]
-      if (isTold) log(`${name}, ${when}: "${got[1].text}", told "${isTold}"`)
-      if (!isRight()) wrong.push({ ...what, wanted: { text, caret }, got: { here: got[0].text, there: got[1].text, caret: got[1].at, isTold } })
-      if (isTold) await there.evaluate(() => document.querySelector('.toast')?.click())
+      if (told) log(`${name}, ${when}: "${got[1].text}", told "${told}"`)
+      if (!isRight()) wrong.push({ ...what, wanted: { text, caret }, got: { here: got[0].text, there: got[1].text, caret: got[1].at, told } })
+      if (told) await there.evaluate(() => document.querySelector('.toast')?.click())
       for (let i = 0; i < 8 && (await read(there)).text !== before; i++) { await there.keyboard.press('Control+z'); await page.waitForTimeout(200) }
       if ((await read(here)).text !== before) { wrong.push({ ...what, why: 'not taken back', got: (await read(here)).text }); break }
     }
@@ -691,10 +693,11 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: a table pasted into the text', () => runTablePastes(page))
   await check('cell selection: a table too big to draw goes in as text, tables 40 deep with all their text', async () => {
     const before = (await state()).blockCount
-    const paste = async (html) => {
+    const paste = async (html, place = [0, 'before', 2], keys = []) => {
       const first = await show(page, SQUARE)
-      await page.evaluate((args) => window.__cells.caret(...args), [first, 'before', 2])
+      await page.evaluate((args) => window.__cells.caret(...args), [first + place[0], place[1], place[2]])
       await page.waitForTimeout(100)
+      for (const key of keys) { await page.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
       await page.evaluate((html) => { const data = new DataTransfer(); data.setData('text/html', html); data.setData('text/plain', 'w'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }, html)
     }
     const undone = async () => { await page.keyboard.press('Control+z'); await waitFor('taken back', async () => (await state()).blockCount === before, 20_000, 50) }
@@ -702,6 +705,11 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     await waitFor('its text', async () => (await state()).blockCount === before + 20_000, 60_000, 50)
     await waitFor('the message', () => page.evaluate((words) => document.body.innerText.includes(words), TOASTS['too big']), 5_000, 30)
     await undone()
+    // over several cells, each of which would take all of it: nothing, and it is told
+    const cells = async () => { const first = await show(page, SQUARE); return page.evaluate((block) => window.__cells.table(block).text, first + 1) }, held = await cells()
+    await paste(`<table>${'<tr><td>a</td></tr>'.repeat(100_001)}</table>`, [1, 'abcd', 1], ['down', 'right'])
+    await waitFor('the message, over cells', () => page.evaluate((words) => document.body.innerText.includes(words), TOASTS['over cells']), 60_000, 30)
+    if (await cells() !== held || (await state()).blockCount !== before) throw new Error(`over cells: ${(await cells()).slice(0, 300)}`)
     const deep = (depth) => depth ? `<table><tr><td>t${depth}.${deep(depth - 1)}</td><td>u${depth}.</td></tr></table>` : ''
     await paste(deep(40))
     const got = await waitFor('the tables', () => page.evaluate(() => {

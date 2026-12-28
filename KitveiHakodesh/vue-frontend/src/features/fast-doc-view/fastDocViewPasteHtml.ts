@@ -156,22 +156,25 @@ function msoListLevel(style: string | null): number | null {
 const BASE_LOOK: RunLook = { bold: false, italic: false, underline: false, pre: false }
 
 /**
- * The most cells of a copy whose tables go in as tables; of a bigger one the text goes in, its cells joined by tabs, and the reader is told. OURS, no such limit is in Word or LibreOffice: the
+ * The most cells a copy's tables may be made of, those a merged cell covers and the room between cells among them, to go in as tables; of a bigger one the text goes in, its cells joined by tabs, and the reader is told. OURS, no such limit is in Word or LibreOffice: the
  * page draws a table whole (100,000 cells with borders: 20 s until it answers; 130,000: a minute; 200,000: no answer in a minute, its 512 MB full: NOTES.md "Pasting tables"). It goes when a table's rows are drawn windowed.
  */
 export const MOST_PASTED_CELLS = 100_000
-export const hasTooManyCells = (document: Document) => document.querySelectorAll('td, th').length > MOST_PASTED_CELLS
+/** How many more cells may be made; under 0: too many, no more is read. */
+interface Room { cells: number }
 
 /** The clipboard HTML as paragraphs of runs (each with its whole look); empty when it holds no text. */
 export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
   return paragraphsIn(document.body ?? document.documentElement, BASE_LOOK, readPasteStyleSheet(document, cssColorToHex), null)
 }
 
-/** The clipboard HTML as paragraphs and tables in order; null when it has no table: its paragraphs then say it all. */
-export function htmlToPasteBlocks(document: Document): (PasteParagraph | PasteTable)[] | null {
+/** The clipboard HTML as paragraphs and tables in order; null when it has no table: its paragraphs then say it all; 'tooBig': more than `MOST_PASTED_CELLS`. */
+export function htmlToPasteBlocks(document: Document): (PasteParagraph | PasteTable)[] | 'tooBig' | null {
   const scope = document.body ?? document.documentElement
   if (!scope.querySelector('table')) return null
-  const blocks = contentOf(scope, BASE_LOOK, readPasteStyleSheet(document, cssColorToHex))
+  const room: Room = { cells: MOST_PASTED_CELLS }
+  const blocks = contentOf(scope, BASE_LOOK, readPasteStyleSheet(document, cssColorToHex), room)
+  if (room.cells < 0) return 'tooBig'
   if (!blocks.some((block) => 'rows' in block)) return null
   // (the line break or empty paragraph a program ends its copy with is nothing: `pasteTableOf`)
   while (blocks.length > 1 && 'rows' in blocks.at(-2)! && isEmpty(blocks.at(-1)!)) blocks.pop()
@@ -337,7 +340,7 @@ export function pasteTableOf(document: Document, blocks: (PasteParagraph | Paste
 
 /** Word's own mark of the room before or after a row that has fewer columns (w:gridBefore, w:gridAfter): no cell. Our copy has it too (DocxClipboardHtml.AddTable). */
 const isPlaceholder = (cell: Element) => /mso-cell-special\s*:\s*placeholder/i.test(cell.getAttribute('style') ?? '')
-/** The columns and rows a cell is over, within HTML's own limits (colspan 1000, rowspan 65534); a rowspan of 0: down to the end of its part of the table. */
+/** The columns and rows a cell is over, within HTML's own limits (colspan 1000, rowspan 65534); a rowspan of 0: down to the end of its thead, tbody or tfoot. */
 const spanOf = (cell: Element) => Math.min(1000, Math.max(1, parseInt(cell.getAttribute('colspan') ?? '1', 10) || 1))
 const downOf = (cell: Element) => {
   const rows = parseInt(cell.getAttribute('rowspan') ?? '1', 10)
@@ -347,7 +350,7 @@ const downOf = (cell: Element) => {
 const MOST_IN_ONE_ANOTHER = 32
 
 /** A table's rows and cells by HTML's grid (a cell stands in the first column no cell from above is over); null: it has none. */
-function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, depth = 1): PasteTable | null {
+function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, room: Room, depth = 1): PasteTable | null {
   const rows: PasteTable['rows'] = [], tableLook = pasteTableLook(element, sheet, cssColorToHex)
   /** Each column's width, where a cell of that column alone says it. */
   const widths = new Map<number, number>()
@@ -368,8 +371,8 @@ function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, depth 
     return look
   }
   for (const row of (element as HTMLTableElement).rows) {
-    // (no cell goes on past its thead, tbody or tfoot)
-    if (row.parentElement !== section) [section, hanging] = [row.parentElement, []]
+    // a cell goes on over the end of its thead, tbody or tfoot (htmltab.cxx HTMLTable::InsertCell asks no section; Word reads and writes it so: scripts/word-cells-marks-probe.ps1, run); one of rowspan=0 ends there
+    if (row.parentElement !== section) [section, hanging] = [row.parentElement, hanging.filter((one) => one.left !== Infinity)]
     const part = row.parentElement === element ? look : lookOf(row.parentElement!, look, sheet), own = part && lookOf(row, part, sheet)
     if (!own) continue
     const cells: (PasteCell & { column: number; isGap?: true })[] = hanging.map(({ column, span }) => ({ column, span, isCovered: true, content: [] }))
@@ -383,7 +386,8 @@ function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, depth 
       if (isPlaceholder(cell)) cells.push({ column, span, isCovered: false, content: [], isGap: true })
       else {
         if (span === 1 && width && !widths.has(column)) widths.set(column, width)
-        cells.push({ column, span, isCovered: false, content: contentOf(cell, text, sheet, depth), properties })
+        cells.push({ column, span, isCovered: false, content: contentOf(cell, text, sheet, room, depth), properties })
+        if (room.cells < 0) return null
         if (down > 1) next.push({ column, span, left: down - 1 })
       }
       column += span
@@ -400,6 +404,7 @@ function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, depth 
       full.push({ span, isCovered, content, ...(properties && { properties }) })
       at = start + span
     }
+    if ((room.cells -= Math.max(1, full.length)) < 0) return null
     const properties = pasteRowLook(row, tableLook)
     rows.push({ before: cells[0]?.column ?? 0, cells: full, ...(properties && { properties }) })
     columns = Math.max(columns, at)
@@ -409,9 +414,9 @@ function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, depth 
   return { rows, properties: tableLook.properties, ...(given?.length === columns && { widths: given }), ...(tableLook.styles && { styles: tableLook.styles }) }
 }
 /** The paragraphs of a cell (or of the whole copy) and the tables in it, in order. `depth`: the tables it is in. */
-function contentOf(cell: Element, look: RunLook, sheet: PasteStyleSheet, depth = 0): PasteCell['content'] {
+function contentOf(cell: Element, look: RunLook, sheet: PasteStyleSheet, room: Room, depth = 0): PasteCell['content'] {
   const tables: { at: number; table: PasteTable }[] = []
-  const paragraphs = paragraphsIn(cell, look, sheet, depth >= MOST_IN_ONE_ANOTHER ? null : (element, own, before) => { const table = tableOf(element, own, sheet, depth + 1); if (table) tables.push({ at: before.length, table }) })
+  const paragraphs = paragraphsIn(cell, look, sheet, depth >= MOST_IN_ONE_ANOTHER ? null : (element, own, before) => { const table = room.cells < 0 ? null : tableOf(element, own, sheet, room, depth + 1); if (table) tables.push({ at: before.length, table }) })
   const content: PasteCell['content'] = [...paragraphs]
   for (const { at, table } of tables.reverse()) content.splice(at, 0, table)
   return content

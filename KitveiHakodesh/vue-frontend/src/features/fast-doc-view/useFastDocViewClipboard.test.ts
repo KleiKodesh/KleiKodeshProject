@@ -148,6 +148,16 @@ describe('a table on the clipboard', () => {
     page.stop()
   })
 
+  it('few cells in the copy, merged down over many rows', async () => {
+    const page = mounted(), tall = (columns: number, rows: number) => `<table><tr>${'<td rowspan=65534>a</td>'.repeat(columns)}</tr>${'<tr></tr>'.repeat(rows - 1)}</table>`
+    await page.paste({ 'text/html': tall(100, 1000), 'text/plain': 'a' })
+    await page.paste({ 'text/html': tall(100, 1001), 'text/plain': 'a' })
+    await page.paste({ 'text/html': `<table><tr><td>${tall(100, 1000)}</td></tr></table>`, 'text/plain': 'a' })
+    expect(page.pastes.map(({ tables }) => tables !== undefined)).toEqual([true, false, false])
+    expect(toasts).toEqual(Array(2).fill('fastDocView.clipboard.tableTooBig'))
+    page.stop()
+  })
+
   it('text before it: no cells for a place in a table; no table: neither', async () => {
     const page = mounted()
     await page.paste({ 'text/html': `<p>s</p>${TABLE}`, 'text/plain': 's' })

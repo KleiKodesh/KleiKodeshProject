@@ -113,6 +113,8 @@ export class FastDocViewTextChanged extends Error {}
 export class RefusedEdit extends Error {}
 /** Its place was read from a row that does not show the file's text yet. */
 export class RefusedAsNotDrawn extends RefusedEdit {}
+/** The text at its place changed since it was asked for (another window's edit or undo, the file opened again), so the place is lost: it is not made anywhere. */
+export class RefusedAsChanged extends RefusedEdit {}
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}

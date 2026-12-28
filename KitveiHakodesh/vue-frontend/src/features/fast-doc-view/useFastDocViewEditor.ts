@@ -35,7 +35,7 @@ import { EDIT_TRAIL_ON, editTrail } from './editTrail'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession, type FastDocViewPastedTables, type FastDocViewPasteMade } from './fastDocViewEditing'
+import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewEditingSession, type FastDocViewPastedTables, type FastDocViewPasteMade } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
@@ -623,7 +623,7 @@ export function useFastDocViewEditor(options: {
    */
   async function checkEditable(place: Place, isRangeEnd = false): Promise<number> {
     const length = await editableLength(place, isRangeEnd)
-    if (place.isLost) throw new RefusedEdit()
+    if (place.isLost) throw new RefusedAsChanged()
     return length
   }
   async function editableLength(place: Place, isRangeEnd: boolean): Promise<number> {
@@ -830,7 +830,7 @@ export function useFastDocViewEditor(options: {
     if (end !== start) await checkEditable(end, !samePlace(start, end))
     await checkEditable(start)
     if (shownBetween(start, end) !== selected) throw new RefusedAsNotDrawn()      // what was selected is another text in the file
-    if (end.isLost) throw new RefusedEdit()
+    if (end.isLost) throw new RefusedAsChanged()
     return [start, end]
   }
 
@@ -903,7 +903,7 @@ export function useFastDocViewEditor(options: {
     // (what an undo and a redo select again: to the end of the last paragraph taken)
     const [first, final] = follow({ ...start }, last === end.block ? { ...end } : { block: last, offset: 0 })
     if (last !== end.block && kindAt(last) !== 'table') final.offset = (await session.paragraphText(last, true)).length
-    if (first.isLost || final.isLost) throw new RefusedEdit()
+    if (first.isLost || final.isLost) throw new RefusedAsChanged()
     try {
       const result = await editHere({ action: 'paragraph', ...formatPlaces(first, final), indentSteps: steps, listItemsOnly: true })
       if (!result.hasListItem) return false
@@ -1158,7 +1158,7 @@ export function useFastDocViewEditor(options: {
     waiting.add(waited)
     run(async () => {
       try {
-        if (at[0].isLost && await session.paragraphText(at[0].block) !== sentText) throw new RefusedEdit()
+        if (at[0].isLost && await session.paragraphText(at[0].block) !== sentText) throw new RefusedAsChanged()
         const [{ block, offset }, end] = at
         waited.composed = undefined
         if (change.length || change.text) await editHere({ action: 'text', block, offset, length: end.offset - offset, text: change.text, ...(change.ofSelection && { ofSelection: true, ...(change.pointIsStart && { pointIsStart: true }) }) }, undefined, { isInRow: true, moves: typedAt })
@@ -1748,7 +1748,7 @@ export function useFastDocViewEditor(options: {
         sentEdits.delete(sent)
         if (isChanged() || (isForText(sent.action) && opensNow() !== opens)) return null
         // (the file opened again since it was given is that change: what is put in at a caret the owner checks, isForText)
-        if (sent.isLost || (sent.isAllChanged && opensNow() === sent.given)) throw new RefusedEdit()
+        if (sent.isLost || (sent.isAllChanged && opensNow() === sent.given)) throw new RefusedAsChanged()
         making = sent
         return sent.action
       })
@@ -3002,7 +3002,7 @@ export function useFastDocViewEditor(options: {
         if (!at.isLoose) throw error
         console.error('[FastDocView] the paragraph of a place could not be read', error)
       })
-      if (!at.isLoose && !at.selected?.fate?.isReplaced && isLostRange(at)) throw new RefusedEdit()
+      if (!at.isLoose && !at.selected?.fate?.isReplaced && isLostRange(at)) throw new RefusedAsChanged()
       if (now.isUndo && ([...waiting].some((one) => one.moves !== undefined && one.moves > moves) || caretMoves > moves)) await readBesideLater(now)
       const caret = await work()
       if (now.changes.length > 0) {
@@ -3800,7 +3800,7 @@ export function useFastDocViewEditor(options: {
 
   async function editTable(start: Place, end: Place, command: FastDocViewTableCommand | { rows: number; columns: number }, fromModel = false): Promise<Place | null> {
     const [from] = follow(fromModel ? start : await placeInFile(start)), [to] = follow(fromModel ? end : await placeInFile(end))
-    if (from.isLost || to.isLost) throw new RefusedEdit()
+    if (from.isLost || to.isLost) throw new RefusedAsChanged()
     const range = { block: from.block, offset: from.offset, endOffset: to.offset }
     const result = await editHere(typeof command === 'string' ? { action: 'table', ...range, command } : { action: 'splitCell', ...range, ...command })
     return result.caretBlock < 0 ? null : { block: result.caretBlock, offset: result.caretOffset ?? 0 }
@@ -4383,7 +4383,7 @@ export function useFastDocViewEditor(options: {
         try {
           const range = selected ? await rangeOf(selected) : places
           if (!range) return null
-          if (range.some((end) => end.isLost)) throw new RefusedEdit()
+          if (range.some((end) => end.isLost)) throw new RefusedAsChanged()
           if (isEmptyRange(...range)) return null      // replaced meanwhile (a Tab): nothing to copy, the clipboard stays
           await (await selectionForClipboard(...range))()
           written = true
@@ -4934,7 +4934,7 @@ export function useFastDocViewEditor(options: {
         run(async () => {
           const selected = tabs && !tabs.isOver ? tabs.target.selected : null
           const model = selected || tabs?.range ? null : modelRangeFor(queuedMoves)
-          if (model?.[0].isLost) throw new RefusedEdit()
+          if (model?.[0].isLost) throw new RefusedAsChanged()
           const places = model ?? tabs?.range ?? (selected ? await rangeOf(selected) : commandRangeOf(await rangeOf(null)))
           if (!places) return null
           const reachesItems = places[0].block !== places[1].block || (places[0].offset === 0 && places[1].offset > 0 && kindAt(places[0].block) !== 'table')
@@ -5733,7 +5733,7 @@ export function useFastDocViewEditor(options: {
           follow(start)      // (two carets: a letter another view puts between them is formatted too)
           follow(end)
           const ends = await formatEnds(start, end, wanted.action === 'format', target.selected?.end === 'documentEnd', wanted.action === 'createStyle')
-          if (ends.start.isLost || ends.end.isLost) throw new RefusedEdit()
+          if (ends.start.isLost || ends.end.isLost) throw new RefusedAsChanged()
           const made = makeAction(start.isPoint ? { ...ends.start, isPoint: true } : ends.start, ends.end)
           if (!made) return null
           const action = ends.isLastWhole && 'toDocumentEnd' in made ? { ...made, toDocumentEnd: true } : made
