@@ -828,17 +828,26 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       await d.keepCopied()
       const saved = () => readDocx(file)
       const links = (xml) => (xml.match(/<w:hyperlink\b/g) ?? []).length
-      // a clipboard that refuses: drawn as cut meanwhile, then the text is there again, in the page and in the file
+      // a clipboard that refuses: drawn as cut meanwhile, then the text is there again, in the page and in the file, and what was typed meanwhile after it
       await d.selectDrawn(first, 5, 'השורה השנייה')
-      await page.evaluate(() => { const { clipboard } = navigator, { write, writeText } = clipboard, refuse = () => { window.__shownAtCopy = document.body.innerText; return Promise.reject(new Error('refused by the check')) }
+      await page.evaluate(() => { const { clipboard } = navigator, { write, writeText } = clipboard, refuse = () => { window.__shownAtCopy = document.body.innerText; return new Promise((_, no) => setTimeout(() => no(new Error('refused by the check')), 400)) }
         window.__takeCopies = () => Object.assign(clipboard, { write, writeText }); Object.assign(clipboard, { write: refuse, writeText: refuse }) })
       await page.keyboard.press('Control+x')
+      await page.keyboard.type('חד')
       await waitFor('the clipboard asked', () => page.evaluate(() => window.__shownAtCopy !== undefined), 15_000)
       must(!(await page.evaluate(() => window.__shownAtCopy)).includes('השנייה'), 'the cut was not drawn before the clipboard was asked')
       await waitFor('the text drawn again', async () => (await d.shownText()).includes('השורה השנייה') && (await d.shownText()).includes(first), 20_000)
       await page.evaluate(() => window.__takeCopies())
       await d.idle()
-      must(saved().documentXml.includes('השנייה'), 'a cut the clipboard refused is in the file')
+      await page.keyboard.type('ש')
+      await d.idle()
+      await page.keyboard.press('Control+s')
+      await waitFor('the letters typed behind the refused cut in the file', () => { try { return saved().paragraphs.some((one) => one === 'השורה השנייהחדש') } catch { return false } }, 20_000, 400)
+        .catch((e) => { throw new Error(`${e.message}: ${saved().paragraphs.join(' | ')}`) })
+      must(saved().paragraphs.some((one) => one.includes(first)), 'a cut the clipboard refused is in the file')
+      for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
+      await sleep(500)      // (a script selects within the row's own redraw, which no key or mouse does: 0 of 80 tried)
+      await d.idle()
       // a letter pressed right after the cut is typed where the cut was
       await d.selectDrawn(first, 5, 'השורה השנייה')
       await page.keyboard.press('Control+x')
@@ -846,10 +855,13 @@ export function fileEditingScenario({ check, waitFor, root, frontendDir, dataDir
       const cut = await d.copied('the cut written')
       must(cut === ` ${first.slice(6)}\nהשורה השנייה`, `cut "${cut}"`)
       await d.idle()
+      await page.waitForTimeout(500)
+      await page.keyboard.type('ר')      // (its row drawn from the file since)
+      await d.idle()
       await page.keyboard.press('Control+s')
       await waitFor('the cut in the file', () => { try { return !saved().documentXml.includes('השנייה') } catch { return false } }, 20_000, 400)
       const after = saved()
-      must(links(after.documentXml) === 2 && after.documentXml.includes(last) && !after.documentXml.includes('הראשונה') && after.paragraphs.some((one) => one.includes(`${first.slice(0, 5)}ק`)), `after the cut: ${after.paragraphs.join(' / ')}`)
+      must(links(after.documentXml) === 2 && after.documentXml.includes(last) && !after.documentXml.includes('הראשונה') && after.paragraphs.some((one) => one.includes(`${first.slice(0, 5)}קר`)), `after the cut: ${after.paragraphs.join(' / ')}`)
       // everything, by Delete: taken back, then by a cut
       await d.selectDrawn(last, 0, null)
       await page.keyboard.press('Control+a')

@@ -103,6 +103,11 @@ export class RefusedEdit extends Error {}
 /** Its place was read from a row that does not show the file's text yet. */
 export class RefusedAsNotDrawn extends RefusedEdit {}
 
+/** An edit the page drew was not made (`cause`), and the page took it back itself in its turn: what was drawn after it stands, and is sent. */
+export class FastDocViewDrawnEditTakenBack extends Error {
+  constructor(readonly cause: unknown) { super(cause instanceof Error ? cause.message : String(cause)) }
+}
+
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}
 

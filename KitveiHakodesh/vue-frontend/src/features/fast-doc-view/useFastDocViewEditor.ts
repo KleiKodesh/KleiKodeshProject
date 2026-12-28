@@ -37,7 +37,7 @@ import { drawParagraphFormat, isListed, isRightToLeft } from './fastDocViewParag
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
 import { createSentFormats, withPending, type PendingFormat, type SentFormat } from './sentFormats'
 import { deleteWordLeftFrom, deleteWordRightTo, wordLeft, wordRight } from './fastDocViewWordOperations'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
+import { FastDocViewDrawnEditTakenBack, FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditingSession } from './fastDocViewEditing'
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
@@ -146,7 +146,7 @@ interface ShownParagraph { block: number; html: string; isListed: boolean; from:
 export function useFastDocViewEditor(options: {
   session: FastDocViewEditingSession
   fastDocument: Pick<ReturnType<typeof useFastDocViewDocument>,
-    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'drawFormatLocally' | 'redrawFromFile' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
+    'blockAt' | 'isBlockFresh' | 'blockCount' | 'drawLocally' | 'drawFormatLocally' | 'redrawFromFile' | 'takeBackDrawnDelete' | 'drawingAgainFailed' | 'refetchBlocks' | 'refetchRange' | 'shownRange' | 'onSpliced' | 'onWholeChange' | 'readBlocks' | 'origin' | 'summary'>
   /** The view's scrolling element: the editing host (the continuous view's scroller, or the Pages view's). */
   host: Ref<HTMLElement | null>
   /** Block `index`'s text root to work in, when the view draws a block more than once (the Pages view); undefined: the one drawn. */
@@ -1173,6 +1173,11 @@ export function useFastDocViewEditor(options: {
   function drawnEditFailed(error: unknown): void {
     // after a failed one the owner skips the rest until the page is drawn from the file: that runs, or it failed and is tried again
     if (error instanceof FastDocViewEditSkipped) return drawAgain()
+    if (error instanceof FastDocViewDrawnEditTakenBack) {
+      console.error('[FastDocView] an edit could not be saved', error.cause)
+      showToast(failureText(error.cause, t), { variant: 'error', duration: 6000 })
+      return
+    }
     noteRefused()      // the keys that wait behind it were typed in what it drew
     console[isRefusal(error) ? 'warn' : 'error']('[FastDocView] an edit could not be saved', error)
     typing = null
@@ -1849,6 +1854,7 @@ export function useFastDocViewEditor(options: {
     }
     sent.catch((error) => {
       drawnEditFailed(error)
+      if (error instanceof FastDocViewDrawnEditTakenBack) return      // (the caret has moved with the text)
       const at = undrawn.places?.[1]
       if (at && !at.isLost && caretMoves === moves && caretBackAt !== refusals) {
         caretAfterDrawnEdit(at)
@@ -4416,14 +4422,23 @@ export function useFastDocViewEditor(options: {
       return !!read && readsAs(read, text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
     }
     if (selected || !places || acts !== undefined || places[0].block === places[1].block || !places.every(isPlainEnd)) return false
+    const opens = opensNow(), from = drawnParagraphText(places[0].block)!.slice(places[0].offset), to = drawnParagraphText(places[1].block)!.slice(0, places[1].offset)
     const beforeEdit: FastDocViewBeforeEdit = async (action, read) => {
       if (action.action !== 'replace') throw new RefusedEdit()
       const { block, offset, endBlock, endOffset } = action
-      const [text, html] = await Promise.all([
-        read.text(block, offset, endBlock, endOffset, { cutOffset: offset, cutEndOffset: endOffset }),
-        session.selectionHtml ? read.html(block, offset, endBlock, endOffset) : '',
-      ])
-      await writeClipboard(text, html)
+      try {
+        const [text, html] = await Promise.all([
+          read.text(block, offset, endBlock, endOffset, { cutOffset: offset, cutEndOffset: endOffset }),
+          session.selectionHtml ? read.html(block, offset, endBlock, endOffset) : '',
+        ])
+        await writeClipboard(text, html)
+      } catch (error) {
+        if (opensNow() !== opens) throw error      // (another file: where the text was is not known)
+        // Not copied, so not cut: the text back before what was typed since, all of which is made (text is never lost by it). Neither editor has a source for this:
+        // LibreOffice deletes all the same (swdtflvr.cxx SwTransferable::Cut; transfer.cxx CopyToClipboard drops the error), VS Code is not told (textAreaEditContextInput.ts onCut).
+        fastDocument.takeBackDrawnDelete(block, endBlock, offset, [from, ...Array<string>(endBlock - block - 1).fill(''), to])
+        throw new FastDocViewDrawnEditTakenBack(error)
+      }
     }
     if (!structureInPage('deleteByCut', places[0], places[1], undefined, '', beforeEdit)) return false
     userActs++

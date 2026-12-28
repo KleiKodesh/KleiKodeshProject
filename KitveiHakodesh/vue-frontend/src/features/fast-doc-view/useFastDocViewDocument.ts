@@ -603,6 +603,18 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
   }
 
+  /**
+   * Editing mode: a delete over paragraphs drawn here (blocks [first, last] of the file became one, from `offset` on) is not made after all, and it is the
+   * oldest edit drawn here that the file does not have. Told as made, and its text (`lines`) as put in there by somebody else since: what was drawn, typed and
+   * chosen after it stands where that leaves it (onSpliced), after the text where it stood at that place. The file, and so its version, is as it was.
+   */
+  function takeBackDrawnDelete(first: number, last: number, offset: number, lines: readonly string[]): void {
+    if (!copy || !summary.value) return
+    const { version } = copy.summary
+    followContentChange(copy, { kind: 'blocks', version, first, oldLast: last, newLast: first, origin })
+    followContentChange(copy, { kind: 'blocks', version, first, oldLast: first, newLast: last, replaced: { offset, endBlock: first, endOffset: offset, lines } })
+  }
+
   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */
   function redrawFromFile() {
     if (!summary.value) return
@@ -1438,6 +1450,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     /** Editing mode: a format the editor drew, into the cache at once. */
     drawFormatLocally,
     redrawFromFile,
+    takeBackDrawnDelete,
     drawingAgainFailed,
     /** Own drawn edits whose change came back as the whole content (the live test). */
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,

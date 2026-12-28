@@ -28,7 +28,7 @@ import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
-import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
+import { FastDocViewDrawnEditTakenBack, FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, type FastDocViewBeforeEdit } from '@/features/fast-doc-view/fastDocViewEditing'
 import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useBookViewStore } from '@/stores/bookViewStore'
@@ -855,6 +855,10 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
         }
         return await applyEdit(view, action, drawn, shape, madeBy, atTurn, place)
       } catch (error) {
+        if (error instanceof FastDocViewDrawnEditTakenBack) {
+          paragraphTexts.clear()
+          throw error
+        }
         if (drawn) {
           editsLost++
           view.failed = true

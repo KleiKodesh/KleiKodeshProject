@@ -61,7 +61,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   }
   const fastDocument = {
     blockAt: (index: number) => index < html.length ? { kind: typeof kind === 'string' ? kind : kind[index], html: html[index] } : undefined, isBlockFresh: () => true, blockCount: ref(html.length),
-    drawLocally: vi.fn(), redrawFromFile: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
+    drawLocally: vi.fn(), redrawFromFile: vi.fn(), takeBackDrawnDelete: vi.fn(), refetchBlocks: vi.fn(), refetchRange: vi.fn(),
     onSpliced: (listener: typeof spliced) => { spliced = listener; return () => {} }, onWholeChange: (listener: typeof whole) => { whole = listener; return () => {} }, readBlocks: vi.fn(async () => []), origin: {}, summary: ref(null),
   }
   const scope = effectScope()
@@ -89,7 +89,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
     ;[...host.children].forEach((one, index) => one.setAttribute('data-index', String(index)))
     spliced(block, block, block + 1, false)
   }
-  return { others, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
+  return { others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
     settled: async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => setTimeout(resolve, 1)) } }
 }
 
@@ -264,14 +264,15 @@ describe('a cut over paragraphs the page draws', () => {
     expect(t.edits).toEqual([expect.objectContaining({ action: 'replace', block: 0, offset: 1, endBlock: 1, endOffset: 2, lines: [''] })])
   })
 
-  for (const refusing of ['clipboard', 'service'] as const) it(`refused by the ${refusing}: nothing deleted, drawn from the file again, told`, async () => {
+  for (const refusing of ['clipboard', 'service'] as const) it(`refused by the ${refusing}: nothing deleted, its text put back in the drawing with nothing else drawn again, told`, async () => {
     const t = three()
     if (refusing === 'clipboard') t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
     else t.session.selectionText.mockRejectedValue(new Error('refused'))
     t.editor.cutSelection()
     await t.settled()
     expect([t.written, t.edits]).toEqual([[], []])
-    expect(t.session.reloadAll).toHaveBeenCalledTimes(1)
+    expect(t.fastDocument.takeBackDrawnDelete.mock.calls).toEqual([[0, 1, 1, ['ne', 'tw']]])
+    expect(t.session.reloadAll).not.toHaveBeenCalled()
     expect(showToast).toHaveBeenCalledTimes(1)
   })
 
