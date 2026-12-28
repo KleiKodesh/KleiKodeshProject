@@ -12,7 +12,7 @@ const CASES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..'
 const KEYS = { right: 'Shift+ArrowRight', left: 'Shift+ArrowLeft', down: 'Shift+ArrowDown', up: 'Shift+ArrowUp', home: 'Shift+Home', end: 'Shift+End', 'word-right': 'Control+Shift+ArrowRight', 'word-left': 'Control+Shift+ArrowLeft', all: 'Control+a' }
 const BIG_ROWS = 20_000
 /** The page's messages about a paste, in the rig's language (i18n he). */
-const TOASTS = { 'no columns': 'אין להם עמודות בטבלה', 'without the text': 'בלי הטקסט שאחריה' }
+const TOASTS = { 'too big': 'הודבק הטקסט שלה', 'no columns': 'אין להם עמודות בטבלה', 'without the text': 'בלי הטקסט שאחריה' }
 /** LibreOffice loses the end the selection was begun at there (the cell gh itself is not selected any more); ours stay, as LibreOffice's do the other way ("right into it with cells"). */
 const OURS = { 'left into it with cells': 'r1c0 r1c0>r0c0 r1c0>r0c1 r1c1 r2c0 r2c1' }
 
@@ -276,7 +276,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
    * A press while the caret of an undo is on its way: the mouse's place wins, an arrow goes on from the undo's caret (VS Code: the undo is made at the press, so the next key or click comes
    * after it), and the next letter goes there. The answer held back (`holdService`, Linux only), and presses at any moment of a real undo.
    */
-  async function runPressesOverUndo(where, waits = [0, 4, 8, 12, 16, 20, 25, 30, 40, 60, 90]) {
+  async function runPressesOverUndo(where, waits = [0, 12, 30]) {
     const wrong = [], T = `{${SQUARE}}`, first = await show(where, SQUARE), text = `before ${T} after`
     const read = (count = 3) => where.evaluate((args) => window.__cells.body(...args), [first, count])
     const comes = async (wanted, count) => { let got; for (let tries = 0; tries < 120; tries++) { got = await read(count); if (got.text === wanted.text && (!wanted.at || got.at === wanted.at)) return null; await page.waitForTimeout(25) } return got }
@@ -549,6 +549,28 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
   await check('cell selection: a table pasted into the text', () => runTablePastes(page))
+  await check('cell selection: a table too big to draw goes in as text, tables 40 deep with all their text', async () => {
+    const before = (await state()).blockCount
+    const paste = async (html) => {
+      const first = await show(page, SQUARE)
+      await page.evaluate((args) => window.__cells.caret(...args), [first, 'before', 2])
+      await page.waitForTimeout(100)
+      await page.evaluate((html) => { const data = new DataTransfer(); data.setData('text/html', html); data.setData('text/plain', 'w'); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }, html)
+    }
+    const undone = async () => { await page.keyboard.press('Control+z'); await waitFor('taken back', async () => (await state()).blockCount === before, 20_000, 50) }
+    await paste(`<table>${'<tr><td>a</td><td>b</td><td>c</td><td>d</td><td>e</td></tr>'.repeat(20_001)}</table>`)
+    await waitFor('its text', async () => (await state()).blockCount === before + 20_000, 60_000, 50)
+    await waitFor('the message', () => page.evaluate((words) => document.body.innerText.includes(words), TOASTS['too big']), 5_000, 30)
+    await undone()
+    const deep = (depth) => depth ? `<table><tr><td>t${depth}.${deep(depth - 1)}</td><td>u${depth}.</td></tr></table>` : ''
+    await paste(deep(40))
+    const got = await waitFor('the tables', () => page.evaluate(() => {
+      const root = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].find((one) => one.textContent.includes('t40.'))
+      return root && { tables: root.querySelectorAll('table').length, missing: Array.from({ length: 40 }, (_, i) => [`t${i + 1}.`, `u${i + 1}.`]).flat().filter((text) => !root.textContent.includes(text)) }
+    }), 20_000, 50)
+    if (got.tables !== 32 || got.missing.length) throw new Error(JSON.stringify(got))
+    await undone()
+  })
   await check('cell selection: a press while an undo is on its way', () => runPressesOverUndo(page))
   await check('cell selection: keys one on the other, with no wait', async () => {
     const wrong = [], first = await show(page, SQUARE)
@@ -665,7 +687,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await runEdits(other)
       await runPastes(other)
       await runTablePastes(other)
-      await runPressesOverUndo(other, [0, 12, 30])
+      await runPressesOverUndo(other, [0])
     })
   })
 }

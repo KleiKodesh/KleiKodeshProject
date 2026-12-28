@@ -4670,7 +4670,7 @@ export function useFastDocViewEditor(options: {
           const over: [Place, Place] = [{ ...range[0] }, { ...range[1] }]
           if (tables) {
             const cells = range[0].block === range[1].block && kindAt(range[0].block) === 'table' ? tables.cells : undefined
-            const { caret, cellsLeftOut } = await pasteTables(range[0], range[1], cells ? { action: 'pasteTable', table: cells } : { action: 'pasteBlocks', blocks: tables.blocks })
+            const { caret, cellsLeftOut } = await pasteTables(range[0], range[1], cells ? { action: 'pasteTable', table: cells() } : { action: 'pasteBlocks', blocks: tables.blocks() })
             resolve(cells ? { over, isOfCells: true, cellsLeftOut } : { over })
             return caret
           }

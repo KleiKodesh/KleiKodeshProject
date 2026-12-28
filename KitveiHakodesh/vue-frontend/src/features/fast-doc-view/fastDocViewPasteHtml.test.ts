@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { cssColorToHex, htmlToPasteBlocks, htmlToPasteParagraphs, pastedBlocks, pastedParagraphs, pastedTable, pasteParagraphLines, pasteTableOf, type PasteTable } from './fastDocViewPasteHtml'
+import type { FastDocViewPastedTable } from '@/webview-host/notebooksApi'
 
 const parse = (html: string) => htmlToPasteParagraphs(new DOMParser().parseFromString(html, 'text/html'))
 
@@ -95,7 +96,8 @@ span.a2 {mso-style-name:"char";color:#00B050;}
 })
 
 describe('pasteTableOf', () => {
-  const read = (html: string) => pasteTableOf(new DOMParser().parseFromString(html, 'text/html'))
+  const tableIn = (document: Document) => { const blocks = htmlToPasteBlocks(document); return blocks && pasteTableOf(document, blocks) }
+  const read = (html: string) => tableIn(new DOMParser().parseFromString(html, 'text/html'))
   /** Rows by /, cells by |, paragraphs by commas, a table in braces; [2] over two columns, ^ covered from above, <1 columns left out before. */
   const short = ({ rows }: PasteTable): string => rows.map(({ before, cells }) => (before ? `<${before} ` : '') + cells.map(({ span, isCovered, content }) =>
     (span > 1 ? `[${span}]` : '') + (isCovered ? '^' : '') + content.map((one) => 'rows' in one ? `{${short(one)}}` : one.runs.map((run) => run.text).join('')).join()).join('|')).join('/')
@@ -110,7 +112,32 @@ describe('pasteTableOf', () => {
     ['head, body and foot, in the order drawn', '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>b</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>', 'h/b/f'],
     ['a table in a cell, between its paragraphs', '<table><tr><td><p>a</p><table><tr><td>x</td><td>y</td></tr></table><p>b</p></td></tr></table>', 'a,{x|y},b'],
     ['in divs, past styles and comments', '<html><head><style>td{color:red}</style></head><body><!--StartFragment--><style>p{}</style>\n<div dir=rtl><div><table><tr><td>a</td></tr></table></div></div><!--EndFragment--></body></html>', 'a'],
+    ['a cell to the end of its part of the table (rowspan 0), and none past it', '<table><thead><tr><th rowspan=0>h</th><th>i</th></tr><tr><th>j</th></tr></thead><tbody><tr><td rowspan=9>a</td><td>b</td></tr><tr><td>c</td></tr></tbody><tfoot><tr><td>f</td><td>g</td></tr></tfoot></table>', 'h|i/^|j/a|b/^|c/f|g'],
   ] as const) it(name, () => { expect(tableOf(html)).toBe(wanted) })
+
+  it('widths no table has are cut to the widest one, or are none', () => {
+    const cell = read('<table cellpadding="1.5"><tr height="999999999999"><td width="1000000000000">a</td><td width="0">b</td><td width="1.5">c</td></tr></table>')!.table
+    expect(cell.rows[0]!.cells.map(({ properties }) => /<w:tcW w:w="(\d+)"/.exec(properties ?? '')?.[1])).toEqual(['31680', undefined, undefined])
+    expect(cell.rows[0]!.properties).toContain('<w:trHeight w:val="31680"/>')
+    expect(cell.properties).toMatch(/<w:left w:w="23"/)
+    const grid = (value: string) => read(`<table data-word-properties="" data-word-grid="${value}"><tr><td>a</td><td>b</td></tr></table>`)!.table.widths
+    expect([grid('500 1000'), grid('500 1000000000000'), grid('500.5 1000'), grid('500 -5'), grid('0 500'), grid('5e2 500'), grid('500')]).toEqual([[500, 1000], [500, 31680], ...Array(5).fill(undefined)])
+  })
+
+  it('tables in one another past what is written: the text of the inner ones', () => {
+    const deep = (depth: number): string => depth ? `<table><tr><td>t${depth}${deep(depth - 1)}</td><td>u${depth}</td></tr></table>` : ''
+    const read40 = short(read(deep(40))!.table)
+    expect(read40.match(/\{/g)).toHaveLength(31)
+    for (let i = 1; i <= 40; i++) for (const text of [`t${i}`, `u${i}`]) expect(read40).toMatch(new RegExp(`${text}(?!\\d)`))
+  })
+
+  it('many rows', () => {
+    const document = new DOMParser().parseFromString('<table><tbody><tr><td>a</td></tr></tbody></table>', 'text/html'), body = document.querySelector('tbody')!
+    const rows = Array.from({ length: 130_000 }, () => ({ parentElement: body, cells: [], hasAttribute: () => false, getAttribute: () => null, tagName: 'TR' }))
+    Object.defineProperty(document.querySelector('table')!, 'rows', { value: [...rows, document.querySelector('tr')!] })
+    expect(read('')).toBeNull()
+    expect(tableIn(document)!.table.rows).toHaveLength(130_001)
+  })
 
   it('null where it does not begin with a table', () => {
     for (const html of ['', '<p>a</p>', '<p>a</p><table><tr><td>b</td></tr></table>', 'a<table><tr><td>b</td></tr></table>', '<table></table>', '<table><caption>c</caption><tr><td>a</td></tr></table>', '<ul><li><table><tr><td>a</td></tr></table></li></ul>'])
@@ -155,8 +182,9 @@ describe('htmlToPasteBlocks', () => {
 
   /** What is sent of the first table: its w:tblPr, its columns, and each row's w:trPr and cells' w:tcPr. */
   const looks = (html: string, option: 'keepSource' | 'merge' = 'keepSource') => {
-    const { table } = pastedBlocks(htmlToPasteBlocks(parse(html))!, option).find((one) => 'table' in one) as { table: { properties?: string; widths?: number[]; styles?: string[]; rows: { properties?: string; cells: { properties?: string }[] }[] } }
-    return { table: table.properties, widths: table.widths, styles: table.styles, rows: table.rows.map((row) => row.properties), cells: table.rows.flatMap((row) => row.cells.map((cell) => cell.properties)) }
+    const { table } = pastedBlocks(htmlToPasteBlocks(parse(html))!, option).find((one) => 'table' in one) as { table: FastDocViewPastedTable }
+    const lookOf = ({ look }: { look?: number }) => look === undefined ? undefined : table.looks![look]
+    return { table: table.properties, widths: table.widths, styles: table.styles, rows: table.rows.map(lookOf), cells: table.rows.flatMap((row) => row.cells.map(lookOf)) }
   }
   it('our own copy: as the file has it', () => {
     const html = `<table style="border:solid red 1pt" data-word-properties='<w:tblPr><w:tblStyle w:val="Mine"/></w:tblPr>' data-word-grid="1000 2000" data-word-styles='<w:style w:type="table" w:styleId="A"/><w:style w:type="table" w:styleId="B"/>'><tr data-word-properties="<w:trPr><w:cantSplit/></w:trPr>"><td style="background:red" data-word-properties="<w:tcPr><w:noWrap/></w:tcPr>">a</td><td>b</td></tr></table>`
@@ -187,6 +215,15 @@ describe('htmlToPasteBlocks', () => {
     expect(got.cells[1]).toContain('<w:top w:val="dashed" w:sz="12" w:space="0" w:color="010203"/>')
     expect(got.cells[1]).toContain('w:fill="00FF00"')
     expect(got.cells[1]).toContain('<w:vAlign w:val="center"/>')
+  })
+  it('each look goes once', () => {
+    const { table } = pastedBlocks(htmlToPasteBlocks(parse('<table>' + '<tr height=20><td width=10>a</td><td width=20>b</td><td width=10>c</td></tr>'.repeat(3) + '</table>'))!, 'keepSource')[0] as { table: FastDocViewPastedTable }
+    expect(table.looks).toHaveLength(3)
+    expect(table.rows.map((row) => [row.look, ...row.cells.map((cell) => cell.look)])).toEqual(Array(3).fill([0, 1, 2, 1]))
+  })
+  it('the same cell in rows of another look: its text is that row\'s', () => {
+    const { table } = pastedBlocks(htmlToPasteBlocks(parse('<table><tr style="color:red"><td width=10>a</td></tr><tr><td width=10>b</td></tr></table>'))!, 'keepSource')[0] as { table: FastDocViewPastedTable }
+    expect(table.rows.map((row) => row.cells[0]!.content.map((one) => 'paragraph' in one && one.paragraph.runs[0]!.color))).toEqual([['FF0000'], [undefined]])
   })
   it('no borders: none; a name is text', () => {
     expect(looks('<table><tr><td>a</td></tr></table>')).toEqual({ table: '<w:tblPr></w:tblPr>', widths: undefined, styles: undefined, rows: [undefined], cells: [undefined] })

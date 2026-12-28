@@ -47,8 +47,7 @@ export function twinIn(cell: Cell, root: HTMLElement): Cell | null {
   const table = cell.closest('table')!, outer = table.parentElement!.closest<Cell>('td, th'), scope = outer && from.contains(outer) ? outer : null
   const within = scope ? twinIn(scope, root) : root
   const twin = within && [...tablesIn(within)][[...tablesIn(scope ?? from)].indexOf(table)]
-  let row: Element | null | undefined = twin?.querySelector('tr')
-  for (let at = rowOfCell(cell).previousElementSibling; at && row; at = at.previousElementSibling) row = row.nextElementSibling
+  const row = twin?.rows[rowOfCell(cell).rowIndex]
   return (row?.children[[...rowOfCell(cell).children].indexOf(cell)] as Cell | undefined) ?? null
 }
 

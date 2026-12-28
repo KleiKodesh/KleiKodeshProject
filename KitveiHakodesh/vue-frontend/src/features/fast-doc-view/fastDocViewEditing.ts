@@ -84,8 +84,8 @@ export interface FastDocViewEditingSession {
   openFailed?(): void
 }
 
-/** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table. */
-export interface FastDocViewPastedTables { blocks: FastDocViewPastedBlock[]; cells?: FastDocViewPastedTable }
+/** A clipboard with a table in it, to paste: all of it in order, and the table it begins with, for a place in a table; the one that is asked for is made. */
+export interface FastDocViewPastedTables { blocks: () => FastDocViewPastedBlock[]; cells?: () => FastDocViewPastedTable }
 
 /** A paste that was made. */
 export interface FastDocViewPasteMade {

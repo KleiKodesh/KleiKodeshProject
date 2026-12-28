@@ -207,6 +207,9 @@ public sealed class FastDocViewPastedTable
     public string? Properties { get; set; }
     public int[]? Widths { get; set; }
     public string[]? Styles { get; set; }
+    /// <summary>The rows' and cells' own properties, each once.</summary>
+    public string[]? Looks { get; set; }
+    internal string? LookOf(int? look) => look is { } at && at >= 0 && at < Looks?.Length ? Looks[at] : null;
 }
 
 [MessagePackObject(keyAsPropertyName: true)]
@@ -214,8 +217,8 @@ public sealed class FastDocViewPastedRow
 {
     /// <summary>The columns left out before its first cell.</summary>
     public int Before { get; set; }
-    /// <summary>Its w:trPr.</summary>
-    public string? Properties { get; set; }
+    /// <summary>Its w:trPr: which of the table's <see cref="FastDocViewPastedTable.Looks"/>.</summary>
+    public int? Look { get; set; }
     public FastDocViewPastedCell[] Cells { get; set; } = [];
 }
 
@@ -225,8 +228,8 @@ public sealed class FastDocViewPastedCell
     public int Span { get; set; } = 1;
     /// <summary>The cell above goes down over it.</summary>
     public bool IsCovered { get; set; }
-    /// <summary>Its w:tcPr.</summary>
-    public string? Properties { get; set; }
+    /// <summary>Its w:tcPr: which of the table's <see cref="FastDocViewPastedTable.Looks"/>.</summary>
+    public int? Look { get; set; }
     public FastDocViewPastedBlock[] Content { get; set; } = [];
 }
 
@@ -1731,8 +1734,8 @@ public sealed partial class FastDocViewOpenDocuments
         blocks.SelectMany(block => block.Table is { } inner ? ParagraphsOf(inner) : block.Paragraph is { } paragraph ? [paragraph] : []);
 
     private static DocxPastedTable PastedTableOf(FastDocViewPastedTable table, Converter<FastDocViewPastedParagraph, DocxPastedParagraph> paragraphOf) =>
-        new(Array.ConvertAll(table.Rows, row => new DocxPastedRow(Array.ConvertAll(row.Cells, cell => new DocxPastedCell(PastedBlocksOf(cell.Content, paragraphOf), cell.Span, cell.IsCovered) { Properties = cell.Properties }), row.Before)
-            { Properties = row.Properties })) { Properties = table.Properties, Widths = table.Widths, Styles = table.Styles };
+        new(Array.ConvertAll(table.Rows, row => new DocxPastedRow(Array.ConvertAll(row.Cells, cell => new DocxPastedCell(PastedBlocksOf(cell.Content, paragraphOf), cell.Span, cell.IsCovered) { Properties = table.LookOf(cell.Look) }), row.Before)
+            { Properties = table.LookOf(row.Look) })) { Properties = table.Properties, Widths = table.Widths, Styles = table.Styles };
 
     private static DocxPastedBlock[] PastedBlocksOf(FastDocViewPastedBlock[] blocks, Converter<FastDocViewPastedParagraph, DocxPastedParagraph> paragraphOf) => Array.ConvertAll(blocks, block => new DocxPastedBlock(
         block.Paragraph is { } paragraph ? paragraphOf(paragraph) : null, block.Table is { } inner ? PastedTableOf(inner, paragraphOf) : null));

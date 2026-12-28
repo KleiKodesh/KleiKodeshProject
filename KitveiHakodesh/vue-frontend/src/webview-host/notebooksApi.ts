@@ -308,7 +308,9 @@ export interface FastDocViewPastedTable {
   properties?: string
   widths?: number[]
   styles?: string[]
-  rows: { before?: number; properties?: string; cells: { span?: number; isCovered?: boolean; properties?: string; content: FastDocViewPastedBlock[] }[] }[]
+  /** The rows' and cells' own properties, each once: `look` is its place here. */
+  looks?: string[]
+  rows: { before?: number; look?: number; cells: { span?: number; isCovered?: boolean; look?: number; content: FastDocViewPastedBlock[] }[] }[]
 }
 /** A paragraph in a pasted cell, or a table there. */
 export type FastDocViewPastedBlock = { paragraph: FastDocViewPastedParagraph } | { table: FastDocViewPastedTable }

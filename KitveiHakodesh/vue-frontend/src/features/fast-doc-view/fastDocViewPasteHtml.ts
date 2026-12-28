@@ -17,7 +17,7 @@
  * not text) by the label's look - the service makes them docx lists.
  */
 import { declaration, readPasteStyleSheet, type PasteStyleSheet } from './fastDocViewPasteStyles'
-import { pasteCellLook, pasteRowLook, pasteTableLook } from './fastDocViewPasteTables'
+import { CELL_LOOK_ATTRIBUTES, pasteCellLook, pasteRowLook, pasteTableLook } from './fastDocViewPasteTables'
 import type { FastDocViewHighlight, FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedRun, FastDocViewPastedStyle, FastDocViewPastedTable } from '@/webview-host/notebooksApi'
 
 export type FastDocViewPasteOption = 'keepSource' | 'merge' | 'textOnly'
@@ -87,9 +87,11 @@ function halfPointsOf(css: string): number | null {
   return half >= 2 && half <= 3277 ? half : null
 }
 
+const LOOK_TAGS = /^(B|STRONG|I|EM|CITE|DFN|U|INS|PRE|H[1-6]|FONT|SPAN)$/
 function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunLook | null {
-  const look = { ...parent }
   const tag = element.tagName.toUpperCase()
+  if (!LOOK_TAGS.test(tag) && !element.hasAttribute('style')) return parent
+  const look = { ...parent }
   if (tag === 'B' || tag === 'STRONG') look.bold = true
   if (tag === 'I' || tag === 'EM' || tag === 'CITE' || tag === 'DFN') look.italic = true
   if (tag === 'U' || tag === 'INS') look.underline = true
@@ -152,6 +154,13 @@ function msoListLevel(style: string | null): number | null {
 }
 
 const BASE_LOOK: RunLook = { bold: false, italic: false, underline: false, pre: false }
+
+/**
+ * The most cells of a copy whose tables go in as tables; of a bigger one the text goes in, its cells joined by tabs, and the reader is told. OURS, no such limit is in Word or LibreOffice: the
+ * page draws a table whole (100,000 cells with borders: 20 s until it answers; 130,000: a minute; 200,000: no answer in a minute, its 512 MB full: NOTES.md "Pasting tables"). It goes when a table's rows are drawn windowed.
+ */
+export const MOST_PASTED_CELLS = 100_000
+export const hasTooManyCells = (document: Document) => document.querySelectorAll('td, th').length > MOST_PASTED_CELLS
 
 /** The clipboard HTML as paragraphs of runs (each with its whole look); empty when it holds no text. */
 export function htmlToPasteParagraphs(document: Document): PasteParagraph[] {
@@ -303,10 +312,10 @@ export interface PasteTable { rows: { before: number; cells: PasteCell[]; proper
 interface PasteCell { span: number; isCovered: boolean; content: (PasteParagraph | PasteTable)[]; properties?: string }
 
 /**
- * The table the clipboard HTML begins with, for a paste in a table (LibreOffice fecopy.cxx SwFEShell::Paste asks its first node), and whether anything comes after it; null: it begins
- * with something else, a table's caption too (LibreOffice reads that as a paragraph before it).
+ * The table the clipboard HTML begins with (of its `blocks`, htmlToPasteBlocks), for a paste in a table (LibreOffice fecopy.cxx SwFEShell::Paste asks its first node), and whether anything
+ * comes after it; null: it begins with something else, a table's caption too (LibreOffice reads that as a paragraph before it).
  */
-export function pasteTableOf(document: Document): { table: PasteTable; isAll: boolean } | null {
+export function pasteTableOf(document: Document, blocks: (PasteParagraph | PasteTable)[]): { table: PasteTable; isAll: boolean } | null {
   const sheet = readPasteStyleSheet(document, cssColorToHex)
   const isShown = (node: Node) => node.nodeType === 3 ? /[^\t\n\r\f ]/.test((node as Text).data) : node.nodeType === 1 && !SKIPPED_TAGS.has((node as Element).tagName.toUpperCase())
   let scope: Element = document.body ?? document.documentElement, look: RunLook = BASE_LOOK, isAll = true
@@ -319,8 +328,8 @@ export function pasteTableOf(document: Document): { table: PasteTable; isAll: bo
     // (the line break or empty paragraph a program ends its copy with is nothing)
     if (shown.slice(1).some((node) => node.textContent!.trim() || (node.nodeType === 1 && ((node as Element).tagName === 'TABLE' || (node as Element).querySelector('table'))))) isAll = false
     if (tag === 'TABLE') {
-      const table = element.querySelector(':scope > caption')?.textContent?.trim() ? null : tableOf(element, own, sheet)
-      return table && { table, isAll }
+      const [table] = blocks
+      return element.querySelector('td, th') && table && 'rows' in table ? { table, isAll } : null
     }
     [scope, look] = [element, own]
   }
@@ -328,32 +337,53 @@ export function pasteTableOf(document: Document): { table: PasteTable; isAll: bo
 
 /** Word's own mark of the room before or after a row that has fewer columns (w:gridBefore, w:gridAfter): no cell. Our copy has it too (DocxClipboardHtml.AddTable). */
 const isPlaceholder = (cell: Element) => /mso-cell-special\s*:\s*placeholder/i.test(cell.getAttribute('style') ?? '')
-/** The most columns and rows a cell is over (HTML's own limits: colspan 1000, rowspan 65534). */
-const spanOf = (cell: Element, name: 'colspan' | 'rowspan', most: number) => Math.min(most, Math.max(1, parseInt(cell.getAttribute(name) ?? '1', 10) || 1))
+/** The columns and rows a cell is over, within HTML's own limits (colspan 1000, rowspan 65534); a rowspan of 0: down to the end of its part of the table. */
+const spanOf = (cell: Element) => Math.min(1000, Math.max(1, parseInt(cell.getAttribute('colspan') ?? '1', 10) || 1))
+const downOf = (cell: Element) => {
+  const rows = parseInt(cell.getAttribute('rowspan') ?? '1', 10)
+  return rows === 0 ? Infinity : Math.min(65534, rows > 0 ? rows : 1)
+}
+/** Tables in cells of one another that go in as tables, as many as the service reads (DocxPastedTable.MaxDepth); the text of those deeper goes into the last one's cell. */
+const MOST_IN_ONE_ANOTHER = 32
 
 /** A table's rows and cells by HTML's grid (a cell stands in the first column no cell from above is over); null: it has none. */
-function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet): PasteTable | null {
+function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet, depth = 1): PasteTable | null {
   const rows: PasteTable['rows'] = [], tableLook = pasteTableLook(element, sheet, cssColorToHex)
   /** Each column's width, where a cell of that column alone says it. */
   const widths = new Map<number, number>()
   /** The cells from above that go on: from which column, over how many, for how many rows more. */
-  let hanging: { column: number; span: number; left: number }[] = []
+  let hanging: { column: number; span: number; left: number }[] = [], section: Element | null = null, columns = 0
+  /** What the cells with the same attributes look like, in rows that look like `looksIn`: a spreadsheet's many cells have few looks. */
+  const looks = new Map<string, { text: RunLook | null; properties?: string; width?: number }>()
+  let looksIn: RunLook | null = null
+  const lookOfCell = (cell: Element, row: RunLook) => {
+    if (looksIn !== row) { looks.clear(); looksIn = row }
+    const key = CELL_LOOK_ATTRIBUTES.map((name) => cell.getAttribute(name) ?? '\0').join('\n') + cell.tagName
+    let look = looks.get(key)
+    if (!look) {
+      const own = lookOf(cell, row, sheet)
+      // (its background is its shading, not its text's highlight)
+      looks.set(key, look = { text: own && { ...own, highlight: undefined }, ...(own && !isPlaceholder(cell) && pasteCellLook(cell, tableLook, sheet, cssColorToHex)) })
+    }
+    return look
+  }
   for (const row of (element as HTMLTableElement).rows) {
+    // (no cell goes on past its thead, tbody or tfoot)
+    if (row.parentElement !== section) [section, hanging] = [row.parentElement, []]
     const part = row.parentElement === element ? look : lookOf(row.parentElement!, look, sheet), own = part && lookOf(row, part, sheet)
     if (!own) continue
     const cells: (PasteCell & { column: number; isGap?: true })[] = hanging.map(({ column, span }) => ({ column, span, isCovered: true, content: [] }))
     const next = hanging.map((one) => ({ ...one, left: one.left - 1 }))
     let column = 0
     for (const cell of row.cells) {
-      const cellLook = lookOf(cell, own, sheet)
-      if (!cellLook) continue
+      const { text, properties, width } = lookOfCell(cell, own)
+      if (!text) continue
       for (let over; (over = hanging.find((one) => one.column <= column && column < one.column + one.span));) column = over.column + over.span
-      const span = spanOf(cell, 'colspan', 1000), down = spanOf(cell, 'rowspan', 65534)
+      const span = spanOf(cell), down = downOf(cell)
       if (isPlaceholder(cell)) cells.push({ column, span, isCovered: false, content: [], isGap: true })
       else {
-        const { properties, width } = pasteCellLook(cell, tableLook, sheet, cssColorToHex)
         if (span === 1 && width && !widths.has(column)) widths.set(column, width)
-        cells.push({ column, span, isCovered: false, content: contentOf(cell, cellLook, sheet), properties })
+        cells.push({ column, span, isCovered: false, content: contentOf(cell, text, sheet, depth), properties })
         if (down > 1) next.push({ column, span, left: down - 1 })
       }
       column += span
@@ -372,17 +402,16 @@ function tableOf(element: Element, look: RunLook, sheet: PasteStyleSheet): Paste
     }
     const properties = pasteRowLook(row, tableLook)
     rows.push({ before: cells[0]?.column ?? 0, cells: full, ...(properties && { properties }) })
+    columns = Math.max(columns, at)
   }
   if (!rows.some((row) => row.cells.length)) return null
-  const columns = Math.max(...rows.map((row) => row.cells.reduce((sum, cell) => sum + cell.span, row.before)))
   const given = tableLook.widths ?? (widths.size === columns ? Array.from({ length: columns }, (_, column) => widths.get(column)!) : undefined)
   return { rows, properties: tableLook.properties, ...(given?.length === columns && { widths: given }), ...(tableLook.styles && { styles: tableLook.styles }) }
 }
-/** The paragraphs of a cell (or of the whole copy) and the tables in it, in order. */
-function contentOf(cell: Element, look: RunLook, sheet: PasteStyleSheet): PasteCell['content'] {
+/** The paragraphs of a cell (or of the whole copy) and the tables in it, in order. `depth`: the tables it is in. */
+function contentOf(cell: Element, look: RunLook, sheet: PasteStyleSheet, depth = 0): PasteCell['content'] {
   const tables: { at: number; table: PasteTable }[] = []
-  const { highlight: _shading, ...text } = look      // (a cell's background is its shading, not its text's highlight)
-  const paragraphs = paragraphsIn(cell, text, sheet, (element, own, before) => { const table = tableOf(element, own, sheet); if (table) tables.push({ at: before.length, table }) })
+  const paragraphs = paragraphsIn(cell, look, sheet, depth >= MOST_IN_ONE_ANOTHER ? null : (element, own, before) => { const table = tableOf(element, own, sheet, depth + 1); if (table) tables.push({ at: before.length, table }) })
   const content: PasteCell['content'] = [...paragraphs]
   for (const { at, table } of tables.reverse()) content.splice(at, 0, table)
   return content
@@ -400,18 +429,22 @@ export function pastedBlocks(blocks: (PasteParagraph | PasteTable)[], option: Ex
 function tableAs(option: Exclude<FastDocViewPasteOption, 'textOnly'>, paragraph: ReturnType<typeof pastedAs>): (table: PasteTable) => FastDocViewPastedTable {
   const isKept = option === 'keepSource', sent = new Set<string>()       // a style goes once, with its first table
   const given = ({ rows, properties, widths, styles }: PasteTable): FastDocViewPastedTable => {
+    const looks: string[] = [], numbers = new Map<string, number>()
+    const lookOf = (properties?: string) => {
+      if (!isKept || !properties) return undefined
+      if (!numbers.has(properties)) numbers.set(properties, looks.push(properties) - 1)
+      return { look: numbers.get(properties)! }
+    }
     const brought = styles?.filter((style) => !sent.has(style))
     brought?.forEach((style) => sent.add(style))
-    return {
-      ...(isKept && { properties, ...(widths && { widths }), ...(brought?.length && { styles: brought }) }),
-      rows: rows.map(({ before, cells, properties }) => ({
-        ...(before && { before }), ...(isKept && properties && { properties }),
+    const sentRows = rows.map(({ before, cells, properties }) => ({
+        ...(before && { before }), ...lookOf(properties),
         cells: cells.map(({ span, isCovered, content, properties }) => ({
-          ...(span > 1 && { span }), ...(isCovered && { isCovered }), ...(isKept && properties && { properties }),
+          ...(span > 1 && { span }), ...(isCovered && { isCovered }), ...lookOf(properties),
           content: content.map((one) => 'rows' in one ? { table: given(one) } : { paragraph: paragraph(one) }),
         })),
-      })),
-    }
+      }))
+    return { ...(isKept && { properties, ...(widths && { widths }), ...(brought?.length && { styles: brought }), ...(looks.length && { looks }) }), rows: sentRows }
   }
   return given
 }

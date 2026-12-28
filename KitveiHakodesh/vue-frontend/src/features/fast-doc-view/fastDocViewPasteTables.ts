@@ -4,7 +4,7 @@
  * alone Word itself makes the style by its name, widths, alignment, heights, the header row and each cell's borders) and plain CSS. The declarations are read as text: the browser's CSSOM drops Word's mso-*.
  */
 import type { PasteStyleSheet } from './fastDocViewPasteStyles'
-import { declaration, twipsOf } from './fastDocViewPasteStyles'
+import { declaration, MAX_TWIPS, twipsOf } from './fastDocViewPasteStyles'
 
 /** What of a table's look its row or cell needs too. */
 interface TableLook { isOurs: boolean; properties: string; widths?: number[]; styles?: string[]; padding: number[] }
@@ -57,13 +57,14 @@ const bordersOf = (sources: string[], colorOf: ColorOf) => SIDES.map((side) => {
 /** The padding of the four sides in twips, as SIDES; undefined where nothing says it. */
 const paddingOf = (css: string, shorthand: string) => SIDES.map((side, i) => twipsOf(declaration(css, `padding-${side}`)) ?? twipsOf(fourOf(declaration(css, shorthand))[i]))
 /** A length in HTML's width / height attributes (a number of pixels) or in CSS, in twips. */
-const lengthOf = (element: Element, css: string, name: 'width' | 'height') => twipsOf(declaration(css, name)) ?? (/^\d+$/.test(element.getAttribute(name) ?? '') ? Number(element.getAttribute(name)) * 15 : undefined)
+const lengthOf = (element: Element, css: string, name: 'width' | 'height') => twipsOf(declaration(css, name)) ?? (/^\d+$/.test(element.getAttribute(name) ?? '') ? twipsOf(`${element.getAttribute(name)}px`) : undefined)
 const styleOf = (element: Element) => element.getAttribute('style') ?? ''
 
 export function pasteTableLook(table: Element, sheet: PasteStyleSheet, colorOf: ColorOf): TableLook {
   const own = table.getAttribute('data-word-properties')
   if (own !== null) {
-    const widths = (table.getAttribute('data-word-grid') ?? '').split(' ').map(Number)
+    // (whole twips; one that is none, and the table's columns have no widths of their own)
+    const widths = (table.getAttribute('data-word-grid') ?? '').split(' ').map((width) => /^\d+$/.test(width) ? Math.min(Number(width), MAX_TWIPS) : 0)
     const styles = table.getAttribute('data-word-styles')?.split(/(?=<w:style )/)
     return { isOurs: true, properties: own, ...(widths.every((width) => width > 0) && { widths }), ...(styles && { styles }), padding: [] }
   }
@@ -79,8 +80,8 @@ export function pasteTableLook(table: Element, sheet: PasteStyleSheet, colorOf: 
   const indent = jc ? undefined : twipsOf(declaration(css, 'margin-left'))
   const look = Number(declaration(css, 'mso-yfti-tbllook') ?? 0)
   const border = Number(table.getAttribute('border') ?? 0)
-  const cellPadding = Number(table.getAttribute('cellpadding') ?? NaN) * 15
-  const padding = paddingOf(css, 'mso-padding-alt').map((side) => side ?? (cellPadding >= 0 ? Math.min(cellPadding, 31680) : undefined))
+  const cellPadding = Math.round(Number(table.getAttribute('cellpadding') ?? NaN) * 15)
+  const padding = paddingOf(css, 'mso-padding-alt').map((side) => side ?? (cellPadding >= 0 ? Math.min(cellPadding, MAX_TWIPS) : undefined))
   // HTML's own border attribute draws every cell's lines, unless the table's CSS speaks of borders
   const attribute = border > 0 && !/(^|;)\s*border\s*:/i.test(css)
   const lines = attribute ? ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join('') : bordersOf([css], colorOf)
@@ -101,6 +102,9 @@ export function pasteRowLook(row: Element, table: TableLook): string | undefined
     + (height && height > 0 ? `<w:trHeight w:val="${height}"${/exactly/i.test(declaration(css, 'mso-height-rule') ?? '') ? ' w:hRule="exact"' : ''}/>` : '')
     + (row.parentElement?.tagName === 'THEAD' ? '<w:tblHeader/>' : '')) || undefined
 }
+
+/** Every attribute a cell's look is read from, here and in fastDocViewPasteHtml.ts lookOf: cells that have the same ones are read once. */
+export const CELL_LOOK_ATTRIBUTES = ['style', 'class', 'width', 'bgcolor', 'valign', 'nowrap', 'data-word-properties']
 
 /** A cell's w:tcPr, undefined when it has none, and its width in twips where it says one. */
 export function pasteCellLook(cell: Element, table: TableLook, sheet: PasteStyleSheet, colorOf: ColorOf): { properties?: string; width?: number } {

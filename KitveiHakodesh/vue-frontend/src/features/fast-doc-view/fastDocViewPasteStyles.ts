@@ -47,7 +47,7 @@ function nameOf(css: string): string {
 const NOT_IN_XML = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}-${String.fromCharCode(159)}]|[\\uFFFE\\uFFFF]|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]`, 'g')
 
 /** Word's largest measure, 22 inches: anything beyond is cut to it. */
-const MAX_TWIPS = 31680
+export const MAX_TWIPS = 31680
 const TWIPS: Record<string, number> = { pt: 20, px: 15, in: 1440, cm: 1440 / 2.54, mm: 1440 / 25.4, pc: 240 }
 export function twipsOf(css: string | null | undefined): number | undefined {
   const match = /^(-?\d*\.?\d+)(pt|px|in|cm|mm|pc)?$/i.exec(css?.trim() ?? '')
