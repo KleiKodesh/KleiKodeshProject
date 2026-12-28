@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { parseSearch, propertiesOf, ReplacePattern } from './vsCodeFind'
-import { matchesInBlock } from './vsCodeFindPlaces'
+import { EDGES, isTableText, JoinedBlocks, matchesInBlock, type JoinedBlock } from './vsCodeFindPlaces'
 
 /** A text as the file writes it: JSON, ASCII only. */
 const quoted = (text: string) => JSON.stringify(text).replace(/[\u007f-\uffff]/g, (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'))
@@ -19,6 +19,24 @@ it.each([['find-cases.txt', 1400], ['find-property-cases.txt', 850]])('finds and
     const found = matchesInBlock(search, 0, { text: JSON.parse(text), marks: marks === '-' ? null : marks.split(',').map(Number) }, 0, Infinity, true, Infinity)
       .map(({ start, end, groups }) => `${start.offset}+${end.offset - start.offset}=${quoted(pattern.build(groups, flags.includes('p')))}`)
     expect([row, found.join(' ') || '-']).toEqual([row, expected])
+  }
+}, 60_000)
+
+/** A block as that file writes it: a paragraph's text, a table's, null for one without a text, or one with its ends told, and its marks. */
+type CaseBlock = string | null | { text: string | null; edges: number; marks?: number[] }
+const blockOf = (block: CaseBlock): JoinedBlock =>
+  block !== null && typeof block === 'object' ? { marks: null, ...block } : { text: block, marks: null, edges: block === null ? EDGES.none : isTableText(block) ? EDGES.marks : EDGES.paragraph }
+
+it('finds over line ends what the service does: the cases of FastDocView\'s find-joined-cases.txt, its own test\'s too (DocxExpressionFindTest.RunJoinedChecks)', () => {
+  const rows = rowsOf('find-joined-cases.txt')
+  expect(rows.length).toBeGreaterThan(3000)
+  for (const row of rows) {
+    const [query, flags, texts, expected] = row.split('\t') as [string, string, string, string]
+    const search = parseSearch({ query: JSON.parse(query), isRegex: true, matchCase: !flags.includes('i'), wholeWord: flags.includes('w') })!
+    const joined = new JoinedBlocks(search, 0), pattern = ReplacePattern.parse('[$&|$1]')
+    for (const block of JSON.parse(texts) as CaseBlock[]) joined.add(blockOf(block))
+    const found = joined.matches(true, Infinity).map(({ start, end, groups }) => `${start.block}:${start.offset}-${end.block}:${end.offset}=${pattern.build(groups).replace(/\n/g, '\\n').replace(/\u2028/g, '\\l').replace(/ /g, '_')}`)
+    expect([row, found.join(' ')]).toEqual([row, expected])
   }
 }, 60_000)
 

@@ -145,6 +145,13 @@ export async function runFindExpression({ page, check, waitFor, root, consoleErr
       // what only the page's engine reads: a group inside a repeated part
       await find('(?:(ר)אשון )+', 1)
       times.push(await replacedAndBack(PAIR, 'x', 'xשני'))
+      // a line end, found and replaced over paragraphs: joined, and split at one put in; a text over two lines, no expression
+      await find('שורה 19\\n+שורה (20)', 1)
+      times.push(await replacedAndBack(19, '$1-19', '20-19'))
+      await find('(שורה 19)\\n', 1)
+      times.push(await replacedAndBack(20, '$1\\nx\\n', 'x'))
+      await find('שורה 2[1-4]\\n', 4)
+      times.push(await replacedAndBack(21, '', 'שורה 25'))
       return `drawn after ${times.join(', ')} ms`
     }, 180_000)
   }
