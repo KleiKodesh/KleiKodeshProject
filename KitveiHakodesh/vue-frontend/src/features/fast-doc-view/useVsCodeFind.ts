@@ -118,7 +118,10 @@ export function useVsCodeFind(options: {
   isTextFocused?: () => boolean
   /** The typing so far is sent, and every edit made is told (onBlocksChanged called). */
   settled: () => Promise<void>
-  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number) => void) => () => void
+  /** The cells selected, `from` being the start they were read with (`selection`), are at these places now: what is kept of them while the find has the focus moves with the scope. The same place twice: they are not known. */
+  moveSelectedCells?: (from: FindPlace, start: FindPlace, end: FindPlace) => void
+  /** `cells`: the table cells that came and went, as the file tells; undefined: not known. */
+  onBlocksChanged: (listener: (first: number, oldLast: number, newLast: number, cells?: { added: number; removed: number }) => void) => () => void
   onError: (what: string, error: unknown) => void
 }) {
   const { query } = options
@@ -788,6 +791,18 @@ export function useVsCodeFind(options: {
     const places = await options.cellPlaces(block, placesOfCells(text, { ...cells, places: [] }), cells.isCell)
     return { start: { block, offset: places[0] ?? 0 }, end: { block, offset: places.at(-1) ?? 0 }, startText: text, endText: text, cells: { ...cells, places } }
   }
+  /** The cells that came to and went from the scope's table since its text was read, as the file told; both 1: not known. */
+  const NO_CELLS_MOVED = { added: 0, removed: 0 }
+  let cellsMoved = NO_CELLS_MOVED
+  /** A text changed among the changes that brought or took cells: the texts no longer tell where the others went, as with both. */
+  const cellsMovedAfter = ({ added, removed }: { added: number; removed: number }) => {
+    const isMoved = (one: { added: number; removed: number }) => one.added + one.removed > 0
+    return isTableChanged && isMoved({ added, removed }) !== isMoved(cellsMoved) ? { added: 1, removed: 1 } : { added: cellsMoved.added + added, removed: cellsMoved.removed + removed }
+  }
+  /** Whether the scope's table changed since its text was read. */
+  let isTableChanged = false
+  /** The start of the selected cells the scope was read from: the same one read again is the same selection, and the scope knows better where its cells are now. */
+  let scopeFrom: FindPlace | null = null
   /** The scope kept on its text as the text changes (research). */
   async function keepScope(isCurrent: () => boolean) {
     const now = scope.value
@@ -799,12 +814,15 @@ export function useVsCodeFind(options: {
     const endText = end.block === start.block ? startText : await textOf(end.block)
     if (!isCurrent()) throw new Superseded()
     if (now.cells) {
-      const cells = now.startText.includes('\x07') && !startText.includes('\x07') ? null : movedCells(now.cells, now.startText, startText)
+      const cells = now.startText.includes('\x07') && !startText.includes('\x07') ? null : movedCells(now.cells, now.startText, startText, cellsMoved)
       // the table is gone, or those cells of it: nothing is left to search in, as where VS Code's scope was deleted (its decoration is empty then)
       const place = { block: start.block, offset: 0 }
       const next = cells ? await cellScope(start.block, startText, cells) : { start: place, end: place, startText, endText: startText }
       if (!isCurrent()) throw new Superseded()
       scope.value = next
+      cellsMoved = NO_CELLS_MOVED
+      isTableChanged = false
+      if (scopeFrom && startText !== now.startText) options.moveSelectedCells?.(scopeFrom, next.start, next.end)
       return
     }
     start.offset = Math.min(startText.length, edgeAfterTyping(start.offset, false, now.startText, startText))
@@ -816,6 +834,10 @@ export function useVsCodeFind(options: {
     if (options.isSelectionFound()) return false
     const isSameText = textUnchanged()
     const selection = await options.selection()
+    if (scope.value && scopeFrom && selection?.start === scopeFrom) {
+      await keepScope(isSameText)
+      return !!scope.value?.cells
+    }
     let next: typeof scope.value = null
     if (selection && !isEmptyRange(selection)) {
       const end = { ...selection.end }
@@ -836,9 +858,12 @@ export function useVsCodeFind(options: {
     if (!isSameText()) throw new Superseded()
     if (options.isSelectionFound()) return false      // a find selected its match meanwhile
     if (next) startPosition = next.start
+    scopeFrom = next?.cells ? selection!.start : null
     const now = scope.value
     if (next ? !now || !sameRange(now, next) || now.cells?.from !== next.cells?.from || now.cells?.to !== next.cells?.to || now.cells?.isCell !== next.cells?.isCell : now) {
       scope.value = next
+      cellsMoved = NO_CELLS_MOVED
+      isTableChanged = false
       scopeNumber++
       void research(owesMove)
     }
@@ -872,12 +897,16 @@ export function useVsCodeFind(options: {
     if (!isStale || isApplying) return
     if (options.isActive()) void research(owesMove && !options.isTextFocused?.())
   }, RESEARCH_AFTER_EDIT_MS)
-  onScopeDispose(options.onBlocksChanged((first, oldLast, newLast) => {
+  onScopeDispose(options.onBlocksChanged((first, oldLast, newLast, cells = { added: 1, removed: 1 }) => {
     textVersion++
     snippets.clear()
     if (!options.isActive()) held = null
     else if (held) addChange(held.changes, { first, oldLast, newLast })
     const now = scope.value
+    if (now?.cells && first <= now.start.block && now.start.block <= oldLast) {
+      cellsMoved = cellsMovedAfter(cells)
+      isTableChanged = true
+    }
     const delta = newLast - oldLast
     if (now && delta !== 0) {
       const moved = (block: number) => (block > oldLast ? block + delta : block > newLast && block >= first ? Math.max(first, newLast) : block)

@@ -1103,6 +1103,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
+  moveSelectedCells: (...moved) => editor!.moveHeldCells(...moved),
   replace: async (action, opens) => {
     const result = await editor!.replaceMatches(action, opens)
     if (result.leftOutMatches) showToast(t('fastDocView.findReplace.leftOut', { count: result.leftOutMatches }), { duration: 6000 })
@@ -1117,7 +1118,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   isTextFocused: () => !!editingHost.value?.contains(hostWindow.document.activeElement),
   settled: () => { editor!.sendPendingTyping(); return props.editing!.settled() },
   // blocks only read again: the text is the same
-  onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly) => { if (!refetchOnly) listener(first, oldLast, newLast) }),
+  onBlocksChanged: (listener) => fastDocument.onBlocksChanged((first, oldLast, newLast, _typedHere, refetchOnly, _changed, _reach, _isDrawnHere, cells) => { if (!refetchOnly) listener(first, oldLast, newLast, cells) }),
   onError: (what, error) => {
     console.error(`[FastDocView] ${what} failed`, error)
     showToast(documentRefusal(error, t) ?? (refusedBlock(error) !== null

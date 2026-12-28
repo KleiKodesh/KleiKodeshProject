@@ -26,7 +26,7 @@
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
-import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
+import { acquireSharedOpen, type FastDocViewCellsMoved, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
 import { madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange, type FastDocViewTextChanges } from '@/features/fast-doc-view/fastDocViewTextChange'
@@ -39,7 +39,7 @@ import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummar
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
   fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewCellPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
+  type FastDocViewBlocksChange, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
   fastDocViewHeaderFooterState, fastDocViewHeaderFooterText, NO_HEADERS_FOOTERS, NO_HEADER_FOOTER_TEXT, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterText,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
@@ -984,10 +984,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // Drawn here, or with blocks more or fewer: by the blocks the edit is of (the places in the blocks after them move by it), the file's wider range named beside them.
     // One change of text at a place too: the other views' places in its blocks go with their letters.
     const isAtPlace = !isStep && !!replacedBy(made)
-    const changes: { first: number; oldLast: number; newLast: number; reach?: PagedEditReach; changedBlocks?: readonly number[] }[] | null = !isTold ? null
-      : fileTold.length === 0 ? own && !isStep ? [own] : []
-      : fileTold.length === 1 && own && (drawn || shift !== 0 || isAtPlace) ? [{ ...own, reach: reachOf(fileTold[0]!, own) }]
-      : fileTold.map((one) => ({ first: one.first, oldLast: one.oldLast, newLast: one.newLast, reach: reachOf(one), changedBlocks: one.changedBlocks ?? undefined }))
+    const cellsOf = (told: readonly FastDocViewBlocksChange[]) => ({ added: told.reduce((sum, one) => sum + (one.cellsAdded ?? 0), 0), removed: told.reduce((sum, one) => sum + (one.cellsRemoved ?? 0), 0) })
+    const changes: { first: number; oldLast: number; newLast: number; reach?: PagedEditReach; changedBlocks?: readonly number[]; cells?: FastDocViewCellsMoved }[] | null = !isTold ? null
+      : fileTold.length === 0 ? own && !isStep ? [{ ...own, cells: cellsOf([]) }] : []
+      : fileTold.length === 1 && own && (drawn || shift !== 0 || isAtPlace) ? [{ ...own, reach: reachOf(fileTold[0]!, own), cells: cellsOf(fileTold) }]
+      : fileTold.map((one) => ({ first: one.first, oldLast: one.oldLast, newLast: one.newLast, reach: reachOf(one), changedBlocks: one.changedBlocks ?? undefined, cells: cellsOf([one]) }))
     // a letter or two moves no scroll bar; more text than a few lines since the lengths were last read does
     typedSinceOutline += made.action === 'text' ? made.text.length + made.length : 0
     const outlineKept = made.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
@@ -1002,7 +1003,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     changes?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, ...one, ...textToldOf(one), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
       notesChanged: step === 0 && notesChanged, outlineKept }))
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
-    if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+    if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined,
+      cells: isOneMissed || fileTold.length === 0 ? undefined : cellsOf(fileTold) })
     // (drawn whole: the headers with it, their text may be of a style that changed)
     const stories = changes && result.headerStories !== null ? result.headerStories ?? [] : null, othersShown = !changes || !!result.hasOtherHeaders
     if (othersShown || stories === null || stories.length > 0) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories, othersShown })

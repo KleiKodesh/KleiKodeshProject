@@ -89,6 +89,9 @@ export interface FastDocViewBlocksChange {
   renumbersFrom?: number | null
   /** what a field elsewhere may read of the changed blocks is another now */
   isReadElsewhere?: boolean
+  /** table cells the blocks have more, by the steps that made some, and fewer, by those that took some out: with neither every cell is where it was among its table's */
+  cellsAdded?: number
+  cellsRemoved?: number
   /** any block may look otherwise (a style, a section): drawn whole again */
   isWhole: boolean
   /** the blocks really changed, [first, last] pairs; null: the whole range */

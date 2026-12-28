@@ -54,11 +54,12 @@ function cellPlacesOf(text: string, [from, to]: readonly number[], columns: numb
   return places
 }
 
+const NO_CELLS = { added: 0, removed: 0 }
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead'; endless?: { query: string; block: number } } = {}) {
   const query = ref('')
   const doc = { blocks, columns: 3, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, onSettled: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null, stopped: [] as string[], told: 0, onReplace: (_stopId?: string): Promise<void> | void => {} }
-  const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
+  const listeners: Parameters<Parameters<typeof useVsCodeFind>[0]['onBlocksChanged']>[0][] = []
   const errors: unknown[] = []
   scope = effectScope()
   const isActive = ref(true)
@@ -163,7 +164,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
         const text = doc.blocks[start.block]!.slice(0, start.offset) + put + doc.blocks[end.block]!.slice(end.offset)
         doc.blocks.splice(start.block, end.block - start.block + 1, ...(isTableText(doc.blocks[start.block]!) ? [text] : text.split('\n')))
       }
-      for (const listener of listeners) listener(action.block, action.endBlock, action.endBlock + doc.blocks.length - count)
+      for (const listener of listeners) listener(action.block, action.endBlock, action.endBlock + doc.blocks.length - count, NO_CELLS)
       return { hasNoMatchLeft: action.action === 'replacePlain' && !!options.tellsLeft && !action.text.includes(action.query), kept: keep && kept } as never
     },
     onBlocksChanged: (listener) => { listeners.push(listener); return () => {} },
@@ -173,10 +174,15 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
   const idle = async () => { for (let i = 0; i < 60; i++) await Promise.resolve() }
   const type = async (text: string) => { find.typeQuery(text); await idle() }
   const caret = async (place: FindPlace) => { doc.selection = { start: place, end: place }; doc.isFound = false; await find.takeStartPosition() }
-  const edit = (block: number, text: string) => { doc.blocks[block] = text; for (const listener of listeners) listener(block, block, block) }
+  const cellsIn = (text: string) => text.split('\x07').length
+  const edit = (block: number, text: string, cells?: { added: number; removed: number }) => {
+    const more = cellsIn(text) - cellsIn(doc.blocks[block]!)
+    doc.blocks[block] = text
+    for (const listener of listeners) listener(block, block, block, cells ?? { added: Math.max(0, more), removed: Math.max(0, -more) })
+  }
   const change = (first: number, oldLast: number, texts: string[]) => {
     doc.blocks.splice(first, oldLast - first + 1, ...texts)
-    for (const listener of listeners) listener(first, oldLast, first + texts.length - 1)
+    for (const listener of listeners) listener(first, oldLast, first + texts.length - 1, NO_CELLS)
   }
   const count = () => `${find.position.value || '?'}/${find.matchCount.value}`
   return { find, query, doc, errors, idle, type, caret, edit, change, count, isActive, isHeld: () => endStep !== null, endStep: () => { endStep?.(); endStep = null } }
@@ -264,10 +270,72 @@ describe('useVsCodeFind', () => {
       await settle()
       expect(doc.blocks[1]!.split(/[\x07 ]/).filter((text) => text[0] === 'Q').join(' ')).toBe(expected.replace(/x/g, 'Q'))
       if (!expected) return
+      // the replace, then the rows
+      edit(1, change(rows).map((row) => row.join('\x07')).join('\x07'))
+      await settle()
       doc.columns = 3
       edit(1, CELLS)
       await settle()
       expect(find.matchCount.value).toBe(from === 'xb' && to === 'xh' ? 4 : 3)
+    })
+
+    // cells whose texts do not tell them apart: never one that was not selected; where it is not sure which they are, none
+    const ones = (rows: number, columns: number) => Array.from({ length: rows }, () => new Array<string>(columns).fill('x'))
+    const put = (rows: string[][], at: number) => rows.map((row) => [...row.slice(0, at), '', ...row.slice(at)])
+    it.each<[string, (rows: string[][]) => string[][], number, string, { added: number; removed: number }?]>([
+      ['a column left of them', (rows) => put(rows, 0), 4, '  Q Q'],
+      ['a column between them', (rows) => put(rows, 2), 4, ' Q  Q'],
+      ['a column right of them', (rows) => put(rows, 3), 4, ' Q Q '],
+      ['a row above', (rows) => [['', '', ''], ...rows], 3, '    Q Q'],
+      ['a column taken out: any may have been', (rows) => rows.map((row) => row.slice(1)), 2, ''],
+      ['a column of others put in and one taken out in one step', (rows) => rows, 3, '', { added: 3, removed: 3 }],
+    ])('equal texts, %s, then Replace All, and the same when it is taken back', async (_, change, columns, expected, cells) => {
+      for (const [isTakenBack, isHeld] of [[false, false], [true, false], [false, true], [true, true]]) {      // (held: the cells are the user's selection still, kept while the box has the focus)
+        const table = (rows: string[][]) => rows.map((row) => row.join('\x07')).join('\x07'), text = table(ones(3, 3)), made = setup(['x', text, 'x'], { plain, refuses }), { find, doc, edit, idle, type } = made
+        const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 200)); await idle() }
+        if (refuses) find.isRegex.value = true
+        doc.selection = range(1, 2, 11)       // the second and the third cell of the first two rows
+        await find.seed(true, true)
+        await type('x')
+        expect(find.matchCount.value).toBe(4)
+        doc.isFound = !isHeld
+        if (isHeld) doc.selection = range(1, 2, 11), await find.seed(true, true), await idle()
+        doc.columns = columns
+        const changed = change(ones(3, 3))
+        edit(1, cells ? changed.map((row, i) => (i ? row : ['', ...row.slice(1)]).join('\x07')).join('\x07') : table(changed), cells)
+        await settle()
+        if (isTakenBack) {
+          doc.columns = 3
+          edit(1, text, cells)
+          await settle()
+        }
+        const before = doc.blocks[1]!
+        find.replaceText.value = 'Q'
+        await find.replaceAll()
+        await settle()
+        expect(doc.blocks.filter((_, i) => i !== 1)).toEqual(['x', 'x'])
+        const rowOf = (row: number, width: number) => doc.blocks[1]!.split('\x07').slice(row * width, row * width + width).map((one) => (one === 'x' ? '' : one)).join(' ')
+        if (!expected) expect(doc.blocks[1]).toBe(before)
+        else if (isTakenBack) expect([rowOf(0, 3), rowOf(1, 3), rowOf(2, 3)]).toEqual([' Q Q', ' Q Q', '  '])
+        else expect(doc.blocks[1]!.split('Q').length - 1).toBe(4)
+        if (expected && !isTakenBack) expect(rowOf(0, columns) + (columns === 3 ? ` ${rowOf(1, 3)}` : '')).toBe(expected)
+      }
+    })
+
+    it('a text changed and a column put in before the scope is read again: not known which cells, so none', async () => {
+      const made = setup(['x\x07x\x07x'], { plain, refuses }), { find, doc, edit, idle, type } = made
+      if (refuses) find.isRegex.value = true
+      doc.selection = range(0, 2, 5)
+      await find.seed(true, true)
+      await type('x')
+      expect(find.matchCount.value).toBe(2)
+      // (the first cell of the four is new, with the text the second one had)
+      edit(0, 'y\x07x\x07x')
+      edit(0, '\x07y\x07x\x07x')
+      edit(0, 'x\x07y\x07x\x07x')
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await idle()
+      expect(find.matchCount.value).toBe(0)
     })
 
     it('typing in a cell and a row put in above keep the same cells', async () => {

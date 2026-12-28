@@ -735,7 +735,43 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       for (let i = 0; i < 4 && (await read()) !== before; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(200) }
       if ((await read()) !== before) { wrong.push({ name, why: 'not taken back', got: await read() }); break }
     }
-    finish(wrong, cases.length)
+    // every cell the same text, so that no text tells which cell is which: a column put in by another window left of the selected cells, between them and right of them, and taken back; Replace All
+    // after each changes those cells and no other
+    const before = await read(), other = async (edit) => {
+      const was = await read()
+      await where.evaluate((edit) => window.__fastDocViewTest.editAsAnotherView(edit), edit)
+      await waitFor(`${edit.action} ${edit.command ?? ''} by another window`, async () => (await read()) !== was, 10_000, 30)
+      await page.waitForTimeout(400)
+    }
+    await where.evaluate((args) => window.__cells.caret(...args), [block, 'fe', 1])
+    await page.waitForTimeout(60)
+    for (const key of ['left', 'up']) for (let i = 0, was = await chosen(); i < 5 && (await chosen()) === was; i++) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(60) }
+    await where.keyboard.press('Control+h')
+    await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+    await where.locator('[data-test="find-input"]').first().fill('1')
+    const rows = () => read().then((text) => text.split('/').map((row) => row.split('|')))
+    for (const texts = before.split(/[|/]/); texts.length > 0;) {
+      const text = texts.pop(), offset = texts.reduce((sum, one) => sum + one.length + 1, 0)
+      await other({ action: 'text', block, offset, length: text.length, text: '1' })
+    }
+    const replaceAll = async (what, columns) => {
+      await where.locator('[data-test="replace-input"]').first().fill('Q')
+      const was = await rows(), wanted = was.map((row, i) => row.map((one, column) => (i < 2 && columns.includes(column) ? 'Q' : one)).join('|')).join('/')
+      await where.locator('[data-test="replace-all"]').first().click()
+      await waitFor(`${what}: replaced`, async () => (await read()) === wanted, 5_000, 30).catch(async () => { wrong.push({ equal: what, wanted, got: await read(), count: await where.locator('[data-test="find-count"]').first().textContent() }) })
+      await page.waitForTimeout(400)
+      if ((await read()) !== was.map((row) => row.join('|')).join('/')) await other({ action: 'undo' })
+    }
+    for (const [what, offset, command, columns] of [['left', 0, 'insertColumnsBefore', [1, 2]], ['between', 0, 'insertColumnsAfter', [0, 2]], ['right', 2, 'insertColumnsAfter', [0, 1]]]) {
+      await other({ action: 'table', block, offset, endOffset: offset, command })
+      await replaceAll(`a column ${what}`, columns)
+      await other({ action: 'undo' })
+      await replaceAll(`a column ${what}, taken back`, [0, 1])
+    }
+    await where.locator('[data-test="find-close"]').first().click()
+    for (let i = 0; i < 12 && (await read()) !== before; i++) await other({ action: 'undo' })
+    if ((await read()) !== before) wrong.push({ equal: 'not taken back', got: await read() })
+    finish(wrong, cases.length + 6)
   }
 
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })

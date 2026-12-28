@@ -2957,6 +2957,14 @@ export function useFastDocViewEditor(options: {
     drawInactiveSelection(places)
     return places
   }
+  /** The cells held since `from` was read (findSelection) are at these places now, as the find that searches in them knows: a row or a column another view put in or took out says it for no single place. */
+  function moveHeldCells(from: Pick<Place, 'block' | 'offset'>, start: Pick<Place, 'block' | 'offset'>, end: Pick<Place, 'block' | 'offset'>): void {
+    if (!landedSelection || landedSelection[0] !== from) return
+    const known = { isLost: undefined, told: undefined, sides: undefined, shown: undefined, drawn: undefined }
+    Object.assign(landedSelection[0], known, { block: start.block, offset: start.offset })
+    Object.assign(landedSelection[1], known, { block: end.block, offset: end.offset })
+    drawInactiveSelection(landedSelection)
+  }
   /** The selection for find / replace, active or held, `active`: its caret's end; the caret's last place when there is none. */
   async function findSelection(): Promise<{ start: Place; end: Place; active?: Place } | null> {
     if (virtual) return { start: await placeOfEdge(virtual.start), end: await placeOfEdge(virtual.end) }
@@ -6117,6 +6125,7 @@ export function useFastDocViewEditor(options: {
     inputIdle,
     landOnMatch,
     holdSelection,
+    moveHeldCells,
     findSelection,
     isSelectionFound: () => isSelectionFound,
     userMovedCaret,
