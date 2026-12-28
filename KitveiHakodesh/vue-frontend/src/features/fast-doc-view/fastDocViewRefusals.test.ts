@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
 import { documentRefusal, editRefusalReason, failureText, isRefusal, isStopped } from './fastDocViewRefusals'
-import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedEdit } from './fastDocViewEditing'
+import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsChanged, RefusedEdit } from './fastDocViewEditing'
 import he from '@/i18n/locales/he/fastDocView.json'
 import en from '@/i18n/locales/en/fastDocView.json'
 
@@ -29,6 +29,8 @@ describe('an edit refusal names its reason', () => {
     const told = (error: unknown) => [failureText(error, key), isRefusal(error)]
     expect(told(refused('Field'))).toEqual(['notebooks.cannotEditHere', true])
     expect(told(new RefusedEdit())).toEqual(['notebooks.cannotEditHere', true])
+    expect(told(new RefusedAsChanged())).toEqual(['notebooks.changedMeanwhile', true])
+    expect(told(refused('TooMuchPasted'))).toEqual(['fastDocView.notEdited.tooMuchPasted', true])
     expect(told(refused('Indexing'))).toEqual(['fastDocView.notEdited.indexing', true])
     expect(told(new FastDocViewPlaceOutsideParagraph(1, 1, 'past', new Error('past')))).toEqual(['notebooks.cannotEditHere', false])
     expect(told(new FastDocViewTextChanged())).toEqual(['notebooks.textChanged', false])
@@ -37,7 +39,7 @@ describe('an edit refusal names its reason', () => {
   it('every one has its he and en text', () => {
     for (const texts of [he, en]) {
       for (const reason of ['Field', 'TrackedChange', 'Style', 'StyleName', 'NotRectangle', 'TooManyColumns', 'Other'] as const) expect(texts.formatBar.refusedReason[reason]).toBeTruthy()
-      for (const reason of ['changedOutside', 'changedOutsideKept', 'indexing', 'waitingEdits', 'tooBig', 'findNotRead'] as const) expect(texts.notEdited[reason]).toBeTruthy()
+      for (const reason of ['changedOutside', 'changedOutsideKept', 'indexing', 'waitingEdits', 'tooBig', 'findNotRead', 'tooMuchPasted'] as const) expect(texts.notEdited[reason]).toBeTruthy()
       expect(texts.notEdited.changedOutsideKept).toContain('{path}')
     }
   })

@@ -9,15 +9,16 @@ vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which
 
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 
-type Pasted = { lines: string[]; paragraphs?: unknown[] }
+type Pasted = { lines: string[]; paragraphs?: unknown[]; at?: unknown; tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } } }
 
 /** The clipboard feature on a host element, its editor a recorder of the pastes it is given. */
-function mounted() {
+function mounted(made: object = {}) {
   const host = document.createElement('div')
   document.body.append(host)
   const pastes: Pasted[] = []
   const editor = {
-    pasteContent: async (lines: string[], paragraphs?: unknown[]) => { pastes.push({ lines, paragraphs }); return [{ block: 0, offset: 0 }, { block: 0, offset: 1 }] },
+    pasteContent: async (lines: string[], paragraphs?: unknown[], at?: unknown, tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } }) => { pastes.push({ lines, paragraphs, at, tables }); return { over: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }], ...made } },
+    undo: async () => true,
   }
   const scope = effectScope()
   const clipboard = scope.run(() => useFastDocViewClipboard({ editor: editor as never, formatting: {} as never, host: ref(host) }))!
@@ -103,6 +104,67 @@ describe('a picture together with text', () => {
     await page.paste({ 'text/html': '<p>one</p><p></p><p>two</p>', 'text/plain': 'one' })
     expect(page.pastes.map((paste) => paste.lines)).toEqual([['one', '', 'two']])
     expect(toasts).toEqual([])
+    page.stop()
+  })
+})
+
+describe('a table on the clipboard', () => {
+  beforeEach(() => { toasts.length = 0 })
+  const TABLE = '<table><tr><td>a</td><td>b</td></tr></table>'
+
+  for (const [name, html, made, said] of [
+    ['into a table', TABLE, { isOfCells: true, cellsLeftOut: 0 }, []],
+    ['cells without a column', `${TABLE}<p>c</p>`, { isOfCells: true, cellsLeftOut: 2 }, ['fastDocView.clipboard.cellsLeftOut']],
+    ['text after it', `${TABLE}<p>c</p>`, { isOfCells: true, cellsLeftOut: 0 }, ['fastDocView.clipboard.onlyTablePasted']],
+    ['text after it, not into a table: all of it went in', `${TABLE}<p>c</p>`, {}, []],
+  ] as [string, string, object, string[]][])
+    it(name, async () => {
+      const page = mounted(made)
+      await page.paste({ 'text/html': html, 'text/plain': 'a\tb' })
+      expect(page.pastes[0]!.tables?.cells?.().rows).toHaveLength(1)
+      expect(page.pastes[0]!.tables?.blocks()).toHaveLength(html === TABLE ? 1 : 2)
+      expect(page.pastes[0]!.lines[0]).toBe('a\tb')
+      expect(toasts).toEqual(said)
+      page.stop()
+    })
+
+  it('another option: over what the first paste was put over; as text alone, no table', async () => {
+    const page = mounted({ isOfCells: true, cellsLeftOut: 0 })
+    await page.paste({ 'text/html': TABLE, 'text/plain': 'a\tb' })
+    page.clipboard.changeOption('textOnly')
+    for (let i = 0; i < 5; i++) await nextTick()
+    expect(page.pastes).toHaveLength(2)
+    expect(page.pastes[1]).toMatchObject({ lines: ['a\tb'], at: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }] })
+    expect(page.pastes[1]!.tables).toBeUndefined()
+    page.stop()
+  })
+
+  it('more cells than a page can draw: the text, and it is told', async () => {
+    const page = mounted()
+    await page.paste({ 'text/html': `<table>${`<tr>${'<td>a</td>'.repeat(1000)}</tr>`.repeat(100)}</table>`, 'text/plain': 'a' })
+    expect([page.pastes[0]!.tables !== undefined, toasts]).toEqual([true, []])
+    await page.paste({ 'text/html': `<table>${`<tr>${'<td>a</td>'.repeat(1000)}</tr>`.repeat(100)}<tr><td>b</td></tr></table>`, 'text/plain': 'a' })
+    expect([page.pastes[1]!.tables, page.pastes[1]!.lines.length, toasts]).toEqual([undefined, 101, ['fastDocView.clipboard.tableTooBig']])
+    page.stop()
+  })
+
+  it('few cells in the copy, merged down over many rows', async () => {
+    const page = mounted(), tall = (columns: number, rows: number) => `<table><tr>${'<td rowspan=65534>a</td>'.repeat(columns)}</tr>${'<tr></tr>'.repeat(rows - 1)}</table>`
+    await page.paste({ 'text/html': tall(100, 1000), 'text/plain': 'a' })
+    await page.paste({ 'text/html': tall(100, 1001), 'text/plain': 'a' })
+    await page.paste({ 'text/html': `<table><tr><td>${tall(100, 1000)}</td></tr></table>`, 'text/plain': 'a' })
+    expect(page.pastes.map(({ tables }) => tables !== undefined)).toEqual([true, false, false])
+    expect(toasts).toEqual(Array(2).fill('fastDocView.clipboard.tableTooBig'))
+    page.stop()
+  })
+
+  it('text before it: no cells for a place in a table; no table: neither', async () => {
+    const page = mounted()
+    await page.paste({ 'text/html': `<p>s</p>${TABLE}`, 'text/plain': 's' })
+    await page.paste({ 'text/html': '<p>s</p>', 'text/plain': 's' })
+    expect(page.pastes[0]!.tables?.blocks()).toHaveLength(2)
+    expect(page.pastes[0]!.tables?.cells).toBeUndefined()
+    expect(page.pastes[1]!.tables).toBeUndefined()
     page.stop()
   })
 })

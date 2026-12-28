@@ -2,10 +2,20 @@
  * One change of a paragraph's text (VS Code textModelEvents.ts IModelContentChange: rangeOffset, rangeLength, text), and how what
  * waits here - an action, a range, a caret - moves through one another view made before it.
  */
-import { PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
+import { CELL_MARK, PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
 
-export interface FastDocViewTextChange { offset: number; length: number; text: string }
+export interface FastDocViewTextChange {
+  offset: number; length: number; text: string
+  /** Rows put in after a table's cell: a caret at the end of that cell stays in it. */
+  isBehind?: boolean
+}
+
+/**
+ * What one edit did to a paragraph's or a table's text: its changes in order, apart from one another, all counting by the text before the edit (an edit over cells: one for each cell; VS Code tells one for
+ * each edited range, pieceTreeTextBuffer.ts _doApplyEdits). They are gone through from the last one to the first, as textModel.ts _doApplyEdits moves its tracked ranges: each then counts by a text not moved yet.
+ */
+export type FastDocViewTextChanges = readonly FastDocViewTextChange[]
 
 /**
  * A change over paragraphs: the text from `offset` of the edit's first block to `endOffset` of `endBlock` became `lines`, one paragraph
@@ -48,6 +58,15 @@ export function textChangeOf(action: FastDocViewEditAction, isInOneBlock = false
 
 export const withTextChange = (text: string, { offset, length, text: inserted }: FastDocViewTextChange) =>
   text.slice(0, offset) + inserted + text.slice(offset + length)
+export function withTextChanges(text: string, changes: FastDocViewTextChanges): string {
+  const parts: string[] = []
+  let at = 0
+  for (const { offset, length, text: inserted } of changes) {
+    parts.push(text.slice(at, offset), inserted)
+    at = offset + length
+  }
+  return parts.join('') + text.slice(at)
+}
 
 /**
  * Where a caret at `offset` stands after `change` (VS Code: an empty selection's tracked range, oneCursor.ts _setTrackedRange with
@@ -57,10 +76,12 @@ export const withTextChange = (text: string, { offset, length, text: inserted }:
 export function caretAfterTextChange(offset: number, change: FastDocViewTextChange): number {
   const start = change.offset, end = start + change.length, inserted = change.text.length
   const common = Math.min(change.length, inserted)
+  if (change.isBehind && offset === start) return offset
   if (offset < start || (change.length > 0 && offset === start)) return offset
   if (common > 0 && (offset < start + common || (offset === start + common && change.length > inserted))) return offset
   return offset < end ? start + inserted : offset + inserted - change.length
 }
+export const caretAfterTextChanges = (offset: number, changes: FastDocViewTextChanges): number => changes.reduceRight(caretAfterTextChange, offset)
 
 /**
  * `change` as it is made on the text `before` left (both told on the same text); null: both take or replace the same text. Text put in
@@ -69,17 +90,36 @@ export function caretAfterTextChange(offset: number, change: FastDocViewTextChan
 export function movedTextChange(change: FastDocViewTextChange, before: FastDocViewTextChange, isFirst = false): FastDocViewTextChange | null {
   const end = change.offset + change.length, beforeEnd = before.offset + before.length
   const isSamePoint = change.offset === before.offset && change.length === 0 && before.length === 0
-  if (isSamePoint ? isFirst : end <= before.offset) return change
+  if (isSamePoint ? before.isBehind || (isFirst && !change.isBehind) : end <= before.offset) return change
   if (change.offset >= beforeEnd) return { ...change, offset: change.offset + before.text.length - before.length }
   // typed inside text the other replaced: where its caret goes
   return change.length === 0 && !isFirst ? { ...change, offset: caretAfterTextChange(change.offset, before) } : null
 }
+const movedThrough = (change: FastDocViewTextChange, before: FastDocViewTextChanges) =>
+  before.reduceRight<FastDocViewTextChange | null>((moved, one) => moved && movedTextChange(moved, one), change)
+
+/**
+ * `changes` as they come to the text `own` left (all told on the same text; theirs goes first where both put some in); null: both take or replace the same text. Text `own` put in where one of them
+ * replaces text stands where movedTextChange puts it, and that one becomes two, before it and after it.
+ */
+function changesAfter(changes: FastDocViewTextChanges, own: FastDocViewTextChange): FastDocViewTextChanges | null {
+  const after: FastDocViewTextChange[] = []
+  for (const change of changes) {
+    const moved = movedTextChange(change, own, true)
+    if (moved) { after.push(moved); continue }
+    if (own.length > 0) return null
+    const before = own.offset - change.offset, kept = caretAfterTextChange(own.offset, change) - change.offset
+    after.push({ offset: change.offset, length: before, text: change.text.slice(0, kept) },
+      { offset: own.offset + own.text.length, length: change.length - before, text: change.text.slice(kept) })
+  }
+  return after
+}
 
 export interface FastDocViewTextPlace { block: number; offset: number }
 
-/** An edit of another view, made before what waits here: blocks [first, oldLast] became [first, newLast]; `textIn`: what it did to a block's text in them (null: more than
- * one change of it, or not known); `replaced`: the one change over paragraphs it was (an Enter, a join, a paste), where told. */
-export interface FastDocViewSplice { first: number; oldLast: number; newLast: number; textIn: (block: number) => FastDocViewTextChange | 'none' | null; replaced?: FastDocViewReplacedRange }
+/** An edit of another view, made before what waits here: blocks [first, oldLast] became [first, newLast]; `textIn`: what it did to a block's text in them (null: not
+ * known); `replaced`: the one change over paragraphs it was (an Enter, a join, a paste), where told. */
+export interface FastDocViewSplice { first: number; oldLast: number; newLast: number; textIn: (block: number) => FastDocViewTextChanges | 'none' | null; replaced?: FastDocViewReplacedRange }
 
 export const textChangeAt = (splice: FastDocViewSplice, block: number) =>
   block < splice.first || block > splice.oldLast ? 'none' : splice.textIn(block)
@@ -102,14 +142,14 @@ function caretAfterReplaced(first: number, { offset, endBlock, endOffset, lines 
 export function followedPlace(splice: FastDocViewSplice, { block, offset }: FastDocViewTextPlace): FastDocViewTextPlace | null {
   const change = textChangeAt(splice, block)
   if (change === null && splice.replaced) return caretAfterReplaced(splice.first, splice.replaced, { block, offset })
-  return change === null ? null : { block: movedBlock(splice, block), offset: change === 'none' ? offset : caretAfterTextChange(offset, change) }
+  return change === null ? null : { block: movedBlock(splice, block), offset: change === 'none' ? offset : caretAfterTextChanges(offset, change) }
 }
 
 /** The text `shown` of `place`'s paragraph as the edit left the paragraph the place is in now; undefined: not told. */
 export function shownAfter(splice: FastDocViewSplice, place: FastDocViewTextPlace, shown: string, at: FastDocViewTextPlace | null = followedPlace(splice, place)): string | undefined {
   const change = textChangeAt(splice, place.block)
   if (change === 'none') return shown
-  if (change) return withTextChange(shown, change)
+  if (change) return withTextChanges(shown, change)
   if (!splice.replaced) return shown
   const { offset, endBlock, endOffset, lines } = splice.replaced
   if (splice.first !== endBlock || lines.length === 1) return undefined
@@ -133,11 +173,11 @@ export function followedRange(splice: FastDocViewSplice, start: FastDocViewTextP
   if (!from || !to) return null
   const atStart = textChangeAt(splice, start.block), atEnd = textChangeAt(splice, end.block)
   if (start.block !== end.block) {
-    if ((atStart && atStart !== 'none' && atStart.offset + atStart.length > start.offset) || (atEnd && atEnd !== 'none' && atEnd.offset < end.offset)) return null
+    if ((atStart && atStart !== 'none' && atStart.some((one) => one.offset + one.length > start.offset)) || (atEnd && atEnd !== 'none' && atEnd.some((one) => one.offset < end.offset))) return null
     return [from, { ...to, offset: end.offset }]
   }
   if (!atStart || atStart === 'none' || start.offset === end.offset) return [from, to]
-  const range = movedTextChange({ offset: start.offset, length: end.offset - start.offset, text: '' }, atStart)
+  const range = movedThrough({ offset: start.offset, length: end.offset - start.offset, text: '' }, atStart)
   return range && [{ ...from, offset: range.offset }, { ...to, offset: range.offset + range.length }]
 }
 
@@ -151,7 +191,11 @@ export function followedSelection(splice: FastDocViewSplice, start: FastDocViewT
   const change = block === undefined ? 'none' : textChangeAt(splice, block)
   if (change === null && !splice.replaced) return null
   if (change === 'none') return [followedPlace(splice, start)!, followedPlace(splice, end)!]
-  const [from, to] = change ? [{ block: block!, offset: change.offset }, { block: block!, offset: change.offset + change.length }]
+  if (change && change.length !== 1) return change.reduceRight<[FastDocViewSelectionEnd, FastDocViewSelectionEnd]>((ends, one) => {
+    const [from, to] = followedSelection({ ...splice, textIn: (at) => at === block ? [one] : 'none' }, ...ends)!
+    return ends[0].isEmptied || from.isEmptied ? [{ ...from, isEmptied: true }, { ...to, isEmptied: true }] : [from, to]
+  }, [start, end])
+  const [from, to] = change ? [{ block: block!, offset: change[0]!.offset }, { block: block!, offset: change[0]!.offset + change[0]!.length }]
     : [{ block: splice.first, offset: splice.replaced!.offset }, { block: splice.replaced!.endBlock, offset: splice.replaced!.endOffset }]
   const after = followedPlace(splice, to)!, moved = (place: FastDocViewTextPlace) => followedPlace(splice, place) ?? after
   if (!isBefore(start, end)) return [moved(start), moved(end)]
@@ -216,7 +260,7 @@ export function movedAction(splice: FastDocViewSplice, action: FastDocViewEditAc
     default: {
       // whole paragraphs: their offsets name a cell's paragraph, or nothing
       const change = textChangeAt(splice, start.block)
-      if (action.action === 'paragraph' && action.deleteTextStart && change !== 'none' && !(change && change.offset >= action.deleteTextStart)) return null
+      if (action.action === 'paragraph' && action.deleteTextStart && change !== 'none' && !(change && change.every((one) => one.offset >= action.deleteTextStart!))) return null
       places = [start, end].map((place) => followedPlace(splice, place) ?? { ...place, block: movedBlock(splice, place.block) }) as [FastDocViewTextPlace, FastDocViewTextPlace]
     }
   }
@@ -252,7 +296,7 @@ export function spliceAfter(splice: FastDocViewSplice, own: FastDocViewEditActio
   if (own.action === 'text') {
     const change = textChangeAt(splice, own.block)
     if (!change || change === 'none') return splice
-    const after = movedTextChange(change, own, true)
+    const after = changesAfter(change, own)
     return { ...splice, textIn: (block) => block === own.block ? after : splice.textIn(block) }
   }
   if (own.action !== 'split' && own.action !== 'join' && own.action !== 'replace') return splice
@@ -262,15 +306,15 @@ export function spliceAfter(splice: FastDocViewSplice, own: FastDocViewEditActio
   const added = own.action === 'join' ? -1 : lines.length - 1 - (end.block - start.block)      // (a join: what stands between the two stays)
   if (splice.first > end.block) return { first: splice.first + added, oldLast: splice.oldLast + added, newLast: splice.newLast + added, textIn: (block) => splice.textIn(block - added) }
   if (splice.oldLast < start.block) return splice
-  const at = (block: number, change: FastDocViewTextChange | 'none'): FastDocViewSplice => ({ first: block, oldLast: block, newLast: block, textIn: () => change })
+  const at = (block: number, change: FastDocViewTextChanges | 'none'): FastDocViewSplice => ({ first: block, oldLast: block, newLast: block, textIn: () => change })
   const change = splice.first === splice.oldLast && splice.first === splice.newLast ? splice.textIn(splice.first) : null
   if (change === 'none') return at(start.block, 'none')
   if (change) {
-    if (splice.first === start.block && change.offset + change.length <= start.offset) return splice
-    if (splice.first === end.block && change.offset >= end.offset)
-      return at(start.block + lines.length - 1, { ...change, offset: change.offset - end.offset + lines.at(-1)!.length + (lines.length === 1 ? start.offset : 0) })
+    if (splice.first === start.block && change.every((one) => one.offset + one.length <= start.offset)) return splice
+    if (splice.first === end.block && change.every((one) => one.offset >= end.offset))
+      return at(start.block + lines.length - 1, change.map((one) => ({ ...one, offset: one.offset - end.offset + lines.at(-1)!.length + (lines.length === 1 ? start.offset : 0) })))
     // in what the own edit takes out
-    if ((splice.first > start.block || change.offset >= start.offset) && (splice.first < end.block || change.offset + change.length <= end.offset)) return at(start.block, 'none')
+    if ((splice.first > start.block || change.every((one) => one.offset >= start.offset)) && (splice.first < end.block || change.every((one) => one.offset + one.length <= end.offset))) return at(start.block, 'none')
   }
   const oldLast = Math.max(splice.oldLast + added, start.block + lines.length - 1)
   return { first: Math.min(splice.first, start.block), oldLast, newLast: oldLast + splice.newLast - splice.oldLast, textIn: () => null }
@@ -286,6 +330,10 @@ export async function replacedBetween(first: number, was: readonly string[], new
   const at = async (from: number) => (await Promise.all(Array.from({ length: some }, (_, index) => read(from + index)))).join('\n')
   const head = await at(first), tail = some === now ? head : await at(newLast - some + 1)
   // what comes after the caret, when it was there before
+  if (was.length === 1 && now === 1 && before.includes(CELL_MARK)) {      // (a table: over its cells it is not one change)
+    const changes = textChangesBetween(before, head, caret?.offset)
+    return { first, oldLast: first, newLast: first, textIn: () => changes }
+  }
   const line = caret ? caret.block - (first + now - some) : -1
   const after0 = line < 0 || line >= some ? undefined : tail.split('\n').slice(line).join('\n').slice(caret!.offset)
   const known = after0 !== undefined && before.endsWith(after0) ? after0.length : undefined
@@ -304,7 +352,7 @@ export async function replacedBetween(first: number, was: readonly string[], new
   // (only the last one's length is asked: where what comes after it stands)
   lines[lines.length - 1] = tail.slice(tail.length - end - (after.offset - (lines.length === 1 ? from.offset : 0)), tail.length - end)
   const block = first + from.line, oldLast = first + to.line, change = { offset: from.offset, length: to.offset - from.offset, text: lines[0]! }
-  return { first: block, oldLast, newLast: block + lines.length - 1, textIn: () => block === oldLast && lines.length === 1 ? change : null,
+  return { first: block, oldLast, newLast: block + lines.length - 1, textIn: () => block === oldLast && lines.length === 1 ? [change] : null,
     replaced: { offset: from.offset, endBlock: oldLast, endOffset: to.offset, lines } }
 }
 
@@ -314,6 +362,42 @@ export function joinedTextChange(change: FastDocViewTextChange, next: FastDocVie
   if (next.offset > end || nextEnd < change.offset) return null
   const from = Math.min(change.offset, next.offset), to = Math.max(end, nextEnd)
   return { offset: from, length: to - from - change.text.length + change.length, text: between.slice(from, next.offset) + next.text + between.slice(nextEnd, to) }
+}
+
+/**
+ * The changes that made `text` of `was`, of which only the texts are known (an undo of another view): in a table one for each cell that reads otherwise, as an edit over cells is told; rows more or
+ * fewer are the cells between those the same at both ends, behind the ones they stand after.
+ */
+export function textChangesBetween(was: string, text: string, caret?: number): FastDocViewTextChanges {
+  const old = was.split(CELL_MARK), now = text.split(CELL_MARK)
+  if (old.length === 1 || now.length === 1) return [textChangeBetween(was, text, caret)]
+  const least = Math.min(old.length, now.length), added = now.length - old.length
+  let tail = 0
+  if (added !== 0) {
+    let head = 0
+    while (head < least && old[head] === now[head]) head++
+    while (tail < least - head && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++
+  }
+  const changes: FastDocViewTextChange[] = []
+  let at = 0, atNow = 0
+  const tell = (from: string, to: string) => {
+    if (from !== to) {
+      const inCell = caret === undefined ? -1 : caret - atNow, change = textChangeBetween(from, to, inCell >= 0 && inCell <= to.length ? inCell : undefined)
+      changes.push({ ...change, offset: at + change.offset })
+    }
+    at += from.length + 1
+    atNow += to.length + 1
+  }
+  for (let cell = 0; cell < least - tail; cell++) tell(old[cell]!, now[cell]!)
+  if (added !== 0) {
+    const gone = old.slice(least - tail, old.length - tail), come = now.slice(least - tail, now.length - tail), isFirst = least === tail
+    const joined = (cells: string[]) => cells.map((cell) => isFirst ? cell + CELL_MARK : CELL_MARK + cell).join('')
+    changes.push({ offset: isFirst ? 0 : at - 1, length: joined(gone).length, text: joined(come), ...(!isFirst && { isBehind: true }) })
+    at += joined(gone).length
+    atNow += joined(come).length
+  }
+  for (let cell = tail; cell > 0; cell--) tell(old[old.length - cell]!, now[now.length - cell]!)
+  return changes
 }
 
 /** The change that made `text` of `was`: where they differ; with `caret`, where the change left it, the letters put in before it or taken out at it (one letter among its like). */

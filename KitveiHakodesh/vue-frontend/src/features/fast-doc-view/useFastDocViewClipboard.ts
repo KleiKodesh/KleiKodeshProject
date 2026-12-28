@@ -30,8 +30,9 @@ import { logged } from '@/utils/errorLog'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
-import { htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pasteParagraphLines, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
+import { htmlToPasteBlocks, htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pastedBlocks, pastedTable, pasteParagraphLines, pasteTableOf, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
 import { pastedTextLines } from './fastDocViewPasteText'
+import type { FastDocViewPastedTables } from './fastDocViewEditing'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
 
@@ -80,7 +81,7 @@ export function useFastDocViewClipboard(options: {
   // ── Paste ──
 
   /** The last paste, while its options can still change it (VS Code's PostEditWidget: until the caret moves). */
-  interface LastPaste { content: ClipboardContent; option: FastDocViewPasteOption; start: Place; end: Place }
+  interface LastPaste { content: ClipboardContent; option: FastDocViewPasteOption; /** What it was put over. */ over: [Place, Place] }
   const lastPaste = shallowRef<LastPaste | null>(null)
   /** Where the options button shows (window coordinates of the paste's end), live with scrolling. */
   const optionsAnchor = ref<{ x: number; y: number } | null>(null)
@@ -90,20 +91,23 @@ export function useFastDocViewClipboard(options: {
   /** Counts dismissals (a key, a click): a paste that finishes after one shows no options (its undo would take back that key). */
   let dismissals = 0
 
-  /** What a paste of `content` sends as `option`: its lines, and for a rich paste the paragraphs' runs and styles. */
-  function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[] } {
+  /** What a paste of `content` sends as `option`: its lines, for a rich paste the paragraphs' runs and styles, and one with a table in it, with the table it begins with (`isAll`: with nothing after it; `isTooBig`: too big a one, its text alone). */
+  function buildPaste(content: ClipboardContent, option: FastDocViewPasteOption): { lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; tables?: FastDocViewPastedTables; isAll?: boolean; isTooBig?: boolean } {
     if (option === 'textOnly' || !content.html) return { lines: pastedTextLines(content.text) }
-    const parsed = htmlToPasteParagraphs(new hostWindow.DOMParser().parseFromString(content.html, 'text/html'))
-    if (parsed.length === 0) return { lines: pastedTextLines(content.text) }
-    return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option) }
+    const copied = new hostWindow.DOMParser().parseFromString(content.html, 'text/html')
+    const read = htmlToPasteBlocks(copied), isTooBig = read === 'tooBig'
+    const parsed = htmlToPasteParagraphs(copied), blocks = isTooBig ? null : read, cells = blocks && pasteTableOf(copied, blocks)
+    const tables = blocks ? { tables: { blocks: () => pastedBlocks(blocks, option), ...(cells && { cells: () => pastedTable(cells.table, option) }) }, isAll: cells?.isAll } : {}
+    if (parsed.length === 0) return { lines: pastedTextLines(content.text), ...tables }
+    return { lines: pasteParagraphLines(parsed), paragraphs: pastedParagraphs(parsed, option), ...tables, isTooBig }
   }
 
-  /** Pastes `content` as `option` over the selection (or at `at`: an option changed); the options button follows it. */
-  async function paste(content: ClipboardContent, option: FastDocViewPasteOption, at?: Place): Promise<void> {
+  /** Pastes `content` as `option` over the selection (or over `at`: an option changed); the options button follows it. */
+  async function paste(content: ClipboardContent, option: FastDocViewPasteOption, at?: [Place, Place]): Promise<void> {
     pasting.value++
     const dismissedBefore = dismissals
     try {
-      const { lines, paragraphs } = buildPaste(content, option)
+      const { lines, paragraphs, tables, isAll, isTooBig } = buildPaste(content, option)
       // STOPGAP, goes when pictures can be pasted: LibreOffice then deletes the selection and puts the picture in its place,
       // one undo step (swdtflvr.cxx SwTransferable::PasteData bDelSel, wrtsh1.cxx SwWrtShell::InsertGraphic). Without a
       // picture to put there, a clipboard holding nothing else leaves the text and the selection as they are.
@@ -113,10 +117,14 @@ export function useFastDocViewClipboard(options: {
         if (!at) showToast(t('fastDocView.clipboard.picturesNotPasted'))
         if (!holdsText) return
       }
-      const range = await editor.pasteContent(lines, paragraphs, at)
-      if (!range) { lastPaste.value = null; return }
+      const made = await editor.pasteContent(lines, paragraphs, at, tables)
+      if (!made) { lastPaste.value = null; return }
+      // ours, not LibreOffice's, which leaves them out without a word (tblcpy.cxx SwTable::InsNewTable; fecopy.cxx SwFEShell::Paste: the first table alone)
+      if (isTooBig) showToast(t('fastDocView.clipboard.tableTooBig'))
+      else if (made.cellsLeftOut) showToast(t('fastDocView.clipboard.cellsLeftOut'))
+      else if (made.isOfCells && !isAll) showToast(t('fastDocView.clipboard.onlyTablePasted'))
       // options only where they differ (HTML on the clipboard), as Word shows them for formatted content
-      lastPaste.value = content.html && dismissals === dismissedBefore ? { content, option, start: range[0], end: range[1] } : null
+      lastPaste.value = content.html && dismissals === dismissedBefore ? { content, option, over: made.over } : null
       placeOptionsSoon()
     } finally {
       pasting.value--
@@ -130,7 +138,7 @@ export function useFastDocViewClipboard(options: {
     if (!last || last.option === option) return
     lastPaste.value = null
     editor.undo()
-    void paste(last.content, option, last.start).catch(logged('useFastDocViewClipboard: paste option'))
+    void paste(last.content, option, [{ ...last.over[0] }, { ...last.over[1] }]).catch(logged('useFastDocViewClipboard: paste option'))
   }
 
   function dismissOptions(): void {

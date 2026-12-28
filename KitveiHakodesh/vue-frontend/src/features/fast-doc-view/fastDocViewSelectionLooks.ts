@@ -1,5 +1,6 @@
 /** What the selection looks like in an editing host: read by the text's editor and by a note being typed in. */
 import type { PendingFormat } from './sentFormats'
+import { CELLS_ROW, SELECTED_CELL } from './useFastDocViewCellSelection'
 
 /** Bold / italic / underline once `pending` is on them. */
 export function looksWith(drawn: { bold: boolean; italic: boolean; underline: boolean }, pending: PendingFormat | null) {
@@ -11,7 +12,7 @@ export function looksWith(drawn: { bold: boolean; italic: boolean; underline: bo
 
 /**
  * The element holding the first character inside the selection (document order, whichever way it was made; a run
- * boundary at its start skipped), or the caret's element when it is collapsed.
+ * boundary at its start skipped), or the caret's element when it is collapsed. Over cells of a table: the first in a selected cell.
  */
 export function firstTextInSelectionOf(hostWindow: Window, root: HTMLElement | null): Element | null {
   const selection = hostWindow.getSelection()
@@ -20,6 +21,15 @@ export function firstTextInSelectionOf(hostWindow: Window, root: HTMLElement | n
   const start = range.startContainer
   const parentOf = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
   if (range.collapsed) return parentOf(start)
+  const row = parentOf(start)?.closest(`.${CELLS_ROW}`)
+  if (row && parentOf(range.endContainer)?.closest(`.${CELLS_ROW}`)) {
+    for (let at: Element | null = row; at?.classList.contains(CELLS_ROW); at = at.nextElementSibling)
+      for (const cell of at.children) if (cell.classList.contains(SELECTED_CELL)) {
+        const texts = hostWindow.document.createTreeWalker(cell, NodeFilter.SHOW_TEXT, (node) => (node as Text).data.length && !node.parentElement!.closest('.list-marker, .te-label') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)
+        if (texts.nextNode()) return texts.currentNode.parentElement
+      }
+    return parentOf(start)
+  }
   if (start.nodeType === Node.TEXT_NODE && range.startOffset < (start as Text).data.length) return start.parentElement
   const walker = hostWindow.document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
