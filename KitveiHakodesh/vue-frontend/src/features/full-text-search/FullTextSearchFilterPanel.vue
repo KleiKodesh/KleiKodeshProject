@@ -27,6 +27,8 @@ const props = withDefaults(defineProps<{
   /** User space: its checked books (the catalog's selection is `catalog`'s rules). */
   checkedBookIds?: Set<number>
   resultCounts: Map<number, number>
+  /** Results in a computer file, by path (user space, HebrewBooks). Absent = file rows show no count. */
+  fileCount?: (path: string) => number
   hasSearched?: boolean
   atFilters: string[]
   /**
@@ -34,7 +36,7 @@ const props = withDefaults(defineProps<{
    * the result books' category chains. Absent = user space, which passes `nodes`.
    */
   catalog?: CatalogFilter
-  /** Catalog: hits per category, tallied by the page over its result books' chains. */
+  /** Hits per category or folder, tallied by the page (catalog: over its result books' chains). */
   categoryTotals?: Map<number, number>
   /**
    * User space: the tree's top rows, whose computer folders load when opened
@@ -45,6 +47,8 @@ const props = withDefaults(defineProps<{
   checkedFilePaths?: Set<string>
   /** User space: unchecked computer folders, by node id (an unopened one has no files to tell). */
   uncheckedFolderIds?: Set<number>
+  /** User space: unopened computer folders with something unchecked inside, by node id. */
+  partialFolderIds?: Set<number>
   /** The select-all box's state, for a tree that is not the catalog. Absent = counted over the catalog's books. */
   selectAllState?: { checked: boolean; indet: boolean }
   /** The footer's @ field, which picks books by title from the catalog (or by `titleSearch`). */
@@ -72,7 +76,6 @@ const emit = defineEmits<{
 const bookListRef = ref<InstanceType<typeof FullTextSearchFilterBookList> | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const inputText = ref('')
-const filteredBooks = shallowRef<SearchBook[]>(markRaw([]))
 
 onMounted(() => {
   void props.catalog?.loadTop()
@@ -99,17 +102,17 @@ const resultTotals = computed(() =>
 const checkStates = computed(() =>
   props.catalog
     ? new Map<number, CategoryCheckState>()
-    : categoryCheckStates(treeNodes.value, props.checkedBookIds ?? new Set(), props.checkedFilePaths, props.uncheckedFolderIds),
+    : categoryCheckStates(treeNodes.value, props.checkedBookIds ?? new Set(), props.checkedFilePaths, props.uncheckedFolderIds, props.partialFolderIds),
 )
 const buildRows = createFilterTreeRows()
 const treeRows = computed(() =>
-  buildRows(treeNodes.value, !!props.hasSearched, props.resultCounts, resultTotals.value, !props.catalog),
+  buildRows(treeNodes.value, !props.catalog),
 )
 
 function rowCount(row: FilterTreeRow): number {
   const { item } = row
   if (item.kind === 'category') return resultTotals.value.get(item.category.id) ?? 0
-  return item.kind === 'book' ? (props.resultCounts.get(item.book.id) ?? 0) : 0
+  return item.kind === 'book' ? (props.resultCounts.get(item.book.id) ?? 0) : (props.fileCount?.(item.file.path) ?? 0)
 }
 function categoryBox(category: CategoryNode): CategoryCheckState {
   if (props.catalog) return props.catalog.categoryState(category)
@@ -215,14 +218,14 @@ async function toggleExpandAll() {
     if (!allExpanded.value) return
     await nextTick()
   }
-  treeViewRef.value?.setExpanded(allExpanded.value ? expandableCategoryRowIds(treeRows.value) : [])
+  treeViewRef.value?.setExpanded(allExpanded.value ? expandableCategoryRowIds(treeRows.value, resultTotals.value) : [])
 }
 
 function onSelectAllClick() {
   if (isAllChecked.value) {
     emit('uncheckAll')
   } else if (isSearching.value) {
-    emit('checkVisible', filteredBooks.value.map((b) => b.id))
+    emit('checkVisible', matchedBooks.value.map((b) => b.id))
   } else {
     emit('checkAll')
   }
@@ -253,8 +256,8 @@ watch(isSearching, (searching) => {
 })
 
 // Books matching any committed token or the current input (if long enough), in the title
-// search's rank order, token by token. Resolved async in the catalog index; the result-count
-// filter below is applied separately so streaming result counts never re-query the index.
+// search's rank order, token by token. Resolved async in the catalog index. All of them are
+// listed, with results or without; the rows show the counts.
 const matchedBooks = shallowRef<SearchBook[]>(markRaw([]))
 // Bumped on every new resolution, BEFORE any early return, so a slower earlier one is dropped.
 let matchGeneration = 0
@@ -289,13 +292,6 @@ function isBookChecked(id: number): boolean | undefined {
   return props.catalog ? props.catalog.listBookChecked(id) : !!props.checkedBookIds?.has(id)
 }
 
-function applyResultCountFilter() {
-  const books = matchedBooks.value
-  filteredBooks.value = markRaw(props.hasSearched
-    ? books.filter((b) => (props.resultCounts.get(b.id) ?? 0) > 0)
-    : books)
-}
-
 // The query the shown list answers. Until the newest one resolves the list is PENDING: it
 // keeps the previous rows and never shows "no books". No debounce: the service supersedes an
 // older title query itself, so each keystroke just asks again and the stale answer is dropped.
@@ -309,12 +305,10 @@ async function runSearch() {
   const books = await computeFilteredBooks(props.atFilters, inputText.value, () => generation !== matchGeneration)
   if (!books) return
   matchedBooks.value = markRaw(books)
-  applyResultCountFilter()
   resolvedKey.value = key
 }
 
 watch([() => props.atFilters, inputText], () => runSearch(), { immediate: true })
-watch([() => props.hasSearched, () => props.resultCounts], applyResultCountFilter)
 
 // ── Token management ──────────────────────────────────────────────────────────
 
@@ -384,7 +378,7 @@ function onInputKeydown(e: KeyboardEvent) {
         <FullTextSearchFilterBookList
           v-if="isSearching"
           ref="bookListRef"
-          :books="filteredBooks"
+          :books="matchedBooks"
           :is-checked="isBookChecked"
           :result-counts="resultCounts"
           :has-searched="hasSearched"

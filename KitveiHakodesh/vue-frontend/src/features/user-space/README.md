@@ -22,7 +22,8 @@ The catalog (the roots) is the list; an index is something a folder in it can ha
 `userSpaceIndexRules.ts`). Indexing a folder in "index management" adds it to the catalog; a folder indexed before that joins it when
 either page opens. Adding a folder to the catalog does not index it: a passing banner offers to, and its row has an index button beside
 remove. The content search's filter lists, and searches, indexed folders only (catalog categories have no files and are not listed); the
-folder button searches any folder once. Removing a folder from the catalog deletes its index, unless another catalog folder inside it
+folder button searches any folder once. After a search the filter is the same tree, whole: rows show their hits
+(`folderFilterTree.ts`), none is hidden (user, 2026-12-28). Removing a folder from the catalog deletes its index, unless another catalog folder inside it
 uses it; removing only the index leaves the folder in the catalog. The HebrewBooks folder's own index is left out
 (`isHebrewBooks`) unless the user adds that folder. An indexed folder file search does not cover (a network drive) joins the catalog too:
 it can be browsed, but the catalog's name search does not reach it.
