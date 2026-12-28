@@ -293,7 +293,10 @@ namespace KitveiHakodeshLib
                     // it shows at startup goes there (TakeWaitingPopupWindow).
                     AppSettingsRegistry.SetPopupBounds(name, place.Left, place.Top, size.Width, size.Height);
                 };
-                form.FormClosed += (s, _) => popupView.Dispose();
+                // Hidden before its view goes: the window's own surface under the view still holds the startup
+                // picture's last frame (nothing repaints there while the view covers it), and a view destroyed
+                // in a visible window uncovered it for one frame at quit (measured on screen).
+                form.FormClosed += (s, _) => { form.Hide(); popupView.Dispose(); };
                 // A widget's or a commentary panel's window docks like the app's other windows
                 // (the host's screen docking); let go on a tab strip it becomes a tab there.
                 bool isWidget = name.StartsWith(WidgetWindowPrefix, StringComparison.Ordinal);
