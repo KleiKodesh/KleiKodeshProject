@@ -2254,7 +2254,7 @@ export function useFastDocViewEditor(options: {
 
   /** The editor's own selection selected again when the drawing does not show it. Its end scrolled away: not till it is drawn. */
   function keepSelectionMade(start: Place, end: Place): void {
-    const shown = virtual ? null : selectionPlaces()
+    const shown = virtual ? null : selectionPlaces(false)
     // (one put back backward stands from its end)
     const isShown = virtual ? virtualShown() : !!shown && [[start, end], [end, start]].some(([from, to]) => samePlace(shown[0], from!) && samePlace(shown[1], to!))
     if (isShown || dragPointer || !elementShowing(end)) return
@@ -2641,8 +2641,10 @@ export function useFastDocViewEditor(options: {
   function undrawnIn(node: Node): UndrawnRow | undefined {
     const row = rowOf(node), root = row && rowTextRoot(row)
     if (!root || undrawnRows.length === 0) return undefined
-    const block = blockShownIn(row), text = domText(root)
-    const known = undrawnRows.filter((one) => one.block === block && one.shown === text && undrawnNow(one))
+    const block = blockShownIn(row), ofBlock = undrawnRows.filter((one) => one.block === block)
+    if (ofBlock.length === 0) return undefined      // (before its text is read: a table's is long)
+    const text = domText(root)
+    const known = ofBlock.filter((one) => one.shown === text && undrawnNow(one))
     const undrawn = known.find((one) => one.root === root) ?? known[0]
     // (the paragraph says that again: a letter typed and taken out, or typed after it was)
     if (!undrawn || (typing?.block === block ? typing.text : textKnownHere(block)) === text) return undefined
@@ -2701,7 +2703,7 @@ export function useFastDocViewEditor(options: {
     if (!dragPointer || keptSelection?.moves !== caretMoves) return false
     const { range, drawn, places, isBegunElsewhere } = keptSelection, root = host.value
     if (isBegunElsewhere || !root?.contains(range.startContainer) || !root.contains(range.endContainer)) return false
-    const now = selectionPlaces()
+    const now = selectionPlaces(false)
     return !!now && !sameRange(now, drawn) && !sameRange(now, places)
   }
   /**
@@ -2746,16 +2748,19 @@ export function useFastDocViewEditor(options: {
     const draggedOn = isDragged ? null : dragMoved()
     if (isDragged || draggedOn) isUsersSelection = true
     if (draggedOn) return draggedOn
-    const drawn = isUsersSelection ? selectionPlaces() : null
-    if (!drawn) return null
+    const range = isUsersSelection ? rangeNow() : null, row = range && rowOf(range.startContainer)
+    if (!range) return null
     if (keptSelection?.moves === caretMoves) {
+      if (!selectionPlaces(false)) return null
       if (!isDragged) return keptSelection.places      // (as it was, or its row drawn again took it, till it is put back)
       letSelectionBe()
     }
-    const range = rangeNow()!, row = rowOf(range.startContainer)
     if (row) readIn.set(caretMoves, row)
-    const rows = [undrawnIn(range.startContainer), undrawnIn(range.endContainer)] as const
+    // (the ends' places after this: reading one goes over a table's text, and at most keys every row shows every edit)
+    const atStart = undrawnIn(range.startContainer), rows = [atStart, range.collapsed ? atStart : undrawnIn(range.endContainer)] as const
     if (!rows[0] && !rows[1]) return null
+    const drawn = selectionPlaces()
+    if (!drawn) return null
     /** `ends`, both in `row`, through the edits it does not show. */
     const through = (row: UndrawnRow | undefined, ends: [Place, Place]): [Place, Place] => {
       if (!row) return [{ ...ends[0] }, { ...ends[1] }]
@@ -4869,7 +4874,7 @@ export function useFastDocViewEditor(options: {
       return
     }
     const isSelection = !!range && !range[0].isLost && !samePlace(...range)
-    const selection = selectionPlaces()
+    const selection = selectionPlaces(false)
     const isShown = (places: readonly [Place, Place] | null) => !!selection && !!places && samePlace(selection[0], places[0]) && samePlace(selection[1], places[1])
     // a selection an undo put back and drawn is extended as it is drawn (cursorCommon.ts SingleCursorState.move: selectionStart stays, the
     // position moves); drawn in part (its start scrolled away): its end moves alone, and it is selected from its start again
@@ -5207,7 +5212,7 @@ export function useFastDocViewEditor(options: {
     dragPointer = { id, buttons }
     movesAtPress = dragMoves
     movesAtLanding = null
-    selectedAtPress = selectionPlaces()
+    selectedAtPress = selectionPlaces(false)
   })
   // A drag ends as VS Code's (globalPointerMoveMonitor.ts startMonitoring): its pointer is up, or moves with other buttons (it went up where nothing told of it). And at a key, onKeyDown.
   useEventListener(hostWindow, ['pointerup', 'pointercancel'], (event: PointerEvent) => { if (event.pointerId === dragPointer?.id) endDrag() }, { capture: true })
@@ -5219,7 +5224,7 @@ export function useFastDocViewEditor(options: {
   function endDrag(): void {
     if (!dragPointer) return
     // where it ended: its selectionchange comes after this
-    const drawn = selectionPlaces()
+    const drawn = selectionPlaces(false)
     if (drawn && !(selectedAtPress && sameRange(drawn, selectedAtPress))) usersSelection()
     dragPointer = null
   }
