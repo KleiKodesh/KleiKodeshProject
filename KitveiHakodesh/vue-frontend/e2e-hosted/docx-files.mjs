@@ -39,7 +39,8 @@ export function readDocx(file) {
   const documentXml = part('document')
   const body = documentXml.split(/<w:body>/)[1] ?? ''
   const paragraphs = body.split('</w:p>').slice(0, -1).map((p) => [...p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((m) => m[1]).join(''))
-  return { paragraphs, documentXml, footnotesXml: part('footnotes'), stylesXml: part('styles'), numberingXml: part('numbering'), endnotesXml: part('endnotes'), settingsXml: part('settings') }
+  return { paragraphs, documentXml, footnotesXml: part('footnotes'), stylesXml: part('styles'), numberingXml: part('numbering'), endnotesXml: part('endnotes'), settingsXml: part('settings'),
+    headerFooterXml: Object.fromEntries([...entries.keys()].filter((name) => /^word\/(header|footer)\d*\.xml$/.test(name)).map((name) => [name, part(name.slice(5, -4))])) }
 }
 
 /**
