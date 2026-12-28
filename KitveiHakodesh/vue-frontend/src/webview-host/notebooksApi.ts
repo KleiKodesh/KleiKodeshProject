@@ -186,9 +186,10 @@ export type FastDocViewEditAction =
    * the editor's own Replace All (`query` as fastDocViewFindPlain reads it), found and replaced in one step: every match from `offset` of paragraph
    * `block` to `endOffset` of `endBlock` becomes `text` (with `isRegex` its $1, \u and the like are read, as in VS Code; a line end in it starts a new paragraph); one undo step.
    * `keep`: places (block and offset for each, the ends of the selection) told where they are after it (`kept`).
+   * `cells`, `isCell`: only in those cells of `block` (as fastDocViewFindPlain's).
    * `stopId`: fastDocViewStop with it stops the search, nothing changed (refused, 'Stopped')
    */
-  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; keep?: number[]; stopId?: string } & FastDocViewPlainFind)
+  | ({ action: 'replacePlain'; block: number; offset: number; endBlock: number; endOffset: number; text: string; preserveCase: boolean; keep?: number[]; stopId?: string; cells?: number[]; isCell?: boolean } & FastDocViewPlainFind)
   /** a footnote (Ctrl+Alt+F) or an endnote (Ctrl+Alt+D) at `offset` of paragraph `block`: its reference and a new empty note, one undo step */
   | { action: 'insertNote'; block: number; offset: number; noteKind?: FastDocViewNoteKind }
   /** Word's "Footnote and Endnote" dialog, whole document: every section's notes of `noteKind` get these properties, one undo step */
@@ -557,7 +558,12 @@ export interface FastDocViewPlainFind {
  * `startBlock`, `startOffset`: for an expression with a line end in it, where the range searched begins, as a step may begin after it; `isGoingOn`: a match ended where the step begins.
  * `replaceText` (with `preserveCase`): what each match becomes is told too, when it depends on the match.
  */
-export interface FastDocViewPlainFindMore { seesLines?: boolean; startBlock?: number; startOffset?: number; isGoingOn?: boolean; replaceText?: string; preserveCase?: boolean }
+export interface FastDocViewPlainFindMore { seesLines?: boolean; startBlock?: number; startOffset?: number; isGoingOn?: boolean; replaceText?: string; preserveCase?: boolean; cells?: number[]; isCell?: boolean }
+
+/** Start and end of each stretch of table `block`'s text that is in the selected cells, `cells` being the selection's two places in it (`isCell`: one cell, selected as a cell). */
+export async function fastDocViewCellPlaces(documentId: string, block: number, cells: number[], isCell: boolean): Promise<number[]> {
+  return (await serviceCall<{ places: number[] }>('fastDocViewCellPlaces', { documentId, block, cells, isCell }))?.places ?? cells
+}
 
 /**
  * The matches of one step: block and start for each, ascending; `nextBlock` -1: the end reached; the step's first block again when its time was up before it

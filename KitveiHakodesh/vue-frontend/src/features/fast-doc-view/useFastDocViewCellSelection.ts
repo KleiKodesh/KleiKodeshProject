@@ -10,7 +10,8 @@ import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { BLOCK_ROW, FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, rowBlock } from './fastDocViewEditableParts'
-import { cellAt, cellBeside, cellOver, columnOf, edgesOf, rowOfCell, takenBy, type Cell, type Row } from './fastDocViewTableGrid'
+import { domPosition } from '@/features/notebooks/notebookDomText'
+import { cellAt, cellBeside, cellOver, cellsBetween, columnOf, edgesOf, rowOfCell, takenBy, type Cell, type Row } from './fastDocViewTableGrid'
 
 const TEXT_ROOT = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
 const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6'
@@ -69,6 +70,17 @@ function textOf(cell: Cell): [DrawnPosition, DrawnPosition] | null {
 function entryOf(cell: Cell, fromEnd: boolean): DrawnPosition | null {
   const paragraph = [...cell.querySelectorAll(PARAGRAPHS)].at(fromEnd ? -1 : 0)
   return paragraph?.closest('td, th') !== cell ? null : fromEnd ? endOf(paragraph) : startOf(paragraph)
+}
+
+/** What is drawn of the cells selected between two places of a table's text, a range for each cell; none: they are not two cells of one table (nor `isCell`: one, selected as a cell). */
+export function cellRanges(root: HTMLElement, places: readonly [number, number], isCell: boolean): Range[] {
+  const [from, to] = places.map((place) => cellOfNode(domPosition(root, place)?.node ?? null)) as [Cell | null, Cell | null]
+  if (!from || !to || from.closest('table') !== to.closest('table') || (from === to && !isCell)) return []
+  return cellsBetween(from, to).map((cell) => {
+    const range = root.ownerDocument.createRange()
+    range.selectNodeContents(cell)
+    return range
+  })
 }
 
 export function useFastDocViewCellSelection(options: {

@@ -39,7 +39,7 @@ import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTe
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
-import { useFastDocViewCellSelection, type CellMove } from './useFastDocViewCellSelection'
+import { cellRanges, useFastDocViewCellSelection, type CellMove } from './useFastDocViewCellSelection'
 import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
@@ -2920,6 +2920,9 @@ export function useFastDocViewEditor(options: {
     registry.delete(INACTIVE_SELECTION)
     if (!places) return
     const startElement = blockElement(places[0].block), endElement = blockElement(places[1].block)
+    // cells: each by itself, not the text between them too
+    const ofCells = startElement && startElement === endElement ? cellRanges(startElement, [places[0].offset, places[1].offset], !!places[0].isCell) : []
+    if (ofCells.length) { registry.set(INACTIVE_SELECTION, new HighlightClass(...ofCells)); return }
     const start = startElement && domPosition(startElement, places[0].offset)
     const end = endElement && domPosition(endElement, places[1].offset)
     if (!start || !end) { console.warn('[FastDocView] the find match\'s rows are not drawn: no inactive selection', places); return }

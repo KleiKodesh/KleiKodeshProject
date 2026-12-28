@@ -685,10 +685,53 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     finish(wrong, count)
   }
 
+  /** Find and Replace All in the selected cells alone (LibreOffice: FastDocView NOTES.md, "Find in selected cells"), and what is drawn: the cells searched, the cells still selected after it. */
+  async function runFind(where) {
+    const wrong = [], block = (await show(where, FITTED)) + 1, WIDE = `f${'w'.repeat(24)}`, REST = '/fg|fi', read = async () => (await where.evaluate((block) => window.__cells.table(block), block)).text
+    const drawn = (name) => where.evaluate((name) => [...(CSS.highlights.get(name) ?? [])].map((range) => range.toString()).join(' '), name)
+    const chosen = () => where.evaluate(() => [...document.querySelectorAll('.fdv-selected-cell')].map((one) => one.textContent).join(' '))
+    const cases = [
+      ['a column', 'fb', ['down'], 'fb fe', `fa|Qb|fc/${WIDE}|Qe|ff${REST}`, 'Qb Qe'],
+      ['up and over', 'fe', ['left', 'up'], `fa fb ${WIDE} fe`, `Qa|Qb|fc/${WIDE.replace('f', 'Q')}|Qe|ff${REST}`, `Qa Qb ${WIDE.replace('f', 'Q')} Qe`],
+      ['one cell, as a cell', 'fb', ['right', 'left'], 'fb', `fa|Qb|fc/${WIDE}|fe|ff${REST}`, 'Qb'],
+    ]
+    for (const [name, from, keys, cells, text, after] of cases) {
+      const saw = {}, before = await read()
+      await where.bringToFront()
+      await where.evaluate((args) => window.__cells.bringTo(...args), [block, from])
+      await where.evaluate((args) => window.__cells.caret(...args), [block, from, name.startsWith('one') ? from.length : 1])
+      await page.waitForTimeout(60)
+      // (from inside a cell the first key goes on in its text, where that is LibreOffice's way: pressed till it is out)
+      for (const key of keys) for (let i = 0, was = await chosen(); i < 5 && (await chosen()) === was; i++) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(60) }
+      saw.selected = await chosen()
+      await where.keyboard.press('Control+h')
+      await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+      saw.held = await drawn('fast-doc-view-inactive-selection')
+      if (saw.held !== cells) wrong.push({ name, why: 'not drawn as selected while the box has the focus', wanted: cells, got: saw.held })
+      // (another query typed: its first match becomes the selection, and stays it: VS Code's find; none typed: the cells stay selected, as in LibreOffice)
+      const isTyped = await where.locator('[data-test="find-input"]').first().inputValue() !== 'f', left = isTyped ? '' : after
+      await where.locator('[data-test="find-input"]').first().fill('f')
+      const matches = cells.split(' ').length
+      await waitFor(`${name}: ${matches} matches`, async () => { saw.count = await where.locator('[data-test="find-count"]').first().textContent(); return new RegExp(`(^|\\D)${matches}\\D*$`).test(saw.count) }, 5_000, 30).catch(() => {})
+      await waitFor(`${name}: the cells drawn`, async () => (saw.scope = await drawn('fast-doc-view-find-scope')) === cells, 5_000, 30).catch(() => {})
+      await where.locator('[data-test="replace-input"]').first().fill('Q')
+      await where.locator('[data-test="replace-all"]').first().click()
+      await waitFor(`${name}: replaced`, async () => (saw.text = await read()) === text, 10_000, 30).catch(() => {})
+      await waitFor(`${name}: the cells drawn after it`, async () => (saw.scopeAfter = await drawn('fast-doc-view-find-scope')) === after, 5_000, 30).catch(() => {})
+      await where.locator('[data-test="find-close"]').first().click()
+      await waitFor(`${name}: the cells`, async () => (saw.after = await chosen()) === left, 5_000, 30).catch(() => {})
+      if (saw.selected !== cells || saw.scope !== cells || saw.text !== text || saw.scopeAfter !== after || saw.after !== left) wrong.push({ name, wanted: { cells, matches, text, after, left }, saw })
+      for (let i = 0; i < 4 && (await read()) !== before; i++) { await where.keyboard.press('Control+z'); await page.waitForTimeout(200) }
+      if ((await read()) !== before) { wrong.push({ name, why: 'not taken back', got: await read() }); break }
+    }
+    finish(wrong, cases.length)
+  }
+
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
   await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
   await check('cell selection: the mouse', () => runDrags(page))
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
+  await check('cell selection: find and Replace All in the cells', () => runFind(page))
   await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
   await check('cell selection: a table pasted into the text', () => runTablePastes(page))
   await check('cell selection: a table too big to draw goes in as text, tables 40 deep with all their text', async () => {
@@ -748,6 +791,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   })
   await check('cell selection: the Pages view, the keys', async () => { await view(true); await runKeys(page) })
   await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
+  await check('cell selection: the Pages view, find and Replace All in the cells', async () => { await view(true); await runFind(page) })
   await check('cell selection: the Pages view, cells copied and pasted', async () => { await view(true); await runPastes(page) })
   await check('cell selection: the Pages view, a table pasted into the text', async () => { await view(true); await runTablePastes(page) })
   await check('cell selection: the Pages view, a press while an undo is on its way', async () => { await view(true); await runPressesOverUndo(page) })

@@ -1097,6 +1097,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   blockCount: () => fastDocument.blockCount.value,
   host: editingHost,
   plainMatches: props.editing.findPlain ? (...asked) => { editor!.sendPendingTyping(); return props.editing!.findPlain!(...asked) } : undefined,
+  cellPlaces: (...asked) => { editor!.sendPendingTyping(); return props.editing!.cellPlaces(...asked) },
   // the typing still buffered is sent first: the texts are read after it in the notebook's queue
   texts: (from, max, containing) => { editor!.sendPendingTyping(); return props.editing!.findTexts!(from, max, containing) },
   selection: () => editor!.findSelection(),
@@ -1156,7 +1157,7 @@ function openVsCodeFind(kind: 'find' | 'replace') {
   if (kind === 'replace') vsCodeFind.isReplaceVisible.value = true
   const focusField = () => (kind === 'replace' && (wasFindFocused || isSelectionSeed) ? vsCodeFindBar.value?.focusReplace() : vsCodeFindBar.value?.focusFind())
   void nextTick(focusField)
-  if (kind === 'replace' && !isSelectionSeed) { void vsCodeFind.takeStartPosition(isFresh).then(() => vsCodeFind.takeScope()); return }
+  if (kind === 'replace' && !isSelectionSeed) { void vsCodeFind.takeSelection(isFresh); return }
   void vsCodeFind.seed(kind === 'find', isFresh).then(async (isFilled) => {
     await nextTick()
     if (isFilled && vsCodeFindBar.value?.isFindFocused()) vsCodeFindBar.value.focusFind()      // its new text selected
@@ -1168,7 +1169,7 @@ function enterVsCodeFind() {
   noteEditorRequest++      // a note still opening does not take it back
   if (!editor || !editingHost.value?.contains(hostWindow.document.activeElement)) return
   editor.holdSelection()
-  void vsCodeFind?.takeStartPosition().then(() => vsCodeFind.takeScope())
+  void vsCodeFind?.takeSelection()
 }
 // another text typed over a search result's query: the bar becomes the notebook's own, typed on in
 watch(usesVsCodeFind, (isOwn) => {

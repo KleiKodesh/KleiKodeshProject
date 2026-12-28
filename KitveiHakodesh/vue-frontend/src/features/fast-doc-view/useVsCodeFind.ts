@@ -26,6 +26,7 @@ import { domPosition, domText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches } from '@/webview-host/notebooksApi'
 import { SearchMatchIndex } from '@/utils/searchMatchIndex'
 import type { ReaderSearchSnippet } from '@/components/sideBar/readerSideBarTypes'
+import { cellRanges } from './useFastDocViewCellSelection'
 import { BLOCK_ROW, rowBlock, rowTextRoot } from './fastDocViewEditableParts'
 import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT, FIND_SCOPE_HIGHLIGHT, useFindHighlights } from './fastDocViewFindHighlights'
 import { USUAL_WORD_SEPARATORS } from './fastDocViewWordOperations'
@@ -33,7 +34,7 @@ import { editTiming } from './editTrail'
 import { escapeRegExpCharacters, escapeReplaceText, parseSearch, propertiesOf, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
 import {
   addChange, changedBlocks, comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
-  firstBlockFrom, samePlace, sameRange, type BlockChange, type JoinedBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
+  firstBlockFrom, isInCells, movedStretch, nextCell, placesOfCells, samePlace, sameRange, stretchAt, type BlockChange, type FindCells, type JoinedBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
 } from './vsCodeFindPlaces'
 
 /** findModel.ts MATCHES_LIMIT. */
@@ -69,6 +70,8 @@ function remember(history: string[], text: string) {
   if (history.length > HISTORY_LIMIT) history.shift()
 }
 
+/** What is searched: the user's selection; with `cells` those of one table block, from the first one's start to the last one's end. */
+interface Scope extends FindRange { startText: string; endText: string; cells?: FindCells }
 type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
 /** The new text as it is typed, for the service to make each match's from. */
 type Replacement = Required<Pick<FastDocViewPlainFindMore, 'replaceText' | 'preserveCase'>>
@@ -89,6 +92,8 @@ export function useVsCodeFind(options: {
   texts: (fromBlock: number, maxBlocks: number, containing?: string) => Promise<FastDocViewFindTexts>
   /** One short step of the matches, searched in the service (none: all is read here). */
   plainMatches?: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore) => Promise<FastDocViewPlainMatches>
+  /** Start and end of each stretch of table `block`'s text in the cells selected from one of `cells` to the other (`isCell`: one, selected as a cell). */
+  cellPlaces: (block: number, cells: number[], isCell: boolean) => Promise<number[]>
   /** The editor's selection, shown active or not, `active`: the end its caret is at (none told: the end); null: none yet. */
   selection: () => Promise<(FindRange & { active?: FindPlace }) | null>
   /** The selection put on `range`, and with `reveal` brought into view. */
@@ -126,7 +131,7 @@ export function useVsCodeFind(options: {
   /** 1-based; 0: not known (VS Code shows "?"). */
   const position = ref(0)
   const currentMatch = shallowRef<FindRange | null>(null)
-  const scope = shallowRef<(FindRange & { startText: string; endText: string }) | null>(null)
+  const scope = shallowRef<Scope | null>(null)
   /** The query `found` belongs to. */
   const resultsQuery = ref('')
   const matchCount = computed(() => found.value.count)
@@ -168,6 +173,23 @@ export function useVsCodeFind(options: {
   const searchRange = (): FindRange =>
     scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
 
+  /** The cells searched, as the service is told them. */
+  const cellsForService = () => {
+    const now = scope.value
+    return now?.cells ? { cells: placesOfCells(now.startText, now.cells), isCell: now.cells.isCell } : undefined
+  }
+  const isInScope = (match: FindRange) => !scope.value?.cells || isInCells(scope.value.cells, match)
+  /** The next match of a text searched here that is in the scope; with cells searched, those between them are passed over. */
+  function nextInScope(next: (from: FindPlace) => FindMatch | null, from: FindPlace): FindMatch | null {
+    for (let at: FindPlace | null = from; at;) {
+      const match = next(at)
+      if (!match || isInScope(match)) return match
+      const cell: number | undefined = nextCell(scope.value!.cells!, match.start.offset)
+      at = cell === undefined ? null : { block: match.start.block, offset: cell }
+    }
+    return null
+  }
+
   const plainFind = (): FastDocViewPlainFind => ({ query: query.value, matchCase: matchCase.value, wholeWord: wholeWord.value, isRegex: isRegex.value })
   /** A text over lines is an expression to the service. */
   const isSentAsExpression = (find: FastDocViewPlainFind) => !find.isRegex && find.query.includes('\n')
@@ -195,7 +217,7 @@ export function useVsCodeFind(options: {
     if (more.replaceText !== undefined) more.replaceText = replaceTextForService(find, more.replaceText)
     for (let from = start, isGoingOn = false; from.block >= 0 && from.block <= end.block && found < limit;) {
       const step = await options.plainMatches!(asked, from.block, from.offset, end.block, Math.min(end.offset, SERVICE_END), Math.min(limit - found, SERVICE_END),
-        { ...more, startBlock: rangeStart.block, startOffset: rangeStart.offset, isGoingOn })
+        { ...cellsForService(), ...more, startBlock: rangeStart.block, startOffset: rangeStart.offset, isGoingOn })
       if (!isCurrent()) throw new Superseded()
       if (step.refused) {
         readHere = keyOf(find)
@@ -223,11 +245,11 @@ export function useVsCodeFind(options: {
     if (search.multiline) {
       const joined = new JoinedBlocks(search, start.block, start.offset)
       await eachBlock(start.block, end.block, isCurrent, (block, content) => joined.add(content, to(block)))
-      return joined.matches(withGroups, limit)
+      return scope.value?.cells ? joined.matches(withGroups, Infinity).filter(isInScope).slice(0, limit) : joined.matches(withGroups, limit)
     }
     const matches: FindMatch[] = []
     await eachBlock(start.block, end.block, isCurrent, (block, content) => {
-      for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, to(block), withGroups, limit - matches.length)) matches.push(match)
+      for (const match of matchesInBlock(search, block, content, block === start.block ? start.offset : 0, to(block), withGroups, scope.value?.cells ? Infinity : limit - matches.length)) if (isInScope(match) && matches.length < limit) matches.push(match)
       return matches.length < limit
     }, search.containing)
     return matches
@@ -282,12 +304,12 @@ export function useVsCodeFind(options: {
       if (search.multiline) {
         const joined = new JoinedBlocks(search, start.block)
         await eachBlock(start.block, last, isCurrent, (_, content) => joined.add(content))
-        const match = joined.next(place)
+        const match = nextInScope((from) => joined.next(from), place)
         return match && comparePlaces(match.end, end) > 0 ? null : match
       }
       const hit: { match: FindMatch | null } = { match: null }
       await eachBlock(place.block, last, isCurrent, (block, content) => {
-        hit.match = nextInBlock(search, block, content, block === place.block ? place.offset : 0, to(block))
+        hit.match = nextInScope((from) => nextInBlock(search, block, content, from.offset, to(block)), { block, offset: block === place.block ? place.offset : 0 })
         return !hit.match
       }, search.containing)
       return hit.match
@@ -323,7 +345,7 @@ export function useVsCodeFind(options: {
         await eachBlock(Math.max(first, last - BLOCKS_PER_STEP + 1), last, isCurrent, (block, content) => {
           const lowest = block === start.block ? start.offset : 0
           const highest = block === place.block ? place.offset : block === end.block ? end.offset : Infinity
-          hit.match = matchesInBlock(search, block, content, lowest, highest, false, Infinity).at(-1) ?? hit.match
+          hit.match = matchesInBlock(search, block, content, lowest, highest, false, Infinity).filter(isInScope).at(-1) ?? hit.match
         }, search.containing)
         if (hit.match) return hit.match
       }
@@ -398,6 +420,10 @@ export function useVsCodeFind(options: {
     }
     isSearching.value = true
     const searched = query.value, find = plainFind()
+    if (selectionTaken) {
+      await selectionTaken
+      if (mine !== generation) throw new Superseded()
+    }
     await keepScope(isCurrent)
     // a document longer than one step: the match to show does not wait for the count
     if (owesMove && (!search.multiline || isInService(search, find)) && options.blockCount() > BLOCKS_PER_STEP) {
@@ -545,11 +571,12 @@ export function useVsCodeFind(options: {
     // matchFindAction: an empty find box is filled from the text first
     const seeded = query.value || scope.value ? null : await selectionText(true)
     if (seeded) setQueryFromText(seeded)
-    else if (inSelection) await unlessStopped(readScope())
+    // from cells the user selected: the first one's start (their end), not where the selection's own ends stand in two of them
+    const isFromCells = !seeded && inSelection && await unlessStopped(readScope()) && !!scope.value?.cells
     const asked = askedNow()
     await upToDate()
     if (askedNow() !== asked) throw new Stopped()      // something else was typed meanwhile, and has its own match selected
-    const selection = await selectionNow()
+    const selection = isFromCells && scope.value && !options.isSelectionFound() ? { start: scope.value.start, end: scope.value.end } : await selectionNow()
     if (direction === 'forward') await moveToNext(selection.end, commandUnchanged())
     else await moveToPrevious(selection.start, commandUnchanged())
   })
@@ -588,7 +615,7 @@ export function useVsCodeFind(options: {
       await options.settled()
       editTiming(`${action.action}: queued edits settled`, stage)
       stage = performance.now()
-      if (kept) await options.select({ start: { block: kept[0]!, offset: kept[1]! }, end: { block: kept[2]!, offset: kept[3]! } }, false)
+      if (kept) await options.select({ start: { block: kept[0]!, offset: kept[1]!, ...(selection?.start.isCell && { isCell: true }) }, end: { block: kept[2]!, offset: kept[3]! } }, false)
       editTiming(`${action.action}: selection put back`, stage)
       return hasNoMatchLeft === true && isSameText()
     } catch (caught) {
@@ -660,12 +687,12 @@ export function useVsCodeFind(options: {
     return replacing('replace', () => replaceOneOf(asked, pattern, replacement))
   }
   async function replaceOneOf(asked: string, pattern: ReplacePattern, replacement: Replacement): Promise<void> {
-    await unlessStopped(readScope())
+    const isFromCells = await unlessStopped(readScope()) && !!scope.value?.cells
     await upToDate()
     if (askedNow() !== asked) throw new Stopped()      // something else was typed meanwhile: that is not what was to be replaced
     const search = parseSearch(optionsNow())
     if (!search || matchCount.value === 0) return
-    const selection = await selectionNow()
+    const selection = isFromCells && scope.value && !options.isSelectionFound() ? { start: scope.value.start, end: scope.value.start } : await selectionNow()
     const match = await searchNext(search, selection.start, commandUnchanged(), replacement)
     if (!match) return
     if (!sameRange(match, selection)) {
@@ -693,7 +720,7 @@ export function useVsCodeFind(options: {
     try {
       return await applyAs({
         action: 'replacePlain', stopId: replaceAtWork!.stopId, block: from.block, offset: from.offset, endBlock: end.block, endOffset: Math.min(end.offset, SERVICE_END),
-        text: replaceTextForService(find, replacement.replaceText), preserveCase: replacement.preserveCase, ...forService(find),
+        text: replaceTextForService(find, replacement.replaceText), preserveCase: replacement.preserveCase, ...cellsForService(), ...forService(find),
       }, selection, opens)
     } catch (caught) {
       if (!options.isNotRead?.(caught)) throw caught
@@ -756,6 +783,11 @@ export function useVsCodeFind(options: {
   }
 
   // ── find in selection ──
+  /** The scope over cells of table `block`, its text being `text`. */
+  async function cellScope(block: number, text: string, cells: Omit<FindCells, 'places'>): Promise<Scope> {
+    const places = await options.cellPlaces(block, placesOfCells(text, { ...cells, places: [] }), cells.isCell)
+    return { start: { block, offset: places[0] ?? 0 }, end: { block, offset: places.at(-1) ?? 0 }, startText: text, endText: text, cells: { ...cells, places } }
+  }
   /** The scope kept on its text as the text changes (research). */
   async function keepScope(isCurrent: () => boolean) {
     const now = scope.value
@@ -766,6 +798,19 @@ export function useVsCodeFind(options: {
     const startText = await textOf(start.block)
     const endText = end.block === start.block ? startText : await textOf(end.block)
     if (!isCurrent()) throw new Superseded()
+    if (now.cells && now.startText.includes('\x07') && !startText.includes('\x07')) {
+      // the table is gone: nothing is left to search in, as where VS Code's scope was deleted (its decoration is empty then)
+      const place = { block: start.block, offset: 0 }
+      scope.value = { start: place, end: place, startText, endText: startText }
+      return
+    }
+    if (now.cells) {
+      const cells = { ...now.cells, from: movedStretch(now.cells.from, now.startText, startText), to: movedStretch(now.cells.to, now.startText, startText) }
+      const next = await cellScope(start.block, startText, cells)
+      if (!isCurrent()) throw new Superseded()
+      scope.value = next
+      return
+    }
     start.offset = Math.min(startText.length, edgeAfterTyping(start.offset, false, now.startText, startText))
     end.offset = Math.min(endText.length, edgeAfterTyping(end.offset, true, now.endText, endText))
     scope.value = { start, end: comparePlaces(end, start) < 0 ? start : end, startText, endText }
@@ -783,15 +828,20 @@ export function useVsCodeFind(options: {
       if (endsBefore) end.block--
       const startText = await textOf(selection.start.block)
       const endText = await textOf(end.block)
-      if (endsBefore) end.offset = endText.length
+      // over cells of a table: those cells, whole
+      const isInTable = selection.start.block === selection.end.block && (selection.start.isCell || startText.slice(selection.start.offset, selection.end.offset).includes('\x07'))
+      if (isInTable) {
+        const { start } = selection, from = stretchAt(startText, start.offset), to = stretchAt(startText, selection.end.offset)
+        next = await cellScope(start.block, startText, { from, to, isCell: !!start.isCell })
+      } else if (endsBefore) end.offset = endText.length
       else if (end.offset > 0 && linesText(endText)[end.offset - 1] === '\n') end.offset--
-      if (!samePlace(selection.start, end)) next = { start: selection.start, end, startText, endText }
+      if (!next && !samePlace(selection.start, end)) next = { start: selection.start, end, startText, endText }
     }
     if (!isSameText()) throw new Superseded()
     if (options.isSelectionFound()) return false      // a find selected its match meanwhile
     if (next) startPosition = next.start
     const now = scope.value
-    if (next ? !now || !sameRange(now, next) : now) {
+    if (next ? !now || !sameRange(now, next) || now.cells?.from !== next.cells?.from || now.cells?.to !== next.cells?.to || now.cells?.isCell !== next.cells?.isCell : now) {
       scope.value = next
       scopeNumber++
       void research(owesMove)
@@ -802,6 +852,22 @@ export function useVsCodeFind(options: {
   async function takeScope(): Promise<boolean> {
     let isSelected = false
     await command('find in selection', async () => { isSelected = await readScope() })
+    return isSelected
+  }
+
+  /** The selection the find box is entered from, being read: what is typed there meanwhile waits for it. */
+  let selectionTaken: Promise<void> | null = null
+  /**
+   * The find box is entered: the search starts where the user's selection is and stays in it; whether it does. VS Code reads both in the step that opens the box (findController.ts start,
+   * _start's searchScope), before a letter can be typed. Behind another command nothing waits for it: that command may wait for the search.
+   */
+  async function takeSelection(isFresh = false): Promise<boolean> {
+    const isNext = commandsWaiting.size === 0, position = takeStartPosition(isFresh)
+    let isSelected = false
+    const taken = command('find in selection', async () => { await position; isSelected = await readScope() })
+    if (isNext) selectionTaken = taken
+    await taken
+    if (selectionTaken === taken) selectionTaken = null
     return isSelected
   }
 
@@ -874,8 +940,7 @@ export function useVsCodeFind(options: {
   /** Ctrl+F / Ctrl+H: the start position taken (`isFresh`: the bar was closed), and the find box filled from the text; false when it was not (text selected to search in, or typed in meanwhile too). */
   async function seed(orWord: boolean, isFresh = false): Promise<boolean> {
     const before = query.value
-    await takeStartPosition(isFresh)
-    if (await takeScope()) return false
+    if (await takeSelection(isFresh)) return false
     const text = await selectionText(orWord)
     if (!text || query.value !== before) return false
     setQueryFromText(text)
@@ -937,7 +1002,8 @@ export function useVsCodeFind(options: {
           continue
         }
         drawnFrom.set(root, { found: now, length })
-        if (inScope) {
+        if (inScope?.cells) scoped.push(...cellRanges(root, placesOfCells(domText(root), inScope.cells), inScope.cells.isCell))
+        else if (inScope) {
           const range = rangeIn(root, block, inScope, length)
           if (range) scoped.push(range)
         }
@@ -992,7 +1058,7 @@ export function useVsCodeFind(options: {
   return {
     matchCase, wholeWord, isRegex, preserveCase, replaceText, isReplaceVisible, isReplacing, isSearching, isSlow, error,
     matchCount, isLimited, found: readonly(found), position, currentMatch, scope, resultsQuery, matches, snippetOf, snippetVersion,
-    findHistory, replaceHistory, typeQuery, toggle, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close, runningReplace, isReplaceSlow,
+    findHistory, replaceHistory, typeQuery, toggle, takeSelection, takeScope, step, goTo, replaceOne, replaceAll, seed, stepToSelectionText, takeStartPosition, dropMove, close, runningReplace, isReplaceSlow,
   }
 }
 

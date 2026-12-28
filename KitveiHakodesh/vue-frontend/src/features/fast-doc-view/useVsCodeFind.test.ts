@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref, type EffectScope } from 'vue'
 import { useVsCodeFind, wordAt } from './useVsCodeFind'
 import { parseSearch, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
-import { comparePlaces, EDGES, isEmptyRange, isTableText, JoinedBlocks, linesText, matchesInBlock, nextInBlock, type FindChange, type FindMatch, type FindPlace, type FindRange } from './vsCodeFindPlaces'
+import { comparePlaces, EDGES, isEmptyRange, isInCells, isTableText, JoinedBlocks, linesText, matchesInBlock, nextInBlock, type FindChange, type FindMatch, type FindPlace, type FindRange } from './vsCodeFindPlaces'
 
 vi.mock('@/composables/detachedWindow/hostWindow', () => ({ useHostWindow: () => ({}) }))
 
@@ -40,6 +40,20 @@ function placeAfterChanges(place: FindPlace, changes: readonly FindChange[], isT
   return moved(place)
 }
 
+/** The service's cellPlaces for a table of three columns with one stretch of text a cell (DocxTableEditor.CellsBetween: the rectangle; cells side by side in the text are one stretch). */
+function cellPlacesOf(text: string, [from, to]: readonly number[]): number[] {
+  const cells: [number, number][] = []
+  for (const cell of text.split('\x07')) { const start = cells.length ? cells.at(-1)![1] + 1 : 0; cells.push([start, start + cell.length]) }
+  const [one, other] = [from!, to!].map((place) => cells.findIndex(([start, end]) => start <= place && place <= end)) as [number, number]
+  const left = Math.min(one % 3, other % 3), right = Math.max(one % 3, other % 3), places: number[] = []
+  for (let i = one - (one % 3); i <= other - (other % 3) + 2; i++) {
+    if (i % 3 < left || i % 3 > right) continue
+    if (places.at(-1) === cells[i]![0] - 1) places[places.length - 1] = cells[i]![1]
+    else places.push(...cells[i]!)
+  }
+  return places
+}
+
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead'; endless?: { query: string; block: number } } = {}) {
   const query = ref('')
@@ -68,6 +82,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       if (containing !== undefined) texts.forEach((text, i) => { if (!text?.toLowerCase().includes(containing.toLowerCase()) && !text?.includes('\u00ad')) texts[i] = null })
       return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), edges, nextBlock: reachedEnd ? -1 : next, reachedEnd }
     },
+    cellPlaces: async (block, cells) => cellPlacesOf(doc.blocks[block]!, cells),
     // the service's answers, made with the page's own matcher (the two are held against each other elsewhere)
     plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit, more) => {
       doc.plainFinds++
@@ -94,8 +109,10 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       for (; block <= end && block < from + (options.step ?? Infinity) && places.length / 2 < limit; block++) {
         const content = { text: doc.blocks[block] ?? null, marks: options.marks?.[block] ?? null }
         const first = block === from ? fromOffset : 0, last = block === end ? endOffset : Infinity
-        const next = more?.seesLines ? nextInBlock(search, block, content, first, last) : null
-        for (const match of more?.seesLines ? (next ? [next] : []) : matchesInBlock(search, block, content, first, last, true, Infinity)) {
+        const next = more?.seesLines && !more.cells ? nextInBlock(search, block, content, first, last) : null
+        const cells = more?.cells ? cellPlacesOf(content.text!, more.cells) : null
+        for (const match of more?.seesLines && !cells ? (next ? [next] : []) : matchesInBlock(search, block, content, first, last, true, Infinity)) {
+          if (cells && !isInCells({ from: 0, to: 0, isCell: false, places: cells }, match)) continue
           places.push(block, match.start.offset)
           lengths.push(match.end.offset - match.start.offset)
           if (pattern) texts.push(pattern.build(match.groups, more?.preserveCase))
@@ -131,6 +148,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
         if (search.multiline) found.push(...joinedBlocks(search, at(action.block, action.offset), at(action.endBlock, action.endOffset)).matches(true, Infinity))
         else for (let block = action.block; block <= action.endBlock; block++)
           found.push(...matchesInBlock(search, block, { text: doc.blocks[block]!, marks: options.marks?.[block] ?? null }, block === action.block ? action.offset : 0, block === action.endBlock ? action.endOffset : Infinity, true, Infinity))
+        if (action.cells) { const places = cellPlacesOf(doc.blocks[action.block]!, action.cells); found.splice(0, Infinity, ...found.filter((match) => isInCells({ from: 0, to: 0, isCell: false, places }, match))) }
         changes = found.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, action.preserveCase) }))
       } else {
         const { places, replacements } = action
@@ -165,6 +183,83 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
 }
 
 describe('useVsCodeFind', () => {
+  // the answers are LibreOffice's, run (FastDocView NOTES.md, "Find in selected cells")
+  describe.each([['the page', false, undefined], ['the service', true, undefined], ['the page, the service not reading it', true, 'FindNotRead' as const]])('in selected cells, searched in %s', (_, plain, refuses) => {
+    const CELLS = 'xa\x07xb\x07xc\x07xd\x07xe xe\x07xf\x07xg\x07xh\x07xi'
+    const selected = async (from: string, to: string) => {
+      const made = setup(['xa', CELLS, 'xz'], { plain, refuses })
+      if (refuses) made.find.isRegex.value = true
+      made.doc.selection = range(1, CELLS.indexOf(from), CELLS.indexOf(to) + 2)
+      await made.find.seed(true, true)
+      await made.type('x')
+      return made
+    }
+
+    it.each([
+      ['xa', 'xe', 'Qa\x07Qb\x07xc\x07Qd\x07Qe Qe\x07xf\x07xg\x07xh\x07xi'], ['xb', 'xd', 'Qa\x07Qb\x07xc\x07Qd\x07Qe Qe\x07xf\x07xg\x07xh\x07xi'],
+      ['xb', 'xf', 'xa\x07Qb\x07Qc\x07xd\x07Qe Qe\x07Qf\x07xg\x07xh\x07xi'], ['xb', 'xe', 'xa\x07Qb\x07xc\x07xd\x07Qe Qe\x07xf\x07xg\x07xh\x07xi'],
+    ])('from %s to %s: those alone are counted and replaced, and the cells are searched on', async (from, to, expected) => {
+      const { find, doc, idle, type, errors } = await selected(from, to)
+      expect(find.matchCount.value).toBe(expected.split('Q').length - 1)
+      find.replaceText.value = 'Q'
+      await find.replaceAll()
+      await idle()
+      expect(doc.blocks).toEqual(['xa', expected, 'xz'])
+      await type('Q')
+      expect(find.matchCount.value).toBe(expected.split('Q').length - 1)
+      expect(errors).toEqual([])
+    })
+
+    it('the cells in between and those outside are stepped over, both ways and around, from the first cell on', async () => {
+      const { find, doc, idle } = await selected('xb', 'xd')
+      doc.selection = range(1, CELLS.indexOf('xb'), CELLS.indexOf('xd') + 2)      // the user's again
+      doc.isFound = false
+      const seen: number[] = []
+      for (let i = 0; i < 6; i++) { await find.step('forward'); await idle(); seen.push(doc.selection.start.offset) }
+      expect(seen).toEqual(['xa', 'xb', 'xd', 'xe', ' xe'].map((text) => CELLS.indexOf(text) + (text[0] === ' ' ? 1 : 0)).concat(0))
+      await find.step('backward')
+      expect(doc.selection.start.offset).toBe(CELLS.indexOf(' xe') + 1)
+    })
+
+    it('letters typed while the selection the box was opened from is still read: searched in the cells', async () => {
+      const made = setup(['xa', CELLS, 'xz'], { plain, refuses })
+      if (refuses) made.find.isRegex.value = true
+      made.doc.selection = range(1, CELLS.indexOf('xb'), CELLS.indexOf('xe') + 2)
+      const opened = made.find.takeSelection(true)
+      made.find.typeQuery('x')
+      const stepped = made.find.step('forward')
+      await opened
+      await stepped
+      await made.idle()
+      expect(made.find.matchCount.value).toBe(3)
+      expect(made.doc.selection.start).toEqual(at(1, CELLS.indexOf('xe')))
+    })
+
+    it('replacing one after the other goes from cell to cell', async () => {
+      const { find, doc, idle } = await selected('xb', 'xe')
+      find.replaceText.value = 'long'
+      for (let i = 0; i < 4; i++) { await find.replaceOne(); await idle() }
+      expect(doc.blocks[1]).toBe('xa\x07longb\x07xc\x07xd\x07longe longe\x07xf\x07xg\x07xh\x07xi')
+    })
+
+    it('typing in a cell and a row put in above keep the same cells', async () => {
+      const { find, doc, edit, idle } = await selected('xb', 'xe')
+      doc.isFound = true
+      edit(1, CELLS.replace('xb', 'xxxb'))
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await idle()
+      expect(find.matchCount.value).toBe(5)
+      edit(1, `x\x07x\x07x\x07${CELLS.replace('xb', 'xxxb')}`)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await idle()
+      expect(find.matchCount.value).toBe(5)
+      edit(1, 'x')      // the table gone
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await idle()
+      expect(find.matchCount.value).toBe(0)
+    })
+  })
+
   it('the file opened again since the matches were found, no block told: Replace All searches the text there is now', async () => {
     const { find, doc, type, idle } = setup(['ab ab', 'x'])
     await type('ab')
@@ -327,12 +422,12 @@ describe('useVsCodeFind', () => {
     expect(doc.blocks).toEqual(['<a\u2028b>'])
   })
 
-  it('a selection ending at a cell start is searched to the cell before', async () => {
+  it('a selection ending at a cell\'s start takes that cell, as it is drawn selected', async () => {
     const { find, doc, type } = setup(['ab\x07ab\x07ab'])
     doc.selection = range(0, 0, 6)
     await type('')
     await find.takeScope()
-    expect(find.scope.value).toMatchObject(range(0, 0, 5))
+    expect(find.scope.value).toMatchObject(range(0, 0, 8))
   })
 
   it('typing selects the next match from where the caret was, longer text from the same place', async () => {
