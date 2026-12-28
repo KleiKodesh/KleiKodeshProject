@@ -5533,6 +5533,7 @@ export function useFastDocViewEditor(options: {
     const [endNode, endOffset] = [endRange.startContainer, endRange.startOffset]
     placeCaret(startElement, start.offset)
     selection.extend(endNode, endOffset)
+    cells.putBack(!!(start.isCell ?? end.isCell))      // (put back backwards, the selection's start is `end`)
     drawnSelection = new StaticRange(selection.getRangeAt(0))
     return true
   }

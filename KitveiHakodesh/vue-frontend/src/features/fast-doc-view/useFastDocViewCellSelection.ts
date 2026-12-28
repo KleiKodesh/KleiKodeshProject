@@ -232,6 +232,11 @@ export function useFastDocViewCellSelection(options: {
     const now = crossed && ends()
     return !!now && now.from === crossed && !!now.to && !now.selection.isCollapsed && inOneTable(now.from!, now.to) === now.to
   }
+  /** The selection was put back by code, over one cell selected as a cell or over text: the cell's element may be another one than before, its block drawn anew. */
+  function putBack(isCell: boolean): void {
+    crossed = isCell ? ends()?.from ?? null : null
+    draw()
+  }
   function lastCellOf(table: HTMLTableElement): Cell | null {
     const row = [...table.children].at(-1)?.lastElementChild as Row | null
     for (let column = edgesOf(table).length - 2; row && column >= 0; column--) { const cell = cellAt(row, column); if (cell) return cell }
@@ -346,5 +351,5 @@ export function useFastDocViewCellSelection(options: {
   watch(options.host, () => { redraws.disconnect(); isWatching = false; drawn.clear(); crossed = last = entered = before = null })
   onScopeDispose(() => redraws.disconnect())
 
-  return { isOverCells, isOver, isOneCell, keepEnds, step, textEdge, allStep, draw, /** Rows gone over to draw, so far (the live check counts them). */ rowsDrawn: () => visits }
+  return { isOverCells, isOver, isOneCell, putBack, keepEnds, step, textEdge, allStep, draw, /** Rows gone over to draw, so far (the live check counts them). */ rowsDrawn: () => visits }
 }

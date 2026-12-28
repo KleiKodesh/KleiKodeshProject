@@ -374,6 +374,9 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       ['bold', SQUARE, DOWN_RIGHT, 'Control+b', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
       ['bold, selected backwards', SQUARE, UP_LEFT, 'Control+b', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
       ['bold, one column from the end of its first text', SQUARE, ['r0c1+4', ['down', 'down']], 'Control+b', 'abcd|<b>efgh|ijkl/mnop|<b>qrst|uvwx/yzab|<b>cdef|ghij', null],
+      // the cell stays selected as one (edatmisc.cxx SwEditShell::SetAttrItem leaves the table cursor): the second look goes on it too
+      ['bold, one whole cell', SQUARE, ['r1c1', ['down', 'up']], 'Control+b', 'abcd|efgh|ijkl/mnop|<b>qrst|uvwx/yzab|cdef|ghij', 'cell'],
+      ['bold, then centred, one whole cell from below', SQUARE, ['r1c1', ['up', 'down']], async () => { await where.keyboard.press('Control+b'); await page.waitForTimeout(400); await where.keyboard.press('Control+e') }, 'abcd|efgh|ijkl/mnop|<b><c>qrst|uvwx/yzab|cdef|ghij', 'cell', 2],
       ['a heading', SQUARE, DOWN_RIGHT, 'Control+Alt+1', '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij', null],
       ['a list', SQUARE, UP_LEFT, press('ribbon-list'), '<li>abcd|<li>efgh|ijkl/<li>mnop|<li>qrst|uvwx/yzab|cdef|ghij', null],
       ['cut', SQUARE, UP_LEFT, 'Control+x', EMPTY, 'r0c0 0:0'],
@@ -402,10 +405,15 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await where.evaluate((args) => window.__cells.caret(...args), [first + 1, textAt, Number(letter)])
       await page.waitForTimeout(40)
       for (const key of keys) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
-      const before = await read(), after = { text, at: caret ?? before.at }
+      const isCell = caret === 'cell', before = await read(), after = { text, at: isCell ? before.at : caret ?? before.at }
       if (typeof act === 'string') await where.keyboard.press(act)
       else await act()
       if (!(await comes('done', after))) log(`(${name}: not as wanted)`)
+      if (isCell) {
+        await page.waitForTimeout(150)
+        const drawn = await where.evaluate(() => document.querySelectorAll('.fdv-selected-cell').length)
+        if (!drawn) wrong.push({ edit: name, when: 'done', wanted: 'the cell selected as a cell', got: 'its text' })
+      }
       for (let i = 0; i < steps; i++) await where.keyboard.press('Control+z')
       const isBack = await comes('taken back', before)
       for (let i = 0; i < steps; i++) await where.keyboard.press('Control+y')
