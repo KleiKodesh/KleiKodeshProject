@@ -15,7 +15,7 @@ import { runJustifiedBreak } from './justified-break-scenario.mjs'
 import { runHeaderFooter } from './header-footer-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
 
-/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
+/** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` for a window of its own (`connector` below, windows-of-app.mjs); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
   notebook: runNotebookChecks,
   'view-switch': runViewSwitch,
