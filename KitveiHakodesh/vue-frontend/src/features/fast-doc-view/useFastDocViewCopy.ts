@@ -2,6 +2,8 @@ import type { Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { htmlToPlainText, wrapRtlHtml } from '@/composables/useLineCopy'
+import { copyOptionsInUse } from '@/composables/copyOptions'
+import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { logged } from '@/utils/errorLog'
 import { BLOCK_ROW, rowBlock } from './fastDocViewEditableParts'
 import { copiedBlocks, copiedHtml, cutAround, drawnPart, drawnRowOf, selectedDrawing } from './fastDocViewSelectedDrawing'
@@ -61,13 +63,18 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
 
   const wrapped = (html: string) => options.isRightToLeft() ? wrapRtlHtml(html) : html
 
+  /** The copy's clean-text flags; an editor's own copy keeps the text as it is. Taken when the copy is asked for: a one-off choice (withCopyOptions) ends before an asynchronous write. */
+  const cleanFlagsNow = (range: Range) => drawnRowOf(range.startContainer)?.isContentEditable ? 0 : copyOptionsInUse().copyCleanFlags
+  const cleaned = (html: string, flags: number) => flags ? cleanHebrewText(html, flags) : html
+
   /** The two flavours of a selection that is drawn whole. */
   function drawnFlavours(range: Range): { html: string; text: string } {
     const drawing = selectedDrawing(range)
-    return { html: wrapped(copiedHtml(range, drawing)), text: htmlToPlainText(drawing.innerHTML, true) }
+    const flags = cleanFlagsNow(range)
+    return { html: wrapped(cleaned(copiedHtml(range, drawing), flags)), text: htmlToPlainText(cleaned(drawing.innerHTML, flags), true) }
   }
 
-  async function copyStitched(range: Range, rows: Selected | null) {
+  async function copyStitched(range: Range, rows: Selected | null, cleanFlags: number) {
     let html: string
     if (rows) {
       // The first and last blocks come from the service too: a drawn row may hold less text than its block (a contents list drawn
@@ -95,6 +102,7 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
     } else {
       html = (await readRange(0, options.blockCount())).join('')
     }
+    html = cleaned(html, cleanFlags)
     const clipboard = hostWindow.navigator.clipboard
     const { ClipboardItem: HostClipboardItem, Blob: HostBlob } = hostWindow
     await clipboard.write([new HostClipboardItem({
@@ -125,7 +133,7 @@ export function useFastDocViewCopy(options: FastDocViewCopyOptions) {
       event.clipboardData?.setData('text/plain', text)
       return
     }
-    void copyStitched(range.cloneRange(), rows).catch((caught: unknown) => {
+    void copyStitched(range.cloneRange(), rows, cleanFlagsNow(range)).catch((caught: unknown) => {
       logged('FastDocViewCopy: copy')(caught)
       showToast(t('fastDocView.copyFailed'))
     })

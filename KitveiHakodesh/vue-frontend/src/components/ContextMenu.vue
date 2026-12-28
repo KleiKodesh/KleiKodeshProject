@@ -82,6 +82,8 @@ export interface ContextMenuSubmenuItem {
   disabled?: boolean
   /** The submenu is opening: fetch its list here (its items may be rebuilt as the list arrives). */
   onOpen?: () => void
+  /** The menu it is in is opening: what was chosen in the submenu starts over (it holds while the menu is open). */
+  onMenuOpen?: () => void
   items: ContextMenuLeafItem[]
   /** A long list of short rows: a narrower, shorter panel that scrolls. */
   compact?: boolean
@@ -326,6 +328,7 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
   saveSelection()
   closeSubmenu()
   drilledIndex.value = null
+  for (const item of props.items) if (item.type === 'submenu') item.onMenuOpen?.()
   anchorX = clientX
   anchorY = clientY
   anchorRightEdge = anchorRight
