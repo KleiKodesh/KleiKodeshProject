@@ -9,6 +9,7 @@ vi.mock('@/utils/censorDivineNames', async (original) => ({
   censorDivineNames: (text: string) => text.replace(/שלום(?![א-ת])/g, 'ש-לום'),
 }))
 
+import { removePageDrawing } from '@fast-doc-view-paged'
 import { censorDivineNamesInHtml, fastDocViewDisplayHtml } from './fastDocViewDisplayHtml'
 import { placeMarksDrawn, placeMarksIn, removePlaceMarks, withoutPlaceMarks } from './fastDocViewPlaceMarks'
 import { highlightFastDocViewSearchMatches } from './fastDocViewSearchHighlight'
@@ -94,4 +95,11 @@ it('counts the marks alike in the HTML and in its drawing', () => {
     drawn.innerHTML = html
     expect([placeMarksIn(html), placeMarksDrawn(drawn)]).toEqual([count, count])
   }
+
+  // a page's own copies are not counted, what it keeps in a template is (pagedFlow.ts removePageDrawing)
+  const page = document.createElement('div')
+  page.innerHTML = '<div class="paged-repeated-header"><p><img alt="" data-place><fdv-place></fdv-place></p></div><p>a<fdv-place></fdv-place><template class="paged-object-kept"><span><img alt="" data-place></span></template></p>'
+  expect(placeMarksDrawn(page)).toBe(2)
+  removePageDrawing(page)
+  expect([placeMarksDrawn(page), placeMarksIn(page.innerHTML.replace(/data-place=""/g, 'data-place'))]).toEqual([2, 2])
 })

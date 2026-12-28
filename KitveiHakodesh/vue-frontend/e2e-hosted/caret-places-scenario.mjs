@@ -9,7 +9,7 @@ import path from 'node:path'
 import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
 
 /** The paragraphs, a letter for each thing: P picture, S symbol, N note mark, C content control ("קב" in it), b a bookmark's end (no place, not shown). */
-const BODY = { 2: 'אבPSNCbגד', 3: 'PSאב', 4: 'אבCP', 5: 'אPPב', 6: 'latPSCin' }
+const BODY = { 2: 'אבPSNCbגד', 3: 'PSאב', 4: 'אבCP', 5: 'אPPב', 6: 'latPSCin', 7: 'אבBגד', 9: 'BVאבB', 20: 'NאבN' }
 /** For another window's edits beside the caret, and for what draws nothing (E, an empty control): the page shows no letter for it. L: the paragraph is a list item. */
 const BESIDE = { 10: 'אבPגד', 11: 'אבPSגד', 12: 'אבP', 13: 'גד', 14: 'אבEגד', 15: 'אבEPגד', 16: 'אבE', 17: 'הו', 18: 'LPאב', 19: 'אב PP גד' }
 const CELL_BLOCK = 8, CELL = 'גPSדP', NOTE = 'הPCס', HEADER = 'וPSט', TAB_BLOCK = 22, TAB_CELL = 'בגP'
@@ -19,10 +19,14 @@ const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QD
 
 function writeDocument(file) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-  const names = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"'
+  const names = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"'
   let id = 10
+  // (a box with a line around it and an empty paragraph in it; a line)
+  const shape = (preset, box) => `<w:r><w:drawing><wp:inline><wp:extent cx="381000" cy="190500"/><wp:docPr id="${++id}" name="b${id}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="381000" cy="190500"/></a:xfrm><a:prstGeom prst="${preset}"><a:avLst/></a:prstGeom><a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr>${box}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
   const things = {
     P: () => `<w:r><w:drawing><wp:inline><wp:extent cx="190500" cy="190500"/><wp:docPr id="${++id}" name="p${id}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdPixel"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="190500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
+    B: () => shape('rect', '<wps:txbx><w:txbxContent><w:p/></w:txbxContent></wps:txbx>'),
+    V: () => shape('line', ''),
     S: () => '<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>',
     N: () => '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>',
     C: () => `<w:sdt><w:sdtPr><w:id w:val="${++id}"/></w:sdtPr><w:sdtContent><w:r><w:t>קב</w:t></w:r></w:sdtContent></w:sdt>`,
@@ -30,6 +34,7 @@ function writeDocument(file) {
     L: () => '',
     b: () => '<w:bookmarkEnd w:id="3"/>',
   }
+  // (what is drawn of a line and of a box reads alike: B)
   const paragraph = (atoms, first = '') => `<w:p>${/[א-ת]/.test(atoms) ? `<w:pPr>${atoms.includes('L') ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}<w:bidi/></w:pPr>` : ''}${first}${atoms.includes('b') ? '<w:bookmarkStart w:id="3" w:name="mark"/>' : ''}${[...atoms].map((one) => things[one]?.() ?? `<w:r><w:t xml:space="preserve">${one}</w:t></w:r>`).join('')}</w:p>`
   const blocks = Array.from({ length: 60 }, (_, i) => CELLS[i]
     ? `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph('תא')}</w:tc><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(CELLS[i])}</w:tc></w:tr></w:tbl>`
@@ -69,10 +74,11 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
     if (!row) return null
     const element = note ? row.querySelectorAll('p')[paragraph] ?? row : row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
     if (!element) return null
+    const BOX = ['.text-box', '.word-shape', 'svg']
     const copy = element.cloneNode(true)
     for (const mark of copy.querySelectorAll('.note-mark, .te-label, .list-marker')) mark.remove()
     for (const one of copy.querySelectorAll('.field-object')) one.replaceWith('F')
-    for (const one of [...copy.querySelectorAll('[data-place], fdv-place')]) if (copy.contains(one)) one.replaceWith(one.matches('.note-reference') || one.querySelector('.note-reference') ? 'N' : one.matches('img') || one.querySelector('img') ? 'P' : one.textContent === 'קב' ? 'C' : one.textContent ? 'S' : '')
+    for (const one of [...copy.querySelectorAll('[data-place], fdv-place')]) if (copy.contains(one)) one.replaceWith(one.matches('.note-reference') || one.querySelector('.note-reference') ? 'N' : one.matches('img') || one.querySelector('img') ? 'P' : one.textContent === 'קב' ? 'C' : one.textContent.trim() ? 'S' : BOX.some((box) => one.matches(box) || one.querySelector(box)) ? 'B' : '')
     return copy.textContent.replace(/[\u200b\u200e\u200f]/g, '')
   }, where)
   async function shows(where, expected, when) {
@@ -94,7 +100,9 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       let node
       while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place, .note-mark, .te-label'))) { /* on */ }
       if (node) range.selectNodeContents(node)
-      if (element.getBoundingClientRect().bottom > innerHeight - 40) element.scrollIntoView({ block: 'center' })
+      // (under the ribbon the press would be a button's)
+      const { top, bottom } = element.getBoundingClientRect(), above = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect().top ?? 0
+      if (bottom > innerHeight - 40 || top < above) element.scrollIntoView({ block: 'center' })
       const box = (node ? range : element).getBoundingClientRect()
       return { x: box.left + Math.min(3, box.width / 2), y: box.top + box.height / 2, isRtl: getComputedStyle(element).direction === 'rtl' }
     }, where)
@@ -200,7 +208,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       }, 60_000)
       return 'shown'
     }, 90_000)
-    for (const [block, atoms] of Object.entries(BODY)) await check(`caret places: ${view}, "${atoms}"`, () => everyPlace({ block: +block }, atoms.replace('b', ''), { block: +block + 1 }), 300_000)
+    for (const [block, atoms] of Object.entries(BODY)) await check(`caret places: ${view}, "${atoms}"`, () => everyPlace({ block: +block }, atoms.replace('b', '').replace('V', 'B'), { block: +block + 1 }), 300_000)
     await check(`caret places: ${view}, a cell, "${CELL}"`, () => everyPlace({ block: CELL_BLOCK, paragraph: 1 }, CELL, { block: CELL_BLOCK, paragraph: 2 }), 300_000)
     const other = (edit) => page.evaluate((edit) => window.__fastDocViewTest.editAsAnotherView(edit), edit)
     // [what the other window does, the paragraph, the caret here, the edit, what is shown after a letter here, `waits`: behind one typed just before, which the page has not sent yet]
@@ -232,6 +240,56 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       await shows({ block }, held, 'all undone')
       if (edit.action === 'join') await shows({ block: 13 }, BESIDE[13], 'the join undone')
     }, 60_000)
+    // an undo or a redo that puts a picture, a symbol, a note's mark in or takes it out changes no letter: its row is known by them only once it is drawn again
+    for (const [what, block, at] of [['a picture', 10, 3], ['a symbol', 11, 4], ["a note's mark", 2, 5]]) await check(`caret places: ${view}, ${what} brought back by an undo and taken by a redo, keys and clicks before it is drawn`, async () => {
+      const held = (BODY[block] ?? BESIDE[block]).replace('b', ''), taken = held.slice(0, at - 1) + held.slice(at), where = { block }, letters = [...held.slice(0, at)].filter((one) => /[א-ת]/.test(one)).length
+      const back = async (to) => { await idle(); for (let i = 0; i < 6 && await shown(where) !== to; i++) await undo(); await shows(where, to, 'undone') }
+      const take = async () => { await go(where, at); await press('Backspace'); await idle(); await shows(where, taken, 'Backspace') }
+      const without = held.slice(0, at - 1) + 'x' + held.slice(at), behind = held.slice(0, at) + 'x' + held.slice(at)
+      await take()
+      await page.keyboard.press('Control+z')
+      await page.keyboard.press('x')
+      await shows(where, behind, 'a letter right after the undo')
+      await back(held)
+      await take()
+      await undo()
+      await shows(where, held, 'undone')
+      await page.keyboard.press('Control+y')
+      await page.keyboard.press('x')
+      await shows(where, without, 'a letter right after the redo')
+      await back(held)
+      // from another window, the caret here where it comes back
+      await take()
+      await other({ action: 'undo', steps: 1 })
+      await page.keyboard.press('x')
+      await shows(where, behind, "a letter after the other window's undo")
+      await back(held)
+      if (held[at - 2] && !/[א-ת]/.test(held[at - 2])) return
+      // clicked where it comes back while its row does not show it yet
+      await take()
+      const clicked = await page.evaluate(async ({ block, letters, before }) => {
+        const rowOf = () => [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null)
+        const count = () => rowOf().querySelectorAll('[data-place], fdv-place').length, was = count()
+        let isMade = false
+        const made = window.__fastDocViewTest.editAsAnotherView({ action: 'undo', steps: 1 }).then(() => { isMade = true })
+        while (!isMade) await Promise.resolve().then(() => new Promise((done) => { const { port1, port2 } = new MessageChannel(); port1.onmessage = done; port2.postMessage(0) }))
+        const isDrawn = count() !== was
+        const walk = document.createTreeWalker(rowOf(), NodeFilter.SHOW_TEXT)
+        let node, left = letters
+        while ((node = walk.nextNode())) { if (node.parentElement.closest('[data-place], fdv-place, .list-marker')) continue; if (left <= node.data.length) break; left -= node.data.length }
+        document.activeElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, isPrimary: true, buttons: 1 }))
+        getSelection().collapse(node, left)
+        // (released later, as a hand does: the row is drawn again while the button is down)
+        await new Promise((done) => setTimeout(done, 60))
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, isPrimary: true }))
+        await made
+        return isDrawn
+      }, { block, letters })
+      await page.keyboard.press('x')
+      if (!clicked) await shows(where, behind, 'a letter after a click in the row as it was')
+      await back(held)
+      return clicked ? 'the click came after the drawing: not checked' : 'clicked before the drawing'
+    }, 90_000)
     await check(`caret places: ${view}, the caret put behind a picture before its row is drawn again`, async () => {
       await go({ block: 10 }, 0)
       await page.evaluate(async () => {
@@ -273,6 +331,20 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       await back(14)
       if (!documentXml.match(/<w:p[ >].*?<\/w:p>/gs).some((one) => savedAtoms(one) === 'אבCד')) throw new Error('the empty control is not in the file any more')
     }, 180_000)
+
+    await check(`caret places: ${view}, Home and End beside a box, a mark, a control`, async () => {
+      for (const [block, held] of [[9, 'BBאבB'], [2, 'אבPSNCגד'], [12, 'אבP'], [4, 'אבCP'], [7, 'אבBגד'], [20, 'NאבN']]) {
+        for (const [keys, expected] of [[['End'], `${held}x`], [['End', 'Home'], `x${held}`], [['End', 'Shift+Home'], 'x'], [['Shift+End'], 'x']]) {
+          await home({ block })
+          for (const key of keys) await press(key)
+          await page.keyboard.type('x')
+          if (expected === 'x' && held.includes('C')) { await idle(); await undo(); await shows({ block }, held, `${keys.join(', ')} undone`); continue }      // (what a range takes of a control is told elsewhere)
+          await shows({ block }, expected, `a letter after ${keys.join(', ')}`)
+          await undo()
+          await shows({ block }, held, `${keys.join(', ')} undone`)
+        }
+      }
+    }, 120_000)
 
     await check(`caret places: ${view}, Tab at a list item's start changes its level, behind a picture there it is a tab`, async () => {
       const item = { block: 18 }, held = BESIDE[18].slice(1)

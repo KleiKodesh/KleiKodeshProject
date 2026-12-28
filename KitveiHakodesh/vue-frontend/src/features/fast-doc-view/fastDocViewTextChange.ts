@@ -3,7 +3,7 @@
  * waits here - an action, a range, a caret - moves through one another view made before it.
  */
 import { PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
-import { FAST_DOC_VIEW_DOCUMENT_EDGE, type FastDocViewEditAction } from '@/webview-host/notebooksApi'
+import { FAST_DOC_VIEW_DOCUMENT_EDGE, type FastDocViewEditAction, type FastDocViewStepChange } from '@/webview-host/notebooksApi'
 
 /**
  * How many of the things with a place and no text (a picture, a note's mark) standing at an end of a range are before it (notebookDomText.ts placesBefore);
@@ -12,7 +12,7 @@ import { FAST_DOC_VIEW_DOCUMENT_EDGE, type FastDocViewEditAction } from '@/webvi
 export interface FastDocViewPlacesBefore { placesBefore?: number; endPlacesBefore?: number }
 export interface FastDocViewTextChange extends FastDocViewPlacesBefore {
   offset: number; length: number; text: string
-  /** Such things put in there, nothing taken out (a note's mark). */
+  /** Such things put in there, at the end of `text` (a note's mark). */
   things?: number
 }
 
@@ -63,6 +63,13 @@ export function textChangeOf(action: FastDocViewEditAction, isInOneBlock = false
 /** What without a letter `action` put into its paragraph; undefined: nothing. */
 export const thingPutBy = (action: FastDocViewEditAction): { block: number; change: FastDocViewTextChange } | undefined =>
   action.action === 'insertNote' ? { block: action.block, change: { offset: action.offset, length: 0, text: '', things: 1, placesBefore: action.placesBefore } } : undefined
+
+/** The one change an undo or a redo tells it made (FastDocViewEditResult.stepText). */
+export const stepChangeOf = (told: readonly FastDocViewStepChange[] | null | undefined): { block: number; change: FastDocViewTextChange } | undefined => {
+  if (!told?.[0]) return undefined
+  const { block, ...change } = told[0]
+  return { block, change }
+}
 
 export const withTextChange = (text: string, { offset, length, text: inserted }: FastDocViewTextChange) =>
   text.slice(0, offset) + inserted + text.slice(offset + length)
@@ -116,8 +123,9 @@ export function movedTextChange(change: FastDocViewTextChange, before: FastDocVi
 export interface FastDocViewTextPlace { block: number; offset: number; places?: number }
 
 /** An edit of another view, made before what waits here: blocks [first, oldLast] became [first, newLast]; `textIn`: what it did to a block's text in them (null: more than
- * one change of it, or not known); `replaced`: the one change over paragraphs it was (an Enter, a join, a paste), where told. */
-export interface FastDocViewSplice { first: number; oldLast: number; newLast: number; textIn: (block: number) => FastDocViewTextChange | 'none' | null; replaced?: FastDocViewReplacedRange }
+ * one change of it, or not known); `replaced`: the one change over paragraphs it was (an Enter, a join, a paste), where told;
+ * `isTextUnknown`: an undo or a redo of several changes, which may have put in or taken out what has no letter too. */
+export interface FastDocViewSplice { first: number; oldLast: number; newLast: number; textIn: (block: number) => FastDocViewTextChange | 'none' | null; replaced?: FastDocViewReplacedRange; isTextUnknown?: boolean }
 
 export const textChangeAt = (splice: FastDocViewSplice, block: number) =>
   block < splice.first || block > splice.oldLast ? 'none' : splice.textIn(block)

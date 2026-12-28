@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FastDocViewEditAction } from '@/webview-host/notebooksApi'
 import { PARAGRAPH_MARK } from '@/features/notebooks/notebookDomText'
-import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, thingPutBy, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
+import { followedSelection, joinedTextChange, replacedBetween, caretAfterTextChange, followedPlace, movedAction, replacedBy, movedTextChange, spliceAfter, madeAs, textChangeAt, textChangeBetween, textChangeOf, stepChangeOf, thingPutBy, withTextChange, type FastDocViewSplice, type FastDocViewTextChange, type FastDocViewTextPlace } from './fastDocViewTextChange'
 
 /** VS Code's own rule, step by step (intervalTree.ts nodeAcceptEdit, the end of a tracked range with AlwaysGrowsWhenTypingAtEdges, forceMoveMarkers false). */
 function nodeEndAfter(nodeEnd: number, start: number, end: number, textLength: number): number {
@@ -308,6 +308,14 @@ describe("another window's caret beside what has a place and no letter", () => {
     return { first: 0, oldLast: 0, newLast: 0, textIn: () => change }
   }
   const deleted = (offset: number, placesBefore: number, backward: boolean, answer: Parameters<typeof madeAs>[1]) => inBlock(madeAs({ action: 'deleteBeside', block: 0, offset, placesBefore, backward }, answer))
+  it('an undo brings a picture back: a caret behind the place goes behind it, one before it stays', () => {
+    expect([stepChangeOf(null), stepChangeOf([]), stepChangeOf(undefined)]).toEqual([undefined, undefined, undefined])
+    const told = stepChangeOf([{ block: 3, offset: 2, length: 0, text: '', placesBefore: 1, endPlacesBefore: 1, things: 1 }])!
+    expect(told.block).toBe(3)
+    const follow = (places: number, offset = 2) => followedPlace({ first: 3, oldLast: 3, newLast: 3, textIn: () => told.change }, { block: 3, offset, places })
+    expect([follow(0), follow(2)].map((at) => [at!.offset, at!.places ?? 0])).toEqual([[2, 0], [2, 3]])
+    expect(follow(0, 5)!.offset).toBe(5)
+  })
   it('a letter taken out beside it: the caret stays on its side', () => {
     // ab*|cd, the c taken by a Backspace behind it and by a Delete
     expect(followedPlace(deleted(3, 0, true, { deletedLength: 1, caretPlacesBefore: 1, deletedEndPlacesBefore: 0 }), { block: 0, offset: 2, places: 1 })).toEqual({ block: 0, offset: 2, places: 1 })

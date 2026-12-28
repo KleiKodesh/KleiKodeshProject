@@ -67,6 +67,8 @@ export interface FastDocViewEditResult {
   deletedLength?: number
   /** 'deleteBeside': on which side of what counts no text the taken part ends (it starts at caretPlacesBefore); null: nothing was taken, or a field that is a range of text */
   deletedEndPlacesBefore?: number | null
+  /** 'undo', 'redo': the one change of text it made; empty: none, only looks; null: several, its blocks are to be read */
+  stepText?: FastDocViewStepChange[] | null
   /** Counts up when the notes may have changed (a note made, deleted, renumbered, its text edited): the notes are listed again. */
   noteVersion?: number
   /** 'text': the paragraph is no heading and was none: the outline holds, it is not read again */
@@ -74,6 +76,9 @@ export interface FastDocViewEditResult {
   /** 'insertNote': the new reference's place among the paragraph's note references (typed there) */
   noteOrdinal?: number
 }
+
+/** The text of `block` from `offset` on, `length` of it, became `text`; the counts as for the edits (FastDocViewEditPlaces), `things`: how many without a letter were put in at its end. */
+export interface FastDocViewStepChange { block: number; offset: number; length: number; text: string; placesBefore: number; endPlacesBefore: number; things: number }
 
 /** Blocks [first, oldLast] are [first, newLast] now, each change by the numbering the ones before it left. */
 export interface FastDocViewBlocksChange {

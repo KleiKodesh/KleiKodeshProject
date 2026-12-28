@@ -20,6 +20,13 @@ export function removePlaceMarks(drawing: HTMLElement): void {
   for (const around of drawing.querySelectorAll('fdv-place')) around.replaceWith(...around.childNodes)
 }
 
-/** How many marks a block's HTML has, and how many are drawn: with the same letters these alone say whether it is drawn from that HTML. */
+/**
+ * How many marks a block's HTML has, and how many are drawn: with the same letters these alone say whether it is drawn from that HTML. A page adds copies (the header rows over a
+ * cut table) and puts an object it places elsewhere in a template: removePageDrawing (pagedFlow.ts) takes the first out and the second back, and so it is counted.
+ */
 export const placeMarksIn = (html: string): number => html.includes('-place') ? (html.match(PLACE_MARK) ?? []).filter((mark) => mark !== '</fdv-place>').length : 0
-export const placeMarksDrawn = (root: Element): number => root.querySelectorAll(PLACE_SELECTOR).length
+export function placeMarksDrawn(root: Element): number {
+  const marksIn = (part: ParentNode) => part.querySelectorAll(PLACE_SELECTOR).length
+  const own = marksIn(root) - [...root.querySelectorAll('.paged-repeated-header')].reduce((sum, header) => sum + marksIn(header), 0)
+  return [...root.querySelectorAll<HTMLTemplateElement>('template.paged-object-kept')].reduce((sum, kept) => kept.closest('.paged-repeated-header') ? sum : sum + marksIn(kept.content), own)
+}

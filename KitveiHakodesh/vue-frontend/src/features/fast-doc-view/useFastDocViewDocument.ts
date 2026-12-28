@@ -76,7 +76,7 @@ export interface FastDocViewDocumentOptions {
  * `inFile`: the blocks by the file's numbers, which those two count by: the view's differ while edits it drew are not in the file yet.
  */
 export type FastDocViewSpliceListener = (first: number, oldLast: number, newLast: number, own: boolean,
-  textChangeIn?: (block: number) => FastDocViewTextChange | 'none' | null, replaced?: FastDocViewReplacedRange, inFile?: { first: number; oldLast: number; newLast: number }) => void
+  textChangeIn?: (block: number) => FastDocViewTextChange | 'none' | null, replaced?: FastDocViewReplacedRange, inFile?: { first: number; oldLast: number; newLast: number; isTextUnknown?: boolean }) => void
 
 /**
  * One open FastDocView document: open/close, the bounded block cache behind the
@@ -588,7 +588,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const changed = change.oldLast === change.newLast ? change.changedBlocks : undefined
       const textChangeIn = (block: number) => {
         if (changed && !changed.some((from, k) => k % 2 === 0 && block >= from && block <= changed[k + 1]!)) return 'none'
-        if (change.textChange === 'none' && change.oldLast === change.newLast) return change.thingPut?.block === block ? change.thingPut.change : 'none'
+        if (change.textChange === 'none' && change.oldLast === change.newLast) return change.changeIn?.block === block ? change.changeIn.change : 'none'
         return change.first === change.oldLast && change.first === change.newLast ? change.textChange ?? null : null
       }
       for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin, textChangeIn, change.replaced, change)

@@ -531,6 +531,8 @@ public sealed class FastDocViewEditResult
     public int? SelectionStartBlock { get; set; }
     public int? SelectionStartOffset { get; set; }
     public int? SelectionStartPlacesBefore { get; set; }
+    /// <summary>"undo" / "redo": the one change of text it made; empty: none, only looks; null: several (<see cref="DocxStepText"/>).</summary>
+    public FastDocViewStepChange[]? StepText { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
     public bool CanRedo { get; set; }
@@ -583,6 +585,22 @@ public sealed class FastDocViewEditResult
     public bool OutlineKept { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
+}
+
+/// <summary>The text of <see cref="Block"/> from <see cref="Offset"/> on, <see cref="Length"/> of it, became <see cref="Text"/> (<see cref="DocxChangedText"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewStepChange
+{
+    public int Block { get; set; }
+    public int Offset { get; set; }
+    public int Length { get; set; }
+    public string Text { get; set; } = "";
+    public int PlacesBefore { get; set; }
+    public int EndPlacesBefore { get; set; }
+    public int Things { get; set; }
+
+    internal static FastDocViewStepChange[]? Of(DocxStepText step) => !step.IsKnown ? null : step.Change is not { } change ? []
+        : [new() { Block = change.Block, Offset = change.Offset, Length = change.Length, Text = change.Put, PlacesBefore = change.PlacesBefore, EndPlacesBefore = change.EndPlacesBefore, Things = change.Things }];
 }
 
 /// <summary>Blocks [First, OldLast] are [First, NewLast] now, and what else reads otherwise, by the numbering after it (<see cref="DocxBlocksChange"/>).</summary>
@@ -1183,6 +1201,7 @@ public sealed partial class FastDocViewOpenDocuments
                             deletedEndPlaces = caretPlaces + 1;
                             outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.Block, args.Offset, [""]) { PlacesBefore = caretPlaces, EndPlacesBefore = deletedEndPlaces }) with { CaretOffset = args.Offset };
                             break;
+                        case DocxThingBeside.Control: break;
                         case DocxThingBeside.Kept:
                             throw new DocxEditRefusedException("What stands beside the caret holds text that is not edited.");
                         case DocxThingBeside.Nothing:
@@ -1215,7 +1234,7 @@ public sealed partial class FastDocViewOpenDocuments
             {
                 BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset,
                 CaretPlacesBefore = undone is null ? caretPlaces : undone.Caret.PlacesBefore, IsAtParagraphEdge = atParagraphEdge,
-                SelectionStartBlock = undone?.SelectedFrom?.Block, SelectionStartOffset = undone?.SelectedFrom?.Offset, SelectionStartPlacesBefore = undone?.SelectedFrom?.PlacesBefore, HasEdits = docx.HasEdits,
+                SelectionStartBlock = undone?.SelectedFrom?.Block, SelectionStartOffset = undone?.SelectedFrom?.Offset, SelectionStartPlacesBefore = undone?.SelectedFrom?.PlacesBefore, StepText = undone is null ? null : FastDocViewStepChange.Of(undone.Text), HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),

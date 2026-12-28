@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { deletedBeside, thingsInText, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
+import { deletedBeside, placeOverThing, placesBehindAll, thingsInText, thingsNear, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, isAfterRunsLastBreak, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -455,16 +455,50 @@ describe('things with a place and no text', () => {
       ['letter 0', 'letter 2'], ['letter 0', 'letter 2'], ['letter 0', 1], [2, 3], [2, 3], [4, 'letter 4']])
   })
 
-  it("what is read for the caret's side is its own cell paragraph, however long the table", () => {
+  it("the letters read for the caret's side are its own cell paragraph's, however long the table", () => {
     const read = (cells: number) => {
-      const block = made(`<table>${`<tr><td><p>ab${PICTURE}cd</p></td></tr>`.repeat(cells)}</table>`), text = block.querySelectorAll('p')[1]!.lastChild!
-      const nodeType = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType')!
+      const block = made(`<table>${`<tr><td><p>ab${PICTURE}cd</p></td></tr>`.repeat(cells)}</table>`), own = block.querySelectorAll('p')[2]!.lastChild!, text = domText(block), at = 12
+      const data = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data')!
       let count = 0
-      Object.defineProperty(Node.prototype, 'nodeType', { configurable: true, get() { count++; return nodeType.get!.call(this) } })
-      try { expect(placesBefore(block, text, 0)).toEqual({ places: 1 }) } finally { Object.defineProperty(Node.prototype, 'nodeType', nodeType) }
-      return count
+      const counted = (what: () => unknown, expected: unknown) => { count = 0; expect(what()).toEqual(expected); return count }
+      Object.defineProperty(CharacterData.prototype, 'data', { configurable: true, get() { count++; return data.get!.call(this) } })
+      try {
+        return [
+          counted(() => placesBefore(block, own, 0), { places: 1 }), counted(() => placesAt(block, at, text), 1), counted(() => placesBehindAll(block, at, text), 1),
+          counted(() => stepOverThing(block, at, 0, true, text), 1), counted(() => thingsNear(block, text, at, (offset) => offset).map(({ offset }) => offset), [7, 12, 17]),
+          // (a place past the thing: none is stepped over, nothing before the cell is read)
+          counted(() => placeOverThing(block, own, 1, true), null),
+        ]
+      } finally { Object.defineProperty(CharacterData.prototype, 'data', data) }
     }
-    expect(read(400)).toBe(read(4))
+    expect(read(400)).toEqual(read(4))
+  })
+
+  it('of a table, the paragraph an offset is in, in drawn order: what only a page adds and a box holds is none of it', () => {
+    const block = made(`<table class="paged-repeated-header" contenteditable="false"><tr><td><p>h${SYMBOL}</p></td></tr></table><table><tr><td><p>a${PICTURE}</p><p></p></td><td><p>${PICTURE}b<span class="word-shape" contenteditable="false"></span></p>`
+      + `<table><tr><td><p>c${SYMBOL}${PICTURE}d</p></td></tr></table></td></tr></table>`)
+    // (a paragraph in a paragraph: a parser would end the outer one)
+    block.querySelector('.word-shape')!.append(Object.assign(document.createElement('p'), { textContent: 'in' }))
+    const text = domText(block)
+    expect(text).toBe('a\r\x07b\x07cd')
+    expect([...Array(text.length + 1).keys()].map((offset) => placesAt(block, offset, text))).toEqual([0, 1, 0, 1, 0, 0, 2, 0])
+    expect([...Array(text.length + 1).keys()].map((offset) => placesAt(block, offset))).toEqual([0, 1, 0, 1, 0, 0, 2, 0])
+    // the things of a cell typed in and not drawn yet stand with their letters
+    expect(thingsNear(block, 'a\r\x07xxb\x07cd', 4, (offset, drawn, now) => offset + now.length - drawn.length).map(({ offset }) => offset)).toEqual([5, 8, 8])
+  })
+
+  it('a box, a line or a break is seen with nothing in it; what only holds the text is not', () => {
+    const seen = (html: string) => thingsInText(made(`<p>a${html}b</p>`)).map(({ isSeen }) => isSeen)
+    for (const inside of ['<span class="text-box" style="border:1px solid" contenteditable="false"><p></p></span>', '<span class="word-shape"></span>', '<span class="page-break"></span>', '<span class="column-break"></span>', '<sup></sup>', '<i></i>', '<svg><text>x</text></svg>'])
+      expect([inside, seen(`<fdv-place>${inside}</fdv-place>`), seen(`<fdv-place kept><span style="color:red">${inside}</span></fdv-place>`)]).toEqual([inside, [true], [true]])
+    for (const inside of ['', '<span style="color:red"></span>', '<a href="x"></a>', '<span class="bookmark"></span>', '<span class="paged-cut-hidden"></span>', '<span style="display:none"><span class="page-break"></span></span>'])
+      expect([inside, seen(`<fdv-place>${inside}</fdv-place>`)]).toEqual([inside, [false]])
+    const box = made('<p>a<fdv-place><span class="text-box" contenteditable="false"><p></p></span></fdv-place>b</p>')
+    expect([false, true].map((forward) => deletedBeside(box, 1, forward ? 0 : 1, forward).isThing)).toEqual([true, true])
+    placeCaret(box, 1, 1)
+    expect(standsAt(box)).toEqual({ offset: 1, places: 1 })
+    placeCaret(box, 1, 0)
+    expect(standsAt(box)).toEqual({ offset: 1, places: 0 })
   })
 
   it('a floating picture has no place: the caret goes before it, but stays behind one that has', () => {

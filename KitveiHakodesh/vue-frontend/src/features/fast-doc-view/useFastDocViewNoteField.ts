@@ -11,7 +11,7 @@ import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
-import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, THING } from '@/features/notebooks/notebookDomText'
+import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, textWithThings, thingsInText, moveToLineEnd, paragraphWithLocked, THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { TextWithThings } from './fastDocViewTextWithThings'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
@@ -441,8 +441,11 @@ export function useFastDocViewNoteField(options: {
     const start = target && placeOf(target.startContainer, target.startOffset), end = target && placeOf(target.endContainer, target.endOffset)
     // (a delete key beside a picture or the like: that alone, whatever the browser would take with it)
     const isOfThing = type.startsWith('delete') && samePlace(now[0], now[1]) && !/Line/.test(type) && besideOf(now[0], type).isThing
-    const range: NoteRange = start && end && !isOfThing ? [start, end] : now
-    if (!isOfThing && isDrawnByBrowser(type, range, target)) return
+    // (beside a box the browser has no place of its own: useFastDocViewEditor.ts onBeforeInput)
+    const isOwn = type !== 'insertReplacementText' && (samePlace(now[0], now[1]) ? !!target?.collapsed && !type.startsWith('delete') : !type.startsWith('delete') || type.startsWith('deleteContent'))
+    const isTakenElsewhere = isOwn && !!start && !!end && !(samePlace(start, now[0]) && samePlace(end, now[1]))
+    const range: NoteRange = start && end && !isOfThing && !isTakenElsewhere ? [start, end] : now
+    if (!isOfThing && !isTakenElsewhere && isDrawnByBrowser(type, range, target)) return
     event.preventDefault()
     typeInFile(type, data, range)
   }
@@ -560,7 +563,11 @@ export function useFastDocViewNoteField(options: {
     // by the key's place: a Hebrew layout types other letters on these keys
     if (isControl && (event.code === 'KeyZ' || event.code === 'KeyY')) undo(event.code === 'KeyY' || event.shiftKey)
     else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !isControl) { if (!stepOverThing(event.key === 'ArrowRight', event.shiftKey)) return }
-    else if (event.key === 'Tab' && !isControl) { if (!event.shiftKey) whenIdle(() => typeInFile('insertText', '\t', readSelection())) }
+    else if ((event.key === 'Home' || event.key === 'End') && !isControl) {
+      const caret = hostWindow.getSelection(), locked = caret?.focusNode && field.value?.contains(caret.focusNode) ? paragraphWithLocked(field.value, caret.focusNode) : null
+      if (!locked) return
+      moveToLineEnd(caret!, locked, event.key === 'End', event.shiftKey)
+    } else if (event.key === 'Tab' && !isControl) { if (!event.shiftKey) whenIdle(() => typeInFile('insertText', '\t', readSelection())) }
     else return
     event.preventDefault()
     event.stopPropagation()

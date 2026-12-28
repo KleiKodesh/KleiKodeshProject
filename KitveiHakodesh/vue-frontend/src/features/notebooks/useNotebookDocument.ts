@@ -29,7 +29,7 @@ import { useDebounceFn } from '@vueuse/core'
 import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
-import { madeAs, replacedBy, textChangeOf, thingPutBy, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
+import { madeAs, replacedBy, stepChangeOf, textChangeOf, thingPutBy, type FastDocViewReplacedRange } from '@/features/fast-doc-view/fastDocViewTextChange'
 import { EDIT_TRAIL_ON, editTiming, editTrail } from '@/features/fast-doc-view/editTrail'
 import { useBookViewStore } from '@/stores/bookViewStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -986,10 +986,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const outlineKept = made.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
     if (!outlineKept) typedSinceOutline = 0
     // what it did to the text, told with the blocks the edit is of
-    const text = isStep ? undefined : textChangeOf(made, !!own && own.first === own.oldLast && !drawn && shift === 0)
-    const textToldOf = (one: { first: number; oldLast: number }) => text === 'none' ? { textChange: text, thingPut: thingPutBy(made) }
+    const stepText = result.stepText, text = isStep ? stepText ? 'none' : undefined : textChangeOf(made, !!own && own.first === own.oldLast && !drawn && shift === 0)
+    const textToldOf = (one: { first: number; oldLast: number }) => text === 'none' ? { textChange: text, changeIn: isStep ? stepChangeOf(stepText) : thingPutBy(made) }
+      : isStep ? { isTextUnknown: true }
       : own && one.first === own.first && one.oldLast === own.oldLast ? { textChange: text, replaced: replacedOf(made, last, shift, result) } : {}
-    for (const one of changes ?? []) noteTouched(view, one, text === 'none' && one.oldLast === one.newLast)
+    for (const one of changes ?? []) noteTouched(view, one, text === 'none' && !stepText?.length && one.oldLast === one.newLast)
     changes?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, ...one, ...textToldOf(one), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
       notesChanged: step === 0 && notesChanged, outlineKept }))
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
