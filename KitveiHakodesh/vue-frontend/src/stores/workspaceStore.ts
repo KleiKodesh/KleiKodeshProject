@@ -21,6 +21,8 @@ const KEYS = {
 } as const
 /** Takes a STORAGE id (`windowScopedId`), not a bare workspace id. */
 export const tabsListKey = (storageId: string) => `tabs:${storageId}`
+/** The desktop app's windows of a workspace and where each was when it was left (the host's text). Takes a STORAGE id. */
+export const windowLayoutKey = (storageId: string) => `window-layout:${storageId}`
 
 /**
  * The disk name of a display setting each workspace keeps for itself, so a layout choice in
@@ -57,6 +59,7 @@ const STORAGE_ID_KEY_PREFIXES = ['search.scroll', 'folder-search.scroll', 'folde
  */
 function deleteStorageIdData(storageId: string): Promise<void> {
   lsDelete(tabsListKey(storageId))
+  lsDelete(windowLayoutKey(storageId))
   // Per-tab search mirrors (localStorage) and the folder search's tab pointers (IDB).
   // And the display state the workspace kept for itself (workspaceDisplayKey).
   for (const prefix of STORAGE_ID_KEY_PREFIXES) {

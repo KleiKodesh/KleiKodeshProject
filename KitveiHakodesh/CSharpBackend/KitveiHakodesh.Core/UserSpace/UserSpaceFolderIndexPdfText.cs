@@ -21,8 +21,10 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// reported in full to <see cref="HandledErrorLog"/> and put with no pages under its stamp, so it is tried again only when the
 /// file changes. A page PDFium cannot read is left out; the other pages are put.</item>
 /// <item><b>Scans.</b> A PDF whose first pages have no text (a scan without a text layer) is not read further.</item>
-/// <item><b>Segments.</b> PDFs are committed in batches (up to 32 PDFs or 5 s; a stop commits what is extracted); when an index's queue runs dry its segments
-/// are merged into one and its FM sidecar rebuilt, as after a pass.</item>
+/// <item><b>Segments.</b> PDFs are committed in batches (up to 32 PDFs or 5 s; a stop commits what is extracted) by the index's ONE
+/// writer (<see cref="UserSpaceFolderIndexEntry.Writer"/>), under which the engine merges segments of a size in the background as
+/// they come; when an index's queue runs dry its segments are merged into one and its FM sidecar rebuilt, as after a pass. A
+/// paused index, or one whose drive is away, is not merged: its writer closes, and the merge comes after the work goes on.</item>
 /// </list>
 /// </summary>
 internal sealed class UserSpaceFolderIndexPdfText : IDisposable
@@ -46,8 +48,6 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, int> _pendingPerEntry = new();
     /// <summary>Indexes whose pass runs now (it holds their write gate): their batches wait instead of blocking this thread on the gate.</summary>
     private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, byte> _passing = new();
-    /// <summary>Indexes changed since their last merge (a PDF put, or a pass that wrote): the merge when their work runs dry.</summary>
-    private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, byte> _changed = new();
     /// <summary>A due batch waits while its index's pass runs, up to this many PDFs (their page texts in memory); then it waits for the gate.</summary>
     private const int MaxPdfsWaitingForPass = BatchMaxPdfs * 4;
     private readonly CancellationTokenSource _shutdown = new();
@@ -79,8 +79,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     /// <summary>
     /// Held by a pass over <paramref name="entry"/> for its whole length: the index's work does not run dry while the pass may
     /// still queue PDFs, so the ONE merge (and FM build) of the change comes after the pass and its last PDF - never one in the
-    /// middle of the pass and another after it. Dispose after the pass: <paramref name="wrote"/> says whether the pass changed
-    /// the index (it then needs the merge even when no PDF came).
+    /// middle of the pass and another after it. Dispose after the pass.
     /// </summary>
     public PassHold HoldForPass(UserSpaceFolderIndexEntry entry)
     {
@@ -92,13 +91,10 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     public sealed class PassHold(UserSpaceFolderIndexPdfText owner, UserSpaceFolderIndexEntry entry) : IDisposable
     {
         private int _done;
-        /// <summary>Set by the pass when it wrote anything.</summary>
-        public bool Wrote { get; set; }
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _done, 1) == 1) return;
             owner._passing.TryRemove(entry, out _);
-            if (Wrote) owner._changed[entry] = 0;
             // the hold's count is released on the PDF thread, through the same "ran dry -> flush + merge" path as a PDF
             owner.StartThread();
             try { owner._queue.Add((entry, PassEndMarker)); }
@@ -272,8 +268,8 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                     if (!_shutdown.IsCancellationRequested)
                     {
                         FlushQuietly(entry, _shutdown.Token);
-                        // once per change: only when something was put since the last merge
-                        if (_changed.TryRemove(entry, out _)) MergeIndex(entry);
+                        // once per change: only when something was committed since the last merge
+                        FinishIndex(entry);
                     }
                 }
             }
@@ -393,16 +389,23 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             if (entry.IsRemoved) return;
             List<BatchItem> live = items.Where(item => IsStillWaiting(entry, item.Path)).ToList();
             if (live.Count == 0) return;
-            using (UserSpaceWriter writer = entry.Engine.OpenWriter(0, threads: 1, lowPriority: true))
+            try
             {
+                UserSpaceWriter writer = entry.Writer();
                 foreach (BatchItem item in live)
                     writer.PutDocument(UserSpaceFolderIndexPaths.EngineForm(item.Path), item.Stamp, item.Lines, storeText: false);
                 writer.Commit();
             }
+            catch
+            {
+                entry.CloseWriter();   // drops what was put: the batch is put again whole
+                throw;
+            }
+            entry.NeedsMerge = true;
+            if (entry.IsHeld) entry.CloseWriter();   // PDFs read when the pause came are put, but nothing merges
             lock (entry.State)
             {
                 foreach (BatchItem item in live) entry.Meta.PdfsWaitingForText.Remove(item.Path);
-                _changed[entry] = 0;
                 entry.State.PdfsWaitingForText = entry.Meta.PdfsWaitingForText.Count;
                 // counted, not listed: Documents() walks every document of the index (per batch that grows quadratic); the pass
                 // deleted a changed PDF's old document, and the merge after the queue counts them exactly
@@ -421,21 +424,37 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         _notifyStatus();
     }
 
-    /// <summary>One segment again and a fresh FM sidecar, once an index's PDFs are done (as after a pass).</summary>
-    private void MergeIndex(UserSpaceFolderIndexEntry entry)
+    /// <summary>An index's work ran dry: its writer closes and, if it changed, it becomes one segment again with a fresh FM
+    /// sidecar. Paused or its drive away: only the writer closes; the pass after it goes on brings the merge. A pause, removal or
+    /// stop cuts the merge off: the index stays as it is, searchable, and is merged at the next chance (or at the next open).</summary>
+    private void FinishIndex(UserSpaceFolderIndexEntry entry)
     {
         if (entry.IsRemoved) return;
         try
         {
-            using var token = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
-            entry.WriteGate.Wait(token.Token);
+            using var gone = CancellationTokenSource.CreateLinkedTokenSource(entry.Cancellation.Token, _shutdown.Token);
+            using var token = CancellationTokenSource.CreateLinkedTokenSource(gone.Token, entry.PauseStop.Token, entry.VolumeStop.Token);
+            entry.WriteGate.Wait(gone.Token);
             try
             {
                 if (entry.IsRemoved) return;
+                // closed first, the merge gets a writer of its own: a background merge still running would take segments away from
+                // the one of all segments, which then fails at its end and starts again
+                entry.CloseWriter();
+                if (!entry.NeedsMerge || entry.IsHeld) return;
+                entry.NeedsMerge = false;   // one try per change (or open): after a full disk, say, not one more after every search's pass
                 // normal priority: a low-priority merge starves on Windows (the engine's build notes); short and bounded
-                // a cancel stops either; what was committed stays, and a later open of the index merges it in the background
-                using (UserSpaceWriter writer = entry.Engine.OpenWriter(0, threads: 1, lowPriority: false)) writer.MergeAndClose(token.Token);
-                UserSpaceFolderIndexPass.BuildFmSidecar(entry, token.Token);
+                // a cancel stops either; what was committed stays
+                try
+                {
+                    using (UserSpaceWriter writer = entry.Engine.OpenWriter(0, threads: 1, lowPriority: false)) writer.MergeAndClose(token.Token);
+                    UserSpaceFolderIndexPass.BuildFmSidecar(entry, token.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    entry.NeedsMerge = true;
+                    throw;
+                }
                 int documents = entry.Engine.Documents().Count;
                 lock (entry.State) entry.State.Documents = documents;
             }

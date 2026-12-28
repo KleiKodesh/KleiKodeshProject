@@ -1,56 +1,80 @@
-# Notebook editor: continue here (state of Sunday 2026-12-27, 00:45 Jerusalem)
+# Notebook editor: continue here (state of Sunday 2026-12-27, about 10:00 Jerusalem)
 
-One cloud session coordinates; since 2026-12-26 it gives large pieces to cloud sessions of their own (orchestrator skill, rule 10). This file replaces the
-"State" and task 1-2 parts of docs/NOTEBOOK-CLOUD-HANDOFF.md; the rules there, in the root CLAUDE.md and in
-KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md (dogma 10-14) stand.
+Work was stopped by the user (tokens) and moves to another computer with a different Claude account. Nothing of the old sessions,
+agents or their machines can be reached: all that counts is on GitHub and in this repo. This file replaces the "State" and task 1-2 parts of
+docs/NOTEBOOK-CLOUD-HANDOFF.md; the rules there, in the root CLAUDE.md and in KitveiHakodesh/docs/NOTEBOOK-EDITOR-BRIEF.md stand.
+
+**SCOPE (user, 2026-12-27): the session that continues here works on the NOTEBOOK EDITOR ONLY** (editing .docx in Kitvei HaKodesh: FastDocView,
+vue-windowed-scroller and the editor's part of the app). Not the PDF viewer, search, HebrewBooks, zmanim, installer or releases, also when this
+file or another handoff names them. Something found there: one line to the user, no work and no message to another session.
 
 ## How to start on another computer
-1. Clone KleiKodesh/KleiKodeshProject with submodules (or `git pull`, then `git submodule update --init --recursive`,
-   no `submodule.recurse`). Also clone KleiKodesh/FastDocView and KleiKodesh/vue-windowed-scroller for their branches.
-2. Tell Claude: "Read docs/NOTEBOOK-CONTINUE.md, quote its key rules, then continue with 'Next steps' in order."
-3. The old session's agents cannot be reached from elsewhere: start new ones, each with its row below, the design in
-   docs/notebook-designs/ and the LibreOffice / VS Code / Word line the canon asks for.
-4. One session at a time works on this. No work from Friday candle lighting (Jerusalem) until Shabbat ends.
+1. GitHub access with write rights to KleiKodesh/KleiKodeshProject, KleiKodesh/FastDocView (FDV) and KleiKodesh/vue-windowed-scroller.
+2. Clone KleiKodeshProject with submodules (or `git pull`, then `git submodule update --init --recursive`, no `submodule.recurse`).
+3. Tell Claude: "Read docs/NOTEBOOK-CONTINUE.md and the root CLAUDE.md, quote the key rules, then continue with 'Next steps' in order."
+4. Each piece has its own file in docs/handoff/2026-12-27/ (copied here from the branches): read it before touching that piece.
+5. One coordinator at a time. No work from Friday candle lighting (Jerusalem) until Shabbat ends.
 
 ## The user's goal and rules, in short
-- "Keep going until both are merged to master" (the Layout tab, then Replace All), "then continue with other stuff",
-  pushing step by step.
-- The session is the ORCHESTRATOR: it gives tasks, READS each diff itself against the real source, sends back until
-  right, has QA read every diff, and only it lands on master. "I haven't checked" is not an answer: check, then report.
-- Data in the .docx as MS Word writes it (checked in real Word, both ways); commands, layout and display by
-  LibreOffice's actual code; editing, rendering and speed by VS Code / Monaco. Track changes: Word decides everything.
-  Calling something a bug needs the deciding source first.
-- Everything instant: Enter, Backspace, Delete, letter, undo, redo at or under Monaco, start / middle / end of 50,000
-  paragraphs, both views, key held down. A small change costs a small change.
+- Finish the Pages view, Layout tab, Replace All and command speed on master, step by step, then other features modelled on MS Word.
+- The session is the ORCHESTRATOR (.claude/skills/orchestrator/SKILL.md): it gives tasks, READS each diff against the real source, sends back until
+  right, has QA read large or risky diffs, alone starts GitHub runs and alone lands. "I haven't checked" is not an answer: check, then report.
+- It stays inside its own task and directs only the sessions IT started (user, 2026-12-27; orchestrator skill, rule 12).
+- A claim about a fault is verified before it is told (user, 2026-12-27: "maybe these words are actually twice in the document").
+- Data in the .docx as MS Word writes it (checked in real Word, both ways); commands, layout and display by LibreOffice's actual code; editing,
+  rendering and speed by VS Code / Monaco. What the user sees is never invented: it follows a known app whose source was opened.
+- Everything instant, at or under Monaco, in both views, 50,000 paragraphs, key held down. A small change costs a small change.
 - Only work verified working goes to master; the notebook editor stays dev-gated until the user chooses to show it.
-- Each Layout / Insert feature: sources cited, one undo step, written to the real docx, instant on 50,000 paragraphs, harness
-  check, NOTES.md, SUPPORTED-FEATURES.md, net48 + net10 builds.
-- Style parity with Word for all styles, note text and note reference included.
-- Few agents (18 was too many; no exact number given, this replaces "at most 2" in the older handoff). Agents start no GitHub run: they ask, the coordinator starts and combines them.
-- Deliberately not on the ribbon: search / replace, copy / paste, side bar, tab strip.
-- The user's computer may be used only when VS Code is not open on it.
+- Bring no questions to the user (asked of a consultant agent instead), except: deleting others' work or branches, permissions, a release, showing
+  the editor to users, a new cache in memory.
+- Few agents; tests in parallel, only the ones that belong to the piece. Speed claims only from one GitHub run beside Monaco.
 - Replies: English, short, plain words, answer first.
 
 ## On master
-App 017a285b1, FastDocView ff670e1f, scroller dd60014.
-In: steps 1-9, 12-15, 16 (field typing and counters, half an emoji), after-landing and after-drag fixes; one open Word run for all sessions
-(FastDocView word-open.yml, scripts/ask-word.sh); the live test in parts side by side with the kept service (e2e-hosted/notebook-live-plan.mjs).
+App f4e3b507d and later, with the page organizer's own X (it asks, and waits for a save; Windows run 52077727380 green);
+FDV 3bd3d219, scroller dd600143. In since 26 Dec: find and Replace All by expressions, file index repairs, unsaved PDF work asked about at every way of
+leaving it (new tab confirmed on Windows, run 52074911710), Save all, one question at a close, the freeze cure, live tests on Linux
+(`node KitveiHakodesh/vue-frontend/e2e-hosted/run-linux-rig.mjs <scenario>`), one open Word run for all.
 
 ## Next steps, in landing order
-Repo of a branch: FDV = FastDocView, app = this repo. Every line: merge the newest master first, then its runs, then land FDV and scroller, then the app.
-A. SUPERSCRIPT / SUBSCRIPT IN A PARAGRAPH STYLE (lines were drawn on each other; released code): FDV wip/raised-styles 70c5c5c8, layout version 46.
-   Golden (short corpus) and docx-package-save run on it. A line of only DIRECTLY superscripted text is a fix of its own, later (Layout session).
-B. WORD ORDER OF TWO DIRECTIONS as Word saves it: FDV wip/text-direction d203c7b9 (journal takes 12). Word answered every case (docs/EDIT-FIDELITY.md).
-   Replace All Hebrew to Latin 59 -> 74 ms. Fourth review and docx-package-save run. Then app pin, full live, branch check.
-C. LIVE TESTS WITHOUT WINDOWS: app wip/linux-live (session of its own): `node e2e-hosted/run-linux-rig.mjs <scenario>`. It lands when saveAndRead waits for the
-   save's answer (the checks read an older file) and Windows is green. With it, as a commit of its own: closing a tab during its save asks though nothing is lost.
-D. REPLACE ALL WITH EXPRESSIONS: app and FDV wip/replace-all-1 (session of its own). NEVER land FDV 506c8ca3 or 3b3f701b: two searches could read into one
-   array (fixed in e1396564). Left: Unicode properties in service and page, what holds up the drawing, QA on the whole diff; then line ends as its own piece.
-E. PAGES VIEW: `strip-landing-3` app e39faa0f9, FDV 84135d74, scroller d9910f2b (merging today's masters), with FDV wip/golden-current 842c4fb1 and the golden commit
-   b6071456; letters lost on pages: FDV local branch golden-read; then the golden files are recorded. Held Enter: 59 ms against Monaco's 41, must go. Layout version 47.
-F. LAYOUT TAB (10): wip/layout-tab-2 in app, FDV and scroller (session of its own): Margins, Orientation, Size, Columns land first, right after E;
-   then designs for line numbers, hyphenation, unequal columns.
-G. FASTER BUILD CHECK: app wip/ci-speed ed4b4e32e: page tests on Linux, selftests side by side, the completion bench in parts, Monaco at a fixed version. Proof runs going.
+Merge the newest master first, vue-tsc for app AND node after every merge (clean text merges hid type errors three times), then its runs,
+then land scroller and FDV, then the app. Never two dispatches of one workflow on one branch at once: the second cancels the first.
+B. PAGES VIEW (pages-view.md, pages-view-app.md, review-pages-view.md): FDV wip/golden-read 6da4d77f, app wip/strip-landing-3 380cce1ca (pins
+   ff0767e0: move the pin to the golden-read tip), scroller 36a82d00. MAY NOT LAND yet. In this order:
+   1. VERIFY THE FLOAT COUNTS (user's wish): 96 random documents, seeds 101-196, run 52076403145: words on no page or on two in 23 on the new
+      view, 73 on master. What was read on 27 Dec (breakWordsCheck.mjs floatDocument, drawnPages, lost): the generator writes each word W001, W002 ...
+      exactly once into the .docx, so "twice" is not in the document's text; a word counts as shown when its middle lies inside the page's body.
+      NOT verified: by eye. Open 3-4 failing seeds (--seeds 120 --whole --keep <folder>), check document.xml for the word, look at both pages, and at
+      the same file in LibreOffice (and real Word). A word clipped or out of the body by right would be a fault of the check, not of the view.
+   2. Mend the float rule by LibreOffice (two causes read, not built: pages-view.md), green in both browsers on two seeds of 96 and the older sets.
+   3. Printing: the app prepares print pages hidden, there the rule does not run: text twice in 3 of 64 (review-pages-view.md 1). Real print and master
+      not compared.
+   4. Pictures beside columns and tables, Hebrew: 7-9 of 64 (review 2); missing notes (review 3). Same verification first.
+   5. Take over the repair of "seed 28" (one page too few, long footnotes: pagedLayout.ts planBlocksChanged) from FDV wip/layout-tab-2.
+   6. Document 2's two table places; then a new recording, compare, --write, the reviewer's verdict, full live on Windows, landing.
+C. EDITOR COMMAND SPEED: app and scroller wip/command-speed-3 (command-speed.md), app tip c91018f8;
+   its 5 red undo-redraw checks are cured by wip/strip-landing-3 380cce1ca: merge that.. Windows run of flow-start on f22e90041: 52077147851
+   (read it). Before it: show marks 16 ms against Monaco's 17, heading 18/17, bold 27/18, indent 28/22. Next: formats drawn at once in the page.
+D. REPLACE ALL OVER LINE ENDS: app 17efe7af0, FDV 1eec279b, wip/replace-all-2 (replace-all.md, review-replace-all.md). MAY NOT LAND: the review was stopped
+   with no verdict. Windows on 2e8aafe31 / 1ea55e1e: branch check green, find-expression green, replace-speed (123,007 paragraphs; Replace All /
+   undo / redo, ms): plain 369/167/70, lineEnds 1455/917/719, overLineEnds 1859/1483/1941, joinedLines 17672/832/6427. Word's save check
+   green (52075649885). First of the review: does "\n" replaced touch a table cell's end, and what does Word do with ^p there.
+E. A PARAGRAPH OF MANY PAGES is measured whole and twice (pagedLayout.ts measurePass): the page stands still 11 s after a replace that joins all.
+   As LibreOffice: SwLayAction IsInterrupt and a frame per page (to be read in full).
+F. LAYOUT TAB: wip/layout-tab-2 in app (ccb8aa9df), FDV (e5e869d7), scroller (6635f8c) (layout-tab.md). The app does not build with the merged FDV: merge app
+   master first. Lands after B. 17 of 17 live on Windows before the merge (run 52070884479).
+G. Released view: paragraphs with contextual spacing lie over one another (pages-view.md, "After the landing", 1).
+Our own choices, to be told to the user when they land: a page ends before the line of an object that does not fit (LibreOffice lifts it); the host asks
+itself after 3 s without an answer of the page; Undo of deleted pages stays after a crop or OCR; a joined paragraph keeps the FIRST one's properties.
+Told to the user, no answer yet: the PDF blur leaves the text in the file (selectable, copyable). Suggested: a warning at the first use, a real
+"remove text" tool later.
+NOT PART OF THIS SESSION'S WORK, kept so that nothing is lost; only if the user gives it to somebody:
+- PDF package, app wip/pdf-nothing-lost-1 21545883f (docs/handoff/2026-12-27/pdf-package.md): its last two code commits need a reader; its branch check is
+  green (52076713167); pdf-unsaved and file-editing on Windows green too (52076711351).
+- A release: offered on 27 Dec, the user first wanted the organizer's X, which is on master now. The user decides.
+- Search engine: docs/handoff/2026-12-27/search-engine.md, its own session.
+
+Older steps, after B-G:
 17. HEADERS / FOOTERS: FDV wip/headers 81f919e3 (package save green), wip/header-heights 571e46ee (page checks red: jump in
    a 2000-row table 72 against 53 ms), app: snapshot app-headers. Must support page breaks and odd / even headers.
 18. INTERFACE, next pieces: app wip/paste-permission; FDV wip/format-toggle with snapshots ui-app2 and
@@ -82,8 +106,7 @@ Read the diff against its parent before use; never merge one into master.
   local-undo-redraw, local-field-counters and local-format-service are current; the others older, probably superseded.
 
 ## Versions (each landing takes master + 1)
-- On master: DocxEditJournal.FormatVersion 11, PAGED_LAYOUT_VERSION 45, index .docx 36, .doc 19, .rtf 36, .odt 33. Waiting: journal 12 (B), 13 (D); page layout 46 (A), 47 (E),
-  48 (F); index .docx 37 (F).
+- On master: DocxEditJournal.FormatVersion 13, PAGED_LAYOUT_VERSION 46. Waiting: page layout 47 and codec format 4 (B), page layout 50, codec 5, journal 14 (F).
 - Journal bytes and kinds given out: docs/notebook-designs/RULINGS.md.
 
 ## Runs

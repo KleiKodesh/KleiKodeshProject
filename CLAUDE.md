@@ -192,6 +192,11 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 
+- What the user says is CANON (user, 2026-12-27). Carry it out as said: no exceptions, conditions or "only where needed"
+  of your own, not even to save results or speed. Write it into the notes, in English, the same day, and pass it to
+  agents as said. A consequence the user may not have seen is told in one line, while the work goes on as ordered. A way
+  to do more than was ordered is at most an option, off by default. (Cause: the user ordered a cap on the word walk; the
+  coordinator told the agent to skip the cap in some cases.)
 - Do what the user asked. Never swap in another design on your own (e.g. a port instead of the
   index the user named); if the asked way seems wrong, say why and ASK before doing anything else.
 - Never state a fact about the code, data or tools ("X can't do Y", "it's lazy", "it's instant")
@@ -207,6 +212,8 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   "probably" works is a guess: read first, then plan. If it was not read, say "not checked" and read it
   before saying more. (Cause: a coordinator told the user the line regex should "look up long words in
   the word list" without reading the code, which already does exactly that.)
+- Before saying the engine lacks something or why it is slow, search the code for an existing mechanism and cite file:line.
+  Not found or not checked: say so, and propose nothing on it. Simplifying for the user must not change the facts. (User, 2026-12-27.)
 
 # Shabbat (VITAL)
 
@@ -249,6 +256,6 @@ and do the whole handoff it describes in one pass. Not auto-loaded, to save toke
 
 @docs/SEMANTIC-CLOUD-HANDOFF.md
 
-# Search engine / Otzaria issues: paused handoff (2026-12-24)
+# Search engine / Otzaria issues: handoff (2026-12-27)
 
-@docs/handoff/2026-12-24/HANDOFF.md
+@docs/handoff/2026-12-27/search-engine.md
