@@ -467,6 +467,8 @@
     "searchInDocument": "Search in the document",
     "nextHeading": "Next heading",
     "previousHeading": "Previous heading",
+    "nextPageInPagesView": "Next page (Pages view)",
+    "previousPageInPagesView": "Previous page (Pages view)",
     "copyIntoWord": "Copy into Word",
     "copyToLibrarySearch": "Copy to library search",
     "textEditing": "Text editing (notebooks)",

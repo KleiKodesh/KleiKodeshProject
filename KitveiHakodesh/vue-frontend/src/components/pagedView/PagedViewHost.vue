@@ -20,6 +20,7 @@ import { useSelectAllInContainer } from '@/composables/useSelectAllInContainer'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import PagedViewRow from './PagedViewRow.vue'
+import { usePagedArrowKeys } from './usePagedArrowKeys'
 import type { PagedThumbnailSource } from './PagedThumbImage.vue'
 
 /** Where a document's finished page index is kept between openings (a compact binary, about 6 bytes a page). */
@@ -155,6 +156,13 @@ const crossSize = ref(0)
 const rowsVersion = ref(0)
 /** How the scroller lists the rows (PagedView.arrangement): a change of axis, direction or snapping makes a new scroller. */
 const arrangement = shallowRef<ReturnType<PagedView['arrangement']>>({ axis: 'vertical', isRightToLeft: false, snap: false })
+// Left / Right turn the page while reading: Left is the next one, as the toolbar's page buttons; pages in a row from left to right: Right.
+usePagedArrowKeys(host, {
+  isEditable: () => props.editable,
+  isNextLeft: () => arrangement.value.axis !== 'horizontal' || arrangement.value.isRightToLeft,
+  isPageFit: () => props.fit === 'page',
+  turnPage: (step) => { view.value?.turnPage(step) },
+})
 /** Where the scroller opens: set once the layout has reached the reading position (the scroller is created then, at it). */
 const opening = shallowRef<{ row: number; offset: number } | null>(null)
 const scrollerKey = ref(0)

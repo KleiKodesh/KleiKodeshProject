@@ -467,6 +467,8 @@
     "searchInDocument": "חיפוש במסמך",
     "nextHeading": "הכותרת הבאה",
     "previousHeading": "הכותרת הקודמת",
+    "nextPageInPagesView": "העמוד הבא (בתצוגת עמודים)",
+    "previousPageInPagesView": "העמוד הקודם (בתצוגת עמודים)",
     "copyIntoWord": "העתק לתוך וורד",
     "copyToLibrarySearch": "העתק לחיפוש במאגר",
     "textEditing": "עריכת טקסט (מחברות)",
