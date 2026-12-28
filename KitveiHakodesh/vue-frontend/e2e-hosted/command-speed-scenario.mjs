@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 import { logProfile } from './replace-speed-scenario.mjs'
-import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, summary, textOf, timeCommand } from './command-speed-meter.mjs'
+import { HEADINGS, LINES, LIST_AT, PARAGRAPHS, PLACES, ROUNDS, TABLE_AT, TABLE_ROWS, WORD, installMeter, keyPress, kindOf, mousePress, rounded, spread, summary, textOf, timeCommand } from './command-speed-meter.mjs'
 
 const HEADING_TEXT = (i) => `כותרת ${i}`
 
@@ -215,6 +215,9 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
   if (!['flow', 'pages'].includes(view) || !(place in PLACES)) throw new Error(`--command-speed ${part}: <flow|pages>-<start|middle|end>`)
   const base = PLACES[place]
   const monaco = monacoResults !== null && fs.existsSync(monacoResults) ? JSON.parse(fs.readFileSync(monacoResults, 'utf8')) : { results: {} }
+  /** Over Monaco: by more than its own halves are apart in this run. */
+  const margin = spread(monaco.results)
+  if (monacoResults !== null) log(`MARGIN command-speed ${margin} ms: how far apart the medians of Monaco's own two halves are, the middle one of ${Object.keys(monaco.results).length} actions`)
   // COMMAND_SPEED_ONLY=<regular expression>: while working on one command, only those it matches
   const only = process.env.COMMAND_SPEED_ONLY ? new RegExp(process.env.COMMAND_SPEED_ONLY) : null
   const locale = (name) => ['he', 'en'].map((lang) => JSON.parse(fs.readFileSync(path.join(frontendDir, 'src', 'i18n', 'locales', lang, `${name}.json`), 'utf8')))
@@ -560,8 +563,8 @@ export async function runCommandSpeed({ page, check, waitFor, root, log, fronten
         if (monacoResults === null) continue
         if (command.oneFrame && (ours.frames > 1 || ours.longest > LONGEST_FRAME_MS)) told.push(`${action} shown in frame ${ours.frames}, the longest ${ours.longest} ms (one frame of ${rounded(LONGEST_FRAME_MS)})`)
         if (!theirs) told.push(`${action}: Monaco's ${command.monaco} was not measured`)
-        else if (ours.ms > theirs.ms || ours.longest > theirs.longest) {
-          told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest})`)
+        else if (ours.ms > theirs.ms + margin || ours.longest > theirs.longest + margin) {
+          told.push(`${action} ${ours.ms} ms, longest frame ${ours.longest} (Monaco ${theirs.ms}, ${theirs.longest}; margin ${margin})`)
           over.push({ command, scope, how, excess: ours.ms - theirs.ms })
         }
       }

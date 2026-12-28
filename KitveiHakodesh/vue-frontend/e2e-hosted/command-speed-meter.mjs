@@ -156,10 +156,19 @@ export function summary(rounds) {
   const names = [...new Set(rounds.flatMap((r) => Object.keys(r.stages)))]
   const middle = (pick) => rounded(median(rounds.map(pick))), most = (pick) => rounded(Math.max(...rounds.map(pick)))
   return {
-    n: rounds.length, ms: middle((r) => r.ms), worst: most((r) => r.ms), first: middle((r) => r.first), frames: middle((r) => r.frames),
+    n: rounds.length, ms: middle((r) => r.ms), halves: [0, 1].map((half) => rounds.filter((_, i) => i % 2 === half)).filter((some) => some.length).map((some) => rounded(median(some.map((r) => r.ms)))), worst: most((r) => r.ms), first: middle((r) => r.first), frames: middle((r) => r.frames),
     longest: middle((r) => r.longest), longestWorst: most((r) => r.longest), settled: middle((r) => r.settled), meterCost: most((r) => r.meterCost),
     stages: Object.fromEntries(names.map((name) => [name, middle((r) => r.stages[name] ?? 0)])),
   }
+}
+
+/**
+ * How far apart one side's own numbers are for the same work: each action's rounds in two halves (every other round), the distance between their medians, and of those
+ * the middle one over all actions. A difference between the two sides no larger than this tells nothing.
+ */
+export function spread(results) {
+  const apart = Object.values(results).filter(({ halves }) => halves?.length === 2).map(({ halves: [one, other] }) => Math.abs(one - other))
+  return apart.length ? rounded(median(apart)) : 0
 }
 
 /** A command's rounds end after this long: fewer are told (3 at least), or the command failed; the next one is timed. */
