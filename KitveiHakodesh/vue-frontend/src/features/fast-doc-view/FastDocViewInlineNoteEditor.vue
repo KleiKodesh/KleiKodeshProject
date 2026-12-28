@@ -5,12 +5,13 @@
  * would take the caret with it); it follows the drawn note, with its look, when something may have moved it
  * (useWhenPlacesMove). A footnote's field grows upward from
  * the note's foot, the others downward, until the place laid out again has made the room. What is typed: useFastDocViewNoteField.
+ * A page's header or footer is typed in the same way (`label`).
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import type { FastDocViewNoteEdit } from '@/webview-host/notebooksApi'
-import { useFastDocViewNoteField, type NoteContent } from './useFastDocViewNoteField'
+import { useFastDocViewNoteField, type NoteContent, type NoteRange } from './useFastDocViewNoteField'
 import { useWhenPlacesMove } from './useWhenPlacesMove'
 
 const props = defineProps<{
@@ -23,7 +24,9 @@ const props = defineProps<{
   clickedAt: { x: number; y: number } | null
   prepareHtml: (html: string) => string
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
-  undo: (redo: boolean, steps: number) => Promise<boolean>
+  undo: (redo: boolean, steps: number) => Promise<NoteRange | null>
+  /** Selected as it opens without a click (a header whose text an undo changed); none: the text's end. */
+  selected?: NoteRange | null
   read: () => Promise<NoteContent | null>
   /** The note is being brought into view: it may take long, and is not missing meanwhile. */
   isRevealing: () => boolean
@@ -31,10 +34,14 @@ const props = defineProps<{
   locked: boolean
   /** The page's find bar shows: its keys are the find's here too (useAppTitleBarShortcuts). */
   isFindShown?: boolean
+  /** A header or footer: its name (FastDocViewHeaderControls draws it on the edge towards the text). */
+  label?: string
 }>()
 const emit = defineEmits<{
   /** Esc, or the note is gone (an undo): back to the text. */
   close: []
+  /** Page Up / Page Down in a header or footer. */
+  page: [down: boolean, isSelecting: boolean]
   /** Typed into while it is not drawn: bring it into view. */
   reveal: []
   /** No drawn note found. */
@@ -59,6 +66,7 @@ let keepInViewUntil = 0
 const model = useFastDocViewNoteField({
   field,
   content: props.content,
+  selected: props.selected,
   prepareHtml: (html) => props.prepareHtml(html),
   send: (edits) => props.send(edits),
   undo: (redo, steps) => props.undo(redo, steps),
@@ -94,7 +102,12 @@ useEventListener(drawnView, 'pointerdown', () => { keepInViewUntil = 0 })
 function syncMark(): void {
   const mark = field.value?.querySelector('.note-mark')
   if (mark && markText && mark.textContent !== markText) mark.textContent = markText
+  // a header's page number, date, ...: as its page shows them (none in the text the service counts: a field is one character)
+  const drawn = fieldTexts()
+  if (drawn) field.value?.querySelectorAll(FIELDS).forEach((one, index) => { if (drawn[index] !== undefined && one.textContent !== drawn[index]) one.textContent = drawn[index]! })
 }
+const FIELDS = '.field-page-placeholder[data-field]'
+const fieldTexts = () => props.label && lookedAtNote ? [...lookedAtNote.querySelectorAll(FIELDS)].map((one) => one.textContent ?? '') : null
 
 function readLook(note: HTMLElement): void {
   const style = hostWindow.getComputedStyle(note)
@@ -170,7 +183,7 @@ function follow(): boolean {
   if (note !== lookedAtNote || looks !== lookedAt) {
     lookedAtNote = note
     lookedAt = looks
-    growsUp.value = note.matches('.paged-note')
+    growsUp.value = note.matches('.paged-note, .paged-page-footer')
     isInPane.value = note.matches('.note-body')
     readLook(note)
   }
@@ -186,7 +199,8 @@ function follow(): boolean {
     // once the field stands there
     hostWindow.requestAnimationFrame(caretToStart)
   }
-  if (Date.now() < keepInViewUntil) keepInView(drawn.view, view)
+  // (moved: the field stands there only in the next frame, its caret is measured then)
+  if (!isMoved && Date.now() < keepInViewUntil) keepInView(drawn.view, view)
   return isMoved
 }
 
@@ -203,8 +217,10 @@ function keepInView(view: HTMLElement, viewRect: DOMRect): void {
 }
 
 /** The first caret where the note was clicked; else it is at the text's end already. */
+let isStartDue = true
 function caretToStart(): void {
-  if (!props.clickedAt || !field.value) return
+  if (!isStartDue || !props.clickedAt || !field.value) return
+  isStartDue = false
   // the focus went elsewhere meanwhile (the find bar): not taken back
   const active = hostWindow.document.activeElement
   if (active && active !== hostWindow.document.body && active !== field.value) return
@@ -213,8 +229,19 @@ function caretToStart(): void {
   if (clicked) model.focus([clicked, clicked])
 }
 
+// a key pressed before that frame acts where the click was, and what it selects is not taken back by it
+useEventListener(field, 'keydown', () => {
+  if (isPlacedOnce) caretToStart()
+  isStartDue = false
+}, { capture: true })
 useEventListener(field, 'keydown', (event: KeyboardEvent) => {
   if (event.isComposing) return
+  if (props.label && (event.key === 'PageUp' || event.key === 'PageDown') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('page', event.key === 'PageDown', event.shiftKey)
+    return
+  }
   const isSave = (event.ctrlKey || event.metaKey) && !event.altKey && event.code === 'KeyS'
   if (event.key !== 'Escape' && !isSave) return
   event.preventDefault()
@@ -262,7 +289,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport :to="hostWindow.document.body">
     <div class="inline-note-view" :style="viewStyle" :inert="locked" :data-doc-find-shown="isFindShown || undefined">
-      <div class="inline-note" :class="{ 'inline-note--away': !isDrawn || !place, 'inline-note--pane': isInPane }" :style="boxStyle" :data-fast-doc-view-root="rootId">
+      <div class="inline-note" :class="{ 'inline-note--away': !isDrawn || !place, 'inline-note--pane': isInPane, 'inline-note--story': label }" :style="boxStyle" :data-fast-doc-view-root="rootId">
         <div
           ref="field"
           class="inline-note-text word-document"
@@ -271,7 +298,7 @@ onBeforeUnmount(() => {
           role="textbox"
           aria-multiline="true"
           :style="fieldStyle"
-          :aria-label="$t('fastDocView.noteEditor.label')"
+          :aria-label="label ?? $t('fastDocView.noteEditor.label')"
           @blur="model.sendNow()"
           @input="emit('typed', ($event as InputEvent).isComposing)"
           @compositionend="emit('typed', false)"
@@ -296,6 +323,8 @@ onBeforeUnmount(() => {
   transform-origin: 0 0;
   pointer-events: auto;
 }
+/* what the text runs through (a watermark) stays the page's */
+.inline-note--story .inline-note-text :deep([style*='--text-through:']) { display: none; }
 /* its page is not drawn (scrolled far away): it keeps the focus, unseen */
 .inline-note--away {
   opacity: 0;

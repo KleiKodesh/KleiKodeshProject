@@ -40,6 +40,7 @@ import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
   fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
   type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
+  fastDocViewHeaderFooterState, fastDocViewHeaderFooterText, NO_HEADERS_FOOTERS, NO_HEADER_FOOTER_TEXT, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterText,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
 
@@ -969,7 +970,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     const isStep = action.action === 'undo' || action.action === 'redo'
     const fileTold = result.blocksChanged ?? [], shift = drawn ? drawnShift : result.blockCount - before
     const own = last >= 0 && 'block' in action ? { first: action.block, oldLast: last, newLast: last + shift } : null
-    const isTold = !whole && !fileTold.some((one) => one.isWhole) && (fileTold.length === 0 ? isStep ? shift === 0 : !!own
+    // a header or footer has no block of its own: what it changed of the body is what the file tells (the blocks holding the sections' properties)
+    const isBesideText = action.action === 'headerFooter' || action.action === 'linkHeaderFooter' || action.action === 'headerFooterText'
+    const isTold = !whole && !fileTold.some((one) => one.isWhole) && (fileTold.length === 0 ? isStep || isBesideText ? shift === 0 : !!own
       : fileTold.reduce((sum, one) => sum + one.newLast - one.oldLast, 0) === shift && (!drawn || fileTold.length === 1))
     // Drawn here, or with blocks more or fewer: by the blocks the edit is of (the places in the blocks after them move by it), the file's wider range named beside them.
     // One change of text at a place too: the other views' places in its blocks go with their letters.
@@ -991,6 +994,9 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       notesChanged: step === 0 && notesChanged, outlineKept }))
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
     if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+    // (drawn whole: the headers with it, their text may be of a style that changed)
+    const stories = changes && result.headerStories !== null ? result.headerStories ?? [] : null, othersShown = !changes || !!result.hasOtherHeaders
+    if (othersShown || stories === null || stories.length > 0) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories, othersShown })
     const others = [...views].filter((one) => one !== view)
     const unexpected = !whole && last >= 0 && drawn && result.blockCount !== before
     if (isStep) editTrail('undo / redo blocks', () => ({ action: action.action, changes: result.blocksChanged ?? null, whole: !changes }))
@@ -1037,11 +1043,27 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     })
   }
 
+  /** The headers and footers of the section holding `block`, after the edits queued before; none before the notebook is made. */
+  function headerFooterState(block: number): Promise<FastDocViewHeaderFooterState> {
+    return enqueue(async () => {
+      if (!summary.value) return NO_HEADERS_FOOTERS
+      return (await onOpenCopy((id) => fastDocViewHeaderFooterState(id, block))).value
+    })
+  }
+
+  /** The header or footer `story` as it is edited in place, after the edits queued before. */
+  function headerFooterText(story: number): Promise<FastDocViewHeaderFooterText> {
+    return enqueue(async () => {
+      if (!summary.value) return NO_HEADER_FOOTER_TEXT
+      return (await onOpenCopy((id) => fastDocViewHeaderFooterText(id, story))).value
+    })
+  }
+
   /** Paragraph `block`'s resolved look (Home > Paragraph, the Paragraph dialog), after the edits queued before; null before the notebook is made. */
-  function paragraphLooks(block: number, offset = 0, noteOrdinal = -1): Promise<FastDocViewParagraphLooks | null> {
+  function paragraphLooks(block: number, offset = 0, noteOrdinal = -1, partName?: string): Promise<FastDocViewParagraphLooks | null> {
     return enqueue(async () => {
       if (!summary.value) return null
-      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block, offset, noteOrdinal))).value
+      return (await onOpenCopy((id) => fastDocViewParagraphLooks(id, block, offset, noteOrdinal, partName))).value
     })
   }
 
@@ -1273,7 +1295,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, inputsWait, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, headerFooterState, headerFooterText, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
     filePath: () => path,
     afterPendingSave,
     isSaved: () => !hasUnsaved() && !pendingSave,
@@ -1388,7 +1410,9 @@ export function useNotebookDocument() {
       shared.value?.selectionHtml(block, offset, endBlock, endOffset, sides) ?? Promise.resolve(''),
     noteText: (block: number, ordinal: number) => shared.value?.noteText(block, ordinal) ?? Promise.resolve(NO_NOTE_TEXT),
     noteProperties: () => shared.value?.noteProperties() ?? Promise.resolve(DEFAULT_NOTE_PROPERTIES),
-    paragraphLooks: (block: number, offset?: number, noteOrdinal?: number) => shared.value?.paragraphLooks(block, offset, noteOrdinal) ?? Promise.resolve(null),
+    headerFooterState: (block: number) => shared.value?.headerFooterState(block) ?? Promise.resolve(NO_HEADERS_FOOTERS),
+    headerFooterText: (story: number) => shared.value?.headerFooterText(story) ?? Promise.resolve(NO_HEADER_FOOTER_TEXT),
+    paragraphLooks: (block: number, offset?: number, noteOrdinal?: number, partName?: string) => shared.value?.paragraphLooks(block, offset, noteOrdinal, partName) ?? Promise.resolve(null),
     quickStyles: () => shared.value?.quickStyles() ?? Promise.resolve(null),
     editHistory: () => shared.value?.editHistory() ?? Promise.resolve(NO_EDIT_HISTORY),
     settled: () => shared.value?.settled() ?? Promise.resolve(),

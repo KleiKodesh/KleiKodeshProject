@@ -39,8 +39,8 @@ describe('an undo tells the views the blocks it changed', () => {
     expect(told.map((one) => [one.kind, one.first, one.oldLast, one.newLast, one.reach])).toEqual([['blocks', 70, 71, 70, {}], ['blocks', 5, 5, 6, { notesFrom: 7, isReadElsewhere: true }]])
   })
   it('a style, or counts that do not add up: the whole document', async () => {
-    expect((await toldOnUndo({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all'])
-    expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all'])
+    expect((await toldOnUndo({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all', 'headers'])
+    expect((await toldOnUndo({ blockCount: 98, blocksChanged: [{ first: 40, oldLast: 41, newLast: 40, isWhole: false }] })).map((one) => one.kind)).toEqual(['all', 'headers'])
   })
 })
 
@@ -210,7 +210,16 @@ describe('an edit tells the views what the file says it changed', () => {
     }
   })
   it('a section or a style others are in: the whole document', async () => {
-    expect((await toldOnEdit({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all'])
+    expect((await toldOnEdit({ blocksChanged: [{ first: 0, oldLast: 99, newLast: 99, isWhole: true }] })).map((one) => one.kind)).toEqual(['all', 'headers'])
+  })
+  it('which headers the sections show, with the blocks holding their properties', async () => {
+    const told = await toldOnEdit({ hasOtherHeaders: true, headerStories: [2], blocksChanged: [{ first: 5, oldLast: 5, newLast: 5, isWhole: false }] })
+    expect(told.map((one) => [one.kind, one.stories, one.othersShown])).toEqual([['blocks', undefined, undefined], ['headers', [2], true]])
+    // (the service does not know which changed)
+    const [, unknown] = await toldOnEdit({ hasOtherHeaders: true, headerStories: null, blocksChanged: [] })
+    expect(unknown).toMatchObject({ kind: 'headers', stories: null, othersShown: true })
+    const [, typed] = await toldOnEdit({ headerStories: [2], blocksChanged: [] })
+    expect(typed).toMatchObject({ kind: 'headers', stories: [2], othersShown: false })
   })
   it('an ordinary letter: its block alone', async () => {
     const [told] = await toldOnEdit({ blocksChanged: [{ first: 40, oldLast: 40, newLast: 40, renumbered: null, notesFrom: null, renumbersFrom: null, isReadElsewhere: false, isWhole: false }] })
