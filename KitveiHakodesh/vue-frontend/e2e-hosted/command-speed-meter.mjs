@@ -61,9 +61,19 @@ export function installMeter() {
   // Frames are looked at from the page's own first change after the event on, never asked for before it: a frame pending as the event's task ends makes Chromium hold
   // back every answer of the service till that frame is drawn (main_thread_scheduler_impl.cc MainThreadSchedulerImpl::Policy::IsQueueEnabled, kDeferRendererTasksAfterInput;
   // widget_scheduler_impl.cc DidHandleInputEventOnMainThread `frame_requested`), so a meter that asks for one each time makes the second frame it then tells of.
-  let isTicking = false
-  const tick = () => { isTicking = !!meter.armed; if (!isTicking) return; channel.port2.postMessage(0); requestAnimationFrame(tick) }
-  const look = () => { if (!isTicking && meter.armed?.t0) { isTicking = true; requestAnimationFrame(tick) } }
+  let isTicking = false, isInFrame = false
+  const nextFrame = window.requestAnimationFrame.bind(window), afterPaint = new MessageChannel()
+  afterPaint.port1.onmessage = () => { isInFrame = false }
+  const enterFrame = () => { if (!isInFrame) { isInFrame = true; afterPaint.port2.postMessage(0) } }
+  // (what a page draws in its own animation callback, as Monaco does, is on the screen with that frame: looked at after its paint, not a frame later)
+  window.requestAnimationFrame = (callback) => nextFrame((time) => { enterFrame(); callback(time) })
+  const tick = () => { isTicking = !!meter.armed; if (!isTicking) return; channel.port2.postMessage(0); nextFrame(tick) }
+  const look = () => {
+    if (isTicking || !meter.armed?.t0) return
+    isTicking = true
+    if (isInFrame) channel.port2.postMessage(0)
+    nextFrame(tick)
+  }
   new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
   meter.arm = (type, want) => {
     performance.clearMeasures()
