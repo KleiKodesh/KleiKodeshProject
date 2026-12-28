@@ -218,6 +218,14 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
 - Before saying the engine lacks something or why it is slow, search the code for an existing mechanism and cite file:line.
   Not found or not checked: say so, and propose nothing on it. Simplifying for the user must not change the facts. (User, 2026-12-27.)
 
+# Keyboard shortcuts: the browsers' keys first (user, 2026-12-28)
+
+- Match the known browser shortcuts as closely as possible, now and in every future change: a new or changed shortcut takes the
+  key browsers use for that action, and a browser key gets no other meaning. Read Chromium's list
+  (`chrome/browser/ui/accelerator_table.cc`), never from memory. In an edited document's text Word's keys win.
+- Ctrl+Shift+W closes all tabs, never the window. The kept differences are listed at the top of `shortcutRegistry.ts`.
+- What WebView2 does with a key is tested (`browser-keys-check.yml`), never assumed.
+
 # Shabbat (VITAL)
 
 - No work on Friday after candle lighting (הדלקת נרות) in Jerusalem (user, 2026-12-04), nor on Shabbat until it ends.

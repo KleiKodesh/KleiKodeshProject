@@ -448,7 +448,19 @@ const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
   if (!props.initialSearch) findBar.restore()
   queueMicrotask(() => stopFindBarRestore())
 }, { immediate: true })
+/** The query closing the bar emptied: find again brings it back. */
+let lastQuery = ''
+/** Find again pressed before its results are in: the step is made when they come. */
+let owedStep: { query: string; direction: 'forward' | 'backward' } | null = null
+watch(docSearch.matchCount, (count) => {
+  if (!count || !owedStep) return
+  const { query: owedQuery, direction } = owedStep
+  owedStep = null
+  if (owedQuery === query.value) docSearch.step(direction)
+})
 function closeSearch() {
+  if (query.value.trim()) lastQuery = query.value
+  owedStep = null
   searchVisible.value = false
   searchKeepsFocus.value = false      // opened again by the reader: it takes the focus
   openedSearch.value = null
@@ -470,10 +482,17 @@ function openSearchWithSelection() {
   }
   searchVisible.value = true
 }
-/** F3 / Shift+F3: the next / previous match of the current query. */
+/** Ctrl+G / F3, with Shift the previous: the next / previous match of the current query. */
 function findAgain(previous: boolean): boolean {
-  if (!searchVisible.value || !query.value.trim()) return false
-  docSearch.step(previous ? 'backward' : 'forward')
+  // the bar closed: it opens on the selected text or the last query, as Chromium's Find Next
+  if (!searchVisible.value && !query.value.trim()) {
+    openSearchWithSelection()
+    if (!query.value.trim()) onQueryChange(lastQuery)
+  }
+  if (!query.value.trim()) return false
+  const direction = previous ? 'backward' : 'forward'
+  if (docSearch.matchCount.value) docSearch.step(direction)
+  else owedStep = { query: query.value, direction }
   return true
 }
 /** Why the document did not open, in the reader's words (pdfLoadErrors). */
@@ -792,7 +811,7 @@ const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   addBookmark: () => addBookmark(),
   deleteHighlightsAt,
 })
-// Add a bookmark at the current place (toolbar button, Ctrl+Shift+D): the app's dropdown
+// Add a bookmark at the current place (toolbar button, Ctrl+D): the app's dropdown
 // (ContextMenu) under the toolbar's bookmark button - its heading the page, a name box under it
 // (BookmarkNameMenuRow): saved on Enter or with a name, dropped when closed empty / Esc. The side
 // panel is left as it is.

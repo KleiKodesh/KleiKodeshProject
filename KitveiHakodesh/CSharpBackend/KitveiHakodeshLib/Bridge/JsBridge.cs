@@ -131,9 +131,9 @@ namespace KitveiHakodeshLib.Bridge
     window.addEventListener('keydown', function (e) {
         if (e.altKey && e.code === 'F4') return; // Alt+F4 = Windows closes the window
         var isFunctionKey = FUNCTION_KEYS.indexOf(e.code) !== -1;
-        // Alt+1..9: go to tab (the app's, also while typing).
-        var isTabDigit = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code);
-        if (!e.ctrlKey && !e.metaKey && !isFunctionKey && !isTabDigit) return;
+        // Alt+1..9 (the app's pages) and Alt+Home, also while typing.
+        var isAltKey = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^(Digit[1-9]|Home)$/.test(e.code);
+        if (!e.ctrlKey && !e.metaKey && !isFunctionKey && !isAltKey) return;
         // Let the browser handle text-editing shortcuts inside the iframe itself
         // (Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+Z, Ctrl+Y) — only forward navigation and
         // app-level shortcuts.

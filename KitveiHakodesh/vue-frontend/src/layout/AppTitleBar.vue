@@ -150,7 +150,7 @@ function enterSearchMode() {
   titleBarVisible.value = true
   searchMode.value = true
   // Opening the box IS the lesson, so this is where the hint retires - whether the
-  // reader got here by clicking, by Ctrl+E, or from the tab strip.
+  // reader got here by clicking, by Ctrl+L / Ctrl+E, or from the tab strip.
   settingsStore.completeAddressBarHint()
 }
 
@@ -168,7 +168,7 @@ function toggleNavDropdown() {
 }
 
 /**
- * Ctrl+E. Also Ctrl+T where there is no native tab strip (VSTO task pane, dev browser):
+ * Ctrl+L / Ctrl+E. Also Ctrl+T where there is no native tab strip (VSTO task pane, dev browser):
  * the address bar's dropdown doubles as the tab list there (empty field = tab list).
  */
 // ?? Expand-chevron squeeze rule ?????????????????????????????????????????????
@@ -347,7 +347,7 @@ function openMoreMenu() {
   if (rect) void moreMenu.value?.showAtPosition(rect.left, rect.bottom, rect.right)
 }
 
-// The split's second pane: its address-bar key (Ctrl+E) while the reader is in it - the window's
+// The split's second pane: its address-bar key (Ctrl+L / Ctrl+E) while the reader is in it - the window's
 // bar leaves that key alone then (useAppTitleBarShortcuts).
 if (props.splitPane) {
   useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {

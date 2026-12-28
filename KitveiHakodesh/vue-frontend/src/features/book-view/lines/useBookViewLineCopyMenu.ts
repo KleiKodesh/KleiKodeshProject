@@ -691,7 +691,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       copyOptionsSubmenu(onCopy, onPasteIntoWord, true),
       // The icon row, in this order.
       annotationRow,
-      { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+Shift+D' },
+      { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+D' },
       addNoteRow,
       { label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: options.onCopyLineLink ?? (() => {}) },
       { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: options.onReportError ?? (() => {}) },

@@ -43,7 +43,7 @@ const ALL_NAV_ITEMS: AppNavItem[] = [
   navItem('חיפוש', 'search', 'Alt+2'),
   navItem('היברו-בוקס', 'hbooks', 'Alt+3'),
   navItem(HEBREW_BOOKS_SEARCH, 'hbooksSearch', 'Alt+8'),
-  navItem('פתח קובץ', 'folder', 'Alt+4'),
+  navItem('פתח קובץ', 'folder', 'Ctrl+O'),
   navItem('חיפוש קבצים', 'fileSearch', 'Alt+5'),
   navItem('אזור אישי', 'userSpace', 'Alt+6'),
   navItem('חיפוש תוכן בקבצים אישיים', 'userSpaceSearch', 'Alt+7'),

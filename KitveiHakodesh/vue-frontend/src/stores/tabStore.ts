@@ -1409,7 +1409,7 @@ export const useTabStore = defineStore('tabs', () => {
   }
 
   /**
-   * "Close all pages" (Ctrl+X) for environments without a native tab strip.
+   * "Close all pages" (Alt+X; without a native tab strip Ctrl+Shift+X too).
    *
    * Clears the entire per-tab history stack and all unpinned recentLocations, then
    * navigates home.
@@ -2179,7 +2179,7 @@ export const useTabStore = defineStore('tabs', () => {
   //
   // openInNewTab (default false):
   //   false — replace the current tab in place (home tiles)
-  //   true  — open a new tab (nav dropdown, Ctrl+1..9, F1), unless the current tab is
+  //   true  — open a new tab (nav dropdown, Alt+1..9, F1), unless the current tab is
   //           home, in which case replace it rather than leaving an empty home behind
   //
   // Settings is the ONE route unique across tabs — see SINGLE_TAB_ROUTES below.

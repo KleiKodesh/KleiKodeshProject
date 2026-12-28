@@ -246,7 +246,7 @@ function sideBookmarkForNow(): BookBookmark | null {
 }
 
 /**
- * Add a bookmark (toolbar button, Ctrl+Shift+D, the lines' context menu): the point is read
+ * Add a bookmark (toolbar button, Ctrl+D, the lines' context menu): the point is read
  * FIRST (anything opening moves focus off the selection). Then, as the PDF viewer's, the app's
  * dropdown (ContextMenu) opens under the toolbar's bookmark button - "New bookmark - <TOC path>",
  * a separator, the name box (BookmarkNameMenuRow): saved on Enter or with a name, dropped when
@@ -520,6 +520,18 @@ watch(sideColumnsKey, () => {
 
 // The store's signals go to every mounted book view: in a split tab only the pane the reader is in acts.
 watch(() => bookViewStore.openSearchSignal, () => { if (tabStore.takesKeys(tabId)) openContentSearch() })
+// The bar closed: it opens on the last search, where it was (a commentary's too), and goes on from there, as Chromium's Find Next.
+watch(() => bookViewStore.findAgainSignal, async ({ direction }) => {
+  if (!tabStore.takesKeys(tabId)) return
+  if (!searchVisible.value) {
+    if (sideSearchShown.value) { onSideStep(direction === 'backward'); return }
+    if (activeSearchQuery.value.trim()) searchVisible.value = true
+    else openContentSearch()
+    await nextTick()      // a step before the bar's opening is seen would be dropped (useBookViewSearchPanel owedStep)
+  }
+  if (direction === 'forward') onSearchNext()
+  else onSearchPrev()
+})
 watch(() => bookViewStore.toggleCommentaryPanelSignal, (signal) => {
   if (tabStore.takesKeys(tabId)) toggleCommentaryPanel(signal.slot)
 })

@@ -112,7 +112,7 @@ export function usePdfReaderContextMenu(
     if (link) list.push({ label: t('pdfReader.menu.copyPageLink'), icon: IconLink20Regular, action: () => void copyPageLink(link) })
     // The icon row, in the book view's order: highlight, bookmark, note, then the rest.
     if (hasText) list.push({ label: t('pdfReader.edit.highlight'), icon: IconHighlight20Regular, iconRow: true, action: options.highlightSelection })
-    list.push({ label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.addBookmark, shortcut: 'Ctrl+Shift+D' })
+    list.push({ label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.addBookmark, shortcut: 'Ctrl+D' })
     if (addNote) list.push({ label: t('pdfReader.notes.add'), icon: IconComment20Regular, iconRow: true, action: addNote })
     list.push({ label: t('pdfReader.menu.copyPageAsImage'), icon: IconImageCopy20Regular, iconRow: true, action: options.copyPageAsImage })
     if (deleteHighlights) list.push({ label: t('pdfReader.menu.deleteHighlight'), icon: IconDelete20Regular, iconRow: true, action: deleteHighlights })

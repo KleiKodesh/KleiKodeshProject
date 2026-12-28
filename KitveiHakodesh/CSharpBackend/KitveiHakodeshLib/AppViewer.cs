@@ -1079,9 +1079,9 @@ namespace KitveiHakodeshLib
             // Remove this line (or set to true) during development if needed.
             //settings.AreDevToolsEnabled = false;
 
-            // Disable browser-specific accelerator keys (Ctrl+F, Ctrl+P, Ctrl+R, F5,
-            // F12, etc.). The app intercepts the keys it needs (Ctrl+F, Ctrl+W, etc.)
-            // via its own keyboard handling; the browser defaults would interfere.
+            // The browser's accelerator keys (Ctrl+F, Ctrl+P, Ctrl+R, F5, F12...) stay ON: the line
+            // below is off. The page gets each key first and cancels the ones the app uses
+            // (useAppTitleBarShortcuts.ts; measured by browser-keys-check.yml).
             //settings.AreBrowserAcceleratorKeysEnabled = false;
 
             // Show a blank page on navigation failure instead of the browser's styled

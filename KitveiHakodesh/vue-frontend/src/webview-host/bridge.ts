@@ -47,7 +47,7 @@ export const navigatesDestinationsInPlace = isVstoEnvironment || !hasHostBridge
  * present to mirror the tabs — i.e. the standalone/demo WebView2 host, not the
  * VSTO task pane and not the dev browser. This is the exact condition under which
  * initTabMirror() wires up the strip, so UI that delegates to the native strip
- * (e.g. the Ctrl+T tab list) can gate on the same flag.
+ * (e.g. the Ctrl+Shift+A tab list) can gate on the same flag.
  *
  * The dev browser has no strip, so it must behave like VSTO (Vue-owned tab list) — which
  * hasHostBridge already excludes, since dev has no bridge channel.
