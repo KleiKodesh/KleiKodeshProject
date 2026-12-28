@@ -34,7 +34,7 @@ import { editTiming } from './editTrail'
 import { escapeRegExpCharacters, escapeReplaceText, parseSearch, propertiesOf, regexError, ReplacePattern, type VsCodeSearch } from './vsCodeFind'
 import {
   addChange, changedBlocks, comparePlaces, edgeAfterTyping, FoundPlaces, isEmptyRange, JoinedBlocks, lineBounds, linesText, matchesInBlock, nextInBlock,
-  firstBlockFrom, isInCells, movedStretch, nextCell, placesOfCells, samePlace, sameRange, stretchAt, type BlockChange, type FindCells, type JoinedBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
+  firstBlockFrom, isInCells, movedCells, nextCell, placesOfCells, samePlace, sameRange, stretchAt, type BlockChange, type FindCells, type JoinedBlock, type FindChange, type FindMatch, type FindPlace, type FindRange,
 } from './vsCodeFindPlaces'
 
 /** findModel.ts MATCHES_LIMIT. */
@@ -798,15 +798,11 @@ export function useVsCodeFind(options: {
     const startText = await textOf(start.block)
     const endText = end.block === start.block ? startText : await textOf(end.block)
     if (!isCurrent()) throw new Superseded()
-    if (now.cells && now.startText.includes('\x07') && !startText.includes('\x07')) {
-      // the table is gone: nothing is left to search in, as where VS Code's scope was deleted (its decoration is empty then)
-      const place = { block: start.block, offset: 0 }
-      scope.value = { start: place, end: place, startText, endText: startText }
-      return
-    }
     if (now.cells) {
-      const cells = { ...now.cells, from: movedStretch(now.cells.from, now.startText, startText), to: movedStretch(now.cells.to, now.startText, startText) }
-      const next = await cellScope(start.block, startText, cells)
+      const cells = now.startText.includes('\x07') && !startText.includes('\x07') ? null : movedCells(now.cells, now.startText, startText)
+      // the table is gone, or those cells of it: nothing is left to search in, as where VS Code's scope was deleted (its decoration is empty then)
+      const place = { block: start.block, offset: 0 }
+      const next = cells ? await cellScope(start.block, startText, cells) : { start: place, end: place, startText, endText: startText }
       if (!isCurrent()) throw new Superseded()
       scope.value = next
       return

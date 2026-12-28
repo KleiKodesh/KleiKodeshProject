@@ -714,6 +714,17 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       const matches = cells.split(' ').length
       await waitFor(`${name}: ${matches} matches`, async () => { saw.count = await where.locator('[data-test="find-count"]').first().textContent(); return new RegExp(`(^|\\D)${matches}\\D*$`).test(saw.count) }, 5_000, 30).catch(() => {})
       await waitFor(`${name}: the cells drawn`, async () => (saw.scope = await drawn('fast-doc-view-find-scope')) === cells, 5_000, 30).catch(() => {})
+      // rows and columns that come and go meanwhile, as another window makes them and takes them back: the scope stays on its cells
+      if (keys[0] === 'down') for (const command of ['insertRowsAbove', 'insertRowsBelow', 'insertColumnsBefore', 'insertColumnsAfter']) {
+        for (const edit of [{ action: 'table', block, offset: 0, endOffset: 0, command }, { action: 'undo' }, { action: 'redo' }, { action: 'undo' }]) {
+          const was = await read()
+          await where.evaluate((edit) => window.__fastDocViewTest.editAsAnotherView(edit), edit)
+          await waitFor(`${command}, ${edit.action}`, async () => (await read()) !== was, 10_000, 30)
+          await page.waitForTimeout(400)      // (searched again after a moment)
+          const got = [await drawn('fast-doc-view-find-scope').then((text) => text.trim().replace(/ +/g, ' ')), await where.locator('[data-test="find-count"]').first().textContent()]
+          if (got[0] !== cells || !new RegExp(`(^|\\D)${matches}\\D*$`).test(got[1])) wrong.push({ name, command, action: edit.action, wanted: [cells, matches], got })
+        }
+      }
       await where.locator('[data-test="replace-input"]').first().fill('Q')
       await where.locator('[data-test="replace-all"]').first().click()
       await waitFor(`${name}: replaced`, async () => (saw.text = await read()) === text, 10_000, 30).catch(() => {})

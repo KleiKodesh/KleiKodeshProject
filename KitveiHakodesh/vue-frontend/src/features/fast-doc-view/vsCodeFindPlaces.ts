@@ -51,13 +51,60 @@ export function stretchPlaces(text: string, stretch: number): [start: number, en
 }
 /** The two places that tell the service which cells. */
 export const placesOfCells = (text: string, { from, to }: FindCells): [number, number] => [stretchPlaces(text, from)[0], stretchPlaces(text, to)[1]]
-/** The stretch once the table got or lost cells: moved with the ones after the change. */
-export function movedStretch(stretch: number, before: string, after: string): number {
-  const more = cellEnds(after) - cellEnds(before)
-  if (more === 0) return stretch
-  let same = 0
-  while (same < before.length && same < after.length && before[before.length - 1 - same] === after[after.length - 1 - same]) same++
-  return stretchPlaces(before, stretch)[0] >= before.length - same ? stretch + more : Math.min(stretch, cellEnds(after))
+/** Where each of `few` stands among `many`, in order, taken as early as can be; null: they are not all there. */
+function placesAmong(few: readonly string[], many: readonly string[]): number[] | null {
+  const places: number[] = []
+  for (let at = 0; places.length < few.length; at++) {
+    if (at === many.length) return null
+    if (many[at] === few[places.length]) places.push(at)
+  }
+  return places
+}
+/**
+ * The two ends once the table got or lost cells, by an edit, an undo or in another window; null: none of them is left. A row or a column that comes is empty and the other cells keep their texts, and
+ * the same backwards for one that goes, so the texts tell which cell is which; where two of the same text could be either, the ends take in both. With another edit in the same step (two undos,
+ * one right after the other) the texts are compared (`pairedCells`). (VS Code's scope is a decoration, moved by the edits themselves; the page is told no more than that the table changed.)
+ */
+export function movedCells(cells: Omit<FindCells, 'places'>, before: string, after: string): Omit<FindCells, 'places'> | null {
+  const { from, to, isCell } = cells, old = before.split(CELL_END), now = after.split(CELL_END), more = now.length - old.length
+  if (more === 0) return cells
+  const [few, many] = more > 0 ? [old, now] : [now, old]
+  const first = placesAmong(few, many), backwards = first && placesAmong([...few].reverse(), [...many].reverse())
+  if (first && backwards) {
+    const last = backwards.reverse().map((place) => many.length - 1 - place)
+    const start = more > 0 ? first[from]! : last.findIndex((place) => place >= from), end = more > 0 ? last[to]! : first.filter((place) => place <= to).length - 1
+    return start < 0 || end < start ? null : { from: start, to: isCell ? start : end, isCell }
+  }
+  const moved = pairedCells(old, now)
+  return { from: moved(from), to: moved(to), isCell }
+}
+/** At most so many pairs of cells are compared, a few hundredths of a second; past that only the unchanged cells at the table's start and end tell where a cell went. */
+const MOST_CELL_PAIRS = 1_000_000
+/** Which cell of `now` a cell of `old` is: the longest row of cells with the same texts in both, and between two of those the cells in their order. */
+function pairedCells(old: readonly string[], now: readonly string[]): (cell: number) => number {
+  let start = 0, end = 0
+  while (start < old.length && start < now.length && old[start] === now[start]) start++
+  while (end < old.length - start && end < now.length - start && old[old.length - 1 - end] === now[now.length - 1 - end]) end++
+  const rows = old.length - start - end, columns = now.length - start - end, width = columns + 1
+  // [cell of old, cell of now] of each pair, the first cell after all that changed the last of them
+  const pairs: [number, number][] = [[start - 1, start - 1]]
+  if (rows * columns <= MOST_CELL_PAIRS) {
+    const longest = new Uint32Array((rows + 1) * width)
+    for (let i = rows - 1; i >= 0; i--) for (let j = columns - 1; j >= 0; j--)
+      longest[i * width + j] = old[start + i] === now[start + j] ? longest[(i + 1) * width + j + 1]! + 1 : Math.max(longest[(i + 1) * width + j]!, longest[i * width + j + 1]!)
+    for (let i = 0, j = 0; i < rows && j < columns;) {
+      if (old[start + i] === now[start + j]) pairs.push([start + i++, start + j++])
+      else if (longest[(i + 1) * width + j]! >= longest[i * width + j + 1]!) i++
+      else j++
+    }
+  }
+  pairs.push([old.length - end, now.length - end])
+  return (cell) => {
+    if (cell >= old.length - end) return cell + now.length - old.length
+    const after = pairs.findIndex(([was]) => was > cell), [was, is] = pairs[after - 1]!, next = pairs[after]![1]
+    // (none stands between the two pairs any more: the cell after it)
+    return Math.min(is + cell - was, next > is + 1 ? next - 1 : next, now.length - 1)
+  }
 }
 /** How many of the cells' stretches begin at `offset` or before it. */
 function begunBefore({ places }: FindCells, offset: number): number {

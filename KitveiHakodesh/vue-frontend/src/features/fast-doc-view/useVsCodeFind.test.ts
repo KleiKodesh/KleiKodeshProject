@@ -40,14 +40,14 @@ function placeAfterChanges(place: FindPlace, changes: readonly FindChange[], isT
   return moved(place)
 }
 
-/** The service's cellPlaces for a table of three columns with one stretch of text a cell (DocxTableEditor.CellsBetween: the rectangle; cells side by side in the text are one stretch). */
-function cellPlacesOf(text: string, [from, to]: readonly number[]): number[] {
+/** The service's cellPlaces for a table of so many columns with one stretch of text a cell (DocxTableEditor.CellsBetween: the rectangle; cells side by side in the text are one stretch). */
+function cellPlacesOf(text: string, [from, to]: readonly number[], columns: number): number[] {
   const cells: [number, number][] = []
   for (const cell of text.split('\x07')) { const start = cells.length ? cells.at(-1)![1] + 1 : 0; cells.push([start, start + cell.length]) }
   const [one, other] = [from!, to!].map((place) => cells.findIndex(([start, end]) => start <= place && place <= end)) as [number, number]
-  const left = Math.min(one % 3, other % 3), right = Math.max(one % 3, other % 3), places: number[] = []
-  for (let i = one - (one % 3); i <= other - (other % 3) + 2; i++) {
-    if (i % 3 < left || i % 3 > right) continue
+  const left = Math.min(one % columns, other % columns), right = Math.max(one % columns, other % columns), places: number[] = []
+  for (let i = one - (one % columns); i <= other - (other % columns) + columns - 1; i++) {
+    if (i % columns < left || i % columns > right) continue
     if (places.at(-1) === cells[i]![0] - 1) places[places.length - 1] = cells[i]![1]
     else places.push(...cells[i]!)
   }
@@ -57,7 +57,7 @@ function cellPlacesOf(text: string, [from, to]: readonly number[]): number[] {
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead'; endless?: { query: string; block: number } } = {}) {
   const query = ref('')
-  const doc = { blocks, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, onSettled: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null, stopped: [] as string[], told: 0, onReplace: (_stopId?: string): Promise<void> | void => {} }
+  const doc = { blocks, columns: 3, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, onSettled: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null, stopped: [] as string[], told: 0, onReplace: (_stopId?: string): Promise<void> | void => {} }
   const listeners: ((first: number, oldLast: number, newLast: number) => void)[] = []
   const errors: unknown[] = []
   scope = effectScope()
@@ -82,7 +82,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       if (containing !== undefined) texts.forEach((text, i) => { if (!text?.toLowerCase().includes(containing.toLowerCase()) && !text?.includes('\u00ad')) texts[i] = null })
       return { texts, marks: texts.map((_, i) => options.marks?.[from + i] ?? null), edges, nextBlock: reachedEnd ? -1 : next, reachedEnd }
     },
-    cellPlaces: async (block, cells) => cellPlacesOf(doc.blocks[block]!, cells),
+    cellPlaces: async (block, cells) => cellPlacesOf(doc.blocks[block]!, cells, doc.columns),
     // the service's answers, made with the page's own matcher (the two are held against each other elsewhere)
     plainMatches: !options.plain ? undefined : async (asked, from, fromOffset, end, endOffset, limit, more) => {
       doc.plainFinds++
@@ -110,7 +110,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
         const content = { text: doc.blocks[block] ?? null, marks: options.marks?.[block] ?? null }
         const first = block === from ? fromOffset : 0, last = block === end ? endOffset : Infinity
         const next = more?.seesLines && !more.cells ? nextInBlock(search, block, content, first, last) : null
-        const cells = more?.cells ? cellPlacesOf(content.text!, more.cells) : null
+        const cells = more?.cells ? cellPlacesOf(content.text!, more.cells, doc.columns) : null
         for (const match of more?.seesLines && !cells ? (next ? [next] : []) : matchesInBlock(search, block, content, first, last, true, Infinity)) {
           if (cells && !isInCells({ from: 0, to: 0, isCell: false, places: cells }, match)) continue
           places.push(block, match.start.offset)
@@ -148,7 +148,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
         if (search.multiline) found.push(...joinedBlocks(search, at(action.block, action.offset), at(action.endBlock, action.endOffset)).matches(true, Infinity))
         else for (let block = action.block; block <= action.endBlock; block++)
           found.push(...matchesInBlock(search, block, { text: doc.blocks[block]!, marks: options.marks?.[block] ?? null }, block === action.block ? action.offset : 0, block === action.endBlock ? action.endOffset : Infinity, true, Infinity))
-        if (action.cells) { const places = cellPlacesOf(doc.blocks[action.block]!, action.cells); found.splice(0, Infinity, ...found.filter((match) => isInCells({ from: 0, to: 0, isCell: false, places }, match))) }
+        if (action.cells) { const places = cellPlacesOf(doc.blocks[action.block]!, action.cells, doc.columns); found.splice(0, Infinity, ...found.filter((match) => isInCells({ from: 0, to: 0, isCell: false, places }, match))) }
         changes = found.map((match) => ({ start: match.start, end: match.end, text: pattern.build(match.groups, action.preserveCase) }))
       } else {
         const { places, replacements } = action
@@ -240,6 +240,34 @@ describe('useVsCodeFind', () => {
       find.replaceText.value = 'long'
       for (let i = 0; i < 4; i++) { await find.replaceOne(); await idle() }
       expect(doc.blocks[1]).toBe('xa\x07longb\x07xc\x07xd\x07longe longe\x07xf\x07xg\x07xh\x07xi')
+    })
+
+    // rows and columns that come and go, as a command, its undo or another window makes them: the scope stays on its cells
+    it.each([
+      ['a row above', 'xb', 'xe', (rows: string[][]) => [['', '', ''], ...rows], 'xb xe xe'],
+      ['a row below', 'xb', 'xe', (rows: string[][]) => [rows[0]!, rows[1]!, ['', '', ''], rows[2]!], 'xb xe xe'],
+      ['a row between them', 'xb', 'xe', (rows: string[][]) => [rows[0]!, ['', '', ''], rows[1]!, rows[2]!], 'xb xe xe'],
+      ['a column before', 'xb', 'xe', (rows: string[][]) => rows.map((row) => ['', ...row]), 'xb xe xe', 4],
+      ['the first row taken out', 'xe', 'xh', (rows: string[][]) => rows.slice(1), 'xe xe xh'],
+      ['one of its rows taken out', 'xb', 'xh', (rows: string[][]) => [rows[0]!, rows[2]!], 'xb xh'],
+      ['all its rows taken out', 'xb', 'xe', (rows: string[][]) => [rows[2]!], ''],
+    ])('%s: the same cells are searched, and again when it is taken back', async (_, from, to, change, expected, columns = 3) => {
+      const { find, doc, edit, idle } = await selected(from, to), rows = [0, 1, 2].map((row) => CELLS.split('\x07').slice(3 * row, 3 * row + 3))
+      doc.isFound = true
+      const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 200)); await idle() }
+      doc.columns = columns
+      edit(1, change(rows).map((row) => row.join('\x07')).join('\x07'))
+      await settle()
+      expect(find.matchCount.value).toBe(expected.split('x').length - 1)
+      find.replaceText.value = 'Q'
+      await find.replaceAll()
+      await settle()
+      expect(doc.blocks[1]!.split(/[\x07 ]/).filter((text) => text[0] === 'Q').join(' ')).toBe(expected.replace(/x/g, 'Q'))
+      if (!expected) return
+      doc.columns = 3
+      edit(1, CELLS)
+      await settle()
+      expect(find.matchCount.value).toBe(from === 'xb' && to === 'xh' ? 4 : 3)
     })
 
     it('typing in a cell and a row put in above keep the same cells', async () => {
