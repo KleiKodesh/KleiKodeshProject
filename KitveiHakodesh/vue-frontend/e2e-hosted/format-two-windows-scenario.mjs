@@ -382,6 +382,72 @@ export async function runFormatTwoWindows({ page, check, waitFor, root, log, con
       await atStart(0, 0, 'Backspace')
       await compare('as it was')
     })
+    await step('a paragraph joined, or cut into, in the other window, then a word of it formatted here: made', async () => {
+      const block = 6, refusedOnes = []
+      let count = 0
+      const endPoint = async (at, b, index) => {
+        const html = await windows[at].evaluate((end) => window.__rigHtml(window.__rigAt(end)), endOf(b)), text = html.replace(/<[^>]*>/g, ''), { word, typed } = words[b][index]
+        return windows[at].evaluate(([end, offset]) => window.__rigPoint(window.__rigAt(end), offset, -1), [endOf(b), text.indexOf(word) + word.length + typed.length])
+      }
+      const joins = {
+        'joined to the one before': () => atStart(1, block, 'Backspace'),
+        'the next one joined to it': () => atStart(1, block + 1, 'Backspace'),
+        'cut from the one before into it': async () => {
+          await select(1, block - 1, 3)
+          const to = await endPoint(1, block, 0)
+          await other.keyboard.down('Shift')
+          await other.mouse.click(to.x, to.y)
+          await other.keyboard.up('Shift')
+          await other.waitForTimeout(40)
+          await other.keyboard.press('Delete')
+        },
+      }
+      const { word } = words[block][2]
+      /** The word's look in the file. */
+      const lookInFile = async (look) => {
+        const blocks = (await state()).blockCount
+        return page.evaluate(async ([blocks, before, word, look]) => {
+          for (let b = 0; b < blocks; b++) {
+            const holder = document.createElement('div')
+            holder.innerHTML = await window.__hooks[0].blockFromService(b) ?? ''
+            // (paragraph 6 is the only one of its kind near it: the word next to what tells it, joined or not)
+            if (!holder.textContent.includes(before)) continue
+            document.body.append(holder)
+            const texts = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT), at = holder.textContent.lastIndexOf(word, holder.textContent.indexOf(before))
+            let passed = 0, is = null
+            for (let node = texts.nextNode(); node; passed += node.length, node = texts.nextNode()) if (at >= passed && at < passed + node.length) {
+              const { fontWeight, fontStyle } = getComputedStyle(node.parentElement)
+              is = look === 'bold' ? Number(fontWeight) >= 600 : fontStyle === 'italic'
+              break
+            }
+            holder.remove()
+            return is
+          }
+          return null
+        }, [blocks, endOf(block), word, look])
+      }
+      const whole = (await state()).blockCount
+      for (const [what, join] of Object.entries(joins)) for (const key of ['Control+b', 'Control+i']) for (const wait of ['held', 8, 25, 44]) {
+        const wanted = !words[block][2][FORMATS[key]]
+        await select(0, block, 2)
+        if (wait === 'held') await hold()
+        await join()
+        if (wait !== 'held') await page.waitForTimeout(wait)
+        await page.keyboard.press(key)
+        await page.waitForTimeout(60)
+        await letGo()
+        const name = `${what}, ${key}, ${wait}`
+        await compare(name, false)
+        if ((await state()).blockCount !== whole - 1) throw new Error(`${name}: ${(await state()).blockCount} paragraphs, not ${whole - 1}`)
+        count++
+        const isMade = await lookInFile(FORMATS[key]) === wanted
+        if (!isMade) refusedOnes.push(name)
+        for (let undone = isMade ? 2 : 1; undone > 0; undone--) { await other.keyboard.press('Control+z'); await settled() }
+        await compare(`${name}, undone`)
+      }
+      if (refusedOnes.length > 0) throw new Error(`${refusedOnes.length} of ${count} not made: ${refusedOnes.join('; ')}`)
+      return `${count} made`
+    })
     await step('a format right after an Enter is drawn once, and stays, frame by frame', async () => {
       let frames = 0
       for (const [key, look] of [['Control+e', 'textAlign'], ['Control+b', 'fontWeight'], ['Control+r', 'textAlign']]) for (let time = 0; time < 6; time++) {

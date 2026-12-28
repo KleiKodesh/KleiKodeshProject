@@ -138,8 +138,8 @@ export interface FastDocViewReplayedInput {
   sent?: number
 }
 
-/** A format the page drew at its key: whether its blocks look so still, now the file has answered; and the blocks read from the file again. */
-interface DrawnFormat { blocks: { block: number; html: string }[] }
+/** A format the page drew at its key: its blocks as drawn. `isOutdated`: another window's edit changed the block's text since, so the file's drawing of it is let through. */
+interface DrawnFormat { blocks: { block: number; html: string; isOutdated?: true }[] }
 /** A shown paragraph of a format's range, with the letters of it in the range. */
 interface ShownParagraph { block: number; html: string; isListed: boolean; from: number; to: number }
 
@@ -2340,7 +2340,10 @@ export function useFastDocViewEditor(options: {
     // made before it like any other: this is the one place where it moves (once: its splice is told once)
     const made = own ? running : null
     // (told by `textChangeIn`: one the page draws itself is not the edit being made. In which row, `word.row` says: the paragraph may be in another by now, by the Enters before)
-    for (const { blocks } of formatsAhead) for (const one of blocks) one.block = movedBlock(full, one.block)
+    for (const { blocks } of formatsAhead) for (const one of blocks) {
+      if (!own && textChangeAt(full, one.block) !== 'none') one.isOutdated = true      // (joined, split or typed in: the format itself waits for this drawing, placeToFormat)
+      one.block = movedBlock(full, one.block)
+    }
     if (own && textChangeIn && making?.format) formatsAhead.delete(making.format)      // (in the file now: its reply brings those blocks, right after this)
     const isDrawnThere = own && !!textChangeIn && !!making?.isInRow
     const isLater = (moves: number | undefined) => !!made && moves !== undefined && moves > made.moves && !(isDrawnThere && oldLast === newLast && isReadWith(making?.word?.row, moves))
@@ -5871,11 +5874,11 @@ export function useFastDocViewEditor(options: {
   }
   /**
    * The formats drawn here whose edit is not in the file yet, their blocks moved with every edit (onSpliced): what is read of the file meanwhile is older than what is shown, and is not
-   * put in its place (isFormatAhead). VS Code: the model itself has the edit from the key on (textModel.ts _doApplyEdits), nothing older is ever drawn.
+   * put in its place (isFormatAhead), but for a paragraph another window's edit has changed the text of since: what it shows is no longer the paragraph. VS Code: the model itself has the edit from the key on (textModel.ts _doApplyEdits), nothing older is ever drawn.
    */
   const formatsAhead = new Set<DrawnFormat>()
   function isFormatAhead(index: number): boolean {
-    for (const { blocks } of formatsAhead) if (blocks.some(({ block }) => block === index)) return true
+    for (const { blocks } of formatsAhead) if (blocks.some(({ block, isOutdated }) => block === index && !isOutdated)) return true
     return false
   }
   /** Its drawing is still what the rows show, or a later format's over it: none is written again. */

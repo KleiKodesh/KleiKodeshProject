@@ -132,6 +132,7 @@ OPEN: seen once in the live check (file-editing, continuous view, 2026-12-28), a
 | Here | VS Code |
 |---|---|
 | From the key till its edit is in the file nothing read of the file is put over the drawing (`formatsAhead`, `isFormatAhead`, asked by the document's `isBlockHeld`): Enter, then Ctrl+E at once showed centre, not centred, centre | the model has the edit from the key on (textModel.ts `_doApplyEdits`); nothing older is ever drawn |
+| But for a paragraph whose text another window's edit changed since (joined, split, cut into, typed in): the file's drawing of it is let through (`isOutdated`). The format looks for its place in that drawing (`placeToFormat`), and was refused when each waited for the other | the same: another editor's edit is in the model at once, and the line drawn from it |
 | Its blocks are followed through every splice (`onSpliced`), and so is every block number the editor keeps over an await (`whereItIs`, or a place in `waiting`): another window's Enter above it moved the paragraph, and a refused format was taken back in the wrong one | the same: decorations and markers move in the edit (`_decorationsTree.acceptReplace`) |
 | A selection stays through another window's edits: moved with the text and selected again as its row is drawn (`selectionMade`), the one a format was made on too (`keepSelected`) | cursor.ts `CursorsController.onModelContentChanged` -> oneCursor.ts `readSelectionFromMarkers` |
 
@@ -141,18 +142,23 @@ stops at a line's first 10,000 characters (`editor.stopRenderingLineAfter`); a p
 
 ## A format in one cell of a large table (2026-12-28): NOT the cost of one cell yet
 
-A table of 15,000 cells, one word of one cell selected, three presses each (Linux, production build, `run-linux-rig.mjs table-cell-format`; the spread between runs is large):
+A table of 15,000 cells, one word of one cell selected (Linux, production build, `run-linux-rig.mjs table-cell-format`). Master (a0330d948) and here taking turns, alone on the machine, three rounds of three presses:
+the median of nine, key to the look / longest frame, ms (the longest frames are spread widely, in brackets):
 
-| Key to the look / longest frame, ms | master (a0330d948) | here |
+| One window | master | here |
 |---|---|---|
-| Ctrl+B | 2,434/883, 3,598/2,117, 2,840/1,633 | 1,660/867, 1,417/850, 1,527/833 |
-| Ctrl+E | 1,813/667, 2,072/700, 2,034/617 (second run 583, 1,050, 567) | 1,390/967, 1,637/1,100, 1,213/850 |
-| Ctrl+Shift+> | 3,634/867, 6,088/3,483, 4,016/2,450 | 1,294/767, 2,115/1,017, 1,393/700 |
-| a letter | 685/650, 470/933, 317/667 | 215/667, 287/900, 232/767 |
+| Ctrl+B | 2,740 / 1,483 (850-2,367) | 1,504 / 833 (633-950) |
+| Ctrl+E | 1,684 / 683 (550-950) | 1,033 / 633 (600-1,117) |
+| Ctrl+Shift+> | 3,619 / 2,167 (833-3,017) | 1,281 / 717 (617-1,033) |
+| a letter | 379 / 800 (583-1,100) | 225 / 800 (583-933) |
 
+- OPEN, worse than master: the document open in TWO windows, the table drawn in both (`TABLE_WINDOWS=2`; one round, three presses, longest frame): Ctrl+E 1,667, 2,150, 1,700 against master's 850, 1,183, 850; Ctrl+B 1,567, 2,317, 1,600
+  against 1,100, 2,700, 1,083; Ctrl+Shift+> 1,783, 2,350, 1,850 against 2,117, 3,100, 2,150. The look itself is there sooner (Ctrl+E 2.0-2.6 s against 2.4-3.6 s). A second probe found the same. Read from its list of frames, not traced: master puts
+  the answer in the two windows in two frames, here both are in one. It goes with the answer that brings only the cells that changed.
 - At the key: each question "where is the selection" of the same key read the table's HTML and text again, because the row of the edit before stayed in the list of rows not drawn yet until the next edit
   (`undrawnIn`). It goes from the list as soon as it is seen drawn. Ctrl+B's key handler 1.7 s -> 0.4 s (traces of single presses).
-- The answer: the service sends the table's whole HTML (1.94 MB) and the page puts all of it in: 264,024 elements get their style and layout again in one task of about 1 s, on master (965 ms) and here (1,021 ms) alike.
+- The answer: the service sends the table's whole HTML (1.94 MB) and the page puts all of it in: 264,024 elements get their style and layout again in one task (Ctrl+E, traces: 724 ms on master, 850-960 here, of it 590-660 the
+  selection put back, which has the layout made at once). The alignment button's look was read in that same frame, 60 ms for the text of the whole table; in a table it is read right after the frame now (`useFastDocViewParagraph.ts`, `isInTable`).
   Left for the next piece: the answer brings, and the page puts in, only the cells that changed. VS Code: a changed line alone is drawn (viewLayer.ts `RenderedLinesCollection.onLinesChanged`).
 
 ## One fetch at a time (useFastDocViewDocument.ts, 2026-12-25)

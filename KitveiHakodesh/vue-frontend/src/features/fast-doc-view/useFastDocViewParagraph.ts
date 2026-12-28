@@ -111,16 +111,22 @@ export function useFastDocViewParagraph(options: {
     const anchor = hostWindow.getSelection()?.anchorNode
     if (anchor && host.value?.contains(anchor)) refresh()
   })
-  /** An edit of a paragraph command is on its way: once drawn, its button shows it at once. */
-  let isCommandSent = false
+  /**
+   * An edit of a paragraph command is on its way: once drawn, its button shows it at once. In a table right after the frame it is drawn in: where the caret's cell is, is
+   * read from the text of the whole table, and that frame is long by itself.
+   */
+  let isCommandSent = false, isInTable = false
   watch(options.contentVersion, () => {
-    if (isCommandSent) void read()
-    else refresh()
+    if (!isCommandSent) refresh()
+    else if (!isInTable) void read()
+    else hostWindow.requestAnimationFrame(() => { hostWindow.setTimeout(() => void read()) })
     isCommandSent = false
   })
 
-  function commandSent() {
+  function commandSent(target: ReturnType<typeof editor.captureFormatTarget>) {
+    const block = target?.places?.[0].block ?? editor.caretBlock.value
     isCommandSent = true
+    isInTable = block !== null && !options.isOneParagraph(block)
     refresh()
   }
   /**
@@ -129,8 +135,9 @@ export function useFastDocViewParagraph(options: {
    * SwTextShell::ExecEnterNum asks SelectionHasBullet / SelectionHasNumber in the command, not the button's state.
    */
   function apply(format: FastDocViewParagraphFormat, drawnAs?: (isRightToLeft: boolean) => FastDocViewParagraphFormat) {
-    editor.applyParagraphFormat(editor.captureFormatTarget(), format, drawnAs)
-    commandSent()
+    const target = editor.captureFormatTarget()
+    editor.applyParagraphFormat(target, format, drawnAs)
+    commandSent(target)
   }
 
   /** The visual alignment shown (lit button) from the logical w:jc. */
@@ -260,7 +267,7 @@ export function useFastDocViewParagraph(options: {
     if (Object.keys(changes.paragraph).length) editor.applyParagraphFormat(target, changes.paragraph)
     // last: with nothing selected it is kept for the text typed next, which an edit after it would drop
     if (Object.keys(changes.run).length) editor.applyRunFormat(target, changes.run)
-    commandSent()
+    commandSent(target)
   }
 
   const ACTIONS: Record<ParagraphShortcutId, () => void> = {

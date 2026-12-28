@@ -1,11 +1,12 @@
 /**
  * `table-cell-format` scenario of the hosted rig: a table of 15,000 cells, a format in one of them. Told: the longest frame, the key to the look, and what the main thread did meanwhile
  * (Chromium's own trace), so that one cell's format can be held to one cell's cost.
+ * TABLE_WINDOWS=2: the document is open in a second window too, the table drawn there as well.
  */
 import path from 'node:path'
 import { writeDocxParts } from './docx-files.mjs'
 
-const ROWS = Number(process.env.TABLE_ROWS || 3_000), COLUMNS = 5, KEYS = ['Control+b', 'Control+e', 'Control+Shift+Period', 'q']
+const WINDOWS = Number(process.env.TABLE_WINDOWS || 1), ROWS = Number(process.env.TABLE_ROWS || 3_000), COLUMNS = 5, KEYS = ['Control+b', 'Control+e', 'Control+Shift+Period', 'q']
 
 export async function runTableCellFormat({ page, check, waitFor, root, log }) {
   const file = path.join(root, 'table-cell-format.docx')
@@ -27,6 +28,25 @@ export async function runTableCellFormat({ page, check, waitFor, root, log }) {
     await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
     await waitFor('the table', () => page.evaluate(() => document.querySelectorAll('[data-fast-doc-view-text-root] td').length > 100), 60_000)
     return `${ROWS * COLUMNS} cells`
+  }, 180_000)
+  if (WINDOWS > 1) await check('a format in a large table: open in a second window too', async () => {
+    const rowsShown = (hook) => page.evaluate((hook) => window[hook].isConnected && window[hook].querySelectorAll('[data-fast-doc-view-text-root] td').length > 100, hook)
+    const first = await page.evaluate((p) => {
+      const { tabStore, allHostWindows } = window.__khTest, title = p.split(/[\\/]/).pop(), first = tabStore.activeTabId
+      window.__firstHook = window.__fastDocViewTest
+      window.__windowsBefore = new Set(allHostWindows())
+      tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' })
+      return first
+    }, file)
+    await waitFor('the second view', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__firstHook), 60_000)
+    await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.moveTabToWindow(tabStore.tabs.at(-1).id, null) })
+    await waitFor('the second window', () => page.evaluate(() => { window.__other = window.__khTest.allHostWindows().find((one) => !window.__windowsBefore.has(one))?.document.documentElement; return !!window.__other?.querySelector('[data-fast-doc-view-text-root]') }), 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await waitFor('the table there', () => rowsShown('__other'), 60_000)
+    await page.evaluate((id) => { window.__otherHook = window.__fastDocViewTest; window.__khTest.tabStore.activeTabId = id }, first)
+    await waitFor('the first again', () => page.evaluate(() => !!window.__fastDocViewTest && window.__fastDocViewTest !== window.__otherHook && document.querySelectorAll('[data-fast-doc-view-text-root] td').length > 100), 60_000)
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settled()
   }, 180_000)
   const cdp = await page.context().newCDPSession(page)
   for (const key of KEYS) await check(`a format in a large table: ${key} in one cell`, async () => {
