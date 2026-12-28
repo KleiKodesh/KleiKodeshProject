@@ -1589,6 +1589,11 @@ export async function swapWindowLayout(next: string | null): Promise<string> {
   return (await action<{ current?: string }>('swapWindowLayout', { next })).current ?? ''
 }
 
+/** The desktop app brings this app window to the front (AppViewer.RaiseAppWindow); nothing elsewhere. */
+export async function raiseAppWindow(windowKey: string): Promise<void> {
+  if (window.__khsPageHost) await action('raiseAppWindow', { windowKey })
+}
+
 /** Every app window's caption-button corner the host knows (a page that loads late asks once). */
 export async function getCaptionAreas(): Promise<CaptionArea[]> {
   if (!hasNativeChromeTabs) return []

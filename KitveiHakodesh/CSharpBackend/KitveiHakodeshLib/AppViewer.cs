@@ -203,6 +203,8 @@ namespace KitveiHakodeshLib
         private DailyLearningLink _pendingDailyLearning;
         // A taskbar jump list item (a home page history entry) waiting for 'appReady'; only the last is kept.
         private RecentLocationLink _pendingRecentLocation;
+        // A PDF to open at a page, waiting for 'appReady'; only the last is kept.
+        private PdfLink _pendingPdf;
         // A taskbar jump list workspace waiting for 'appReady'; only the last is kept.
         private WorkspaceLink _pendingWorkspace;
         // A "--calendar" launch (the installer's calendar shortcut) waiting for 'appReady'.
@@ -610,6 +612,27 @@ namespace KitveiHakodeshLib
                 _pendingCalendarWindow = true;
             else
                 _bridge.PushEvent(new { @event = "openCalendarAppWindow" });
+        }
+
+        /// <summary>
+        /// Opens a PDF at a page (see <see cref="PdfLink"/>): in the tab that shows the file already, else in a new
+        /// one (the page's localFileStore). Queued until 'appReady' like <see cref="OpenBookFromHost"/>.
+        /// </summary>
+        public void OpenPdfFromHost(PdfLink link)
+        {
+            if (link == null) return;
+            if (!_appReady)
+                _pendingPdf = link;
+            else
+                PushOpenPdf(link);
+        }
+
+        private void PushOpenPdf(PdfLink link)
+        {
+            if (!System.IO.File.Exists(link.FilePath))
+                _bridge.PushEvent(new { @event = "localFileError", message = HostText.FileNotFound + ": " + link.FilePath, filePath = link.FilePath });
+            else
+                _bridge.PushEvent(new { @event = "hostOpenPdf", filePath = link.FilePath, page = link.Page });
         }
 
         /// <summary>

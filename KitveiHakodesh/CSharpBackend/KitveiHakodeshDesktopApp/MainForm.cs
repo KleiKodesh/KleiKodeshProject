@@ -136,6 +136,7 @@ namespace KitveiHakodeshDesktopApp
             DailyLearningLink dailyLearning;
             RecentLocationLink recent;
             WorkspaceLink workspace;
+            PdfLink pdf;
             if (link != null)
                 _viewer.OpenBookFromHost(link);
             else if ((dailyLearning = DailyLearningLink.TryParse(request)) != null)
@@ -144,6 +145,8 @@ namespace KitveiHakodeshDesktopApp
                 _viewer.OpenRecentLocationFromHost(recent);
             else if ((workspace = WorkspaceLink.TryParse(request)) != null)
                 _viewer.SwitchWorkspaceFromHost(workspace);
+            else if ((pdf = PdfLink.TryParse(request) ?? PdfLink.TryParseArgument(request)) != null)
+                _viewer.OpenPdfFromHost(pdf);
             else if (System.IO.File.Exists(request))
                 _viewer.OpenFileFromPath(request);
         }

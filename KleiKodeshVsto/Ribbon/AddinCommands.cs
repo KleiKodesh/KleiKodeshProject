@@ -121,14 +121,16 @@ namespace KleiKodesh.Ribbon
             try
             {
                 var link = FindSelectionHostLink();
-                if (link == null)
+                var pdf = link == null ? FindSelectionPdfLink() : null;
+                if (link == null && pdf == null)
                 {
                     MessageBox.Show(AddinUiLanguage.T("לא נמצא קישור נתמך בבחירה", "No supported link was found in the selection"));
                     return;
                 }
 
                 var appViewer = ShowKitveiHakodesh();
-                appViewer?.OpenBookFromHost(link);
+                if (link != null) appViewer?.OpenBookFromHost(link);
+                else appViewer?.OpenPdfFromHost(pdf);
             }
             catch (Exception ex)
             {
@@ -268,7 +270,14 @@ namespace KleiKodesh.Ribbon
         /// Selection.Hyperlinks (hyperlinks the selection touches, including one the
         /// caret merely sits inside).
         /// </summary>
-        internal static KitveiHakodeshLib.HostLink FindSelectionHostLink()
+        internal static KitveiHakodeshLib.HostLink FindSelectionHostLink() =>
+            FindSelectionLink(KitveiHakodeshLib.HostLink.TryParse);
+
+        /// <summary>The same for a link to a PDF page (kitveihakodeshapp://pdf?file=...&amp;page=...).</summary>
+        internal static KitveiHakodeshLib.PdfLink FindSelectionPdfLink() =>
+            FindSelectionLink(KitveiHakodeshLib.PdfLink.TryParse);
+
+        private static T FindSelectionLink<T>(Func<string, T> parse) where T : class
         {
             var selection = Globals.ThisAddIn.Application.Selection;
             if (selection == null)
@@ -278,18 +287,18 @@ namespace KleiKodesh.Ribbon
             // or the caret sitting inside a link). Selection.Range.Hyperlinks is a
             // fallback for boundary cases where the former comes back empty even though
             // the caret's range still contains the link.
-            return FirstHostLink(selection.Hyperlinks)
-                ?? FirstHostLink(selection.Range?.Hyperlinks);
+            return FirstLink(selection.Hyperlinks, parse)
+                ?? FirstLink(selection.Range?.Hyperlinks, parse);
         }
 
-        private static KitveiHakodeshLib.HostLink FirstHostLink(Microsoft.Office.Interop.Word.Hyperlinks hyperlinks)
+        private static T FirstLink<T>(Microsoft.Office.Interop.Word.Hyperlinks hyperlinks, Func<string, T> parse) where T : class
         {
             if (hyperlinks == null || hyperlinks.Count == 0)
                 return null;
 
             foreach (Microsoft.Office.Interop.Word.Hyperlink h in hyperlinks)
             {
-                var link = KitveiHakodeshLib.HostLink.TryParse(h.Address);
+                var link = parse(h.Address);
                 if (link != null)
                     return link;
             }
