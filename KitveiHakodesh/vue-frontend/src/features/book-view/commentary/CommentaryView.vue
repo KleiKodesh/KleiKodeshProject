@@ -776,7 +776,11 @@ function createCommentaryBookmark(): void {
 }
 
 const { contextMenuItems, buildFormattedHtml: buildCommentaryFormattedHtml, onCopy: onCommentaryCopy, onPasteIntoWord: onCommentaryPasteIntoWord, onSearchInRepository: onCommentarySearchInRepository } = useCommentaryCopy(
+  // The commentator the copied text belongs to: the selection's (its first row), not the one at the
+  // top of the panel. A select-all has no one commentator: the panel's top one, as before.
   () => {
+    const selectedRows = isSelectAll.value ? null : selectedRowIndexRange()
+    if (selectedRows) return visibleGroups.value[groupIndexAtRow(layout.value, selectedRows.firstRowIndex)] ?? null
     const pinned = activePinnedGroup.value
     return pinned
       ? visibleGroups.value.find(

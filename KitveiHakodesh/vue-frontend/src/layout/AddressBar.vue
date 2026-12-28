@@ -77,7 +77,16 @@ const initialPathRef = computed(() => addressBarPath(openedTab.value))
 const initialLocationRef = computed(() => locationPath(openedTab.value))
 const searchQuery = ref(initialPathRef.value)
 const searchTerm = ref('')
-watch(initialPathRef, (now, before) => { if (searchQuery.value === before) searchQuery.value = now })
+// New text drops the selection, so a focused field is selected whole again, as Chromium's address
+// bar does (omnibox_view_views.cc OmniboxViewViews::Update: RevertAll, then SelectAll when focused).
+watch(initialPathRef, (now, before) => {
+  if (searchQuery.value !== before) return
+  searchQuery.value = now
+  void nextTick(() => {
+    const input = inputRef.value
+    if (input && input.ownerDocument.activeElement === input && searchQuery.value === now) input.select()
+  })
+})
 watch(searchQuery, (v) => { searchTerm.value = v === initialPathRef.value ? '' : v })
 const wrapperRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)

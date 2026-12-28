@@ -128,6 +128,7 @@ export function useBookViewScrollSync(
    */
   function onLinesMoveEnd() {
     if (isJumpPending) {
+      isSettled = true
       isJumpPending = false
       const live = readLivePosition()
       if (live) applyPositionSync(live.lineIndex, live.fullLineIndex, false)
@@ -144,6 +145,12 @@ export function useBookViewScrollSync(
 
   /** A programmatic jump moved the view and its resting place is not synced yet. */
   let isJumpPending = false
+  /**
+   * A jump came to rest, or the reader moved the view: its live position is a real place. Not set
+   * by an opening that scrolled nothing, nor by the Pages view's jumps (no moveend: it reports the
+   * first line of the page, which can be in the section before the target's).
+   */
+  let isSettled = false
 
   /**
    * A position-derived sync must never move the highlight BETWEEN entries that
@@ -278,6 +285,7 @@ export function useBookViewScrollSync(
     // on top of where the reader just moved.
     if (isUserScroll) {
       userScrollTick.value++
+      isSettled = true
       isJumpPending = false
       applyPositionSync(lineIndex, fullLineIndex, true)
       return
@@ -290,24 +298,41 @@ export function useBookViewScrollSync(
   }
 
   /**
-   * Forces a one-time TOC path sync for a known line index without waiting for
-   * a scroll event. Used by session restore so the breadcrumb is populated
-   * immediately when a book reloads to its saved position.
+   * The book's opening place, synced once its TOC is there. The TOC and the text load side
+   * by side: a landing that ends first finds no entries, and opening at the top scrolls
+   * nothing, so no scroll event can be relied on for the first breadcrumb.
    *
-   * The saved index is the first row with ANY pixel showing, while the live
-   * derivation (readCurrentPosition) skips a top sliver up to the landing gap.
-   * Left at a section boundary with a sliver of the previous line above, the
-   * saved index is that previous line — whose entry is the adjacent section (the
-   * other amud). So when the view has already landed on the saved row, the fresh
-   * read decides, exactly as the settle pass would; it is accepted only at the
-   * saved row or the one after it (the sliver case), never a pre-landing read.
+   * `openingLineIndex` is undefined until the opening line is known. Runs in the view's
+   * setup, so it goes with the view.
    */
-  function syncTocPathForLineIndex(savedLineIndex: number) {
+  function syncOpeningPlace(openingLineIndex: () => number | undefined) {
+    let isDone = false
+    watch(
+      () => (tocEntries().length > 0 ? openingLineIndex() : undefined),
+      (lineIndex) => {
+        if (isDone || lineIndex == null) return
+        isDone = true
+        syncTocPathFrom(lineIndex)
+      },
+      { immediate: true },
+    )
+  }
+
+  /**
+   * Once the view has settled, where it is NOW decides: the reader may have moved on while
+   * the TOC loaded. Before that the opening line does, and the landing's own moveend
+   * corrects it (the Pages view has none: the opening line stands). A read at the opening row or the one after it is taken early too: the
+   * saved index is the first row with ANY pixel showing, while the live read skips a top
+   * sliver, whose entry can be the previous section (the other amud).
+   */
+  function syncTocPathFrom(openingLineIndex: number) {
     const live = readLivePosition()
-    const landed = live != null && live.lineIndex >= savedLineIndex && live.lineIndex <= savedLineIndex + 1
-    const lineIndex = landed ? live.lineIndex : savedLineIndex
+    const useLive = live != null
+      && (isSettled || (live.lineIndex >= openingLineIndex && live.lineIndex <= openingLineIndex + 1))
+    const lineIndex = useLive ? live.lineIndex : openingLineIndex
     const entry = getActiveTocEntry(lineIndex)
-    if (entry) {
+    // A TOC entry the book was opened at stays, though a child starts on the same line.
+    if (entry && derivedEntrySupersedesActive(entry)) {
       activeTocEntryId.value = entry.id
       paneNavigation.updateActiveTab({ tocPath: getTocPath(entry) })
     }
@@ -349,6 +374,6 @@ export function useBookViewScrollSync(
     userScrollTick,
     onLinesScrolled,
     onLinesMoveEnd,
-    syncTocPathForLineIndex,
+    syncOpeningPlace,
   }
 }
