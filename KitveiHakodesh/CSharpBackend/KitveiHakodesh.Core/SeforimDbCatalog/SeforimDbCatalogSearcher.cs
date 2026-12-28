@@ -234,7 +234,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// truncate it — except that a book whose own title row is its best match collapses
     /// whole, every structure, to that row.
     /// </summary>
-    /// <remarks>Without the added forms (<see cref="AppendAddedForms"/>): its callers (the completion
+    /// <remarks>Without the added forms (<see cref="ReadAddedForms"/>): its callers (the completion
     /// clues) take the first hit or test for any hit, so a looser match must not answer them.</remarks>
     public List<CatalogTocHit> Search(string query, CancellationToken ct = default)
         => Search(query, null, null, ct, addedForms: false);
@@ -314,24 +314,14 @@ public sealed partial class SeforimDbCatalogIndex
         List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, string query, string? scope, string? exclude, CancellationToken ct,
         List<DocumentMatches> sources, bool addedForms)
     {
-        // The query-side word sets every key is measured against, decided once per search.
-        var queryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants);
-        var queryCounts = SeforimDbCatalogRankingKeys.QueryWordCounts(tokens);
-        int queryWordCount = 0;
-        foreach (var n in queryCounts.Values) queryWordCount += n;
-        // The typed words, not an expansion: "bamidbar" typed is the word bamidbar, and
-        // ordering on its expansion "Bamidbar Rabbah" put a second "rabbah" in the sequence
-        // that no path has — every hit failed the order test, so word order decided nothing.
-        var orderWords = SeforimDbCatalogRankingKeys.OrderWords(tokens);
+        // The query as typed, and (when the library may write its words another way) with the added
+        // forms: ONE search asks for both, and each row is measured by the reading that found it.
+        var typed = ReadQuery(tokens, variants);
+        var added = addedForms ? ReadAddedForms(index, query) : null;
+        FillCoveredTitles(index, typed, added, ct);
         // The quoted acronyms the user actually typed, if any: matched against the keys the
         // index holds per book (FieldQuotedKey).
         var queryQuotedKeys = SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(query);
-        // The books the query names — CoveredTitles stays unscoped on purpose: it only marks
-        // books, and a book outside the scope never reaches the collector to be marked.
-        // The books the query names, the title's he-prefix and spelling taken together
-        // ("Zohar" names "Sefer haZohar"): see VariantLookup.LookupTitleForms.
-        var coveredTitles = CoveredTitles(index,
-            SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true), queryWordCount, ct);
 
         // Accuracy-first ranking: literal (exact / non-variant) matches rank ahead of
         // variant/fuzzy-only ones. To tag each hit, the strict literal query (no variants, no
@@ -339,9 +329,10 @@ public sealed partial class SeforimDbCatalogIndex
         // pass's own scope and exclusion already hold for every hit).
         var literalQuery = BuildQuery(tokens, fuzzy: false, variants: null);
 
-        var pass = new PassInputs(tokens, variants, literalQuery, coveredTitles, queryWords, queryCounts, orderWords, queryQuotedKeys, scope, exclude);
+        var pass = new PassInputs(typed, added, literalQuery, queryQuotedKeys, scope, exclude);
 
-        // Normal pass: exact + כתיב/ה-prefix variants (never fuzzy).
+        // The search: exact + כתיב/ה-prefix variants (never fuzzy), and the added forms' rows, which
+        // the ranking puts last (RankKeys.AddedForm).
         var hits = RankPass(index, pass, fuzzy: false, ct, sources);
 
         // SPARSE-FUZZY APPEND: when the normal result set is sparse (fewer than
@@ -353,53 +344,70 @@ public sealed partial class SeforimDbCatalogIndex
         // so they sit strictly AFTER every normal hit; ordered among themselves by
         // the same rules. This is a "did you mean" tail, not a reranking of the
         // confident results above it.
-        if (hits.Count < SparseFuzzyThreshold && tokens.Any(HasFuzzyableWord))
+        int typedCount = hits.Count;
+        while (typedCount > 0 && hits[typedCount - 1].Keys.AddedForm) typedCount--;
+        if (typedCount < SparseFuzzyThreshold && tokens.Any(HasFuzzyableWord))
         {
-            var fuzzyHits = RankPass(index, pass, fuzzy: true, ct, sources);
+            var fuzzyHits = RankPass(index, pass with { Added = null }, fuzzy: true, ct, sources);
             // A doc is one (book, TOC path): its id is the identity the append dedupes on.
-            var seen = new HashSet<int>(hits.Count);
-            foreach (var h in hits) seen.Add(h.DocId);
-            foreach (var fh in fuzzyHits)
-                if (seen.Add(fh.DocId))
-                    hits.Add(fh);
-            }
+            var seen = new HashSet<int>(typedCount);
+            for (int i = 0; i < typedCount; i++) seen.Add(hits[i].DocId);
+            fuzzyHits.RemoveAll(h => !seen.Add(h.DocId));
+            // The added forms' rows stay last, after the "did you mean" tail.
+            hits.RemoveAll(h => h.Keys.AddedForm && seen.Contains(h.DocId));
+            hits.InsertRange(typedCount, fuzzyHits);
+            typedCount += fuzzyHits.Count;
+        }
 
-        if (addedForms) AppendAddedForms(index, query, literalQuery, hits, scope, exclude, ct, sources);
+        // The page pre-selects a lone exact row: an added one must not make it "not alone".
+        if (typedCount > 0)
+            for (int i = typedCount; i < hits.Count; i++)
+            {
+                var row = hits[i];
+                row.Keys.IsExact = false;
+                hits[i] = row;
+            }
         return hits;
     }
 
-    /// <summary>
-    /// ADDED-FORMS APPEND (user, 2026-12-28): other ways the library writes the typed words
-    /// (<see cref="SeforimDbCatalogAddedForms"/>, and a leading lamed on any word) are searched in
-    /// a pass of their own, and only rows not found yet are added, after everything else, the
-    /// fuzzy tail included. So no existing result moves down or disappears. No pass when the
-    /// query has no added form.
-    /// </summary>
-    private void AppendAddedForms(DocumentsIndex index, string query, string literalQuery, List<RankedEntry> hits,
-        string? scope, string? exclude, CancellationToken ct, List<DocumentMatches> sources)
+    /// <summary>The query-side word sets every key is measured against, decided once per search.</summary>
+    private static QueryReading ReadQuery(List<SeforimDbCatalogTextNormalizer.QueryToken> tokens, VariantLookup variants) => new()
     {
-        var reading = SeforimDbCatalogAddedForms.Read(query);
-        var tokens = reading.Tokens;
-        if (tokens.Count == 0) return;
-        var variants = new VariantLookup(index, reading.Forms);
-        if (!reading.Changed && !tokens.Any(t => t.Alternatives.Any(alt => alt.Any(variants.HasAddedForm)))) return;
+        Tokens = tokens,
+        Variants = variants,
+        QueryWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants),
+        TitleWords = SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true),
+        QueryCounts = SeforimDbCatalogRankingKeys.QueryWordCounts(tokens),
+        // The typed words, not an expansion: "bamidbar" typed is the word bamidbar, and
+        // ordering on its expansion "Bamidbar Rabbah" put a second "rabbah" in the sequence
+        // that no path has — every hit failed the order test, so word order decided nothing.
+        OrderWords = SeforimDbCatalogRankingKeys.OrderWords(tokens),
+    };
 
-        var queryCounts = SeforimDbCatalogRankingKeys.QueryWordCounts(tokens);
-        var coveredTitles = CoveredTitles(index, SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants, titleForms: true), queryCounts.Values.Sum(), ct);
-        var pass = new PassInputs(tokens, variants, literalQuery, coveredTitles, SeforimDbCatalogRankingKeys.QueryWordSet(tokens, variants),
-            queryCounts, SeforimDbCatalogRankingKeys.OrderWords(tokens), SeforimDbCatalogTextNormalizer.GetQuotedAbbreviationKeys(query), scope, exclude);
-        bool nothingElse = hits.Count == 0;
-        var seen = new HashSet<int>(hits.Count);
-        foreach (var h in hits) seen.Add(h.DocId);
-        foreach (var found in RankPass(index, pass, fuzzy: false, ct, sources))
-        {
-            if (!seen.Add(found.DocId)) continue;
-            var added = found;
-            added.Keys.AddedForm = true;
-            // The page pre-selects a lone exact row; an added one must not make the plain one "not alone".
-            added.Keys.IsExact &= nothingElse;
-            hits.Add(added);
-        }
+    /// <summary>The query with the other ways the library writes its words
+    /// (<see cref="SeforimDbCatalogAddedForms"/>, and a leading lamed on any word); null when the
+    /// index holds none.</summary>
+    private static QueryReading? ReadAddedForms(DocumentsIndex index, string query)
+    {
+        var added = SeforimDbCatalogAddedForms.Read(query);
+        if (added.Tokens.Count == 0) return null;
+        var variants = new VariantLookup(index, added.Forms);
+        return added.Changed || added.Tokens.Any(t => t.Alternatives.Any(alt => alt.Any(variants.HasAddedForm)))
+            ? ReadQuery(added.Tokens, variants)
+            : null;
+    }
+
+    /// <summary>The books each reading names. The title's he-prefix and spelling are taken together
+    /// ("Zohar" names "Sefer haZohar"): see VariantLookup.LookupTitleForms. Unscoped on purpose: it
+    /// only marks books, and a book outside the scope never reaches the collector to be marked.</summary>
+    private static void FillCoveredTitles(DocumentsIndex index, QueryReading typed, QueryReading? added, CancellationToken ct)
+    {
+        typed.CoveredTitles = CoveredTitles(index, typed.TitleWords, typed.QueryCounts.Values.Sum(), ct);
+        if (added is null) return;
+        // A lamed names no title, so most queries' title words are the same in both.
+        added.CoveredTitles = added.TitleWords.SetEquals(typed.TitleWords) && added.QueryCounts.Values.Sum() == typed.QueryCounts.Values.Sum()
+            ? typed.CoveredTitles
+            : CoveredTitles(index, added.TitleWords, added.QueryCounts.Values.Sum(), ct);
     }
 
     /// <summary>
@@ -472,12 +480,22 @@ public sealed partial class SeforimDbCatalogIndex
     /// covers the count==0 case the old fuzzy fallback handled).</summary>
     private const int SparseFuzzyThreshold = 10;
 
-    /// <summary>What both passes of one search share: the query-side sets and the per-search
-    /// index tables, built once.</summary>
+    /// <summary>One way to read the query, and what its rows are measured against.</summary>
+    private sealed class QueryReading
+    {
+        public required List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens;
+        public required VariantLookup Variants;
+        public required HashSet<string> QueryWords;
+        public required HashSet<string> TitleWords;
+        public required Dictionary<string, int> QueryCounts;
+        public required List<string> OrderWords;
+        public Dictionary<int, CoveredTitle> CoveredTitles = [];
+    }
+
+    /// <summary>One search's inputs: the query as typed, with the added forms (null = none), and
+    /// what both share.</summary>
     private sealed record PassInputs(
-        List<SeforimDbCatalogTextNormalizer.QueryToken> Tokens, VariantLookup Variants, string? LiteralQuery,
-        Dictionary<int, CoveredTitle> CoveredTitles, HashSet<string> QueryWords, Dictionary<string, int> QueryCounts,
-        List<string> OrderWords, HashSet<string>? QueryQuotedKeys, string? Scope, string? Exclude);
+        QueryReading Typed, QueryReading? Added, string? LiteralQuery, HashSet<string>? QueryQuotedKeys, string? Scope, string? Exclude);
 
     /// <summary>
     /// One search pass: run the query (optionally fuzzy) through <see cref="RankCollector"/>,
@@ -493,10 +511,17 @@ public sealed partial class SeforimDbCatalogIndex
     /// <summary>The thin, fully ordered match list of one pass (doc id, book, level, tree order, keys): matching, both per-book set rules and the ordering, all uncapped. No stored field is read.</summary>
     private List<RankedEntry> RankPass(DocumentsIndex index, PassInputs pass, bool fuzzy, CancellationToken ct, List<DocumentMatches> sources)
     {
-        var collector = new RankCollector(ct, pass.Tokens, pass.Variants, pass.LiteralQuery, pass.CoveredTitles,
-            pass.QueryWords, pass.QueryCounts, pass.OrderWords, pass.QueryQuotedKeys);
         ct.ThrowIfCancellationRequested();
-        var matches = index.Search(Scoped(BuildQuery(pass.Tokens, fuzzy, pass.Variants, extraMust: fuzzy ? null : SurvivorFilter(pass.Tokens, pass.Variants)),
+        string Words(QueryReading reading) => BuildQuery(reading.Tokens, fuzzy, reading.Variants,
+            extraMust: fuzzy ? null : SurvivorFilter(reading.Tokens, reading.Variants));
+        string typedQuery = Words(pass.Typed);
+        var collector = new RankCollector(ct, pass, pass.Added is null ? null : typedQuery);
+        // The same words with more forms each find every typed row themselves; only a query read as
+        // other words ("p' Noach") needs the typed one beside it.
+        string query = pass.Added is null ? typedQuery
+            : SameWords(pass.Typed.Tokens, pass.Added.Tokens) ? Words(pass.Added)
+            : Q.Bool(should: [typedQuery, Words(pass.Added)]);
+        var matches = index.Search(Scoped(query,
             pass.Scope, pass.Exclude), collector.Request(), ct);
         sources.Add(matches);   // freed with the search's other match sets, whatever survives
         var entries = collector.Collect(matches);
@@ -505,14 +530,14 @@ public sealed partial class SeforimDbCatalogIndex
         // Query-token-order discard: within each (level, book) group that has at least one
         // in-order hit, drop the out-of-order ones. Groups with no in-order hit are kept
         // untouched, so title/catalog word order (משנה תורה vs תורה משנה) never filters anything.
-        if (pass.OrderWords.Count >= 2)
-        {
-            var groupsWithInOrder = new HashSet<(int Level, int Book)>();
-            foreach (var e in entries)
-                if (e.Keys.QueryInOrder) groupsWithInOrder.Add((e.Level, e.BookId));
-            if (groupsWithInOrder.Count > 0)
-                entries.RemoveAll(e => !e.Keys.QueryInOrder && groupsWithInOrder.Contains((e.Level, e.BookId)));
-        }
+        // A row found only by an added form is judged against the typed rows too, never the reverse.
+        var groupsWithInOrder = new HashSet<(bool Added, int Level, int Book)>();
+        foreach (var e in entries)
+            if (e.Keys.QueryInOrder && OrderCounts(e)) groupsWithInOrder.Add((e.Keys.AddedForm, e.Level, e.BookId));
+        if (groupsWithInOrder.Count > 0)
+            entries.RemoveAll(e => !e.Keys.QueryInOrder && OrderCounts(e) && (groupsWithInOrder.Contains((false, e.Level, e.BookId))
+                || e.Keys.AddedForm && groupsWithInOrder.Contains((true, e.Level, e.BookId))));
+        bool OrderCounts(in RankedEntry e) => (e.Keys.AddedForm ? pass.Added! : pass.Typed).OrderWords.Count >= 2;
 
         // Per-structure level truncation: within ONE book's ONE TOC structure, a hit at a
         // shallower level is the more accurate address for the query, so that structure's
@@ -537,43 +562,58 @@ public sealed partial class SeforimDbCatalogIndex
         // The book's TITLE row, when it is the book's best match, is the shallowest address of
         // the WHOLE book: every structure collapses to it, also an alt structure that has no row
         // of its own at level 0 ("Tur" is the book, not six hundred of its hilchot headings).
-        var bestByStructure = new Dictionary<(bool IsLiteral, int Book, int StructureId), (int Matched, int Level)>();
-        var titleMatched = new Dictionary<(bool IsLiteral, int Book), int>();
+        // An added row is judged against the typed rows too; a typed row only against typed ones.
+        var bestByStructure = new Dictionary<(bool Added, bool IsLiteral, int Book, int StructureId), (int Matched, int Level)>();
+        var titleMatched = new Dictionary<(bool Added, bool IsLiteral, int Book), int>();
         foreach (var e in entries)
         {
-            var key = (e.Keys.IsLiteral, e.BookId, e.StructureId);
+            var key = (e.Keys.AddedForm, e.Keys.IsLiteral, e.BookId, e.StructureId);
             if (!bestByStructure.TryGetValue(key, out var best)
                 || e.Keys.WordsMatched > best.Matched
                 || (e.Keys.WordsMatched == best.Matched && e.Level < best.Level))
                 bestByStructure[key] = (e.Keys.WordsMatched, e.Level);
-            if (e.Level == 0) titleMatched[(e.Keys.IsLiteral, e.BookId)] = e.Keys.WordsMatched;
+            if (e.Level == 0) titleMatched[(e.Keys.AddedForm, e.Keys.IsLiteral, e.BookId)] = e.Keys.WordsMatched;
         }
         // An entry whose OWN name holds a typed word beyond the title (LeafAddsWord) is never trimmed: a book with
         // "daf 8" in its first edition and again under "second edition" must show both.
-        entries.RemoveAll(e =>
+        entries.RemoveAll(e => !e.Keys.LeafAddsWord && (Beaten(e, false) || e.Keys.AddedForm && Beaten(e, true)));
+        bool Beaten(in RankedEntry e, bool byAdded)
         {
-            if (e.Keys.LeafAddsWord) return false;
-            var best = bestByStructure[(e.Keys.IsLiteral, e.BookId, e.StructureId)];
-            if (e.Keys.WordsMatched < best.Matched || e.Level > best.Level) return true;
-            return e.Level > 0 && titleMatched.TryGetValue((e.Keys.IsLiteral, e.BookId), out int byTitle) && byTitle >= e.Keys.WordsMatched;
-        });
+            if (bestByStructure.TryGetValue((byAdded, e.Keys.IsLiteral, e.BookId, e.StructureId), out var best)
+                && (e.Keys.WordsMatched < best.Matched || e.Keys.WordsMatched == best.Matched && e.Level > best.Level)) return true;
+            return e.Level > 0 && titleMatched.TryGetValue((byAdded, e.Keys.IsLiteral, e.BookId), out int byTitle) && byTitle >= e.Keys.WordsMatched;
+        }
 
         // The order: the ranking keys (proximity included for a 2+ word query — how tightly
         // the query's words sit together in the path, below the accuracy keys so a variant
         // match never overtakes a literal one however tightly its words cluster), then the
         // catalog's own order (Level, then TreeOrder) among hits that tie on every key.
         collector.CompleteKeys(entries);
-        bool proximity = pass.OrderWords.Count >= 2;
-        entries.Sort((a, b) =>
+        // The added forms' rows after the typed ones, each part sorted on its own: rows that tie on
+        // every key keep the order they have without the other part (List.Sort is not stable).
+        var addedRows = entries.FindAll(e => e.Keys.AddedForm);
+        entries.RemoveAll(e => e.Keys.AddedForm);
+        SortEntries(entries, pass.Typed.OrderWords.Count >= 2);
+        if (addedRows.Count > 0)
         {
-            int c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, proximity);
-            if (c != 0) return c;
-            c = a.Level.CompareTo(b.Level);   // the keys rank title-or-not only; depth is catalog order
-            return c != 0 ? c : a.TreeOrder.CompareTo(b.TreeOrder);
-        });
+            SortEntries(addedRows, pass.Added!.OrderWords.Count >= 2);
+            entries.AddRange(addedRows);
+        }
 
         return entries;
     }
+
+    private static bool SameWords(List<SeforimDbCatalogTextNormalizer.QueryToken> a, List<SeforimDbCatalogTextNormalizer.QueryToken> b)
+        => a.Count == b.Count && a.Zip(b).All(p => p.First.Alternatives.Length == p.Second.Alternatives.Length
+            && p.First.Alternatives.Zip(p.Second.Alternatives).All(alt => alt.First.SequenceEqual(alt.Second)));
+
+    private static void SortEntries(List<RankedEntry> entries, bool proximity) => entries.Sort((a, b) =>
+    {
+        int c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, proximity);
+        if (c != 0) return c;
+        c = a.Level.CompareTo(b.Level);   // the keys rank title-or-not only; depth is catalog order
+        return c != 0 ? c : a.TreeOrder.CompareTo(b.TreeOrder);
+    });
 
     /// <summary>Reads the stored fields of the ordered entries [from, to) into hits - the only expensive step, done for the rows asked for and nothing else.</summary>
     internal List<CatalogTocHit> MaterializeRange(List<RankedEntry> entries, int from, int to, bool scoped, CancellationToken ct)
@@ -790,7 +830,7 @@ public sealed partial class SeforimDbCatalogIndex
     /// that should also be probed — always applied, not gated behind the fuzzy fallback.
     /// Memoized for the one search it serves.
     ///
-    /// <paramref name="addedForms"/>: only for the added pass (<see cref="AppendAddedForms"/>):
+    /// <paramref name="addedForms"/>: only for the added reading (<see cref="ReadAddedForms"/>):
     /// each word also matches its forms there, and itself with a leading lamed put on or taken off.
     /// </summary>
     internal sealed class VariantLookup(DocumentsIndex index, Dictionary<string, string[]>? addedForms = null)

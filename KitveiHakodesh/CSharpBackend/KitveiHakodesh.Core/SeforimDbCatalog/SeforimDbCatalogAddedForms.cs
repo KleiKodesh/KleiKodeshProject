@@ -1,8 +1,8 @@
 namespace KitveiHakodesh.Core.SeforimDbCatalog;
 
 /// <summary>
-/// Other ways the library writes what the user typed. Read ONLY by the search's added pass
-/// (SeforimDbCatalogIndex.AppendAddedForms), whose rows go after every row the plain search
+/// Other ways the library writes what the user typed. Read by the catalog search only
+/// (SeforimDbCatalogIndex.ReadAddedForms), whose rows go after every row the plain search
 /// found: nothing here can move or replace an existing result.
 ///
 ///   - short words with a geresh (hilchot, siman, masechet, perek / parasha, rabbi...);
