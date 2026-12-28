@@ -191,6 +191,13 @@ function seenPlaces(things: Element[], count: number): number {
   while (seen > 0 && drawnIn(things[seen - 1]!).length === 0) seen--
   return seen
 }
+/** The text of `root` with `character` for each thing that has a place and no letter. */
+export function textWithThings(root: Element, character: string): string {
+  if (!root.querySelector(PLACE_SELECTOR)) return domText(root)
+  const copy = root.cloneNode(true) as Element
+  for (const one of [...copy.querySelectorAll(PLACE_SELECTOR)]) if (copy.contains(one) && isThing(one)) one.replaceWith(character)
+  return domText(copy)
+}
 /** How many are before the caret after a step over one of the things at `offset` from behind `places` of them: never a second place that looks as this one does; null: none is there on that side. */
 export function stepOverThing(root: Element, offset: number, places: number, forward: boolean): number | null {
   const things = thingsAt(root, offset), from = Math.min(places, things.length)

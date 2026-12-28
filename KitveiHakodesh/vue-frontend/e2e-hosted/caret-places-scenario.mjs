@@ -1,0 +1,200 @@
+/**
+ * `--caret-places` scenario of the hosted rig: typing beside what stands in the text without a letter: a picture, a symbol, a note's mark, a content control. In the
+ * continuous and the Pages view, in the body, a table's cell and a note, at every place among them: the arrows stop once at each, a letter is put on the caret's
+ * side, undo and redo put the caret back on it, Enter splits there, Backspace and Delete take the one thing beside the caret (LibreOffice: each is a character of the
+ * text, ndtxt.cxx SwTextNode::InsertText; delete.cxx SwWrtShell::DelLeft / DelRight). A content control's text is not edited: nothing takes it by one key. The saved
+ * file has the letters where they were typed, a bookmark's end among them kept.
+ */
+import path from 'node:path'
+import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
+
+/** The paragraphs, a letter for each thing: P picture, S symbol, N note mark, C content control ("קב" in it), b a bookmark's end (no place, not shown). */
+const BODY = { 2: 'אבPSNCbגד', 3: 'PSאב', 4: 'אבCP', 5: 'אPPב', 6: 'latPSCin' }
+const CELL_BLOCK = 8, CELL = 'גPSד', NOTE = 'הPCס'
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+function writeDocument(file) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  const names = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"'
+  let id = 10
+  const things = {
+    P: () => `<w:r><w:drawing><wp:inline><wp:extent cx="190500" cy="190500"/><wp:docPr id="${++id}" name="p${id}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdPixel"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="190500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
+    S: () => '<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>',
+    N: () => '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>',
+    C: () => `<w:sdt><w:sdtPr><w:id w:val="${++id}"/></w:sdtPr><w:sdtContent><w:r><w:t>קב</w:t></w:r></w:sdtContent></w:sdt>`,
+    b: () => '<w:bookmarkEnd w:id="3"/>',
+  }
+  const paragraph = (atoms, first = '') => `<w:p>${/[א-ת]/.test(atoms) ? '<w:pPr><w:bidi/></w:pPr>' : ''}${first}${atoms.includes('b') ? '<w:bookmarkStart w:id="3" w:name="mark"/>' : ''}${[...atoms].map((one) => things[one]?.() ?? `<w:r><w:t xml:space="preserve">${one}</w:t></w:r>`).join('')}</w:p>`
+  const blocks = Array.from({ length: 60 }, (_, i) => i === CELL_BLOCK
+    ? `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph('תא')}</w:tc><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(CELL)}</w:tc></w:tr></w:tbl>`
+    : paragraph(BODY[i] ?? `שורה ${i}`))
+  const relations = (types) => `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${types.map(([key, type, target]) => `<Relationship Id="${key}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join('')}</Relationships>`
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>`,
+    '_rels/.rels': relations([['rId1', 'officeDocument', 'word/document.xml']]),
+    'word/_rels/document.xml.rels': relations([['rIdPixel', 'image', 'media/pixel.png'], ['rIdNotes', 'footnotes', 'footnotes.xml']]),
+    'word/_rels/footnotes.xml.rels': relations([['rIdPixel', 'image', 'media/pixel.png']]),
+    'word/media/pixel.png': Buffer.from(PIXEL, 'base64'),
+    'word/footnotes.xml': `${head}<w:footnotes ${names}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id="1">${paragraph(NOTE, '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>')}</w:footnote></w:footnotes>`,
+    'word/document.xml': `${head}<w:document ${names}><w:body>${blocks.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  })
+}
+
+/** A paragraph of a saved part as the same letters. */
+const savedAtoms = (xml) => xml.replace(/<w:pPr>.*?<\/w:pPr>/g, '').replace(/<w:drawing>.*?<\/w:drawing>/g, 'P').replace(/<w:sym [^>]*>/g, 'S').replace(/<w:footnoteReference [^>]*>/g, 'N').replace(/<w:sdt>.*?<\/w:sdt>/g, 'C').replace(/<w:bookmarkEnd [^>]*>/g, 'b').replace(/<[^>]*>/g, '')
+
+export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors }) {
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const file = path.join(root, 'caret-places.docx')
+  writeDocument(file)
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  const idle = () => waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000)
+  const frame = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  const press = async (key, times = 1) => { for (let i = 0; i < times; i++) { await page.keyboard.press(key); await frame() } }
+
+  /** What is shown of `where` ({ block, paragraph? } or { note: true }): its paragraph's letters and things. */
+  const shown = (where) => page.evaluate(({ block, paragraph = 0, note }) => {
+    const row = note ? document.querySelector('[data-caret-places-note]')
+      : [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null)
+    if (!row) return null
+    const element = note ? row : row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
+    if (!element) return null
+    const copy = element.cloneNode(true)
+    for (const mark of copy.querySelectorAll('.note-mark, .te-label, .list-marker')) mark.remove()
+    for (const one of [...copy.querySelectorAll('[data-place], fdv-place')]) if (copy.contains(one)) one.replaceWith(one.matches('.note-reference') || one.querySelector('.note-reference') ? 'N' : one.matches('img') || one.querySelector('img') ? 'P' : one.textContent === 'קב' ? 'C' : 'S')
+    return copy.textContent.replace(/[\u200b\u200e\u200f]/g, '')
+  }, where)
+  async function shows(where, expected, when) {
+    let last = null
+    await waitFor(`${when}: "${expected}"`, async () => (last = await shown(where)) === expected, 6_000, 20).catch((e) => { throw new Error(`${e.message}: shown "${last}"`) })
+  }
+  const home = async (where) => {
+    const box = await page.evaluate(({ block, paragraph = 0, note }) => {
+      const row = note ? document.querySelector('[data-caret-places-note]') : [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null)
+      const element = note || row.matches('p') ? row : row.querySelectorAll('p')[paragraph]
+      const box = element.getBoundingClientRect()
+      return { left: box.left, right: box.right, y: box.bottom - 6, isRtl: getComputedStyle(element).direction === 'rtl' }
+    }, where)
+    await page.mouse.click(box.isRtl ? box.right - 3 : box.left + 3, box.y)
+    await page.keyboard.press('Home')
+    await frame()
+    return box.isRtl ? 'ArrowLeft' : 'ArrowRight'
+  }
+  const undo = async () => { await idle(); await page.keyboard.press('Control+z'); await idle(); await frame() }
+  const redo = async () => { await idle(); await page.keyboard.press('Control+y'); await idle(); await frame() }
+
+  /** Every place of `where`, whose text is `held`; `next`: the paragraph an Enter makes. */
+  async function everyPlace(where, held, next) {
+    const wrong = []
+    for (let at = 0; at <= held.length; at++) {
+      const expect = async (atoms, when, of = where) => shows(of, atoms, `place ${at} of "${held}", ${when}`)
+      const go = async () => { const forward = await home(where); await press(forward, at) }
+      const steps = {
+        'a letter, undone, typed again, undone, made again, a second letter': async () => {
+          const put = (text) => held.slice(0, at) + text + held.slice(at)
+          await go()
+          await page.keyboard.type('x')
+          await expect(put('x'), 'a letter')
+          await undo()
+          await expect(held, 'undone')
+          await page.keyboard.type('y')
+          await expect(put('y'), 'typed after the undo')
+          await undo()
+          await expect(held, 'undone again')
+          await redo()
+          await expect(put('y'), 'made again')
+          await page.keyboard.type('z')
+          await expect(put('yz'), 'typed after the redo')
+          await undo()
+          if (await shown(where) !== held) await undo()
+          await expect(held, 'both undone')
+        },
+        Backspace: async () => {
+          if (at === 0) return
+          await go()
+          await press('Backspace')
+          await idle()
+          const isTaken = held[at - 1] !== 'C'
+          await expect(isTaken ? held.slice(0, at - 1) + held.slice(at) : held, 'Backspace')
+          if (isTaken) await undo()
+          await expect(held, 'Backspace undone')
+        },
+        Delete: async () => {
+          if (at === held.length) return
+          await go()
+          await press('Delete')
+          await idle()
+          const isTaken = held[at] !== 'C'
+          await expect(isTaken ? held.slice(0, at) + held.slice(at + 1) : held, 'Delete')
+          if (isTaken) await undo()
+          await expect(held, 'Delete undone')
+        },
+        Enter: async () => {
+          await go()
+          await press('Enter')
+          await expect(held.slice(0, at), 'Enter')
+          await expect(held.slice(at), 'Enter, the new paragraph', next)
+          await undo()
+          await expect(held, 'Enter undone')
+        },
+      }
+      for (const [name, step] of Object.entries(steps)) {
+        try { await step() } catch (e) {
+          wrong.push(`${name}: ${e.message}`)
+          for (let i = 0; i < 6 && await shown(where) !== held; i++) await undo()
+        }
+      }
+    }
+    if (wrong.length) throw new Error(wrong.join('\n      '))
+    return `${held.length + 1} places`
+  }
+
+  await check('caret places: a document with pictures, symbols, note marks and content controls open for editing', async () => {
+    await page.evaluate((p) => {
+      const name = p.split(/[\\/]/).pop()
+      window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p })
+    }, file)
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 90_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 15_000 })
+    await waitFor('editing', async () => await page.locator('[contenteditable="true"]:has([data-fast-doc-view-text-root]):visible').count() > 0, 30_000)
+    await idle()
+    return `${(await state()).blockCount} blocks`
+  }, 180_000)
+
+  for (const pages of [false, true]) {
+    const view = pages ? 'Pages view' : 'continuous view'
+    await check(`caret places: ${view}`, async () => {
+      await page.evaluate((p) => window.__fastDocViewTest.setPagesView(p), pages)
+      await waitFor(`the ${view}`, async () => {
+        const now = await page.evaluate(() => window.__fastDocViewTest.pagesState())
+        return pages ? (now?.mountedPages ?? 0) > 0 : now === null
+      }, 60_000)
+      return 'shown'
+    }, 90_000)
+    for (const [block, atoms] of Object.entries(BODY)) await check(`caret places: ${view}, "${atoms}"`, () => everyPlace({ block: +block }, atoms.replace('b', ''), { block: +block + 1 }), 300_000)
+    await check(`caret places: ${view}, a cell, "${CELL}"`, () => everyPlace({ block: CELL_BLOCK, paragraph: 1 }, CELL, { block: CELL_BLOCK, paragraph: 2 }), 300_000)
+  }
+
+  await check('caret places: the saved file has the letters where they were typed', async () => {
+    const forward = await home({ block: 2 })
+    let shownNow = BODY[2].replace('b', '')
+    for (const [at, letter] of [[2, 'q'], [4, 'r'], [6, 's'], [8, 't'], [10, 'u']]) {
+      await press(forward, at === 2 ? 2 : 1)
+      await page.keyboard.type(letter)
+      shownNow = shownNow.slice(0, at) + letter + shownNow.slice(at)
+      await shows({ block: 2 }, shownNow, `"${letter}"`)
+    }
+    await idle()
+    const { documentXml } = await saveAndReadDocx(page, waitFor, file)
+    const saved = savedAtoms(documentXml.match(/<w:p[ >].*?<\/w:p>/gs)[2])
+    if (saved.replace('b', '') !== 'אבqPrSsNtCuגד') throw new Error(`in the file: "${saved}"`)
+    if (!saved.includes('b') || documentXml.split('w:bookmarkStart').length !== 2) throw new Error(`the bookmark is not whole: "${saved}"`)
+    return saved
+  }, 60_000)
+
+  await check('caret places: no console errors', async () => {
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary/.test(e))
+    if (errors.length) throw new Error(errors.join(' | '))
+    return 'none'
+  })
+}

@@ -29,6 +29,7 @@ const SCENARIOS = {
   'undo-redraw': { rig: '--undo-redraw', minutes: 12 },
   // typing, keys and the mouse at the fields of a paragraph, both views
   'field-typing': { rig: '--field-typing', minutes: 12 },
+  'caret-places': { rig: '--caret-places', minutes: 15 },
   // SEQ captions show their new number at once after an edit above them, both views
   'field-counters': { rig: '--field-counters', minutes: 12 },
   // a PDF with a note and pages turned in the organizer, both unsaved, closed: asked once, both in the file

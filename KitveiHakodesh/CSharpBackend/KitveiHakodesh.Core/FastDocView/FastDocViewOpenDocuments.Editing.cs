@@ -560,7 +560,7 @@ public sealed class FastDocViewEditResult
     public int[]? HeaderStories { get; set; } = [];
     /// <summary>"undo" / "redo" of which headers are shown, or of a header's text: the body's caret stays, and <see cref="CaretBlock"/> is a block of the section it was made from.</summary>
     public bool KeepsCaret { get; set; }
-    /// <summary>"undo" / "redo" of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset] over the paragraphs of
+    /// <summary>"undo" / "redo" of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset, places before the start, before the end (<see cref="FastDocViewEditArgs.PlacesBefore"/>)] over the paragraphs of
     /// <see cref="FastDocViewHeaderFooterText.Paragraphs"/>, the same place twice for a caret (<see cref="DocxUndoneChange.InStory"/>); null: the step names no place there.</summary>
     public int[]? StorySelection { get; set; }
     /// <summary>"replacePlain": the range replaced holds no match any more, so the page does not search it again; false: it may.</summary>
@@ -1174,7 +1174,7 @@ public sealed partial class FastDocViewOpenDocuments
                 case "deleteBeside":
                     outlineKept = !docx.IsHeadingBlock(args.Block);
                     outcome = new DocxEditOutcome(false) { CaretOffset = args.Offset };
-                    if (args.PlacesBefore is { } told) caretPlaces = Math.Min(told, docx.ThingsAt(args.Block, args.Offset));
+                    if (args.PlacesBefore is { } before) caretPlaces = Math.Min(before, docx.ThingsAt(args.Block, args.Offset));
                     int besides = caretPlaces ?? 0;
                     switch (docx.ThingBeside(args.Block, args.Offset, besides, args.Backward))
                     {
@@ -1218,7 +1218,7 @@ public sealed partial class FastDocViewOpenDocuments
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
                 HasListItem = outcome.HasListItem, DeletedLength = deletedLength, HasOtherHeaders = otherHeaders, HeaderStories = stories, KeepsCaret = undone?.KeepsCaret ?? false,
-                StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset] : null,
+                StorySelection = undone?.InStory is ({ } storyCaret, var storyFrom) ? [(storyFrom ?? storyCaret).Block, (storyFrom ?? storyCaret).Offset, storyCaret.Block, storyCaret.Offset, (storyFrom ?? storyCaret).PlacesBefore ?? 0, storyCaret.PlacesBefore ?? 0] : null,
                 OutlineKept = outlineKept, NoteVersion = docx.NoteVersion, NoteOrdinal = args.Action == "insertNote" ? outcome.NoteOrdinal : -1,
                 FileStamp = args.Action == "start" ? docx.FileStamp : null,
             };
@@ -1430,11 +1430,13 @@ public sealed partial class FastDocViewOpenDocuments
         Array.ConvertAll(args.NoteEdits ?? [], step => new DocxNoteStep(step.Block, step.Action switch
         {
             "replace" => new DocxParagraphReplaceRange(step.Offset, step.EndBlock, step.EndOffset, step.Lines is { Length: > 0 } typed ? typed : [""]) { PlacesBefore = step.PlacesBefore, EndPlacesBefore = step.EndPlacesBefore },
+            // one press beside a picture or the like (the texts tell the page of every letter)
+            "deleteBeside" => new DocxParagraphReplaceRange(step.Offset, step.Block, step.Offset, [""]) { PlacesBefore = (step.PlacesBefore ?? 0) - (step.Backward ? 1 : 0), EndPlacesBefore = (step.PlacesBefore ?? 0) + (step.Backward ? 0 : 1) },
             "format" => FormatEditOf(step),
             "paragraph" => ParagraphEditOf(step),
             "insertField" => new DocxInsertField(step.Offset, step.FieldCode ?? "", step.FieldResult ?? "", step.EndBlock, step.EndOffset) { PlacesBefore = step.PlacesBefore, EndPlacesBefore = step.EndPlacesBefore },
             _ => throw new ArgumentException($"A note, header or footer does not take the edit '{step.Action}'.", nameof(args)),
-        }));
+        }) { IsOfOneThing = step.Action == "deleteBeside" });
 
     /// <summary>A header or footer to edit in place.</summary>
     public FastDocViewHeaderFooterText HeaderFooterText(FastDocViewHeaderFooterTextArgs args) =>

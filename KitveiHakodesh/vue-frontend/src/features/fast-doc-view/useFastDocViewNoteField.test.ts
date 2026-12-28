@@ -53,6 +53,74 @@ function open(...paragraphs: [string, string | null][]) {
 }
 const replace = (block: number, offset: number, endBlock: number, endOffset: number, ...lines: string[]) => ({ action: 'replace', block, offset, endBlock, endOffset, lines })
 
+const PICTURE = '<img src="" alt="" data-place>', CONTROL = '<fdv-place><span>in</span></fdv-place>'
+describe('beside what has a place and no letter', () => {
+  /** The paragraph's node `child`, the caret before (behind) it. */
+  const beside = (t: ReturnType<typeof open>, child: number) => getSelection()!.collapse(t.paragraph(0), child)
+
+  it('typed on each side of a picture: told which, the caret behind the letter', async () => {
+    for (const [child, places] of [[1, 0], [2, 1], [3, 2]] as const) {
+      const t = open([`ab${PICTURE}${CONTROL}cd`, 'abcd'])
+      beside(t, child)
+      expect(t.press('insertText', 'X')).toBe(false)
+      await t.made()
+      expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 2, 'X'), placesBefore: places, endPlacesBefore: places }])
+      scope?.stop()
+    }
+  })
+  it('one press takes the thing alone, whatever the browser would take; the letter past it by its own edge', async () => {
+    for (const [type, child, expected] of [
+      ['deleteContentBackward', 2, { action: 'deleteBeside', block: 0, offset: 2, placesBefore: 1, backward: true }],
+      ['deleteWordBackward', 3, { action: 'deleteBeside', block: 0, offset: 2, placesBefore: 2, backward: true }],
+      ['deleteContentForward', 1, { action: 'deleteBeside', block: 0, offset: 2, placesBefore: 0, backward: false }],
+      ['deleteWordForward', 3, { ...replace(0, 2, 0, 4, ''), placesBefore: 2 }],
+      ['deleteSoftLineBackward', 3, { ...replace(0, 0, 0, 2, ''), endPlacesBefore: 2 }],
+    ] as const) {
+      const t = open([`ab${PICTURE}${CONTROL}cd`, 'abcd'])
+      beside(t, child)
+      const wide = document.createRange()
+      wide.setStart(t.paragraph(0).firstChild!, 0)
+      wide.setEnd(t.paragraph(0), child)
+      const isPress = expected.action === 'deleteBeside'
+      expect(t.press(type, null, isPress ? wide : undefined)).toBe(false)
+      await t.made()
+      expect(t.sent[0]).toEqual([expected])
+      scope?.stop()
+    }
+  })
+  it('a word\'s delete ends at one', async () => {
+    const t = open([`ab${PICTURE}cd ef`, 'abcd ef'])
+    t.select(0, 4)
+    t.press('deleteWordBackward')
+    await t.made()
+    expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 4, ''), placesBefore: 1 }])
+  })
+  it('inside what one shows nothing is typed', () => {
+    const t = open([`ab${CONTROL}cd`, 'abcd'])
+    getSelection()!.collapse(t.paragraph(0).querySelector('fdv-place span')!.firstChild!, 1)
+    expect(t.press('insertText', 'X')).toBe(false)
+    expect(t.sent).toEqual([])
+    expect(showToast).toHaveBeenCalled()
+  })
+  it('letters the browser drew among equal ones are sent on their side of the picture', async () => {
+    const t = open([`ab${PICTURE}bb`, 'abbb'])
+    const text = t.paragraph(0).firstChild as Text
+    getSelection()!.collapse(text, 1)
+    expect(t.press('insertText', 'b')).toBe(true)
+    text.insertData(1, 'b')
+    t.element.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await t.made()
+    expect(t.sent[0]).toEqual([{ ...replace(0, 2, 0, 2, 'b'), placesBefore: 0, endPlacesBefore: 0 }])
+  })
+  it('a field and a paste behind it', async () => {
+    const t = open([`ab${PICTURE}`, 'ab'])
+    beside(t, 2)
+    t.model.insertField(t.model.selection(), 'PAGE', '1')
+    await t.made()
+    expect(t.sent[0]).toEqual([{ action: 'insertField', block: 0, offset: 2, endBlock: 0, endOffset: 2, fieldCode: 'PAGE', fieldResult: '1', placesBefore: 1, endPlacesBefore: 1 }])
+  })
+})
+
 describe('a note that holds fields', () => {
   it('a field is one character of the text, whatever it shows', () => {
     const t = open([`aa ${page} b ${reference}`, `aa ${FIELD} b ${FIELD}`])
@@ -165,7 +233,7 @@ describe('formatting a whole note', () => {
 })
 
 it('a triple click in a note is the clicked paragraph alone for a command, any other selection takes the paragraph it comes to', () => {
-  for (const [clicks, end] of [[3, { paragraph: 0, offset: 3 }], [1, { paragraph: 1, offset: 0 }]] as const) {
+  for (const [clicks, end] of [[3, { paragraph: 0, offset: 3, places: 0x7fffffff }], [1, { paragraph: 1, offset: 0 }]] as const) {
     const t = open(['one', 'one'], ['two', 'two'])
     t.element.dispatchEvent(new MouseEvent('mousedown', { button: 0, detail: clicks, bubbles: true }))
     t.select(0, 0, 1, 0)

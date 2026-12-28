@@ -12,12 +12,13 @@ import type { FastDocViewNoteField, NoteRange } from './useFastDocViewNoteField'
 
 type Editor = ReturnType<typeof useFastDocViewEditor>
 type Target = ReturnType<Editor['captureFormatTarget']>
-type Place = { block: number; offset: number }
+type Place = { block: number; offset: number; places?: number; within?: number }
 
 /** The note paragraph a place's block stands for (a body block: negative). */
 export const noteParagraphOf = (block: number) => -1 - block
-const toPlace = (at: NotePlace): Place => ({ block: -1 - at.paragraph, offset: at.offset })
-const toNote = (at: Place): NotePlace => ({ paragraph: noteParagraphOf(at.block), offset: at.offset })
+const sidesOf = ({ places, within }: { places?: number; within?: number }) => ({ ...(places !== undefined && { places }), ...(within !== undefined && { within }) })
+const toPlace = (at: NotePlace): Place => ({ ...sidesOf(at), block: -1 - at.paragraph, offset: at.offset })
+const toNote = (at: Place): NotePlace => ({ ...sidesOf(at), paragraph: noteParagraphOf(at.block), offset: at.offset })
 
 export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null) {
   const refused = () => showToast(t('notebooks.cannotEditHere'))

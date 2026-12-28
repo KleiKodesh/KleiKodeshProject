@@ -37,6 +37,55 @@ describe('a change of a paragraph and what another view typed there', () => {
     expect(moved).toBeGreaterThan(500)
   })
 
+  describe('among things that have a place and no letter: each as a character of the text', () => {
+    const THING = 'P', HELD = 'aPPbP'
+    /** A place among the characters as the counts tell it. */
+    const placeAt = (text: string, at: number) => {
+      const before = text.slice(0, at)
+      const letters = before.split(THING).join('')
+      return { offset: letters.length, places: before.length - before.replace(/P+$/, '').length }
+    }
+    const indexOf = (text: string, { offset, places = 0 }: { offset: number; places?: number }) => {
+      let at = 0
+      for (let left = offset; left > 0; at++) if (text[at] !== THING) left--
+      return at + places
+    }
+    const changes = (text: string) => {
+      const made: FastDocViewTextChange[] = []
+      for (let from = 0; from <= text.length; from++) for (let to = from; to <= text.length; to++) for (const typed of ['', 'x', 'xyz']) if (to > from || typed) {
+        const start = placeAt(text, from), end = placeAt(text, to)
+        made.push({ offset: start.offset, length: end.offset - start.offset, text: typed, placesBefore: start.places, endPlacesBefore: end.places })
+      }
+      return made
+    }
+    const endsIn = (text: string, change: FastDocViewTextChange) => [indexOf(text, { offset: change.offset, places: change.placesBefore }), indexOf(text, { offset: change.offset + change.length, places: change.endPlacesBefore })] as const
+    const made = (text: string, change: FastDocViewTextChange) => { const [from, to] = endsIn(text, change); return text.slice(0, from) + change.text + text.slice(to) }
+    const spliceOf = (change: FastDocViewTextChange): FastDocViewSplice => ({ first: 0, oldLast: 0, newLast: 0, textIn: () => change })
+
+    it("a caret moves as VS Code's tracked range moves", () => {
+      for (const change of changes(HELD)) for (let caret = 0; caret <= HELD.length; caret++) {
+        const [from, to] = endsIn(HELD, change), after = made(HELD, change)
+        const moved = followedPlace(spliceOf(change), { block: 0, ...placeAt(HELD, caret) })!
+        // (among what is replaced: somewhere in what came for it - a change does not tell how many things it takes)
+        if (caret > from && caret < to) {
+          expect(indexOf(after, moved)).toBeGreaterThanOrEqual(from)
+          expect(indexOf(after, moved)).toBeLessThanOrEqual(from + change.text.length)
+        } else expect(indexOf(after, moved), JSON.stringify({ caret, change })).toBe(nodeEndAfter(caret, from, to, change.text.length))
+      }
+    })
+    it('two changes come to one text, whichever is made first', () => {
+      let moved = 0
+      for (const first of changes(HELD)) for (const other of changes(HELD)) {
+        const then: FastDocViewTextChange = { ...other, text: other.text.toUpperCase() }
+        const thenMoved = movedTextChange(then, first), firstMoved = movedTextChange(first, then, true)
+        if (!thenMoved || !firstMoved) continue
+        moved++
+        expect(made(made(HELD, first), thenMoved), JSON.stringify({ first, then })).toBe(made(made(HELD, then), firstMoved))
+      }
+      expect(moved).toBeGreaterThan(500)
+    })
+  })
+
   it('a letter typed among its like is where the caret is', () => {
     expect(textChangeBetween('aaaa', 'aaaaa', 2)).toEqual({ offset: 1, length: 0, text: 'a' })
     expect(textChangeBetween('aaaa', 'aaaaa')).toEqual({ offset: 4, length: 0, text: 'a' })

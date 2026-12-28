@@ -53,7 +53,7 @@ export interface FastDocViewEditResult {
   headerStories?: number[] | null
   /** 'undo' / 'redo' of which headers are shown, or of a header's text: the body's caret stays, `caretBlock` is a block of the section it was made from */
   keepsCaret?: boolean
-  /** 'undo' / 'redo' of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset] (the same place twice: a caret) */
+  /** 'undo' / 'redo' of a header's or footer's text: what is selected in it now, [paragraph, offset, end paragraph, end offset, places before the start, before the end (FastDocViewEditPlaces)] (the same place twice: a caret) */
   storySelection?: number[] | null
   /** 'replacePlain': the range replaced holds no match any more (not searched again); false: it may */
   hasNoMatchLeft?: boolean
@@ -214,6 +214,8 @@ export type FastDocViewEditAction =
 /** An edit inside a note, a header or a footer: the body's own, its blocks counting its paragraphs from 0 (no lists, styles or tables). */
 export type FastDocViewNoteEdit =
   | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[] } & FastDocViewEditPlaces
+  /** one press beside a picture or the like, which stands with `placesBefore` of them before the caret; what has a letter is a 'replace' */
+  | { action: 'deleteBeside'; block: number; offset: number; placesBefore: number; backward: boolean }
   /** a field in place of [offset, endOffset): one character of the text after it; `fieldResult`: what it shows until it is counted */
   | { action: 'insertField'; block: number; offset: number; endBlock: number; endOffset: number; fieldCode: string; fieldResult: string } & FastDocViewEditPlaces
   | Extract<FastDocViewEditAction, { action: 'format' | 'paragraph' }>
