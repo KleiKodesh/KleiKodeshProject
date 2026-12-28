@@ -1424,6 +1424,8 @@ export const useTabStore = defineStore('tabs', () => {
 
     forgetClosedPageState(tab)
     showHomeWithoutRecording(tab)
+    // A tab that showed home already keeps its page: this tells it to focus its search field (HomePage).
+    tab.navNonce = nextNavNonce()
   }
 
 
