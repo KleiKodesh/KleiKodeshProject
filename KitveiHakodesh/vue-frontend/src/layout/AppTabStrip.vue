@@ -17,14 +17,18 @@ import {
 } from '@iconify-prerendered/vue-fluent'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useAppWindowKey } from '@/composables/appWindow'
+import { anyContextMenuOpen } from '@/composables/openContextMenus'
 import { activateStripTab, closeStripTab, openNewStripTab } from '@/composables/stripTabActions'
 import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { useTabStore, type Tab } from '@/stores/tabStore'
 import { useThemeStore } from '@/theme/themeStore'
 import { useCaptionArea } from '@/webview-host/captionArea'
+import AppTabHoverCard from './AppTabHoverCard.vue'
 import AppTabIcon from './AppTabIcon.vue'
 import AppTabList from './AppTabList.vue'
-import { toggleTabList } from './tabListSwitcher'
+import { tabListState, toggleTabList } from './tabListSwitcher'
+import { useTabHoverCard } from './useTabHoverCard'
+import { useTabPreviewCapture } from './tabPreviews'
 import { useStripTabDrag } from './useStripTabDrag'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useShortcutsStore } from '@/shortcuts/shortcutsStore'
@@ -55,8 +59,8 @@ function stripTitle(tab: Tab): string {
   return tab.route === '/search' && title.startsWith(prefix) ? title.slice(prefix.length) || title : title
 }
 
-/** "title · toc path": the tab's tooltip (the strip itself shows stripTitle). */
-function tooltipFor(tab: Tab): string {
+/** "title · toc path": the tab's name for screen readers (on screen: the hover card). */
+function accessibleName(tab: Tab): string {
   const title = catalogBookTitle(tab)
   return tab.tocPath ? `${title} · ${tab.tocPath}` : title
 }
@@ -69,6 +73,8 @@ const drag = useStripTabDrag({ windowKey, hostWindow, stripEl, tabsEl, tabs })
 
 function onTabPointerDown(event: PointerEvent, tab: Tab) {
   // Activate on press, like a browser strip; the middle button closes on release (auxclick).
+  hoverCard.update(null, 'event')
+  pressedTab = event.currentTarget as HTMLElement
   if (event.button !== 0) return
   activateStripTab(tab.id)
   drag.begin(event, tab)
@@ -92,6 +98,41 @@ function onNewTab() {
 function onTabList() {
   toggleTabList(windowKey)
 }
+
+// ── Hover card: the tab's title, place and picture (Chromium's tab hover card) ──
+
+const overlayOpen = () => anyContextMenuOpen.value || !!tabListState(windowKey)
+const hoverCard = useTabHoverCard({ hostWindow, tabsEl, tabElement, blocked: () => overlayOpen() || !!drag.draggingId.value })
+const previews = useTabPreviewCapture({ windowKey, hostWindow, stripEl, covered: () => hoverCard.phase.value !== 'none' || overlayOpen() })
+const hoverCardTab = computed(() => tabs.value.find((tab) => tab.id === hoverCard.cardTabId.value))
+
+// A press hides the card until the pointer really leaves the tab (tab.cc mouse_hovered_ stays true). The press also
+// captures the pointer for a drag, and letting go fires a leave and an enter though the pointer never left.
+let pressedTab: HTMLElement | null = null
+function isStillPressedTab(event: PointerEvent): boolean {
+  const box = pressedTab?.getBoundingClientRect()
+  if (box && event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom) return true
+  pressedTab = null
+  return false
+}
+function onTabsPointerLeave(event: PointerEvent) {
+  if (!isStillPressedTab(event)) hoverCard.update(null, 'hover')
+}
+function onTabPointerEnter(event: PointerEvent, tab: Tab) {
+  if (event.pointerType === 'touch' || event.buttons || isStillPressedTab(event)) return
+  // A tab shrinking away after its close is still under the pointer.
+  if (tabs.value.some((open) => open.id === tab.id)) hoverCard.update(tab.id, 'hover')
+}
+function onTabFocus(event: FocusEvent, tab: Tab) {
+  // Keyboard focus only: a click focuses the tab too.
+  if ((event.currentTarget as HTMLElement).matches(':focus-visible')) hoverCard.update(tab.id, 'focus')
+}
+function onTabBlur(event: FocusEvent) {
+  if (!tabsEl.value?.contains(event.relatedTarget as Node | null)) hoverCard.update(null, 'focus')
+}
+// tab_strip.cc: a switch, a tab opened / closed / moved and a new strip size all hide it.
+watch(activeId, () => hoverCard.update(null, 'selection'))
+watch(() => tabs.value.map((tab) => tab.id).join('|'), hoverCard.tabsMoved)
 
 // ── Right-click menu: pin, duplicate, split, new window, close (pinned tabs are spared by the group closes), reopen ──
 
@@ -136,6 +177,7 @@ const menuItems = computed<ContextMenuItem[]>(() => {
 })
 
 function onTabContextMenu(event: MouseEvent, tab: Tab) {
+  hoverCard.update(null, 'event')
   menuTabId.value = tab.id
   void menuRef.value?.show(event)
 }
@@ -193,8 +235,12 @@ function tabElement(id: string): HTMLElement | null {
 function revealActive() {
   if (activeId.value) tabElement(activeId.value)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
 }
-useEventListener(tabsEl, 'scroll', updateOverflow, { passive: true })
+useEventListener(tabsEl, 'scroll', () => {
+  hoverCard.scrolled()
+  updateOverflow()
+}, { passive: true })
 useResizeObserver(tabsEl, () => {
+  hoverCard.update(null, 'strip')
   updateOverflow()
   revealActive()
 })
@@ -258,7 +304,7 @@ const stripStyle = computed(() => ({
 
 <template>
   <!-- Fullscreen: the window shows no caption buttons (height 0) and no strip either. -->
-  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :class="{ compact }" :style="stripStyle">
+  <div v-if="captionArea.height > 0" ref="stripEl" class="app-tab-strip" :class="{ compact }" :style="stripStyle" @pointerenter="previews.capture">
     <!-- The open-tabs list sits at the strip's start, as in the old native strip. -->
     <div class="app-tab-strip-list-anchor">
       <button
@@ -273,7 +319,7 @@ const stripStyle = computed(() => ({
       <AppTabList :window-key="windowKey" :tabs="tabs" :active-id="activeId" />
     </div>
     <button v-if="overflowing" type="button" class="app-tab-strip-btn app-tab-strip-arrow" :disabled="!overflowStart" :title="t('layout.tabStrip.scrollToStart')" :aria-label="t('layout.tabStrip.scrollToStart')" @click="scrollTabs(-1)"><IconChevronRight16Regular v-if="isRtlStrip" /><IconChevronLeft16Regular v-else /></button>
-    <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel">
+    <div ref="tabsEl" class="app-tab-strip-tabs" role="tablist" @wheel="onWheel" @pointerleave="onTabsPointerLeave">
       <!-- Tabs slide aside on reorder, grow in when opened and shrink away when closed. -->
       <TransitionGroup name="app-tab" @after-enter="drag.sendLayout" @after-leave="drag.sendLayout">
       <div
@@ -285,9 +331,11 @@ const stripStyle = computed(() => ({
         :style="tab.id === drag.draggingId.value ? { '--drag-x': `${drag.dragX.value}px` } : undefined"
         role="tab"
         :aria-selected="tab.id === activeId"
-        :aria-label="tooltipFor(tab)"
+        :aria-label="accessibleName(tab)"
         :tabindex="tab.id === activeId ? 0 : -1"
-        :title="tooltipFor(tab)"
+        @pointerenter="onTabPointerEnter($event, tab)"
+        @focus="onTabFocus($event, tab)"
+        @blur="onTabBlur"
         @keydown="onTabKeydown($event, tab)"
         @pointerdown="onTabPointerDown($event, tab)"
         @auxclick="onTabAuxClick($event, tab)"
@@ -300,7 +348,7 @@ const stripStyle = computed(() => ({
           v-if="!tab.pinned"
           type="button"
           class="app-tab-strip-close"
-          :title="t('layout.tabStrip.closeTab')"
+          :aria-label="t('layout.tabStrip.closeTab')"
           @pointerdown.stop
           @click.stop="onCloseClick(tab)"
         >
@@ -317,6 +365,17 @@ const stripStyle = computed(() => ({
     <!-- The rest of the row is caption: it moves the window. -->
     <div class="app-tab-strip-fill" />
     <ContextMenu ref="menuRef" :items="menuItems" />
+    <AppTabHoverCard
+      v-if="hoverCardTab && hoverCard.phase.value !== 'none'"
+      :tab-id="hoverCardTab.id"
+      :title="catalogBookTitle(hoverCardTab)"
+      :place="hoverCardTab.tocPath"
+      :preview="hoverCardTab.id === activeId ? undefined : previews.of(hoverCardTab)"
+      :anchor="hoverCard.anchor.value"
+      :rtl="hoverCard.rtl.value"
+      :leaving="hoverCard.phase.value === 'leaving'"
+      :fade-in="hoverCard.fadeIn.value"
+    />
   </div>
 </template>
 

@@ -1604,6 +1604,21 @@ export async function getCaptionAreas(): Promise<CaptionArea[]> {
 }
 
 /**
+ * A small picture of part of an app window as it is drawn now, for the tab strip's hover card: `area` in
+ * fractions of the page, `width` x `height` the picture's own pixels. Null when the window cannot be captured.
+ */
+export async function captureTabPreview(
+  windowKey: string,
+  area: { x: number; y: number; w: number; h: number },
+  width: number,
+  height: number,
+): Promise<string | null> {
+  if (!hasNativeChromeTabs) return null
+  const reply = (await action('captureTabPreview', { windowKey, ...area, width, height })) as { image?: string } | null
+  return reply?.image || null
+}
+
+/**
  * Push the rasterized favicon set to the C# host, keyed by icon name. Sent once at
  * startup and again whenever the device pixel ratio changes, so the bitmaps match
  * the size the strip draws them at. Tab snapshots reference these by `iconKey`,
