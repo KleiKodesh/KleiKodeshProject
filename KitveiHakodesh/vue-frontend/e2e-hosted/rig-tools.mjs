@@ -12,6 +12,7 @@ import { runPdfUnsaved } from './pdf-unsaved-scenario.mjs'
 import { runFormatDrawing } from './format-drawing-scenario.mjs'
 import { runJoinAtKey } from './join-at-key-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
+import { runJustifiedBreak } from './justified-break-scenario.mjs'
 
 /** Each takes { page, check, waitFor, root, log, consoleErrors, serviceErrors, part }: `part` is the notebook's (notebook-parts.mjs), `connectAgain` pdf-unsaved's (`connector` below); on Linux also `localFileHost` (run-linux-rig.mjs). */
 export const EDITOR_SCENARIOS = {
@@ -24,6 +25,7 @@ export const EDITOR_SCENARIOS = {
   'format-drawing': runFormatDrawing,
   'join-at-key': runJoinAtKey,
   'find-expression': runFindExpression,
+  'justified-break': runJustifiedBreak,
 }
 
 /** The checks of one run: `results` fills as they end, `log` is told of each. */

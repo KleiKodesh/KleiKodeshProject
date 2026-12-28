@@ -305,6 +305,7 @@ internal static class NoAdminChecks
         int Pass()
         {
             global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+            entry.CloseWriter();   // the app's PDF thread closes it after the pass
             lock (entry.State) return entry.State.FilesToCheck;
         }
 
@@ -397,6 +398,7 @@ internal static class NoAdminChecks
             int before;
             lock (entry.State) before = entry.State.FilesIndexed;
             global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+            entry.CloseWriter();   // the app's PDF thread closes it after the pass
             lock (entry.State) return (entry.State.FilesToCheck, entry.State.FilesIndexed - before);
         }
         // the block the word's one hit opens at, and that block's text as the page reads it
@@ -457,7 +459,11 @@ internal static class NoAdminChecks
         using var engine = global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndex.Create(Path.Combine(indexDir, "engine"));
         var meta = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexMeta { Folder = folder };
         var entry = new global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexEntry(folder, indexDir, engine, meta);
-        void Pass() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+        void Pass()
+        {
+            global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPass.Run(entry, Array.Empty<string>(), () => { }, _ => true, CancellationToken.None);
+            entry.CloseWriter();   // the app's PDF thread closes it after the pass
+        }
         var set = new global::KitveiHakodesh.SeforimDbReading.SeforimDbFullTextSearch.UserSpaceIndexSet(new[] { engine });
         global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.Live Open() => global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexSearch.Live.Open(
             set, new[] { entry }, new[] { global::KitveiHakodesh.Core.UserSpace.UserSpaceFolderIndexPaths.EngineForm(folder) },

@@ -429,14 +429,20 @@ namespace KitveiHakodeshLib
         /// after all. NoAnswer: the page did not respond or is gone - the caller asks natively.
         /// No clock ever decides to close: the wait only decides when to ask the user instead.
         /// </summary>
-        private async Task<QuitAnswer> PageAskedAboutUnsavedPdfAsync()
+        private Task<QuitAnswer> PageAskedAboutUnsavedPdfAsync() => PageAskedAsync(_webView, "__khsAskUnsavedBeforeQuit");
+
+        /// <summary>The same for one window the page shows, asked by its own function (a popup: '__khsAskBeforeClose').</summary>
+        private async Task<QuitAnswer> PageAskedAsync(WebView2 view, string pageFunction)
         {
-            if (_pageGone || IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return QuitAnswer.NoAnswer;
+            if (_pageGone || IsDisposed || view.IsDisposed || view.CoreWebView2 == null) return QuitAnswer.NoAnswer;
             try
             {
-                Task<string> script = _webView.CoreWebView2.ExecuteScriptAsync(
-                    "typeof window.__khsAskUnsavedBeforeQuit==='function'?window.__khsAskUnsavedBeforeQuit():'none'");
-                Task first = await Task.WhenAny(script, Task.Delay(3000));
+                // A page that wakes up after the time no longer asks: the host did by then.
+                const int answerMs = 3000;
+                long until = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + answerMs;
+                Task<string> script = view.CoreWebView2.ExecuteScriptAsync(
+                    "Date.now()<" + until + "&&typeof window." + pageFunction + "==='function'?window." + pageFunction + "():'none'");
+                Task first = await Task.WhenAny(script, Task.Delay(answerMs));
                 if (first != script || script.Status != TaskStatus.RanToCompletion) return QuitAnswer.NoAnswer;
                 string result = script.Result;
                 if (result == "\"asked\"") return QuitAnswer.PageAsked;

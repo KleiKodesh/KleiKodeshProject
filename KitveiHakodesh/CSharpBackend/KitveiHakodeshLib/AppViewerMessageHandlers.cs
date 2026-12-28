@@ -194,6 +194,7 @@ namespace KitveiHakodeshLib
                         case "tabIcons": HandleTabIcons(root, id); break;
                         case "captionAreas": HandleCaptionAreas(id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
+                        case "swapWindowLayout": HandleSwapWindowLayout(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
                         // The home page history and the workspaces, for the taskbar jump list (desktop app only; a no-op elsewhere).
                         case "taskbarJumpList": HandleTaskbarJumpList(root, id); break;
