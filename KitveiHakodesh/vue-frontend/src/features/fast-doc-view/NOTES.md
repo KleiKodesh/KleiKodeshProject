@@ -87,6 +87,7 @@ looks there as that frame begins (webview-host/serviceReplyBuffer.ts).
 | Work | the size of the answer, copied once more |
 
 Real app, Windows, run 52240936513 (the trial, medians of 70 commands): 24 ms instead of 33.
+The first jump to a heading (Linux rig): 37 ms, 28 with its blocks read this way, 24-25 since the scroller mounts what the screen shows first (useWindowedScrollerWindow.ts `rowsOnScreen`).
 
 ## What a press of a held Enter costs here (2026-12-27)
 
