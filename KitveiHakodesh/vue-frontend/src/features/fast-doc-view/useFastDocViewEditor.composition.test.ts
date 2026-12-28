@@ -11,6 +11,7 @@ import { ServiceError } from '@/webview-host/serviceClient'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
+import { CELL_MARK } from '@/features/notebooks/notebookDomText'
 import { madeAs, replacedBy, textChangeBetween, withTextChange, type FastDocViewReplacedRange, type FastDocViewTextChange } from './fastDocViewTextChange'
 import type { FastDocViewSpliceListener } from './useFastDocViewDocument'
 
@@ -39,9 +40,10 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
   const count = ref(file.length)
   /** `gate`: the edits given to the session wait for it, one after the other, as behind a slow one, and the reads too; `editGate`: the edits alone; `refuses`: what the page drew already. */
   /** `takesField`: the next Backspace takes a field, no letter (the texts here show none). */
+  /** `cellsAt`: the last block is a table, and a "replace" in it is over its cells: it leaves them empty but for what is put in, here. */
   /** `scrolledAway`: rows not drawn; `drawnAs`: a paragraph's HTML, where it reads otherwise than its text (a field), which the service refuses for typing. */
   const scrolledAway = new Set<number>(), drawnAs = new Map<number, string>()
-  const state = { refuses: false, renumbers: false, mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null, takesField: false }
+  const state = { refuses: false, renumbers: false, mountsRows: true, isRenumbering: false, gate: null as Promise<void> | null, editGate: null as Promise<void> | null, takesField: false, cellsAt: null as number | null }
   const rootOf = (block: number) => host.querySelector<HTMLElement>(`[data-index="${block}"] p`)
   const drawRow = (block: number) => {
     if (scrolledAway.has(block)) return
@@ -152,7 +154,11 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       steps.push({ first: action.block, was: [text], now: 1, continues: !!(action as { continuesUndoStep?: boolean }).continuesUndoStep,
         caret: undoCaret(action.block, action.offset, action.block, action.offset + action.length, action.ofSelection) })
       file[action.block] = text.slice(0, action.offset) + action.text + text.slice(action.offset + action.length)
-      if (!drawn) splice(action.block, action.block, action.block, true, () => ({ offset: action.offset, length: action.length, text: action.text }))
+      if (!drawn) splice(action.block, action.block, action.block, true, () => [{ offset: action.offset, length: action.length, text: action.text }])
+    } else if (action.action === 'replace' && state.cellsAt !== null) {
+      file[action.block] = CELL_MARK.repeat(state.cellsAt) + action.lines.join('')
+      splice(action.block, action.block, action.block, true, () => null)
+      return { caretBlock: action.block, caretOffset: file[action.block]!.length, isOfCells: true }
     } else if (action.action === 'replace') {
       const lines = [...action.lines]
       steps.push({ first: action.block, was: file.slice(action.block, action.endBlock + 1), now: lines.length, continues: false, caret: undoCaret(action.block, action.offset, action.endBlock, action.endOffset, action.ofSelection) })
@@ -207,7 +213,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
   const fastDocument = {
-    blockAt: (block: number) => ({ kind: 'paragraph', html: drawnAs.has(block) ? `<p>${drawnAs.get(block)}</p>` : undefined, notes: host.querySelector(`[data-index="${block}"]`) }), isBlockFresh: () => true, blockCount: count,
+    blockAt: (block: number) => ({ kind: state.cellsAt !== null && block === file.length - 1 ? 'table' : 'paragraph', html: drawnAs.has(block) ? `<p>${drawnAs.get(block)}</p>` : undefined, notes: host.querySelector(`[data-index="${block}"]`) }), isBlockFresh: () => true, blockCount: count,
     drawLocally: vi.fn((first: number, last: number, blocks: unknown[]) => {
       count.value += blocks.length - (last - first + 1)
       splice(first, last, first + blocks.length - 1, true)
@@ -270,7 +276,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       steps.push({ first: block, was: [file[block]!], now: 1, continues: false, caret: undoCaret(block, offset, block, offset + length) })
       file[block] = typeof change === 'string' ? change : withTextChange(file[block]!, change)
       known.delete(block)
-      splice(block, block, block, false, () => typeof change === 'string' ? null : change, undefined, { first: inFile, oldLast: inFile, newLast: inFile })
+      splice(block, block, block, false, () => typeof change === 'string' ? null : [change], undefined, { first: inFile, oldLast: inFile, newLast: inFile })
       hooks!.beforeRedraw()
       if (state.mountsRows) draw()
     },
@@ -509,6 +515,24 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     await t.editor.flush()
     await vi.waitFor(() => expect(t.edits).toHaveLength(6))
     expect(t.file()).toEqual(['אwב', 'גד', 'x', 'הו', 'זyz'])
+  })
+
+  it('the page closes with cells of a table selected: the letters go one after another where the service put the first', async () => {
+    const t = setUp(['אב', `גד${CELL_MARK}הו${CELL_MARK}זח`])
+    t.state.cellsAt = 2
+    t.caretAt(0, 1)
+    t.send('insertParagraph')
+    t.send('insertText', 'x')
+    await Promise.resolve()
+    t.host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const text = t.rootOf(2)!.firstChild!
+    getSelection()!.setBaseAndExtent(text, 4, text, 1)      // (selected backwards)
+    document.dispatchEvent(new Event('selectionchange'))
+    t.send('insertText', 'y')
+    t.send('insertText', 'z')
+    await t.editor.flush()
+    await vi.waitFor(() => expect(t.file()).toEqual(['א', 'xב', `${CELL_MARK}${CELL_MARK}yz`]))
+    expect(t.edits.at(-2)).toMatchObject({ action: 'replace', block: 2, offset: 1, endBlock: 2, endOffset: 4, ofSelection: true, pointIsStart: true })
   })
 
   it('a cut that waits, then a click: its letters, moved by the keys before it, are taken out; the caret stays at the click', async () => {
@@ -1243,7 +1267,7 @@ describe('an IME that runs while something else is done', () => {
 
   it('an undo right after a letter and the first of a word: it takes the letter back, never the step before it', async () => {
     const t = setUp(['אב', '1234'])
-    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.editor.pasteContent(['קר'], undefined, [{ block: 0, offset: 2 }, { block: 0, offset: 2 }])
     await t.idle()
     t.caretAt(1, 2)
     typeKey(t, 'x')
@@ -1262,7 +1286,7 @@ describe('an IME that runs while something else is done', () => {
 
   it('the same with another view\'s edit before the word ends (live run 51685044387)', async () => {
     const t = setUp(['אב', '1234'])
-    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.editor.pasteContent(['קר'], undefined, [{ block: 0, offset: 2 }, { block: 0, offset: 2 }])
     await t.idle()
     t.caretAt(1, 2)
     typeKey(t, 'x')
@@ -1301,7 +1325,7 @@ describe('an IME that runs while something else is done', () => {
 
   it('undo pressed while a word is composed on its own: the word alone goes, no step before it is taken back', async () => {
     const t = setUp(['אב', '1234'])
-    await t.editor.pasteContent(['קר'], undefined, { block: 0, offset: 2 })
+    await t.editor.pasteContent(['קר'], undefined, [{ block: 0, offset: 2 }, { block: 0, offset: 2 }])
     await t.idle()
     t.caretAt(1, 2)
     t.ime.start()
@@ -2178,7 +2202,7 @@ describe('a word and what else goes on, one by one', () => {
     t.ime.start()
     t.ime.draws('נ')
     await t.editor.flush()
-    await t.editor.pasteContent(['p'], undefined, { block: 0, offset: 0 })
+    await t.editor.pasteContent(['p'], undefined, [{ block: 0, offset: 0 }, { block: 0, offset: 0 }])
     await soon(30)
     t.ime.end('נס')
     await t.idle()

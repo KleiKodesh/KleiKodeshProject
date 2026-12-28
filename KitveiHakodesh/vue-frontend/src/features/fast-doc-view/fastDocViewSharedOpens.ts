@@ -1,6 +1,6 @@
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import type { FastDocViewApi, FastDocViewBlocks, FastDocViewScanState, FastDocViewSection, FastDocViewSummary } from '@/webview-host/fastDocViewApi'
-import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
+import type { FastDocViewReplacedRange, FastDocViewTextChanges } from './fastDocViewTextChange'
 import { fastDocViewFileKey } from './fastDocViewFileKey'
 import { logged } from '@/utils/errorLog'
 
@@ -53,8 +53,8 @@ export type FastDocViewContentChange =
   /** `changedBlocks`: an edit in place (the count kept) - the blocks it really changed, [first, last] pairs ascending (bounded). */
   /** `replaced`: the one change over paragraphs the edit made (an Enter, a join, a replace), from `first` on: places in them go with their letters */
   /** `drawn`: changed blocks as the file draws them with this change in it (the edit's reply brought them): kept, not asked for again */
-  /** `textChange`: the edit changed no block's text ('none'), or that of the one block `first` alone, there (another view's typing and carets in it move with it). */
-  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean; textChange?: FastDocViewTextChange | 'none'; replaced?: FastDocViewReplacedRange; drawn?: FastDocViewBlocks }
+  /** `textChanges`: the edit changed no block's text ('none'), or that of the one block `first` alone, there (another view's typing and carets in it move with it). */
+  | { kind: 'blocks'; version: number; first: number; oldLast: number; newLast: number; origin?: unknown; madeBy?: unknown; notesChanged?: boolean | 'text'; reach?: PagedEditReach; changedBlocks?: readonly number[]; outlineKept?: boolean; textChanges?: FastDocViewTextChanges | 'none'; replaced?: FastDocViewReplacedRange; drawn?: FastDocViewBlocks }
   /** `origin` on 'all': a view's own drawn edit that came back as the whole content (a reopen, an edit with no block); `drawnShift`: the blocks it drew (+1 Enter, -1 join) */
   | { kind: 'all'; version: number; blockCount: number; notesChanged?: boolean | 'text'; origin?: unknown; madeBy?: unknown; drawnShift?: number }
   /** headers and footers, every block stays: those whose text changed (null: any may have); `othersShown`: the sections may show others too */

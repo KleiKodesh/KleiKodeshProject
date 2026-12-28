@@ -362,7 +362,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       const last = action.action === 'replace' ? action.endBlock : action.action === 'join' ? block + 1 : block
       const lines = action.action === 'split' ? 2 : action.action === 'replace' ? action.lines.length : 1
       const change = textChangeOf(action as never)
-      spliced(block, last, block + lines - 1, () => change ?? null, change ? undefined : replacedBy(action as never, joinedAt))
+      spliced(block, last, block + lines - 1, () => change && change !== 'none' ? [change] : change ?? null, change ? undefined : replacedBy(action as never, joinedAt))
       return { caretBlock: block, ...(asked.action === 'deleteBeside' && { deletedLength: 1 }) }
     })
   })

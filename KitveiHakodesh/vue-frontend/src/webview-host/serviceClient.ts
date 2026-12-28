@@ -180,7 +180,8 @@ function transformKeys(v: any, fn: (k: string) => string): any {
 }
 
 function encodeRequest(op: string, args: object): BodyInit {
-  const argsBytes = mpEncode(transformKeys(args ?? {}, upperFirst))
+  // (msgpack refuses past 100 levels of its own; 32 pasted tables in one another are over 200: fastDocViewPasteHtml.ts)
+  const argsBytes = mpEncode(transformKeys(args ?? {}, upperFirst), { maxDepth: 500 })
   // Copy to an exact-size ArrayBuffer: msgpack's Uint8Array may be a view into a larger
   // pooled buffer, and it types cleanly as a BodyInit for fetch.
   return mpEncode({ Op: op, Args: argsBytes }).slice().buffer

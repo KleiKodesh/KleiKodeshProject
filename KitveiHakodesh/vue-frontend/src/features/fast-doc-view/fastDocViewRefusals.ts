@@ -1,14 +1,14 @@
 import { isEditRefused } from '@/webview-host/notebooksApi'
 import { typedServiceError } from '@/webview-host/serviceClient'
-import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsNotDrawn, RefusedEdit } from './fastDocViewEditing'
+import { FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged, RefusedAsChanged, RefusedAsNotDrawn, RefusedEdit } from './fastDocViewEditing'
 
 type Translate = (key: string, named?: Record<string, unknown>) => string
 
 /** Why a place is not edited, as the page names it (DocxEditRefusal); any other is 'Other'. */
 const PLACE_REASONS = ['Field', 'TrackedChange', 'Style', 'StyleName', 'NotRectangle', 'TooManyColumns'] as const
-/** Why nothing is edited, whatever the place: the document, or what is looked for; each its own sentence. */
+/** Why nothing is edited, whatever the place: the document, what is looked for or what is pasted; each its own sentence. */
 const DOCUMENT_REASONS = new Map<unknown, string>([['ChangedOutside', 'changedOutside'], ['Indexing', 'indexing'], ['WaitingEdits', 'waitingEdits'], ['TooBig', 'tooBig'],
-  ['FindNotRead', 'findNotRead']])
+  ['FindNotRead', 'findNotRead'], ['TooMuchPasted', 'tooMuchPasted']])
 
 const reasonOf = (error: unknown): unknown => isEditRefused(error) ? typedServiceError(error)!.data.reason : undefined
 
@@ -36,6 +36,7 @@ export const isRefusal = (error: unknown) => error instanceof RefusedEdit || isE
 /** What the user is told when an edit was not made. */
 export function failureText(error: unknown, t: Translate): string {
   if (error instanceof FastDocViewTextChanged) return t('notebooks.textChanged')
+  if (error instanceof RefusedAsChanged) return t('notebooks.changedMeanwhile')
   if (error instanceof RefusedAsNotDrawn) return t('notebooks.notDrawnYet')
   const isPlace = isRefusal(error) || error instanceof FastDocViewPlaceOutsideParagraph
   return documentRefusal(error, t) ?? (isPlace ? t('notebooks.cannotEditHere') : error instanceof Error ? error.message : String(error))

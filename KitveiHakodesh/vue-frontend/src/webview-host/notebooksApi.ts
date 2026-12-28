@@ -22,6 +22,12 @@ export interface FastDocViewEditResult {
   /** 'undo' of an edit `ofSelection`, 'redo' of a format of one: the selection put back starts here and ends at the caret; none: a bare caret */
   selectionStartBlock?: number | null
   selectionStartOffset?: number | null
+  /** The edit was over cells of a table: the caret goes to `caretOffset` of `caretBlock`, not to the end of what was put in */
+  isOfCells?: boolean
+  /** An edit over cells, or over several paragraphs of one: what it did to the text of its table, one change for each cell in order, all by the text before it (FastDocViewTextChanges) */
+  textChanges?: { offset: number; length: number; text: string; isBehind?: boolean }[] | null
+  /** 'pasteTable': copied cells there was no column for */
+  cellsLeftOut?: number
   hasEdits: boolean
   canUndo: boolean
   canRedo: boolean
@@ -108,7 +114,7 @@ export const FAST_DOC_VIEW_CHANGED_OUTSIDE = 'FastDocViewChangedOutside'
  * The service's error when an edit, or a cut's check, was refused: `FastDocViewEditRefused:<reason>: detail`. The reason (data `reason`, FastDocView's DocxEditRefusal)
  * is the place's: Field (a field's code), TrackedChange (a tracked deletion), Style (a style the document lacks), StyleName (a name taken, or no style's name),
  * NotRectangle and TooManyColumns (table cells), Lists (a damaged numbering part), Other; or the document's, which takes no edit anywhere: ChangedOutside (a big file changed
- * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB). Data `block`: refusedBlock.
+ * on disk during edits; data `keptAt`: the journal they are kept in), Indexing, WaitingEdits (another version's unsaved edits), TooBig (2 GiB); or TooMuchPasted (text of too many lines over table cells). Data `block`: refusedBlock.
  */
 export const FAST_DOC_VIEW_EDIT_REFUSED = 'FastDocViewEditRefused'
 export const isEditRefused = (error: unknown) => typedServiceError(error)?.code === FAST_DOC_VIEW_EDIT_REFUSED
@@ -129,17 +135,22 @@ export type FastDocViewEditAction =
   /** steps: how many at once (a step picked in the undo list), one without it */
   | { action: 'undo' | 'redo'; steps?: number }
   /** continuesUndoStep: the typing goes on, one undo step takes this edit back with the ones before it */
-  /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo */
+  /** ofSelection ('replace', the formats and styles too): what it takes out or formats was selected, not beside a caret: its undo selects it again, and a format's redo. pointIsStart: its caret is its start; over a table's cells a delete and Enter leave the caret there */
   /** clearFormat: the new text has no direct run formatting (typed after "Clear character formatting" at a caret) */
   /** a run format's fields: the new text gets them in the same edit (Word's caret formatting: Bold pressed at a caret) */
-  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'text'; block: number; offset: number; length: number; text: string; continuesUndoStep?: boolean; clearFormat?: boolean; ofSelection?: boolean; pointIsStart?: boolean } & FastDocViewRunFormat)
   | { action: 'split'; block: number; offset: number }
   | { action: 'join'; block: number }
   /** Backspace (`backward`) or Delete with nothing selected: a field that is a range of text and ends / begins at `offset` goes, its text stays; else the character there, as long as the document says it is. `deletedLength` tells how much text went: 0 for such a field. */
   | { action: 'deleteBeside'; block: number; offset: number; backward: boolean }
   /** paste / typing over a selection: [block offset, endBlock endOffset) becomes `lines`, one paragraph each, one undo step */
+  /** isCut: a cut of every cell of a table takes the table (LibreOffice). isCell: the range is one cell, selected as a cell */
   /** paragraphs: a rich paste (Keep Source / Merge Formatting) - `lines` with each run's formatting and each pasted mark's style */
-  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean }
+  | { action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: string[]; paragraphs?: FastDocViewPastedParagraph[]; ofSelection?: boolean; pointIsStart?: boolean; isCut?: boolean; isCell?: boolean }
+  /** the cells a clipboard begins with, pasted in a table: over its cells from the place on, or over the selected ones (LibreOffice); one undo step. The result says what was left out and what is selected again */
+  | { action: 'pasteTable'; block: number; offset: number; endBlock: number; endOffset: number; table: FastDocViewPastedTable; ofSelection?: boolean; pointIsStart?: boolean }
+  /** a clipboard with a table in it, pasted over the range: paragraphs, and tables that stand as tables where the place is (LibreOffice); one undo step. The result says where the caret is */
+  | { action: 'pasteBlocks'; block: number; offset: number; endBlock: number; endOffset: number; blocks: FastDocViewPastedBlock[]; ofSelection?: boolean; pointIsStart?: boolean }
   /** Enter with a look chosen at the caret (Bold, then Enter): the new paragraph mark has it, at the paragraph's end what is typed next too */
   | ({ action: 'replace'; block: number; offset: number; endBlock: number; endOffset: number; lines: ['', '']; paragraphs?: undefined; clearFormat?: boolean } & FastDocViewRunFormat)
   /** run formatting over [block offset, endBlock endOffset), one undo step; a field left out is not touched */
@@ -148,20 +159,20 @@ export type FastDocViewEditAction =
    * Formatting" (the paragraphs the range touches reset to Normal too); toDocumentEnd: the selection goes on to the document's end
    * (Ctrl+A, Ctrl+Shift+End), its last paragraph mark included
    */
-  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'format'; block: number; offset: number; endBlock: number; endOffset: number; clearFormat?: boolean; resetParagraphs?: boolean; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewRunFormat)
   /** paragraph style on paragraphs block..endBlock (in a table: its cell paragraphs from offset to endOffset); styleId null = Normal */
   /** styleId: a notebook style id (Normal, Heading1-6: added when missing) or a document style's Word name (Home > Styles' gallery) */
-  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
+  | { action: 'style'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: FastDocViewParagraphStyleId | string | null }
   /** Home > Styles > Create a Style: a paragraph style `styleName` with the look of the text at `offset`, put on paragraphs block..endBlock, one undo step */
   /** the run format fields: a format pending at the caret, part of the look */
-  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'createStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleName: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** a style's right-click menu > Update to Match Selection: the style gets the look of the text at `offset` (and goes on block..endBlock); styleId as in 'style' */
-  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
+  | ({ action: 'updateStyle'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean; styleId: string; clearFormat?: boolean } & FastDocViewRunFormat)
   /** the user's own style (by its id) renamed / deleted, its paragraphs then in the default style; `block`: where the caret is */
   | { action: 'renameStyle'; block: number; styleId: string; styleName: string }
   | { action: 'deleteStyle'; block: number; styleId: string }
   /** Home > Paragraph / the Paragraph dialog: paragraph properties on paragraphs block..endBlock (a field left out is not touched), one undo step */
-  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
+  | ({ action: 'paragraph'; block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean; toDocumentEnd?: boolean } & FastDocViewParagraphFormat)
   /** Home > Sort: paragraphs block..endBlock in order of their text, one undo step */
   | { action: 'sortParagraphs'; block: number; endBlock: number; descending?: boolean }
   /**
@@ -294,6 +305,20 @@ export interface FastDocViewPastedParagraph {
   listKind?: 'bullet' | 'number'
   listLevel?: number
 }
+
+/**
+ * A copied table, or copied cells of one, its look (omitted: a new table's) as WordprocessingML: `properties` of the table (w:tblPr, its style by its name), of a row (w:trPr) and of a cell
+ * (w:tcPr); `widths` of its columns in twips; `styles`: the w:style elements of its style, for a document that lacks it. `before`: the columns left out before a row's first cell; `isCovered`: the cell above goes down over it, it holds nothing. */
+export interface FastDocViewPastedTable {
+  properties?: string
+  widths?: number[]
+  styles?: string[]
+  /** The rows' and cells' own properties, each once: `look` is its place here. */
+  looks?: string[]
+  rows: { before?: number; look?: number; cells: { span?: number; isCovered?: boolean; look?: number; content: FastDocViewPastedBlock[] }[] }[]
+}
+/** A paragraph in a pasted cell, or a table there. */
+export type FastDocViewPastedBlock = { paragraph: FastDocViewPastedParagraph } | { table: FastDocViewPastedTable }
 
 /** A paragraph style a paste brings: its Word name and what of its look differs from Normal's (twips, half-points, RRGGBB; alignment as w:jc). */
 export interface FastDocViewPastedStyle {
@@ -604,7 +629,7 @@ export async function fastDocViewSaveEdits(documentId: string, overwrite = false
  * `startsPastNested` - it starts after the one at `offset`; `endsPastNested` - it takes the one at `endOffset` (not told: only at the paragraph's end).
  * `cutOffset`, `cutEndOffset`: the text is asked for a cut, whose "replace" will have these offsets: refused where the edit would be, nothing is edited.
  */
-export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number }
+export interface FastDocViewSelectionSides { startsPastNested?: boolean; endsPastNested?: boolean; cutOffset?: number; cutEndOffset?: number; /** The range is one cell of a table, selected as a cell. */ isCell?: boolean }
 /** In a "replace": `offset`, the document's start with all that stands there; `endOffset`, its end (the service's DocxParagraphReplaceRange.DocumentEdge). */
 export const FAST_DOC_VIEW_DOCUMENT_EDGE = -1
 

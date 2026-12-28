@@ -13,7 +13,7 @@ import {
   type FastDocViewSection,
   type FastDocViewSummary,
 } from '@/webview-host/fastDocViewApi'
-import type { FastDocViewReplacedRange, FastDocViewTextChange } from './fastDocViewTextChange'
+import type { FastDocViewReplacedRange, FastDocViewTextChanges } from './fastDocViewTextChange'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './fastDocViewEditReach'
 import { isSameDrawing } from './fastDocViewFormatDrawing'
@@ -76,11 +76,11 @@ export interface FastDocViewDocumentOptions {
 
 /**
  * Told when a holder's change renumbered blocks [first, oldLast] to [first, newLast]. `textChangeIn`: what it did to the text of a
- * block in that range: 'none', the one change it made, or null (not known); `replaced`: the one change over paragraphs it was, where told.
+ * block in that range: 'none', the changes it made, or null (not known); `replaced`: the one change over paragraphs it was, where told.
  * `inFile`: the blocks by the file's numbers, which those two count by: the view's differ while edits it drew are not in the file yet.
  */
 export type FastDocViewSpliceListener = (first: number, oldLast: number, newLast: number, own: boolean,
-  textChangeIn?: (block: number) => FastDocViewTextChange | 'none' | null, replaced?: FastDocViewReplacedRange, inFile?: { first: number; oldLast: number; newLast: number }) => void
+  textChangeIn?: (block: number) => FastDocViewTextChanges | 'none' | null, replaced?: FastDocViewReplacedRange, inFile?: { first: number; oldLast: number; newLast: number }) => void
 
 /**
  * One open FastDocView document: open/close, the bounded block cache behind the
@@ -592,8 +592,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       const changed = change.oldLast === change.newLast ? change.changedBlocks : undefined
       const textChangeIn = (block: number) => {
         if (changed && !changed.some((from, k) => k % 2 === 0 && block >= from && block <= changed[k + 1]!)) return 'none'
-        if (change.textChange === 'none' && change.oldLast === change.newLast) return 'none'
-        return change.first === change.oldLast && change.first === change.newLast ? change.textChange ?? null : null
+        if (change.textChanges === 'none' && change.oldLast === change.newLast) return 'none'
+        return change.first === change.oldLast && change.first === change.newLast ? change.textChanges ?? null : null
       }
       for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin, textChangeIn, change.replaced, change)
       // before anybody asks: what the edit's reply brought drawn is had
@@ -615,7 +615,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    * that the file does not have. Told as made, and as taken back by somebody else since (`back`, on the text it left; none: what stands in those paragraphs has no known place, the rest does): what was drawn, typed and chosen after it
    * stands where that leaves it (onSpliced), after text put back at that place. The file, and so its version, is as it was.
    */
-  function takeBackDrawn(first: number, oldLast: number, newLast: number, back: { textChange: FastDocViewTextChange } | { replaced?: FastDocViewReplacedRange }): void {
+  function takeBackDrawn(first: number, oldLast: number, newLast: number, back: { textChanges: FastDocViewTextChanges } | { replaced?: FastDocViewReplacedRange }): void {
     if (!copy || !summary.value) return
     const { version } = copy.summary
     followContentChange(copy, { kind: 'blocks', version, first, oldLast, newLast, origin })

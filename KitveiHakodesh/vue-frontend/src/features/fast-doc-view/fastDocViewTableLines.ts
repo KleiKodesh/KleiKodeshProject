@@ -7,24 +7,10 @@
 import { domOffset, domPosition } from '@/features/notebooks/notebookDomText'
 import { caretBox, isSameLine, markLinePlace, nearestOnLine } from './fastDocViewCaretLines'
 import { nextCharLength, prevCharLength } from './fastDocViewGraphemes'
+import { awayFrom, cellOver, cellsIn, type Cell, type Row } from './fastDocViewTableGrid'
 
 const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6'
 const elementOf = (node: Node) => node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement
-
-/** Each row's cells by grid column (a merged cell stands in every row and column it covers; skipped columns stay empty). */
-function gridOf(table: HTMLTableElement): HTMLTableCellElement[][] {
-  const grid: HTMLTableCellElement[][] = [...table.rows].map(() => [])
-  for (const [row, { cells }] of [...table.rows].entries()) {
-    let column = 0
-    for (const cell of cells) {
-      while (grid[row]![column]) column++
-      for (let r = row; r < Math.min(grid.length, row + cell.rowSpan); r++)
-        for (let c = 0; c < cell.colSpan; c++) grid[r]![column + c] = cell
-      column += cell.colSpan
-    }
-  }
-  return grid
-}
 
 /** The text positions of a paragraph, a character (grapheme) at a time, from its start or its end. */
 function* positionsOf(paragraph: Element, fromEnd: boolean): Generator<[Node, number]> {
@@ -67,37 +53,21 @@ export type TableLineStep =
   | { to: 'native' }
   /** A paragraph of the same block, by the text offset of its start. */
   | { to: 'paragraph'; start: number }
+  /** Out of its cell, with a selection: over cells (useFastDocViewCellSelection.ts). */
+  | { to: 'cells' }
   /** Out of the block. */
   | { to: 'out' }
 
 const paragraphOfCell = (cell: Element, last: boolean) => [...cell.querySelectorAll(PARAGRAPHS)].at(last ? -1 : 0) ?? null
 
-/**
- * The cell of a grid row that is `distance` px from the start side of column `from`, of the columns the caret's cell covers
- * (`guess`: the column its share of that cell names, for a row with no widths: another page's, not drawn in this copy).
- */
-function cellAcross(row: HTMLTableCellElement[], from: number, distance: number, guess: number): HTMLTableCellElement | null {
-  const isGap = (cell: HTMLTableCellElement | undefined) => !cell || cell.classList.contains('grid-gap')
-  const isDrawn = row.some((cell) => cell?.offsetWidth > 0)
-  let column = isDrawn ? from : guess, left = isDrawn ? distance : 0
-  while (column + 1 < row.length && row[column] && left > row[column]!.offsetWidth) {
-    const cell = row[column]!
-    left -= cell.offsetWidth
-    while (column + 1 < row.length && row[column] === cell) column++
-  }
-  for (let away = 0; away < row.length + from; away++)
-    for (const at of [column - away, column + away]) if (!isGap(row[at])) return row[at]!
-  return null
-}
-
-/** Where Up / Down goes from a caret at (node, offset) of `root`, a table block's text root. `x`: the place across to keep. */
-export function tableLineStep(root: HTMLElement, node: Node, offset: number, down: boolean, x: number): TableLineStep {
+/** Where Up / Down goes from a caret at (node, offset) of `root`, a table block's text root. `x`: the place across to keep (LibreOffice goes from the middle of the cell left, trvlfrm.cxx lcl_UpDown; VS Code keeps the caret's own, cursor.ts leftoverVisibleColumns). */
+export function tableLineStep(root: HTMLElement, node: Node, offset: number, down: boolean, x: number, extend: boolean): TableLineStep {
   const paragraph = elementOf(node)?.closest(PARAGRAPHS)
   const box = caretBox(node, offset)
   if (!paragraph || !box || !root.contains(paragraph)) return { to: 'native' }
   if (!isOnEdgeLine(paragraph, box, down)) return { to: 'native' }
   const toParagraph = (to: Element): TableLineStep => ({ to: 'paragraph', start: domOffset(root, to, 0) })
-  let cell = paragraph.closest<HTMLTableCellElement>('td, th')
+  let cell = paragraph.closest<Cell>('td, th')
   let from: Element = paragraph
   while (cell && root.contains(cell)) {
     // another paragraph of the cell (a table in the cell: its first (last) row's cell under the caret)
@@ -107,39 +77,25 @@ export function tableLineStep(root: HTMLElement, node: Node, offset: number, dow
     if (next) {
       let nested = next.closest('table')
       while (nested && nested.parentElement?.closest('td, th') !== cell) nested = nested.parentElement?.closest('table') ?? null
+      if (nested && extend) return { to: 'cells' }
       if (nested && cell.contains(nested)) return toParagraph(edgeRowParagraph(nested, x, !down) ?? next)
       return toParagraph(next)
     }
+    if (extend) return { to: 'cells' }
     const table = cell.closest('table')
     if (!table) break
-    const grid = gridOf(table)
-    const row = (cell.parentElement as HTMLTableRowElement).rowIndex
-    const target = down ? row + cell.rowSpan : row - 1
-    if (target >= 0 && target < grid.length) {
-      const column = grid[row]!.indexOf(cell)
-      const cellBox = [...cell.getClientRects()].find((one) => x >= one.left - 2 && x <= one.right + 2) ?? cell.getClientRects()[0]!
-      const isRtl = table.ownerDocument.defaultView!.getComputedStyle(table).direction === 'rtl'
-      const distance = cell.colSpan === 1 ? 0 : isRtl ? cellBox.right - x : x - cellBox.left
-      const to = cellAcross(grid[target]!, column, distance, column + Math.min(cell.colSpan - 1, Math.max(0, Math.floor(distance / (cellBox.width || 1) * cell.colSpan))))
-      const into = to && paragraphOfCell(to, !down)
-      if (into) return toParagraph(into)
-      return { to: 'native' }
-    }
+    const to = cellOver(cell, down, x), into = to && paragraphOfCell(to, !down)
+    if (into) return toParagraph(into)
     from = table
-    cell = table.parentElement?.closest<HTMLTableCellElement>('td, th') ?? null
+    cell = table.parentElement?.closest<Cell>('td, th') ?? null
   }
   return { to: 'out' }
 }
 
 /** The paragraph a caret coming from outside `table` lands in: of the first (`last`: the last) row's cell at `x`. */
 export function edgeRowParagraph(table: HTMLTableElement, x: number, last: boolean): Element | null {
-  const row = gridOf(table).at(last ? -1 : 0)
-  const cells = [...new Set(row?.filter((cell) => cell && !cell.classList.contains('grid-gap')))]
-  const away = (cell: HTMLElement) => {
-    const box = cell.getBoundingClientRect()
-    return Math.max(box.left - x, x - box.right, 0)
-  }
-  const cell = cells.sort((a, b) => away(a) - away(b))[0]
+  const rows = table.querySelectorAll<Row>(':scope > tr, :scope > tbody > tr'), cells = rows.length ? cellsIn(rows[last ? rows.length - 1 : 0]!) : []
+  const cell = cells.length ? cells.reduce((best, one) => awayFrom(one, x) < awayFrom(best, x) ? one : best) : null
   return cell ? paragraphOfCell(cell, last) : null
 }
 

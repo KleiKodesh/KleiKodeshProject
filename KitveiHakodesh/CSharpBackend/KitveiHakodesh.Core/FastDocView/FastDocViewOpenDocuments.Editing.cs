@@ -53,6 +53,12 @@ public sealed class FastDocViewEditArgs
     /// <summary>The blocks [ShownFirst, ShownEnd) the page shows, by the numbering before the edit: those of them it changed come back drawn (<see cref="FastDocViewEditResult.Drawn"/>). None: none do.</summary>
     public int ShownFirst { get; set; }
     public int ShownEnd { get; set; }
+    /// <summary>With <see cref="OfSelection"/>: it was moved to its start, where its caret is. Over cells of a table a delete and Enter leave the caret there; an undo selects it again the same way round.</summary>
+    public bool PointIsStart { get; set; }
+    /// <summary>"replace": of a cut. Over every cell of a table it takes the table.</summary>
+    public bool IsCut { get; set; }
+    /// <summary>"replace": the range is one cell of a table, selected as a cell and not as its text.</summary>
+    public bool IsCell { get; set; }
     /// <summary>"undo" / "redo": how many steps at once (a step picked in the undo list); 0: one.</summary>
     public int Steps { get; set; }
     /// <summary>"replace": where the range ends.</summary>
@@ -62,6 +68,10 @@ public sealed class FastDocViewEditArgs
     public string[]? Lines { get; set; }
     /// <summary>"replace" as a rich paste (Keep Source / Merge Formatting): the lines' paragraphs with their runs' formatting and styles (their texts are <see cref="Lines"/>).</summary>
     public FastDocViewPastedParagraph[]? Paragraphs { get; set; }
+    /// <summary>"pasteTable": the cells the clipboard begins with, pasted in table <see cref="Block"/> from <see cref="Offset"/> to <see cref="EndOffset"/>.</summary>
+    public FastDocViewPastedTable? Table { get; set; }
+    /// <summary>"pasteBlocks": a clipboard with a table in it, over the range (<see cref="DocxPasteBlocks"/>).</summary>
+    public FastDocViewPastedBlock[]? Blocks { get; set; }
     /// <summary>"format": true / false sets it on / off, null leaves it (the page toggles from what the selection shows).</summary>
     public bool? Bold { get; set; }
     public bool? Italic { get; set; }
@@ -191,6 +201,49 @@ public sealed class FastDocViewPastedParagraph
     public FastDocViewPastedStyle? Style { get; set; }
     public string? ListKind { get; set; }
     public int ListLevel { get; set; }
+}
+
+/// <summary>A copied table, or copied cells of one (<see cref="DocxPastedTable"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedTable
+{
+    public FastDocViewPastedRow[] Rows { get; set; } = [];
+    /// <summary>Its look (<see cref="DocxPastedTable.Properties"/>): w:tblPr, its columns' widths and its style's definitions; null: a new table's.</summary>
+    public string? Properties { get; set; }
+    public int[]? Widths { get; set; }
+    public string[]? Styles { get; set; }
+    /// <summary>The rows' and cells' own properties, each once.</summary>
+    public string[]? Looks { get; set; }
+    internal string? LookOf(int? look) => look is { } at && at >= 0 && at < Looks?.Length ? Looks[at] : null;
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedRow
+{
+    /// <summary>The columns left out before its first cell.</summary>
+    public int Before { get; set; }
+    /// <summary>Its w:trPr: which of the table's <see cref="FastDocViewPastedTable.Looks"/>.</summary>
+    public int? Look { get; set; }
+    public FastDocViewPastedCell[] Cells { get; set; } = [];
+}
+
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedCell
+{
+    public int Span { get; set; } = 1;
+    /// <summary>The cell above goes down over it.</summary>
+    public bool IsCovered { get; set; }
+    /// <summary>Its w:tcPr: which of the table's <see cref="FastDocViewPastedTable.Looks"/>.</summary>
+    public int? Look { get; set; }
+    public FastDocViewPastedBlock[] Content { get; set; } = [];
+}
+
+/// <summary>A paragraph in a pasted cell, or a table there.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewPastedBlock
+{
+    public FastDocViewPastedParagraph? Paragraph { get; set; }
+    public FastDocViewPastedTable? Table { get; set; }
 }
 
 /// <summary>A paragraph style a paste brings: its Word name and what of its look differs from Normal's (twips, half-points, RRGGBB; <see cref="Alignment"/> as w:jc).</summary>
@@ -528,6 +581,12 @@ public sealed class FastDocViewEditResult
     /// <summary>"undo" of an edit <see cref="FastDocViewEditArgs.OfSelection"/>, or "redo" of a format: where the selection put back starts (it ends at the caret); null: a bare caret.</summary>
     public int? SelectionStartBlock { get; set; }
     public int? SelectionStartOffset { get; set; }
+    /// <summary>The edit was over cells of a table: the caret goes to <see cref="CaretOffset"/> of <see cref="CaretBlock"/>, not to the end of what was put in.</summary>
+    public bool IsOfCells { get; set; }
+    /// <summary>What an edit over cells, or over several paragraphs of one, did to the text of its table, a change for each cell (<see cref="DocxEditOutcome.TextChanges"/>); null: not told.</summary>
+    public FastDocViewCellsTextChange[]? TextChanges { get; set; }
+    /// <summary>"pasteTable": copied cells there was no column for.</summary>
+    public int CellsLeftOut { get; set; }
     public bool HasEdits { get; set; }
     public bool CanUndo { get; set; }
     public bool CanRedo { get; set; }
@@ -578,6 +637,17 @@ public sealed class FastDocViewEditResult
     public bool OutlineKept { get; set; }
     /// <summary>"insertNote": the new reference's place among the paragraph's note references (the note editor opens on it); else -1.</summary>
     public int NoteOrdinal { get; set; } = -1;
+}
+
+/// <summary>One change of a table's text (<see cref="DocxCellsTextChange"/>), counted by the text before the edit.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCellsTextChange
+{
+    public int Offset { get; set; }
+    public int Length { get; set; }
+    public string Text { get; set; } = "";
+    /// <summary>Rows put in after a cell: a caret at that cell's end stays in it.</summary>
+    public bool IsBehind { get; set; }
 }
 
 /// <summary>Blocks [First, OldLast] are [First, NewLast] now, and what else reads otherwise, by the numbering after it (<see cref="DocxBlocksChange"/>).</summary>
@@ -688,6 +758,8 @@ public sealed class FastDocViewSelectionTextArgs
     public bool StartsPastNested { get; set; }
     /// <summary>The selection takes such content at <see cref="EndOffset"/>; null: not told, taken at the paragraph's end only.</summary>
     public bool? EndsPastNested { get; set; }
+    /// <summary>The range is one cell of a table, selected as a cell and not as its text.</summary>
+    public bool IsCell { get; set; }
     /// <summary>The text is for a cut, whose "replace" will have these offsets: refused where that edit would be. Null: a copy.</summary>
     public int? CutOffset { get; set; }
     public int? CutEndOffset { get; set; }
@@ -879,7 +951,7 @@ public sealed partial class FastDocViewOpenDocuments
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
         },
-        args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection };
+        args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart };
 
     /// <summary>The end of an edit of whole paragraphs: int.MaxValue takes the last one whole, though the selection only comes to its start (an empty last line and Ctrl+A).</summary>
     private static int WholeEndOf(FastDocViewEditArgs args) => args.ToDocumentEnd ? int.MaxValue : args.EndOffset;
@@ -891,7 +963,7 @@ public sealed partial class FastDocViewOpenDocuments
         FirstLine = args.FirstLine, IndentSteps = args.IndentSteps, ListItemsOnly = args.ListItemsOnly, SpaceBefore = args.SpaceBefore, SpaceAfter = args.SpaceAfter,
         Line = args.Line, LineRule = args.LineRule, Shading = args.Shading, Borders = args.Borders, List = args.List,
         DeleteTextStart = args.DeleteTextStart, Toggle = args.Toggle,
-    }, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection };
+    }, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart };
 
     /// <summary>The live test's timing log (notebook-live.yml sets it): each edit's stages in the service, on the service's stderr.</summary>
     private static readonly bool LogsEditTimings = Environment.GetEnvironmentVariable("KH_EDIT_TIMINGS") == "1";
@@ -996,7 +1068,7 @@ public sealed partial class FastDocViewOpenDocuments
                     // (the Font group's run properties too: strike, sub/superscript, underline style, font)
                     DocxRunFormat? typedFormat = CaretFormatOf(args);
                     outlineKept = !docx.IsHeadingBlock(args.Block);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat) { OfSelection = args.OfSelection });
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceText(args.Offset, args.Length, args.Text ?? "", args.ContinuesUndoStep, args.ClearFormat, typedFormat) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
                     outlineKept = outlineKept && !docx.IsHeadingBlock(args.Block);
                     caret = args.Block;
                     break;
@@ -1004,28 +1076,32 @@ public sealed partial class FastDocViewOpenDocuments
                     string[] lines = args.Lines is { Length: > 0 } given ? given : [""];
                     if (args.Paragraphs is { Length: > 0 } pastedParagraphs)
                     {
-                        // the styles the paste brings, for a document that lacks them: each definition once, with its first paragraph
-                        // (the document has the style from then on)
-                        var brought = new Dictionary<string, FastDocViewPastedStyle>(StringComparer.OrdinalIgnoreCase);
-                        foreach (FastDocViewPastedParagraph paragraph in pastedParagraphs)
-                            if (paragraph is { StyleId: { } id, Style: { } look }) brought[id] = look;
-                        var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
-                            : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
-                        var pasted = Array.ConvertAll(pastedParagraphs, paragraph => new DocxPastedParagraph(
-                            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
-                                run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
-                                    ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
-                            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
-                            paragraph.ListKind, paragraph.ListLevel));
+                        DocxPastedParagraph[] pasted = Array.ConvertAll(pastedParagraphs, PastedAs(docx, pastedParagraphs));
                         lines = Array.ConvertAll(pasted, paragraph => paragraph.Text);
-                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted) { OfSelection = args.OfSelection });
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRangeFormatted(args.Offset, args.EndBlock, args.EndOffset, pasted) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    }
+                    // (LibreOffice swdtflvr.cxx SwTransferable::DeleteSelection)
+                    else if (args.IsCut && args.EndBlock == args.Block && docx.IsWholeTable(args.Block, args.Offset, args.EndOffset, args.IsCell))
+                    {
+                        outcome = docx.ApplyParagraphEdit(args.Block, new DocxTableEdit(args.Offset, args.EndOffset, DocxTableCommand.DeleteTable) { OfSelection = true, PointIsStart = args.PointIsStart }) with { IsOfCells = true };
+                        caret = outcome.CaretBlock;
+                        break;
                     }
                     // Enter with a look chosen at the caret (Bold, then Enter)
                     else if (lines is ["", ""] && args.EndBlock == args.Block && args.EndOffset == args.Offset && PendingLookOf(args) is { } chosen)
                         outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphEnter(args.Offset, chosen));
-                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines) { OfSelection = args.OfSelection });
+                    else outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphReplaceRange(args.Offset, args.EndBlock, args.EndOffset, lines) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
                     caret = args.Block + lines.Length - 1;
+                    break;
+                case "pasteTable":
+                    FastDocViewPastedTable table = args.Table ?? throw new ArgumentException("A paste of cells without them.", nameof(args));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxPasteTable(args.Offset, args.EndBlock, args.EndOffset, PastedTableOf(table, PastedAs(docx, ParagraphsOf(table)))) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    caret = args.Block;
+                    break;
+                case "pasteBlocks":
+                    FastDocViewPastedBlock[] blocks = args.Blocks is { Length: > 0 } sent ? sent : throw new ArgumentException("A paste of blocks without them.", nameof(args));
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxPasteBlocks(args.Offset, args.EndBlock, args.EndOffset, PastedBlocksOf(blocks, PastedAs(docx, ParagraphsOf(blocks)))) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
+                    caret = outcome.CaretBlock;
                     break;
                 case "format":
                     outcome = docx.ApplyParagraphEdit(args.Block, FormatEditOf(args));
@@ -1035,17 +1111,17 @@ public sealed partial class FastDocViewOpenDocuments
                     // found by its Word name (a localized Word gives built-in styles other ids); one of Word's own that the document
                     // has not is made as Word makes it, with the edit (FastDocView, DocxWindowedDocument.BuiltInStyles.cs)
                     string? styleName = Notebooks.NotebookTemplate.StyleName(args.StyleId);
-                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection });
+                    outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphSetStyle(args.EndBlock, styleName, null, args.Offset, WholeEndOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "createStyle":
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphCreateStyle(args.EndBlock, NewStyleNameOf(args), args.Offset, WholeEndOf(args),
-                        PendingLookOf(args)) { OfSelection = args.OfSelection });
+                        PendingLookOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "updateStyle":
                     outcome = docx.ApplyParagraphEdit(args.Block, new DocxParagraphUpdateStyle(args.EndBlock, Notebooks.NotebookTemplate.StyleName(args.StyleId)!, args.Offset, WholeEndOf(args),
-                        null, PendingLookOf(args)) { OfSelection = args.OfSelection });
+                        null, PendingLookOf(args)) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart });
                     caret = outcome.Changed ? args.Block : -1;
                     break;
                 case "renameStyle":
@@ -1215,10 +1291,12 @@ public sealed partial class FastDocViewOpenDocuments
             // why the page lays out a whole range after a Replace All (or its undo / redo, journal-replayed steps alike): no block list told
             if (replaceStep && told is [{ ChangedBlocks: null }, ..])
                 Console.Error.WriteLine($"[edit-timing] service {args.Action}: no changed blocks told ({(docx.BlockCount != countBefore ? $"paragraphs added or removed: {countBefore} -> {docx.BlockCount}" : args.Action is "undo" or "redo" ? $"the step holds no block list (it changed more than {DocxEditOutcome.MaxChangedBlockRanges} block ranges)" : $"more than {DocxEditOutcome.MaxChangedBlockRanges} changed block ranges")}): the page lays out the whole range");
+            bool isOfCells = undone is null && outcome.IsOfCells;
             return new FastDocViewEditResult
             {
-                BlockCount = docx.BlockCount, CaretBlock = caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset,
-                SelectionStartBlock = undone?.SelectedFrom?.Block, SelectionStartOffset = undone?.SelectedFrom?.Offset, HasEdits = docx.HasEdits,
+                BlockCount = docx.BlockCount, CaretBlock = isOfCells ? outcome.CaretBlock : caret, CaretOffset = undone?.Caret.Offset ?? outcome.CaretOffset, IsOfCells = isOfCells, CellsLeftOut = outcome.CellsLeftOut,
+                TextChanges = undone is null && outcome.TextChanges is { } ofCells ? Array.ConvertAll(ofCells, change => new FastDocViewCellsTextChange { Offset = change.Offset, Length = change.Length, Text = change.Text, IsBehind = change.IsBehind }) : null,
+                SelectionStartBlock = undone?.SelectedFrom?.Block ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.CaretBlock : null), SelectionStartOffset = undone?.SelectedFrom?.Offset ?? (isOfCells && outcome.SelectedFrom >= 0 ? outcome.SelectedFrom : null), HasEdits = docx.HasEdits,
                 CanUndo = docx.CanUndo, CanRedo = docx.CanRedo, Recovered = recovered, DroppedEdits = dropped,
                 UnformattedRuns = outcome.UnformattedRuns, SkippedTables = outcome.SkippedTables, Replaced = outcome.Replaced, HasNoMatchLeft = outcome.HasNoMatchLeft, Kept = outcome.Kept, LeftOutMatches = outcome.LeftOutMatches,
                 BlocksChanged = Array.ConvertAll(told, FastDocViewBlocksChange.Of),
@@ -1671,7 +1749,7 @@ public sealed partial class FastDocViewOpenDocuments
         {
             DocxWindowedDocument docx = Editable(document);
             if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to);
-            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested);
+            return docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested, args.IsCell);
         }));
 
     /// <summary>
@@ -1679,7 +1757,38 @@ public sealed partial class FastDocViewOpenDocuments
     /// formatting inline (<see cref="DocxWindowedDocument.SelectionHtml"/>), read in windows of blocks.
     /// </summary>
     public string SelectionHtml(FastDocViewSelectionTextArgs args) =>
-        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested)));
+        Refusable(() => Use(args.DocumentId, document => Editable(document).SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.StartsPastNested, args.EndsPastNested, args.IsCell)));
+
+    /// <summary>
+    /// What makes the document's paragraphs of a paste's. The styles it brings, for a document that lacks them: each definition once, with its first paragraph (the document has the style
+    /// from then on).
+    /// </summary>
+    private static Converter<FastDocViewPastedParagraph, DocxPastedParagraph> PastedAs(DocxWindowedDocument docx, IEnumerable<FastDocViewPastedParagraph> paragraphs)
+    {
+        var brought = new Dictionary<string, FastDocViewPastedStyle>(StringComparer.OrdinalIgnoreCase);
+        foreach (FastDocViewPastedParagraph paragraph in paragraphs)
+            if (paragraph is { StyleId: { } id, Style: { } look }) brought[id] = look;
+        var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
+            : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
+        return paragraph => new DocxPastedParagraph(
+            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
+                run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
+                    ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
+            paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
+            paragraph.ListKind, paragraph.ListLevel);
+    }
+
+    private static IEnumerable<FastDocViewPastedParagraph> ParagraphsOf(FastDocViewPastedTable table) => table.Rows.SelectMany(row => row.Cells).SelectMany(cell => ParagraphsOf(cell.Content));
+    private static IEnumerable<FastDocViewPastedParagraph> ParagraphsOf(FastDocViewPastedBlock[] blocks) =>
+        blocks.SelectMany(block => block.Table is { } inner ? ParagraphsOf(inner) : block.Paragraph is { } paragraph ? [paragraph] : []);
+
+    private static DocxPastedTable PastedTableOf(FastDocViewPastedTable table, Converter<FastDocViewPastedParagraph, DocxPastedParagraph> paragraphOf) =>
+        new(Array.ConvertAll(table.Rows, row => new DocxPastedRow(Array.ConvertAll(row.Cells, cell => new DocxPastedCell(PastedBlocksOf(cell.Content, paragraphOf), cell.Span, cell.IsCovered) { Properties = table.LookOf(cell.Look) }), row.Before)
+            { Properties = table.LookOf(row.Look) })) { Properties = table.Properties, Widths = table.Widths, Styles = table.Styles };
+
+    private static DocxPastedBlock[] PastedBlocksOf(FastDocViewPastedBlock[] blocks, Converter<FastDocViewPastedParagraph, DocxPastedParagraph> paragraphOf) => Array.ConvertAll(blocks, block => new DocxPastedBlock(
+        block.Paragraph is { } paragraph ? paragraphOf(paragraph) : null, block.Table is { } inner ? PastedTableOf(inner, paragraphOf) : null));
 
     private static DocxWindowedDocument Editable(IWordWindowedDocument document) =>
         document as DocxWindowedDocument ?? throw new DocxEditRefusedException("Only .docx documents are edited.");

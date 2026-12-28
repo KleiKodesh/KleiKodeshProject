@@ -57,9 +57,24 @@ describe("another view's edit made before an edit that waits its turn", () => {
     noted.mockImplementationOnce(() => { isMoved = true })
     const first = notebook.edit({ action: 'text', block: 3, offset: 0, length: 0, text: 'abc' }, undefined, {})
     await Promise.all([first, notebook.edit(typed, { text: '1234x', origin: {} }, {}, () => isMoved ? { ...typed, offset: 7 } : typed)])
-    expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, textChange: { offset: 0, length: 0, text: 'abc' } })
+    expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, textChanges: [{ offset: 0, length: 0, text: 'abc' }] })
     expect(edit.mock.calls.filter(([, action]) => action.action === 'text').map(([, action]) => [action.action, action.offset])).toEqual([['text', 0], ['text', 7]])
     expect(notebook.knownText(3)).toBeUndefined()      // the text it was sent with lacks the other view's
+    await notebook.close()
+  })
+  it('over cells: told cell by cell, as the file says, not as the action does', async () => {
+    const notebook = useNotebookDocument(), textChanges = [{ offset: 0, length: 2, text: '' }, { offset: 6, length: 2, text: '' }]
+    edit.mockImplementation(answered)
+    await notebook.load({ folder: '', categoryPath: [], title: 'x', filePath: 'cells.docx' })
+    noted.mockClear()
+    edit.mockImplementationOnce(async (id, action) => ({ ...await answered(id, action), isOfCells: true, textChanges }))
+    await notebook.edit({ action: 'text', block: 3, offset: 0, length: 6, text: '', ofSelection: true }, undefined, {})
+    expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, textChanges })
+    // a table pasted over them
+    noted.mockClear()
+    edit.mockImplementationOnce(async (id, action) => ({ ...await answered(id, action), isOfCells: true, textChanges, blocksChanged: [{ first: 3, oldLast: 3, newLast: 3, isWhole: false }] }))
+    await notebook.edit({ action: 'pasteTable', block: 3, offset: 0, endBlock: 3, endOffset: 6, table: { rows: [], widths: [] } as never }, undefined, {})
+    expect(noted.mock.calls[0]![0]).toMatchObject({ kind: 'blocks', first: 3, oldLast: 3, newLast: 3, textChanges })
     await notebook.close()
   })
   for (const [what, others, read, isMade] of [
