@@ -9,6 +9,8 @@
 // Reading on the pages is the lines view's own (useBookViewTextInteractions + BookViewTextOverlays): select, copy,
 // highlights, notes, tooltips, the context menu, export. Each page line is a `[data-index]` row holding a `.line`, as they expect.
 // The page index is saved per book (bookPageLayoutStore); bookmarks and notes land on their exact word (usePagesBookmarkPoint).
+import type { LinkPassage } from '@/utils/appDeepLink'
+import { claimPassageLanding, flashPassage } from '../lines/linkPassage'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
 import type { PagedDocumentSource, PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
@@ -75,6 +77,8 @@ const props = defineProps<{
   readLines: (start: number, end: number) => Promise<LineItem[]>
   bookProtection?: BookProtection | null
   noteToolArmed?: boolean
+  /** The exact text a link opened: landed on, and lit briefly. */
+  openPassage?: LinkPassage
   searchHighlightLineIndex?: number
   searchHighlightTerms?: string[]
   getActiveTocEntry?: (lineIndex: number) => TocEntry | null
@@ -195,6 +199,7 @@ const interactions = useBookViewTextInteractions({
   searchHighlightTerms: () => props.searchHighlightTerms,
   getActiveTocEntry: props.getActiveTocEntry,
   getTocPath: props.getTocPath,
+  currentTocPath: () => tabStore.activeTab.tocPath,
   onCtrlF: () => emit('ctrl-f'),
   onCreateBookmark: () => emit('createBookmark'),
   onShowCommentator: (lineId, commentaryBookId) => emit('showCommentator', lineId, commentaryBookId),
@@ -203,7 +208,7 @@ const interactions = useBookViewTextInteractions({
   onAnnotationsChanged: () => { annotationsRevision.value++ },
 })
 
-const { lineContent, forgetLines } = useBookViewLineRenderer(settingsStore, cleanTextFlags, () => ({
+const { lineContent, forgetLines, withOpenPassage } = useBookViewLineRenderer(settingsStore, cleanTextFlags, () => ({
   activeVersionId: props.activeVersionId,
   getHighlightsForLine: interactions.getHighlightsForLine,
   getNotesForLine: interactions.getNotesForLine,
@@ -265,6 +270,8 @@ async function renderLines(first: number, count: number) {
       if (row.lineIndex < first) continue                                    // the line before, read for the paragraph only
       let content = lineContent(row.content, row.lineIndex, row.id)
       if (textLayout.value.openingWord && startsParagraph) content = wrapOpeningWord(content, hostDocument)
+      // after the opening word, which is found inside one text node: a passage may start or end inside it
+      if (props.openPassage && props.activeVersionId == null) content = withOpenPassage(content, row.content, row.lineIndex, props.openPassage)
       // Paragraph view: a line that runs on is an inline block (the paging engine flows a run of them as one paragraph); the
       // space after it parts it from the next line, outside the line's own text
       const keepNext = (headingSet.value.has(row.lineIndex) ? ' data-keep-next' : '') + columnSpanAttribute(textLayout.value, row.content)
@@ -361,6 +368,18 @@ const bookmarkPoint = usePagesBookmarkPoint({
   jumpToLine: (lineIndex) => host.value?.jumpToBlock(lineIndex),
   revealRect: (rect) => host.value?.revealRect(rect),
 })
+
+let stopPassageFlash: (() => void) | null = null
+onBeforeUnmount(() => stopPassageFlash?.())
+// A link's exact text: its line opens at the top of the view, then the text itself, lit briefly, once its page is drawn.
+if (props.openPassage && props.initialLineIndex === props.openPassage.index && claimPassageLanding(props.openPassage)) {
+  const { index } = props.openPassage
+  const stop = watch(pagesElement, (element) => {
+    if (!element) return
+    stop()
+    void bookmarkPoint.scrollToLinkPassage(index).then(() => { stopPassageFlash = flashPassage(element) })
+  }, { flush: 'post' })
+}
 
 function lineIndexOfId(lineId: number, lineIndex?: number): number | undefined {
   return lineIndex ?? props.lines.indexOfId(lineId)

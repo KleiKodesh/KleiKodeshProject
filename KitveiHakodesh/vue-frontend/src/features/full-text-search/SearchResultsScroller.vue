@@ -118,32 +118,14 @@ function revealResult(index: number) {
   scroller()?.revealIndex(index, { landMounted: true })
 }
 
-const { activeIndex, onKeydown: moveHighlight } = useInputListNavigation({
+// `onKeydown` takes a keydown aimed at the results (from the field or the page's window handler).
+const { activeIndex, onKeydown } = useInputListNavigation({
   getCount: () => props.count,
   onActivate: (index, openInNewTab) => { activeIndex.value = index; emit('activate', index, openInNewTab) },
   scrollIntoView: revealResult,
+  // This list is a page the reader scrolls: the keys enter at the row they are LOOKING at.
+  getFirstVisible: () => scroller()?.readFirstVisible(0, true)?.index,
 })
-
-const ENTERING_KEYS = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp']
-
-/**
- * A keydown aimed at the results (from the field or the page's window handler). True when consumed.
- * A movement key with nothing highlighted enters at the row the reader is LOOKING at, not the top - this
- * list is a page they scroll. At the top of the list the shared rule stands.
- */
-function onKeydown(event: KeyboardEvent): boolean {
-  const isEnteringKey = ENTERING_KEYS.includes(event.code) && !event.ctrlKey && !event.metaKey && !event.altKey
-  if (isEnteringKey && activeIndex.value < 0) {
-    const firstVisible = scroller()?.readFirstVisible(0, true)?.index
-    if (firstVisible) {
-      event.preventDefault()
-      activeIndex.value = firstVisible
-      revealResult(firstVisible)
-      return true
-    }
-  }
-  return moveHighlight(event)
-}
 
 /** A rebuilt list addresses different results under the same indexes: the old highlight would point at an unrelated row. */
 watch(() => props.generation, () => { activeIndex.value = -1 })

@@ -302,7 +302,7 @@ function collapseAttrs(key: FastDocToolbarKey) {
 const overflowButtonEl = ref<HTMLElement | null>(null)
 const readAloudTitle = computed(() => `${t('bookView.toolbar.readAloud')}\n${t('bookView.toolbar.readAloudHint')}`)
 const cleanTextRef = ref<InstanceType<typeof BookViewCleanTextCombo> | null>(null)
-/** Ctrl+D: opens the clean-text options dropdown. */
+/** Ctrl+Shift+D: opens the clean-text options dropdown. */
 defineExpose({
   // The combo on the bar opens its dropdown; collapsed into "more" (narrow bar), that menu opens instead.
   openCleanText: () => {
@@ -676,7 +676,7 @@ const moreItems = computed<ContextMenuItem[]>(() => {
       >
         <IconEdit20Regular />
       </ConversionActionButton>
-      <!-- the book view's clean-text combo (Ctrl+D): the same global setting and options dropdown; last on the docked bar, beside "more" -->
+      <!-- the book view's clean-text combo (Ctrl+Shift+D): the same global setting and options dropdown; last on the docked bar, beside "more" -->
       <BookViewCleanTextCombo ref="cleanTextRef" v-bind="collapseAttrs('clean-text')" class="dropdown-host" />
       <button
         v-if="readAloudSupported"

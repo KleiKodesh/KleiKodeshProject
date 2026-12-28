@@ -72,6 +72,22 @@ html[data-fixed-line-height='true'] .reading-column-line font {
   background: rgba(255, 165, 0, 0.9);
   color: #000;
 }
+/* The exact text a link opened (linkPassage.ts): lit briefly, as a linked line is (.line.flash-open). */
+[data-link-passage-flash] .link-passage {
+  border-radius: 2px;
+  animation: link-passage-flash 3.5s cubic-bezier(0.33, 0, 0.2, 1);
+}
+@keyframes link-passage-flash {
+  0%   { background: rgba(255, 190, 90, 0); }
+  12%  { background: rgba(255, 190, 90, 0.45); }
+  40%  { background: rgba(255, 190, 90, 0.45); }
+  60%  { background: rgba(255, 196, 105, 0.32); }
+  78%  { background: rgba(255, 205, 125, 0.18); }
+  100% { background: rgba(255, 215, 150, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-link-passage-flash] .link-passage { animation-duration: 1.5s; }
+}
 /* The word being read aloud (readAloudWordMark.ts). */
 .reading-column-line mark.kh-read-aloud {
   background: color-mix(in srgb, var(--accent-color) 30%, transparent);

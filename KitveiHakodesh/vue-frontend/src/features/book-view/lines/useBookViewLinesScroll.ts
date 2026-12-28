@@ -1,42 +1,30 @@
-import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-﻿/**
+/**
  * Manages scroll position for the book view lines scroller (a WindowedScroller).
  *
- * Scroll save: captureScrollPos reads the first visible row and the pixel offset
+ * Position: captureScrollPos reads the first visible row and the pixel offset
  * into it straight from the DOM — the scroller mounts real rows, so there is no
  * estimated position to mistrust.
  *
  * Scroll restore: there is no restore STEP. A windowed scroller shows "the rows from
  * index N", and N is an argument of its creation — the saved line (or a requested
  * one) is simply the row the scroller is created with (`initialIndex` /
- * `initialOffsetPx`, passed by BookViewLinesContent). BookViewPage creates this pane
+ * `initialOffsetPx`, passed by BookViewLinesBase). BookViewPage creates this pane
  * only once the saved position has been read, so the start row is final at setup.
  * Never add code here that opens at the top and moves to the saved line afterwards,
  * waits for a position to arrive, or guards a late move against reader input: that
- * is the virtualizer model this pane left behind. This composable only holds the
- * position save until the first window is on screen (then the scroller's isLanding()
+ * is the virtualizer model this pane left behind. This composable saves nothing (the main
+ * text's save is useBookViewLinesSave): it holds the save until the first window is on screen (then the scroller's isLanding()
  * holds it through its own landings) and runs what needs the rows in
  * the DOM (focus, the keyboard caret, the search mark, the deep-link flash).
  */
-import { watch, onBeforeUnmount } from 'vue'
-import { watchDebounced } from '@vueuse/core'
-import type { Ref } from 'vue'
-import { registerPositionCapture } from '@/webview-host/persistenceFlush'
-import { peekBookViewState } from '@/stores/tabStatePersistence'
+import { onBeforeUnmount } from 'vue'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import type { LinkPassage } from '@/utils/appDeepLink'
 import type { WindowedScrollerApi } from 'vue-windowed-scroller'
 import { SCROLL_LANDING_GAP_PX, SEARCH_BAR_INSET_PX } from './useBookViewLinesNavigation'
 import { placeCaretAtViewportStart } from './lineCaret'
+import { claimPassageLanding, FLASH_DURATION_MS, flashPassage, LINK_PASSAGE_CLASS } from './linkPassage'
 import { SEARCH_LANDING_CLASS } from './useBookViewLineRenderer'
-import { COMMENTARY_SLOTS } from '../bookViewTypes'
-import type {
-  CommentaryPanelLiveStates,
-  CommentaryPanelPersistStates,
-  CommentaryTreeState,
-  CommentaryTreeStatePersist,
-  TocPersistState,
-} from '../bookViewTypes'
-import type { useTabStore } from '@/stores/tabStore'
-import type { useBookViewStore } from '@/stores/bookViewStore'
 
 // ── Props shape accepted by this composable ───────────────────────────────────
 
@@ -45,26 +33,11 @@ export interface BookViewLinesScrollProps {
   initialScrollIndex?: number
   initialScrollOffset?: number
   flashLineOnOpen?: boolean
+  /** The exact text a link opened: landed on and lit once. */
+  openPassage?: LinkPassage
   searchHighlightLineIndex?: number
   /** True when EITHER commentary panel is open. */
   commentaryVisible?: boolean
-  /**
-   * Both commentary panels' persistable state, read at save time.
-   *
-   * A getter rather than eight pass-through props: this composable owns none of it
-   * and only ferries it to IDB alongside the scroll position it does own. The
-   * panels themselves own it - see useCommentaryPanelSlot.
-   */
-  commentaryPersistState?: () => CommentaryPanelLiveStates
-  /** The TOC panel's state, read at save time like the commentary panels'. */
-  tocPersistState?: () => TocPersistState
-  /** The side panel is open: saved as soon as it opens or closes. */
-  tocVisible?: boolean
-  /**
-   * The alternate version the text is being read in, by versionTitle — read at save
-   * time like the panels above. null = the book's merged text.
-   */
-  versionPersistState?: () => string | null
   /**
    * The alternate version being rendered, or null for the merged text. Part of the
    * line renderer's cache key — a swap changes a line's text while its index and id
@@ -75,32 +48,21 @@ export interface BookViewLinesScrollProps {
   searchBarVisible?: boolean
 }
 
-export interface BookViewLinesScrollStoreRefs {
-  tabStore: ReturnType<typeof useTabStore>
-  bookViewStore: ReturnType<typeof useBookViewStore>
-  zoom: Ref<number>
-  tabId: string
-  bookId: number
-}
-
-/** Matches the `.flash-open` animation in BookViewLinesContent.vue. */
-const FLASH_DURATION_MS = 3600
-
 // ── Composable ────────────────────────────────────────────────────────────────
 
 export function useBookViewLinesScroll(
   scroller: () => WindowedScrollerApi | null,
   props: BookViewLinesScrollProps,
-  storeRefs: BookViewLinesScrollStoreRefs,
   emit: (
     event: 'scrolled',
     firstVisible: number,
     firstFull: number,
     isUserScroll: boolean,
   ) => void,
+  /** Whether the view takes the keyboard focus when it opens (the main text does). */
+  takesFocusOnOpen: () => boolean = () => true,
 ) {
   const hostWindow = useHostWindow()
-  const { tabStore, bookViewStore, zoom, tabId, bookId } = storeRefs
 
   // ── Scroll capture ──────────────────────────────────────────────────────────
 
@@ -144,11 +106,13 @@ export function useBookViewLinesScroll(
 
   let openingFollowUpsCancelled = false
   let flashTimer: number | null = null
+  let stopPassageFlash: (() => void) | null = null
 
   /** Ends the opening's follow-ups: a jump elsewhere supersedes them, and an unmount must leave nothing behind. */
   function cancelOpeningFollowUps() {
     openingFollowUpsCancelled = true
     isAwaitingFirstWindow = false
+    stopPassageFlash?.()
     if (flashTimer != null) { clearTimeout(flashTimer); flashTimer = null }
   }
 
@@ -159,14 +123,18 @@ export function useBookViewLinesScroll(
    * scroller's nudge: part of the opening landing, not the reader.
    */
   function centreOnSearchSpot() {
-    const element = scroller()?.scrollerElement
     const hitRow = props.searchHighlightLineIndex != null
       ? scroller()?.rowElement(props.searchHighlightLineIndex)
       : null
-    const spot = hitRow?.querySelector(`.${SEARCH_LANDING_CLASS}`) ?? hitRow?.querySelector('mark.search-match')
+    centreOn(hitRow?.querySelector(`.${SEARCH_LANDING_CLASS}`) ?? hitRow?.querySelector('mark.search-match'))
+  }
+
+  function centreOn(spot: Element | null | undefined) {
+    const element = scroller()?.scrollerElement
     if (!element || !spot) return
     const viewportRect = element.getBoundingClientRect()
-    const spotRect = spot.getBoundingClientRect()
+    // The first line of it: a link's text can be taller than the view, and is read from its start.
+    const spotRect = spot.getClientRects()[0] ?? spot.getBoundingClientRect()
     scroller()?.nudge(
       (spotRect.top + spotRect.height / 2) - (viewportRect.top + viewportRect.height / 2),
     )
@@ -184,7 +152,7 @@ export function useBookViewLinesScroll(
     const active = hostWindow.document.activeElement as HTMLElement | null
     const isTypingElsewhere = !!active && !element?.contains(active) &&
       (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
-    const takeFocus = !!element && !isTypingElsewhere
+    const takeFocus = !!element && !isTypingElsewhere && takesFocusOnOpen()
     if (takeFocus) element?.focus({ preventScroll: true })
     // Focus says which element the keys reach; it does not say where in the text they
     // start from. Caret browsing (F7) moves the DOCUMENT's caret, and without one in
@@ -200,7 +168,13 @@ export function useBookViewLinesScroll(
     // Deep-link open (otzaria:// / zayit://): momentarily flash the target line's
     // background so the user sees where the link landed. One-shot; the class is
     // removed imperatively after the animation.
-    if (props.flashLineOnOpen) {
+    // A link to exact text lands on that text and flashes it alone, not the whole line.
+    const landsOnPassage = !!props.openPassage && claimPassageLanding(props.openPassage)
+    const passageText = landsOnPassage && scroller()?.rowElement(target)?.querySelector(`.${LINK_PASSAGE_CLASS}`)
+    if (passageText && element) {
+      centreOn(passageText)
+      stopPassageFlash = flashPassage(element)
+    } else if (props.flashLineOnOpen && (landsOnPassage || !props.openPassage)) {
       const row = scroller()?.rowElement(target)?.querySelector('.line')
       if (row) {
         row.classList.add('flash-open')
@@ -212,117 +186,16 @@ export function useBookViewLinesScroll(
     }
   }
 
-  // ── Persist scroll position ─────────────────────────────────────────────────
+  // ── The position to save ────────────────────────────────────────────────────
 
   let lastKnownPos: { scrollIndex: number; scrollOffset: number } | null = null
 
-  /** Copy for storage: the reader's custom groups only — see CommentaryTreeStatePersist. */
-  function cloneFilterState(state: CommentaryTreeState): CommentaryTreeStatePersist {
-    return state.groups.length
-      ? { groups: state.groups.map((group) => ({ name: group.name, books: group.books.map((book) => ({ ...book })) })) }
-      : {}
+  /** The reader's place as it is saved: the last scroll's, else read from the rows. */
+  function savablePosition() {
+    return lastKnownPos ?? captureScrollPos()
   }
 
-  /** Every panel's state for this save. */
-  function commentaryPanelsForSave(): CommentaryPanelPersistStates {
-    const live = props.commentaryPersistState?.() ?? {}
-    const result: CommentaryPanelPersistStates = {}
-    for (const slot of COMMENTARY_SLOTS) {
-      const panel = live[slot]
-      if (!panel) continue
-      result[slot] = {
-        ...panel,
-        filterState: panel.filterState ? cloneFilterState(panel.filterState) : undefined,
-      }
-    }
-    return result
-  }
-
-  // Returns the last-read put so a host flush (persistenceFlush.ts) can wait for it;
-  // every other caller is fire-and-forget. The per-tab state put is the same kind of
-  // write to the same driver, so one of the two is enough to wait on.
-  function savePos(ignoreHold = false): Promise<void> | undefined {
-    // Mid-flight programmatic positions are transient — persisting one would
-    // overwrite the reader's real place with wherever a jump happened to be
-    // passing through.
-    if (!ignoreHold && isSaveHeld()) return
-    const position = lastKnownPos ?? captureScrollPos()
-    if (!position) return
-
-    const commentaryPanels = commentaryPanelsForSave()
-    const toc = props.tocPersistState?.()
-    const versionTitle = props.versionPersistState?.() ?? null
-
-    const cleanTextOptions = bookViewStore.ownCleanOptions(tabId, bookId)
-    const fontOverrides = bookViewStore.ownBookFont(tabId, bookId)
-
-    tabStore.setBookViewState(tabId, bookId, {
-      ...position,
-      selectedLineId: props.selectedLineId,
-      zoom: zoom.value,
-      cleanTextOptions,
-      fontOverrides,
-      commentaryPanels,
-      toc,
-      versionTitle,
-      // the Pages view's own choices (fit, paper, arrangement) stay while the lines view is shown
-      pages: peekBookViewState(tabId, bookId)?.pages,
-    })
-    return tabStore.setLastReadPos(bookId, {
-      ...position,
-      selectedLineId: props.selectedLineId,
-      // Zoom rides along here too, so reopening a book in a new tab restores the
-      // text zoom and not just the commentary panels'.
-      zoom: zoom.value,
-      cleanTextOptions,
-      fontOverrides,
-      commentaryPanels,
-      toc,
-      versionTitle,
-    })
-  }
-
-  // The side panel opened or closed: saved now (no scroll may follow before a tab switch).
-  watch(() => props.tocVisible, () => { void savePos() })
-
-  watch(
-    () => props.commentaryVisible,
-    (visible) => { if (!visible) savePos() },
-  )
-
-  // The book's own font choices are saved when they change: nothing else (a scroll, a
-  // tab switch) is sure to follow a change made in the toolbar's font dropdown.
-  // Debounced: a slider drag changes it on every step.
-  watchDebounced(
-    () => bookViewStore.ownBookFont(tabId, bookId),
-    () => { void savePos() },
-    { debounce: 300 },
-  )
-
-  // Hidden / reload / close in the browser, window.__khsFlushPersistence in the
-  // WebView2 hosts (which fire none of those), and the tab's own close (by tab id)
-  // all take the position through this one registration - see persistenceFlush.ts
-  // for why the position must be captured BEFORE the coalesced stores flush.
-  let lastCaptureSuppressed = false
-  const unregisterHostFlush = registerPositionCapture(() => {
-    lastCaptureSuppressed = isSaveHeld()
-    return savePos()
-  }, tabId)
-
-  onBeforeUnmount(() => {
-    unregisterHostFlush()
-    cancelOpeningFollowUps()
-    // A view leaving while its tab stays open (tab switch, navigation within the
-    // tab) has only this save. A closed tab's view unmounts after the tab has left
-    // the list, and the close already captured this same position (disposeClosedTab
-    // -> capturePositionsForTab): saving again would only repeat the last-read put
-    // (the per-tab put the store drops anyway). The one exception is a close that
-    // fell inside a suppressed window - that capture wrote nothing, so this is its
-    // save, as it was before the close-time capture existed.
-    // The view is leaving: whatever it shows last is where the reader is, so the
-    // hold does not apply (as before, when the unmount released it).
-    if (tabStore.isOpenTab(tabId) || lastCaptureSuppressed) savePos(true)
-  })
+  onBeforeUnmount(cancelOpeningFollowUps)
 
   // ── Scroll handler ──────────────────────────────────────────────────────────
 
@@ -374,6 +247,7 @@ export function useBookViewLinesScroll(
     cancelOpeningFollowUps,
     onScrollerOpened,
     isPositionSaveHeld: isSaveHeld,
+    savablePosition,
     onScroll,
   }
 }

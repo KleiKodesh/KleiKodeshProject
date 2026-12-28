@@ -13,7 +13,7 @@ const props = defineProps<{
   expanded: boolean
   /** The keyboard's row. */
   focused: boolean
-  /** Results: a category's over its subtree, a book's own. */
+  /** Results: a category's over its subtree, a book's or file's own. */
   count: number
   checked: boolean
   /** Category only: some of its items checked, not all. */
@@ -88,6 +88,7 @@ const rung = computed(() => Math.min(props.row.level, LADDER_MAX_RUNG))
     <span v-if="row.item.file.warning" class="file-warning" :title="row.item.file.warning"><IconWarning16Regular /></span>
     <span class="row-title" :class="{ dimmed: !checked }" :title="row.item.file.path">
       {{ row.text }}
+      <span v-if="count" class="count">({{ count }})</span>
     </span>
     <button class="checkbox-col" @click.stop="emit('check')">
       <span class="check-mark">✓</span>

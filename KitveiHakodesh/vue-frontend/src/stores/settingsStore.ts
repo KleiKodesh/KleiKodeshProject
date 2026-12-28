@@ -5,8 +5,7 @@ import type { Ref } from 'vue'
 import { lsGet, lsHas, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { useWorkspaceStore, workspaceDisplayKey } from './workspaceStore'
-import { CLEAN_TEXT } from '@/utils/hebrewTextProcessing'
-import { PUNCTUATION_PRESETS } from '@/utils/punctuationModes'
+import { copyCleanFlagsOf } from '@/utils/copyCleanFlags'
 import { readingColumnMaxWidth } from './bookFont'
 
 /**
@@ -117,6 +116,7 @@ const KEYS = {
 
   // Per-feature preferences
   SETTINGS_BOOKS_VIEW: 'books.view',
+  SETTINGS_CATALOG_ROOT_ORDER: 'books.rootOrder',
   SETTINGS_USER_SPACE_VIEW: 'userSpace.view',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
@@ -265,6 +265,8 @@ const DEFAULTS = {
   dictionarySourceFilter: [] as string[],
   newTabPage: 'homepage' as NewTabPage,
   booksView: 'cards' as BooksView,
+  /** The catalog's top shelves (category ids) as the user dragged them; empty = the library's own order. */
+  catalogRootOrder: [] as number[],
   // The UserSpace page's own view, never linked to the catalog's. Cards by default, like the catalog and home.
   userSpaceView: 'cards' as BooksView,
   homeView: 'cards' as HomeView,
@@ -499,15 +501,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const copyStripNikkud = ref(DEFAULTS.copyStripNikkud)
   const copyStripTeamim = ref(DEFAULTS.copyStripTeamim)
   const copyStripModernPunctuation = ref(DEFAULTS.copyStripModernPunctuation)
-  /**
-   * The clean-text flags every copy path applies (0 = copy as-is). Independent of the
-   * toolbar's clean-text view. Modern punctuation always brings the dibbur hamatchil dash
-   * with it - the classic style has no dash after a dibbur hamatchil.
-   */
-  const copyCleanFlags = computed(() =>
-    (copyStripNikkud.value ? CLEAN_TEXT.NIKKUD : 0) |
-    (copyStripTeamim.value ? CLEAN_TEXT.TEAMIM : 0) |
-    (copyStripModernPunctuation.value ? CLEAN_TEXT.DIBBUR_HAMATCHIL_DASH | PUNCTUATION_PRESETS.find((p) => p.key === 'classic')!.value : 0))
+  /** The clean-text flags every copy applies by default (0 = copy as-is). Independent of the toolbar's clean-text view. */
+  const copyCleanFlags = computed(() => copyCleanFlagsOf({
+    copyStripNikkud: copyStripNikkud.value,
+    copyStripTeamim: copyStripTeamim.value,
+    copyStripModernPunctuation: copyStripModernPunctuation.value,
+  }))
   const fastDocViewIgnoreMargins = ref(DEFAULTS.fastDocViewIgnoreMargins)
   const pdfFlatPages = ref(DEFAULTS.pdfFlatPages)
   const fastDocViewFlatPages = ref(DEFAULTS.fastDocViewFlatPages)
@@ -575,6 +574,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const errorReportSenderEmail = ref(DEFAULTS.errorReportSenderEmail)
   /** Which layout the book catalog page renders in. */
   const booksView = ref<BooksView>(DEFAULTS.booksView)
+  const catalogRootOrder = ref<number[]>([...DEFAULTS.catalogRootOrder])
   const userSpaceView = ref<BooksView>(DEFAULTS.userSpaceView)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
@@ -875,6 +875,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES, keepScreenOnIdleMinutes)
     loadSetting(KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER, fileSearchSortOrder)
     loadSetting(KEYS.SETTINGS_ERROR_REPORT_EMAIL, errorReportSenderEmail)
+    loadSetting(KEYS.SETTINGS_CATALOG_ROOT_ORDER, catalogRootOrder)
     const storedBooksView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_BOOKS_VIEW)))
     if (storedBooksView != null) booksView.value = storedBooksView
     const storedUserSpaceView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_USER_SPACE_VIEW)))
@@ -994,6 +995,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(keepScreenOnLastMode, KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE)
   persistSetting(fileSearchSortOrder, KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER)
   persistSetting(errorReportSenderEmail, KEYS.SETTINGS_ERROR_REPORT_EMAIL)
+  persistSetting(catalogRootOrder, KEYS.SETTINGS_CATALOG_ROOT_ORDER)
   persistInWorkspace(booksView, KEYS.SETTINGS_BOOKS_VIEW)
   persistInWorkspace(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
   persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
@@ -1222,6 +1224,7 @@ export const useSettingsStore = defineStore('settings', () => {
     fileSearchSortOrder.value = DEFAULTS.fileSearchSortOrder
     errorReportSenderEmail.value = DEFAULTS.errorReportSenderEmail
     booksView.value = DEFAULTS.booksView
+    catalogRootOrder.value = [...DEFAULTS.catalogRootOrder]
     userSpaceView.value = DEFAULTS.userSpaceView
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
@@ -1279,6 +1282,7 @@ export const useSettingsStore = defineStore('settings', () => {
     fileSearchSortOrder,
     errorReportSenderEmail,
     booksView,
+    catalogRootOrder,
     userSpaceView,
     homeView,
     websitesView,

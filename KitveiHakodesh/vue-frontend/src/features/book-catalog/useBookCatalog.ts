@@ -1,9 +1,11 @@
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { refDebounced } from '@vueuse/core'
 import { getCategoryContents, getCategoryChain } from '@/webview-host/seforimApi'
 import { summaryBook } from '@/stores/bookSummaries'
 import { useBookCatalogSearch } from './useBookCatalogSearch'
 import { useFrequentFoldersStore } from '@/stores/frequentFoldersStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { moveRoot, orderRoots } from './catalogRootOrder'
 import { t } from '@/i18n'
 import type { CategoryNode, LocalFileItem } from './bookCatalogTree'
 import type { BookRow } from '@/webview-host/queries.types'
@@ -34,6 +36,15 @@ export function useBookCatalog(booksOnly = false) {
   const rootNode = reactive<CategoryNode>({ id: ROOT_ID, parentId: null, title: '', level: -1, children: [], books: [] }) as CategoryNode
   const ROOT = shallowRef<CategoryNode>(rootNode)
 
+  // The top shelves in the library's order; shown in the reader's own once one was dragged.
+  const settings = useSettingsStore()
+  let libraryRoots: CategoryNode[] = []
+  const showRoots = () => { rootNode.children = orderRoots(libraryRoots, settings.catalogRootOrder) }
+  watch(() => settings.catalogRootOrder, showRoots)   // dragged here, in another tab or in another window
+  function moveRootFolder(from: CategoryNode, to: CategoryNode) {
+    settings.catalogRootOrder = moveRoot(settings.catalogRootOrder, rootNode.children.map((n) => n.id), from.id, to.id)
+  }
+
   const folderLoads = new Map<number, Promise<void>>()
   /** Bumped by reload(): folder fetches from before it are dropped when they land. */
   let catalogGeneration = 0
@@ -47,7 +58,7 @@ export function useBookCatalog(booksOnly = false) {
         const contents = await getCategoryContents(node.id === ROOT_ID ? null : node.id)
         // A reload started meanwhile: its own fetch fills the node, not this stale one.
         if (generation !== catalogGeneration) return
-        node.children = contents.folders.map((f) =>
+        const children = contents.folders.map((f) =>
           reactive<CategoryNode>({
             id: f.id,
             parentId: node.id === ROOT_ID ? null : node.id,
@@ -59,6 +70,10 @@ export function useBookCatalog(booksOnly = false) {
             books: [],
           }) as CategoryNode,
         )
+        if (node.id === ROOT_ID) {
+          libraryRoots = children
+          showRoots()
+        } else node.children = children
         node.books = contents.bookIds.map((id) => browseBook(id, node.id))
       })()
       const own = load
@@ -98,6 +113,7 @@ export function useBookCatalog(booksOnly = false) {
   async function reload() {
     catalogGeneration++
     folderLoads.clear()
+    libraryRoots = []
     rootNode.children = []
     rootNode.books = []
     path.value = [rootNode]
@@ -191,6 +207,7 @@ export function useBookCatalog(booksOnly = false) {
     load,
     reload,
     loadFolder,
+    moveRootFolder,
     enter,
     openCategory,
     navigateTo,

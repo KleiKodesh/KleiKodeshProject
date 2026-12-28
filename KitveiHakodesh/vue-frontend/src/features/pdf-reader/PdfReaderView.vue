@@ -84,6 +84,7 @@ import type { CommentarySlot } from '@/features/book-view/bookViewTypes'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
 import { streamedAddressOf } from '@/webview-host/fileStreamWorker'
 import { oneSaveAtATime } from '@/utils/oneSaveAtATime'
+import { buildPdfPageLink } from '@/utils/appDeepLink'
 
 /** The new PDF view: PDF.js's headless scroller with our own toolbar and the book view's search bar. */
 const props = defineProps<{
@@ -447,7 +448,19 @@ const stopFindBarRestore = watch(() => pdf.pdfDocument.value, (doc) => {
   if (!props.initialSearch) findBar.restore()
   queueMicrotask(() => stopFindBarRestore())
 }, { immediate: true })
+/** The query closing the bar emptied: find again brings it back. */
+let lastQuery = ''
+/** Find again pressed before its results are in: the step is made when they come. */
+let owedStep: { query: string; direction: 'forward' | 'backward' } | null = null
+watch(docSearch.matchCount, (count) => {
+  if (!count || !owedStep) return
+  const { query: owedQuery, direction } = owedStep
+  owedStep = null
+  if (owedQuery === query.value) docSearch.step(direction)
+})
 function closeSearch() {
+  if (query.value.trim()) lastQuery = query.value
+  owedStep = null
   searchVisible.value = false
   searchKeepsFocus.value = false      // opened again by the reader: it takes the focus
   openedSearch.value = null
@@ -469,10 +482,17 @@ function openSearchWithSelection() {
   }
   searchVisible.value = true
 }
-/** F3 / Shift+F3: the next / previous match of the current query. */
+/** Ctrl+G / F3, with Shift the previous: the next / previous match of the current query. */
 function findAgain(previous: boolean): boolean {
-  if (!searchVisible.value || !query.value.trim()) return false
-  docSearch.step(previous ? 'backward' : 'forward')
+  // the bar closed: it opens on the selected text or the last query, as Chromium's Find Next
+  if (!searchVisible.value && !query.value.trim()) {
+    openSearchWithSelection()
+    if (!query.value.trim()) onQueryChange(lastQuery)
+  }
+  if (!query.value.trim()) return false
+  const direction = previous ? 'backward' : 'forward'
+  if (docSearch.matchCount.value) docSearch.step(direction)
+  else owedStep = { query: query.value, direction }
   return true
 }
 /** Why the document did not open, in the reader's words (pdfLoadErrors). */
@@ -782,6 +802,7 @@ const selectionActions = usePdfSelectionActions({
 const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   isBlocked: () => ocr.isActive.value || editing.mode.value !== AnnotationEditorType.NONE,
   copyPageAsImage: () => void output.copyPageAsImage(),
+  pageLink: (page) => buildPdfPageLink(props.filePath, page),
   searchInLibrary: (q) => paneNavigation.openBookTarget({ route: '/search', title: t('bookView.copy.searchTabTitle', { query: q }), searchQuery: q }),
   searchInCatalog: (q) => useHostSearchStore().openCatalogSearch(q),
   noteAtSelection: notes.noteAtSelection,
@@ -790,7 +811,7 @@ const contextMenu = usePdfReaderContextMenu(container, contextMenuRef, {
   addBookmark: () => addBookmark(),
   deleteHighlightsAt,
 })
-// Add a bookmark at the current place (toolbar button, Ctrl+Shift+D): the app's dropdown
+// Add a bookmark at the current place (toolbar button, Ctrl+D): the app's dropdown
 // (ContextMenu) under the toolbar's bookmark button - its heading the page, a name box under it
 // (BookmarkNameMenuRow): saved on Enter or with a name, dropped when closed empty / Esc. The side
 // panel is left as it is.
@@ -879,7 +900,19 @@ usePdfReaderShortcuts(root, container, pdf, {
 })
 /** The option after `current` in `options` (the first when `current` is not among them). */
 /** For the commentary panels around the PDF (PdfReaderPage): the outline rows and the one the current page is in. */
-defineExpose({ outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
+/** The document whose first place is set: before that a jump would be overridden by it. */
+let placedDocument: unknown = null
+pdf.eventBus.on('documentinit', () => { placedDocument = pdf.pdfDocument.value })
+/** Go to a page of the document already opened here; one still loading goes there once it is in. False before the first open. */
+function showPage(page: number): boolean {
+  if (!firstOpenDone) return false
+  if (pdf.pdfDocument.value && placedDocument === pdf.pdfDocument.value) {
+    pdf.jumpHistory.pushCurrentPosition()
+    pdf.goToPage(page)
+  } else pdf.eventBus.on('documentinit', () => pdf.goToPage(page), { once: true })
+  return true
+}
+defineExpose({ showPage, outlineNodes: outline.nodes, activeOutlineNodeId: outline.activeNodeId })
 /**
  * The text book's line of the page shown, when the PDF's outline runs parallel to the book's TOC there: the page's
  * bookmark with its neighbours (outline order) looked up in Core; else null.

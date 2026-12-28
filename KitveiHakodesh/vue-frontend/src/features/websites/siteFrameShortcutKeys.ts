@@ -1,7 +1,7 @@
 /**
  * Which keys pressed inside a Torah website's frame belong to the APP rather than the site.
  *
- * App navigation wins: F1-F12, Alt+Left/Right (Back/Forward), Alt+W/X (history), and Ctrl with a
+ * App navigation wins: F1-F12, Alt+Left/Right (Back/Forward), Alt+Home, Alt+1..9 (the app's pages), Alt+W/X (history), and Ctrl with a
  * letter, digit, Tab, PageUp/PageDown, +, - or \. Text editing, find and print stay with the site:
  * Ctrl+A/C/V/X/Z/Y/P, plain Ctrl+F (the app's find cannot search inside another site's page),
  * arrows, Backspace... Ctrl+Alt together is AltGr (typing a character such as the shekel sign on a
@@ -14,7 +14,7 @@ export function isAppShortcutKey(code: string, ctrl: boolean, alt: boolean, shif
   if (alt && code === 'F4') return false // Alt+F4 = Windows closes the window
   if (/^F\d{1,2}$/.test(code)) return true
   if (ctrl && alt) return false
-  if (alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(code) || /^Digit[1-9]$/.test(code) // + Alt+1..9: go to tab
+  if (alt) return ['ArrowLeft', 'ArrowRight', 'Home', 'KeyW', 'KeyX'].includes(code) || /^Digit[1-9]$/.test(code) // + Alt+1..9: the app's pages
   if (!ctrl) return false
   if (code === 'KeyF') return shift // Ctrl+Shift+F = app fullscreen; Ctrl+F = the site's find
   if (['KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyZ', 'KeyY', 'KeyP'].includes(code)) return false

@@ -1,10 +1,11 @@
-import { IconSlideTextCursor20Regular, IconOptions20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconSlideTextCursor20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconClipboardTextLtr20Regular, IconTextEffects20Regular, IconTextT20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconCut20Regular, IconClipboardPaste20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { t } from '@/i18n'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
-import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsSubmenu } from '@/components/copyOptionsSubmenu'
+import { withCopyOptions, type CopyOptions } from '@/composables/copyOptions'
 import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import { pasteIntoWord } from '@/webview-host/bridge'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
@@ -30,19 +31,20 @@ export function useFastDocViewContextMenu(options: {
 }) {
   const hostWindow = useHostWindow()
 
-  function onCopy(): boolean {
+  /** `ownOptions`: this copy's own, from the copy options menu; else the defaults. */
+  function onCopy(ownOptions: CopyOptions | null = null): boolean {
     try {
-      return hostWindow.document.execCommand('copy')
+      return withCopyOptions(ownOptions, () => hostWindow.document.execCommand('copy'))
     } catch {
       return false // clipboard unavailable
     }
   }
 
   /** As the book view: the clipboard is committed by the synchronous copy, then Word pastes. */
-  function onPasteIntoWord(): void {
+  function onPasteIntoWord(ownOptions: CopyOptions | null = null): void {
     void (async () => {
       const written = await options.copySelection?.()
-      const copied = written === undefined || written === null ? onCopy() : written
+      const copied = written === undefined || written === null ? onCopy(ownOptions) : written
       if (copied) await pasteIntoWord()
     })().catch(logged('useFastDocViewContextMenu: pasteIntoWord'))
   }
@@ -84,14 +86,8 @@ export function useFastDocViewContextMenu(options: {
     { label: t('bookView.copy.copy'), icon: IconCopy20Regular, action: onCopy, shortcut: 'Ctrl+C' },
     { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
     { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
-    { type: 'separator' },
-    {
-      type: 'submenu',
-      label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
-      items: [
-        ...copyCleanMenuItems(),
-      ],
-    },
+    // Not while editing: an editor's copy keeps the text as it is (useFastDocViewCopy, GlobalContextMenu).
+    ...(options.editing ? [] : [copyOptionsSubmenu(onCopy, onPasteIntoWord, false)]),
   ]
 
   return { items, onPasteIntoWord, onSearchInRepository }

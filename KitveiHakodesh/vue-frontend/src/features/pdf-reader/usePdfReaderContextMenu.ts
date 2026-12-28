@@ -1,5 +1,5 @@
 import { IconComment20Regular } from '@iconify-prerendered/vue-fluent'
-import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconLibrary20Regular, IconImageCopy20Regular, IconHighlight20Regular, IconDelete20Regular, IconBookmarkAdd20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconLibrary20Regular, IconImageCopy20Regular, IconHighlight20Regular, IconDelete20Regular, IconBookmarkAdd20Regular, IconLink20Regular } from '@iconify-prerendered/vue-fluent'
 import { t } from '@/i18n'
 import { shallowRef, onScopeDispose, type Ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -13,6 +13,7 @@ import { showToast } from '@/composables/useToast'
 import { toHebrewSearchQuery } from '@/features/book-view/lines/useBookViewLineCopyMenu'
 import { selectionToHtml, selectionToText } from './pdfSelectionText'
 import { logged } from '@/utils/errorLog'
+import { copyTextToClipboard } from '@/utils/clipboard'
 
 /**
  * The PDF view's right-click / long-press menu (the old viewer's items): copy, copy into Word,
@@ -25,6 +26,8 @@ export function usePdfReaderContextMenu(
   options: {
     isBlocked: () => boolean
     copyPageAsImage: () => void
+    /** The link that opens this file at a page (1-based); null = no link opens this file. */
+    pageLink: (page: number) => string | null
     searchInLibrary: (query: string) => void
     searchInCatalog: (query: string) => void
     /** Highlights the selected text (PDF.js's highlight, default colour). */
@@ -84,8 +87,19 @@ export function usePdfReaderContextMenu(
     else options.searchInLibrary(query)
   }
 
+  /** The page (1-based) under a point of this window, else null. */
+  function pageAt(x: number, y: number): number | null {
+    const page = hostWindow.document.elementFromPoint(x, y)?.closest<HTMLElement>('.page')
+    return page && scroller.value?.contains(page) ? Number(page.dataset.pageNumber) || null : null
+  }
+
+  async function copyPageLink(link: string) {
+    if (await copyTextToClipboard(link)) showToast(t('bookView.link.copied'))
+    else showToast(t('bookView.link.failed'), { variant: 'error' })
+  }
+
   // The book view's order: the copy and search actions listed, then the icon row.
-  function buildItems(text: string, deleteHighlights: (() => void) | null, addNote: (() => void) | null): ContextMenuItem[] {
+  function buildItems(text: string, deleteHighlights: (() => void) | null, addNote: (() => void) | null, page: number | null): ContextMenuItem[] {
     const hasText = !!text.trim()
     const list: ContextMenuItem[] = []
     if (hasText) {
@@ -94,9 +108,11 @@ export function usePdfReaderContextMenu(
       list.push({ label: t('pdfReader.menu.searchInLibrary'), icon: IconSearch20Regular, action: () => searchSelection(text), shortcut: 'Ctrl+Shift+C' })
       list.push({ label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, action: () => searchSelection(text, true) })
     }
+    const link = page == null ? null : options.pageLink(page)
+    if (link) list.push({ label: t('pdfReader.menu.copyPageLink'), icon: IconLink20Regular, action: () => void copyPageLink(link) })
     // The icon row, in the book view's order: highlight, bookmark, note, then the rest.
     if (hasText) list.push({ label: t('pdfReader.edit.highlight'), icon: IconHighlight20Regular, iconRow: true, action: options.highlightSelection })
-    list.push({ label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.addBookmark, shortcut: 'Ctrl+Shift+D' })
+    list.push({ label: t('pdfReader.panel.addBookmarkShort'), title: t('pdfReader.panel.addBookmark'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.addBookmark, shortcut: 'Ctrl+D' })
     if (addNote) list.push({ label: t('pdfReader.notes.add'), icon: IconComment20Regular, iconRow: true, action: addNote })
     list.push({ label: t('pdfReader.menu.copyPageAsImage'), icon: IconImageCopy20Regular, iconRow: true, action: options.copyPageAsImage })
     if (deleteHighlights) list.push({ label: t('pdfReader.menu.deleteHighlight'), icon: IconDelete20Regular, iconRow: true, action: deleteHighlights })
@@ -116,7 +132,7 @@ export function usePdfReaderContextMenu(
     const deleteHighlights = options.deleteHighlightsAt([new DOMRect(x, y, 0, 0), ...selectionRects()])
     // Read where the selection ends now: clicking the menu may clear it.
     const addNote = capturedText.trim() ? options.noteAtSelection() : options.noteAtPoint(x, y)
-    items.value = buildItems(capturedText, deleteHighlights, addNote)
+    items.value = buildItems(capturedText, deleteHighlights, addNote, pageAt(x, y))
     void menuRef.value?.showAtPosition(x, y)
   }
 
@@ -135,7 +151,9 @@ export function usePdfReaderContextMenu(
   function prepareForSelection() {
     capturedText = selectedText()
     // The dot opens this same list: offer "Delete highlight" for highlights the selection touches.
-    items.value = buildItems(capturedText, options.deleteHighlightsAt(selectionRects()), options.noteAtSelection())
+    const rects = selectionRects()
+    const last = rects[rects.length - 1]
+    items.value = buildItems(capturedText, options.deleteHighlightsAt(rects), options.noteAtSelection(), last ? pageAt(last.x + last.width / 2, last.y + last.height / 2) : null)
   }
 
   return { items, selectedText, copyIntoWord, searchSelection, prepareForSelection }

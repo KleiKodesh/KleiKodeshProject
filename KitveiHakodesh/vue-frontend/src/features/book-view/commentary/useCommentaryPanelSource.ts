@@ -66,6 +66,8 @@ export interface LiveCommentarySource {
    * place the service resolves for it. Hosts with no book line (documents) give `hostPlace`.
    */
   hostLine?: () => { bookId: number; lineId: number } | null
+  /** The line at the top of the text now, null while no lines are drawn. */
+  topLine?: () => { bookId: number; lineId: number } | null
 }
 
 /** A panel's own line, held while it does not share the book's. */
@@ -96,6 +98,8 @@ export function useCommentaryPanelSource(
   inputs: CommentaryPanelInputs,
   /** The other book the panel shows the commentaries of, or null for the book itself. */
   linked: ShallowRef<LinkedCommentaryBook | null>,
+  /** The panel shows the grouped list (not one commentary as a book): without it none is read. */
+  showsList: () => boolean,
 ) {
   const own = shallowRef<OwnSource | null>(null)
   /**
@@ -219,13 +223,31 @@ export function useCommentaryPanelSource(
     watch([live.hostPlace, () => live.hostLine?.(), syncMode, followsBook], () => followHost())
   }
 
+  /**
+   * The linked panel was opened by the reader and still owes one move to the reader's place, whatever
+   * its sync mode. Kept until the book is linked and the place is known (a PDF's outline pages come late).
+   */
+  let owesHostPlace = false
+
   function followHost() {
     const book = linked.value
-    if (!book || !followsBook.value || syncMode.value === 'off') return
+    if (!book || (!owesHostPlace && (!followsBook.value || syncMode.value === 'off'))) return
     const line = live.hostLine?.()
-    if (line) { book.follow({ readerBookId: line.bookId, readerLineId: line.lineId }); return }
-    const place = live.hostPlace()
-    if (place?.length) book.follow({ titlePath: place })
+    const place = line ? null : live.hostPlace()
+    if (!line && !place?.length) return
+    owesHostPlace = false
+    book.follow(line ? { readerBookId: line.bookId, readerLineId: line.lineId } : { titlePath: place! })
+  }
+
+  /** Shows the linked book's section at the reader's place once, even with the sync off. */
+  function openAtHostPlace() {
+    owesHostPlace = true
+    followHost()
+  }
+
+  /** The reader chose a section (or closed the panel): the owed move is dropped. */
+  function dropOwedHostPlace() {
+    owesHostPlace = false
   }
 
   /**
@@ -236,6 +258,7 @@ export function useCommentaryPanelSource(
   function loadTocEntry(entry: TocEntry) {
     if (entry.lineId == null) return
     if (linked.value) {
+      dropOwedHostPlace()
       linked.value.select(entry)
       return
     }
@@ -272,7 +295,7 @@ export function useCommentaryPanelSource(
   // or its own anchor. A closed panel reads nothing (and frees what it held).
   const data = useCommentary(
     {
-      lineId: () => (visible.value ? commentaryLineId.value : null),
+      lineId: () => (visible.value && showsList() ? commentaryLineId.value : null),
       lineIds: () => (linked.value ? null : own.value ? own.value.lineIds() : live.sectionLineIds()),
       bookId: () => linked.value?.bookId ?? bookId,
       range: () => (linked.value ? linked.value.range.value : own.value ? own.value.range() : live.sectionRange()),
@@ -294,6 +317,10 @@ export function useCommentaryPanelSource(
     generation,
     start,
     loadTocEntry,
+    openAtHostPlace,
+    dropOwedHostPlace,
+    /** The book's commentaries, whatever the line (the linked book's while one is linked). */
+    staticFilter,
     tocEntries: () => (linked.value ? linked.value.tocEntries.value : live.tocEntries()),
     tocSearchTree: () => (linked.value ? linked.value.tocSearchTree.value : live.tocSearchTree()),
     /** The TOC entry's heading line picked in this panel, while it shows that section. */

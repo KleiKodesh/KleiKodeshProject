@@ -121,6 +121,7 @@ export function useBookView(
   const openTocLineIndex = paneNavigation.activeTab.openTocLineIndex
   const openTocLineOffsetPx = paneNavigation.activeTab.openTocLineOffsetPx
   const flashOpenLine = paneNavigation.activeTab.flashOpenLine ?? false
+  const openPassage = paneNavigation.activeTab.openPassage
   const searchHighlightLineIndex = paneNavigation.activeTab.searchHighlightLineIndex
   // A library search's hit: its query opens in the search bar (marked through the bar, dismissed
   // by closing it), read with that search's word distance and order. One-shot: consumed here.
@@ -149,6 +150,7 @@ export function useBookView(
       openTocLineIndex: undefined,
       openTocLineOffsetPx: undefined,
       flashOpenLine: undefined,
+      openPassage: undefined,
     })
   // The search highlight goes with a TOC or deep-link open (it belongs to an earlier
   // navigation); after a search-result open it stays until the reader scrolls.
@@ -260,6 +262,11 @@ export function useBookView(
   const sharedCommentaryDeps = {
     hostPlace: () => null,
     hostLine: () => hostLine.value,
+    topLine: () => {
+      const top = linesContentRef()?.readCurrentPosition()
+      const lineId = top ? lines.value.at(top.fullLineIndex)?.id ?? 0 : 0
+      return bookId != null && lineId > 0 ? { bookId, lineId } : null
+    },
     sync: commentarySync,
     liveSyncMode: () => liveSyncMode(),
     headingSectionRange,
@@ -366,7 +373,8 @@ export function useBookView(
   }
 
   /**
-   * Ctrl+Down / Ctrl+Up with no commentary open: brings the next / previous line to
+   * The toolbar's next / previous line buttons (always: they only move the view, never the
+   * selected line), and Ctrl+Down / Ctrl+Up with no commentary open: brings the next / previous line to
    * the top. A line cut off at the top counts as the current one's neighbour: Down
    * lands on the first whole line, Up on the cut one.
    */
@@ -382,7 +390,7 @@ export function useBookView(
     content.scrollToLine(target, { force: true })
   }
 
-  /** Next / previous line: the toolbar's chevrons and Ctrl+Down / Ctrl+Up (selects it with a commentary open). */
+  /** Ctrl+Down / Ctrl+Up: next / previous line (selects it with a commentary open). */
   function stepLine(delta: 1 | -1) {
     if (anyCommentaryVisible.value) void stepSelectedLine(delta)
     else scrollOneLine(delta)
@@ -417,7 +425,7 @@ export function useBookView(
     userScrollTick,
     onLinesScrolled,
     onLinesMoveEnd,
-    syncTocPathForLineIndex,
+    syncOpeningPlace,
   } = useBookViewScrollSync(
     () => lines.value,
     activeTocEntryId,
@@ -713,6 +721,8 @@ export function useBookView(
     const sameLine = panels[slot].visible.value && commentaryLineId.value === lineId
     panels[slot].visible.value = true
     if (commentaryBookId != null) panels[slot].pinExplicitly(commentaryBookId)
+    // "Every commentary" is the list, not one commentary as a whole book.
+    else if (panels[slot].single.isOn.value) panels[slot].toggleSingle()
     // A new line reloads the list at the pinned commentator; the same line only needs the jump.
     onLineSelected(lineId, false)
     if (commentaryBookId != null && sameLine)
@@ -727,8 +737,8 @@ export function useBookView(
   // ── Persistence ───────────────────────────────────────────────────────────
 
   /**
-   * Every panel's persistable state, read at save time by BookViewLinesContent (which
-   * owns the scroll-position save this rides along with). Plain objects only — the
+   * Every panel's persistable state, read at save time by BookViewLinesContent (whose
+   * useBookViewLinesSave owns the scroll-position save this rides along with). Plain objects only — the
    * values end up in IndexedDB, which cannot clone a reactive proxy.
    */
   function commentaryPersistState(): CommentaryPanelLiveStates {
@@ -748,6 +758,7 @@ export function useBookView(
         linkedBook: panel.linked.value
           ? { bookId: panel.linked.value.bookId, title: panel.linked.value.title, tocEntryId: panel.linked.value.savedEntryId() }
           : null,
+        single: panel.single.persistState(),
       }
     }
     return result
@@ -872,11 +883,11 @@ export function useBookView(
     { immediate: true },
   )
 
-  // Stop handle for the post-restore TOC-sync watch created inside onMounted (below).
-  // `unmounted` matters as much as the handle: restoreSession() awaits IndexedDB, so a tab
-  // closed during that await runs onBeforeUnmount FIRST — with the handle still null — and
-  // the continuation then creates a watch nothing owns. Check the flag after the await.
-  let stopTocSyncWatch: (() => void) | null = null
+  // The breadcrumb and the active TOC entry of the opening place, however the book was opened.
+  syncOpeningPlace(() =>
+    initialLineIndex.value ?? initialScrollTop.value ?? (idbResolved.value ? 0 : undefined))
+
+  // Set on unmount: restoreSession() awaits IndexedDB, and its continuation must not act for a closed tab.
   let unmounted = false
 
   onMounted(async () => {
@@ -888,32 +899,6 @@ export function useBookView(
     if (unmounted) return // tab closed while restore awaited IndexedDB
     // after the session restore: a commentary search comes back only when its panel is open again
     if (!openedSearchQuery) findBar.restore()
-
-    // After session restore the lines scroller opens on the saved line index, but
-    // onLinesScrolled has not fired yet, so tocPath is empty and the breadcrumb
-    // shows nothing. Sync it now using the restored scroll index.
-    // If TOC entries are already loaded (common case), this is synchronous.
-    // If not, watch for them to arrive (they load in parallel with session restore).
-    const restoredLineIndex = initialScrollTop.value
-    if (restoredLineIndex != null) {
-      if (tocEntries.value.length > 0) {
-        syncTocPathForLineIndex(restoredLineIndex)
-      } else {
-        // Created after `await restoreSession()`, so this is outside the component's effect
-        // scope and Vue will never dispose it. It self-stops once entries arrive, but a book
-        // with no TOC leaves the count at 0 forever — hence the explicit handle, cleared by
-        // onBeforeUnmount below.
-        stopTocSyncWatch = watch(
-          () => tocEntries.value.length,
-          (count) => {
-            if (count === 0) return
-            stopTocSyncWatch?.()
-            stopTocSyncWatch = null
-            syncTocPathForLineIndex(restoredLineIndex)
-          },
-        )
-      }
-    }
   })
 
   // Register the TOC bridge synchronously at setup so the title bar breadcrumb
@@ -932,12 +917,7 @@ export function useBookView(
     const tocTree = tocTreeRef()
     if (tocTree) lastTocInnerState = tocTree.snapshotState()
 
-    // Detached (created after an await), so nothing else will dispose it. The flag covers
-    // the other half: if we unmount BEFORE the await resumes, there is no handle yet and
-    // the continuation must not create the watch at all.
     unmounted = true
-    stopTocSyncWatch?.()
-    stopTocSyncWatch = null
 
     // Both the bridge and tocPath are keyed by tab, and an in-place navigation
     // mounts the next book before this one tears down — so only clear what we
@@ -1004,12 +984,13 @@ export function useBookView(
     currentScrollLineIndex,
     idbResolved, restoredPagesView, restoredPages, initialLineIndex, initialScrollTop, initialScrollOffset,
     flashOpenLine,
+    openPassage,
     activeMatchCount: searchPanel.activeMatchCount,
     activeMatchIdx: searchPanel.activeMatchIdx,
     contentSearch,
     // handlers
     onLinesScrolled, onLinesMoveEnd, onTocSelect, onAltTocSelect,
-    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, stepLine,
+    onLineSelected, onNavigateSection, navigateToAdjacentTocSection, scrollOneLine,
     openBookTarget,
     showCommentatorOnLine,
     openLinkedBook,

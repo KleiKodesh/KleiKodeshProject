@@ -82,6 +82,9 @@ portable, dev). Registry settings and file associations are outside this rule; a
   Others' uncommitted edits in the main tree are NEVER a reason to leave it (agents included): work
   beside them. If they touch a file you must edit, first ask the session that owns them (ListAgents /
   SendMessage; none found: ask the user); then commit only your hunks (patch + `git apply --cached`).
+- Cloud sessions run tests with `Build/cloud/test.py` (user, 2026-12-28): `changed`, or the one part being worked on (`ui tabStore`,
+  `service fts-scope`, `docs table-edit`, `live notebook-text`); it builds only what that part needs. GitHub Actions for what only Windows
+  can show and before a landing. Table: `Build/cloud/README.md`.
 - Tests proportional: one targeted check; full suites / sweeps / speed numbers only for core
   changes or when asked (long runs in GitHub Actions). QA review of the staged diff: as in the orchestrator skill.
 
@@ -214,6 +217,14 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   the word list" without reading the code, which already does exactly that.)
 - Before saying the engine lacks something or why it is slow, search the code for an existing mechanism and cite file:line.
   Not found or not checked: say so, and propose nothing on it. Simplifying for the user must not change the facts. (User, 2026-12-27.)
+
+# Keyboard shortcuts: the browsers' keys first (user, 2026-12-28)
+
+- Match the known browser shortcuts as closely as possible, now and in every future change: a new or changed shortcut takes the
+  key browsers use for that action, and a browser key gets no other meaning. Read Chromium's list
+  (`chrome/browser/ui/accelerator_table.cc`), never from memory. In an edited document's text Word's keys win.
+- Ctrl+Shift+W closes all tabs, never the window. The kept differences are listed at the top of `shortcutRegistry.ts`.
+- What WebView2 does with a key is tested (`browser-keys-check.yml`), never assumed.
 
 # Shabbat (VITAL)
 

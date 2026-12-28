@@ -1,5 +1,4 @@
-import { SourceAtStartIcon, SourceAtEndIcon } from '@/components/textGlyphIcon'
-import { IconHighlight20Regular, IconComment20Regular, IconSlideTextCursor20Regular, IconFlag20Regular, IconOptions20Regular, IconTextWrapOff20Regular, IconTextQuote20Regular, IconTextFootnote20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconHighlight20Regular, IconComment20Regular, IconSlideTextCursor20Regular, IconFlag20Regular } from '@iconify-prerendered/vue-fluent'
 import { IconCopy20Regular, IconDocumentArrowRight20Regular, IconSearch20Regular, IconLink20Regular, IconBookmarkAdd20Regular, IconLibrary20Regular } from '@iconify-prerendered/vue-fluent'
 import { t } from '@/i18n'
 import { useHostSearchStore } from '@/stores/hostSearchStore'
@@ -14,12 +13,12 @@ import type { PaneNavigation } from '@/composables/usePaneNavigation'
 import BookViewAnnotationMenuRow from './BookViewAnnotationMenuRow.vue'
 import BookViewAddNoteMenuRow from './BookViewAddNoteMenuRow.vue'
 import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
-import { copyCleanMenuItems } from '@/components/copyCleanMenuItems'
+import { copyOptionsSubmenu } from '@/components/copyOptionsSubmenu'
+import { copyOptionsInUse, withCopyOptions, type CopyOptions } from '@/composables/copyOptions'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { contentInAnnotationOffsetSpace } from './useBookViewLineRenderer'
 import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
-import { applyCopyExclusivity, type CopyExclusivityToggle } from '../copyFlagExclusivity'
-import { buildLineLink } from '@/utils/appDeepLink'
+import { buildLineLink, buildPassageLink, type LinkPassage } from '@/utils/appDeepLink'
 import {
   appLinkHtml,
   applyWordLinkExport,
@@ -57,6 +56,8 @@ interface CopyMenuOptions {
   paneNavigation?: PaneNavigation
   getActiveTocEntry?: (lineIndex: number) => TocEntry | null
   getTocPath?: (entry: TocEntry) => string
+  /** The TOC path of the reader's place: the source of a copy whose first line is not known. */
+  currentTocPath?: () => string | undefined
   /** A note by its id, for the endnotes of a copy with notes. */
   getNoteById?: (noteId: number) => Note | undefined
   getRenderedLineContent?: (raw: string, lineIndex: number, lineId: number) => string
@@ -68,6 +69,8 @@ interface CopyMenuOptions {
   onClearHighlight?: () => void
   onAddNote?: () => void
   onCopyLineLink?: () => void
+  /** The selected text as a link names it; null when there is none to name (then the source links to the line). */
+  selectedPassage?: () => LinkPassage | null
   /**
    * "דיווח על טעות בספר" — opens the report dialog. Takes nothing: the dialog's host
    * owns the selection and the pressed line, since it is the one that has to keep
@@ -353,35 +356,13 @@ function extractSelectionWithUnmountedLines(
 //   OFF: strip note markers from the HTML
 //
 // copyCleanFlags (three independent checkboxes: nikkud, teamim, modern punctuation)
-//   cleanHebrewText() with settingsStore.copyCleanFlags; 0 = leave text as-is.
+//   cleanHebrewText() with copyCleanFlags; 0 = leave text as-is.
 //   Independent of the toolbar's clean-text view.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: ContextMenuItem[], buildFormattedHtml: () => string | null, onCopy: () => void, onPasteIntoWord: () => void, onSearchInRepository: () => void, buildSource: (firstLineIndex: number | null) => string, wholeBookReady: () => Promise<LineItem[]> } {
-  const { scrollerEl, lines, isSelectAll, selectAllInContainer, bookTitle, tabStore } = options
+  const { scrollerEl, lines, isSelectAll, selectAllInContainer, tabStore } = options
   const settingsStore = useSettingsStore()
-
-  /**
-   * Applies one copy-flag toggle through the shared exclusivity model and writes
-   * the enforced result back to the store. All four exclusivity-governed checkboxes
-   * go through here so the rules live in ONE place (copyFlagExclusivity.ts) and the
-   * lines + commentary menus can't drift apart. See that file for the rule rationale
-   * (notably: notes ⊗ END-source is intentional, notes + start-source is allowed).
-   */
-  function toggleCopyFlag(toggle: CopyExclusivityToggle, value: boolean): void {
-    const next = applyCopyExclusivity(
-      {
-        copySourcePosition: settingsStore.copySourcePosition,
-        copyWithNotes: settingsStore.copyWithNotes,
-        copyAsSourceWithQuotation: settingsStore.copyAsSourceWithQuotation,
-      },
-      toggle,
-      value,
-    )
-    settingsStore.copySourcePosition = next.copySourcePosition
-    settingsStore.copyWithNotes = next.copyWithNotes
-    settingsStore.copyAsSourceWithQuotation = next.copyAsSourceWithQuotation
-  }
 
   function buildSource(firstLineIndex: number | null, includeComma: boolean = true): string {
     const separator = includeComma ? ', ' : ' '
@@ -391,10 +372,10 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     const flattenTocPath = (path: string): string => path.replace(/\s*·\s*/g, ' ')
     if (firstLineIndex != null && options.getActiveTocEntry && options.getTocPath) {
       const entry = options.getActiveTocEntry(firstLineIndex)
-      if (entry) return `${bookTitle}${separator}${flattenTocPath(options.getTocPath(entry))}`
+      if (entry) return `${options.bookTitle}${separator}${flattenTocPath(options.getTocPath(entry))}`
     }
-    const tocPath = tabStore.activeTab.tocPath
-    return tocPath ? `${bookTitle}${separator}${flattenTocPath(tocPath)}` : bookTitle
+    const tocPath = options.currentTocPath?.()
+    return tocPath ? `${options.bookTitle}${separator}${flattenTocPath(tocPath)}` : options.bookTitle
   }
 
   /**
@@ -406,7 +387,8 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
   function buildSourceHtml(firstLineIndex: number | null, includeComma: boolean = true): string {
     const source = buildSource(firstLineIndex, includeComma)
     if (options.bookId == null || options.bookId <= 0 || firstLineIndex == null || firstLineIndex < 0) return escapeHtml(source)
-    return appLinkHtml(source, buildLineLink(options.bookId, firstLineIndex))
+    const passage = options.selectedPassage?.()
+    return appLinkHtml(source, passage ? buildPassageLink(options.bookId, passage) : buildLineLink(options.bookId, firstLineIndex))
   }
 
   /** The toolbar's clean-text flags (per-book). */
@@ -422,7 +404,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
    * lines already have both.
    */
   function modelLineRenderer(): (raw: string, lineIndex: number, lineId: number) => string {
-    if (settingsStore.copyWithNotes && options.getRenderedLineContent) return options.getRenderedLineContent
+    if (copyOptionsInUse().copyWithNotes && options.getRenderedLineContent) return options.getRenderedLineContent
     return (raw) => contentInAnnotationOffsetSpace(raw, screenCleanTextFlags(), settingsStore.censorOptions)
   }
 
@@ -432,6 +414,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
    * See the copy flag semantics block above for a full description of each flag.
    */
   function buildFormattedHtml(): string | null {
+    const copyOptions = copyOptionsInUse()
     // ── Acquire raw HTML and firstLineIndex ───────────────────────────────────
     // TWO INDEPENDENT decisions — do not conflate them:
     //   WHICH content  → isSelectAll (select-all/copy-all): the whole document
@@ -463,13 +446,13 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
         scrollerEl.value,
         lines(),
         options.selectedRowIndexRange(),
-        settingsStore.copyJoinLines,
+        copyOptions.copyJoinLines,
         renderLine,
       )
       if (stitched) {
         joined = stitched.joined
         firstLineIndex = stitched.firstLineIndex
-      } else if (settingsStore.copyJoinLines) {
+      } else if (copyOptions.copyJoinLines) {
         // Collect the selected .line innerHTML (optionally via the note renderer).
         const result = extractSelection(scrollerEl.value, lines(), null, renderLine)
         if (!result) return null
@@ -489,7 +472,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     // ── Step 1: note markers ─────────────────────────────────────────────────
     let html: string
     let endnotesHtml = ''
-    if (settingsStore.copyWithNotes) {
+    if (copyOptions.copyWithNotes) {
       // Resolve a note by its (globally-unique) id from the notes model, not the
       // DOM: it works identically whether the owning row is mounted or not.
       function resolveNote(noteId: number): { noteText: string; quote: string } | undefined {
@@ -515,7 +498,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     // Clean BOTH the body and the endnotes so a single copy has one consistent
     // cleaning state. The source decoration (Step 4) is added AFTER cleaning on
     // purpose — a מקור reference is not book text and must not be stripped.
-    const flags = cleanTextFlagsFor(settingsStore.copyCleanFlags, options.isCommentary?.() ?? false)
+    const flags = cleanTextFlagsFor(copyOptions.copyCleanFlags, options.isCommentary?.() ?? false)
     if (flags) {
       html = cleanHebrewText(html, flags)
       if (endnotesHtml) endnotesHtml = cleanHebrewText(endnotesHtml, flags)
@@ -533,7 +516,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     // contributes its own trailing paragraph mark — which is exactly the break
     // join-lines mode exists to avoid. A <span> is inline content and merges into
     // the paragraph at the paste caret instead of opening a new one.
-    if (settingsStore.copyJoinLines) {
+    if (copyOptions.copyJoinLines) {
       html = `<span>${flattenToInlineHtml(html)}</span>`
     }
 
@@ -541,14 +524,14 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     // Skipped when quotation is on: quotation OWNS the whole output (Step 5) and
     // uses the same position to lay out its own parenthesised מקור, so decorating
     // html here would be discarded.
-    const position = settingsStore.copySourcePosition
-    if (!settingsStore.copyAsSourceWithQuotation) {
+    const position = copyOptions.copySourcePosition
+    if (!copyOptions.copyAsSourceWithQuotation) {
       if (position === 'start') {
         html = `<h2 dir="rtl">${buildSourceHtml(firstLineIndex, false)}</h2>${html}`
       } else if (position === 'end') {
         const suffix = ` (${buildSourceHtml(firstLineIndex, true)})`
         // Inside the joined run too: text after the span would paste as a paragraph of its own.
-        html = settingsStore.copyJoinLines ? `${html.slice(0, -'</span>'.length)}${suffix}</span>` : appendToLastLine(html, suffix)
+        html = copyOptions.copyJoinLines ? `${html.slice(0, -'</span>'.length)}${suffix}</span>` : appendToLastLine(html, suffix)
       }
     }
 
@@ -557,7 +540,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     //   start → (מקור) "ציטוט"      end → "ציטוט" (מקור)
     // (no position → just "ציטוט"). Always
     // one inline paragraph of the selected text, regardless of the copyJoinLines setting.
-    if (settingsStore.copyAsSourceWithQuotation) {
+    if (copyOptions.copyAsSourceWithQuotation) {
       // From the selection as collected above (lines that are not drawn included), so the
       // quotation holds exactly what a plain copy would. Cleaned while it still has its tags:
       // the cleaning rules read them. Escaped once - the clipboard writer treats this as HTML.
@@ -596,8 +579,9 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
    * happened (watch below). Were the await to outlast that window,
    * execCommand('copy') would quietly do nothing.
    */
-  async function prepareAndCopy(afterCopy?: () => void): Promise<void> {
-    if (settingsStore.copyWithNotes) {
+  async function prepareAndCopy(ownOptions: CopyOptions | null, afterCopy?: () => void): Promise<void> {
+    const copyOptions = ownOptions ?? copyOptionsInUse()
+    if (copyOptions.copyWithNotes) {
       // A failed warm-up costs endnotes, not the copy itself.
       try {
         // Select-all builds from the model, so re-rendering during the await is
@@ -618,7 +602,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       try { await awaitWithinActivationWindow(wholeBookReady()) } catch { /* copy what is loaded */ }
     }
     // The window the book is drawn in, not the hidden page host: execCommand acts on its own document.
-    triggerCopy(afterCopy, scrollerEl.value?.ownerDocument ?? document)
+    withCopyOptions(ownOptions, () => triggerCopy(afterCopy, scrollerEl.value?.ownerDocument ?? document))
   }
 
   // The whole book's lines, read once per select-all copy (when the copy happens)
@@ -649,15 +633,16 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
     wholeBookRows = null
   })
 
-  function onCopy(): void {
-    void prepareAndCopy()
+  /** `ownOptions`: this copy's own, from the copy options menu; else the defaults. */
+  function onCopy(ownOptions: CopyOptions | null = null): void {
+    void prepareAndCopy(ownOptions)
   }
 
   // Uses the same copy path as onCopy — triggerCopy fires the copy event so useScopedCopy
   // writes the formatted HTML to the clipboard — then calls pasteIntoWord() from inside
   // the copy event handler, after the clipboard write is guaranteed complete.
-  function onPasteIntoWord(): void {
-    void prepareAndCopy(() => pasteIntoWord().catch(logged('useBookViewLineCopyMenu: pasteIntoWord')))
+  function onPasteIntoWord(ownOptions: CopyOptions | null = null): void {
+    void prepareAndCopy(ownOptions, () => pasteIntoWord().catch(logged('useBookViewLineCopyMenu: pasteIntoWord')))
   }
 
   /** Searches the selection in the catalog (book titles) - the PDF reader's "copy to catalog search". */
@@ -705,53 +690,13 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
       { label: t('bookView.copy.intoWord'), icon: IconDocumentArrowRight20Regular, action: onPasteIntoWord, shortcut: 'Ctrl+Shift+V' },
       { label: t('bookView.copy.toSearch'), icon: IconSearch20Regular, action: onSearchInRepository, shortcut: 'Ctrl+Shift+C' },
       { label: t('pdfReader.menu.searchInCatalog'), icon: IconLibrary20Regular, action: onSearchInCatalog },
+      copyOptionsSubmenu(onCopy, onPasteIntoWord, true),
       // The icon row, in this order.
       annotationRow,
-      { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+Shift+D' },
+      { label: t('bookView.bookmarks.add'), icon: IconBookmarkAdd20Regular, iconRow: true, action: options.onCreateBookmark ?? (() => {}), shortcut: 'Ctrl+D' },
       addNoteRow,
       { label: t('bookView.copy.link'), icon: IconLink20Regular, iconRow: true, action: options.onCopyLineLink ?? (() => {}) },
       { label: t('bookView.report.title'), icon: IconFlag20Regular, iconRow: true, action: options.onReportError ?? (() => {}) },
-      {
-        type: 'submenu',
-        label: t('bookView.copy.options'), icon: IconOptions20Regular, iconRow: true,
-        items: [
-          // Independent checkboxes — all can be active simultaneously
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.joinLines'), icon: IconTextWrapOff20Regular,
-            get checked() { return settingsStore.copyJoinLines },
-            onChange: (value: boolean) => { settingsStore.copyJoinLines = value },
-          },
-          // start/end are a mutually-exclusive pair rendered as two checkboxes (ticking
-          // one clears the other). All exclusivity is enforced by toggleCopyFlag →
-          // copyFlagExclusivity.ts; do not add ad-hoc clears here.
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.sourceStart'), icon: SourceAtStartIcon,
-            get checked() { return settingsStore.copySourcePosition === 'start' },
-            onChange: (value: boolean) => toggleCopyFlag('sourceStart', value),
-          },
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.sourceEnd'), icon: SourceAtEndIcon,
-            get checked() { return settingsStore.copySourcePosition === 'end' },
-            onChange: (value: boolean) => toggleCopyFlag('sourceEnd', value),
-          },
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.quote'), icon: IconTextQuote20Regular,
-            get checked() { return settingsStore.copyAsSourceWithQuotation },
-            onChange: (value: boolean) => toggleCopyFlag('sourceWithQuotation', value),
-          },
-          {
-            type: 'checkbox',
-            label: t('bookView.copy.withNotes'), icon: IconTextFootnote20Regular,
-            get checked() { return settingsStore.copyWithNotes },
-            onChange: (value: boolean) => toggleCopyFlag('withNotes', value),
-          },
-          ...copyCleanMenuItems(),
-        ],
-      },
     ],
     buildFormattedHtml,
     /** The whole book's lines for an export; held until the select-all ends. */

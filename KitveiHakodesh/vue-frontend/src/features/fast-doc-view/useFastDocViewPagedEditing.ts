@@ -15,7 +15,7 @@ import { onScopeDispose, watch, type Ref } from 'vue'
 import { useEventListener, useThrottleFn } from '@vueuse/core'
 import { removePageDrawing, textNodes, type PagedEditReach } from '@fast-doc-view-paged'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { domOffset, domPosition, domText, placeCaret } from '@/features/notebooks/notebookDomText'
+import { domOffset, domPosition, domPositionBeside, domText, placeCaret, placesBefore } from '@/features/notebooks/notebookDomText'
 import { caretBox, drawnCaretBox, paragraphOf } from './fastDocViewCaretLines'
 import { rootReplaced } from './fastDocViewTypedRoots'
 import { isNoReach, mergedPairs, movedPairs, movedReach } from './fastDocViewEditReach'
@@ -156,13 +156,13 @@ export function useFastDocViewPagedEditing(options: {
     // page out at every key and caret move; one cut by this key is asked about after its layout (below). (VS Code reads the caret's place only in its render: viewCursor.ts _prepareRender.)
     const copies = copiesOf(Number(block.dataset.block))
     if (copies.length < 2 || isShownAt(node, offset, mayEndLine)) return null
-    const at = domOffset(block, node, offset), text = domText(block)
+    const at = domOffset(block, node, offset), { places = 0 } = placesBefore(block, node, offset), text = domText(block)
     for (const copy of copies) {
       // only a copy showing the same text (typing not laid out yet is in this copy only: the caret waits for the layout)
       if (copy === block || domText(copy) !== text || !isShown(boxAt(copy, at) ?? undefined, copy)) continue
-      const position = domPosition(copy, at)
+      const position = domPositionBeside(copy, at, places)
       if (position) return position
-      placeCaret(copy, at)
+      placeCaret(copy, at, places)
       const selection = hostWindow.getSelection()!
       return { node: selection.focusNode!, offset: selection.focusOffset }
     }

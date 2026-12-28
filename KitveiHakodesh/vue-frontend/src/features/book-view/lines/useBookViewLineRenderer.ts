@@ -1,3 +1,5 @@
+import type { LinkPassage } from '@/utils/appDeepLink'
+import { markPassage, passagePartOnLine, shownRange } from './linkPassage'
 import { computed } from 'vue'
 import { reanchorNotesByQuote } from './noteReanchor'
 import { removeDiacriticsForSearch, stripHtmlForSearch, isSearchIgnoredMark } from '@/utils/hebrewTextProcessing'
@@ -33,6 +35,8 @@ interface LineRenderProps {
   searchHighlightOffset?: number
   /** The clicked result's snippet marks in that line's raw text, flat (start, length) pairs. */
   searchHighlightMarks?: number[]
+  /** The exact text a link opened, marked in its lines. */
+  openPassage?: LinkPassage
   getHighlightsForLine?: (lineId: number) => Highlight[]
   getNotesForLine?: (lineId: number) => Note[]
   getWordLinkAnchorsForLine?: (lineId: number) => WordLinkAnchor[]
@@ -604,6 +608,18 @@ export function useBookViewLineRenderer(
     }
   }
 
+  /**
+   * `html` (the rendered line) with the part of a link's text it holds wrapped. Placed by the shown
+   * text: a tag inside the raw text could split a name the censor has to recognise.
+   */
+  function withOpenPassage(html: string, raw: string, lineIndex: number, passage: LinkPassage): string {
+    const part = passagePartOnLine(passage, lineIndex)
+    if (!part) return html
+    const shown = contentInAnnotationOffsetSpace(raw, cleanTextFlags.value, settings.censorOptions)
+    const { start, end } = shownRange(raw, shown, part.from, part.to)
+    return markPassage(html, start, end)
+  }
+
   function lineContent(raw: string, lineIndex: number, lineId: number): string {
     const globalKey = getGlobalKey()
     if (globalKey !== globalCacheKey) {
@@ -657,6 +673,9 @@ export function useBookViewLineRenderer(
       content = applyUserNoteMarkers(content, lineNotes)
     }
 
+    // A link's positions are the merged text's, so not in an alternate version.
+    if (p.openPassage && p.activeVersionId == null) content = withOpenPassage(content, raw, lineIndex, p.openPassage)
+
     const lineQuery = searchQueryFor(lineIndex)
     if (lineQuery && !snippetMarked) content = p.searchWords ? highlightSearchWords(content, p.searchWords) : highlightSearchPhrase(content, lineQuery)
 
@@ -678,7 +697,7 @@ export function useBookViewLineRenderer(
     return word && word.lineIndex === lineIndex ? markReadAloudWord(html, word) : html
   }
 
-  return { lineContent, forgetLines }
+  return { lineContent, forgetLines, withOpenPassage }
 }
 
 export { setCurrentMark } from '@/utils/searchMatchHighlight'

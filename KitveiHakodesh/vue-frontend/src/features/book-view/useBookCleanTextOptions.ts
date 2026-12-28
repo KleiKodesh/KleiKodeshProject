@@ -4,7 +4,7 @@ import { useBookViewStore } from '@/stores/bookViewStore'
 
 /**
  * The clean-text options (CLEAN_TEXT bits) in force for the book of the tab this component is
- * drawn in: 0 while the cleaning is paused (Ctrl+D). Call it in setup: the tab and book are
+ * drawn in: 0 while the cleaning is paused (Ctrl+Shift+D). Call it in setup: the tab and book are
  * captured then, so a tab in the background keeps reading its own book's choice. Without a book
  * (FastDocView) it is the global last choice.
  */

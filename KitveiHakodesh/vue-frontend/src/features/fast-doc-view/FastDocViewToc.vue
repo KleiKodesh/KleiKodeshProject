@@ -87,7 +87,7 @@ defineExpose({ snapshotState })
 
 <template>
   <!-- the document's direction applies to its heading rows only; the panel chrome and search box follow the app -->
-  <TocTreeLayout v-model:query="query" :keep-focus="keepFocus" @focus-list="focusList">
+  <TocTreeLayout v-model:query="query" :keep-focus="keepFocus" @search-keydown="sectionRef?.onSearchKeydown($event)" @focus-list="focusList">
     <TocTreeSection
       ref="sectionRef"
       class="fast-doc-view-toc-section"

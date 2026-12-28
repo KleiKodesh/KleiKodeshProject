@@ -301,6 +301,14 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     void changeStored<string>(DEFAULTS_REMOVED_KEY, change)
   }
 
+  /** The stored list could not be read: which folders the user has, or removed, is not known this session. */
+  const isUnreadable = () => loadFailed
+
+  /** The user removed this computer folder on purpose (and did not add it again). */
+  function isRemovedFolder(path: string): boolean {
+    return removedFolders.includes(path.toLowerCase())
+  }
+
   /** Adds a root at the end. False when it is already there. */
   function add(root: UserSpaceRoot): boolean {
     const key = userSpaceRootKey(root)
@@ -410,5 +418,5 @@ export const useUserSpaceStore = defineStore('userSpace', () => {
     })
   }
 
-  return { roots, loaded, ensureLoaded, reloadStored, holdsFolder, rootTitle, isConnected, isOffline, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
+  return { roots, loaded, ensureLoaded, reloadStored, isRemovedFolder, isUnreadable, holdsFolder, rootTitle, isConnected, isOffline, addCatalogCategory, addWholeCatalog, addComputerFolder, claimDefaultFolders, remove, move }
 })

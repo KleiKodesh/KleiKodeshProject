@@ -284,6 +284,16 @@ namespace KitveiHakodeshDesktopApp
             host.OpenRequest(request);
         }
 
+        /// <summary>The page's window <paramref name="key"/> to the front (AppViewer.RaiseAppWindow). Our process has the foreground already: DispatchToPageWindows took it.</summary>
+        private static void RaisePageWindow(MainForm host, string key)
+        {
+            PageWindowForm window = PageWindows.Find(w => w.PageOwner == host && !w.IsDisposed && w.Visible && w.WindowKey == key);
+            if (window == null) return;
+            if (IsIconic(window.Handle)) ShowWindow(window.Handle, SW_RESTORE);
+            window.Activate();
+            SetForegroundWindow(window.Handle);
+        }
+
         /// <summary>Windows its page draws besides the main one are on screen: extra app windows or tool windows.</summary>
         private static bool OtherWindowsOfPageShown(MainForm main)
         {

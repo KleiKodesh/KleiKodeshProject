@@ -25,7 +25,7 @@ export interface PrintPagedDocumentOptions {
   layoutStore?: PagedLayoutStore
   /** Attributes the document's stylesheet is scoped by (on the host and on the print container). */
   scopeAttributes?: Record<string, string>
-  /** The format of the page-number marker over each section's own (PagedViewOptions.markerNumberFormat). */
+  /** The format of the page-number marker in a section that names none (PagedViewOptions.markerNumberFormat). */
   markerNumberFormat?: string | null
   /** The paper's width (CSS px); the sheet's height follows the paginator's page aspect. */
   pageWidthPx?: number

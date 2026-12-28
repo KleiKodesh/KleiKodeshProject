@@ -34,6 +34,7 @@ import FolderTextSearchResultsList from '@/features/user-space/FolderTextSearchR
 import { useFolderTextSearch } from '@/features/user-space/useFolderTextSearch'
 import { useFolderIndexes } from '@/features/user-space/useFolderIndexes'
 import { isSameOrUnder } from '@/features/user-space/folderSearchScope'
+import { folderHitCounts } from '@/features/user-space/folderFilterTree'
 import FullTextSearchFilterPanel from '@/features/full-text-search/FullTextSearchFilterPanel.vue'
 import type { CategoryNode, LocalFileItem } from '@/features/book-catalog/bookCatalogTree'
 import {
@@ -315,7 +316,13 @@ const filterRoots = computed<CategoryNode[]>(() => {
     .sort((a, b) => a.title.localeCompare(b.title, 'he'))
   return [{ id: -1, parentId: null, level: 0, title: t('hebrewBooks.fts.filterRoot'), children: [], books: [], files }]
 })
-const noResultCounts = new Map<number, number>()
+const noResultCounts = new Map<number, number>()   // the tree holds files only, no catalog books
+/** Hits per book, checked or not; counted only while the filter, which shows them, is open. */
+const hitCounts = computed(() => {
+  void folderSearch.version.value
+  return folderHitCounts(isFilterOpen.value && searched.value ? folderSearch.results.value.hitsPerFile : new Map())
+})
+const filterTotals = computed(() => new Map([[-1, hitCounts.value.ofFolder(folder.value)]]))
 const filterSelectAll = computed(() => {
   const n = checkedFilePaths.value.size
   return { checked: n > 0 && n >= bookFiles.value.length, indet: n > 0 && n < bookFiles.value.length }
@@ -534,6 +541,9 @@ onMounted(async () => {
           :checked-file-paths="checkedFilePaths"
           :select-all-state="filterSelectAll"
           :result-counts="noResultCounts"
+          :category-totals="filterTotals"
+          :file-count="hitCounts.ofFile"
+          :has-searched="searched"
           :at-filters="[]"
           :book-title-search="false"
           expand-roots

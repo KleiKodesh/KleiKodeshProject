@@ -64,7 +64,7 @@ export function useAppShellPane() {
 
   // ── Back / Forward within the active tab ───────────────────────────
   // The browser model: these move through the ACTIVE TAB's own history, not
-  // between tabs. Ctrl+Tab still switches tabs (cycleTab below).
+  // between tabs. Ctrl+Tab switches tabs (useAppTitleBarShortcuts stepTab).
 
   const canGoBack = computed(() => tabStore.canGoBack(activeTabId.value))
   const canGoForward = computed(() => tabStore.canGoForward(activeTabId.value))
@@ -85,20 +85,6 @@ export function useAppShellPane() {
 
   function goToHistoryIndex(index: number) {
     tabStore.goHistoryToIndex(activeTabId.value, index)
-  }
-
-  /**
-   * Step the active tab by ±1 through the tabs, wrapping at both ends.
-   * Walks `tabs` — the stable strip order — not `mruTabs`, so repeated steps
-   * advance through the list instead of oscillating between the last two.
-   * Still used by Ctrl+Tab, which keeps its tab-switching meaning.
-   */
-  function cycleTab(step: 1 | -1) {
-    const paneTabs = tabs.value
-    if (!paneTabs.length) return
-    const currentIndex = paneTabs.findIndex((t) => t.id === activeTabId.value)
-    const nextIndex = (currentIndex + step + paneTabs.length) % paneTabs.length
-    switchTab(paneTabs[nextIndex]!.id)
   }
 
   function closeTab(id: string) {
@@ -220,7 +206,6 @@ export function useAppShellPane() {
     activeTabId,
     activeTab,
     switchTab,
-    cycleTab,
     canGoBack,
     canGoForward,
     goBack,

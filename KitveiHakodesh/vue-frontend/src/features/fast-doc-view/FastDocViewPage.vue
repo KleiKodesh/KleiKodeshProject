@@ -1178,16 +1178,18 @@ const VS_CODE_FIND_KEYS = ['doc.find.next', 'doc.find.previous', 'doc.find.nextS
   'doc.find.regex', 'doc.find.preserveCase', 'doc.find.replaceOne', 'doc.find.replaceAll'] as const
 /** The keys that work with the bar closed too: they open it. */
 const VS_CODE_FIND_OPENING_KEYS = ['doc.find.next', 'doc.find.nextSelection', 'doc.find.previousSelection'] as const
+/** The closed bar shown again on the query it holds, the focus left in the text: a step follows. */
+function openVsCodeFindKept() {
+  searchKeepsFocus.value = true
+  searchVisible.value = true
+  void vsCodeFind?.takeStartPosition(true)
+}
 function onVsCodeFindKey(event: KeyboardEvent): boolean {
   if (!vsCodeFind || !usesVsCodeFind.value || isNotesSearch.value) return false
   const id = shortcuts.which(event, vsCodeFindShown.value ? VS_CODE_FIND_KEYS : VS_CODE_FIND_OPENING_KEYS)
   if (!id) return false
   leaveNoteForFind()
-  if (!searchVisible.value) {
-    searchKeepsFocus.value = true
-    searchVisible.value = true
-    void vsCodeFind.takeStartPosition(true)
-  }
+  if (!searchVisible.value) openVsCodeFindKept()
   switch (id) {
     case 'doc.find.next': void vsCodeFind.step('forward'); break
     case 'doc.find.previous': void vsCodeFind.step('backward'); break
@@ -1364,8 +1366,19 @@ function onSideSearchSelect(index: number) {
   if (match) void landOnRow(match.block, { occurrence: match.occurrence, direction: 'forward' })
 }
 
+/** Ctrl+G / F3 (with Shift: the previous one): the bar closed, it opens on the last query and steps, as Chromium's Find Next. */
+async function findAgain(direction: 'forward' | 'backward') {
+  if (!searchVisible.value) {
+    if (tocVisible.value && sideMode.value === 'search') { onSideStep(direction === 'backward'); return }
+    if (vsCodeFind && usesVsCodeFind.value && !isNotesSearch.value) openVsCodeFindKept()
+    else openSearch()
+    await nextTick()
+  }
+  await onSearchStep(direction)
+}
+
 // The book view's app-level keys, routed to this page (useAppTitleBarShortcuts):
-// Ctrl+K table of contents, Ctrl+J notes pane, Ctrl+F search, Ctrl+B toolbar (the same
+// Ctrl+K table of contents, Ctrl+J notes pane, Ctrl+F search, Ctrl+G / F3 next match, Ctrl+B toolbar (the same
 // toolbar setting the book view uses).
 const bookViewStore = useBookViewStore()
 const toolbarVisible = computed(() => bookViewStore.getToolbarVisible())
@@ -1378,6 +1391,8 @@ useFastDocViewCommands({
   toggleToc: ifKeyPane(() => toggleToc()),
   toggleNotes: ifKeyPane(() => { if (hasNotes.value) notesVisible.value = !notesVisible.value }),
   openSearch: ifKeyPane(() => openSearch()),
+  findNext: ifKeyPane(() => void findAgain('forward')),
+  findPrevious: ifKeyPane(() => void findAgain('backward')),
   toggleSearchPanel: ifKeyPane(() => toggleSearchPanel()),
   toggleToolbar: ifKeyPane(() => bookViewStore.toggleToolbar()),
 })
@@ -1437,20 +1452,21 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (scrollerElement.value?.contains(focused) || notesScrollerElement.value?.contains(focused)) return
   zoomBoth(isZoomIn ? (current) => zoomIn(current, zoomMin.value) : isZoomOut ? (current) => zoomOut(current, zoomMin.value) : () => ZOOM_CONFIG.DEFAULT)
 })
-// doc.cleanText (Ctrl+D by default, re-bindable in Settings) opens the clean-text options dropdown, as in the book view.
+// doc.cleanText (Ctrl+Shift+D by default, re-bindable in Settings) opens the clean-text options dropdown, as in the book view.
 const toolbarRef = ref<InstanceType<typeof FastDocViewToolbar> | null>(null)
 const shortcuts = useShortcutsStore()
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!shortcuts.is('doc.cleanText', event)) return
   if (paneNavigation.activeTab.id !== tabId || !tabStore.takesKeys(tabId)) return
   event.preventDefault()                           // never the browser's own
-  if (!toolbarRef.value || formatting) return      // a notebook: Ctrl+D is the font dialog, the button is in the ribbon
+  if (!toolbarRef.value || formatting) return      // a notebook: the button is in the ribbon
   toolbarRef.value.openCleanText()
 })
 // Editing mode: doc.find (Ctrl+F) and doc.replace (Ctrl+H) from the text or the find bar (re-bindable in Settings).
 useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   if (!findReplace || (!pageElement.value?.contains(hostWindow.document.activeElement) && !isTypingInNote())) return
-  if (onVsCodeFindKey(event)) {
+  // (cancelled already: the app took it as its own find-again and sent it here, findAgain)
+  if (!event.defaultPrevented && onVsCodeFindKey(event)) {
     event.preventDefault()
     event.stopImmediatePropagation()
     return
@@ -1901,8 +1917,8 @@ async function headersUndone(undone: FastDocViewEditResult): Promise<void> {
   await openStoryEditor(kind, story, page && storyOfPage(page, kind)?.dataset.story === String(story) ? page : null, null, caretBlock, storySelectionOf(undone))
 }
 function storySelectionOf({ storySelection }: FastDocViewEditResult): NoteRange | null {
-  const [paragraph, offset, endParagraph, endOffset] = storySelection ?? []
-  return endOffset === undefined ? null : [{ paragraph: paragraph!, offset: offset! }, { paragraph: endParagraph!, offset: endOffset }]
+  const [paragraph, offset, endParagraph, endOffset, places, endPlaces] = storySelection ?? []
+  return endOffset === undefined ? null : [{ paragraph: paragraph!, offset: offset!, ...(places && { places }) }, { paragraph: endParagraph!, offset: endOffset, ...(endPlaces && { places: endPlaces }) }]
 }
 /** The header (footer) that page shows typed in, the caret at its start or in the text nearest to the press; false: the page has none. */
 function openStoryOfPage(page: HTMLElement, kind: HeaderOrFooter, press: { x: number; y: number } | null = null): boolean {

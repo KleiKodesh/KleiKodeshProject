@@ -294,7 +294,7 @@ Shared app files ("**App set**"): `Core/FastDocView/FastDocViewOpenDocuments.Edi
 
 **Keys, for the user to decide**
 - **K1.** Current Word: Ctrl+Shift+V = paste text only; Ctrl+Alt+C / Ctrl+Alt+V = copy / paste formatting. Ours: Ctrl+Shift+C / V = formatting (older Word's), and the reader's menu shows the same two keys for "search in library" and "copy into Word". Proposed: Word's current keys.
-- **K2.** Word keys that the app uses everywhere: Ctrl+1/2/5 and Ctrl+T / Ctrl+Shift+T / Ctrl+Shift+A (tabs), Ctrl+G (home), Ctrl+Shift+K (search results panel), Ctrl+Shift+D (bookmark, book view only: no clash), F4 (keep screen on). The registry allows an editing key on top of an app key while typing ("those default pairs are meant"). Proposed: take Ctrl+1/2/5 and Ctrl+Shift+A only if the user agrees; leave tabs' Ctrl+T, F4 and Ctrl+Shift+K to the app. Whether the native tab strip sees them first: not checked.
+- **K2.** Word keys that the app uses everywhere: Ctrl+1/2/5 and Ctrl+T / Ctrl+Shift+T / Ctrl+Shift+A (tabs), Ctrl+G (find next), Ctrl+Shift+K (search results panel), Ctrl+Shift+D (clean text, readers only: no clash), F4 (keep screen on). The registry allows an editing key on top of an app key while typing ("those default pairs are meant"). Proposed: take Ctrl+1/2/5 and Ctrl+Shift+A only if the user agrees; leave tabs' Ctrl+T, F4 and Ctrl+Shift+K to the app. Whether the native tab strip sees them first: not checked.
 - **K3.** Sub / superscript: ours Ctrl+= / Ctrl+Shift+=; KB lists Ctrl+Shift+Minus / Ctrl+Shift+Plus. Add the first as a second key.
 
 ---

@@ -58,7 +58,7 @@ const { t } = useI18n()
 
 const hostRefs = shallowReactive<Record<CommentarySlot, PanelHost | null>>({ bottom: null, side: null, 'side-left': null })
 const detachedHostRefs = shallowReactive<Record<CommentarySlot, PanelHost | null>>({ bottom: null, side: null, 'side-left': null })
-/** A panel's view (CommentaryView), wherever it is drawn: its own window while it is there. */
+/** A panel's view (CommentaryView, or SingleCommentaryView in single mode), wherever it is drawn: its own window while it is there. */
 function view(slot: CommentarySlot) {
   return (detachedHostRefs[slot] ?? hostRefs[slot])?.view ?? null
 }

@@ -162,6 +162,15 @@ export interface CommentaryPanelPersistState {
    * it shown; absent = the book the panel sits beside.
    */
   linkedBook?: { bookId: number; title: string; tocEntryId: number | null } | null
+  /** The panel shows one commentary as a whole book (its `pinnedGroup`); absent = the grouped list. */
+  single?: SingleCommentaryPersistState | null
+}
+
+/** The single mode's place (useSingleCommentary). */
+export interface SingleCommentaryPersistState {
+  place: { bookId: number; lineIndex: number; offsetPx: number } | null
+  /** The line of the text the commentary last went to. */
+  followedLineId: number | null
 }
 
 /** Both panels' persisted state. A missing slot means "never opened". */

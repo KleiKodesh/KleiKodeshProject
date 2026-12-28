@@ -112,4 +112,18 @@ describe('useInputListNavigation', () => {
     expect(list.onKeydown(keydown('Home', { ctrlKey: true }))).toBe(true)
     expect(list.activeIndex.value).toBe(0)
   })
+
+  it('enters at the first item in view when the list says which that is, and at the ends at its top', () => {
+    let firstVisible: number | undefined = 40
+    const nav = useInputListNavigation({ getCount: () => 100, getFirstVisible: () => firstVisible })
+    nav.onKeydown(keydown('ArrowUp'))
+    expect(nav.activeIndex.value).toBe(40)
+    nav.onKeydown(keydown('ArrowUp'))
+    expect(nav.activeIndex.value).toBe(39)
+
+    nav.activeIndex.value = -1
+    firstVisible = 0
+    nav.onKeydown(keydown('ArrowDown'))
+    expect(nav.activeIndex.value).toBe(0)
+  })
 })

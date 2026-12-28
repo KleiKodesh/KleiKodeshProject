@@ -13,8 +13,8 @@ export function censorDivineNamesInHtml(html: string, options: Parameters<typeof
   return html.split(TAG_OR_TEXT).map((part) => (part.startsWith('<') || !HEBREW_LETTER.test(part) ? part : censorDivineNames(part, options))).join('')
 }
 
-/** A block's or note's HTML as the reader shows it: without the marks of an edited page (they would cut a word), the clean-text options, then the divine-name settings. */
-export function fastDocViewDisplayHtml(html: string): string {
+/** A block's or note's HTML as the reader shows it: without the marks of an edited page (they would cut a word; `isEdited`: it is one), the clean-text options, then the divine-name settings. */
+export function fastDocViewDisplayHtml(html: string, isEdited = false): string {
   const settingsStore = useSettingsStore()
-  return censorDivineNamesInHtml(cleanHebrewText(withoutPlaceMarks(html), settingsStore.cleanTextFlags), settingsStore.censorOptions)
+  return censorDivineNamesInHtml(cleanHebrewText(isEdited ? html : withoutPlaceMarks(html), settingsStore.cleanTextFlags), settingsStore.censorOptions)
 }

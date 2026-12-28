@@ -1,3 +1,4 @@
+import type { LinkPassage } from '@/utils/appDeepLink'
 import { defineStore } from 'pinia'
 import { ref, computed, watch, nextTick, toRaw } from 'vue'
 import { lsGet, lsSet } from '@/utils/persistence'
@@ -142,6 +143,8 @@ export interface Tab {
   // Triggers a momentary background flash on the target line, then fades. Consumed
   // and cleared on open like the openToc* fields.
   flashOpenLine?: boolean
+  // The exact text a link opened: landed on and lit briefly. Consumed on open.
+  openPassage?: LinkPassage
   searchHighlightLineIndex?: number
   // A library search's query, opened in the book view's search bar (marked through the bar,
   // dismissed by closing it), with that search's word distance and order. Consumed on open.
@@ -310,6 +313,7 @@ const POSITION_FIELDS = [
   'openTocLineIndex',
   'openTocLineOffsetPx',
   'flashOpenLine',
+  'openPassage',
   'searchHighlightLineIndex',
   'searchHighlightQuery',
   'searchHighlightMaxWordDistance',
@@ -772,7 +776,7 @@ export const useTabStore = defineStore('tabs', () => {
   interface ClosedTab { entry: Tab; position?: LocationPosition; windowKey: string; index: number; split?: SplitPaneSnapshot }
   const closedTabs = ref<ClosedTab[][]>([])
   const MAX_CLOSED_STEPS = 25
-  /** Set while closeTabs runs: its tabs go into this one step. */
+  /** Set while several tabs close together (asOneClosedStep): they go into this one step. */
   let closingGroup: ClosedTab[] | null = null
 
   function rememberClosedTab(tab: Tab) {
@@ -782,6 +786,18 @@ export const useTabStore = defineStore('tabs', () => {
     const closed: ClosedTab = { entry: withoutTransientFields(toRaw(tab)), position: capturePosition(tab), windowKey, index: tabsIn(windowKey).indexOf(tab), split: splitSnapshotOf(tab.id) }
     if (closingGroup) closingGroup.push(closed)
     else closedTabs.value = [...closedTabs.value.slice(-(MAX_CLOSED_STEPS - 1)), [closed]]
+  }
+
+  /** The tabs remembered while `remember` runs are one step for "Reopen closed tab". */
+  function asOneClosedStep(remember: () => void) {
+    const group: ClosedTab[] = []
+    closingGroup = group
+    try {
+      remember()
+    } finally {
+      closingGroup = null
+    }
+    if (group.length > 0) closedTabs.value = [...closedTabs.value.slice(-(MAX_CLOSED_STEPS - 1)), group]
   }
 
   /** The reader closes several tabs at once: one step for "Reopen closed tab". */
@@ -829,14 +845,7 @@ export const useTabStore = defineStore('tabs', () => {
     return new Set(closing.filter((id) => [...bookViewStore.unsavedPdf(id), ...bookViewStore.unsavedDocuments(id, closing)].some(isGivenUp)))
   }
   function closeTogether(ids: string[]) {
-    const group: ClosedTab[] = []
-    closingGroup = group
-    try {
-      for (const id of ids) closeTab(id, false, true, ids.length > 1)
-    } finally {
-      closingGroup = null
-    }
-    if (group.length > 0) closedTabs.value = [...closedTabs.value.slice(-(MAX_CLOSED_STEPS - 1)), group]
+    asOneClosedStep(() => { for (const id of ids) closeTab(id, false, true, ids.length > 1) })
   }
 
   /** Brings back the last closed step, each tab into its own window when that is still open, else the one in use. */
@@ -1405,7 +1414,7 @@ export const useTabStore = defineStore('tabs', () => {
   }
 
   /**
-   * "Close all pages" (Ctrl+X) for environments without a native tab strip.
+   * "Close all pages" (Alt+X; without a native tab strip Ctrl+Shift+X too).
    *
    * Clears the entire per-tab history stack and all unpinned recentLocations, then
    * navigates home.
@@ -1420,6 +1429,8 @@ export const useTabStore = defineStore('tabs', () => {
 
     forgetClosedPageState(tab)
     showHomeWithoutRecording(tab)
+    // A tab that showed home already keeps its page: this tells it to focus its search field (HomePage).
+    tab.navNonce = nextNavNonce()
   }
 
 
@@ -1700,6 +1711,8 @@ export const useTabStore = defineStore('tabs', () => {
     // Their second panes go too (reconcileSplitPanes): their unsaved PDF edits ask with them.
     const panes = closing.map((t) => splitPaneOf(t.id)).filter((p): p is Tab => !!p)
     if (guardPdfClose([...closing, ...panes], () => closeAllTabs(windowKey), { asksAgain: true })) return
+    // One step for "Reopen closed tab", as in a browser. Read before any tab's state is dropped.
+    asOneClosedStep(() => { for (const tab of closing) rememberClosedTab(tab) })
     for (const pane of panes) releasePdfCloseState(pane.id)
     for (const tab of closing) {
       releasePdfCloseState(tab.id)
@@ -2175,7 +2188,7 @@ export const useTabStore = defineStore('tabs', () => {
   //
   // openInNewTab (default false):
   //   false — replace the current tab in place (home tiles)
-  //   true  — open a new tab (nav dropdown, Ctrl+1..9, F1), unless the current tab is
+  //   true  — open a new tab (nav dropdown, Alt+1..9, F1), unless the current tab is
   //           home, in which case replace it rather than leaving an empty home behind
   //
   // Settings is the ONE route unique across tabs — see SINGLE_TAB_ROUTES below.

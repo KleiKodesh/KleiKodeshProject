@@ -6,7 +6,7 @@
   --text-primary: var(--paper-color);
 }
 
-/* The Pages views' page number (the paging engine's .paged-page-number, on pages without a header / footer of their own):
+/* The Pages views' page number (the paging engine's .paged-page-number, in a document without any header or footer):
    data-pages-number-place="footer|header" on the view's scroll host (PagedViewHost, settingsStore pagesNumberPlace) or on
    a print's root (usePrintBook) - never on <html>, so a print can differ from the view. The engine gives the spots:
    --paged-number-footer-top / --paged-number-header-top, and the text's left / right inset (--paged-number-left /

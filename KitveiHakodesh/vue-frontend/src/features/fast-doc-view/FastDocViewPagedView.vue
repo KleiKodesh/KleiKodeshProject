@@ -122,7 +122,7 @@ const pictureSourceOf = (id: string) => reopenOnFailure(async () => {
 /** The HTML with every picture's source in it, loaded first: a page is measured with its pictures at their size. */
 async function withPictures(raw: string): Promise<string> {
   // the clean-text options and divine-name settings first, as in the continuous view (the page remounts this view when they change)
-  const html = fastDocViewDisplayHtml(raw)
+  const html = fastDocViewDisplayHtml(raw, props.editable)
   if (!html.includes(FAST_DOC_VIEW_PICTURE_ATTRIBUTE)) return html
   const ids = [...html.matchAll(PICTURE_PATTERN)].map(match => decodeAttribute(match[1]!))
   for (const id of ids) {

@@ -185,6 +185,16 @@ for that book, move the anchor line there, scroll the **lines pane** to it, and 
 the book in the navigating panel only — so the new list opens on it by C. No scroll
 wiring of their own.
 
+## D2. A panel's single mode (one commentary as a whole book)
+
+`useSingleCommentary` finds the place BEFORE the view is drawn (`ready`), so its lines view
+is created there (`openingPlace`), like the main text: the place it was left at when the line
+is the one it last went to, else the place matching the panel's line (`resolveParallelPlace`),
+else its start. Later lines scroll it (`scrollToLine`); a line with no match leaves it alone.
+Its place and the line it last went to are saved with the panel (`single` in
+`CommentaryPanelPersistState`), so a restored line never moves a restored place, nor does the line the book's own opening
+lands on (`openingLineIds` in the sync registry): the reader's next line does.
+
 ## E. Lines pane keeps its position when a side commentary opens or closes
 
 Opening or closing **either** side column changes the text column's width, which
