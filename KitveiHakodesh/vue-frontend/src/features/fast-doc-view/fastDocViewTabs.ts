@@ -116,25 +116,33 @@ function widthOnLine(range: Range, line: DOMRect): number {
 // placeholders, shapes and text boxes, list labels, nested cells, equations) - a decimal point there does not count
 const NOT_RUN_TEXT = '.note-reference, .note-mark, .field-page-placeholder, .text-box, .word-shape, .word-picture-missing, .list-marker, td, math, sup, sub'
 
-/** The text after `tab` up to the next tab (or the paragraph's end), and the part of it before its first `point` in the run text (null: none). */
-function segmentRanges(paragraph: HTMLElement, tab: HTMLElement, next: HTMLElement | undefined, point: string): { segment: Range; decimal: Range | null } {
+/** The text after `tab` up to the next tab (or the paragraph's end). */
+function segmentRange(paragraph: HTMLElement, tab: HTMLElement, next: HTMLElement | undefined): Range {
   const segment = document.createRange()
   segment.setStartAfter(tab)
   if (next) segment.setEndBefore(next); else segment.setEnd(paragraph, paragraph.childNodes.length)
-  let decimal: Range | null = null
-  const walker = document.createTreeWalker(segment.commonAncestorContainer, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!segment.intersectsNode(node)) continue
+  return segment
+}
+
+/**
+ * The part of that text before its first `point` in the run text (null: none). Walked from the tab to the next one, no further:
+ * a paragraph's tabs read its text once together (LibreOffice notes the point as the portions after the tab are made, itrform2.cxx
+ * SwTextFormatter::NewPortion, and the next tab ends it, txttab.cxx SwTabPortion::Format).
+ */
+function decimalRange(paragraph: HTMLElement, tab: HTMLElement, next: HTMLElement | undefined, point: string): Range | null {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+  walker.currentNode = tab.lastChild ?? tab                 // its own tab character is not after it
+  for (let node = walker.nextNode(); node && !next?.contains(node); node = walker.nextNode()) {
     const nested = node.parentElement?.closest(NOT_RUN_TEXT)
     if (nested && paragraph.contains(nested)) continue
     const at = (node.nodeValue ?? '').indexOf(point)
     if (at < 0) continue
-    decimal = document.createRange()
+    const decimal = document.createRange()
     decimal.setStartAfter(tab)
     decimal.setEnd(node, at)
-    break
+    return decimal
   }
-  return { segment, decimal }
+  return null
 }
 
 /**
@@ -270,9 +278,6 @@ function planTabs({ paragraph, from }: Job, pixelsPerPoint: number) {
     const line = tab.span.getBoundingClientRect()
     if (Math.abs(line.top - lineTop) > 1) { shift = 0; lineTop = line.top }
     const x = toPoints(paragraph.rightToLeft ? line.right : line.left) + shift
-    // the text after the tab is measured only for a stop that needs it (right / centre / decimal)
-    let ranges: ReturnType<typeof segmentRanges> | null = null
-    const measure = () => (ranges ??= segmentRanges(element, tab.span, tabs[i + 1]?.span, stop.alignment === 'd' ? stop.decimal ?? '.' : '.'))
     let stop: Stop
     if (tab.ptab) {
       const [alignment = 'l', leader = '-', relativeTo = 'm'] = tab.ptab
@@ -283,9 +288,11 @@ function planTabs({ paragraph, from }: Job, pixelsPerPoint: number) {
       planned.push({ span: tab.span, line: line.top, width: 0, leader: '', underline: null, wraps: true })
       break                                    // the rest is laid out after the break, on the next line
     }
-    const segment = stop.alignment === 'l' ? 0 : widthOnLine(measure().segment, line) / pixelsPerPoint
-    const decimalRange = stop.alignment === 'd' ? measure().decimal : null
-    const decimal = decimalRange ? widthOnLine(decimalRange, line) / pixelsPerPoint : null
+    // the text after the tab is measured only for a stop that needs it (right / centre / decimal)
+    const next = tabs[i + 1]?.span
+    const segment = stop.alignment === 'l' ? 0 : widthOnLine(segmentRange(element, tab.span, next), line) / pixelsPerPoint
+    const beforePoint = stop.alignment === 'd' ? decimalRange(element, tab.span, next, stop.decimal ?? '.') : null
+    const decimal = beforePoint ? widthOnLine(beforePoint, line) / pixelsPerPoint : null
     const width = tabWidth(stop, x, segment, decimal, right)
     shift += width
     planned.push({ span: tab.span, line: line.top, width, leader: width > 0 ? stop.leader : '', underline: width > 0 ? underlineOf(tab.span, element) : null, wraps: false })
