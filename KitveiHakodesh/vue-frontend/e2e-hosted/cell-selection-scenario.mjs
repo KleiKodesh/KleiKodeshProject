@@ -1,0 +1,348 @@
+/**
+ * `--cell-selection` scenario of the hosted rig: a table's cells selected by the keys and the mouse, in the continuous view, the Pages view and a window of its own.
+ * The keys' cases and what they take are LibreOffice's own answers (FastDocView test-data/cell-selection/libreoffice-cell-keys.txt, asked by scripts/libreoffice-cell-keys.py).
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { writeDocxParts } from './docx-files.mjs'
+
+const CASES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'FastDocView', 'test-data', 'cell-selection', 'libreoffice-cell-keys.txt')
+const KEYS = { right: 'Shift+ArrowRight', left: 'Shift+ArrowLeft', down: 'Shift+ArrowDown', up: 'Shift+ArrowUp', home: 'Shift+Home', end: 'Shift+End', 'word-right': 'Control+Shift+ArrowRight', 'word-left': 'Control+Shift+ArrowLeft', all: 'Control+a' }
+const BIG_ROWS = 20_000
+/** LibreOffice loses the end the selection was begun at there (the cell gh itself is not selected any more); ours stay, as LibreOffice's do the other way ("right into it with cells"). */
+const OURS = { 'left into it with cells': 'r1c0 r1c0>r0c0 r1c0>r0c1 r1c1 r2c0 r2c1' }
+
+/** `text` at the marks outside the braces. */
+function split(text, mark) {
+  const parts = ['']
+  let depth = 0
+  for (const letter of text) {
+    if (letter === '{') depth++
+    if (letter === '}') depth--
+    if (letter === mark && depth === 0) parts.push('')
+    else parts[parts.length - 1] += letter
+  }
+  return parts
+}
+const paragraphXml = (text) => text.startsWith('{') ? tableXml(text.slice(1, -1)) : `<w:p>${text ? `<w:r><w:t>${text}</w:t></w:r>` : ''}</w:p>`
+/** A table of the notation of libreoffice-pasted-cells.txt. */
+function tableXml(text, look = '') {
+  const rows = split(text, '/').map((row) => split(row, '|'))
+  const columns = Math.max(...rows.map((row) => row.reduce((sum, cell) => sum + (cell.split('{')[0].includes('[2]') ? 2 : 1), 0)))
+  return `<w:tbl><w:tblPr>${look}<w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(columns)}</w:tblGrid>${rows.map((row) => `<w:tr>${row.map((cell) => {
+    const marks = /^(\[.\])*/.exec(cell)[0]
+    return `<w:tc><w:tcPr><w:tcW w:w="${marks.includes('[2]') ? 4000 : 2000}" w:type="dxa"/>${marks.includes('[2]') ? '<w:gridSpan w:val="2"/>' : ''}${marks.includes('[v]') ? '<w:vMerge w:val="restart"/>' : marks.includes('[^]') ? '<w:vMerge/>' : ''}</w:tcPr>${split(cell.slice(marks.length), ',').map(paragraphXml).join('')}</w:tc>`
+  }).join('')}</w:tr>`).join('')}</w:tbl>`
+}
+/** Each paragraph's text -> its cell's name, as the list has it (r1c0, one in a table in a cell r0c1>r0c0). */
+function namesOf(text, before = '', names = {}) {
+  split(text, '/').forEach((row, r) => split(row, '|').forEach((cell, c) => {
+    for (const one of split(cell.replace(/^(\[.\])*/, ''), ',')) if (one.startsWith('{')) namesOf(one.slice(1, -1), `${before}r${r}c${c}>`, names); else if (one) names[one] = `${before}r${r}c${c}`
+  }))
+  return names
+}
+/** The first text of a cell named as in the list's places (B2, >A1 of the inner table), or a paragraph's own. */
+function placeIn(names, name) {
+  if (name === 'before' || name === 'after') return name
+  const wanted = `r${Number(name.at(-1)) - 1}c${name.at(-2).charCodeAt(0) - 65}`
+  return Object.keys(names).find((text) => name.startsWith('>') ? names[text].endsWith(`>${wanted}`) : names[text] === wanted)
+}
+
+function writeDocument(file, body) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', type = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  })
+}
+
+/** In the window the text is in: the caret put, what is selected, a place on the screen. */
+function installTools() {
+  const PARAGRAPHS = 'p, h1, h2, h3, h4, h5, h6', copies = (block) => [...document.querySelectorAll(`[data-index="${block}"] [data-fast-doc-view-text-root], .paged-block[data-block="${block}"][data-fast-doc-view-text-root]`)]
+  const isShown = (one) => { const box = one.getBoundingClientRect(), page = one.closest('.paged-page-body')?.getBoundingClientRect(); return box.width > 0 && box.bottom > 0 && box.top < innerHeight && (!page || (box.left < page.right && box.right > page.left && box.top >= page.top - 1 && box.top < page.bottom)) }
+  const paragraphOf = (block, text, shownOnly = false) => copies(block).flatMap((root) => [...root.querySelectorAll(PARAGRAPHS)]).filter((one) => one.textContent === text && !one.closest('.paged-repeated-header')).sort((a, b) => isShown(b) - isShown(a)).find((one) => !shownOnly || isShown(one))
+  const letters = (paragraph) => { const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT); return walker.nextNode() }
+  window.__cells = {
+    bringTo: (block, text, always = false) => { if (always || !paragraphOf(block, text, true)) paragraphOf(block, text)?.scrollIntoView({ block: 'center' }) },
+    /** Into how many parts the pages cut a cell. */
+    partsOf: (block, text) => paragraphOf(block, text).closest('td').getClientRects().length,
+    isShown: (block, text) => !!paragraphOf(block, text, true),
+    caret(block, text, offset) {
+      const paragraph = paragraphOf(block, text), root = paragraph.closest('[contenteditable="true"]')
+      root.focus({ preventScroll: true })
+      for (const type of ['mousedown', 'mouseup']) paragraph.dispatchEvent(new MouseEvent(type, { bubbles: true, detail: 1 }))
+      getSelection().collapse(letters(paragraph) ?? paragraph, offset)
+    },
+    /** The middle of a cell (`share`: how far across it), on the screen. */
+    /** What of a paragraph is selected from its end (start) to the place under (over) letter `offset` of another. */
+    part(block, text, [other, from, offset], end) {
+      const node = letters(paragraphOf(block, text)), at = (one, i) => { const range = document.createRange(); range.setStart(one, i); range.collapse(true); return range.getBoundingClientRect().left }
+      const x = at(letters(paragraphOf(other, from)), offset), places = Array.from({ length: text.length + 1 }, (_, i) => i)
+      const nearest = places.reduce((best, i) => Math.abs(at(node, i) - x) < Math.abs(at(node, best) - x) ? i : best, 0)
+      return end ? text.slice(nearest) : text.slice(0, nearest)
+    },
+    middle(block, text, share = 0.5) { const box = paragraphOf(block, text, true).closest('td').getBoundingClientRect(); return { x: box.left + box.width * share, y: (box.top + box.bottom) / 2 } },
+    letter(block, text, offset) { const range = document.createRange(), node = letters(paragraphOf(block, text, true)); range.setStart(node, offset); range.setEnd(node, Math.min(node.length, offset + 1)); const box = range.getBoundingClientRect(); return { x: box.left + 0.5, y: (box.top + box.bottom) / 2 } },
+    boxes(block) { return copies(block).filter(isShown).slice(0, 1).flatMap((root) => [...root.querySelectorAll('td')].map((cell) => { const { left, right, top } = cell.getBoundingClientRect(); return { text: cell.textContent, left, right, top } })) },
+    /** What is selected of the paragraphs before and after a table and of its cells, as the list names it. */
+    taken(first, names) {
+      const selection = getSelection(), found = new Map(), wrong = []
+      if (!selection.rangeCount) return 'no selection'
+      const range = selection.getRangeAt(0)
+      const cellOf = (node) => (node.nodeType === 1 ? node : node.parentElement).closest('td')
+      const [from, to] = [cellOf(selection.anchorNode), cellOf(selection.focusNode)]
+      const isCells = copies(first + 1).some((root) => root.querySelector('.fdv-selected-cell')) && !!from && !!to
+      for (const [block, name] of [[first, 'before'], [first + 1, null], [first + 2, 'after']]) {
+        const drawn = copies(block), root = drawn.find((one) => one.contains(selection.focusNode)) ?? drawn.find((one) => one.contains(selection.anchorNode)) ?? drawn[0]
+        for (const other of drawn) if (other.querySelectorAll('.fdv-selected-cell').length !== root.querySelectorAll('.fdv-selected-cell').length) wrong.push(`the copies of block ${block} show other cells`)
+        for (const paragraph of root?.querySelectorAll(PARAGRAPHS) ?? []) {
+          const text = paragraph.textContent, own = name ?? names[text] ?? `?${text}`, isSelected = !!paragraph.closest('.fdv-selected-cell')
+          let part = ''
+          if (isCells) part = isSelected ? text : ''
+          else if (range.intersectsNode(paragraph)) {
+            const inside = document.createRange()
+            inside.selectNodeContents(paragraph)
+            if (inside.comparePoint(range.startContainer, range.startOffset) >= 0 && paragraph.contains(range.startContainer)) inside.setStart(range.startContainer, range.startOffset)
+            if (inside.comparePoint(range.endContainer, range.endOffset) <= 0 && paragraph.contains(range.endContainer)) inside.setEnd(range.endContainer, range.endOffset)
+            part = inside.toString()
+            if (part && name === null && !from !== !to && !isSelected) wrong.push(`${own} goes and is not drawn as selected`)
+          }
+          if (part) { const one = found.get(own) ?? { part: '', whole: '' }; one.part += part; found.set(own, one) }
+          if (found.has(own)) found.get(own).whole += text
+        }
+      }
+      return [...[...found].map(([own, { part, whole }]) => part === whole ? own : `${own}(${part})`).sort(), ...wrong].join(' ')
+    },
+  }
+}
+
+export async function runCellSelection({ page, check, waitFor, root, log }) {
+  const cases = fs.readFileSync(CASES, 'utf8').split('\n').filter((line) => line && !line.startsWith('#')).map((line) => { const [name, table, place, keys, taken] = line.split(';').map((one) => one.trim()); return { name, table, place, keys: keys.split(' '), taken } })
+  const tables = [...new Set(cases.map((one) => one.table))], SQUARE = tables[0], MERGED = tables.find((one) => one.includes('[v]')), NESTED = tables.find((one) => one.includes('stuv'))
+  const RTL = 'ra|rb|rc/rd|re|rf/rg|rh|ri', FITTED = `fa|fb|fc/f${'w'.repeat(24)}|fe|ff/[2]fg|fi`
+  const TALL = Array.from({ length: 60 }, (_, i) => `o${i}`), OVER = `oa|ob/${TALL.join(',')}|od/oe|of`      // its cell r1c0 stands on two pages
+  const looks = { [RTL]: '<w:bidiVisual/>' }
+  const all = [...tables, RTL, FITTED, OVER], blockOf = (table) => all.indexOf(table) * 3
+  const file = path.join(root, 'cell-selection.docx'), big = path.join(root, 'cell-selection-big.docx')
+  writeDocument(file, all.map((table) => paragraphXml('before') + tableXml(table, looks[table]) + paragraphXml('after')).join('') + '<w:p/>')
+  const bigTable = (name, rows) => tableXml(Array.from({ length: rows }, (_, i) => `${name}${i}a|${name}${i}b|${name}${i}c`).join('/'))
+  writeDocument(big, paragraphXml('before') + bigTable('s', 20) + paragraphXml('between') + bigTable('t', BIG_ROWS) + paragraphXml('after'))
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state())
+  const open = async (name, first) => {
+    await page.evaluate((p) => { const name = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }) }, name)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+    await waitFor('the index', async () => (await state())?.isIndexComplete === true, 120_000)
+    await view(false)
+    await waitFor('the text', () => page.evaluate((text) => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].some((one) => one.textContent.includes(text)), first), 60_000)
+  }
+  const view = async (inPages) => {
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), inPages)
+    await waitFor('the view', () => page.evaluate((on) => on ? !!window.__fastDocViewTest.pagesState() && !window.__fastDocViewTest.pagesState().hasLayoutWork : !window.__fastDocViewTest.pagesState(), inPages), 60_000)
+  }
+  /** The table `table` on the screen in `where` (the window its text is in). */
+  const show = async (where, table) => {
+    const first = blockOf(table), text = Object.keys(namesOf(table))[0]
+    await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), first)
+    const isShown = () => where.evaluate(([block, one]) => window.__cells.isShown(block + 1, one), [first, text])
+    // (the Pages view goes to the block's page: further down it, as the wheel does)
+    for (let tries = 0; tries < 15 && !(await isShown()); tries++) await page.waitForTimeout(30)
+    await where.evaluate((args) => window.__cells.bringTo(...args), [first + 1, text])
+    await waitFor(`the table of ${text}`, isShown, 20_000, 30)
+    return first
+  }
+  const inOrder = (names) => names.split(' ').sort().join(' ')
+  const takenIs = async (where, table, wanted, what, wrong) => {
+    let got = null
+    for (let tries = 0; tries < 40; tries++) {
+      got = await where.evaluate(([first, names]) => window.__cells.taken(first, names), [blockOf(table), namesOf(table)])
+      if (got === inOrder(wanted)) return
+      await page.waitForTimeout(25)
+    }
+    wrong.push({ ...what, wanted, got })
+  }
+  const finish = (wrong, count) => { for (const one of wrong) log(`WRONG ${JSON.stringify(one)}`); if (wrong.length) throw new Error(`${wrong.length} of ${count}: ${wrong.slice(0, 4).map((one) => JSON.stringify(one)).join(' ')}`); log(`${count} as wanted`) }
+
+  /** Every case of the list by the keys, the keys one after another as a person's. */
+  async function runKeys(where, some = cases) {
+    const wrong = []
+    for (const one of some) {
+      const first = await show(where, one.table), [place, letters = '0'] = one.place.split('+'), text = placeIn(namesOf(one.table), place)
+      await where.evaluate(([block, text, offset]) => window.__cells.caret(block, text, offset), [first + (place === 'before' ? 0 : place === 'after' ? 2 : 1), text, Number(letters)])
+      await page.waitForTimeout(40)
+      for (const key of one.keys) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(25) }
+      let wanted = OURS[one.name] ?? one.taken
+      // up and down over the table: to the place across, whose letter is the font's
+      if (place === 'before' && one.keys[0] === 'down') wanted = wanted.replace(/after\(.*?\)/, `after(${await where.evaluate((args) => window.__cells.part(...args), [first + 2, 'after', [first, 'before', Number(letters)], false])})`)
+      if (place === 'after' && one.keys[0] === 'up') wanted = wanted.replace(/before\(.*?\)/, `before(${await where.evaluate((args) => window.__cells.part(...args), [first, 'before', [first + 2, 'after', Number(letters)], true])})`)
+      await takenIs(where, one.table, wanted, { case: one.name, keys: one.keys.join(' ') }, wrong)
+    }
+    finish(wrong, some.length)
+  }
+  /** From a letter of one text to another's cell, in steps; `then`: more places before the button is up. */
+  async function drag(where, table, [text, offset], ...to) {
+    const first = await show(where, table), blockOfText = (one) => first + (one === 'before' ? 0 : one === 'after' ? 2 : 1)
+    // (a press on what is selected would drag it away)
+    await where.evaluate((block) => window.__cells.caret(block, 'after', 5), first + 2)
+    await page.waitForTimeout(40)
+    const from = await where.evaluate((args) => window.__cells.letter(...args), [blockOfText(text), text, offset])
+    let y = from.y, x = from.x
+    await where.mouse.move(from.x, from.y)
+    await where.mouse.down()
+    for (const [one, share] of to) {
+      const at = one === 'under' ? { x, y: y + share } : one === 'before' || one === 'after' ? await where.evaluate((args) => window.__cells.letter(...args), [blockOfText(one), one, share]) : await where.evaluate((args) => window.__cells.middle(...args), [blockOfText(one), one, share])
+      await where.mouse.move(at.x, at.y, { steps: 6 })
+      ;({ x, y } = at)
+      await page.waitForTimeout(40)
+    }
+  }
+  async function runDrags(where) {
+    const wrong = [], WHOLE = Object.values(namesOf(SQUARE)).join(' ')
+    const drags = [
+      ['down one column', SQUARE, ['efgh', 1], [['cdef', 0.5]], 'r0c1 r1c1 r2c1'],
+      ['up and left', SQUARE, ['ghij', 1], [['qrst', 0.5]], 'r1c1 r1c2 r2c1 r2c2'],
+      ['there and back: the first cell whole', SQUARE, ['qrst', 1], [['uvwx', 0.5], ['qrst', 0.9]], 'r1c1'],
+      ['inside one cell: its letters', SQUARE, ['qrst', 1], [['qrst', 0.95]], 'r1c1(rst)'],
+      ['out of the table: the last cell it was in', SQUARE, ['efgh', 1], [['cdef', 0.5], ['under', 60]], 'r0c1 r1c1 r2c1'],
+      ['from the text before: the table whole', SQUARE, ['before', 2], [['qrst', 0.5]], `before(fore) ${WHOLE}`],
+      ['from the text after: the table whole', SQUARE, ['after', 2], [['qrst', 0.5]], `${WHOLE} after(af)`],
+      ['over a merged cell', MERGED, ['abcd', 1], [['yzab', 0.5], ['efgh', 0.5]], 'r0c0 r0c1 r1c0'],
+      ['from a cell into a table in another: the cell before it', NESTED, ['abcd', 1], [['efgh', 0.5], ['wxyz', 0.5]], 'r0c0 r0c1 r0c1>r0c0 r0c1>r0c1 r0c1>r1c0 r0c1>r1c1'],
+      ['in a table in a cell', NESTED, ['stuv', 1], [['opqr', 0.5]], 'r0c1>r0c0 r0c1>r0c1 r0c1>r1c0 r0c1>r1c1'],
+      ['right to left', RTL, ['ra', 1], [['re', 0.5]], 'r0c0 r0c1 r1c0 r1c1'],
+    ]
+    for (const [name, table, from, to, wanted] of drags) {
+      await drag(where, table, from, ...to)
+      await takenIs(where, table, wanted, { drag: name, when: 'the button down' }, wrong)
+      await where.mouse.up()
+      await page.waitForTimeout(60)
+      await takenIs(where, table, wanted, { drag: name, when: 'the button up' }, wrong)
+    }
+    // a click with Shift, and a triple click, whose end the browser puts into the next cell
+    const first = await show(where, SQUARE), at = (text) => where.evaluate((args) => window.__cells.middle(...args), [first + 1, text])
+    const click = async (text, options = {}) => { const { x, y } = await at(text); await where.mouse.click(x, y, options) }
+    await click('efgh')
+    await where.keyboard.down('Shift'); await click('ghij'); await where.keyboard.up('Shift')
+    await takenIs(where, SQUARE, 'r0c1 r0c2 r1c1 r1c2 r2c1 r2c2', { mouse: 'Shift and a click' }, wrong)
+    const { x, y } = await where.evaluate((args) => window.__cells.letter(...args), [first + 1, 'qrst', 1])
+    await where.mouse.click(x, y, { clickCount: 3 })
+    await takenIs(where, SQUARE, 'r1c1', { mouse: 'a triple click' }, wrong)
+    if (await where.evaluate(() => !!document.querySelector('.fdv-selected-cell'))) wrong.push({ mouse: 'a triple click', why: 'cells drawn as selected' })
+    finish(wrong, drags.length * 2 + 2)
+  }
+
+  await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
+  await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
+  await check('cell selection: the mouse', () => runDrags(page))
+  await check('cell selection: keys one on the other, with no wait', async () => {
+    const wrong = [], first = await show(page, SQUARE)
+    for (const [text, keys, wanted] of [['abcd', ['down', 'down', 'right', 'right', 'left'], 'r0c0 r0c1 r1c0 r1c1 r2c0 r2c1'], ['cdef', ['up', 'up', 'left', 'down'], 'r1c0 r1c1 r2c0 r2c1']]) {
+      await page.evaluate(([block, one]) => window.__cells.caret(block, one, 1), [first + 1, text])
+      await page.waitForTimeout(40)
+      const session = await page.context().newCDPSession(page), CODES = { left: 37, up: 38, right: 39, down: 40 }
+      await Promise.all(keys.map((key) => session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: KEYS[key].slice(6), code: KEYS[key].slice(6), windowsVirtualKeyCode: CODES[key], modifiers: 8 })))
+      await session.detach()
+      await takenIs(page, SQUARE, wanted, { from: text, keys: keys.join(' ') }, wrong)
+    }
+    finish(wrong, 2)
+  })
+  await check('cell selection: a table the browser made wider than its grid: the cell the eye sees below', async () => {
+    const wrong = []
+    for (const [text, key] of [['fa', 'down'], ['fb', 'down'], ['fc', 'down'], ['fi', 'up'], ['fg', 'up']]) {
+      const first = await show(page, FITTED), boxes = await page.evaluate((block) => window.__cells.boxes(block), first + 1)
+      const own = boxes.find((one) => one.text === text), middle = (own.left + own.right) / 2, rows = [...new Set(boxes.map((one) => one.top))].sort((a, b) => a - b)
+      const beside = rows[rows.indexOf(own.top) + (key === 'down' ? 1 : -1)], seen = boxes.find((one) => one.top === beside && middle >= one.left && middle < one.right)
+      await page.evaluate(([block, one]) => window.__cells.caret(block, one, 1), [first + 1, text])
+      await page.keyboard.press(KEYS[key])
+      await page.waitForTimeout(60)
+      const got = await page.evaluate(() => getSelection().focusNode.parentElement.closest('td').textContent)
+      if (got !== seen?.text) wrong.push({ from: text, key, wanted: seen?.text, got })
+    }
+    finish(wrong, 5)
+  })
+  await check('cell selection: the Pages view, the keys', async () => { await view(true); await runKeys(page) })
+  await check('cell selection: a cell over two pages is one step', async () => {
+    await view(true)
+    const wrong = [], first = blockOf(OVER)
+    for (const [text, keys, wanted] of [['oa', ['down'], 'r0c0 r1c0'], ['oa', ['down', 'down'], 'r0c0 r1c0 r2c0'], ['oe', ['up'], 'r1c0 r2c0'], ['oe', ['up', 'up'], 'r0c0 r1c0 r2c0'], ['ob', ['down', 'down'], 'r0c1 r1c1 r2c1']]) {
+      await show(page, OVER)
+      await page.evaluate(([block, one]) => window.__cells.caret(block, one, 1), [first + 1, text])
+      await page.waitForTimeout(150)
+      for (const key of keys) { await page.keyboard.press(KEYS[key]); await page.waitForTimeout(150) }
+      await takenIs(page, OVER, wanted, { from: text, keys: keys.join(' ') }, wrong)
+    }
+    // a drag from the tall cell, on the one page, over the page's edge to the row under it on the next
+    await page.evaluate((block) => window.__cells.caret(block, 'after', 1), first + 2)
+    await waitFor('the row on the next page', async () => { await page.evaluate((args) => window.__cells.bringTo(...args), [first + 1, 'oe']); return page.evaluate((args) => window.__cells.isShown(...args), [first + 1, 'oe']) }, 10_000, 50)
+    await page.evaluate((args) => window.__cells.bringTo(...args), [first + 1, 'oe', true])      // (near the window's edge a drag scrolls)
+    await page.waitForTimeout(200)
+    const start = await page.evaluate(([block, texts]) => {
+      const pageAt = ({ x, y }) => document.elementFromPoint(x, y)?.closest('.paged-page-body'), other = pageAt(window.__cells.middle(block, 'oe'))
+      return texts.filter((one) => window.__cells.isShown(block, one)).map((text) => ({ ...window.__cells.letter(block, text, 1), text })).findLast((at) => pageAt(at) && pageAt(at) !== other)
+    }, [first + 1, TALL])
+    if (!start) throw new Error('the two pages are not on the screen together')
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    for (const [text, wanted] of [['oe', 'r1c0 r2c0'], ['of', 'r1c0 r1c1 r2c0 r2c1'], ['oe', 'r1c0 r2c0']]) {
+      const { x, y } = await page.evaluate((args) => window.__cells.middle(...args), [first + 1, text])
+      await page.mouse.move(x, y, { steps: 8 })
+      await takenIs(page, OVER, wanted, { drag: `from ${start.text} to ${text}` }, wrong)
+    }
+    await page.mouse.up()
+    if (await page.evaluate((args) => window.__cells.partsOf(...args), [first + 1, TALL[0]]) < 2) throw new Error('the tall cell is on one page')
+    finish(wrong, 8)
+  })
+  await check('cell selection: the Pages view, the mouse', () => runDrags(page))
+  await check('cell selection: a step goes over the rows that change, on 20 rows and on 20,000', async () => {
+    await open(big, 's0a')
+    await page.evaluate(installTools)
+    const costs = {}
+    for (const [name, block, rows] of [['s', 1, 20], ['t', 3, BIG_ROWS]]) {
+      for (const [where, row] of [['start', 2], ['end', rows - 8]]) {
+        await page.evaluate(([block, text]) => window.__cells.caret(block, text, 1), [block, `${name}${row}b`])
+        await page.waitForTimeout(100)
+        const steps = []
+        for (const key of ['down', 'down', 'down', 'up', 'right', 'left']) {
+          const before = (await state()).editorCellRowsDrawn
+          await page.keyboard.press(KEYS[key])
+          await page.waitForTimeout(rows > 1000 ? 700 : 60)
+          steps.push(`${key} ${(await state()).editorCellRowsDrawn - before}`)
+        }
+        // and by the mouse, a cell a step
+        const at = (row) => page.evaluate((args) => window.__cells.middle(...args), [block, `${name}${row}b`])
+        await page.evaluate(([block, text]) => window.__cells.caret(block, text, 1), [block, `${name}${row}a`])      // (a press on what is selected would drag it away)
+        await page.waitForTimeout(100)
+        const from = await at(row)
+        await page.mouse.move(from.x, from.y)
+        await page.mouse.down()
+        for (const to of [row + 1, row + 2, row + 3, row + 2]) {
+          const before = (await state()).editorCellRowsDrawn, { x, y } = await at(to)
+          await page.mouse.move(x, y)
+          await page.waitForTimeout(rows > 1000 ? 700 : 60)
+          steps.push(`dragged to ${to - row} ${(await state()).editorCellRowsDrawn - before}`)
+        }
+        await page.mouse.up()
+        await page.waitForTimeout(rows > 1000 ? 700 : 60)
+        costs[`${rows} rows, ${where}`] = steps.join(', ')
+        const count = await page.evaluate(() => document.querySelectorAll('.fdv-selected-cell').length)
+        if (count !== 3) throw new Error(`${name}: ${count} cells selected, not 3`)
+      }
+    }
+    log(`ROWS GONE OVER ${JSON.stringify(costs)}`)
+    if (new Set(Object.values(costs)).size !== 1) throw new Error(`the rows gone over grow with the table: ${JSON.stringify(costs)}`)
+  })
+  await check('cell selection: a window of its own', async () => {
+    const opened = page.context().waitForEvent('page', { timeout: 60_000 })
+    await page.evaluate((name) => { const { tabStore } = window.__khTest; const tab = tabStore.tabs.find((one) => one.title === name); tabStore.moveTabToWindow(tab.id, null) }, path.basename(file))
+    const other = await opened
+    await other.locator('[data-fast-doc-view-text-root]').first().waitFor({ timeout: 60_000 })
+    await waitFor('its index', async () => (await state())?.isIndexComplete === true && (await state()).blockCount > 10, 60_000)
+    await view(false)
+    await other.evaluate(installTools)
+    await other.bringToFront()
+    await runKeys(other, cases.filter((_, i) => i % 5 === 0))
+    await runDrags(other)
+  })
+}

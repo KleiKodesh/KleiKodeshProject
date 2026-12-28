@@ -1654,6 +1654,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         editorKeysViaModel: editor?.keysViaModel() ?? null,
         editorKeysViaModelReasons: editor?.keysViaModelReasons() ?? null,
         editorRedrawWatchCost: editor?.redrawWatchCost() ?? null,
+        editorCellRowsDrawn: editor?.cellRowsDrawn() ?? null,
         ownEditsCameBackWhole: fastDocument.ownEditsCameBackWhole(),
         unacknowledgedDraws: fastDocument.unacknowledgedDraws(),
         asksUnderWay: fastDocument.asksUnderWay(),
@@ -2803,6 +2804,13 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
 :global(::highlight(fast-doc-view-inactive-selection)) {
   /* VS Code's editor.inactiveSelectionBackground: the selection while the focus is outside the text */
   background-color: color-mix(in srgb, Highlight 35%, transparent);
+}
+/* selected cells (useFastDocViewCellSelection.ts): the whole cell under the tint of selected text, over its own shading; the letters between the selection's ends are not drawn as selected */
+:global(.fdv-selected-cell) {
+  background-image: linear-gradient(color-mix(in srgb, var(--accent-color) 28%, transparent) 0 0) !important;
+}
+:global(.word-document .fdv-cells-row ::selection) {
+  background: transparent !important;
 }
 :global(::highlight(fast-doc-view-spelling)) {
   text-decoration: underline wavy #d13438;

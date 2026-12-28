@@ -366,3 +366,9 @@ A key pressed before the frame that puts the caret where the click was: the care
 before, and took a Ctrl+A back; notes too.
 
 Live test: `header-footer` (e2e-hosted/header-footer-scenario.mjs), on Windows notebook-live.yml, on Linux run-linux-rig.mjs.
+
+## Selecting table cells (2026-12-28)
+
+`fastDocViewTableGrid.ts`, `useFastDocViewCellSelection.ts`; the rules, LibreOffice's function for each and every difference: FastDocView NOTES.md, "Selecting table cells". The DOM selection's two ends are the state,
+nothing else is kept but the first cell once others were selected. Work of a key or a drag step: the rows that come, go or hold an end (2 to 3, the same on 20 and on 20,000 rows). Live scenario: `cell-selection`.
+Open: every change of any selection in a table reads the whole table's text several times (`placeOf`), 1.5 to 5.6 s on 20,000 rows, cells selected or not.

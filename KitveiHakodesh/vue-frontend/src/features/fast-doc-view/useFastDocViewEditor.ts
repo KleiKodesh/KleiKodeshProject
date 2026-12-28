@@ -39,6 +39,7 @@ import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTe
 import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLists'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
+import { useFastDocViewCellSelection, type CellMove } from './useFastDocViewCellSelection'
 import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
 import { FastDocViewStaleFetchError, type useFastDocViewDocument } from './useFastDocViewDocument'
@@ -449,7 +450,15 @@ export function useFastDocViewEditor(options: {
     if (!virtualShown() || isRowBack) showVirtual(kept, (selection, root) => drawVirtual(kept, selection, root))
   }
 
+  /** Ctrl+A: in a table its cell first, then the table (select.cxx SwWrtShell::SelAll), then the document. */
   function selectAll(): void {
+    const inTable = virtual ? null : cells.allStep()
+    if (!inTable) { selectDocument(); return }
+    const [start, end] = inTable
+    isUsersSelection = true
+    hostWindow.getSelection()!.setBaseAndExtent(start.node, start.offset, end.node, end.offset)
+  }
+  function selectDocument(): void {
     selectVirtual('documentStart', 'documentEnd', (selection, root) => selection.selectAllChildren(root))
   }
 
@@ -458,6 +467,9 @@ export function useFastDocViewEditor(options: {
     const selection = hostWindow.getSelection()
     const { anchorNode, anchorOffset = 0 } = selection ?? {}
     if (!anchorNode) return
+    // in a table: to the end (start) of its cell's text (run in LibreOffice: FastDocView NOTES.md, "Selecting table cells")
+    const inCell = virtual || anchorLeftAt(movesBefore) ? null : cells.textEdge(toEnd)
+    if (inCell) { selection!.extend(inCell.node, inCell.offset); revealCaretLine(); return }
     const anchor = anchorLeftAt(movesBefore) ?? placeOf(anchorNode, anchorOffset, true)
     if (!anchor) return
     // (back to where Select All begins: nothing is selected, the caret there; cursorMoveCommands.ts selectAll)
@@ -1917,8 +1929,34 @@ export function useFastDocViewEditor(options: {
     for (const block of new Set([start.block, end.block])) if (block < count() && kindAt(block) === undefined)
       void fastDocument.readBlocks(block, 1).catch((error) => console.warn('[FastDocView] reading the block of the caret failed', error))
   }
+  /** The table's cells the selection is over: where its ends may stand, the keys, how they are drawn. */
+  const cells = useFastDocViewCellSelection({
+    host, putBeyond: putBeyondTables,
+    isDragged: () => dragPointer !== null,
+    isUsers: () => (isUsersSelection || dragPointer !== null) && !virtual && awaitingCaret === 0 && !compositionStart,
+    isParagraphClicked: () => isParagraphClicked && dragMoves === movesAtPress,
+  })
   /** The selection reaches over more than one of its cells (Merge Cells). */
-  const isOverCells = ref(false)
+  const { isOverCells } = cells
+  /**
+   * The selection's moving end came into the table of `root` from outside: behind the tables there, or in front of them, so that they are in it whole (swcrsr.cxx SwCursor::IsSelOvr).
+   * False: no text there, or not read yet.
+   */
+  function putBeyondTables(root: HTMLElement, down: boolean): boolean {
+    let block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!)
+    do block += down ? 1 : -1; while (block >= 0 && block < count() && (kindDrawn(block) === 'table' || kindDrawn(block) === 'other'))
+    if (block < 0 || block >= count()) return false
+    if (kindDrawn(block) === undefined) { void fastDocument.readBlocks(block, 1).catch((error) => console.warn('[FastDocView] reading the text beside a table failed', error)); return false }
+    const drawn = blockElement(block), text = drawn ? domText(drawn) : textKnownHere(block)
+    if (text === undefined) return false
+    const place = { block, offset: down ? 0 : text.length }
+    if (!dragPointer) { stepTo(() => place, true); return true }
+    const shown = shownRoot(place), { anchorNode, anchorOffset } = hostWindow.getSelection()!
+    if (shown) { placeCaretFrom(shown, place.offset, true); return true }
+    const from = placeOf(anchorNode!, anchorOffset)
+    if (from) selectFromUndrawn(from, place)
+    return !!from
+  }
   /** The selection was made by a triple click (a paragraph; dragged on: several), not changed by a key since. */
   let isParagraphClicked = false
   /**
@@ -1937,25 +1975,6 @@ export function useFastDocViewEditor(options: {
     return before ? [start, { block: previous, offset: domText(before).length, fields: Infinity }] : places
   }
   const commandRangeOf = (places: [Place, Place] | null) => places && commandRange(places)
-  function selectionIsOverCells(places: [Place, Place], range: [Place, Place]): boolean {
-    const selection = hostWindow.getSelection()
-    if (!selection || selection.rangeCount === 0 || samePlace(...range)) return false
-    const drawn = selection.getRangeAt(0)
-    const showing = range === places ? null : elementShowing(range[1])
-    const endNode = range === places ? drawn.endContainer : showing && domPosition(showing, range[1].offset)?.node
-    // the cells around an end, the outermost first, by their place in the block (a table over two pages is drawn on each): the table's, the cell's
-    const cellsOf = (node: Node | null | undefined) => {
-      const cells: [number, number][] = []
-      let cell = node && elementOfNode(node)?.closest('td')
-      const root = cell?.closest(`[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`)
-      const all = root ? [...root.querySelectorAll('table:not(.paged-repeated-header) td')] : []
-      for (; cell && root?.contains(cell); cell = cell.parentElement?.closest('td')) cells.unshift([all.indexOf(cell.closest('table')!.querySelector('td')!), all.indexOf(cell)])
-      return cells
-    }
-    const from = cellsOf(drawn.startContainer), to = cellsOf(endNode)
-    const apart = from.findIndex((cell, depth) => cell[1] !== to[depth]?.[1])
-    return apart >= 0 && from[apart]![0] === to[apart]?.[0]      // two cells of one table (not two tables in one cell)
-  }
   // A caret right after a note's reference mark stands before it (VS Code injected text, cursor stops Left): where the
   // model types. Tried once per place: a browser that puts it back is left alone (typeInPage then types via the model).
   let markStopTried: Node | null = null
@@ -2066,6 +2085,7 @@ export function useFastDocViewEditor(options: {
       selectionMade.value = null
       if (modelCaretMoves === caretMoves) modelCaret = null
     }
+    if (cells.keepEnds()) return      // (its end put where it may stand: this runs again for it)
     const followed = usersSelection(), places = followed ?? selectionPlaces(false)
     toldSelection = seenRange && new StaticRange(seenRange)
     // a click or an arrow into the section mark: the caret goes to the text before it (this runs again for the new place)
@@ -2087,7 +2107,7 @@ export function useFastDocViewEditor(options: {
       const range = commandRange(places)
       textRange.value = range
       readSelectionEnds(range)
-      isOverCells.value = isInTable.value && selectionIsOverCells(places, range)
+      cells.draw()
     }
     // the caret's paragraph text fetched ahead, so the first key typed there is drawn by the page too
     if (places && places[0].block === places[1].block && session.knownText(places[0].block) === undefined
@@ -3554,6 +3574,27 @@ export function useFastDocViewEditor(options: {
   let lineGoal: { x: number; node: Node | null; offset: number } | null = null
   /** The same while the browser moves the caret by lines itself (where it lands is not known before): of the move just before this one only. */
   let browserLineGoal: { x: number; moves: number } | null = null
+  /** Shift and a key where the selection's moving end goes from cell to cell. False: it does not, the text's move. `x`: the place across it keeps. */
+  function cellMoveHere(move: CellMove, x?: number): 'moved' | false {
+    const root = virtual ? null : caretRoot(), selection = hostWindow.getSelection()
+    if (!root) return false
+    const node = selection!.focusNode!, offset = selection!.focusOffset
+    const isGoalHere = lineGoal && lineGoal.node === node && lineGoal.offset === offset
+    const across = move !== 'up' && move !== 'down' ? null : x ?? (isGoalHere ? lineGoal!.x : shownCaretBox(node, offset)?.left ?? null)
+    const to = cells.step(move, (move === 'right') !== isRtlAt(root, node), across)
+    if (to === null) return false
+    if (to === 'stays') return 'moved'
+    if (options.isShownAt?.(to.node, to.offset) ?? true) {
+      selection!.extend(to.node, to.offset)
+      revealCaretLine()
+    } else {      // (the row is on another page)
+      const place = placeOf(to.node, to.offset)
+      stepTo(() => place, true)
+    }
+    if (across !== null) lineGoal = { x: across, node: selection!.focusNode, offset: selection!.focusOffset }
+    return 'moved'
+  }
+
   /**
    * Up / Down where the browser goes wrong: in a table's cell and into a table from the paragraph beside it
    * (fastDocViewTableLines.ts), and from a page's first or last line, whose next line another page shows. False: the
@@ -3564,6 +3605,7 @@ export function useFastDocViewEditor(options: {
   function lineMoveHere(down: boolean, extend: boolean): 'moved' | 'waiting' | false {
     const selection = hostWindow.getSelection()
     if (!selection?.rangeCount) return false
+    if (extend && cells.isOver()) return cellMoveHere(down ? 'down' : 'up')
     const range = selection.getRangeAt(0)
     const [node, offset] = extend || selection.isCollapsed ? [selection.focusNode!, selection.focusOffset]
       : down ? [range.endContainer, range.endOffset] : [range.startContainer, range.startOffset]
@@ -3577,6 +3619,9 @@ export function useFastDocViewEditor(options: {
     const next = (block: number) => { do block += down ? 1 : -1; while (block >= 0 && block < count() && kindAt(block) === 'other'); return block }
     let beside = next(at.block)
     if (!isTable && !isPaged && kindAt(beside) !== 'table') return false
+    // a selection from outside a table goes over it, and the tables after it, to its place across in the text there (swcrsr.cxx SwCursor::IsSelOvr, then UpDown's own place across; run)
+    const isOverTable = extend && !isTable && kindDrawn(beside) === 'table'
+    if (isOverTable) while (beside >= 0 && beside < count() && kindDrawn(beside) === 'table') beside = next(beside)
     const box = shownCaretBox(node, offset)
     if (!box) return false
     const isGoalHere = lineGoal && lineGoal.node === node && lineGoal.offset === offset
@@ -3605,13 +3650,14 @@ export function useFastDocViewEditor(options: {
     const across = x - edgeOf(root)
     // where it goes: a paragraph of the block by its start, a line of the paragraph by a place on it, or (null) the text beside
     let target: { start: number } | { on: number } | null = null
-    const step = isTable ? tableLineStep(root, node, offset, down, x) : { to: isOnBlockEdgeLine(root, node, offset, down) ? 'out' as const : 'native' as const }
+    const step = isTable ? tableLineStep(root, node, offset, down, x, extend) : { to: isOnBlockEdgeLine(root, node, offset, down) ? 'out' as const : 'native' as const }
+    if (step.to === 'cells') return cellMoveHere(down ? 'down' : 'up', x)
     if (step.to === 'paragraph') target = { start: step.start }
     else if (step.to === 'native') {
       const line = isPaged ? positionOffLine(node, offset, box, down) : null
       if (!line || (options.isShownAt?.(line.node, line.offset) ?? true)) return browserMove()
       target = { on: domOffset(root, line.node, line.offset) }
-    } else if (!isTable && kindDrawn(beside) === 'paragraph') {
+    } else if (!isTable && !isOverTable && kindDrawn(beside) === 'paragraph') {
       // the text beside on this page: the browser's move
       const here = root.parentElement?.closest('.paged-page-body')?.querySelector<HTMLElement>(`.paged-block[data-block="${beside}"]`)
       if (!isPaged) return false
@@ -4717,6 +4763,7 @@ export function useFastDocViewEditor(options: {
       if (line === 'waiting') { virtual = null; return }      // the model's caret is set where it lands
       const isStep = (move.direction === 'left' || move.direction === 'right')
         && (move.granularity === 'character' ? caretStepHere(move.direction, extend) : move.granularity === 'word' && wordMoveHere(move.direction, extend))
+        || (extend && move.granularity === 'lineboundary' && !!cellMoveHere(move.direction === 'forward' ? 'textEnd' : 'textStart'))
       if (!line && !isStep)
         for (let i = 0; i < move.times; i++) selection?.modify(anchor ? 'move' : move.alter, move.direction, move.granularity)
       caretOutOfLabel()
@@ -4892,6 +4939,10 @@ export function useFastDocViewEditor(options: {
                && pageMoveHere(event.key === 'PageDown', event.shiftKey, caretMoveOf(event)!.times)) {
       event.preventDefault()
       event.stopPropagation()
+    } else if ((event.key === 'Home' || event.key === 'End') && event.shiftKey && !control && !event.altKey && !compositionStart
+               && cellMoveHere(event.key === 'End' ? 'textEnd' : 'textStart')) {
+      event.preventDefault()
+      event.stopPropagation()
     } else if (event.key === 'End' && !control && !event.altKey && !compositionStart && !virtual && caretRoot()?.matches('.paged-block')) {
       // the line's end, then that place brought into view (VS Code coreCommands.ts EndCommand: moveToEndOfLine, revealAll): on
       // a page's last line the browser scrolled to the place's other box, the next line's start, which this page hides
@@ -4920,7 +4971,17 @@ export function useFastDocViewEditor(options: {
   }
 
   /** A character step the browser gets wrong, made as the model's (VS Code cursorMoveOperations.ts). False: the browser's move. */
-  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => edgeStepHere(direction, extend) || drawnCharacterStepHere(direction, extend)
+  const caretStepHere = (direction: 'left' | 'right', extend: boolean) => (extend && (!!cellMoveHere(direction) || stepToTable(direction))) || edgeStepHere(direction, extend) || drawnCharacterStepHere(direction, extend)
+
+  /** A selection from outside a table stepping into it: the browser stops beside the table first, at a place that is none of the text. (Then over it: putBeyondTables.) */
+  function stepToTable(direction: 'left' | 'right'): boolean {
+    const selection = hostWindow.getSelection(), root = caretRoot()
+    if (!root || !selection?.focusNode || root.querySelector('td')) return false
+    const forward = (direction === 'right') !== isRtlAt(root, selection.focusNode), block = rowBlock(root.closest<HTMLElement>(BLOCK_ROW)!)
+    const beside = forward ? nextParagraph(block) : previousParagraph(block)
+    if (beside < 0 || kindDrawn(beside) !== 'table' || domOffset(root, selection.focusNode, selection.focusOffset) !== (forward ? domText(root).length : 0)) return false
+    return stepBeside(block, forward, true)
+  }
 
   /** Puts the caret at `offset` of `root`; `extend`: the selection's moving end alone. */
   function placeCaretFrom(root: HTMLElement, offset: number, extend: boolean): void {
@@ -5014,6 +5075,7 @@ export function useFastDocViewEditor(options: {
     const drawnText = (block: number) => { const drawn = kindDrawn(block) === 'paragraph' ? blockElement(block) : null; return drawn ? domText(drawn) : undefined }
     const textOf = (block: number) => typing?.block === block ? typing.text : textKnownHere(block) ?? drawnText(block)
     const forward = (direction === 'right') !== isRtlAt(root, selection!.focusNode!)
+    if (extend && cellMoveHere(forward ? 'wordRight' : 'wordLeft')) return true
     const from = forward && root.classList.contains('paged-break-only') ? { block: at.block, offset: domText(root).length } : at
     const place = forward ? wordRight(from, textOf, fastDocument.blockCount.value) : wordLeft(from, textOf)
     // the text beside not known here: never the browser's move over a page's edge (edgeStepHere)
@@ -5461,7 +5523,7 @@ export function useFastDocViewEditor(options: {
     if (target.selected) {
       const { start, end } = target.selected
       if (start === 'documentStart' && end === 'documentEnd') {
-        selectAll()
+        selectDocument()
         return
       }
       // Ctrl+Shift+Home / End: drawn again from its anchor to the host's edge, as extendToDocumentEdge draws it
@@ -5507,7 +5569,7 @@ export function useFastDocViewEditor(options: {
   async function selectionBack(target: CapturedSelection): Promise<void> {
     if (target.selected) {
       const selected = target.selected
-      if (selected.start === 'documentStart' && selected.end === 'documentEnd') { selectAll(); return }
+      if (selected.start === 'documentStart' && selected.end === 'documentEnd') { selectDocument(); return }
       selectVirtual(selected.start, selected.end, (selection, root) => drawVirtual(selected, selection, root), selected.opens, selected.isBackward)
       return
     }
@@ -6011,6 +6073,8 @@ export function useFastDocViewEditor(options: {
     /** The blocks the selection ends in: kept in the document's cache. */
     selectionEnds: () => textRange.value?.map((place) => place.block) ?? [],
     isOverCells,
+    /** A table's rows gone over to draw which cells are selected, so far. */
+    cellRowsDrawn: cells.rowsDrawn,
     editNote,
     editBesideText,
     undoInNote,
