@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref, type EffectScope } from 'vue'
 
 const asked = vi.fn()
-let isDown = false
+let isDown = false, hasDictionary = true
 /** Every word holding an x is wrong. */
 const wrongWords = (text: string) => [...text.matchAll(/\S+/g)].filter((word) => word[0].includes('x')).map((word) => ({ start: word.index, length: word[0].length }))
 vi.mock('@/webview-host/notebooksApi', () => ({
-  spellCheckTexts: async (texts: string[]) => { asked(texts); if (isDown) throw new Error('down'); return texts.map(wrongWords) },
+  spellCheckTexts: async (texts: string[]) => { asked(texts); if (isDown) throw new Error('down'); if (!hasDictionary) throw new Error('Windows has no spell checking dictionary for "he"'); return texts.map(wrongWords) },
   spellSuggest: async () => [],
 }))
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   host = document.createElement('div')
   document.body.append(host)
 })
-afterEach(() => { scope?.stop(); scope = null; host.remove(); getSelection()!.removeAllRanges(); vi.useRealTimers(); asked.mockClear() })
+afterEach(() => { scope?.stop(); scope = null; host.remove(); getSelection()!.removeAllRanges(); vi.useRealTimers(); asked.mockClear(); hasDictionary = true })
 
 const row = (block: number, text: string) => {
   const made = document.createElement('div')
@@ -48,6 +48,23 @@ async function opened(...texts: string[]) {
   await rest()
   asked.mockClear()
 }
+
+describe('no dictionary', () => {
+  it('nothing of the rows drawn from then on is kept: they are as big as the pages view they were in', async () => {
+    hasDictionary = false
+    const told = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await opened('aa ')
+    const kept = vi.spyOn(Set.prototype, 'add')
+    host.append(row(1, 'bb'))
+    await type(0, 3, 'cc')
+    await rest()
+    const rows = kept.mock.calls.filter(([one]) => one instanceof Element && one.matches('.paged-block'))
+    kept.mockRestore()
+    told.mockRestore()
+    expect(rows).toEqual([])
+    expect(asked).not.toHaveBeenCalled()
+  })
+})
 
 describe('the word the caret is in', () => {
   it('typed wrong: no underline while the caret rests at its end, one after a space', async () => {

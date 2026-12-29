@@ -269,6 +269,7 @@ export function useFastDocViewSpelling(options: {
   }
   // typing, rows mounting / unmounting, a paragraph drawn again from the file
   useMutationObserver(options.host, (records) => {
+    if (noDictionary) return      // (no check comes to let the rows go: each held its whole pages view)
     for (const { type, target, addedNodes } of records) {
       const element = target.nodeType === Node.ELEMENT_NODE ? target as Element : target.parentElement
       const row = element?.closest(BLOCK_ROW)
@@ -278,7 +279,7 @@ export function useFastDocViewSpelling(options: {
     checkSoon()
   }, { childList: true, subtree: true, characterData: true })
   // the rows there already
-  watch(options.host, (host) => { if (host) { changed.add(host); checkSoon() } }, { immediate: true, flush: 'post' })
+  watch(options.host, (host) => { if (host && !noDictionary) { changed.add(host); checkSoon() } }, { immediate: true, flush: 'post' })
   onScopeDispose(() => {
     disposed = true
     ignoredListeners.delete(redrawAll)
