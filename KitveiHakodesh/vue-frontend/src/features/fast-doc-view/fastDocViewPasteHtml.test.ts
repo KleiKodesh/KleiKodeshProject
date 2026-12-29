@@ -50,10 +50,10 @@ span.a2 {mso-style-name:"char";color:#00B050;}
     const sent = pastedParagraphs(paragraphs, 'keepSource')
     expect(sent.map((paragraph) => paragraph.styleId)).toEqual(['My style', 'My style', 'Quote', 'Normal'])
     expect(sent[0]!.style).toEqual({
-      name: 'My style', gallery: true, bold: true, color: 'C00000', fontName: 'David', bidiFontName: 'David', sizeHalfPoints: 32, bidiSizeHalfPoints: 32, alignment: 'left', indentStart: 1440,
+      name: 'My style', gallery: true, bold: true, bidiBold: true, color: 'C00000', fontName: 'David', bidiFontName: 'David', sizeHalfPoints: 32, bidiSizeHalfPoints: 32, alignment: 'left', indentStart: 1440,
     })
     expect(sent[1]!.style).toBeUndefined()
-    expect(sent[2]!.style).toEqual({ name: 'Quote', gallery: false, italic: true, underline: true, alignment: 'center' })
+    expect(sent[2]!.style).toEqual({ name: 'Quote', gallery: false, italic: true, bidiItalic: true, underline: true, alignment: 'center' })
     expect(sent[0]!.runs.find((run) => run.text === 'green')!.color).toBe('00B050')
     expect(pastedParagraphs(paragraphs, 'merge')[0]!.styleId).toBeUndefined()
   })
@@ -97,6 +97,46 @@ p.fdv-style-4, li.fdv-style-4 {mso-style-name:"Right";${place}font-family:"David
     expect(merged[1]!.styleId).toBeUndefined()
     expect(merged[1]!.runs.find((run) => run.text === 'red marked')).toEqual({ text: 'red marked' })
     expect(merged[1]!.runs.find((run) => run.text.trim() === 'bold')).toEqual({ text: 'bold ', bold: true })
+  })
+
+  // Word's answers (scripts/word-font-nested-probe.ps1 of FastDocView, run); what it says is Times New Roman 12, its default, is undefined here: the destination's
+  const TWO = 'font-family:Verdana;mso-bidi-font-family:Tahoma;font-size:14pt;mso-bidi-font-size:17pt;font-weight:bold;mso-bidi-font-weight:normal;font-style:italic;mso-bidi-font-style:normal'
+  const ONCE = 'font-family:Georgia;font-size:20pt;font-weight:bold;font-style:italic'
+  const BIDI = 'mso-bidi-font-family:Georgia;mso-bidi-font-size:20pt;mso-bidi-font-weight:bold;mso-bidi-font-style:italic'
+  const LATIN = 'mso-ascii-font-family:Georgia;mso-hansi-font-family:Georgia;mso-ansi-font-size:20pt;mso-ansi-font-weight:bold;mso-ansi-font-style:italic'
+  for (const [name, html, fonts, sizes, bold] of [
+    ['two sets', `<span style="${TWO}">ab</span>`, 'Verdana / Tahoma', '14 / 17', 'on / off'],
+    ['said once inside two sets', `<span style="${TWO}"><span style="${ONCE}">ab</span></span>`, 'Georgia / Tahoma', '20 / 20', 'on / on'],
+    ['the right-to-left ones inside two sets', `<span style="${TWO}"><span style="${BIDI}">ab</span></span>`, 'Verdana / Georgia', '14 / 20', 'on / on'],
+    ['the Latin ones inside two sets', `<span style="${TWO}"><span style="${LATIN}">ab</span></span>`, 'Georgia / Tahoma', '20 / 17', 'on / off'],
+    ['<b><i> inside two sets', `<span style="${TWO}"><b><i>ab</i></b></span>`, 'Verdana / Tahoma', '14 / 17', 'on / on'],
+    ['normal inside two sets', `<span style="${TWO}"><span style="font-weight:normal;font-style:normal">ab</span></span>`, 'Verdana / Tahoma', '14 / 17', 'none / none'],
+    ['the Latin ones alone', `<span style="${LATIN}">ab</span>`, 'Georgia / none', '20 / none', 'on / none'],
+    ['the right-to-left ones alone', `<span style="${BIDI}">ab</span>`, 'none / Georgia', 'none / 20', 'none / on'],
+    ['<b><i> with the right-to-left ones normal', "<b style='mso-bidi-font-weight:normal'><i style='mso-bidi-font-style:normal'>ab</i></b>", 'none / none', 'none / none', 'on / off'],
+    ['a class', '<span class=Two>ab</span>', 'Verdana / Tahoma', '14 / 17', 'on / off'],
+    ['a class, its own once', `<span class=Two style="${ONCE}">ab</span>`, 'Georgia / Tahoma', '20 / 20', 'on / on'],
+    ['a font tag', "<font face=Verdana><span style='mso-bidi-font-family:Tahoma'>ab</span></font>", 'Verdana / Tahoma', 'none / none', 'none / none'],
+    ['a name too long for Word, then one that is not', "<span style=\"font-family:'A Font Name That Is Far Too Long For Word To Take',system-ui,Tahoma,serif\">ab</span>", 'Tahoma / Tahoma', 'none / none', 'none / none'],
+    ['no font but too long a one', "<span style=\"font-family:'A Font Name That Is Far Too Long For Word To Take'\">ab</span>", 'none / none', 'none / none', 'none / none'],
+  ] as const) it(`keeps both sets of letters: ${name}`, () => {
+    const paragraphs = parse(`<style>span.Two{mso-style-name:Two;${TWO}}</style><p>${html}</p>`)
+    const run = pastedParagraphs(paragraphs, 'keepSource')[0]!.runs[0]!
+    const pair = (latin: unknown, bidi: unknown) => [latin, run.setsApart ? bidi : latin].map((one) => one === undefined ? 'none' : one === true ? 'on' : one === false ? 'off' : `${one}`).join(' / ')
+    expect([pair(run.fontName, run.bidiFontName), pair(run.fontSizeHalfPoints && run.fontSizeHalfPoints / 2, run.bidiFontSizeHalfPoints && run.bidiFontSizeHalfPoints / 2), pair(run.bold, run.bidiBold), pair(run.italic, run.bidiItalic)])
+      .toEqual([fonts, sizes, bold, bold])
+    const merged = pastedParagraphs(paragraphs, 'merge')[0]!.runs[0]!
+    const isOn = (text: string) => text === 'on' || undefined, [latin, bidi] = bold.split(' / ').map((one) => isOn(one!))
+    expect([merged.bold, merged.setsApart ? merged.bidiBold : merged.bold, merged.italic, merged.setsApart ? merged.bidiItalic : merged.italic]).toEqual([latin, bidi, latin, bidi])
+    expect([merged.fontName, merged.bidiFontName, merged.fontSizeHalfPoints, merged.bidiFontSizeHalfPoints, merged.clearFormat]).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+
+  it('sends bold off where the style may bring it', () => {
+    const runs = (html: string) => pastedParagraphs(parse(html), 'keepSource')[0]!.runs
+    expect(runs('<h1>a<span style="font-weight:normal">b</span></h1>')).toEqual([{ text: 'a', clearFormat: true, bold: true }, { text: 'b', clearFormat: true, bold: false }])
+    expect(runs('<p style="font-weight:400">a</p>')).toEqual([{ text: 'a', clearFormat: true }])
+    expect(runs('<style>p.x{mso-style-name:Mine;font-weight:bold;mso-bidi-font-weight:normal}</style><p class=x>a<span style="font-weight:normal">b</span></p>'))
+      .toEqual([{ text: 'a', clearFormat: true }, { text: 'b', clearFormat: true, bold: false, setsApart: true }])
   })
 
   it('reads CSS colours', () => {

@@ -309,9 +309,18 @@ export async function fastDocViewNoteProperties(documentId: string): Promise<Fas
 }
 
 /** A rich paste's run: its text and formatting (clearFormat: the formatting of the text it joins dropped first). */
-export interface FastDocViewPastedRun extends FastDocViewRunFormat {
+export interface FastDocViewPastedRun extends FastDocViewRunFormat, FastDocViewSetsApart {
   text: string
   clearFormat?: boolean
+}
+
+export interface FastDocViewSetsApart {
+  /** The Latin letters' formatting and the right-to-left ones' differ (Word keeps both for every run): bold, italic, size and font are then the Latin set's alone, the bidi ones the other's. */
+  setsApart?: boolean
+  bidiBold?: boolean
+  bidiItalic?: boolean
+  bidiFontSizeHalfPoints?: number
+  bidiFontName?: string
 }
 
 /**
@@ -347,8 +356,11 @@ export interface FastDocViewPastedStyle {
   name: string
   /** Shown in Home > Styles. */
   gallery: boolean
+  /** Of the Latin letters, the bidi ones of the right-to-left ones. */
   bold?: boolean
+  bidiBold?: boolean
   italic?: boolean
+  bidiItalic?: boolean
   underline?: boolean
   color?: string
   shading?: string

@@ -108,6 +108,12 @@ public sealed class FastDocViewEditArgs
     /// <summary>"format": Grow (+) / Shrink (-) Font steps; runs without their own size start from <see cref="GrowBaseHalfPoints"/>.</summary>
     public int? GrowSteps { get; set; }
     public int GrowBaseHalfPoints { get; set; } = 22;
+    /// <summary>"format" of what is pasted in a note: as <see cref="FastDocViewPastedRun.SetsApart"/>.</summary>
+    public bool SetsApart { get; set; }
+    public bool? BidiBold { get; set; }
+    public bool? BidiItalic { get; set; }
+    public int? BidiFontSizeHalfPoints { get; set; }
+    public string? BidiFontName { get; set; }
     /// <summary>
     /// "format": Word's "Clear character formatting" (Ctrl+Space) - every direct run property removed first
     /// (<see cref="DocxRunFormat.Clear"/>). "text": the new text has no direct run formatting (typed after Ctrl+Space at a caret).
@@ -255,8 +261,11 @@ public sealed class FastDocViewPastedStyle
     public string Name { get; set; } = "";
     /// <summary>Shown in Home > Styles (w:qFormat).</summary>
     public bool Gallery { get; set; }
+    /// <summary>Of the Latin letters; the Bidi ones: of the right-to-left ones.</summary>
     public bool? Bold { get; set; }
+    public bool? BidiBold { get; set; }
     public bool? Italic { get; set; }
+    public bool? BidiItalic { get; set; }
     public bool? Underline { get; set; }
     public string? Color { get; set; }
     public string? Shading { get; set; }
@@ -287,7 +296,21 @@ public sealed class FastDocViewPastedRun
     public string? Color { get; set; }
     public string? Highlight { get; set; }
     public int? FontSizeHalfPoints { get; set; }
+    public string? FontName { get; set; }
+    /// <summary>The Latin letters' and the right-to-left ones' apart (<see cref="DocxRunFormat.SetsApart"/>): the Bidi ones are the second set's.</summary>
+    public bool SetsApart { get; set; }
+    public bool? BidiBold { get; set; }
+    public bool? BidiItalic { get; set; }
+    public int? BidiFontSizeHalfPoints { get; set; }
+    public string? BidiFontName { get; set; }
     public bool ClearFormat { get; set; }
+
+    internal DocxRunFormat? Format =>
+        ClearFormat || SetsApart || Bold is not null || Italic is not null || Underline is not null || Color is not null || Highlight is not null || FontSizeHalfPoints is not null || FontName is not null
+            ? new DocxRunFormat(Bold, Italic, Underline, Color, Highlight, FontSizeHalfPoints, ClearFormat)
+            {
+                FontName = FontName, SetsApart = SetsApart, BidiBold = BidiBold, BidiItalic = BidiItalic, BidiFontSizeHalfPoints = BidiFontSizeHalfPoints, BidiFontName = BidiFontName,
+            } : null;
 }
 
 /// <summary>A note's plain text (one line per note paragraph) and its id, for the page's note editor.</summary>
@@ -1018,6 +1041,7 @@ public sealed partial class FastDocViewOpenDocuments
         {
             UnderlineStyle = args.UnderlineStyle, Strike = args.Strike, VertAlign = args.VertAlign, FontName = args.FontName,
             ChangeCase = args.ChangeCase, GrowSteps = args.GrowSteps, GrowBaseHalfPoints = args.GrowBaseHalfPoints,
+            SetsApart = args.SetsApart, BidiBold = args.BidiBold, BidiItalic = args.BidiItalic, BidiFontSizeHalfPoints = args.BidiFontSizeHalfPoints, BidiFontName = args.BidiFontName,
         },
         args.ResetParagraphs, args.ToDocumentEnd) { OfSelection = args.OfSelection, PointIsStart = args.PointIsStart };
 
@@ -1842,9 +1866,7 @@ public sealed partial class FastDocViewOpenDocuments
         string? DefinitionOf(string? id) => id is null || !defined.Add(id) ? null
             : brought.TryGetValue(id, out FastDocViewPastedStyle? look) ? Notebooks.PastedStyleDefinition.Of(Notebooks.NotebookTemplate.StyleName(id)!, look, docx.DefaultParagraphStyleId) : null;
         return paragraph => new DocxPastedParagraph(
-            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text,
-                run.ClearFormat || run.Bold is not null || run.Italic is not null || run.Underline is not null || run.Color is not null || run.Highlight is not null || run.FontSizeHalfPoints is not null
-                    ? new DocxRunFormat(run.Bold, run.Italic, run.Underline, run.Color, run.Highlight, run.FontSizeHalfPoints, run.ClearFormat) : null)),
+            Array.ConvertAll(paragraph.Runs, run => new DocxPastedRun(run.Text, run.Format)),
             paragraph.StyleId is null ? null : Notebooks.NotebookTemplate.StyleName(paragraph.StyleId), DefinitionOf(paragraph.StyleId),
             paragraph.ListKind, paragraph.ListLevel);
     }

@@ -58,8 +58,8 @@ internal static class PastedStyleDefinition
             if (bidiFont.Length > 0) xml.Append($" w:cs=\"{bidiFont}\"");
             xml.Append("/>");
         }
-        if (look.Bold is { } bold) xml.Append(bold ? "<w:b/><w:bCs/>" : "<w:b w:val=\"0\"/><w:bCs w:val=\"0\"/>");
-        if (look.Italic is { } italic) xml.Append(italic ? "<w:i/><w:iCs/>" : "<w:i w:val=\"0\"/><w:iCs w:val=\"0\"/>");
+        foreach ((string toggle, bool? given) in new[] { ("b", look.Bold), ("bCs", look.BidiBold), ("i", look.Italic), ("iCs", look.BidiItalic) })
+            if (given is { } isOn) xml.Append(isOn ? $"<w:{toggle}/>" : $"<w:{toggle} w:val=\"0\"/>");
         if (IsHex(look.Color)) xml.Append($"<w:color w:val=\"{look.Color}\"/>");
         if (look.SizeHalfPoints is >= 2 and <= 3276) xml.Append($"<w:sz w:val=\"{look.SizeHalfPoints}\"/>");
         if (look.BidiSizeHalfPoints is >= 2 and <= 3276) xml.Append($"<w:szCs w:val=\"{look.BidiSizeHalfPoints}\"/>");

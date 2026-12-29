@@ -740,6 +740,67 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return 'keep source -> merge (red gone, bold kept, no heading) -> text only (plain); one Ctrl+Z took the paste back'
   })
 
+  await check('notebook: a paste keeps both sets of letters, Latin and right-to-left, from Word and from its own copy', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    const text = 'ab שתיהן', count = async () => (await pageParagraphs(page)).filter((one) => one === text).length
+    const two = "font-family:Arial;mso-bidi-font-family:David;font-size:14pt;mso-bidi-font-size:17pt;font-weight:bold;mso-bidi-font-weight:normal;mso-bidi-font-style:italic"
+    const kept = ['<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="David"/>', '<w:b/>', '<w:iCs/>', '<w:sz w:val="28"/>', '<w:szCs w:val="34"/>'], merged = ['<w:b/>', '<w:iCs/>']
+    // (one that is off may be said or not: no style here brings it)
+    const looksOf = (documentXml) => documentXml.split('</w:p>').filter((one) => one.includes('שתיהן')).map((one) => [...one.matchAll(/<w:r[ >][\s\S]*?<\/w:r>/g)].filter((run) => /<w:t[ >]/.test(run[0]))
+      .map((run) => [...(run[0].match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? '').matchAll(/<w:(?:rFonts|b|bCs|i|iCs|sz|szCs)(?: [^>]*)?\/>/g)].map((one) => one[0]).filter((one) => !one.includes('w:val="0"')).sort().join('')))
+    const isAs = (looks, wanted) => looks?.length > 0 && looks.every((one) => one === [...wanted].sort().join(''))
+    const saved = async (what, ...wanted) => {
+      const is = (x) => { const looks = looksOf(x.documentXml); return looks.length === wanted.length && wanted.every((one, i) => isAs(looks[i], one)) }
+      let last = null
+      await saveAndRead((x) => { last = x; return is(x) }, what).catch(() => {})
+      if (!last || !is(last)) throw new Error(`${what}: ${JSON.stringify(last && looksOf(last.documentXml))}, wanted ${JSON.stringify(wanted)}`)
+    }
+    const option = async (key, name) => {
+      await page.keyboard.press('Control+Period')
+      await waitFor('the options open', async () => (await clipboardState()).optionsMenuOpen, 5_000)
+      await page.keyboard.press(key)
+      await waitFor(name, async () => (await clipboardState()).lastOption === name, 30_000)
+      await pasteDone(name)
+    }
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    await dispatchPaste(`<html><body><!--StartFragment-->${`<p class=MsoNormal><span style="${two}">${text}</span></p>`.repeat(2)}<!--EndFragment--></body></html>`, `${text}\r\n${text}`)
+    await pasteDone('two sets')
+    await saved('Keep Source Formatting', kept, kept)
+    // its own copy, by the keys: over paragraphs, the service's (a part of one paragraph is copied as it is drawn, which knows one set: NOTES.md)
+    await page.evaluate(() => navigator.clipboard.writeText('nothing copied'))
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Shift+ArrowDown')
+    await page.keyboard.press('Shift+End')
+    await page.keyboard.press('Control+c')
+    await waitFor('the copy', () => page.evaluate(async () => (await navigator.clipboard.readText()).includes('ab')), 10_000)
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    await page.keyboard.press('Control+v')
+    await waitFor('pasted', async () => await count() === 4, 10_000)
+    await pasteDone('its own copy')
+    await saved('its own copy', kept, kept, kept, kept)
+    await option('t', 'textOnly')
+    await option('m', 'merge')
+    const looks = looksOf((await saveAndRead((x) => looksOf(x.documentXml).length === 4, 'merged')).documentXml)
+    if (!merged.every((one) => looks.slice(2).flat().every((run) => run.includes(one)))) throw new Error(`Merge Formatting: ${JSON.stringify(looks)}`)
+    await option('k', 'keepSource')
+    await saved('Keep Source Formatting again', kept, kept, kept, kept)
+    await page.keyboard.press('Control+z')
+    await waitFor('undone', async () => await count() === 2, 10_000)
+    await page.keyboard.press('Control+y')
+    await waitFor('made again', async () => await count() === 4, 10_000)
+    await saved('undone and made again', kept, kept, kept, kept)
+    // the next check starts on a line of its own look
+    await page.keyboard.press('Control+z')
+    await settle()
+    return 'fonts, sizes, bold and italic of both sets in the docx; merged: bold and italic'
+  })
+
   await check('notebook: rich paste from a web page (divs, <br>, bold by CSS)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
