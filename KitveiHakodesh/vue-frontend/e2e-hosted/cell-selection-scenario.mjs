@@ -781,7 +781,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
    * stands in a cell that was not selected. `matches`: how many the box counts after the edits, where that is certain (0: which cells they were is not known any more, and nothing is found or replaced until the user selects anew).
    */
   async function runFindOverEdits(where) {
-    const wrong = [], blockText = () => where.evaluate(() => [1, 2, 4].map((block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)?.textContent ?? '-').join(' / '))
+    const wrong = [], blockText = () => where.evaluate(() => [1, 2, 4, 6].map((block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)?.textContent ?? '-').join(' / '))
     const letters = () => where.evaluate(() => {
       const found = { inside: 0, outside: 0, left: 0 }, walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -794,6 +794,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     })
     const other = (edit) => where.evaluate((edit) => window.__fastDocViewTest.editAsAnotherView(edit), edit)
     const table = (block, command, offset, endOffset = offset) => ({ action: 'table', block, offset, endOffset, command }), UNDO = { action: 'undo' }
+    const pasted = (block, offset, rows, columns) => ({ action: 'pasteTable', block, offset, endBlock: block, endOffset: offset, table: { rows: Array.from({ length: rows }, () => ({ cells: Array.from({ length: columns }, () => ({ content: [{ paragraph: { runs: [{ text: 'f' }] } }] })) })) } })
     const split = (offset, endOffset, rows, columns) => ({ action: 'splitCell', block: 1, offset, endOffset, rows, columns })
     // [what, block, its cell (td) the selection begins in, keys, the edits, matches after them (null: any, none outside), an expression?]
     const cases = [
@@ -809,6 +810,9 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       ['a column put in left of them', 1, 1, ['down'], [table(1, 'insertColumnsBefore', 0)], 2],
       ['one cell as a cell, a column put in before it', 1, 1, ['right', 'left'], [table(1, 'insertColumnsBefore', 0)], 1],
       ['cells merged before them', 1, 7, ['right'], [table(1, 'mergeCells', 0, 3)], null],
+      ['cells pasted into an empty cell before it and into a new row', 6, 5, ['left', 'right'], [pasted(6, 8, 2, 1)], 0],
+      ['cells pasted into an empty cell before it and into a new row, taken back', 6, 5, ['left', 'right'], [pasted(6, 8, 2, 1), UNDO], null],
+      ['a cell pasted into an empty one before it', 6, 5, ['left', 'right'], [pasted(6, 8, 1, 1)], 1],
       ['a table put in a cell before them', 1, 4, ['right'], [{ action: 'insertTable', block: 1, offset: 0, rows: 2, columns: 2 }], null],
       ['a row deleted, a text, a column and a row', 4, 4, ['right', 'right'], [table(4, 'deleteRows', 17), { action: 'text', block: 4, offset: 4, length: 0, text: 'xf' }, table(4, 'insertColumnsBefore', 2), table(4, 'insertRowsAbove', 16)], null],
     ]
@@ -956,7 +960,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the Pages view, the mouse', () => runDrags(page))
   await check('cell selection: find and Replace All in cells of equal text while another window changes the table', async () => {
     const equal = path.join(root, 'cell-selection-equal.docx')
-    writeDocument(equal, paragraphXml('top') + tableXml('f|f|f/f|f|f/f|f|f') + tableXml('f|f|f/f|f|f/f|f|f') + paragraphXml('mid f') + tableXml('f|{f|f/f|f}|f/[v]f|f|f/[^]|f|f') + paragraphXml('end f') + '<w:p/>')
+    writeDocument(equal, paragraphXml('top') + tableXml('f|f|f/f|f|f/f|f|f') + tableXml('f|f|f/f|f|f/f|f|f') + paragraphXml('mid f') + tableXml('f|{f|f/f|f}|f/[v]f|f|f/[^]|f|f') + paragraphXml('end f') + tableXml('f|f|f/f||f') + '<w:p/>')
     await open(equal, 'mid f')
     await page.evaluate(installTools)
     await runFindOverEdits(page)
