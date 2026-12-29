@@ -262,6 +262,7 @@ const notePageWork = () => {
     const text = typeof bytes === 'string' ? bytes : bytes instanceof ArrayBuffer ? new TextDecoder('latin1').decode(bytes.slice(0, 200)) : ''
     const call = { name: (text.match(/[a-z][A-Za-z]{4,}/g) ?? []).slice(0, 2).join(' ') || String(url?.url ?? url).slice(0, 60), from: Date.now(), to: null, size: null }
     work.calls.push(call)
+    if (text.includes('getBookOpen')) work.openBody = [...new Uint8Array(bytes)]
     const res = await real.apply(this, arguments)
     call.to = Date.now()
     void res.clone().arrayBuffer().then((b) => { call.size = b.byteLength; call.read = Date.now() }, () => {})
@@ -281,6 +282,75 @@ async function printOpenParts(run, clickedAt, shownAt) {
     for (const f of work.files) log(`  PART ${run.side.name} | file ${f[0]} | ${at(f[1])} -> ${at(f[1] + f[2])} ms | ${f[3]} bytes`)
     for (const [start, ms] of work.tasks) if (start + ms >= clickedAt) log(`  PART ${run.side.name} | long task | ${at(start)} -> ${at(start + ms)} ms`)
   }
+}
+/**
+ * What each part of the current release's one-call book open costs in the service: the text alone, then with each extra,
+ * asked from the page as the page asks. Each kind on the opened book again and again, and on books not read yet.
+ */
+const askPartsAlone = async () => {
+  const bytesOf = window.__work?.openBody
+  if (!bytesOf) return null
+  const text = new TextEncoder()
+  const encode = (v) => {
+    if (typeof v === 'boolean') return [v ? 0xc3 : 0xc2]
+    if (typeof v === 'number') return [0xd2, (v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]
+    if (typeof v === 'string') { const b = text.encode(v); return [0xd9, b.length, ...b] }
+    if (v instanceof Uint8Array) return [0xc5, v.length >> 8, v.length & 255, ...v]
+    const entries = Object.entries(v)
+    return [0x80 | entries.length, ...entries.flatMap(([k, x]) => [...encode(k), ...encode(x)])]
+  }
+  const ask = async (op, args) => {
+    const body = new Uint8Array(encode({ Op: op, Args: new Uint8Array(encode(args)) })).buffer
+    const start = performance.now()
+    const res = await fetch(`http://kitvei-service/rpc?op=${op}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body })
+    const reply = new Uint8Array(await res.arrayBuffer())
+    const ms = performance.now() - start
+    if (!res.ok || !String.fromCharCode(...reply.slice(0, 300)).includes('Ok\u00c3')) throw new Error(`${op}: ${res.status} ${new TextDecoder().decode(reply.slice(0, 200))}`)
+    return { ms, bytes: reply.length }
+  }
+  // The opened book's id: the number after "BookId" in the page's own call.
+  const at = String.fromCharCode(...bytesOf).indexOf('BookId') + 6
+  const size = { 0xcc: 1, 0xcd: 2, 0xce: 4, 0xd1: 2, 0xd2: 4 }[bytesOf[at]]
+  const opened = size ? bytesOf.slice(at + 1, at + 1 + size).reduce((n, b) => n * 256 + b, 0) : bytesOf[at]
+  const lines = (op, deco) => (id) => ask(op, { BookId: id, Limit: 200, Offset: 0, VersionId: 0, WithDecorations: deco })
+  const open = (deco) => (id) => ask('getBookOpen', { BookId: id, FromLineIndex: 0, Limit: 200, VersionId: 0, WithDecorations: deco })
+  const kinds = {
+    '1 text alone': lines('getLinesPaged', false),
+    '2 text + user notes': lines('getBookLineWindow', false),
+    '3 text + user notes + word links and inline notes': lines('getBookLineWindow', true),
+    '4 whole open without word links and inline notes': open(false),
+    '5 whole open': open(true),
+    '6 whole open while the link colours are read': (id) => { void ask('getWordLinkAnchorTargetsForBook', { BookId: id }).catch(() => {}); return open(true)(id) },
+    '7 the link colours alone': (id) => ask('getWordLinkAnchorTargetsForBook', { BookId: id }),
+  }
+  const names = Object.keys(kinds)
+  const out = { opened, again: {}, fresh: {} }
+  const put = (into, name, value) => (into[name] ??= []).push(value)
+  let next = opened
+  for (let i = 0; i < 12; i++) for (let k = 0; k < names.length; k++) {
+    const name = names[(k + i) % names.length]
+    put(out.fresh, name, await kinds[name](++next))
+    await new Promise((r) => setTimeout(r, 60))
+  }
+  for (let i = 0; i < 12; i++) for (let k = 0; k < names.length; k++) {
+    const name = names[(k + i) % names.length]
+    put(out.again, name, await kinds[name](opened))
+    await new Promise((r) => setTimeout(r, 60))
+  }
+  return out
+}
+async function printPartsAlone(run) {
+  let answer = null
+  for (const page of await pagesOf(run)) {
+    const value = await page.evaluate(askPartsAlone).catch((e) => { log(`  parts alone: ${e.message}`); return null })
+    if (value) { answer = { value }; break }
+  }
+  if (!answer) return log(`  ALONE ${run.side.name} | no answer`)
+  for (const [which, label] of [['fresh', 'books not read yet'], ['again', `book ${answer.value.opened} again`]])
+    for (const [name, a] of Object.entries(answer.value[which]).sort()) {
+      const ms = a.map((x) => x.ms)
+      log(`  ALONE ${run.side.name} | ${label} | ${name} | median ${quantile(ms, 0.5).toFixed(1)} ms (min ${Math.min(...ms).toFixed(1)}, max ${Math.max(...ms).toFixed(1)}) | ${Math.round(quantile(a.map((x) => x.bytes), 0.5))} bytes`)
+    }
 }
 /** Prints the functions that kept the processor busy between the click and the text. */
 function printProfile(run, profile, untilMs) {
@@ -360,7 +430,7 @@ async function visit(side, mode, title, isProfiled = false) {
     if (mode === 'openparts') {
       if (isProfiled) {
         for (const page of await pagesOf(run)) if (page.profiledFrom) printProfile(run, (await page.send('Profiler.stop')).profile, lines.at - page.profiledFrom)
-      } else { await sleep(1000); await printOpenParts(run, clicked.value, lines.at) }
+      } else { await sleep(1000); await printOpenParts(run, clicked.value, lines.at); if (side.name !== 'old') { await sleep(4000); await printPartsAlone(run) } }
       return
     }
     await sleep(1500)
