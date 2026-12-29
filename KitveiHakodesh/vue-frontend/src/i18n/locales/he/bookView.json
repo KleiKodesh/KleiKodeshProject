@@ -113,6 +113,7 @@
     "recommended": "מומלץ",
     "addFileShort": "מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
+    "openScan": "פתח: {title}",
     "openIn": "פתח:",
     "openInHint": "היכן ייפתח ספר סרוק. Ctrl+לחיצה פותחת בכרטיסייה חדשה.",
     "openMode": {

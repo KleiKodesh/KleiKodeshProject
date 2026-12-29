@@ -1,8 +1,8 @@
-import { computed, onMounted } from 'vue'
+import { computed, watch } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
-import { useUserEditionsStore } from '@/stores/userEditionsStore'
+import { useUserEditionsStore, type ScanKey } from '@/stores/userEditionsStore'
 import { useSettingsStore, type EditionsOpenMode } from '@/stores/settingsStore'
 import { isVstoEnvironment, pickLocalFilePath } from '@/webview-host/bridge'
 import { useBookEditionOpen, userItemAsEdition, type EditionOpenPlace } from './useBookEditionOpen'
@@ -48,11 +48,8 @@ export function useBookEditionsChoices(
   /** Suggestions the reader can open now: on the computer, or downloadable while online. */
   const visibleEditions = computed(() => getEditions().filter((e) => e.isOnDisk || isOnline.value))
 
-  /** Loads the reader's own items for this book. */
-  function loadUserEditions() {
-    void userEditionsStore.load(bookId.value)
-  }
-  onMounted(loadUserEditions)
+  // The reader's own items, read for each book shown.
+  watch(bookId, (id) => void userEditionsStore.load(id), { immediate: true })
 
   /** The edition the other pane of this tab (split view) shows now. */
   function isShownBeside(edition: HebrewBooksEdition): boolean {
@@ -92,14 +89,38 @@ export function useBookEditionsChoices(
 
   function openUserItem(item: UserEdition, other = false) {
     if (unavailableReason(item)) return
+    userEditionsStore.rememberScan(bookId.value, item.id)
     if (item.kind === 'file' && item.filePath) openLocalPdf(item.filePath, item.title, other)
     else if (item.kind === 'hb' && item.hbId) openHebrewBooksEdition(userItemAsEdition(item), other)
   }
 
   function openTalmud(other = false) {
     const path = getTalmudPdfPath()
+    if (!path) return
+    userEditionsStore.rememberScan(bookId.value, 'talmud')
     // Named after the scan, the tractate: the book may be Rashi or Tosafot on it.
-    if (path) openLocalPdf(path, stripExtension(path.slice(path.lastIndexOf('\\') + 1)), other)
+    openLocalPdf(path, stripExtension(path.slice(path.lastIndexOf('\\') + 1)), other)
+  }
+
+  /**
+   * The scan the toolbar button opens in one click: the Talmud scan and the reader's own items that
+   * are on this computer - the one opened last, else the first (the Talmud scan before the items).
+   * Null when there is none: the button then opens the list.
+   */
+  const quickScan = computed<{ key: ScanKey; title: string; open: (other?: boolean) => void } | null>(() => {
+    const scans: { key: ScanKey; title: string; open: (other?: boolean) => void }[] = []
+    if (getTalmudPdfPath()) scans.push({ key: 'talmud', title: t('bookView.hebrewBooks.otzariaTalmud'), open: openTalmud })
+    for (const item of userEditions.value) {
+      const isLocal = item.kind === 'file' ? item.fileExists : item.isOnDisk
+      if (isLocal) scans.push({ key: item.id, title: item.title, open: (other) => openUserItem(item, other) })
+    }
+    const last = userEditionsStore.lastScanOf(bookId.value)
+    return scans.find((scan) => scan.key === last) ?? scans[0] ?? null
+  })
+
+  /** Ctrl (or Cmd) held: open the other way this once. Not in the Word pane. */
+  function isOther(event: MouseEvent): boolean {
+    return !isVstoEnvironment && (event.ctrlKey || event.metaKey)
   }
 
   /** Drops an item from the list (the file itself is never touched). */
@@ -117,20 +138,23 @@ export function useBookEditionsChoices(
     const picked = await pickLocalFilePath({ pdfOnly: true })
     if (!picked) return
     const title = stripExtension(picked.fileName)
-    await userEditionsStore.addFile(bookId.value, picked.filePath, title)
+    const forBook = bookId.value
+    const row = await userEditionsStore.addFile(forBook, picked.filePath, title)
+    if (row) userEditionsStore.rememberScan(forBook, row.id)
     openLocalPdf(picked.filePath, title)
   }
 
   return {
     userEditions,
     visibleEditions,
-    loadUserEditions,
     isShownBeside,
     detailsFor,
     unavailableReason,
     openHebrewBooksEdition,
     openUserItem,
     openTalmud,
+    quickScan,
+    isOther,
     removeUserItem,
     addPdfFromComputer,
   }

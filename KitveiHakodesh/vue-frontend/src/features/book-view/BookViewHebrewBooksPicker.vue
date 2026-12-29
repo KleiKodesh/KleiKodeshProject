@@ -32,6 +32,7 @@ const {
   openHebrewBooksEdition,
   openUserItem,
   openTalmud,
+  isOther,
   removeUserItem,
   addPdfFromComputer,
 } = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => emit('picked'))
@@ -39,11 +40,6 @@ const {
 const { editionsOpenMode } = storeToRefs(useSettingsStore())
 /** Where a pick opens: in the Word pane there is no tab of its own. */
 const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((mode) => mode !== 'tab' || !isVstoEnvironment))
-
-/** Ctrl (or Cmd) held: open the other way this once. Not in the Word pane. */
-function isOther(event: MouseEvent): boolean {
-  return !isVstoEnvironment && (event.ctrlKey || event.metaKey)
-}
 </script>
 
 <template>
