@@ -8,7 +8,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog;
 /// and every token come from here (the host tokenizes with SeforimDbCatalogTextNormalizer,
 /// as the Lucene analyzer did). Same field names and values as the Lucene index, plus
 /// <c>docSeq</c>: the order the documents were added in, which replaces Lucene's doc id
-/// wherever the search breaks ties by it, so results do not depend on segment layout.
+/// where the title search breaks ties by it, so its results do not depend on segment layout.
 /// </summary>
 public sealed partial class SeforimDbCatalogIndex
 {

@@ -458,7 +458,7 @@ internal static class UserSpaceSearchCheck
         // Synthetic catalog hit (exact book title, root 1) vs the same exact title as a file
         // (root 0): root order decides before accuracy.
         var roots = new List<UserSpaceRoot> { new(null, @"C:\Lib"), new(7, null) };
-        // Every hit arrives KEYED by its own index; the merge only compares the keys.
+        // Every file arrives KEYED by its own index; the merge only compares the keys.
         var exactTitle = new RankKeys
         {
             IsLiteral = true, MatchesTitleOrAuthor = true, TitleCovered = true, TitleDistinctWords = 1,
@@ -467,7 +467,7 @@ internal static class UserSpaceSearchCheck
         var titleAndMore = new RankKeys { IsLiteral = true, MatchesTitleOrAuthor = true, WordsMatched = 1 };
         var catalogHit = new CatalogTocHit
         {
-            BookId = 42, Level = 0, TreeOrder = 1, TocPath = "", Keys = exactTitle, CategoryAncestors = [7, 1],
+            BookId = 42, Level = 0, TreeOrder = 1, TocPath = "", CategoryAncestors = [7, 1],
         };
         var mixed = UserSpaceSearch.Rank("berachot", roots, [catalogHit],
             [new PathEntry(@"c:\lib\berachot notes.pdf", "0") { Keys = titleAndMore }, new PathEntry(@"c:\lib\berachot.pdf", "0") { Keys = exactTitle }], CancellationToken.None);

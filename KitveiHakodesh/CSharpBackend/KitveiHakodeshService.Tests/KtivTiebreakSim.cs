@@ -41,12 +41,9 @@ namespace KitveiHakodeshService.Tests
                 if (hits.Count == 0) { Console.WriteLine("  (no hits)"); continue; }
 
                 // VERIFY the SHIPPED ordering: confirm Search() already returns hits with
-                // all IsLiteral==true ahead of all IsLiteral==false (strategy A in prod).
-                int firstShippedVariant = hits.FindIndex(h => !h.IsLiteral);
-                int lastShippedLiteral = hits.FindLastIndex(h => h.IsLiteral);
-                bool shippedOrderOk = firstShippedVariant < 0 || lastShippedLiteral < 0 || firstShippedVariant > lastShippedLiteral;
-                Console.WriteLine($"  SHIPPED Search() order: firstVariant=#{firstShippedVariant + 1} lastLiteral=#{lastShippedLiteral + 1} " +
-                                  $"=> {(shippedOrderOk ? "literal-block-then-variant-block OK" : "VIOLATION: a variant precedes a literal")}");
+                // all literal hits ahead of all others (strategy A in prod).
+                int below = new CatalogLiteralRows(id => catalogPathByBook.GetValueOrDefault(id, ""), id => authorsByBook.GetValueOrDefault(id, "")).FirstOutOfPlace(hits, query);
+                Console.WriteLine($"  SHIPPED Search() order: {(below < 0 ? "literal block then variant block OK" : $"VIOLATION: the literal hit #{below + 1} stands below a variant")}");
 
                 var qTokens = CatalogTocTextRules.Tokenize(query);
                 var flagged = hits.Select(h =>
