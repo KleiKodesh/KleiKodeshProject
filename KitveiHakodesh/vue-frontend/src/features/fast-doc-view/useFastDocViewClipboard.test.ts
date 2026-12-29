@@ -7,6 +7,8 @@ vi.mock('@/composables/useToast', () => ({ showToast: (text: string) => { toasts
 vi.mock('@/i18n', () => ({ t: (key: string) => key }))
 vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which: () => null, textFor: () => '' }) }))
 
+import { startClipboardWriting } from './fastDocViewClipboardWriting'
+import { installTestClipboard } from './testClipboard'
 import { useFastDocViewClipboard } from './useFastDocViewClipboard'
 
 type Pasted = { lines: string[]; paragraphs?: unknown[]; at?: unknown; tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } } }
@@ -17,7 +19,12 @@ function mounted(made: object = {}) {
   document.body.append(host)
   const pastes: Pasted[] = []
   const editor = {
-    pasteContent: async (lines: string[], paragraphs?: unknown[], at?: unknown, tables?: { blocks: () => unknown[]; cells?: () => { rows: unknown[] } }) => { pastes.push({ lines, paragraphs, at, tables }); return { over: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }], ...made } },
+    pasteContent: async (read: string[] | (() => Promise<Pasted | null>), paragraphs?: unknown[], at?: unknown, tables?: Pasted['tables']) => {
+      const built = typeof read === 'function' ? await read() : { lines: read, paragraphs, tables }
+      if (!built) return null
+      pastes.push({ ...built, at })
+      return { over: [{ block: 0, offset: 0 }, { block: 0, offset: 3 }], ...made }
+    },
     undo: async () => true,
   }
   const scope = effectScope()
@@ -127,6 +134,26 @@ describe('a table on the clipboard', () => {
       expect(toasts).toEqual(said)
       page.stop()
     })
+
+  it('pressed while a copy of ours is made: what that copy gives, asked for in the paste\'s turn; one with nothing to copy: what is there', async () => {
+    installTestClipboard()
+    const page = mounted()
+    const writing = startClipboardWriting(window)
+    await page.paste({ 'text/plain': 'old' })
+    expect(page.pastes).toEqual([])
+    void writing.give('new', '<p><b>new</b></p>')
+    await vi.waitFor(() => expect(page.pastes).toHaveLength(1))
+    expect(page.pastes[0]).toMatchObject({ lines: ['new'], paragraphs: [{ runs: [{ text: 'new', bold: true }] }] })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    startClipboardWriting(window).drop()
+    await page.paste({ 'text/plain': 'old' })
+    await vi.waitFor(() => expect(page.pastes).toHaveLength(2))
+    expect(page.pastes[1]!.lines).toEqual(['old'])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await page.paste({ 'text/plain': 'old' })
+    expect(page.pastes[2]!.lines).toEqual(['old'])
+    page.stop()
+  })
 
   it('another option: over what the first paste was put over; as text alone, no table', async () => {
     const page = mounted({ isOfCells: true, cellsLeftOut: 0 })

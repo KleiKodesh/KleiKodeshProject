@@ -511,6 +511,7 @@ export async function runHeaderFooter({ page, check, waitFor, root, log, connect
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
       await other.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
       await box.waitFor({ timeout: 10_000 })
+      await waitFor('the caret in it again', () => other.evaluate(() => !!document.activeElement?.closest('.inline-note--story')), 5_000)
       await other.keyboard.press('Home')
       await other.keyboard.press('Shift+End')
       await other.keyboard.press('Control+c')

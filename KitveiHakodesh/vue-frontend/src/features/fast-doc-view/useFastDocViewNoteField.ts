@@ -15,6 +15,7 @@ import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOv
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat, FastDocViewSelectionCopy } from '@/webview-host/notebooksApi'
 import { TextWithThings } from './fastDocViewTextWithThings'
 import { plainLettersHtml, startClipboardWriting } from './fastDocViewClipboardWriting'
+import type { FastDocViewPasteBuilt } from './fastDocViewEditing'
 import { failureText, isRefusal } from './fastDocViewRefusals'
 import { selectedText } from './fastDocViewSelectedDrawing'
 import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
@@ -344,15 +345,15 @@ export function useFastDocViewNoteField(options: {
    * Edits made by the service, the selection then `after`. False: not made, a paragraph it touches is not typed into.
    * `decide`: awaited in the edits' turn, gives them as they are sent; null: they are not made. `drawn`: told once the note shows it, or it was not made.
    */
-  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[] | null>, drawn: () => void = () => {}): boolean {
+  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<{ edits: FastDocViewNoteEdit[]; after?: NoteRange } | null>, drawn: () => void = () => {}): boolean {
     sendTyping()
     for (const change of edits.slice(0, 1))
       for (let index = change.block; index <= ('endBlock' in change ? change.endBlock : change.block) && index < texts.length; index++)
         if (isLocked(index)) { showToast(t('notebooks.cannotEditHere')); drawn(); return false }
     const before = selection
     void drawAgain(async () => {
-      const made = decide ? await decide() : edits
-      return made && await options.send(made) ? after : before
+      const made = decide ? await decide() : { edits }
+      return made && await options.send(made.edits) ? made.after ?? after : before
     }).then(drawn)
     return true
   }
@@ -372,7 +373,7 @@ export function useFastDocViewNoteField(options: {
     const caret = changeCaret(change)
     const edits: FastDocViewNoteEdit[] = [change]
     if (pending && lines.length === 1 && lines[0]) edits.push(formatEdit([start, caret], pending.format, pending.clear))
-    edit(edits, [caret, caret], first && (async () => await first() ? edits : null))
+    edit(edits, [caret, caret], first && (async () => await first() ? { edits } : null))
   }
 
   const formatEdit = ([start, end]: NoteRange, format: FastDocViewRunFormat, clear = false, resetParagraphs = false): FastDocViewNoteEdit => ({
@@ -656,18 +657,26 @@ export function useFastDocViewNoteField(options: {
   function applyParagraphFormat(range: NoteRange, format: FastDocViewParagraphFormat | ((start: NotePlace) => Promise<FastDocViewParagraphFormat>)): void {
     inTurn(range, (at) => {
       const over = { action: 'paragraph', block: at[0].paragraph, offset: at[0].offset, endBlock: at[1].paragraph, endOffset: at[1].offset, ...toNoteEnd(at) } as const
-      if (typeof format === 'function') edit([over], at, async () => [{ ...over, ...await format(at[0]) }])
+      if (typeof format === 'function') edit([over], at, async () => ({ edits: [{ ...over, ...await format(at[0]) }] }))
       else edit([{ ...over, ...format }], at)
     })
   }
-  /** Resolves with where the pasted text starts and ends, null when it was refused. */
-  function paste(range: NoteRange, lines: string[], paragraphs?: FastDocViewPastedParagraph[]): Promise<NoteRange | null> {
+  /** Resolves with where the pasted text starts and ends, null when it was refused. `read`: as useFastDocViewEditor.ts pasteContent's. */
+  function paste(range: NoteRange, read: string[] | (() => Promise<FastDocViewPasteBuilt | null>), paragraphs?: FastDocViewPastedParagraph[]): Promise<NoteRange | null> {
     return new Promise((resolve) => inTurn(range, (at) => {
       if (isInThing(at)) { resolve(null); return }
-      const { edits, caret } = notePasteEdits(at[0], at[1], lines, paragraphs)
+      let caret: NotePlace | null = null
+      const editsOf = (built: FastDocViewPasteBuilt) => {
+        const made = notePasteEdits(at[0], at[1], built.lines, built.paragraphs)
+        caret = made.caret
+        return { edits: [...made.edits], after: [made.caret, made.caret] as NoteRange }
+      }
       sendTyping()
-      if (!edit([...edits], [caret, caret])) { resolve(null); return }
-      idleListeners.push(() => resolve(samePlace(selection[1], caret) ? [at[0], caret] : null))
+      let isAsked: boolean
+      if (typeof read === 'function') isAsked = edit([...notePasteEdits(at[0], at[1], ['']).edits], at, async () => { const built = await read(); return built && editsOf(built) })
+      else { const { edits, after } = editsOf({ lines: read, paragraphs }); isAsked = edit(edits, after) }
+      if (!isAsked) { resolve(null); return }
+      idleListeners.push(() => resolve(caret && samePlace(selection[1], caret) ? [at[0], caret] : null))
     }))
   }
   /** A field in place of `range`, the caret after it (one character of the text). */

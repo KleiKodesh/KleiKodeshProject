@@ -27,6 +27,11 @@ export class FastDocViewInputReplay<T> {
     return this.queue.length > 0
   }
 
+  /** An input not taken yet that `is` tells of. */
+  hasWaiting(is: (input: T) => boolean): boolean {
+    return this.queue.some(is)
+  }
+
   push(...inputs: T[]): void {
     this.queue.push(...inputs)
     this.onQueue()

@@ -912,6 +912,56 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return told.join(', ')
   })
 
+  await check('notebook: copy, paste, cut and longer selections key on key, nothing waited for: a paste is of the copy before it, a copy of what is selected then', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    const others = (await pageParagraphs(page)).length, lines = await count(), as = Array(lines + 2).fill(kept)
+    const wholeLine = async () => { await page.keyboard.press('Home'); await page.keyboard.press('Shift+End') }
+    for (const pages of [false, true]) {
+      const view = pages ? 'Pages view' : 'continuous view'
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+      await settle()
+      // a paste takes the copy pressed right before it, looks and all; a selection made longer right behind a copy is what the next one takes
+      const undone = async () => { for (let i = 0; i < 30 && (await pageParagraphs(page)).length > others; i++) { await page.keyboard.press('Control+z'); await settle() } }
+      const copiedIs = async (what, wanted) => {
+        let held = null
+        await waitFor(what, async () => { held = await readClipboard(page); return held?.['text/plain'] === wanted }, 5_000).catch(() => { throw new Error(`${view}: ${what}: "${held?.['text/plain']}" on the clipboard, not "${wanted}"`) })
+      }
+      for (let round = 0; round < 3; round++) {
+        await caretToEnd()
+        await page.keyboard.press('Enter')
+        await settle()
+        await dispatchPaste(BOTH_SETS.letters, text2)
+        await pasteDone(`${view}: two sets again`)
+        await wholeLine()
+        await emptyClipboard(page)
+        for (const key of ['Control+c', 'End', 'Enter', 'Control+v']) await page.keyboard.press(key)
+        await waitFor(`${view}: pasted at once`, async () => await count() === lines + 2, 10_000).catch((e) => { throw new Error(`${e.message}: ${round}`) })
+        await pasteDone(view)
+        await saved(`${view}: pasted right after the copy`, ...as)
+        await undone()
+      }
+      for (let round = 0; round < 3; round++) for (const isBehindEnter of [false, true]) for (const cuts of [false, true]) {
+        await caretToEnd()
+        await page.keyboard.press('Enter')
+        if (!isBehindEnter) await settle()
+        await page.keyboard.type('אבגד')
+        if (!isBehindEnter) await settle()
+        await emptyClipboard(page)
+        if (isBehindEnter) { await page.keyboard.press('Enter'); await page.keyboard.type('אבגד') }
+        for (const key of ['Shift+ArrowRight', 'Control+c', 'Shift+ArrowRight', cuts ? 'Control+x' : 'Control+c']) await page.keyboard.press(key)
+        await copiedIs(`${cuts ? 'cut' : 'copied'} after a copy and a longer selection${isBehindEnter ? ', behind an Enter' : ''}, round ${round}`, 'גד')
+        await settle()
+        const left = await pageParagraphs(page)
+        if (!left.includes(cuts ? 'אב' : 'אבגד') || cuts && !isBehindEnter && left.includes('אבגד')) throw new Error(`${view}: ${cuts ? 'cut' : 'copied'}${isBehindEnter ? ', behind an Enter' : ''}, round ${round}: ${JSON.stringify(left)} are left`)
+        await undone()
+      }
+    }
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settle()
+    if (await count() !== lines) throw new Error(`undone: ${await count()} lines`)
+    return 'pasted 3 times, copied and cut 6 times each, in both views'
+  })
+
   await check('notebook: rich paste from a web page (divs, <br>, bold by CSS)', async () => {
     await caretToEnd()
     await page.keyboard.press('Enter')
@@ -2013,11 +2063,17 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     await inNote(text2)
     await page.keyboard.press('Control+v')
     await inNote(text2 + text2)
+    // a copy and a paste right behind it
+    await selected()
+    if (!await isAll()) { await page.keyboard.press('End'); for (let i = 0; i < text2.length; i++) await page.keyboard.press('Shift+ArrowRight') }
+    await emptyClipboard(page)
+    for (const key of ['Control+c', 'End', 'Control+v']) await page.keyboard.press(key)
+    await inNote(text2 + text2 + text2)
     await page.keyboard.press('Escape')
     await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
     const d = await saveAndRead((x) => x.footnotesXml.includes('שתיהן'), 'a paste in a footnote')
     if (!bothSetsAre(d.footnotesXml, [kept])) throw new Error(`in the footnote: ${JSON.stringify(bothSetsIn(d.footnotesXml))}`)
-    return 'pasted, cut and pasted twice: fonts, sizes, bold and italic of both sets in footnotes.xml'
+    return 'pasted, cut and pasted twice, copied and pasted at once: fonts, sizes, bold and italic of both sets in footnotes.xml'
   })
 
   await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (the Notes tab of the dialog), page and docx', async () => {

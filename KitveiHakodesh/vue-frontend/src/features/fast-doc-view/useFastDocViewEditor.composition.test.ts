@@ -557,6 +557,31 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     expect(t.caret()).toEqual({ block: 0, offset: 1 })
   })
 
+  it('a copy whose answer is not there yet: the selection goes on at once, the next copy takes all of it, a letter goes in after both, a paste is of the copy', async () => {
+    const written: string[] = []
+    installTestClipboard(async (text) => { written.push(text) })
+    const t = setUp(['אב', '123456'])
+    let open!: () => void
+    const answered = new Promise<void>((resolve) => { open = resolve })
+    t.session.selectionCopy.mockImplementation(async (_: number, from: number, __: number, to: number) => { await answered; return { text: t.file()[1]!.slice(from, to), html: '' } })
+    const press = (type: string) => t.host.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))
+    const select = (from: number, to: number) => { const text = t.rootOf(1)!.firstChild!; getSelection()!.setBaseAndExtent(text, to, text, from); document.dispatchEvent(new Event('selectionchange')) }
+    select(5, 6)
+    press('copy')
+    const key = new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', shiftKey: true, bubbles: true, cancelable: true })
+    t.host.dispatchEvent(key)
+    expect(t.editor.pendingInputs()).toBe(0)
+    select(4, 6)
+    press('copy')
+    t.send('insertText', 'x')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(t.file()).toEqual(['אב', '123456'])
+    open()
+    await t.idle()
+    expect(written).toEqual(['6', '56'])
+    expect(t.file()).toEqual(['אב', '1234x'])
+  })
+
   it("a Backspace after a click where a waiting paste goes in, another view's edit between: it takes the paste's last letter", async () => {
     const t = setUp(['אב', 'גדהו'])
     t.caretAt(0, 1)
