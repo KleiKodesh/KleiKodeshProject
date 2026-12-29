@@ -21,6 +21,10 @@ static const char kSig32[] =
     "55 8b ec 56 e8 ?? ?? ?? ?? 8b 75 0c 84 c0 74 09 8b ce e8 ?? ?? ?? ?? eb 08 8d 86 ?? 02 00 00 89 30 8b c8 e8 ?? ?? ?? ?? "
     "ff 75 24 ff 75 20 ff 75 1c ff 75 18 ff 75 14 ff 75 10 84 c0 74 0b 56 ff 75 08 e8 ?? ?? ?? ?? eb 07 8b d6 e8 ?? ?? ?? ?? "
     "5e 5d c2 20 00";
+// Word 2024 (16.0.17932), no symbols: slot 12 of the line services callback table, the same arguments (FINDINGS.md case 6)
+static const char kSig32v2024[] =
+    "55 8b ec 83 7d 14 00 8b 4d 24 8b 45 18 56 8b 75 20 89 01 c7 06 00 00 00 00 74 ?? 57 8b 7d 0c 8b cf e8 ?? ?? ?? ?? "
+    "84 c0 8b 45 10 74 ?? 83 f8 05 77 ?? ff 24 85";
 #endif
 #define LSKJ_DISTRIBUTE 1
 #define LSKALIGN_CENTER 1
@@ -48,7 +52,9 @@ static BOOL Install(void) {
     BYTE* wwlib = (BYTE*)GetModuleHandleW(L"wwlib.dll");
     if (!wwlib) return FALSE;
 #ifdef _M_IX86
-    return Hook32(FindUnique32((HMODULE)wwlib, kSig32), 9, 4, (void*)Hook, (void**)&g_orig);
+    BYTE* f = FindUnique32((HMODULE)wwlib, kSig32);
+    if (f) return Hook32(f, 9, 4, (void*)Hook, (void**)&g_orig);
+    return Hook32(FindUnique32((HMODULE)wwlib, kSig32v2024), 7, -1, (void*)Hook, (void**)&g_orig);
 #else
     BYTE* target = wwlib + RVA;
     __try { if (memcmp(target, kPrologue, sizeof kPrologue) != 0) return FALSE; }   // unknown build: do nothing

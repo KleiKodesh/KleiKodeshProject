@@ -63,6 +63,10 @@ static const BYTE kNmSig[] = {
 static const char kColInfo32[] =
     "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 46 08 80 b8 ?? 00 00 00 00 75 16 "
     "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8";
+static const char kColInfo32v2024[] =   // Word 2024 (16.0.17932): the same arguments
+    "55 8b ec 51 8b 55 0c 8b 4d 10 56 8b 75 08 8b 42 0c 89 45 0c 8b 45 18 57 8b 7d 14 89 08 f7 46 0c 00 40 00 00 75 14 "
+    "ff 75 20 ff 75 1c 57 51 52 56 e8";
+static const char kRes32v2024[] = "8b be ?? ?? 00 00 eb 06 8b be ?? ?? 00 00";
 static const char kRes32[] = "8b b6 ?? ?? 00 00 eb 06 8b b6 ?? ?? 00 00";   // res = [client+e0h] if flags & 2, else [+dch]
 static const char kCa32[] =
     "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 81 ec dc 00 00 00 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 "
@@ -213,10 +217,12 @@ static void Install(void) {
     HMODULE ww = GetModuleHandleW(L"wwlib.dll");
     if (!ww) return;
 #ifdef _M_IX86
+    const char* res = kRes32;
     BYTE* f = FindUnique32(ww, kColInfo32);
+    if (!f) { f = FindUnique32(ww, kColInfo32v2024); res = kRes32v2024; }
     if (f) {
         int at = 0;
-        for (int i = 0x80; i < 0x140 && !at; i++) if (Matches32(f + i, kRes32)) at = i;
+        for (int i = 0x80; i < 0x140 && !at; i++) if (Matches32(f + i, res)) at = i;
         if (at) {
             g_resV = *(int*)(f + at + 2); g_resU = *(int*)(f + at + 10);
             Hook32(f, 7, -1, (void*)HookColInfo, (void**)&g_origColInfo);
