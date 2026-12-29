@@ -1516,7 +1516,7 @@ export function useFastDocViewEditor(options: {
       tellKeysDropped(dropped)
       return
     }
-    if (input.type === 'insertFromPaste' || input.type === 'insertFromDrop') {
+    if (input.type === 'insertFromPaste') {
       const text = input.data ?? ''
       run(unlessRefused(async () => {
         const at = placesNow() ?? places
@@ -1571,7 +1571,7 @@ export function useFastDocViewEditor(options: {
           typedInModel(after, data)
           return data === ' ' ? listFromMarker(after) : after
         }
-        case 'insertFromPaste': case 'insertFromDrop': return insertLines(start, end, data)
+        case 'insertFromPaste': return insertLines(start, end, data)
         case 'insertLineBreak': return replace(start, end, '\n', { ofSelection: true })
         case 'insertParagraph': return collapsed ? enterAt(start) : replaceLines(start, end, ['', ''], undefined, { ofSelection: true })
         case 'deleteContentBackward': return deleteBackward(start)
@@ -3319,6 +3319,14 @@ export function useFastDocViewEditor(options: {
       wordEnded(goOn(dropped.word), text)
       return
     }
+    if (type === 'deleteByDrag' || type === 'insertFromDrop') {
+      event.preventDefault()
+      const range = event.getTargetRanges()[0], from = range && placeOf(range.startContainer, range.startOffset), to = range && placeOf(range.endContainer, range.endOffset)
+      const places: [Place, Place] | null = from && to ? [from, to] : null, moved = dragged
+      dragged = type === 'deleteByDrag' ? places : null
+      if (type === 'insertFromDrop' && places) dropText(text, places, moved)
+      return
+    }
     // a caret still landing (an Enter's new row mounting) or inputs still replayed: the key waits its turn
     if (!replay.typingNow && (startPending || awaitingCaret > 0 || replay.pending)) {
       event.preventDefault()
@@ -3518,7 +3526,6 @@ export function useFastDocViewEditor(options: {
         case 'insertParagraph':
           return collapsed ? enterAt(start) : replaceLines(start, end, ['', ''], undefined, { ofSelection })
         case 'insertFromPaste':
-        case 'insertFromDrop':
           return insertLines(start, end, text)
         case 'deleteContentBackward':
           return collapsed ? deleteBackward(start) : replace(start, end, '', { ofSelection })
@@ -4599,11 +4606,40 @@ export function useFastDocViewEditor(options: {
     return () => writing.give(text, html)
   }
 
+  /** What a drag moves, between the browser's `deleteByDrag` and the `insertFromDrop` right after it. Dropped on another editor (the find box, a note's field), nothing follows here, and it stays. */
+  let dragged: [Place, Place] | null = null
+  /**
+   * Text dropped at `at`, which the drop says, not the caret (VS Code dnd.ts _onEditorMouseDrop, dragAndDropCommand.ts), and then `moved`, where it was dragged from, taken out: what cannot be taken out is
+   * not put in, as a cut is refused, and a drop that is refused leaves it where it was (LibreOffice swdtflvr.cxx SwTransferable::PrivateDrop copies first too, and deletes only if that was done).
+   */
+  function dropText(text: string, at: [Place, Place], moved: [Place, Place] | null): void {
+    const opens = opensOf(null), sent = viewSent()
+    let end: Place | null = null
+    const insert = unlessRefused(async () => {
+      if (moved) {
+        const taken = await checkRange(...moved), { start, end, sides } = await clipboardEnds(...taken)
+        await session.selectionCopy(start.block, start.offset, end.block, end.offset, { ...sides, ...cutOffsets(...taken) })
+      }
+      return (end = await insertLines(at[0], at[1], text))
+    })
+    const remove = moved && (async () => {
+      if (!end) return null
+      const caret: WaitingRange = { places: [{ ...end, inModel: true }, { ...end, inModel: true }], isLoose: true }
+      waiting.add(caret)
+      try { await replace(moved[0], moved[1], '', { ofSelection: true }) } finally { waiting.delete(caret) }
+      return caret.places?.[1] ?? null
+    })
+    inTurn(() => run(insert, false, { places: at }, opens, sent), false, undefined, { places: at })
+    if (moved && remove) inTurn(() => run(remove, false, { places: moved }, opens, sent), false, undefined, { places: moved })
+  }
+
   /**
    * Selected text dragged: inside one row the browser's own move. Over two rows it would take what stands between them out of the document
    * and put it in as text (a page's footer, the lines a page holds hidden), what is not drawn it does not have, and it moves text only: a
    * picture, a note's mark or a field among it would be gone. Something else dragged while text is selected (a picture beside it): Chromium
-   * deletes the selected text at the drop. None of these drags begins.
+   * deletes the selected text at the drop. Cells would go as the text between two places, a cell's paragraphs without what is
+   * between them, a field or a link as its text alone. None of these drags begins.
+   * (LibreOffice moves cells as cells: swdtflvr.cxx SwTransferable::PrivateDrop; not made here.)
    */
   function onDragStart(event: DragEvent): void {
     const selection = hostWindow.getSelection()
@@ -4611,8 +4647,10 @@ export function useFastDocViewEditor(options: {
     if (!selection?.rangeCount || selection.isCollapsed) return
     const range = selection.getRangeAt(0)
     // (a tab is text there)
-    const hasDrawn = () => [...range.cloneContents().querySelectorAll(FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR)].some((part) => !part.matches('.tab'))
-    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || !selectionPlaces() || hasDrawn()) event.preventDefault()
+    const isInOne = () => !!elementOfNode(range.commonAncestorContainer)?.closest(`.${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a[href]`)
+    const hasDrawn = () => isInOne() || [...range.cloneContents().querySelectorAll(`${FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR}, .${FAST_DOC_VIEW_RANGE_FIELD_CLASS}, a[href]`)].some((part) => !part.matches('.tab'))
+    const places = selectionPlaces()
+    if (!range.intersectsNode(event.target as Node) || isSelectionOverRows() || isOverCells.value || !places || goesOverTableEdge(...places) || hasDrawn()) event.preventDefault()
   }
 
   /** What is asked for the clipboard: the ends in the file (copyEnds), and whether they are one cell. */
