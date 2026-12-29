@@ -1,6 +1,6 @@
 // Folder index PDF bench (CI only: .github/workflows/pdf-index-bench.yml).
 //
-//   PdfIndexBench <pdfDir> <workDir> <label>
+//   PdfIndexBench <pdfDir> <workDir> <label> [stages|pipeline]   (one part only; without it all three)
 //
 // 1. Stages, one after another on this thread, with the production calls: PDFium extraction per file
 //    (PdfiumTextExtractor.ExtractFile, and once more split into open / FPDF_LoadPage / FPDFText_LoadPage / get text),
@@ -42,6 +42,9 @@ internal static class Program
         string[] pdfs = Directory.GetFiles(pdfDir, "*.pdf").OrderBy(p => p, StringComparer.Ordinal).ToArray();
         Console.WriteLine($"{_label}: {pdfs.Length} PDFs, {pdfs.Sum(p => new FileInfo(p).Length) / 1048576.0:F1} MB, {Environment.ProcessorCount} CPUs");
 
+        string part = args.Length > 3 ? args[3] : "";
+        if (part == "stages") { Stages(pdfDir, pdfs, Path.Combine(work, "stages-" + _label)); return 0; }
+        if (part == "pipeline") { Pipeline(pdfDir, Path.Combine(work, "pipeline-" + _label)); return 0; }
         string stagesDigest = Stages(pdfDir, pdfs, Path.Combine(work, "stages-" + _label));
         string pipelineDigest = Pipeline(pdfDir, Path.Combine(work, "pipeline-" + _label));
         if (stagesDigest != pipelineDigest)
