@@ -4,13 +4,24 @@
 // Distribute paragraphs reach it with kjust == 1 (live check, FINDINGS.md case 3). For those we answer
 // "do not justify, align center". Every other paragraph keeps Word's answer.
 #include <windows.h>
+#ifdef _M_IX86
+#include "../../Native32/hook32.h"
+#pragma comment(linker, "/EXPORT:CenterLastConfigure=_CenterLastConfigure@4")
+#endif
 
-typedef LONG (*PFN)(void*, void*, int, int, int, int, int*, int*);
+typedef LONG (WINAPI *PFN)(void*, void*, int, int, int, int, int*, int*);
 static PFN g_orig;
 static volatile LONG g_enabled = 1;
+#ifndef _M_IX86
 #define RVA 0x3fce0   // WWLIB 16.0 build of 2026-12 (checked by kPrologue)
 static const BYTE kPrologue[15] = {   // push rbx,rbp,rsi,rdi; sub rsp,48h; mov edi,r9d; mov esi,r8d
     0x40,0x53, 0x55, 0x56, 0x57, 0x48,0x83,0xec,0x48, 0x41,0x8b,0xf9, 0x41,0x8b,0xf0 };
+#else   // 32-bit 16.0.20625 and 20729: push ebp; mov ebp,esp; push esi; call FUseParaClientExtraProp ... ret 20h
+static const char kSig32[] =
+    "55 8b ec 56 e8 ?? ?? ?? ?? 8b 75 0c 84 c0 74 09 8b ce e8 ?? ?? ?? ?? eb 08 8d 86 ?? 02 00 00 89 30 8b c8 e8 ?? ?? ?? ?? "
+    "ff 75 24 ff 75 20 ff 75 1c ff 75 18 ff 75 14 ff 75 10 84 c0 74 0b 56 ff 75 08 e8 ?? ?? ?? ?? eb 07 8b d6 e8 ?? ?? ?? ?? "
+    "5e 5d c2 20 00";
+#endif
 #define LSKJ_DISTRIBUTE 1
 #define LSKALIGN_CENTER 1
 
@@ -21,7 +32,7 @@ __declspec(dllexport) int CenterLastDecide(int enabled, int kjust, int* pfJustif
     return 1;
 }
 
-static LONG Hook(void* ols, void* pc, int kjust, int a4, int align, int endres, int* pfJustify, int* palign) {
+static LONG WINAPI Hook(void* ols, void* pc, int kjust, int a4, int align, int endres, int* pfJustify, int* palign) {
     LONG err = g_orig(ols, pc, kjust, a4, align, endres, pfJustify, palign);
     if (err == 0) CenterLastDecide((int)g_enabled, kjust, pfJustify, palign);
     return err;
@@ -36,6 +47,9 @@ __declspec(dllexport) int WINAPI CenterLastConfigure(int enabled) {
 static BOOL Install(void) {
     BYTE* wwlib = (BYTE*)GetModuleHandleW(L"wwlib.dll");
     if (!wwlib) return FALSE;
+#ifdef _M_IX86
+    return Hook32(FindUnique32((HMODULE)wwlib, kSig32), 9, 4, (void*)Hook, (void**)&g_orig);
+#else
     BYTE* target = wwlib + RVA;
     __try { if (memcmp(target, kPrologue, sizeof kPrologue) != 0) return FALSE; }   // unknown build: do nothing
     __except (EXCEPTION_EXECUTE_HANDLER) { return FALSE; }
@@ -54,6 +68,7 @@ static BOOL Install(void) {
     VirtualProtect(target, 15, old, &old);
     FlushInstructionCache(GetCurrentProcess(), target, 15);
     return TRUE;
+#endif
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {

@@ -8,9 +8,21 @@
 // The function is found by a unique byte signature in WWLIB; on any other build nothing is patched.
 // See FINDINGS.md (MsWordPatch), case 2.
 #include <windows.h>
+#ifdef _M_IX86
+#include "../../Native32/hook32.h"
+#pragma comment(linker, "/EXPORT:FtnLayConfigure=_FtnLayConfigure@8")
+#pragma comment(linker, "/EXPORT:FtnLayRemote=_FtnLayRemote@4")
+#define WWCALL __fastcall      // 32-bit Word passes the first two arguments of its own functions in ecx, edx
+#define DOD_KIND 0x48
+#else
+#define WWCALL
+#define DOD_KIND 0x90
+#endif
 
-typedef long (*PFNCOLINFO)(void* client, void* nm, ULONG flags, long maxCols, ULONG* dir, int* cols, long* n);
+typedef long (WINAPI *PFNCOLINFO)(void* client, void* nm, ULONG flags, long maxCols, ULONG* dir, int* cols, long* n);
 static PFNCOLINFO g_origColInfo;
+static int g_resU = 0x140, g_resV = 0x144;   // fsclient: resolution, without and with flags & 2
+#ifndef _M_IX86
 // WWLIB 16.0.20625: FserrGetFootnoteColumnInfo first 52 bytes (no rip-relative operands).
 static const BYTE kColInfoSig[52] = {
     0x48,0x89,0x5c,0x24,0x10,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,
@@ -29,21 +41,40 @@ static const BYTE kCaSig[] = {
     0x8b,0xd8,0x4c,0x8b,0xfa,0x48,0x8b,0xf9,0x45,0x33,0xe4,0x45,0x8b,0xec,0x44,0x89,
     0xa5,0xe0,0x00,0x00,0x00,0x4d,0x8b,0x70,0x10,0x49,0x8b,0xc8 };
 #define CA_PROLOGUE 16   // mov [rsp+8],rbx; push rbp,rsi,rdi,r12,r13,r14,r15
-typedef void* (*PFNCA)(long* out, void* client, void* seg);
+#endif
+typedef void* (WWCALL *PFNCA)(long* out, void* client, void* seg);
 static PFNCA g_origCa;
+#ifndef _M_IX86
 // XchSafeFetchPdodCp(DOD*, cp, int, CHP* out): fetches one cp with a local CPO (no global fetch state).
 static const BYTE kXchSig[] = {
     0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x8d,0xac,0x24,
     0x60,0xba,0xff,0xff,0xb8,0xa0,0x46,0x00,0x00,0xe8,0x92,0x93,0xd1,0xff,0x48,0x2b,0xe0 };
-typedef unsigned short (*PFNXCH)(void* dod, long cp, int f, void* chp);
+#endif
+typedef unsigned short (WWCALL *PFNXCH)(void* dod, long cp, int f, void* chp);
 static PFNXCH g_xch;
+#ifndef _M_IX86
 // GetNm1(kind, DOD*, cp, int, fsnameclient** out): the layout name of a footnote segment (kind 3), as
 // FserrGetFootnoteSegment gets it.
 static const BYTE kNmSig[] = {
     0x48,0x83,0xec,0x68,0x4c,0x8b,0xd2,0x44,0x8b,0xd9,0x48,0x8b,0x52,0x10,0x49,0x8b,
     0x4a,0x20,0x8a,0x52,0x4c,0xe8,0x92,0xa1,0x00,0x00,0x4c,0x8b,0x8c,0x24,0x90,0x00,
     0x00,0x00,0x83,0xca,0xff,0x4c,0x89,0x4c,0x24,0x58,0x33,0xc9 };
-typedef void (*PFNNM)(int kind, void* dod, long cp, int f, void** out);
+#else   // 32-bit 16.0.20625 and 20729 (the same functions, by symbol name)
+static const char kColInfo32[] =
+    "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 46 08 80 b8 ?? 00 00 00 00 75 16 "
+    "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8";
+static const char kRes32[] = "8b b6 ?? ?? 00 00 eb 06 8b b6 ?? ?? 00 00";   // res = [client+e0h] if flags & 2, else [+dch]
+static const char kCa32[] =
+    "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 81 ec dc 00 00 00 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 "
+    "64 a3 00 00 00 00 8b fa 89 4d e4 8b 75 08 33 db 89 5d e0 56 8b 46 0c 89 45 f0 e8 ?? ?? ?? ?? 8b 56 18 89 45 e8 f6 c2 20";
+static const char kXch32[] =
+    "55 8b ec b8 ?? 45 00 00 e8 ?? ?? ?? ?? a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 0c 53 56 57 33 db 89 85 ?? ba ff ff "
+    "68 98 25 00 00 8d 85 60 da ff ff 88 9d ?? da ff ff 53 50 8b f2";
+static const char kNm32[] =
+    "55 8b ec 56 ff 75 10 33 c0 8b f1 8b 4a 10 6a ff 50 50 6a ff 68 ff ff ff 7f 6a ff 50 ff 75 08 8b 42 08 52 0f b6 40 ?? 50 "
+    "e8 ?? ?? ?? ?? 8b d6 8b c8 e8 ?? ?? ?? ?? 5e 5d c2 0c 00";
+#endif
+typedef void (WWCALL *PFNNM)(int kind, void* dod, long cp, int f, void** out);
 static PFNNM g_nm;
 #define MAX_CHAIN 500
 #define CHP_VANISH_DWORD 0   // fVanish = CHP dword 0, bit 16 (live: hidden mark 40018000, plain 40008000)
@@ -65,18 +96,20 @@ __declspec(dllexport) int FtnLayColumns(int* cols, int n, int res, int gapTwips)
     return 1;
 }
 
-static long HookColInfo(void* client, void* nm, ULONG flags, long maxCols, ULONG* dir, int* cols, long* n) {
+static long WINAPI HookColInfo(void* client, void* nm, ULONG flags, long maxCols, ULONG* dir, int* cols, long* n) {
     long hr = g_origColInfo(client, nm, flags, maxCols, dir, cols, n);
     if (hr == 0 && g_gapOn && n && *n >= 2) {
-        int res = *(int*)((BYTE*)client + ((flags & 2) ? 0x144 : 0x140));
+        int res = *(int*)((BYTE*)client + ((flags & 2) ? g_resV : g_resU));
         FtnLayColumns(cols, *n, res, g_gapTwips);
     }
     return hr;
 }
 
 static char g_log[MAX_PATH];
+#ifndef _M_IX86
 static BYTE* FindUnique(HMODULE m, const BYTE* sig, size_t len);
 static void* HookAt(BYTE* target, size_t prologue, void* hook);
+#endif
 
 // Nonzero if cp - 1 in the DOD is a hidden paragraph mark.
 static int HiddenMarkBefore(void* dod, long cp) {
@@ -101,11 +134,11 @@ static void LogLine(const char* fmt, long a, long b, long c, long d) {
     char b2[160]; int n = wsprintfA(b2, fmt, a, b, c, d); DWORD w; WriteFile(f, b2, n, &w, NULL); CloseHandle(f);
 }
 
-static void* HookCa(long* out, void* client, void* seg) {
+static void* WWCALL HookCa(long* out, void* client, void* seg) {
     void* r = g_origCa(out, client, seg);
     if (!g_runIn || !out || out[1] <= out[0]) return r;
     BYTE* dod = *(BYTE**)(out + 2);
-    if (!dod || *(DWORD*)(dod + 0x90) != 0x800) return r;
+    if (!dod || *(DWORD*)(dod + DOD_KIND) != 0x800) return r;
     if (out[0] > 0 && HiddenMarkBefore(dod, out[0])) { out[0] = out[1]; return r; }   // drawn by the note before
     // First note of a chain: its block runs on through every following note joined by a hidden final mark.
     long lim = out[1];
@@ -139,6 +172,7 @@ __declspec(dllexport) DWORD WINAPI FtnLayRemote(LPVOID p) {
     return (DWORD)FtnLayConfigure((int)(v & 0xFFFF) - 1, (int)((v >> 16) & 1));
 }
 
+#ifndef _M_IX86
 // Finds sig exactly once in the module's executable sections; NULL if missing or ambiguous.
 static BYTE* FindUnique(HMODULE m, const BYTE* sig, size_t len) {
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)m + ((IMAGE_DOS_HEADER*)m)->e_lfanew);
@@ -173,16 +207,33 @@ static void* HookAt(BYTE* target, size_t prologue, void* hook) {
     FlushInstructionCache(GetCurrentProcess(), target, prologue);
     return tr;
 }
+#endif
 
 static void Install(void) {
     HMODULE ww = GetModuleHandleW(L"wwlib.dll");
     if (!ww) return;
+#ifdef _M_IX86
+    BYTE* f = FindUnique32(ww, kColInfo32);
+    if (f) {
+        int at = 0;
+        for (int i = 0x80; i < 0x140 && !at; i++) if (Matches32(f + i, kRes32)) at = i;
+        if (at) {
+            g_resV = *(int*)(f + at + 2); g_resU = *(int*)(f + at + 10);
+            Hook32(f, 7, -1, (void*)HookColInfo, (void**)&g_origColInfo);
+        }
+    }
+    g_xch = (PFNXCH)FindUnique32(ww, kXch32);
+    g_nm = (PFNNM)FindUnique32(ww, kNm32);
+    BYTE* ca = g_xch && g_nm ? FindUnique32(ww, kCa32) : NULL;
+    if (ca) Hook32(ca, 5, -1, (void*)HookCa, (void**)&g_origCa);
+#else
     BYTE* f = FindUnique(ww, kColInfoSig, sizeof kColInfoSig);
     if (f) g_origColInfo = (PFNCOLINFO)HookAt(f, COLINFO_PROLOGUE, (void*)HookColInfo);
     g_xch = (PFNXCH)FindUnique(ww, kXchSig, sizeof kXchSig);
     g_nm = (PFNNM)FindUnique(ww, kNmSig, sizeof kNmSig);
     BYTE* ca = g_xch && g_nm ? FindUnique(ww, kCaSig, sizeof kCaSig) : NULL;
     if (ca) g_origCa = (PFNCA)HookAt(ca, CA_PROLOGUE, (void*)HookCa);
+#endif
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
