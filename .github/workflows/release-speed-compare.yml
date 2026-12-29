@@ -56,11 +56,13 @@ jobs:
           jq -r '.[]|select(.assets|map(.name)|any(startswith("seforim.db.zst")))|"plain-text library: \(.tag_name) \(.published_at)"' releases.json | head -20
           fetch() { # tag, asset name start, folder
             mkdir -p "$3"
-            for u in $(jq -r --arg t "$1" --arg n "$2" '.[]|select(.tag_name==$t)|.assets|map(select(.name==$n or (.name|startswith($n+".part"))))|sort_by(.name)|.[].browser_download_url' releases.json); do curl -sSL --retry 5 "$u"; done | zstd -d -q --long=31 -o "$3/seforim.db"
+            for u in $(jq -r --arg t "$1" --arg n "$2" '.[]|select(.tag_name==$t)|.assets|map(select(.name==$n or (.name|startswith($n+".part"))))|sort_by(.name)|.[].browser_download_url' releases.json | tr -d '\r'); do curl -sSL --retry 5 "$u"; done | zstd -d -q --long=31 -o "$3/seforim.db"
             echo "$1 -> $3"; ls -l "$3/seforim.db"
           }
-          old=$(jq -r '[.[]|select(.assets|map(.name)|any(. == "seforim.db.zst" or startswith("seforim.db.zst.part")))]|sort_by(.published_at)|reverse|.[0].tag_name' releases.json)
-          new=$(jq -r '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name' releases.json)
+          # the last one published before the old release
+          before=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$OLD" --jq .published_at | tr -d '\r')
+          old=$(jq -r --arg d "$before" '[.[]|select(.published_at < $d)|select(.assets|map(.name)|any(. == "seforim.db.zst" or startswith("seforim.db.zst.part")))]|sort_by(.published_at)|reverse|.[0].tag_name' releases.json | tr -d '\r')
+          new=$(jq -r '[.[]|select(.assets|map(.name)|any(startswith("seforim-schema7.db.zst.part")))][0].tag_name' releases.json | tr -d '\r')
           [ "$old" != null ] || { echo "no library with plain text is published any more"; exit 1; }
           fetch "$old" seforim.db.zst /c/speed/old/books
           fetch "$new" seforim-schema7.db.zst /c/speed/new/books
