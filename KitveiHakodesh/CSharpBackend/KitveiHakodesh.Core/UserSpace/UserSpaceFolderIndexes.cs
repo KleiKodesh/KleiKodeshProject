@@ -209,7 +209,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     {
         IReadOnlyList<LocalVolume> openingVolumes = LocalVolumeWatcher.Volumes;
         var found = new List<(string Directory, UserSpaceFolderIndexMeta Meta)>();
-        foreach (string root in UserSpaceFolderIndexLocations.AllRoots())
+        IReadOnlyList<string> roots = UserSpaceFolderIndexLocations.AllRoots();
+        foreach (string root in roots)
         {
             bool rootExists;
             try { rootExists = Directory.Exists(root); }
@@ -217,6 +218,8 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             if (!rootExists) continue;   // a chosen folder on a drive not connected now: its indexes open on the next start
             foreach (string directory in Directory.EnumerateDirectories(root))
             {
+                // a place chosen inside another one holds indexes itself: it is not an index without its meta file
+                if (roots.Any(r => UserSpaceFolderIndexLocations.SamePath(r, directory))) continue;
                 // a move to another drive killed half-way leaves "<hash>.moving": never an index
                 if (directory.EndsWith(UserSpaceFolderIndexLocations.MovingSuffix, StringComparison.OrdinalIgnoreCase)) { DeleteDirectoryReporting(directory); continue; }
                 UserSpaceFolderIndexMeta? meta;

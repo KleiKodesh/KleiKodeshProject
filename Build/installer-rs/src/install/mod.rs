@@ -259,7 +259,7 @@ fn remove_previous_install(layout: &Layout, request: &Request, reporter: &dyn Re
     }
     let mut outside: Vec<_> = state::external_data(layout).into_iter().filter(|d| d.section == "FtsIndex").flat_map(|d| d.delete).collect();
     outside.extend(delete.into_iter().flat_map(|k| k.outside));
-    state::forget_everything(layout, &outside);
+    state::forget_everything(layout, &outside, &keep);
     // Never stop here: something still holding a file (our own program that did not exit, a
     // folder in use) is ended or waited out, and what is still locked after that is left for
     // the fresh files to overwrite (extraction keeps a locked file as it is).
@@ -379,7 +379,7 @@ fn uninstall(layout: &Layout, delete_outside: &[std::path::PathBuf], reporter: &
     kitvei::unregister(layout);
     tutor::unregister(layout);
     calendar::unregister(layout);
-    state::forget_everything(layout, delete_outside);
+    state::forget_everything(layout, delete_outside, &[]);
     for dir in layout.start_menu_dirs() {
         let _ = std::fs::remove_dir(dir);
     }
@@ -649,15 +649,16 @@ mod tests {
     /// The real clean step, with a HebrewBooks index and a personal one both beside the app and in chosen folders.
     /// Returns which are left: books beside, books chosen, personal beside, personal chosen; and whether
     /// the chosen HebrewBooks place is still saved.
-    fn clean(clean_deletes: Vec<&'static str>, products: &[Product], delete_kitvei_files: bool) -> ([bool; 4], bool) {
+    fn clean(chosen_inside: bool, clean_deletes: Vec<&'static str>, products: &[Product], delete_kitvei_files: bool) -> ([bool; 4], bool) {
         let base = std::env::temp_dir().join(format!("kks-clean-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let layout = Layout::sandbox(&base);
+        let mut layout = Layout::sandbox(&base);
+        layout.hkcu_prefix = r"Software\KleiKodeshSetupSandboxClean\".to_string(); // not the other tests' key
         let beside = layout.install_dir.join(crate::layout::SERVICE_DIR).join("UserSpaceIndexes");
         let settings = r"Software\VB and VBA Program Settings\KitveiHakodesh";
         let mut dirs = Vec::new();
         for (section, sub, location) in [("HebrewBooksIndex", "HebrewBooksIndexes", "hebrewBooks"), ("UserSpaceIndex", "UserSpaceIndexes", "userSpace")] {
-            let chosen = base.join("chosen");
+            let chosen = if chosen_inside { layout.install_dir.join("Mine") } else { base.join("chosen") };
             Hkcu::new(&layout).set_str(&format!(r"{settings}\{section}"), "Folder", &chosen.to_string_lossy()).unwrap();
             for dir in [beside.join(location), chosen.join(sub).join(location)] {
                 std::fs::create_dir_all(dir.join("engine")).unwrap();
@@ -686,11 +687,46 @@ mod tests {
     #[test]
     fn a_clean_install_deletes_only_the_ticked_folder_indexes() {
         let app = [Product::KitveiApp];
-        assert_eq!(clean(vec![], &app, false), ([true; 4], true));
-        assert_eq!(clean(vec!["HebrewBooksIndex"], &app, false), ([false, false, true, true], false));
-        assert_eq!(clean(vec!["UserSpaceIndex"], &app, false), ([true, true, false, false], true));
+        assert_eq!(clean(false, vec![], &app, false), ([true; 4], true));
+        assert_eq!(clean(false, vec!["HebrewBooksIndex"], &app, false), ([false, false, true, true], false));
+        assert_eq!(clean(false, vec!["UserSpaceIndex"], &app, false), ([true, true, false, false], true));
         // Without Kitvei Hakodesh, its own tick decides about what is beside the app.
-        assert_eq!(clean(vec![], &[Product::WordAddin], false), ([true; 4], true));
-        assert_eq!(clean(vec![], &[Product::WordAddin], true), ([false, true, false, true], true));
+        assert_eq!(clean(false, vec![], &[Product::WordAddin], false), ([true; 4], true));
+        assert_eq!(clean(false, vec![], &[Product::WordAddin], true), ([false, true, false, true], true));
+        // The chosen folder is inside the install folder.
+        assert_eq!(clean(true, vec![], &app, false), ([true; 4], true));
+        assert_eq!(clean(true, vec!["HebrewBooksIndex"], &app, false), ([false, false, true, true], false));
+        assert_eq!(clean(true, vec!["UserSpaceIndex"], &app, false), ([true, true, false, false], true));
+        assert_eq!(clean(true, vec![], &[Product::WordAddin], true), ([false; 4], false));
+    }
+
+    /// Chosen folders that are easy to miss: on a drive not connected now, and the shared index folder itself.
+    #[test]
+    fn a_clean_install_remembers_an_unplugged_drive_and_steps_around_a_place_among_the_indexes() {
+        let base = std::env::temp_dir().join(format!("kks-clean-away-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut layout = Layout::sandbox(&base);
+        layout.hkcu_prefix = r"Software\KleiKodeshSetupSandboxAway\".to_string();
+        let root = layout.install_dir.join(crate::layout::SERVICE_DIR).join("UserSpaceIndexes");
+        let index = root.join("HebrewBooksIndexes").join("books");
+        std::fs::create_dir_all(index.join("engine")).unwrap();
+        std::fs::write(index.join("folder-index.json"), "{}").unwrap();
+        let away = ('D'..='Z').map(|c| format!(r"{c}:\")).find(|d| !std::path::Path::new(d).exists()).unwrap() + "Indexes";
+        let settings = r"Software\VB and VBA Program Settings\KitveiHakodesh";
+        let (books, own) = (format!(r"{settings}\HebrewBooksIndex"), format!(r"{settings}\UserSpaceIndex"));
+        let chosen = root.to_string_lossy().to_uppercase(); // case does not matter
+        Hkcu::new(&layout).set_str(&books, "Folder", &chosen).unwrap();
+        Hkcu::new(&layout).set_str(&own, "Previous", &away).unwrap();
+
+        let found = state::folder_indexes(&layout);
+        assert_eq!(found.iter().map(|k| k.section).collect::<Vec<_>>(), ["HebrewBooksIndex"]);
+        let keep = found[0].inside.clone();
+        state::forget_everything(&layout, &[], &keep);
+        assert_eq!(clear_install_folder(&layout, &keep), 0);
+        assert!(index.join("folder-index.json").exists());
+        assert_eq!(Hkcu::new(&layout).get_str(&books, "Folder"), Some(chosen));
+        assert_eq!(Hkcu::new(&layout).get_str(&own, "Previous"), Some(away));
+        Hkcu::new(&layout).delete_tree(settings);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

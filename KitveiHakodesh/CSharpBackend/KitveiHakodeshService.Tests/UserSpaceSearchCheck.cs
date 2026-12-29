@@ -246,8 +246,9 @@ internal static class UserSpaceSearchCheck
             File.WriteAllText(Path.Combine(dir, "usn_cursor_C.bin"), "x");
             using (var index = new LocalFileIndex(dir))
             {
-                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin")),
-                    "old format: index emptied, cursors dropped");
+                // a cursor is emptied, not deleted: its name still says which letter is in the index (LocalFileIndex.RequireFullCrawl)
+                Check(index.Count() == 0 && new FileInfo(Path.Combine(dir, "usn_cursor_C.bin")) is { Exists: true, Length: 0 },
+                    "old format: index and cursors emptied");
             }
             Check(Stamp(dir) == LocalFileIndex.EnginePayload, "old format: stamp rewritten");
 
@@ -265,10 +266,10 @@ internal static class UserSpaceSearchCheck
             File.Move(siblingExclusions, Path.Combine(dir, "excluded_folders.json"));   // the legacy place
             using (var index = new LocalFileIndex(dir))
             {
-                Check(index.Count() == 0 && !File.Exists(Path.Combine(dir, "usn_cursor_C.bin"))
+                Check(index.Count() == 0 && new FileInfo(Path.Combine(dir, "usn_cursor_C.bin")) is { Exists: true, Length: 0 }
                       && !File.Exists(Path.Combine(dir, "segments_1")) && !File.Exists(Path.Combine(dir, "_0.cfs"))
                       && !File.Exists(Path.Combine(dir, "format-version.txt")),
-                    "Lucene folder: Lucene files and cursors dropped");
+                    "Lucene folder: Lucene files dropped, cursors emptied");
             }
             Check(File.Exists(Path.Combine(dir, "keep-me.txt")), "Lucene folder: other files kept");
             var exclusions = LocalFileIndexExcludedFolders.Load(dir);

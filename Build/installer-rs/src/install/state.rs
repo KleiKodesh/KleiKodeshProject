@@ -120,7 +120,8 @@ const USER_SPACE_INDEX: &str = "UserSpaceIndex";
 const HEBREW_BOOKS_INDEX: &str = "HebrewBooksIndex";
 const USER_SPACE_TITLE: crate::i18n::Text = crate::i18n::Text::new("אינדקסי החיפוש בקבצים אישיים", "Search indexes of personal files");
 const HEBREW_BOOKS_TITLE: crate::i18n::Text = crate::i18n::Text::new("אינדקס החיפוש בהיברו-בוקס", "HebrewBooks search index");
-const FOLDER_INDEX_KINDS: [(&str, crate::i18n::Text); 2] = [(HEBREW_BOOKS_INDEX, HEBREW_BOOKS_TITLE), (USER_SPACE_INDEX, USER_SPACE_TITLE)];
+const FOLDER_INDEX_KINDS: [(&str, &str, crate::i18n::Text); 2] =
+    [(HEBREW_BOOKS_INDEX, "HebrewBooksIndexes", HEBREW_BOOKS_TITLE), (USER_SPACE_INDEX, "UserSpaceIndexes", USER_SPACE_TITLE)];
 
 /// Data the app keeps OUTSIDE the install folder, in a folder the user chose, where deleting
 /// the install folder never reaches it. Uninstall asks per item whether to delete it.
@@ -149,24 +150,16 @@ pub fn external_data(layout: &Layout) -> Vec<ExternalData> {
     use crate::i18n::Text;
     let reg = Hkcu::new(layout);
     let read = |section: &str, value: &str| reg.get_str(&format!(r"{APP_SETTINGS}\{section}"), value).unwrap_or_default();
-    let absolute = |folder: &str| {
-        let folder = PathBuf::from(folder.trim());
-        folder.is_absolute().then_some(folder)
-    };
-    let outside = |p: &Path| !p.starts_with(&layout.install_dir);
+    let outside = |p: &Path| !super::is_under(p, &layout.install_dir);
     let mut items = Vec::new();
     for (section, sub, title) in [
         ("FtsIndex", "FtsIndex", Text::new("אינדקס החיפוש בספרייה", "Library search index")),
         (USER_SPACE_INDEX, "UserSpaceIndexes", USER_SPACE_TITLE),
         (HEBREW_BOOKS_INDEX, "HebrewBooksIndexes", HEBREW_BOOKS_TITLE),
     ] {
-        let mut folders: Vec<PathBuf> = absolute(&read(section, "Folder")).into_iter().collect();
-        folders.extend(read(section, "Previous").split('|').filter_map(absolute));
         let (mut paths, mut delete) = (Vec::new(), Vec::new());
-        for folder in folders {
-            let index = folder.join(sub);
-            let moving = folder.join(format!("{sub}.moving"));
-            if outside(&index) && (index.is_dir() || moving.is_dir()) && !paths.contains(&index) {
+        for (index, moving) in chosen_indexes(layout, section, sub) {
+            if outside(&index) && !paths.contains(&index) {
                 paths.push(index.clone());
                 delete.push(index);
                 delete.push(moving);
@@ -189,6 +182,22 @@ pub fn external_data(layout: &Layout) -> Vec<ExternalData> {
         }
     }
     items
+}
+
+fn absolute(folder: &str) -> Option<PathBuf> {
+    let folder = PathBuf::from(folder.trim());
+    folder.is_absolute().then_some(folder)
+}
+
+/// The app's own subfolder (and its ".moving" one) in each folder the user chose for a kind of index,
+/// now or before, where either is on disk.
+fn chosen_indexes(layout: &Layout, section: &str, sub: &str) -> Vec<(PathBuf, PathBuf)> {
+    let reg = Hkcu::new(layout);
+    let read = |value: &str| reg.get_str(&format!(r"{APP_SETTINGS}\{section}"), value).unwrap_or_default();
+    let mut folders: Vec<PathBuf> = absolute(&read("Folder")).into_iter().collect();
+    folders.extend(read("Previous").split('|').filter_map(absolute));
+    let places = folders.into_iter().map(|folder| (folder.join(sub), folder.join(format!("{sub}.moving"))));
+    places.filter(|(index, moving)| index.is_dir() || moving.is_dir()).collect()
 }
 
 /// The indexes of one kind (HebrewBooks, or the user's own folders), wherever they are: a clean
@@ -218,11 +227,20 @@ pub fn folder_indexes(layout: &Layout) -> Vec<FolderIndexes> {
     let beside: Vec<(PathBuf, &str)> = subfolders(&root).into_iter().filter_map(|dir| index_section(&dir, &books).map(|section| (dir, section))).collect();
     let external = external_data(layout);
     let mut found = Vec::new();
-    for (section, title) in FOLDER_INDEX_KINDS {
-        let inside: Vec<PathBuf> = beside.iter().filter(|(_, s)| *s == section).map(|(dir, _)| dir.clone()).collect();
+    for (section, sub, title) in FOLDER_INDEX_KINDS {
+        let mut inside: Vec<PathBuf> = beside.iter().filter(|(_, s)| *s == section).map(|(dir, _)| dir.clone()).collect();
         let (mut paths, outside) = external.iter().find(|d| d.section == section).map(|d| (d.paths.clone(), d.delete.clone())).unwrap_or_default();
-        let bytes = inside.iter().cloned().chain(paths.iter().flat_map(|p| subfolders(p))).map(|dir| files_size(&dir.join("engine"))).sum();
-        if !inside.is_empty() {
+        let is_beside = !inside.is_empty();
+        // A folder the user chose inside the install folder.
+        for (index, moving) in chosen_indexes(layout, section, sub) {
+            if super::is_under(&index, &layout.install_dir) && !super::is_under(&root, &index) && !paths.contains(&index) {
+                paths.push(index.clone());
+                inside.extend([index, moving]);
+            }
+        }
+        let bytes = beside.iter().filter(|(_, s)| *s == section).map(|(dir, _)| dir.clone()).chain(paths.iter().flat_map(|p| subfolders(p)));
+        let bytes = bytes.map(|dir| files_size(&dir.join("engine"))).sum();
+        if is_beside {
             paths.insert(0, root.clone());
         }
         if !paths.is_empty() {
@@ -234,7 +252,7 @@ pub fn folder_indexes(layout: &Layout) -> Vec<FolderIndexes> {
 
 /// The screenshot run's: nothing on disk is read.
 pub fn sample_folder_indexes() -> Vec<(FolderIndexes, bool)> {
-    let sample = |(section, title): (&'static str, crate::i18n::Text), path: &str, bytes| FolderIndexes {
+    let sample = |(section, _, title): (&'static str, &str, crate::i18n::Text), path: &str, bytes| FolderIndexes {
         section,
         title,
         paths: vec![PathBuf::from(path)],
@@ -296,8 +314,8 @@ fn delete_external(paths: &[PathBuf]) {
 /// Everything the product and its older versions kept in HKCU, for a full uninstall.
 /// `delete_outside`: the chosen folders outside the install folder to delete (see `external_data`).
 /// Where data that is still on disk afterwards lives (data the user kept, or a clean install
-/// left) stays saved, so the next install finds it and a later uninstall can still offer it.
-pub fn forget_everything(layout: &Layout, delete_outside: &[PathBuf]) {
+/// left: `keep`, the index folders it steps around) stays saved, so the next install finds it and a later uninstall can still offer it.
+pub fn forget_everything(layout: &Layout, delete_outside: &[PathBuf], keep: &[PathBuf]) {
     let reg = Hkcu::new(layout);
     let data = external_data(layout);
     delete_external(delete_outside);
@@ -310,9 +328,19 @@ pub fn forget_everything(layout: &Layout, delete_outside: &[PathBuf]) {
         ("HebrewBooks", &["LocalFolder"]),
     ];
     let mut kept: Vec<(String, &str, String)> = Vec::new();
-    for item in data.iter().filter(|d| d.delete.iter().any(|p| p.exists())) {
-        let key = format!(r"{APP_SETTINGS}\{}", item.section);
-        for (_, names) in values.iter().filter(|(section, _)| *section == item.section) {
+    let left_outside = data.iter().filter(|d| d.delete.iter().any(|p| p.exists())).map(|d| d.section);
+    let kept_inside = FOLDER_INDEX_KINDS.iter().filter(|(section, sub, _)| chosen_indexes(layout, section, sub).iter().any(|(index, _)| keep.contains(index)));
+    // A folder on a drive that is not connected now: the app opens what is there once it is back.
+    let not_connected = |folder: &str| absolute(folder).is_some_and(|f| f.ancestors().last().is_some_and(|drive| !drive.exists()));
+    let away = values.iter().filter(|(section, names)| {
+        let saved = names.iter().filter_map(|name| reg.get_str(&format!(r"{APP_SETTINGS}\{section}"), name));
+        saved.collect::<Vec<_>>().iter().any(|value| value.split('|').any(not_connected))
+    });
+    let sections: std::collections::BTreeSet<&str> =
+        left_outside.chain(kept_inside.map(|(section, ..)| *section)).chain(away.map(|(section, _)| *section)).collect();
+    for item in sections {
+        let key = format!(r"{APP_SETTINGS}\{item}");
+        for (_, names) in values.iter().filter(|(section, _)| *section == item) {
             for name in names.iter() {
                 if let Some(value) = reg.get_str(&key, name).filter(|v| !v.is_empty()) {
                     kept.push((key.clone(), name, value));
