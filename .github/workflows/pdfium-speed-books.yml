@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 env:
   BENCH: KitveiHakodesh/CSharpBackend/Benchmarks/PdfiumSpeed
+  MODE: diagnose # diagnose = where the text differs; compare = speed and sameness (8 minutes)
 jobs:
   books:
     runs-on: windows-latest
@@ -29,7 +30,14 @@ jobs:
           cp ours/runtimes/win-x64/native/pdfium.dll ours/pdfium.dll; cp theirs/bin/pdfium.dll theirs/pdfium.dll
           gcc -O2 $BENCH/driver.c -o driver.exe -lpsapi
           wait %1
+      - name: Where the text differs
+        if: env.MODE == 'diagnose'
+        run: |
+          set -o pipefail
+          pip install -q pypdf
+          python -X utf8 $BENCH/diagnose.py driver.exe ours/pdfium.dll theirs/pdfium.dll pdf/hebrewbooks work | tee -a $GITHUB_STEP_SUMMARY
       - name: Compare
+        if: env.MODE == 'compare'
         run: |
           set -o pipefail
           python -X utf8 $BENCH/compare.py driver.exe ours/pdfium.dll theirs/pdfium.dll pdf work | tee -a $GITHUB_STEP_SUMMARY
