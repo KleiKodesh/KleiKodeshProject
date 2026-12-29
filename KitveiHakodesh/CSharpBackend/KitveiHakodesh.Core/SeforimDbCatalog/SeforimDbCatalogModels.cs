@@ -22,20 +22,10 @@ public sealed class CatalogTocHit
     /// every ranking key.</summary>
     public long TreeOrder { get; set; }
 
-    /// <summary>Internal (not on the wire): the hit's ranking keys, all read from index data
-    /// while collecting — see <see cref="RankKeys"/>.</summary>
+    /// <summary>Internal (not on the wire): the query is exactly this entry's address (title and own
+    /// name typed whole, every typed word on the path). The page pre-selects such a top hit (issue #440).</summary>
     [MessagePack.IgnoreMember]
-    internal RankKeys Keys;
-    /// <summary>Internal (not on the wire): <see cref="RankKeys.IsLiteral"/>.</summary>
-    [MessagePack.IgnoreMember]
-    public bool IsLiteral => Keys.IsLiteral;
-    /// <summary>Internal (not on the wire): <see cref="RankKeys.IsExact"/>.</summary>
-    [MessagePack.IgnoreMember]
-    public bool IsExact => Keys.IsExact;
-    /// <summary>Internal (not on the wire): which TOC structure the entry came from
-    /// (0 = the regular TOC).</summary>
-    [MessagePack.IgnoreMember]
-    public int StructureId { get; set; }
+    public bool IsExact { get; set; }
 
     /// <summary>Internal (not on the wire): the book's category ids, its own first, then each
     /// parent up to the root. Filled only by a category-SCOPED search (empty otherwise), which
