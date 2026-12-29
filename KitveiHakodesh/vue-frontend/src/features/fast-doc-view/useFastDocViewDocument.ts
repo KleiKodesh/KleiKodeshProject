@@ -20,7 +20,10 @@ import { isSameDrawing } from './fastDocViewFormatDrawing'
 import { isDrawnAsFile } from '@/features/notebooks/notebookDomText'
 import { logged } from '@/utils/errorLog'
 import { shownByPage } from '@/webview-host/serviceReplyBuffer'
-import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
+import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewCellsMoved, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
+
+/** A change that brings and takes no table cell. */
+const NO_CELLS_MOVED: FastDocViewCellsMoved = { added: 0, removed: 0 }
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
@@ -473,10 +476,11 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   /** refetchOnly: blocks [first, last] only to be read again, the count unchanged (refetchRange): nothing moved. */
   /** changedBlocks: an edit in place (count kept) tells the blocks it really changed, [first, last] pairs inside [first, oldLast]. */
   /** reach: what else reads otherwise now, by the view's numbers after the change; every other block is kept. */
-  type BlocksListener = (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean) => void
+  /** cells: the table cells that came and went by a change of the file; undefined: not known. */
+  type BlocksListener = (first: number, oldLast: number, newLast: number, typedHere: boolean, refetchOnly: boolean, changedBlocks: readonly number[] | undefined, reach: PagedEditReach, isDrawnHere: boolean, cells: FastDocViewCellsMoved | undefined) => void
   const changeListeners = new Set<BlocksListener>()
-  function blocksChanged(first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, changedBlocks, reach = {}, isDrawnHere = false }: { typedHere?: boolean; refetchOnly?: boolean; changedBlocks?: readonly number[]; reach?: PagedEditReach; isDrawnHere?: boolean } = {}) {
-    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks, reach, isDrawnHere)
+  function blocksChanged(first: number, oldLast: number, newLast: number, { typedHere = false, refetchOnly = false, changedBlocks, reach = {}, isDrawnHere = false, cells }: { typedHere?: boolean; refetchOnly?: boolean; changedBlocks?: readonly number[]; reach?: PagedEditReach; isDrawnHere?: boolean; cells?: FastDocViewCellsMoved } = {}) {
+    for (const listener of [...changeListeners]) listener(first, oldLast, newLast, typedHere, refetchOnly, changedBlocks, reach, isDrawnHere, cells)
   }
 
   /**
@@ -538,7 +542,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       if (count < blockCount.value) cache.splice(count, blockCount.value - 1, count - 1)
       blockCount.value = count
       refetchVersion.value++
-      blocksChanged(0, countBefore - 1, count - 1)
+      blocksChanged(0, countBefore - 1, count - 1, { cells: change.cells })
     } else if (change.origin === origin) {
       // only an edit drawn since the last redraw from the file is counted back (a redraw already dropped the others)
       const { first, newLast } = change, added = newLast - change.oldLast
@@ -556,15 +560,15 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         }
         // what the letter drawn here changed elsewhere (the numbers after a list item it made): those from the file, the typed one as the browser drew it
         if (reachBlocks(reach, 0) > 0) refetchVersion.value++
-        if (typed >= 0) blocksChanged(typed, typed, typed, { typedHere: true, reach })
-        else if (!isNoReach(reach)) blocksChanged(0, -1, -1, { changedBlocks: [], reach })
+        if (typed >= 0) blocksChanged(typed, typed, typed, { typedHere: true, reach, cells: change.cells })
+        else if (!isNoReach(reach)) blocksChanged(0, -1, -1, { changedBlocks: [], reach, cells: change.cells })
       } else {
         // the view's numbers stay (its readers were told when it was drawn): the blocks drawn here as the file has them now, and what they reach
         const [from, to] = wasMapped ? draws.reduce(movedPairs, [first, newLast]) : [first, newLast]
         reachBlocks({ ...reach, beside: [...(from === undefined ? [] : [from, to!]), ...(reach.beside ?? [])] }, added)
         refetchVersion.value++
-        if (from !== undefined) blocksChanged(from, to!, to!, { reach, isDrawnHere })
-        else blocksChanged(0, -1, -1, { changedBlocks: [], reach, isDrawnHere })
+        if (from !== undefined) blocksChanged(from, to!, to!, { reach, isDrawnHere, cells: change.cells })
+        else blocksChanged(0, -1, -1, { changedBlocks: [], reach, cells: change.cells, isDrawnHere })
       }
     } else {
       const added = change.newLast - change.oldLast, told = change.reach ?? {}
@@ -599,7 +603,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
       // before anybody asks: what the edit's reply brought drawn is had
       if (change.drawn) keepReply(change.drawn, [first, newLast + 1])
       refetchVersion.value++
-      blocksChanged(first, oldLast, newLast, { changedBlocks, reach })
+      blocksChanged(first, oldLast, newLast, { changedBlocks, reach, cells: change.cells })
     }
     if (summary.value.blockCount !== blockCount.value)
       summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
@@ -618,8 +622,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
   function takeBackDrawn(first: number, oldLast: number, newLast: number, back: { textChanges: FastDocViewTextChanges } | { replaced?: FastDocViewReplacedRange }): void {
     if (!copy || !summary.value) return
     const { version } = copy.summary
-    followContentChange(copy, { kind: 'blocks', version, first, oldLast, newLast, origin })
-    followContentChange(copy, { kind: 'blocks', version, first, oldLast: newLast, newLast: oldLast, ...back })
+    followContentChange(copy, { kind: 'blocks', version, first, oldLast, newLast, origin, cells: NO_CELLS_MOVED })
+    followContentChange(copy, { kind: 'blocks', version, first, oldLast: newLast, newLast: oldLast, ...back, cells: NO_CELLS_MOVED })
   }
 
   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */
@@ -673,7 +677,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.markStale(stale)
     for (const index of stale) noteChanged(index, index, false)
     refetchVersion.value++
-    if (stale.length) blocksChanged(first, last, last)
+    if (stale.length) blocksChanged(first, last, last, { cells: NO_CELLS_MOVED })      // (the file is as it was)
   }
 
   /**
@@ -713,7 +717,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
     for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, true)
-    blocksChanged(first, oldLast, newLast)
+    blocksChanged(first, oldLast, newLast, { cells: NO_CELLS_MOVED })
   }
 
   /**

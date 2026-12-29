@@ -174,6 +174,8 @@ public sealed class FastDocViewEditArgs
     public bool PreserveCase { get; set; }
     /// <summary>"replaceEach" / "replacePlain": places (the ends of the selection: block and offset for each) to be told where they are after it (<see cref="FastDocViewEditResult.Kept"/>).</summary>
     public int[]? Keep { get; set; }
+    /// <summary>"replacePlain": only in the cells selected between these two places of the block (with <see cref="IsCell"/>), as <see cref="FastDocViewFindPlainArgs.Cells"/>.</summary>
+    public int[]? Cells { get; set; }
     /// <summary>"replacePlain": the page's id for this Replace All: <see cref="FastDocViewOpenDocuments.CancelOpen"/> with it stops it while it searches, nothing changed (refused, "Stopped").</summary>
     public string? StopId { get; set; }
     /// <summary>"noteText" / "note": which note reference of paragraph <see cref="Block"/> (body order, from 0).</summary>
@@ -526,11 +528,31 @@ public sealed class FastDocViewFindPlainArgs
     public bool PreserveCase { get; set; }
     /// <summary>Who asks, step after step (one view's find): a search that is not over when its step ends goes on for the next one (<see cref="DocxWindowedDocument.FindPlain"/>).</summary>
     public string Finder { get; set; } = "";
+    /// <summary>The two places of a selection of cells in the one block searched: only the matches in those cells (<see cref="DocxFindCells"/>); <see cref="IsCell"/>: it is one cell, selected as a cell.</summary>
+    public int[]? Cells { get; set; }
+    public bool IsCell { get; set; }
     public int FromBlock { get; set; }
     public int FromOffset { get; set; }
     public int EndBlock { get; set; }
     public int EndOffset { get; set; }
     public int Limit { get; set; }
+}
+
+/// <summary>fastDocViewCellPlaces: a selection of cells by its two places in table <see cref="Block"/>, for a find in them.</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCellPlacesArgs
+{
+    public string DocumentId { get; set; } = "";
+    public int Block { get; set; }
+    public int[] Cells { get; set; } = [];
+    public bool IsCell { get; set; }
+}
+
+/// <summary>Start and end of each stretch of the block's text that is in the cells (<see cref="DocxWindowedDocument.CellPlaces"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCellPlaces
+{
+    public int[] Places { get; set; } = [];
 }
 
 /// <summary>The matches found: block and start for each, ascending; where the next step goes on (-1: the end reached).</summary>
@@ -710,6 +732,8 @@ public sealed class FastDocViewBlocksChange
     public int? RenumbersFrom { get; set; }
     /// <summary>What a field elsewhere may read of the changed blocks is another now.</summary>
     public bool IsReadElsewhere { get; set; }
+    /// <summary>The table cells that came and went (<see cref="DocxBlocksChange.Cells"/>); null: not known.</summary>
+    public FastDocViewCellsMoved? Cells { get; set; }
     /// <summary>Any block may look otherwise (a style, a section): the document is drawn again.</summary>
     public bool IsWhole { get; set; }
     /// <summary>The blocks really changed, [first, last] pairs; null: the whole range.</summary>
@@ -721,8 +745,16 @@ public sealed class FastDocViewBlocksChange
         Renumbered = change.Renumbered is { } lists ? Array.ConvertAll(lists, one => new FastDocViewListRenumbered { List = one.List, Levels = one.Levels, First = one.First, End = one.End }) : null,
         NotesFrom = change.NotesFrom, Counted = change.Counted is { } counted ? new FastDocViewBlockSpan { First = counted.First, End = counted.End } : null,
         RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
-        IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks,
+        IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks, Cells = change.Cells is { } cells ? new FastDocViewCellsMoved { Added = cells.Added, Removed = cells.Removed } : null,
     };
+}
+
+/// <summary>Table cells that came and went by a change, each counted for itself (<see cref="DocxCellsMoved"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCellsMoved
+{
+    public int Added { get; set; }
+    public int Removed { get; set; }
 }
 
 /// <summary>Blocks [First, End).</summary>
@@ -1211,7 +1243,7 @@ public sealed partial class FastDocViewOpenDocuments
                 {
                     using var stop = new CancellationTokenSource();
                     var replaceAll = new DocxParagraphReplacePlain(args.Offset, args.EndBlock, args.EndOffset,
-                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token, Keep = args.Keep };
+                        TextFind(args.Query ?? "", args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), new DocxReplaceText(args.Text ?? "", args.IsRegex, args.PreserveCase)) { Stop = stop.Token, Keep = args.Keep, Cells = FindCells(args.Cells, args.IsCell) };
                     outcome = Cancellable(args.StopId, stop, () => docx.ApplyParagraphEdit(args.Block, replaceAll));
                     caret = outcome.Changed ? args.Block : -1;
                     break;
@@ -1509,6 +1541,12 @@ public sealed partial class FastDocViewOpenDocuments
         return new DocxExpressionFind(query, matchCase, wholeWord, properties);
     }
 
+    private static DocxFindCells? FindCells(int[]? cells, bool isCell) => cells is [int offset, int endOffset] ? new DocxFindCells(offset, endOffset, isCell) : null;
+
+    /// <summary>Where the text of the selected cells stands in their table.</summary>
+    public FastDocViewCellPlaces CellPlaces(FastDocViewCellPlacesArgs args) =>
+        Use(args.DocumentId, document => new FastDocViewCellPlaces { Places = Editable(document).CellPlaces(args.Block, FindCells(args.Cells, args.IsCell) ?? throw new ArgumentException("cellPlaces: two places are needed.", nameof(args))) });
+
     /// <summary>One bounded step of the page's own find for a plain text or an expression: the places only (and the new texts asked for), no text sent.</summary>
     public FastDocViewPlainMatches FindPlain(FastDocViewFindPlainArgs args) =>
         Use(args.DocumentId, document =>
@@ -1516,7 +1554,7 @@ public sealed partial class FastDocViewOpenDocuments
             try
             {
                 DocxPlainMatches found = Editable(document).FindPlain(TextFind(args.Query, args.IsRegex, args.MatchCase, args.WholeWord, args.PropertyNames, args.PropertyRanges), args.FromBlock, args.FromOffset, args.EndBlock, args.EndOffset, args.Limit,
-                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines, args.Finder, new DocxFindStart(args.StartBlock, args.StartOffset, args.IsGoingOn));
+                    PlainStepMilliseconds, args.ReplaceText is null ? null : new DocxReplaceText(args.ReplaceText, args.IsRegex, args.PreserveCase), args.SeesLines, args.Finder, new DocxFindStart(args.StartBlock, args.StartOffset, args.IsGoingOn), FindCells(args.Cells, args.IsCell));
                 return new FastDocViewPlainMatches { Places = found.Places, NextBlock = found.NextBlock, NextOffset = found.NextOffset, Lengths = found.Lengths, Ends = found.Ends, Texts = found.Texts };
             }
             catch (DocxEditRefusedException exception) when (exception.Reason is DocxEditRefusal.FindNotRead)

@@ -64,10 +64,21 @@ span.a2 {mso-style-name:"char";color:#00B050;}
     expect(sent[0]!.style).toEqual({ name: 'כותרת 1', gallery: true, fontName: 'דוד', bidiFontName: 'דוד', indentStart: 31680 })
   })
 
-  it('reads the notebook\'s own copy: the rule on the style\'s first paragraph', () => {
-    const sent = pastedParagraphs(parse('<p class="fdv-style-1" data-word-style="mso-style-name:&quot;Mine&quot;;font-size:20pt">a</p><p class="fdv-style-1">b</p>'), 'keepSource')
-    expect(sent.map((paragraph) => paragraph.styleId)).toEqual(['Mine', 'Mine'])
-    expect(sent[0]!.style).toEqual({ name: 'Mine', gallery: true, sizeHalfPoints: 40, bidiSizeHalfPoints: 40 })
+  it("reads the notebook's own copy: its style sheet, as the service writes it (DocxCellSelectionTest.RunCopiedParagraphsForWord)", () => {
+    const place = 'margin-top:0pt;margin-bottom:0pt;margin-left:0pt;margin-right:0pt;line-height:100%;', plain = 'font-weight:normal;font-style:normal;text-decoration:none;'
+    const copy = `<html><head><style><!--
+p.MsoNormal, li.MsoNormal {${place}font-size:10pt;${plain}color:windowtext;}
+h1 {margin-top:12pt;${place}font-size:14pt;${plain}color:#C00000;mso-outline-level:1;}
+p.fdv-style-3, li.fdv-style-3 {mso-style-name:"Mine \\00221\\0022";${place}font-family:"Arial";mso-bidi-font-family:"David";font-size:14pt;mso-bidi-font-size:17pt;font-weight:bold;mso-bidi-font-weight:normal;font-style:normal;text-decoration:none;color:#C00000;}
+p.fdv-style-4, li.fdv-style-4 {mso-style-name:"Right";${place}font-family:"David";mso-ascii-font-family:"Arial";mso-hansi-font-family:"Arial";font-size:17pt;mso-ansi-font-size:14pt;${plain}color:windowtext;direction:rtl;}
+--></style></head><body><!--StartFragment--><h1 dir="ltr">head</h1><p class="fdv-style-3" dir="ltr">a</p><p class="fdv-style-3" dir="ltr">b<span style="font-weight:normal;">c</span></p><p class="fdv-style-4" dir="rtl">d</p><p class="MsoNormal" dir="ltr" style="margin-left:36pt;">e</p><!--EndFragment--></body></html>`
+    const sent = pastedParagraphs(parse(copy), 'keepSource')
+    expect(sent.map((paragraph) => paragraph.styleId)).toEqual(['Heading1', 'Mine "1"', 'Mine "1"', 'Right', 'Normal'])
+    expect(sent.map((paragraph) => paragraph.style)).toEqual([undefined,
+      { name: 'Mine "1"', gallery: true, bold: true, color: 'C00000', fontName: 'Arial', bidiFontName: 'David', sizeHalfPoints: 28, bidiSizeHalfPoints: 34 }, undefined,
+      { name: 'Right', gallery: true, fontName: 'Arial', bidiFontName: 'David', sizeHalfPoints: 28, bidiSizeHalfPoints: 34 }, undefined])
+    // the style's letters are the style's: the text has only its own
+    expect(sent[1]!.runs).toEqual([{ text: 'a', clearFormat: true }])
   })
 
   it('reads web HTML: divs, line breaks, lists, table cells by tab', () => {

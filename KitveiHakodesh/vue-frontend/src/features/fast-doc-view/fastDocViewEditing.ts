@@ -68,6 +68,8 @@ export interface FastDocViewEditingSession {
   findPlaces?(options: FastDocViewFindOptions, blocks: readonly number[]): Promise<FastDocViewFoundPlaces[]>
   /** One short step of the page's own find, searched in the service (fastDocViewFindPlain). */
   findPlain?(find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore): Promise<FastDocViewPlainMatches>
+  /** Start and end of each stretch of table `block`'s text in the selected cells, `cells` being the selection's two places (fastDocViewCellPlaces), queued as `find`. */
+  cellPlaces(block: number, cells: number[], isCell: boolean): Promise<number[]>
   /** Consecutive blocks' texts for the editor's own find (useVsCodeFind), queued as `find`. */
   findTexts?(fromBlock: number, maxBlocks: number, containing?: string): Promise<FastDocViewFindTexts>
   /** Resolves once every edit queued before is made and its change told to the page. */

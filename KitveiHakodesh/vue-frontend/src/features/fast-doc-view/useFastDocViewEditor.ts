@@ -42,7 +42,7 @@ import { LONGEST_TYPED_LIST_MARKER, typedListMarker } from './fastDocViewTypedLi
 import { placeMarksDrawn, placeMarksIn } from './fastDocViewPlaceMarks'
 import { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import { caretBox, drawnCaretBox, hasLineBeside, nearestOnLine, paragraphOf, positionOffLine, shownTextEdge } from './fastDocViewCaretLines'
-import { useFastDocViewCellSelection, type CellMove } from './useFastDocViewCellSelection'
+import { cellRanges, useFastDocViewCellSelection, type CellMove } from './useFastDocViewCellSelection'
 import { edgeRowParagraph, isOnBlockEdgeLine, offsetAt, paragraphAt, tableLineStep } from './fastDocViewTableLines'
 import { TextWithThings } from './fastDocViewTextWithThings'
 import { FastDocViewTypingInFlight, characterStep, drawnTextMatch, moveOverDrawnRows } from './fastDocViewTypingInFlight'
@@ -3131,6 +3131,9 @@ export function useFastDocViewEditor(options: {
     registry.delete(INACTIVE_SELECTION)
     if (!places) return
     const startElement = blockElement(places[0].block), endElement = blockElement(places[1].block)
+    // cells: each by itself, not the text between them too
+    const ofCells = startElement && startElement === endElement ? cellRanges(startElement, [places[0].offset, places[1].offset], !!places[0].isCell) : []
+    if (ofCells.length) { registry.set(INACTIVE_SELECTION, new HighlightClass(...ofCells)); return }
     const start = startElement && domPosition(startElement, places[0].offset)
     const end = endElement && domPosition(endElement, places[1].offset)
     if (!start || !end) { console.warn('[FastDocView] the find match\'s rows are not drawn: no inactive selection', places); return }
@@ -3164,6 +3167,14 @@ export function useFastDocViewEditor(options: {
     lastCaret = places[1]
     drawInactiveSelection(places)
     return places
+  }
+  /** The cells held since `from` was read (findSelection) are at these places now, as the find that searches in them knows: a row or a column another view put in or took out says it for no single place. */
+  function moveHeldCells(from: Pick<Place, 'block' | 'offset'>, start: Pick<Place, 'block' | 'offset'>, end: Pick<Place, 'block' | 'offset'>): void {
+    if (!landedSelection || landedSelection[0] !== from) return
+    const known = { isLost: undefined, told: undefined, sides: undefined, shown: undefined, drawn: undefined }
+    Object.assign(landedSelection[0], known, { block: start.block, offset: start.offset })
+    Object.assign(landedSelection[1], known, { block: end.block, offset: end.offset })
+    drawInactiveSelection(landedSelection)
   }
   /** The selection for find / replace, active or held, `active`: its caret's end; the caret's last place when there is none. */
   async function findSelection(): Promise<{ start: Place; end: Place; active?: Place } | null> {
@@ -4838,11 +4849,10 @@ export function useFastDocViewEditor(options: {
   function writeClipboard(text: string, html: string): Promise<void> {
     const clipboard = hostWindow.navigator.clipboard
     if (!html) return clipboard.writeText(text)
-    const wrapped = `<html><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`
     // the clipboard item and its blobs of the window the editor is drawn in (every window alike)
     const realm = hostWindow as unknown as typeof globalThis
     return clipboard.write([new realm.ClipboardItem({
-      'text/html': new realm.Blob([wrapped], { type: 'text/html' }),
+      'text/html': new realm.Blob([html], { type: 'text/html' }),
       'text/plain': new realm.Blob([text], { type: 'text/plain' }),
     })])
   }
@@ -6347,6 +6357,7 @@ export function useFastDocViewEditor(options: {
           }
           return null
         } finally {
+          if (range && userActs === acts) keepSelected(range)      // (as applyFormatEdit)
           if (target && range) reselect(target, range, before, acts, sent)
         }
       }, false, { places: target?.places ?? null, selected: target?.selected, isLoose: true }, opens)
@@ -6567,9 +6578,12 @@ export function useFastDocViewEditor(options: {
     inputIdle,
     landOnMatch,
     holdSelection,
+    moveHeldCells,
     findSelection,
     isSelectionFound: () => isSelectionFound,
     userMovedCaret,
+    /** Counts the user's own moves of the caret or the selection. */
+    userMoves: () => caretMoves,
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
