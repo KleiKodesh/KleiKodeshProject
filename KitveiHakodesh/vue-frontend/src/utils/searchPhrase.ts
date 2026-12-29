@@ -97,16 +97,27 @@ function lineBreakPositions(html: string): Set<number> {
 /** A quote glyph in a query word, as the page's text may spell it. */
 const QUOTE_SPELLINGS: Record<string, string> = { '"': '["״“”„]', "'": "['׳‘’‚`]" }
 
-/**
- * The phrase as a pattern over plain text that keeps its vowel points (pdf.js's page text: the PDF reader marks with it);
- * null for a single word, which needs none.
- */
-export function searchPhrasePattern(query: string): RegExp | null {
+/** What may stand between two words: no letter or digit, and something more than quote marks. */
+const WORD_GAP = `(?=[^\\p{L}\\p{N}]*[^\\p{L}\\p{N}\\p{M}"״“”„'׳‘’‚\`])[^\\p{L}\\p{N}]+`
+
+/** The phrase as a pattern over plain text that keeps its vowel points; null for a single word, which needs none. */
+function phrasePattern(query: string, gap: string): RegExp | null {
   const words = searchPhraseWords(query)
   if (words.length < 2) return null
   const letters = (word: string) => [...word.normalize('NFD')].filter((ch) => !/\p{M}/u.test(ch))
     .map((ch) => `${QUOTE_SPELLINGS[ch] ?? ch.replace(/[\\^$.*+?()[\]{}|/]/, '\\$&')}\\p{M}*`).join('')
-  // what may stand between two words: no letter or digit, and something more than quote marks
-  const gap = `(?=[^\\p{L}\\p{N}]*[^\\p{L}\\p{N}\\p{M}"״“”„'׳‘’‚\`])[^\\p{L}\\p{N}]+`
   return new RegExp(words.map(letters).join(gap), 'giu')
+}
+
+/**
+ * The phrase's places in a page's text as pdf.js reads it (the PDF reader marks them); null for a single word.
+ * `expected`: the matches the service counted on the page, in PDFium's reading of it. pdf.js can lose the space between
+ * two words that PDFium reads; only when it holds fewer matches than counted are words standing together taken too.
+ */
+export function findPhraseInPdfText(query: string, pageText: string, expected: number): { index: number; length: number }[] | null {
+  const strict = phrasePattern(query, WORD_GAP)
+  if (!strict) return null
+  const find = (pattern: RegExp) => Array.from(pageText.matchAll(pattern), (found) => ({ index: found.index, length: found[0].length }))
+  const found = find(strict)
+  return found.length >= expected ? found : find(phrasePattern(query, '[^\\p{L}\\p{N}]*')!)
 }
