@@ -82,8 +82,17 @@ function coldDisk() {
   log(`  ${(r.stdout || r.stderr).trim()}`)
 }
 
+/** The whole screen and the running processes: what a start that never came up was waiting on. */
+function desktopPicture(name) {
+  const r = powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save('${path.join(work, 'shots', name + '.png')}')
+    Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like 'C:\\speed\\*' -or $_.Name -like 'msedgewebview2*' } | ForEach-Object { "$($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(700, "$($_.Name) $($_.CommandLine)".Length)) }`)
+  log(`  screen ${name}: ${r.stdout}${r.stderr}`)
+}
+
 /** Starts the app as a user does, nothing of it running before; t0 = the moment of the start. */
-async function launch(side, mode = 'startup', fromSaved = true) {
+async function launch(side, mode = 'startup', fromSaved = true, limitMs = 120_000) {
   killAll()
   await sleep(1500)
   pointBooksAt(side)
@@ -97,10 +106,10 @@ async function launch(side, mode = 'startup', fromSaved = true) {
     ? spawn('cmd', ['/d', '/c', 'start', '""', '/affinity', '1', hostExe(side)], { cwd: side.dir, env, stdio: 'ignore' })
     : spawn(hostExe(side), [], { cwd: side.dir, env, stdio: 'ignore' })
   child.on('error', (e) => log(`  spawn error ${e.message}`))
-  const end = Date.now() + 120_000
+  const end = Date.now() + limitMs
   for (;;) {
     try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break } catch { /* not up yet */ }
-    if (Date.now() > end) throw new Error('no DevTools endpoint in 120 s')
+    if (Date.now() > end) { desktopPicture(`${side.name}-no-page`); throw new Error(`no DevTools endpoint in ${limitMs / 1000} s`) }
     await sleep(20)
   }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
@@ -279,8 +288,11 @@ async function searches(side) {
 
 /** The first run of a side: first-run questions answered, indexes built (search phase), its profile saved. */
 async function prepare(side) {
-  log(`prepare ${side.name}: ${path.basename(hostExe(side))}, library ${side.books}`)
-  let run = await launch(side, 'startup', false)
+  log(`  ${path.basename(hostExe(side))}, library ${side.books}`)
+  // The old release adds an index to the library before it shows anything, the first time.
+  const t = Date.now()
+  let run = await launch(side, 'startup', false, 4 * 60_000)
+  log(`  first start: page after ${((Date.now() - t) / 1000).toFixed(0)} s`)
   await sleep(8000)
   for (const page of pagesOf(run)) {
     log(`  page ${page.url()}`)
@@ -318,12 +330,13 @@ const quantile = (a, p) => { const s = sorted(a); return s[Math.min(s.length - 1
 let failures = 0
 async function attempt(what, fn) {
   log(what)
-  try { await fn() } catch (e) { failures++; log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`) }
+  try { await fn(); return true } catch (e) { failures++; log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`); return false }
 }
 
 fs.mkdirSync(path.join(work, 'shots'), { recursive: true })
 try {
-  for (const side of sides) await prepare(side)
+  // A side that cannot be prepared is left out; the others are still timed.
+  for (const side of [...sides]) if (!(await attempt(`prepare ${side.name}`, () => prepare(side)))) { killAll(); sides.splice(sides.indexOf(side), 1) }
   // The order turns every round, so that no side always goes first.
   const turn = (r) => sides.map((_, i) => sides[(i + r) % sides.length])
   for (const mode of ['startup', 'cold', 'onecore']) {

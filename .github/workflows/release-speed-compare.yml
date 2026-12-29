@@ -1,7 +1,7 @@
 # Two shipped releases of Kitvei HaKodesh (the portable zips, as users get them) timed side by side on one runner
 # (issue #403; KitveiHakodesh/vue-frontend/e2e-hosted/release-speed-compare.mjs). Three sides:
 #   old          the old release on a library of its time (Otzaria's seforim.db.zst, the format releases before 9 can read)
-#   new-same-lib the new release on a copy of that same library
+#   new-same-lib the new release on that same library file
 #   new          the new release on today's library
 # Read the TABLE at the end of the "Compare" step; the pictures of each step are in the artifact.
 name: Release speed compare
@@ -66,8 +66,9 @@ jobs:
           [ "$old" != null ] || { echo "no library with plain text is published any more"; exit 1; }
           fetch "$old" seforim.db.zst /c/speed/old/books
           fetch "$new" seforim-schema7.db.zst /c/speed/new/books
-          mkdir -p /c/speed/new-same-lib/books && cp /c/speed/old/books/seforim.db /c/speed/new-same-lib/books/
-          df -h /c
+          mkdir -p /c/speed/new-same-lib/books && ln /c/speed/old/books/seforim.db /c/speed/new-same-lib/books/seforim.db   # one file, two names: 8 GB less
+          rm -rf /c/Android /c/ghcup "/c/Program Files/dotnet/sdk" /c/hostedtoolcache/windows/{CodeQL,PyPy,go,Ruby}   # room for the indexes (this runner is thrown away)
+          df -h /c /d
 
       - name: Compare
         working-directory: KitveiHakodesh/vue-frontend
