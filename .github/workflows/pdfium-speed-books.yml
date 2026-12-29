@@ -1,0 +1,35 @@
+name: PDFium speed trial, books
+# Trial (branch wip/pdfium-speed): both builds of PDFium 8193 on real books from HebrewBooks that archive.org hosts.
+on:
+  push:
+    branches: [wip/pdfium-speed]
+    paths: ['.github/workflows/pdfium-speed-books.yml', 'KitveiHakodesh/CSharpBackend/Benchmarks/PdfiumSpeed/**']
+permissions:
+  contents: read
+concurrency:
+  group: pdfium-speed-books
+  cancel-in-progress: true
+env:
+  BENCH: KitveiHakodesh/CSharpBackend/Benchmarks/PdfiumSpeed
+jobs:
+  books:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: KitveiHakodesh/CSharpBackend/Benchmarks/PdfiumSpeed }
+      - name: Books, both DLLs, driver
+        run: |
+          python -X utf8 $BENCH/get_books.py pdf/hebrewbooks &
+          mkdir -p ours theirs
+          curl -sSfL -o ours.zip https://api.nuget.org/v3-flatcontainer/bblanchon.pdfium.win32/160.0.8193/bblanchon.pdfium.win32.160.0.8193.nupkg
+          curl -sSfL -o theirs.tgz https://github.com/run-llama/pdfium-binaries/releases/download/chromium%2F8193/pdfium-win-x64.tgz
+          7z x -y -oours ours.zip >/dev/null; tar xzf theirs.tgz -C theirs
+          cp ours/runtimes/win-x64/native/pdfium.dll ours/pdfium.dll; cp theirs/bin/pdfium.dll theirs/pdfium.dll
+          gcc -O2 $BENCH/driver.c -o driver.exe -lpsapi
+          wait %1
+      - name: Compare
+        run: |
+          set -o pipefail
+          python -X utf8 $BENCH/compare.py driver.exe ours/pdfium.dll theirs/pdfium.dll pdf work | tee -a $GITHUB_STEP_SUMMARY
