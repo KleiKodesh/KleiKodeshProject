@@ -94,7 +94,7 @@ function onShowNavSidebar() {
   emit('close')
 }
 
-// The menu stays open: the row turns into "installing" and, should the installer fail to
+// The menu stays open: the row turns into "checking" and, should the installer fail to
 // start, into the retry row - both are answers the user is waiting for right here.
 function onInstallUpdate() {
   if (updateItem.value?.disabled) return

@@ -210,6 +210,8 @@
     "status": "מצב עדכון",
     "installed": "גרסה מותקנת: {version}",
     "installerStarted": "המתקין הופעל. העדכון יותקן רק לאחר השלמת ההתקנה בחלון המתקין.",
+    "openingInstaller": "פותח את המתקין...",
+    "withoutWaiting": "התקן את גרסה {version} בלי לחכות",
     "waitInstaller": "המתקין ייפתח מיד לאחר הבדיקה",
     "checkingShort": "בודק...",
     "checkNow": "בדוק עכשיו",

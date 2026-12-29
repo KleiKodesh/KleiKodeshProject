@@ -739,7 +739,7 @@ public sealed class Dispatcher(
                         checkError = "updates are checked only by the installed copy";
                     else
                     {
-                        try { await updater.FindOrDownloadNewerInstallerAsync(ct); }
+                        try { await updater.FindOrDownloadNewerInstallerAsync(ct, waitForAddin: true); }
                         catch (OperationCanceledException) { throw; }
                         catch (Exception ex)
                         {
@@ -762,6 +762,12 @@ public sealed class Dispatcher(
                     string? installError = await updater.InstallAsync(clientGone, ct);
                     return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = installError is null, Error = installError }));
                 }
+
+                // The user would not wait for the newer release installUpdate is getting: it goes on at
+                // once with the installer already downloaded, and answers its own call.
+                case "installUpdateWithoutWaiting":
+                    updater.InstallWithoutWaiting();
+                    return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = true }));
 
                 // A host using this console instance says hello / goodbye (Http/OwnerWatcher). The
                 // installed Windows service ignores both.

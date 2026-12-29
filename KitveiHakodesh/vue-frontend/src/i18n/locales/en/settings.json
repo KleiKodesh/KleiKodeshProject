@@ -210,6 +210,8 @@
     "status": "Update status",
     "installed": "Installed version: {version}",
     "installerStarted": "The installer was launched. The update is installed only once you finish in the installer window.",
+    "openingInstaller": "Opening the installer...",
+    "withoutWaiting": "Install version {version} without waiting",
     "waitInstaller": "The installer opens right after the check",
     "checkingShort": "Checking...",
     "checkNow": "Check now",

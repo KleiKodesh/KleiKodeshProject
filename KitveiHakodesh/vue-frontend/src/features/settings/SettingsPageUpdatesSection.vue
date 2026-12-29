@@ -31,12 +31,15 @@ const {
   hasCheckedForUpdate,
   hasCheckFailed,
   isInstalling,
+  isInstallingWithoutWaiting,
+  canInstallWithoutWaiting,
   hasInstallFailed,
   hasInstallerStarted,
   isAutomaticUpdateTurnedOff,
   loadUpdateStatus,
   checkForUpdateNow,
   installUpdate,
+  installWithoutWaiting,
   loadAutomaticUpdateTurnedOff,
   applyAutomaticUpdateTurnedOff,
 } = useSelfUpdate()
@@ -62,6 +65,8 @@ async function applyLibraryUpdateTurnedOff(value: boolean) {
 }
 
 onMounted(async () => {
+  // Said once, not again every time the page opens: the user may have cancelled the installer.
+  if (!isInstalling.value) hasInstallerStarted.value = false
   await Promise.all([loadAutomaticUpdateTurnedOff(), loadUpdateStatus(), loadLibraryUpdateSetting()])
   isUpdateStatusLoaded.value = true
 })
@@ -72,6 +77,7 @@ const { t } = useI18n()
 
 const updateStatusText = computed(() => {
   if (!isUpdateStatusLoaded.value) return t('settings.updates.loading')
+  if (isInstallingWithoutWaiting.value && isInstalling.value) return t('settings.updates.openingInstaller')
   if (isDownloading.value)
     return t('settings.updates.downloading', {
       version: downloadProgress.value.downloadingVersion,
@@ -109,11 +115,18 @@ const updateStatusText = computed(() => {
           <div class="updates-progress-fill" :style="{ width: downloadProgress.percent + '%' }" />
         </div>
         <MessageBanner v-if="hasInstallFailed" :message="UPDATE_INSTALL_FAILED" :dismissible="false" />
-        <span v-if="isInstalling" class="updates-status-text">{{ $t('settings.updates.waitInstaller') }}</span>
+        <span v-if="isInstalling && !isInstallingWithoutWaiting" class="updates-status-text">{{ $t('settings.updates.waitInstaller') }}</span>
         <!-- Check now is always there: also with an update ready, and while automatic updates are off. -->
         <div v-if="isUpdateStatusLoaded" class="updates-buttons">
           <button
-            v-if="readyVersion"
+            v-if="canInstallWithoutWaiting"
+            class="settings-btn updates-install-button"
+            @click="installWithoutWaiting"
+          >
+            {{ $t('settings.updates.withoutWaiting', { version: readyVersion }) }}
+          </button>
+          <button
+            v-else-if="readyVersion"
             class="settings-btn updates-install-button"
             :disabled="isInstalling || isCheckingForUpdate"
             @click="installUpdate"

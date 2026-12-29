@@ -2360,6 +2360,20 @@ export async function installReadyUpdate(): Promise<boolean> {
 }
 
 /**
+ * While `installReadyUpdate` still checks for or downloads an even newer release: stop waiting and
+ * open the installer already downloaded. That call then answers. Nothing when none runs.
+ * False when the service could not be asked (the install goes on waiting).
+ */
+export async function installUpdateWithoutWaiting(): Promise<boolean> {
+  try {
+    await serviceCall('installUpdateWithoutWaiting')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * Hebrew title and path line of recent files / folders, parallel to the asked paths ("" = show the stored value): Torat Emet
  * books and folders, and the Books / MyBooks root names (Core LocalPathDisplay). One round trip; display only. Throws when
  * the service is unreachable (the caller asks again later).

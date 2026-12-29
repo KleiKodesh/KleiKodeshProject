@@ -43,7 +43,9 @@
     "update": {
       "ready": "Version {version} available – click to install",
       "downloading": "Downloading update {version}... {percent}%",
-      "installing": "Installing the update...",
+      "checking": "Checking for an even newer version...",
+      "opening": "Opening the installer...",
+      "withoutWaitingHint": "Click to install version {version}, already downloaded, without waiting.",
       "failed": "Install did not start - click to retry",
       "installHint": "Click to install. Installing closes Word and the program.",
       "retryHint": "Click to try starting the installer again."
