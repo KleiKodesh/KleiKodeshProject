@@ -683,8 +683,8 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
             return CurrentIndex is { } index && index.ReleaseIdleReader();
         }
 
-        /// <summary>Run a catalog TOC-path search. Results are NEVER capped; ordering is
-        /// (Level, TreeOrder) only. A newer search supersedes this one (Superseded = true).</summary>
+        /// <summary>Run a catalog TOC-path search, in the catalog's order (SeforimDbCatalogOrder.cs).
+        /// A newer search supersedes this one (Superseded = true).</summary>
         public CatalogTocSearchResult Search(string query) => SearchCore(query, null, ref _searchCts);
 
         /// <summary><see cref="Search"/> limited to books filed (at any depth) under one of
@@ -765,7 +765,7 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog
         /// <summary>
         /// <see cref="Search"/> left OPEN for windowed reading: the status fields in
         /// <paramref name="status"/> (Results empty, TotalMatches = the full count) and the ordered
-        /// thin match list, whose rows are read by range. The caller owns the returned matches and
+        /// match list, whose rows are read by range. The caller owns the returned matches and
         /// disposes them (null when no index is ready - see the status). Latest-wins like Search.
         /// </summary>
         public SeforimDbCatalogIndex.CatalogOrderedMatches? SearchOrdered(string query, IReadOnlyCollection<int>? categoryIds, out CatalogTocSearchResult status, bool booksOnly = false)
