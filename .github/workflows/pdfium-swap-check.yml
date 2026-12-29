@@ -39,7 +39,7 @@ jobs:
         with: { name: out, path: out, retention-days: 1, compression-level: 1 }
   index:
     needs: build
-    if: ${{ !contains(github.event.head_commit.message, '[same only]') }}
+    if: ${{ !contains(github.event.head_commit.message, ' only]') }}
     strategy:
       fail-fast: false
       matrix: { pdfs: [books, digital, generated] }
@@ -65,8 +65,33 @@ jobs:
         run: |
           set -o pipefail
           python -X utf8 $BENCH/measure_index.py out/old out/new pdf/${{ matrix.pdfs }} work 5 ${{ matrix.pdfs == 'generated' && 'full' || '' }} | tee -a $GITHUB_STEP_SUMMARY
+  memory:
+    needs: build
+    if: ${{ contains(github.event.head_commit.message, '[memory only]') }}
+    strategy:
+      fail-fast: false
+      matrix: { pdfs: [books, digital] }
+    name: Allocator settings, ${{ matrix.pdfs }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: KitveiHakodesh/CSharpBackend/Benchmarks }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: actions/download-artifact@v4
+        with: { name: out, path: out }
+      - name: PDFs
+        run: |
+          pip install -q pypdf cryptography
+          python -X utf8 $BENCH/get_${{ matrix.pdfs }}.py pdf/${{ matrix.pdfs }}
+      - name: Measure
+        run: |
+          set -o pipefail
+          python -X utf8 $BENCH/measure_index.py out/old out/new pdf/${{ matrix.pdfs }} work 3 options | tee -a $GITHUB_STEP_SUMMARY
   same:
     needs: build
+    if: ${{ !contains(github.event.head_commit.message, '[memory only]') }}
     name: Same text, boxes, drawing
     runs-on: windows-latest
     timeout-minutes: 60
