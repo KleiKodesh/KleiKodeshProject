@@ -99,6 +99,24 @@ Push events (e.g. `ftsIndexProgress`, `ftsIndexInvalidated`) use `WebBridge.Push
 | `ResetDocumentLocatorIndex` | `FileSystemSearchHandler` | Wipe and rebuild the file-system index from scratch |
 | `openExcludedFoldersManager` | `FileSystemSearchHandler` | Open the RTL WinForms dialog to manage excluded folders; persists changes immediately (search-time filtering, no rebuild needed) |
 | `setTheme`                 | `AppViewerTheme` | Apply light/dark to the host window title bar via DarkNet; sent by Vue on every theme change |
+| `saveProblemLog`           | `AppViewer`     | Settings, "report a problem": save the log file for a report (below) |
+
+## The log file of a problem report
+
+`Common/ProblemLogFile.cs` builds it, `Common/ProblemLogMask.cs` takes the personal details out. A user attaches it to a
+GitHub issue or to an email; an emailed one is posted on its public issue as a comment. So:
+
+- **At most 60,000 characters** (`ProblemLogFile.MaxLength`): GitHub takes 65,536 in a comment, and the comment needs some
+  for itself. Anything longer is cut on the issue. The Google script that posts it has the matching limit (`MAX_LOG`):
+  change both together.
+- What goes in when the logs are longer: the small logs whole; of the big ones the last lines, then each kind of error once
+  with its stack. A new log in `logs\` is picked up by itself (`*.log`, last 7 days), and takes its share of the space: keep
+  logs short, and word a failure so that `ErrorLine` finds it ("failed", "error", "exception"...).
+- **It is public.** A log line with a new sort of personal detail needs a rule in `ProblemLogMask`. Paths, addresses, file
+  names, Hebrew text (also garbled), hbsearch's search words and the user's, computer's and domain's names are masked;
+  ordinary English text is not: never log a file's contents, and put a search or a name that can be English in a form the
+  mask knows (a quoted full path, `request='...'`).
+- The first line stays `Klei Kodesh log`: the script knows the file by it. Other files are never published.
 
 ## Startup Sequence
 

@@ -147,6 +147,7 @@ namespace KitveiHakodeshLib
                         case "revealInFolder": _localFile.HandleRevealInFolder(root, id); break;
                         case "deleteNotebookFile": _localFile.HandleDeleteNotebookFile(root, id); break;
                         case "openUrlInSystemBrowser": HandleOpenUrlInSystemBrowser(root, id); break;
+                        case "saveProblemLog": HandleSaveProblemLog(root, id); break;
                         // A website's iframe gained / lost focus: app shortcuts are taken from it meanwhile (AppViewerSiteShortcuts.cs).
                         case "siteFrameMemory": await HandleSiteFrameMemory(id); break;
                         case "siteFrameFocus":
@@ -465,6 +466,33 @@ namespace KitveiHakodeshLib
                 ApplyTitleBarTheme(false);
             ApplySplashTheme(false);
             _bridge.Reply(id, new { });
+        }
+
+        /// <summary>"Create log file": one text file of the recent logs, where the user chooses (ProblemLogFile).
+        /// Replies { filePath } | { cancelled } | { error }.</summary>
+        private void HandleSaveProblemLog(JsonElement root, string id)
+        {
+            string appVersion = root.TryGetProperty("appVersion", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            // After this message returns: a dialog opened inside WebView2's own event would block it.
+            BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    string path;
+                    using (var dlg = new SaveFileDialog())
+                    {
+                        dlg.Title = HostText.SaveFileTitle;
+                        dlg.Filter = HostText.TextFiles + " (*.txt)|*.txt";
+                        dlg.DefaultExt = "txt";
+                        dlg.FileName = KitveiHakodeshLib.Common.ProblemLogFile.SuggestedName;
+                        if (dlg.ShowDialog(this) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
+                        path = dlg.FileName;
+                    }
+                    await Task.Run(() => System.IO.File.WriteAllText(path, KitveiHakodeshLib.Common.ProblemLogFile.Build(appVersion), System.Text.Encoding.UTF8));
+                    _bridge.Reply(id, new { filePath = path });
+                }
+                catch (Exception ex) { _bridge.ReplyError(id, ex); }
+            }));
         }
 
         /// <summary>

@@ -484,6 +484,16 @@ export async function openUrlInSystemBrowser(url: string): Promise<boolean> {
 }
 
 /**
+ * "Create log file" (settings, report a problem): the host asks where to save, then writes one text file with
+ * the versions and the recent logs, the page's console errors among them. Null when the user cancelled.
+ */
+export async function saveProblemLog(appVersion?: string): Promise<string | null> {
+  if (typeof window.__webviewAction !== 'function') throw new Error('The logs are saved by the desktop app; the dev browser has no host')
+  const res = await action<{ filePath?: string; cancelled?: boolean }>('saveProblemLog', { appVersion })
+  return res.filePath ?? null
+}
+
+/**
  * A served PDF result from the service (`triggerHbDownload` / `restoreHbPdf`): the URL the
  * viewer can load. Dev loads it through the same-origin `/khs-file` proxy by capability
  * handle; the hosted page has no HTTP host, so the C# host serves the file's PATH from a
