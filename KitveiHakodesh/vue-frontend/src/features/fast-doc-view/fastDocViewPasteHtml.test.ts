@@ -139,6 +139,15 @@ p.fdv-style-4, li.fdv-style-4 {mso-style-name:"Right";${place}font-family:"David
       .toEqual([{ text: 'a', clearFormat: true }, { text: 'b', clearFormat: true, bold: false, setsApart: true }])
   })
 
+  it('sends the automatic colour where the style has another (Word, run)', () => {
+    const colours = (html: string) => pastedParagraphs(parse(html), 'keepSource')[0]!.runs.map((run) => run.color)
+    const sheet = '<style>p.x{mso-style-name:Mine;color:red} p.y{mso-style-name:Plain;font-size:20pt}</style>'
+    expect(colours(`${sheet}<p class=x>a<span style="color:windowtext">b</span></p>`)).toEqual([undefined, 'auto'])
+    expect(colours(`${sheet}<p class=y>a<span style="color:windowtext">b</span></p>`)).toEqual([undefined])
+    expect(colours('<p>a<span style="color:windowtext">b</span></p>')).toEqual([undefined])
+    expect(colours('<h1>a<span style="color:windowtext">b<span style="color:#00F">c</span></span></h1>')).toEqual([undefined, 'auto', '0000FF'])
+  })
+
   it('reads CSS colours', () => {
     expect(cssColorToHex('rgb(192, 0, 0)')).toBe('C00000')
     expect(cssColorToHex('#f00')).toBe('FF0000')

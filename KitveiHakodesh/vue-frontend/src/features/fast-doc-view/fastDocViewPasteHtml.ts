@@ -38,6 +38,8 @@ interface RunLook {
   isBidiFontOwn?: boolean
   underline: boolean
   color?: string
+  /** The HTML says the automatic colour (`windowtext`), not nothing; kept only over a style with a colour. */
+  isColorAuto?: boolean
   highlight?: Exclude<FastDocViewHighlight, 'none'>
   halfPoints?: number
   bidiHalfPoints?: number
@@ -135,7 +137,7 @@ function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunL
   if (tag === 'FONT') {
     const color = element.getAttribute('color')
     const hex = color ? cssColorToHex(color) : null
-    if (hex) look.color = hex
+    if (hex) { look.color = hex; delete look.isColorAuto }
     setFonts(look, familyOf(element.getAttribute('face')))
   }
   // its character style's sets of letters, then its own over them (a size said plainly is over both of the style's: Word, run)
@@ -151,8 +153,8 @@ function lookOf(element: Element, parent: RunLook, sheet: PasteStyleSheet): RunL
     const color = declaration(style, 'color')
     if (color) {
       const hex = cssColorToHex(color)
-      if (hex) look.color = hex
-      else if (/windowtext|auto/i.test(color)) delete look.color
+      if (hex) { look.color = hex; delete look.isColorAuto }
+      else if (/windowtext|auto/i.test(color)) { delete look.color; look.isColorAuto = true }
     }
     const msoHighlight = declaration(style, 'mso-highlight')
     const background = declaration(style, 'background-color') ?? declaration(style, 'background')
@@ -230,6 +232,7 @@ function paragraphsIn(scope: Element, base: RunLook, sheet: PasteStyleSheet, onT
   }
   function add(text: string, look: RunLook) {
     if (!text) return
+    if (look.isColorAuto && !hasColor(current.style)) look = { ...look, isColorAuto: undefined }
     const last = current.runs.at(-1)
     if (last && sameLook(last.look, look)) last.text += text
     else current.runs.push({ text, look })
@@ -337,8 +340,11 @@ function hasBlockInside(element: Element): boolean {
   return false
 }
 
+/** Whether the style gives its letters a colour: one the paste brings says so, a heading may. */
+const hasColor = (style?: BlockStyle) => !!style?.brought?.color || /^Heading\d$/.test(style?.id ?? '')
+
 function sameLook(a: RunLook, b: RunLook): boolean {
-  return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.color === b.color && a.highlight === b.highlight && a.halfPoints === b.halfPoints
+  return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.color === b.color && a.isColorAuto === b.isColorAuto && a.highlight === b.highlight && a.halfPoints === b.halfPoints
     && a.bidiBold === b.bidiBold && a.bidiItalic === b.bidiItalic && a.bidiHalfPoints === b.bidiHalfPoints && a.fontName === b.fontName && a.bidiFontName === b.bidiFontName
 }
 
@@ -517,6 +523,8 @@ function pastedAs(option: Exclude<FastDocViewPasteOption, 'textOnly'>): (paragra
       const run: FastDocViewPastedRun = { text, clearFormat: true, ...lettersOf(look, paragraph.style) }
       if (look.underline) run.underline = true
       if (look.color) run.color = look.color
+      // over a style with a colour, as Word (FastDocView scripts/word-pasted-auto-colour-probe.ps1, run); elsewhere the place's own stands, as there
+      else if (look.isColorAuto) run.color = 'auto'
       if (look.highlight) run.highlight = look.highlight
       return run
     })
