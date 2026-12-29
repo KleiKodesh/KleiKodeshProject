@@ -66,7 +66,7 @@ public sealed class GlobalQuickSearchResult
     public int[] SourceMs { get; set; } = [-1, -1, -1];
 }
 
-/// <summary>One open quick search: bare data only. The catalog's ordered thin matches (reader held),
+/// <summary>One open quick search: bare data only. The catalog's ordered matches (reader held),
 /// the HebrewBooks books and the files as found; the rows the page shows are read from here by range
 /// and dropped again.</summary>
 internal sealed class GlobalQuickSearchSession : IDisposable

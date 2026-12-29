@@ -83,7 +83,7 @@ for (int q = 0; q < queries.Count; q++)
     var sb = new StringBuilder();
     foreach (var h in hits)
         sb.Append(h.BookId).Append('|').Append(h.LineIndex).Append('|').Append(h.Level).Append('|')
-          .Append(h.TreeOrder).Append('|').Append(h.StructureId).Append('|').Append(h.FullTocPath).Append('\n');
+          .Append(h.TreeOrder).Append('|').Append(h.FullTocPath).Append('\n');
     byte[] list = Encoding.UTF8.GetBytes(sb.ToString());
     all.AppendData(list);
     totalHits += hits.Count;

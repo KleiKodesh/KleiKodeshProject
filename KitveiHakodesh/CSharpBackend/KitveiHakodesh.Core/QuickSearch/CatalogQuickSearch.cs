@@ -5,7 +5,7 @@ namespace KitveiHakodesh.Core.QuickSearch;
 /// <summary>
 /// The book catalog page's search: the catalog only, optionally narrowed to some shelves. Its own
 /// call (the home and address bars' <see cref="GlobalQuickSearch"/> answers three sources). It keeps
-/// its ordered thin matches open in the same sessions, so the page reads rows by range the same way.
+/// its ordered matches open in the same sessions, so the page reads rows by range the same way.
 /// </summary>
 public static class CatalogQuickSearch
 {

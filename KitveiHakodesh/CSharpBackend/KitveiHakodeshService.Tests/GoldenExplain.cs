@@ -4,8 +4,8 @@ using KitveiHakodesh.Core.SeforimDbCatalog;
 namespace KitveiHakodeshService.Tests;
 
 /// <summary>
-/// Shows WHY two golden tags order a query differently: for each query index given, the
-/// baseline's top hits and the tag's top hits with their TOC paths and ranking keys (read by
+/// Shows how two golden tags order a query differently: for each query index given, the
+/// baseline's top hits and the tag's top hits with their TOC paths (read by
 /// re-running the query on the tag's index; a baseline id the tag no longer returns is
 /// printed as its id only).
 ///
@@ -38,22 +38,7 @@ internal static class GoldenExplain
     }
 
     private static string Describe(CatalogTocHit h)
-    {
-        var k = h.Keys;
-        var flags = new StringBuilder();
-        if (k.IsLiteral) flags.Append(" lit");
-        if (k.MatchesTitleOrAuthor) flags.Append(" title/author");
-        if (k.TitleCovered) flags.Append($" titleCovered({k.TitleDistinctWords},gap{k.TitleLengthGap})");
-        if (k.CollectionNamed) flags.Append(" collection");
-        if (k.AuthorNamed) flags.Append(" authorNamed");
-        if (k.MainWork == 2) flags.Append(" base");
-        if (k.LeafCovered) flags.Append(" leafCovered");
-        if (k.LeafAddsWord) flags.Append(" leafAdds");
-        if (k.QuotedFormMatch) flags.Append(" quoted");
-        flags.Append($" matched{k.WordsMatched}");
-        if (k.WordsFound > 0) flags.Append($" found{k.WordsFound}{(k.QueryInOrder ? " inOrder" : " outOfOrder")} span{k.WordSpan}");
-        return $"{h.BookId}:{h.LineIndex}:{h.Level} s{h.StructureId} r{h.TreeOrder >> 24}  {h.FullTocPath}  [{flags.ToString().Trim()}]";
-    }
+        => $"{h.BookId}:{h.LineIndex}:{h.Level} r{h.TreeOrder >> 24}  {h.FullTocPath}{(h.IsExact ? "  [exact]" : "")}";
 
     private static List<List<string>> ReadResults(string file)
     {
