@@ -12,7 +12,7 @@ on:
       old: { description: "Old release", default: "v8.7.2" }
       new: { description: "New release", default: "v11.2.0" }
       rounds: { description: "Launches per side and phase", default: "5" }
-      phases: { description: "startup,cold,onecore,search (search builds every side's indexes first)", default: "startup,cold,onecore,search" }
+      phases: { description: "startup,cold,onecore,search,openparts (search builds every side's indexes first)", default: "startup,cold,onecore,search" }
 
 permissions:
   contents: read
