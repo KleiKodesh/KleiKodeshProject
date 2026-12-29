@@ -326,6 +326,20 @@ public sealed class DbPathArgs
     public string? Path { get; set; }
 }
 
+/// <summary>Result of <c>listSeforimLibraries</c>: the libraries found on this computer.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SeforimLibrariesResult { public List<SeforimLibraryRow> Libraries { get; set; } = new(); }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class SeforimLibraryRow
+{
+    /// <summary>"otzaria", "zayit", "pardes" or "own".</summary>
+    public string App { get; set; } = "";
+    public string Path { get; set; } = "";
+    /// <summary>The library in use now.</summary>
+    public bool Current { get; set; }
+}
+
 /// <summary>Result for the seforim-DB-path ops. <c>IsCustom</c> = the registry value is
 /// set (user's explicit choice); <c>Restarting</c> = the service restarts to apply the
 /// change (the dev courier respawns it on the next request).</summary>

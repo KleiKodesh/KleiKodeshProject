@@ -71,9 +71,9 @@ async function pickDbPath() {
 async function commitDbPath(newPath: string) {
   const prev = dbPath.value
   try {
-    await setDbPath(newPath)
-    dbPath.value = newPath
-    await onDbPathChanged(prev, newPath)
+    const saved = await setDbPath(newPath)
+    dbPath.value = saved
+    await onDbPathChanged(prev, saved)
   } catch (err) {
     console.error('[settings] setDbPath failed:', err)
     dbPath.value = prev

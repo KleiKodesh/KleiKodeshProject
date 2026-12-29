@@ -51,14 +51,18 @@ impl Options {
     /// What a fresh install offers, or, when already installed, what is set now - so an
     /// update keeps the user's choices.
     pub fn current(layout: &Layout, english: bool) -> Self {
-        if state::installed(layout).is_empty() {
-            return Self { desktop_shortcut: false, open_with: true, pdf_preview: true, seforim_db: seforim_db::current(layout), english };
+        let installed = state::installed(layout);
+        // The Word add-in reads the same library as the app: with either one here this is no new install.
+        let reads_library = installed.contains(&Product::KitveiApp) || installed.contains(&Product::WordAddin);
+        let seforim_db = if reads_library { seforim_db::current(layout) } else { seforim_db::for_new_install(layout) };
+        if installed.is_empty() {
+            return Self { desktop_shortcut: false, open_with: true, pdf_preview: true, seforim_db, english };
         }
         Self {
             desktop_shortcut: kitvei::has_desktop_shortcut(layout),
             open_with: kitvei::has_open_with(layout),
             pdf_preview: pdf_shell::is_registered(layout),
-            seforim_db: seforim_db::current(layout),
+            seforim_db,
             english,
         }
     }
@@ -484,9 +488,11 @@ fn register_products(layout: &Layout, wanted: &HashSet<Product>, options: &Optio
     }
     if wanted.contains(&Product::KitveiApp) {
         kitvei::register(layout, options.desktop_shortcut, options.open_with, options.pdf_preview, options.english).map_err(failed)?;
-        seforim_db::save(layout, &options.seforim_db).map_err(failed)?;
     } else {
         kitvei::unregister(layout);
+    }
+    if wanted.contains(&Product::KitveiApp) || wanted.contains(&Product::WordAddin) {
+        seforim_db::save(layout, &options.seforim_db).map_err(failed)?;
     }
     if wanted.contains(&Product::TypingTutor) {
         tutor::register(layout, options.desktop_shortcut, options.english).map_err(failed)?;

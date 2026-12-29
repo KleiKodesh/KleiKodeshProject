@@ -53,7 +53,7 @@ The section components are independent — each imports the stores it needs dire
 
 ## Setup wizard
 
-**SetupWizard.vue** — full-screen onboarding overlay shown when `settingsStore.setupDone` is false. Steps: welcome, database (hosted only), theme, general, book display, commentary display, shortcuts. Completion sets `setupDone = true` in IDB.
+**SetupWizard.vue** — full-screen onboarding overlay shown when `settingsStore.setupDone` is false. Steps: welcome, database (the libraries found, one to choose), theme, general, book display, commentary display, shortcuts. Completion sets `setupDone = true` in IDB.
 
 SetupWizard.vue also calls `useSettings()` itself, to wire the commentary-mirror
 watcher for the duration of the flow. It must be registered there, not in the

@@ -822,10 +822,39 @@ public sealed class Dispatcher(
                     }));
                 }
 
+                // The libraries the setup wizard offers. One in use from anywhere else (a file the
+                // user picked) is not listed; the page shows its path from getSeforimDbPath.
+                case "listSeforimLibraries":
+                {
+                    string? inUse = SeforimDbLocator.Resolve();
+                    return RpcResponse.Ok(MsgPack.Ser(new SeforimLibrariesResult
+                    {
+                        Libraries = SeforimDbFoundLibraries.List().ConvertAll(l => new SeforimLibraryRow
+                        {
+                            App = l.App, Path = l.Path,
+                            Current = inUse is not null && SeforimDbFoundLibraries.SamePath(l.Path, inUse),
+                        }),
+                    }));
+                }
+
+                // The user confirmed the library in use (the setup wizard): saved as their choice, so
+                // another app installed later does not take its place. Same database: no restart.
+                case "keepSeforimDbPath":
+                {
+                    if (!SeforimDbLocator.IsCustom() && SeforimDbLocator.Resolve() is { } kept)
+                        SeforimDbLocator.SaveRegistryPath(kept);
+                    return RpcResponse.Ok(MsgPack.Ser(new DbPathResult
+                    {
+                        InstanceId = InstanceId,
+                        Path = SeforimDbLocator.Resolve() ?? "", IsCustom = SeforimDbLocator.IsCustom(),
+                    }));
+                }
+
+                // A folder may be given too (a portable Otzaria's): the reply names the file found in it.
                 case "setSeforimDbPath":
                 {
                     var a = MsgPack.De<DbPathArgs>(req.Args);
-                    string p = SeforimDbLibrarySwitcher.NormalizePath(a.Path);
+                    string p = SeforimDbLibrarySwitcher.DatabaseOf(SeforimDbLibrarySwitcher.NormalizePath(a.Path));
                     switch (SwitchLibrary(p))
                     {
                         case SeforimDbLibrarySwitcher.SwitchOutcome.EmptyPath:
