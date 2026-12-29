@@ -84,7 +84,8 @@ public sealed class Dispatcher(
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
         or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus" or "localFileConversionProgress";
 
-    public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct)
+    /// <param name="clientGone">Completes when the asking client closes its connection (or the token cancels); null when not known.</param>
+    public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct, Func<CancellationToken, Task>? clientGone = null)
     {
         RpcRequest? req;
         try
@@ -758,7 +759,7 @@ public sealed class Dispatcher(
                     // A dev build or an unzipped copy never starts the installer (see UpdaterService).
                     if (!Hosting.WindowsServiceMode.IsInstalledCopy)
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "updates are installed only by the installed copy" }));
-                    string? installError = await updater.InstallAsync(ct);
+                    string? installError = await updater.InstallAsync(clientGone, ct);
                     return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = installError is null, Error = installError }));
                 }
 

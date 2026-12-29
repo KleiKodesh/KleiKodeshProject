@@ -127,7 +127,7 @@ public sealed class UserSessionBinding(
             {
                 if (await dispatcher.TryDispatchStreamAsync(request, resp => FrameProtocol.WriteFrameAsync(pipe, resp, ct), ct))
                     return;
-                byte[] response = await dispatcher.DispatchAsync(request, ct);
+                byte[] response = await dispatcher.DispatchAsync(request, ct, stop => FrameProtocol.WaitForCloseAsync(pipe, stop));
                 await FrameProtocol.WriteFrameAsync(pipe, response, ct);
             }
             catch (OperationCanceledException) { }

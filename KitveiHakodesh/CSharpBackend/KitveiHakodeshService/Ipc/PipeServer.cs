@@ -129,7 +129,7 @@ public sealed class PipeServer(
                     return;
                 }
 
-                byte[] response = await dispatcher.DispatchAsync(request, ct);
+                byte[] response = await dispatcher.DispatchAsync(request, ct, stop => FrameProtocol.WaitForCloseAsync(pipe, stop));
                 timing?.Answered();
                 await FrameProtocol.WriteFrameAsync(pipe, response, ct);
                 timing?.Written();

@@ -79,6 +79,10 @@ namespace KitveiHakodeshLib.Bridge
         private const int StreamFrameWindow = 32;
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _streamCredits = new ConcurrentDictionary<string, SemaphoreSlim>();
 
+        // Cancelled when this window or pane closes. Only "installUpdate" listens to it: its connection
+        // closing tells the service not to open the installer any more (the download still finishes).
+        private readonly CancellationTokenSource _closed = new CancellationTokenSource();
+
         public ServiceRpcRelay(CoreWebView2 core, WebBridge bridge, IKitveiHakodeshServiceChannel channel)
         {
             _core = core;
@@ -103,6 +107,7 @@ namespace KitveiHakodeshLib.Bridge
             try { _core.WebResourceRequested -= OnWebResourceRequested; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             try { _core.NavigationStarting -= OnNavigationStarting; } catch (Exception swallowed) { HostErrorLog.Report("ServiceRpcRelay.Detach", swallowed); }
             CloseAllStreams();
+            _closed.Cancel();
         }
 
         /// <summary>Closes every streaming connection. Called on page navigation and teardown.</summary>
@@ -177,7 +182,8 @@ namespace KitveiHakodeshLib.Bridge
                 case "/rpc":
                 {
                     long pipeStart = RelayTiming.Now();
-                    byte[] reply = await _channel.CallAsync(ReadAll(request.Content), CancellationToken.None);
+                    byte[] reply = await _channel.CallAsync(ReadAll(request.Content),
+                        OpOf(uri) == "installUpdate" ? _closed.Token : CancellationToken.None);
                     long pipeEnd = RelayTiming.Now();
                     // Back on the UI thread here: "handed" = when the answer reaches WebView2.
                     if (RelayTiming.On)

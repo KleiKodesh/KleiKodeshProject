@@ -118,19 +118,51 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
 
     private readonly Lock installGate = new();
     private Task<string?>? runningInstall;
+    /// <summary>The apps still there waiting for <see cref="runningInstall"/>.</summary>
+    private int waitingClients;
 
     /// <summary>
     /// The user's "install now": checks for an even newer release first (downloading it, so this can
     /// take minutes), then starts the newest installer on disk. A failed check (offline) starts the one
     /// already here. Null on success, the reason otherwise. A second click, from any button or
     /// window, joins the install that is running, so the installer opens once.
+    /// <paramref name="clientGone"/> completes when the asking app is gone (null: not known). With
+    /// every asking app gone the download still finishes, ready for next time, but no installer opens.
     /// </summary>
-    public Task<string?> InstallAsync(CancellationToken ct)
+    public async Task<string?> InstallAsync(Func<CancellationToken, Task>? clientGone, CancellationToken ct)
     {
+        Task<string?> install;
         lock (installGate)
         {
+            waitingClients++;
             if (runningInstall is null || runningInstall.IsCompleted) runningInstall = CheckAndLaunchAsync(ct);
-            return runningInstall;
+            install = runningInstall;
+        }
+
+        bool left = false;
+        void Leave()
+        {
+            lock (installGate)
+            {
+                if (left) return;
+                left = true;
+                waitingClients--;
+            }
+        }
+        using var answered = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        async Task LeaveWhenGoneAsync()
+        {
+            if (clientGone is null) return;
+            await clientGone(answered.Token);
+            if (!answered.IsCancellationRequested) Leave();
+        }
+        Task watch = LeaveWhenGoneAsync();
+        try { return await install; }
+        finally
+        {
+            answered.Cancel();
+            await watch;
+            Leave();
         }
     }
 
@@ -142,6 +174,15 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
             logger.LogWarning(ex, "Update check before installing failed");
         }
         ct.ThrowIfCancellationRequested();
+        lock (installGate)
+        {
+            if (waitingClients == 0)
+            {
+                runningInstall = null; // a click from here on starts afresh
+                logger.LogInformation("Installer not started: the app that asked for it was closed");
+                return "the app was closed before the installer could start";
+            }
+        }
         var ready = ReadyInstaller(userAsked: true);
         if (ready is null) return "no update is ready";
         // No arguments, ever: the installer is a release of its own (a flag it does not
