@@ -50,7 +50,7 @@ import BookViewCleanTextCombo from '@/features/book-view/BookViewCleanTextCombo.
 import ToolbarSplitDropdown from '@/components/ToolbarSplitDropdown.vue'
 import ContextMenu, { type ContextMenuItem, type ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { choiceItems, submenuRow, useToolbarMoreMenu } from '@/composables/useToolbarMoreMenu'
-import { CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
+import { SPLIT_BUTTON_WIDTH_IN_BUTTONS } from '@/features/book-view/useBookViewToolbarOverflow'
 import ToolbarZoomBox from '@/components/ToolbarZoomBox.vue'
 import ToolbarPageBox from '@/components/ToolbarPageBox.vue'
 import PaperDropdown from '@/components/pagedView/PaperDropdown.vue'
@@ -245,7 +245,7 @@ const TOOLBAR_ITEMS: readonly GroupedToolbarItem<FastDocToolbarKey>[] = [
   { key: 'zoom', group: 'display', zone: 'center', width: 2 + 46 / TOOLBAR_BUTTON_SIZE },
   // END (as the PDF's tools, then its file actions): the notes pane, read aloud, other ways to open.
   // The notes split button has the clean-text combo's shape (button + chevron).
-  { key: 'notes', group: 'tools', zone: 'end', width: CLEAN_TEXT_COMBO_WIDTH_IN_BUTTONS },
+  { key: 'notes', group: 'tools', zone: 'end', width: SPLIT_BUTTON_WIDTH_IN_BUTTONS },
   { key: 'notes-sync', group: 'tools', zone: 'end' },
   { key: 'read-aloud', group: 'tools', zone: 'end' },
   { key: 'edit-file', group: 'tools', zone: 'end' },

@@ -3,6 +3,7 @@ import {
   keysToCollapse,
   widthOf,
   TOOLBAR_OVERFLOW_ORDER,
+  TOOLBAR_OVERFLOW_ORDER_WITH_SCAN,
   type ToolbarOverflowKey,
 } from './useBookViewToolbarOverflow'
 
@@ -55,6 +56,15 @@ describe('collapse order', () => {
       'line-step',
       'toc',
     ])
+  })
+})
+
+describe('collapse order of a book with a scan on the computer', () => {
+  it('keeps the editions button until just before the commentary panels, and loses no control', () => {
+    const order = TOOLBAR_OVERFLOW_ORDER_WITH_SCAN
+    expect(order[order.indexOf('hebrewbooks-editions') + 1]).toBe('side-commentaries')
+    expect(order.filter((k) => k !== 'hebrewbooks-editions')).toEqual(ALL.filter((k) => k !== 'hebrewbooks-editions'))
+    expect(order).toHaveLength(ALL.length)
   })
 })
 

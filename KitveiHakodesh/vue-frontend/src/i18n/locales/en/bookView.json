@@ -113,6 +113,7 @@
     "recommended": "Recommended",
     "addFileShort": "From computer",
     "addHebrewBooksShort": "From HebrewBooks",
+    "openScan": "Open: {title}",
     "openIn": "Open:",
     "openInHint": "Where a scanned edition opens. Ctrl+click opens it in a new tab.",
     "openMode": {
