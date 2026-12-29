@@ -63,19 +63,20 @@ function placesAmong(few: readonly string[], many: readonly string[], isLate: bo
   return places
 }
 /**
- * The two ends once the table's text changed, `added` and `removed` cells by what the file told of the changes (DocxBlocksChange.CellsAdded); null: one of them is gone, or which cell it is now is
+ * The two ends once the table's text changed, `added` and `removed` cells by what the file told of the changes (DocxBlocksChange.Cells); null: one of them is gone, or which cell it is now is
  * not sure, and the scope ends: it never takes in a cell that was not selected. No cell came or went: each is where it was, whatever its text. Cells only came, or only went: the others keep their
  * order, and an end is known where its text can stand at one place alone. Both, or with another text changed too (`added`, `removed`: both, then): not known.
  * (VS Code's scope is a decoration, moved by the edits themselves; LibreOffice's two ends stand in their boxes, swcrsr.cxx IsCursorMovedUpdate, and the boxes between are read again. Here the file's change does not say
  * which cells.)
  */
 export function movedCells(cells: Omit<FindCells, 'places'>, before: string, after: string, { added, removed }: { added: number; removed: number }): Omit<FindCells, 'places'> | null {
+  if (added > 0 && removed > 0) return null      // (the same text too: other cells may read as those did)
   if (before === after) return cells
   const old = before.split(CELL_END), now = after.split(CELL_END)
   if (added === 0 && removed === 0) return now.length === old.length ? cells : null
-  if ((added > 0 && removed > 0) || (now.length < old.length ? added > 0 : removed > 0)) return null
-  // (the cells that came are another table's)
+  // (the cells that came or went are another table's)
   if (now.length === old.length) return cells
+  if (now.length < old.length ? added > 0 : removed > 0) return null
   const [few, many] = now.length > old.length ? [old, now] : [now, old]
   const early = placesAmong(few, many, false), late = placesAmong(few, many, true)
   if (!early || !late) return null

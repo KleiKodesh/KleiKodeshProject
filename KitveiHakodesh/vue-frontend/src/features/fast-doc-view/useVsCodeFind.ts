@@ -71,7 +71,11 @@ function remember(history: string[], text: string) {
 }
 
 /** What is searched: the user's selection; with `cells` those of one table block, from the first one's start to the last one's end. */
-interface Scope extends FindRange { startText: string; endText: string; cells?: FindCells }
+interface Scope extends FindRange {
+  startText: string; endText: string; cells?: FindCells
+  /** The selected cells are gone, or which they are is not known any more: nothing is searched, counted or replaced until the user selects anew (not VS Code's: its scope's decoration is empty then and grows over all that an undo puts back there, here cells that were not selected; intervalTree.ts nodeAcceptEdit). */
+  isEnded?: true
+}
 type ReplaceAction = Extract<FastDocViewEditAction, { action: 'replaceEach' | 'replacePlain' }>
 /** The new text as it is typed, for the service to make each match's from. */
 type Replacement = Required<Pick<FastDocViewPlainFindMore, 'replaceText' | 'preserveCase'>>
@@ -96,6 +100,8 @@ export function useVsCodeFind(options: {
   cellPlaces: (block: number, cells: number[], isCell: boolean) => Promise<number[]>
   /** The editor's selection, shown active or not, `active`: the end its caret is at (none told: the end); null: none yet. */
   selection: () => Promise<(FindRange & { active?: FindPlace }) | null>
+  /** Counts the user's own moves of the caret or the selection: the same number, it is the user's still, whatever became of the text it was on. */
+  userMoves: () => number
   /** The selection put on `range`, and with `reveal` brought into view. */
   select: (range: FindRange, reveal: boolean) => Promise<void>
   /** The selection is where a find put it (not moved by the user since). */
@@ -172,6 +178,7 @@ export function useVsCodeFind(options: {
       from = step.nextBlock
     }
   }
+  const isEnded = () => !!scope.value?.isEnded
   const textOf = async (block: number) => (await options.texts(block, 1)).texts[0] ?? ''
   const searchRange = (): FindRange =>
     scope.value ?? { start: { block: 0, offset: 0 }, end: { block: Math.max(0, options.blockCount() - 1), offset: Infinity } }
@@ -241,6 +248,7 @@ export function useVsCodeFind(options: {
 
   /** Every match in the scope (or the document), in order, at most `limit`. */
   async function allMatches(search: VsCodeSearch, withGroups: boolean, limit: number, isCurrent: () => boolean, range = searchRange(), find = plainFind()): Promise<FindMatch[]> {
+    if (isEnded()) return []
     const { start, end } = range
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
     const inService = isInService(search, find) ? await serviceMatches(find, range, limit, isCurrent) : null
@@ -295,6 +303,7 @@ export function useVsCodeFind(options: {
    * so never steps to a match its list holds, nor replaces it, where a lookbehind reads the line before.
    */
   async function searchNext(search: VsCodeSearch, after: FindPlace, isCurrent: () => boolean, replacement?: Replacement): Promise<ServiceMatch | null> {
+    if (isEnded()) return null
     const { start, end } = searchRange()
     const from = comparePlaces(after, start) < 0 || comparePlaces(end, after) < 0 ? start : after
     const to = (block: number) => (block === end.block ? end.offset : Infinity)
@@ -322,6 +331,7 @@ export function useVsCodeFind(options: {
 
   /** findPreviousMatch: the last match that ends at or before `before`, around the start, inside the scope (read backward in steps; with a line end, all from the start on, as VS Code's _doFindPreviousMatchMultiline). */
   async function searchPrevious(search: VsCodeSearch, before: FindPlace, isCurrent: () => boolean): Promise<FindMatch | null> {
+    if (isEnded()) return null
     const { start, end } = searchRange()
     const from = comparePlaces(before, start) < 0 || comparePlaces(end, before) < 0 ? end : before
     const find = plainFind()
@@ -428,6 +438,11 @@ export function useVsCodeFind(options: {
       if (mine !== generation) throw new Superseded()
     }
     await keepScope(isCurrent)
+    if (isEnded()) {
+      publish(FoundPlaces.EMPTY, searched)
+      owesMove = false
+      return
+    }
     // a document longer than one step: the match to show does not wait for the count
     if (owesMove && (!search.multiline || isInService(search, find)) && options.blockCount() > BLOCKS_PER_STEP) {
       const first = await searchNext(search, startPosition, isCurrent)
@@ -750,7 +765,7 @@ export function useVsCodeFind(options: {
     // something else was typed meanwhile: that is not what was to be replaced
     if (askedNow() !== asked) throw new Stopped()
     const search = parseSearch(optionsNow()), isListed = isCounted || waitsForCount
-    if (!search || (isListed && matchCount.value === 0)) return
+    if (!search || isEnded() || (isListed && matchCount.value === 0)) return
     // all taken now, before anything is waited for: the box, its toggles and the text may change meanwhile
     const isUnchanged = textUnchanged(), opens = options.opens?.()
     const isSameText = () => {
@@ -792,21 +807,23 @@ export function useVsCodeFind(options: {
     return { start: { block, offset: places[0] ?? 0 }, end: { block, offset: places.at(-1) ?? 0 }, startText: text, endText: text, cells: { ...cells, places } }
   }
   /** The cells that came to and went from the scope's table since its text was read, as the file told; both 1: not known. */
-  const NO_CELLS_MOVED = { added: 0, removed: 0 }
+  const NO_CELLS_MOVED = { added: 0, removed: 0 }, NOT_KNOWN = { added: 1, removed: 1 }
   let cellsMoved = NO_CELLS_MOVED
   /** A text changed among the changes that brought or took cells: the texts no longer tell where the others went, as with both. */
   const cellsMovedAfter = ({ added, removed }: { added: number; removed: number }) => {
     const isMoved = (one: { added: number; removed: number }) => one.added + one.removed > 0
-    return isTableChanged && isMoved({ added, removed }) !== isMoved(cellsMoved) ? { added: 1, removed: 1 } : { added: cellsMoved.added + added, removed: cellsMoved.removed + removed }
+    return isTableChanged && isMoved({ added, removed }) !== isMoved(cellsMoved) ? NOT_KNOWN : { added: cellsMoved.added + added, removed: cellsMoved.removed + removed }
   }
   /** Whether the scope's table changed since its text was read. */
   let isTableChanged = false
-  /** The start of the selected cells the scope was read from: the same one read again is the same selection, and the scope knows better where its cells are now. */
+  /** The start of the selected cells the scope was read from, for the editor to know the selection by (moveSelectedCells). */
   let scopeFrom: FindPlace | null = null
+  /** options.userMoves when the scope was read. */
+  let scopeMoves = 0
   /** The scope kept on its text as the text changes (research). */
   async function keepScope(isCurrent: () => boolean) {
     const now = scope.value
-    if (!now) return
+    if (!now || now.isEnded) return
     const last = Math.max(0, options.blockCount() - 1)
     const start = { ...now.start, block: Math.min(now.start.block, last) }
     const end = { ...now.end, block: Math.min(now.end.block, last) }
@@ -815,9 +832,8 @@ export function useVsCodeFind(options: {
     if (!isCurrent()) throw new Superseded()
     if (now.cells) {
       const cells = now.startText.includes('\x07') && !startText.includes('\x07') ? null : movedCells(now.cells, now.startText, startText, cellsMoved)
-      // the table is gone, or those cells of it: nothing is left to search in, as where VS Code's scope was deleted (its decoration is empty then)
       const place = { block: start.block, offset: 0 }
-      const next = cells ? await cellScope(start.block, startText, cells) : { start: place, end: place, startText, endText: startText }
+      const next: Scope = cells ? await cellScope(start.block, startText, cells) : { start: place, end: place, startText: '', endText: '', isEnded: true }
       if (!isCurrent()) throw new Superseded()
       scope.value = next
       cellsMoved = NO_CELLS_MOVED
@@ -833,8 +849,10 @@ export function useVsCodeFind(options: {
   async function readScope(): Promise<boolean> {
     if (options.isSelectionFound()) return false
     const isSameText = textUnchanged()
-    const selection = await options.selection()
-    if (scope.value && scopeFrom && selection?.start === scopeFrom) {
+    const moves = options.userMoves(), selection = await options.selection()
+    // the cells searched, or that there are none any more: until the user moves the caret or selects, whatever an edit made of the selection
+    if ((scope.value?.cells || isEnded()) && options.userMoves() === scopeMoves) {
+      if (selection && !isEmptyRange(selection)) scopeFrom = selection.start
       await keepScope(isSameText)
       return !!scope.value?.cells
     }
@@ -859,6 +877,7 @@ export function useVsCodeFind(options: {
     if (options.isSelectionFound()) return false      // a find selected its match meanwhile
     if (next) startPosition = next.start
     scopeFrom = next?.cells ? selection!.start : null
+    scopeMoves = moves
     const now = scope.value
     if (next ? !now || !sameRange(now, next) || now.cells?.from !== next.cells?.from || now.cells?.to !== next.cells?.to || now.cells?.isCell !== next.cells?.isCell : now) {
       scope.value = next
@@ -897,17 +916,18 @@ export function useVsCodeFind(options: {
     if (!isStale || isApplying) return
     if (options.isActive()) void research(owesMove && !options.isTextFocused?.())
   }, RESEARCH_AFTER_EDIT_MS)
-  onScopeDispose(options.onBlocksChanged((first, oldLast, newLast, cells = { added: 1, removed: 1 }) => {
+  onScopeDispose(options.onBlocksChanged((first, oldLast, newLast, cells) => {
     textVersion++
     snippets.clear()
     if (!options.isActive()) held = null
     else if (held) addChange(held.changes, { first, oldLast, newLast })
     const now = scope.value
+    const delta = newLast - oldLast
     if (now?.cells && first <= now.start.block && now.start.block <= oldLast) {
-      cellsMoved = cellsMovedAfter(cells)
+      // (tables that came or went as blocks: which of those there now is the scope's is not told, and another may read the same)
+      cellsMoved = cellsMovedAfter(cells && !(delta > 0 && cells.added > 0) && !(delta < 0 && cells.removed > 0) ? cells : NOT_KNOWN)
       isTableChanged = true
     }
-    const delta = newLast - oldLast
     if (now && delta !== 0) {
       const moved = (block: number) => (block > oldLast ? block + delta : block > newLast && block >= first ? Math.max(first, newLast) : block)
       const isEndGrown = now.end.block === oldLast && now.end.block > now.start.block

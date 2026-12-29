@@ -984,7 +984,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // Drawn here, or with blocks more or fewer: by the blocks the edit is of (the places in the blocks after them move by it), the file's wider range named beside them.
     // One change of text at a place too: the other views' places in its blocks go with their letters.
     const isAtPlace = !isStep && !!replacedBy(made)
-    const cellsOf = (told: readonly FastDocViewBlocksChange[]) => ({ added: told.reduce((sum, one) => sum + (one.cellsAdded ?? 0), 0), removed: told.reduce((sum, one) => sum + (one.cellsRemoved ?? 0), 0) })
+    const cellsOf = (told: readonly FastDocViewBlocksChange[]) => (told.length > 0 && told.every((one) => one.cells) ? { added: told.reduce((sum, one) => sum + one.cells!.added, 0), removed: told.reduce((sum, one) => sum + one.cells!.removed, 0) } : undefined)
     const stepText = result.stepText, stepChange = isStep ? stepChangeOf(stepText) : null
     // (an undo over paragraphs: by those its text is of, as the edit it takes back)
     const overParagraphs = stepChange && 'replaced' in stepChange && fileTold.length === 1 ? stepChange : null
@@ -1010,7 +1010,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
       notesChanged: step === 0 && notesChanged, outlineKept }))
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
     if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined,
-      cells: isOneMissed || fileTold.length === 0 ? undefined : cellsOf(fileTold) })
+      cells: isOneMissed ? undefined : cellsOf(fileTold) })
     // (drawn whole: the headers with it, their text may be of a style that changed)
     const stories = changes && result.headerStories !== null ? result.headerStories ?? [] : null, othersShown = !changes || !!result.hasOtherHeaders
     if (othersShown || stories === null || stories.length > 0) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories, othersShown })

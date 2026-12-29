@@ -58,7 +58,7 @@ const NO_CELLS = { added: 0, removed: 0 }
 /** A document of plain paragraphs (a text with \r or \x07: a table; null: no text), edited as the service edits it. */
 function setup(blocks: (string | null)[], options: { marks?: Record<number, number[]>; step?: number; plain?: boolean; tellsLeft?: boolean; refuses?: 'FindNotRead'; endless?: { query: string; block: number } } = {}) {
   const query = ref('')
-  const doc = { blocks, columns: 3, selection: range(0, 0, 0), isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, onSettled: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null, stopped: [] as string[], told: 0, onReplace: (_stopId?: string): Promise<void> | void => {} }
+  const doc = { blocks, columns: 3, at: range(0, 0, 0) as FindRange, moves: 0, get selection() { return this.at }, set selection(to: FindRange) { this.at = to; this.moves++ }, isFound: false, edits: 0, reads: 0, plainFinds: 0, actions: [] as string[], isFailing: false, isOpenFailing: false, onSelectionRead: () => {}, onSettled: () => {}, opens: 0, opensGiven: -1, refusal: null as Error | null, stopped: [] as string[], told: 0, onReplace: (_stopId?: string): Promise<void> | void => {} }
   const listeners: Parameters<Parameters<typeof useVsCodeFind>[0]['onBlocksChanged']>[0][] = []
   const errors: unknown[] = []
   scope = effectScope()
@@ -167,6 +167,7 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
       for (const listener of listeners) listener(action.block, action.endBlock, action.endBlock + doc.blocks.length - count, NO_CELLS)
       return { hasNoMatchLeft: action.action === 'replacePlain' && !!options.tellsLeft && !action.text.includes(action.query), kept: keep && kept } as never
     },
+    userMoves: () => doc.moves,
     onBlocksChanged: (listener) => { listeners.push(listener); return () => {} },
     onError: (_, error) => errors.push(error),
   }))!
@@ -180,12 +181,14 @@ function setup(blocks: (string | null)[], options: { marks?: Record<number, numb
     doc.blocks[block] = text
     for (const listener of listeners) listener(block, block, block, cells ?? { added: Math.max(0, more), removed: Math.max(0, -more) })
   }
+  /** A change of a block told without a word of its cells. */
+  const tell = (block: number) => { for (const listener of listeners) listener(block, block, block, undefined) }
   const change = (first: number, oldLast: number, texts: string[]) => {
     doc.blocks.splice(first, oldLast - first + 1, ...texts)
     for (const listener of listeners) listener(first, oldLast, first + texts.length - 1, NO_CELLS)
   }
   const count = () => `${find.position.value || '?'}/${find.matchCount.value}`
-  return { find, query, doc, errors, idle, type, caret, edit, change, count, isActive, isHeld: () => endStep !== null, endStep: () => { endStep?.(); endStep = null } }
+  return { find, query, doc, errors, idle, type, caret, edit, tell, change, count, isActive, isHeld: () => endStep !== null, endStep: () => { endStep?.(); endStep = null } }
 }
 
 describe('useVsCodeFind', () => {
@@ -336,6 +339,42 @@ describe('useVsCodeFind', () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
       await idle()
       expect(find.matchCount.value).toBe(0)
+    })
+
+    it.each([['x', false], ['^', true]])('the cells gone, %s: nothing is found or replaced, nor when they are back, until the user selects', async (query, isRegex) => {
+      const { find, doc, edit, idle, type } = await selected('xb', 'xe'), settle = async () => { await new Promise((resolve) => setTimeout(resolve, 200)); await idle() }
+      find.isRegex.value = isRegex || !!refuses
+      await type(query)
+      expect(find.matchCount.value).toBeGreaterThan(0)
+      find.replaceText.value = 'Q'
+      for (const text of ['x', CELLS]) {
+        edit(1, text)
+        doc.at = range(1, 0, 0)       // (the caret the redrawing left: not the user's)
+        await settle()
+        await find.takeScope()
+        await settle()
+        expect(find.matchCount.value).toBe(0)
+        await find.replaceOne()
+        await find.replaceAll()
+        await settle()
+        expect(doc.blocks).toEqual(['xa', text, 'xz'])
+      }
+      doc.selection = range(1, 0, CELLS.indexOf('xb') + 2)
+      doc.isFound = false
+      await find.takeScope()
+      await settle()
+      expect(find.matchCount.value).toBe(2)
+    })
+
+    it('a change that does not say which cells came or went ends it, the text the same too', async () => {
+      const { find, doc, tell, idle } = await selected('xb', 'xe')
+      tell(1)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await idle()
+      expect(find.matchCount.value).toBe(0)
+      find.replaceText.value = 'Q'
+      await find.replaceAll()
+      expect(doc.blocks[1]).toBe(CELLS)
     })
 
     it('typing in a cell and a row put in above keep the same cells', async () => {

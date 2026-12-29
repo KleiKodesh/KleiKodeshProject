@@ -776,6 +776,84 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     finish(wrong, cases.length + 6)
   }
 
+  /**
+   * Find in selected cells while another window changes the table, every cell the same text, so that nothing but what is told of the change says which cell is which. The selected cells are made bold first: a Q that is not bold
+   * stands in a cell that was not selected. `matches`: how many the box counts after the edits, where that is certain (0: which cells they were is not known any more, and nothing is found or replaced until the user selects anew).
+   */
+  async function runFindOverEdits(where) {
+    const wrong = [], blockText = () => where.evaluate(() => [1, 2, 4].map((block) => document.querySelector(`[data-index="${block}"] [data-fast-doc-view-text-root]`)?.textContent ?? '-').join(' / '))
+    const letters = () => where.evaluate(() => {
+      const found = { inside: 0, outside: 0, left: 0 }, walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement
+        if (!parent.closest('[data-fast-doc-view-text-root]')) continue
+        const isBold = Number(getComputedStyle(parent).fontWeight) > 500
+        for (const letter of node.data) if (letter === 'Q') found[isBold ? 'inside' : 'outside']++; else if (letter === 'f' && isBold) found.left++
+      }
+      return found
+    })
+    const other = (edit) => where.evaluate((edit) => window.__fastDocViewTest.editAsAnotherView(edit), edit)
+    const table = (block, command, offset, endOffset = offset) => ({ action: 'table', block, offset, endOffset, command }), UNDO = { action: 'undo' }
+    const split = (offset, endOffset, rows, columns) => ({ action: 'splitCell', block: 1, offset, endOffset, rows, columns })
+    // [what, block, its cell (td) the selection begins in, keys, the edits, matches after them (null: any, none outside), an expression?]
+    const cases = [
+      ['the table deleted and taken back', 4, 4, ['down', 'right'], [table(4, 'deleteTable', 0), UNDO], 0],
+      ['the table deleted and taken back, any letter\'s place', 4, 4, ['down', 'right'], [table(4, 'deleteTable', 0), UNDO], 0, '^'],
+      ['a column of them deleted, any place', 1, 1, ['down'], [table(1, 'deleteColumns', 2)], 0, '^'],
+      ['the table deleted, any place', 1, 1, ['down'], [table(1, 'deleteTable', 0)], 0, '^'],
+      ['cells split over two rows', 1, 2, ['down'], [split(0, 3, 2, 1)], 0],
+      ['cells split over two rows, taken back', 1, 2, ['down'], [split(0, 3, 2, 1), UNDO], 0],
+      ['a cell split in columns', 1, 2, ['down'], [split(0, 0, 1, 3)], null],
+      ['a cell split in rows', 1, 2, ['down'], [split(0, 0, 3, 1)], null],
+      ['the table before it deleted', 2, 1, ['down'], [table(1, 'deleteTable', 0)], null],
+      ['a column put in left of them', 1, 1, ['down'], [table(1, 'insertColumnsBefore', 0)], 2],
+      ['one cell as a cell, a column put in before it', 1, 1, ['right', 'left'], [table(1, 'insertColumnsBefore', 0)], 1],
+      ['cells merged before them', 1, 7, ['right'], [table(1, 'mergeCells', 0, 3)], null],
+      ['a table put in a cell before them', 1, 4, ['right'], [{ action: 'insertTable', block: 1, offset: 0, rows: 2, columns: 2 }], null],
+      ['a row deleted, a text, a column and a row', 4, 4, ['right', 'right'], [table(4, 'deleteRows', 17), { action: 'text', block: 4, offset: 4, length: 0, text: 'xf' }, table(4, 'insertColumnsBefore', 2), table(4, 'insertRowsAbove', 16)], null],
+    ]
+    const blocks = (await state()).blockCount
+    for (const [what, block, cell, keys, edits, matches, expression] of cases) {
+      const before = await blockText()
+      let steps = 0
+      const chosen = () => where.evaluate(() => document.querySelectorAll('.fdv-selected-cell').length)
+      await where.bringToFront()
+      await where.evaluate(([block, cell]) => {
+        const td = document.querySelectorAll(`[data-index="${block}"] td`)[cell], node = document.createTreeWalker(td, NodeFilter.SHOW_TEXT).nextNode()
+        td.closest('[contenteditable="true"]').focus({ preventScroll: true })
+        getSelection().collapse(node, node.length)
+      }, [block, cell])
+      await page.waitForTimeout(80)
+      for (const key of keys) for (let i = 0, was = await chosen(); i < 5 && (await chosen()) === was; i++) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(60) }
+      const selected = await chosen()
+      await where.keyboard.press('Control+b')
+      await waitFor(`${what}: bold`, async () => (await letters()).left > 0, 5_000, 30)
+      await where.keyboard.press('Control+h')
+      await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+      if (expression) await where.locator('[data-test="find-regex"]').first().click()
+      await where.locator('[data-test="find-input"]').first().fill(expression ?? 'f')
+      await where.locator('[data-test="replace-input"]').first().fill('Q')
+      await page.waitForTimeout(400)
+      const counted = await where.locator('[data-test="find-count"]').first().textContent()
+      for (const edit of edits) { await other(edit); steps += edit === UNDO ? -1 : 1; await page.waitForTimeout(400) }
+      const after = await blockText(), now = await where.locator('[data-test="find-count"]').first().textContent()
+      const button = where.locator('[data-test="replace-all"]').first()
+      if (await button.isEnabled()) await button.click()
+      await page.waitForTimeout(500)
+      const found = await letters(), text = await blockText()
+      if (found.outside > 0 || selected === 0 || (matches === 0 && text !== after) || (matches > 0 && found.inside !== matches)) wrong.push({ what, selected, counted, now, found, after, text })
+      // (the expression off again: the box keeps it)
+      if (expression) await where.locator('[data-test="find-regex"]').first().click()
+      await where.locator('[data-test="find-close"]').first().click()
+      if (text !== after) steps++
+      for (let i = 0; i < steps + 1; i++) { await other(UNDO); await page.waitForTimeout(150) }
+      const isBack = async () => (await blockText()) === before && (await letters()).left === 0 && (await state()).blockCount === blocks
+      await waitFor(`${what}: taken back`, isBack, 5_000, 50).catch(() => {})
+      if (!(await isBack())) { wrong.push({ what, why: 'not taken back', before, got: await blockText() }); break }
+    }
+    finish(wrong, cases.length)
+  }
+
   await check('cell selection: the document open for editing', async () => { await open(file, 'abcd'); await page.evaluate(installTools) })
   await check('cell selection: the keys take the cells LibreOffice takes', () => runKeys(page))
   await check('cell selection: the mouse', () => runDrags(page))
@@ -876,6 +954,13 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
     finish(wrong, 8)
   })
   await check('cell selection: the Pages view, the mouse', () => runDrags(page))
+  await check('cell selection: find and Replace All in cells of equal text while another window changes the table', async () => {
+    const equal = path.join(root, 'cell-selection-equal.docx')
+    writeDocument(equal, paragraphXml('top') + tableXml('f|f|f/f|f|f/f|f|f') + tableXml('f|f|f/f|f|f/f|f|f') + paragraphXml('mid f') + tableXml('f|{f|f/f|f}|f/[v]f|f|f/[^]|f|f') + paragraphXml('end f') + '<w:p/>')
+    await open(equal, 'mid f')
+    await page.evaluate(installTools)
+    await runFindOverEdits(page)
+  })
   await check('cell selection: a step goes over the rows that change, on 20 rows and on 20,000', async () => {
     await open(big, 's0a')
     await page.evaluate(installTools)

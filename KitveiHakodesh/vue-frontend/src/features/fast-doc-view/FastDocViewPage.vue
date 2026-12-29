@@ -1103,6 +1103,7 @@ const vsCodeFind = editor && props.editing?.findTexts ? useVsCodeFind({
   selection: () => editor!.findSelection(),
   select: selectFound,
   isSelectionFound: () => editor!.isSelectionFound(),
+  userMoves: () => editor!.userMoves(),
   moveSelectedCells: (...moved) => editor!.moveHeldCells(...moved),
   replace: async (action, opens) => {
     const result = await editor!.replaceMatches(action, opens)

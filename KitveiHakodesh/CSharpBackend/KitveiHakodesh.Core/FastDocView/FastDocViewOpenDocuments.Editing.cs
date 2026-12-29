@@ -725,9 +725,8 @@ public sealed class FastDocViewBlocksChange
     public int? RenumbersFrom { get; set; }
     /// <summary>What a field elsewhere may read of the changed blocks is another now.</summary>
     public bool IsReadElsewhere { get; set; }
-    /// <summary>Table cells the blocks have more, by the steps that made some, and fewer, by those that took some out (<see cref="DocxBlocksChange.CellsAdded"/>).</summary>
-    public int CellsAdded { get; set; }
-    public int CellsRemoved { get; set; }
+    /// <summary>The table cells that came and went (<see cref="DocxBlocksChange.Cells"/>); null: not known.</summary>
+    public FastDocViewCellsMoved? Cells { get; set; }
     /// <summary>Any block may look otherwise (a style, a section): the document is drawn again.</summary>
     public bool IsWhole { get; set; }
     /// <summary>The blocks really changed, [first, last] pairs; null: the whole range.</summary>
@@ -739,8 +738,16 @@ public sealed class FastDocViewBlocksChange
         Renumbered = change.Renumbered is { } lists ? Array.ConvertAll(lists, one => new FastDocViewListRenumbered { List = one.List, Levels = one.Levels, First = one.First, End = one.End }) : null,
         NotesFrom = change.NotesFrom, Counted = change.Counted is { } counted ? new FastDocViewBlockSpan { First = counted.First, End = counted.End } : null,
         RenumbersFrom = change.RenumbersFrom, IsReadElsewhere = change.IsReadElsewhere,
-        IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks, CellsAdded = change.CellsAdded, CellsRemoved = change.CellsRemoved,
+        IsWhole = change.IsWhole, ChangedBlocks = change.ChangedBlocks, Cells = change.Cells is { } cells ? new FastDocViewCellsMoved { Added = cells.Added, Removed = cells.Removed } : null,
     };
+}
+
+/// <summary>Table cells that came and went by a change, each counted for itself (<see cref="DocxCellsMoved"/>).</summary>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed class FastDocViewCellsMoved
+{
+    public int Added { get; set; }
+    public int Removed { get; set; }
 }
 
 /// <summary>Blocks [First, End).</summary>

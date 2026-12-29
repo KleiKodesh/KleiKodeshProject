@@ -6228,6 +6228,8 @@ export function useFastDocViewEditor(options: {
     findSelection,
     isSelectionFound: () => isSelectionFound,
     userMovedCaret,
+    /** Counts the user's own moves of the caret or the selection. */
+    userMoves: () => caretMoves,
     /** Inputs queued and not done yet (the live test's proof that a race was raced). */
     pendingInputs: () => pendingInputs,
     keysViaModel: () => keysViaModel,
