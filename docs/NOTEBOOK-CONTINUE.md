@@ -42,7 +42,20 @@ As said: "finish all what [you are] working on now but don't start working on ne
 - Bugs go on: typing while an undo waits, an input method's word beside a box, cells over several rows across a page's end.
 - Waiting for the user's word: the Layout tab, body control, tables laid out page by page, the older Word modes, headers in a copy, steps 17-20.
 
-## State of Monday 2026-12-28, 12:00 Jerusalem (wins over everything below, the steps too)
+## State of Tuesday 2026-12-29, 03:30 Jerusalem (wins over the state of Monday and all below)
+Landed since: typing's place, headers and footers, objects through the page, cell selection, section after notes, order of marks, caret places,
+an input method's word beside a box, page-ends (FDV a61fac03, app 8b3c256c2). branch-check on master d2d7eb239 green. PAGED_LAYOUT_VERSION 54, journal 20.
+In work, a cloud session each; every tip has its open findings, none may land as it is:
+1. Command speed: app and FDV wip/command-speed-5, scroller c22e5a66. All of master merged in; its Linux live list and a review of the meeting with caret
+   places run. Then Windows live, save + fidelity in Word, golden, page-checks, the long command-speed-* runs beside Monaco. After it: wip/typing-while-undo.
+2. Text beside objects: FDV wip/text-beside (version 55). Five findings of its review: words twice in columns beside an object and with an object higher than its
+   column; a line lost with tabs; text drawn on two pictures that do not fit side by side; an edit in columns with notes. Then golden, 931 in both browsers.
+3. Find in selected cells + copy for Word: app and FDV wip/copy-for-word. Replace All could change cells not selected (an ended scope came back, a split cell);
+   the copy 5 times slower at 80,000 paragraphs; David pasted as Arial (the user's lead: Word's two sets, Latin and Hebrew, of font, size, bold, italic).
+Bug pieces after or beside them: wip/row-spans (cells over rows, tables in two columns, exact-height rows; version 56), wip/table-bugs.
+Run branch-check on the APP side BEFORE a landing too: page-ends broke 4 unit tests with a stand-in measurer.
+
+## State of Monday 2026-12-28, 12:00 Jerusalem (older; the rules in it stand)
 On master: the Pages view (B), with its golden files recorded anew; C's first parts; D, Replace All over line ends, in two speed steps; G; missing list definitions;
 text put at a paragraph's end. Old item "document 1 stops partway / its cut table of contents" and "Letters found on no page" (below): cured with B.
 Letters on no page in the corpus: 4,246 before, 2,723 now; drawn twice 4,539, now 184 (FDV test-data/paged-golden/letters.txt has each document).
