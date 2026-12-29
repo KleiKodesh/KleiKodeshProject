@@ -27,6 +27,16 @@ reported at every stage. Whoever works updates this file at the end of each stag
 4. The audits: 28 issues (#78 to #105), each with its own session where the user discusses and decides; table at the end of
    `search-engine-audits.md`. The coordinator reviews and lands what they push to `wip/issue-<n>`. Still to discuss here: the two slower regexes of row 7.
 
+5. Issue [#106](https://github.com/Otzaria/SeforimSearchEngine/issues/106) (31 bugs from an Otzaria member, 2026-12-29): items 2-10 and 13-24 LANDED, engine `master`
+   f567a929 (tantivy `main` b6f9d869), answered in Hebrew. The same tree was green in push-checks (52509264876); speed run 52508343103 against
+   c9087ce3: same hits, no slowdown, first phrase search after opening 20 -> 21 ms. Not released, the Kitvei HaKodesh pin not moved.
+   - The user accepted (2026-12-29): 5 ranks as without the scope, 7 lists user documents, 27 stays.
+   - Waits for the user: 1 ("most words" only inside one line, as 7.6.2?), 25 and 26 (speed), 11, 12, 28-31 (semantic library: may we change it?).
+   - Known gap: a C# search begun before an update's repack ends and resumed after it can skip or repeat a hit. The full answer is the
+     order stamp in `FtsStreamChunk`, sent back to `StreamSearch`: a public API change, to discuss.
+   - Kitvei HaKodesh has its own copies of the C# coordinator classes: whether it has bugs 16-22 is not checked.
+   - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
+
 ## Where the code is
 Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:
 take nothing from them. Trap that happened: a patch of a branch that left an older master takes newer lines back; compare
