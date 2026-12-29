@@ -15,7 +15,8 @@
  *   start -> home search box on screen -> type a book name -> first result -> click it -> its lines on screen
  *   -> open the commentary panel, click a line -> its commentaries on screen; and full-text searches: Enter -> first result.
  * startup = files already in Windows' cache; cold = the cache emptied first (like after a reboot, cold-disk.ps1);
- * onecore = the app held to one processor core (a weak computer); trial = no wait for the indexes, only to see that the steps work. Each launch starts from the same saved profile.
+ * onecore = the app held to one processor core (a weak computer); trial = no wait for the indexes, only to see that the steps work;
+ * openparts = what the time of opening a book is made of: the service calls and files read, then (separate starts, slower) a processor profile. Each launch starts from the same saved profile.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -249,10 +250,62 @@ async function shot(run, step) {
     await page.screenshot(path.join(work, 'shots', `${name}-${i++}.png`)).catch(() => {})
 }
 
+/** Notes every service call, file read and long task of the page from here on. */
+const notePageWork = () => {
+  if (window.__work) return
+  const work = (window.__work = { calls: [], tasks: [] })
+  new PerformanceObserver((l) => { for (const e of l.getEntries()) work.tasks.push([performance.timeOrigin + e.startTime, e.duration]) }).observe({ entryTypes: ['longtask'] })
+  const real = window.fetch
+  window.fetch = async function (url, init) {
+    let bytes = init?.body
+    if (ArrayBuffer.isView(bytes)) bytes = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    const text = typeof bytes === 'string' ? bytes : bytes instanceof ArrayBuffer ? new TextDecoder('latin1').decode(bytes.slice(0, 200)) : ''
+    const call = { name: (text.match(/[a-z][A-Za-z]{4,}/g) ?? []).slice(0, 2).join(' ') || String(url?.url ?? url).slice(0, 60), from: Date.now(), to: null, size: null }
+    work.calls.push(call)
+    const res = await real.apply(this, arguments)
+    call.to = Date.now()
+    void res.clone().arrayBuffer().then((b) => { call.size = b.byteLength; call.read = Date.now() }, () => {})
+    return res
+  }
+}
+/** Prints what the pages did between the click and the text (and a second after). */
+async function printOpenParts(run, clickedAt, shownAt) {
+  for (const page of await pagesOf(run)) {
+    const work = await page.evaluate((from) => ({
+      ...window.__work,
+      files: performance.getEntriesByType('resource').map((e) => [e.name.split('/').pop().slice(0, 50), performance.timeOrigin + e.startTime, e.duration, e.decodedBodySize]).filter((e) => e[1] >= from && /[.](js|css|woff2?|ttf)/.test(e[0])),
+    }), clickedAt).catch(() => null)
+    if (!work?.calls) continue
+    const at = (t) => (t == null ? '-' : Math.round(t - clickedAt))
+    for (const c of work.calls) if (c.from >= clickedAt) log(`  PART ${run.side.name} | call ${c.name} | ${at(c.from)} -> ${at(c.read ?? c.to)} ms | ${c.size} bytes${c.from > shownAt ? ' | after the text' : ''}`)
+    for (const f of work.files) log(`  PART ${run.side.name} | file ${f[0]} | ${at(f[1])} -> ${at(f[1] + f[2])} ms | ${f[3]} bytes`)
+    for (const [start, ms] of work.tasks) if (start + ms >= clickedAt) log(`  PART ${run.side.name} | long task | ${at(start)} -> ${at(start + ms)} ms`)
+  }
+}
+/** Prints the functions that kept the processor busy between the click and the text. */
+function printProfile(run, profile, untilMs) {
+  const nodes = new Map(profile.nodes.map((n) => [n.id, { ...n, self: 0 }]))
+  const parent = new Map(profile.nodes.flatMap((n) => (n.children ?? []).map((c) => [c, n.id])))
+  const name = (n) => `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.url.split('/').pop()}:${n.callFrame.lineNumber + 1}:${n.callFrame.columnNumber + 1}`
+  const self = new Map(), total = new Map()
+  let t = profile.startTime
+  profile.samples.forEach((id, i) => {
+    t += profile.timeDeltas[i]
+    const ms = (profile.timeDeltas[i + 1] ?? 0) / 1000
+    if ((t - profile.startTime) / 1000 > untilMs) return
+    self.set(name(nodes.get(id)), (self.get(name(nodes.get(id))) ?? 0) + ms)
+    const seen = new Set()
+    for (let n = id; n != null; n = parent.get(n)) seen.add(name(nodes.get(n)))
+    for (const k of seen) total.set(k, (total.get(k) ?? 0) + ms)
+  })
+  for (const [what, map, count] of [['self', self, 20], ['with its calls', total, 45]])
+    for (const [k, ms] of [...map].sort((a, b) => b[1] - a[1]).slice(0, count)) log(`  PROFILE ${run.side.name} | ${what} | ${ms.toFixed(1)} ms | ${k}`)
+}
+
 /** One whole visit: start, find a book, open it, its commentaries. */
-async function visit(side, mode, title) {
+async function visit(side, mode, title, isProfiled = false) {
   const run = await launch(side, mode)
-  const label = { startup: '', cold: 'cold disk: ', onecore: 'one core: ' }[mode]
+  const label = { startup: '', cold: 'cold disk: ', onecore: 'one core: ', openparts: isProfiled ? 'profiled: ' : 'open parts: ' }[mode]
   try {
     const box = await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 })
     // The current release keeps a splash or picture of the last session over the window until its page says kh:contentReady.
@@ -287,6 +340,12 @@ async function visit(side, mode, title) {
     record(label + 'home search a few seconds later: first key -> the book in the results', side, bookRow.at - again.firstKey)
     await sleep(2500)
 
+    if (mode === 'openparts') {
+      for (const page of await pagesOf(run)) {
+        await page.evaluate(notePageWork).catch(() => {})
+        if (isProfiled) { await page.send('Profiler.enable'); await page.send('Profiler.setSamplingInterval', { interval: 500 }); await page.send('Profiler.start'); page.profiledFrom = Date.now() }
+      }
+    }
     const clicked = await anyPage(run, ([rowSel, titleSel, wanted]) => {
       const rows = [...document.querySelectorAll(rowSel)].filter((e) => e.offsetParent)
       const row = rows.find((r) => r.querySelector(titleSel)?.textContent.trim() === wanted)
@@ -298,6 +357,12 @@ async function visit(side, mode, title) {
     if (!clicked) throw new Error(`no result titled ${title}`)
     const lines = await waitShown(run, BOOK_LINE)
     record(label + 'open a book -> its text on screen', side, lines.at - clicked.value)
+    if (mode === 'openparts') {
+      if (isProfiled) {
+        for (const page of await pagesOf(run)) if (page.profiledFrom) printProfile(run, (await page.send('Profiler.stop')).profile, lines.at - page.profiledFrom)
+      } else { await sleep(1000); await printOpenParts(run, clicked.value, lines.at) }
+      return
+    }
     await sleep(1500)
     await shot(run, 'book')
 
@@ -442,6 +507,10 @@ try {
   for (const mode of ['startup', 'cold', 'onecore']) {
     if (!phases.has(mode)) continue
     for (let r = 0; r < rounds; r++) for (const side of turn(r)) await attempt(`${mode} round ${r} ${side.name}`, () => visit(side, mode, BOOKS[r % BOOKS.length]))
+  }
+  if (phases.has('openparts')) for (let r = 0; r < rounds; r++) for (const side of turn(r)) {
+    await attempt(`openparts round ${r} ${side.name}`, () => visit(side, 'openparts', BOOKS[r % BOOKS.length]))
+    await attempt(`openparts profiled round ${r} ${side.name}`, () => visit(side, 'openparts', BOOKS[r % BOOKS.length], true))
   }
   if (phases.has('search')) for (let r = 0; r < Math.min(rounds, 3); r++) for (const side of turn(r)) await attempt(`search round ${r} ${side.name}`, () => searches(side))
 } catch (e) {
