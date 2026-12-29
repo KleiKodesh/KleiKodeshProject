@@ -73,9 +73,15 @@ function mirror(from, to) {
   if (r.status >= 8) throw new Error(`robocopy ${from}: ${r.stdout}`)
 }
 function pointBooksAt(side) {
-  if (fs.lstatSync(BOOKS_LINK, { throwIfNoEntry: false })) fs.rmdirSync(BOOKS_LINK)
-  fs.mkdirSync(path.dirname(BOOKS_LINK), { recursive: true })
-  fs.symlinkSync(side.books, BOOKS_LINK, 'junction')
+  // The current release keeps the full-text index of Otzaria's library in Otzaria's own index folder, beside the books:
+  // one per side, or two sides with different libraries rebuild it over each other at every start.
+  const index = path.join(work, side.name, 'otzaria-index')
+  fs.mkdirSync(index, { recursive: true })
+  for (const [link, target] of [[BOOKS_LINK, side.books], [path.join(path.dirname(BOOKS_LINK), 'index'), index]]) {
+    if (fs.lstatSync(link, { throwIfNoEntry: false })) fs.rmdirSync(link)
+    fs.mkdirSync(path.dirname(link), { recursive: true })
+    fs.symlinkSync(target, link, 'junction')
+  }
 }
 function coldDisk() {
   const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'cold-disk.ps1')], { encoding: 'utf8' })
@@ -381,19 +387,7 @@ async function prepare(side) {
   }
   await shot(run, 'first-run')
   if (!phases.has('trial')) { // a trial of the steps: its numbers are taken while the indexes are built
-    // The current release builds its full-text index only from the first full-text search on: start it on every side.
-    if (phases.has('search')) {
-      detach(run)
-      run = await launch(side, 'startup', false)
-      const box = await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 })
-      await sleep(5000)
-      await typeInto(box.page, HOME_BOX, FTS_QUERIES[0])
-      await sleep(1500)
-      await pressEnter(box.page, HOME_BOX)
-      await sleep(15_000)
-      await shot(run, 'index-build')
-    }
-    // Done = the app's processes stay idle for 90 s.
+    // Both releases build their indexes by themselves; done = the app's processes stay idle for 90 s.
     const started = Date.now()
     let idle = 0, last = cpuSeconds(side)
     while (idle < 9) {
@@ -417,6 +411,18 @@ async function prepare(side) {
     if (i === 0) { run = await launch(side, 'startup', false); await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 }); await sleep(20_000); await shot(run, 'home') }
   }
   mirror(profileOf(side), savedProfileOf(side))
+  if (phases.has('trial')) return
+  // A search in a new start answers: the index is whole, and no later start builds it in the background.
+  run = await launch(side)
+  try {
+    const box = await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 })
+    await sleep(5000)
+    await typeInto(box.page, HOME_BOX, FTS_QUERIES[0])
+    await sleep(1500)
+    await pressEnter(box.page, HOME_BOX)
+    await waitShown(run, RESULT, { timeoutMs: 60_000 })
+    await sleep(3000)
+  } finally { await shot(run, 'index-check'); close(run) }
 }
 
 const sorted = (a) => [...a].sort((x, y) => x - y)
