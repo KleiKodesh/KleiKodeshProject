@@ -1,6 +1,5 @@
 using DocDesignTaskPane.Helpers;
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace DocDesignTaskPane.HebrewNumbering
@@ -11,7 +10,7 @@ namespace DocDesignTaskPane.HebrewNumbering
     /// Hebrew formats (\* hebrew1, \* hebrew2, Hebrew footnote and page numbers) keep working past 392
     /// and follow the chosen style. Nothing on disk or in the documents changes; it runs on Word's own
     /// threads and starts none. Research: MsWordPatch\FINDINGS.md.
-    /// 64-bit Office only (the DLL checks the exact Office build and stays inactive on any other).
+    /// The DLL checks the function's first bytes and stays inactive on an Office build it does not know.
     /// </summary>
     public static class HebrewNumberingFix
     {
@@ -25,7 +24,7 @@ namespace DocDesignTaskPane.HebrewNumbering
 
         static bool _loaded;
 
-        /// <summary>True when the patch is installed in this Word (64-bit, recognised Office build).</summary>
+        /// <summary>True when the patch is installed in this Word (recognised Office build).</summary>
         public static bool IsActive { get; private set; }
 
         /// <summary>Loads the DLL once and applies the saved settings. Never throws.</summary>
@@ -35,10 +34,7 @@ namespace DocDesignTaskPane.HebrewNumbering
             {
                 if (!_loaded)
                 {
-                    if (!Environment.Is64BitProcess) return;
-                    // CodeBase, not Location: VSTO shadow-copies add-in assemblies to a cache folder without hebnum.dll
-                    string dir = Path.GetDirectoryName(new Uri(typeof(HebrewNumberingFix).Assembly.CodeBase).LocalPath);
-                    if (LoadLibrary(Path.Combine(dir, DllName)) == IntPtr.Zero) return;
+                    if (LoadLibrary(NativeDll.PathOf(DllName)) == IntPtr.Zero) return;
                     _loaded = true;
                 }
                 Apply();

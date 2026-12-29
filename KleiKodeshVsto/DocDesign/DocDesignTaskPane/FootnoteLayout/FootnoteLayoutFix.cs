@@ -1,6 +1,5 @@
 using DocDesignTaskPane.Helpers;
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace DocDesignTaskPane.FootnoteLayout
@@ -10,7 +9,7 @@ namespace DocDesignTaskPane.FootnoteLayout
     /// Word fixes the gap between footnote columns at 0.5"; the DLL hooks Word's footnote column callback
     /// (WWLIB!FserrGetFootnoteColumnInfo) in memory only and sets the chosen gap, keeping the total width.
     /// Nothing on disk or in the documents changes; it starts no thread. Research: MsWordPatch\FINDINGS.md, case 2.
-    /// 64-bit Word only (the DLL finds the function by its exact bytes and stays inactive on any other build).
+    /// The DLL finds the function by its bytes and stays inactive on a Word build it does not know.
     /// </summary>
     public static class FootnoteLayoutFix
     {
@@ -24,7 +23,7 @@ namespace DocDesignTaskPane.FootnoteLayout
 
         static bool _loaded;
 
-        /// <summary>True when the column gap hook is installed in this Word (64-bit, recognised Word build).</summary>
+        /// <summary>True when the column gap hook is installed in this Word (recognised Word build).</summary>
         public static bool IsActive { get; private set; }
 
         /// <summary>True when the run-in hook is installed (see <see cref="RunInFootnotes"/>). It acts only on
@@ -38,10 +37,7 @@ namespace DocDesignTaskPane.FootnoteLayout
             {
                 if (!_loaded)
                 {
-                    if (!Environment.Is64BitProcess) return;
-                    // CodeBase, not Location: VSTO shadow-copies add-in assemblies to a cache folder without ftnlay.dll
-                    string dir = Path.GetDirectoryName(new Uri(typeof(FootnoteLayoutFix).Assembly.CodeBase).LocalPath);
-                    if (LoadLibrary(Path.Combine(dir, DllName)) == IntPtr.Zero) return;
+                    if (LoadLibrary(NativeDll.PathOf(DllName)) == IntPtr.Zero) return;
                     _loaded = true;
                 }
                 Apply();

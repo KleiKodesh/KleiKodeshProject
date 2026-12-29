@@ -81,6 +81,13 @@
     <Compile Include="Columns\ColumnsViewModel.cs" />
     <Compile Include="Columns\SnapColumns.cs" />
     <!-- Helpers -->
+    <Compile Include="Helpers\NativeDll.cs" />
+    <Content Include="Native32\x86\*.dll">
+      <Link>x86\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="Native32\hook32.h" />
+    <None Include="Native32\build32.cmd" />
     <Compile Include="Helpers\RangePageData.cs" />
     <Compile Include="Helpers\ScreenFreeze.cs" />
     <Compile Include="Helpers\UndoRecord.cs" />

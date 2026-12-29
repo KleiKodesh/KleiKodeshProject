@@ -1,6 +1,5 @@
 ﻿using DocDesignTaskPane.Helpers;
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace DocDesignTaskPane.CenterLastLinePatch
@@ -10,7 +9,7 @@ namespace DocDesignTaskPane.CenterLastLinePatch
     /// (WWLIB!LserrFGetLastLineJustification) in memory so a Distribute paragraph's last line is centered
     /// instead of stretched. No text or tabs are added to the document. Research: MsWordPatch\FINDINGS.md (case 3).
     /// Only shows on a Word where this add-in runs; elsewhere such paragraphs look plain Distribute.
-    /// 64-bit Office only; the DLL checks the exact Word build and stays inactive on any other.
+    /// The DLL finds the function by its bytes and stays inactive on a Word build it does not know.
     /// </summary>
     public static class CenterLastLineFix
     {
@@ -46,10 +45,8 @@ namespace DocDesignTaskPane.CenterLastLinePatch
                 bool on = Mode == ModeClean;
                 if (!_loaded)
                 {
-                    if (!on || !Environment.Is64BitProcess) { IsActive = false; return; }
-                    // CodeBase, not Location: VSTO shadow-copies add-in assemblies to a folder without the DLL
-                    string dir = Path.GetDirectoryName(new Uri(typeof(CenterLastLineFix).Assembly.CodeBase).LocalPath);
-                    if (LoadLibrary(Path.Combine(dir, DllName)) == IntPtr.Zero) return;
+                    if (!on) { IsActive = false; return; }
+                    if (LoadLibrary(NativeDll.PathOf(DllName)) == IntPtr.Zero) return;
                     _loaded = true;
                 }
                 IsSupported = CenterLastConfigure(on ? 1 : 0) != 0;
