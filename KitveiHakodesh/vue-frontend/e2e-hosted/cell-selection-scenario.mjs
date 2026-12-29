@@ -60,7 +60,7 @@ function writeDocument(file, body) {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${type}.styles+xml"/></Types>`,
     '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-    'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style></w:styles>`,
+    'word/styles.xml': `${head}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:customStyle="1" w:styleId="Mine"><w:name w:val="Mine"/><w:basedOn w:val="Normal"/><w:qFormat/></w:style></w:styles>`,
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   })
 }
@@ -572,6 +572,25 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await where.keyboard.press('Shift+ArrowDown')
       await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
       await back(plain)
+    }
+    // a style of the user's own renamed, then deleted, from its menu: the cells selected still, for the format after it and the keys that go on with them
+    const tile = (name) => where.locator('[data-test="ribbon-style"]').filter({ hasText: name }).first()
+    const STYLE = { renamed: async () => { await tile('Mine').click({ button: 'right' }); await where.locator('.context-menu .context-menu-item').nth(1).click(); await where.locator('[data-test="style-name"]').fill('Yours'); await where.keyboard.press('Enter') },
+      deleted: async () => { await tile('Mine').click({ button: 'right' }); await where.locator('.context-menu .context-menu-item').nth(2).click() } }
+    for (const [name, change] of Object.entries(STYLE)) for (const [way, chosen] of Object.entries(WAYS)) {
+      const what = { style: name, over: way }
+      count++
+      await select(chosen)
+      await change()
+      await waitFor(`the style ${name}`, async () => (await tile('Mine').count()) === 0, 10_000, 30)
+      await comes({ ...what, when: 'selected' }, marked, 'abcd efgh mnop qrst')
+      await where.keyboard.press('Control+b')
+      await comes({ ...what, when: 'formatted' }, text, '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij')
+      await where.keyboard.press('Shift+ArrowDown')
+      await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
+      await back(plain)
+      await where.keyboard.press('Control+z')
+      await waitFor(`the style ${name}, taken back`, async () => (await tile('Mine').count()) > 0, 10_000, 30)
     }
     /** The next `edit` is refused, once the letters behind it are typed (typed after it is told, they go over what is selected still, as any). */
     const refuse = (edit) => page.evaluate((edit) => { const typed = new Promise((go) => { window.__cellsTyped = go }); window.__fdvEditGate = async (action) => { if (action.action !== edit) return; window.__fdvEditGate = undefined; await typed; throw Object.assign(new Error('refused by the test'), { refused: true }) } }, edit)
