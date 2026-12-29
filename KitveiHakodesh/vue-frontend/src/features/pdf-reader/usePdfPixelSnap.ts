@@ -65,7 +65,8 @@ export function usePdfPixelSnap(container: Ref<HTMLElement | null>, eventBus: Ev
     const scrollX = (rtl ? el.scrollWidth - el.clientWidth : 0) + el.scrollLeft
     const paintFix = rtl ? (Math.round(scrollX * dpr) - scrollX * dpr) / dpr : 0
     for (const page of el.querySelectorAll<HTMLElement>('.pdfViewer .page')) {
-      const target = page.querySelector<HTMLElement>('.canvasWrapper') ?? page
+      const canvasWrapper = page.querySelector<HTMLElement>('.canvasWrapper')
+      const target = canvasWrapper ?? page
       const oldX = parseFloat(page.style.left) || 0
       const oldY = parseFloat(page.style.top) || 0
       const oldFix = parseFloat(page.style.getPropertyValue('--kk-snap-fix-x')) || 0
@@ -73,8 +74,12 @@ export function usePdfPixelSnap(container: Ref<HTMLElement | null>, eventBus: Ev
       // Only pages on screen or near it: the rest are aligned when scrolling brings them close.
       if (!rect.width || rect.bottom < view.top - view.height || rect.top > view.bottom + view.height) continue
       // Layout positions are whole 1/64ths of a pixel; the transform is not (and reads back inexactly).
-      const x = offsetFor(Math.round((rect.left - oldX - oldFix) * 64) / 64, dpr, step)
-      const y = offsetFor(rect.top - oldY + el.scrollTop, dpr, step)
+      // A page not drawn yet is aligned by where its canvas will be, inside the border: else it moves again once drawn.
+      const border = canvasWrapper ? null : hostWindow.getComputedStyle(page)
+      const borderX = border ? parseFloat(border.borderLeftWidth) || 0 : 0
+      const borderY = border ? parseFloat(border.borderTopWidth) || 0 : 0
+      const x = offsetFor(Math.round((rect.left + borderX - oldX - oldFix) * 64) / 64, dpr, step)
+      const y = offsetFor(rect.top + borderY - oldY + el.scrollTop, dpr, step)
       if (paintFix !== oldFix) {
         page.style.setProperty('--kk-snap-fix-x', paintFix ? `${paintFix}px` : '')
         page.classList.toggle('kk-snap-fix', !!paintFix)
@@ -122,4 +127,7 @@ export function usePdfPixelSnap(container: Ref<HTMLElement | null>, eventBus: Ev
     dprQuery?.removeEventListener('change', onDprChange)
     if (frame) hostWindow.cancelAnimationFrame(frame)
   })
+
+  /** Aligns the pages on screen now: before a saved place is set, which counts from where the page then sits. */
+  return { snapNow: snap }
 }

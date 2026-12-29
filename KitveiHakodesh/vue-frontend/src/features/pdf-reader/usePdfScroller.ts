@@ -1,5 +1,6 @@
-import { onBeforeUnmount, ref, shallowRef, type Ref } from 'vue'
-import { AnnotationLayer, GlobalWorkerOptions, PDFWorker, PasswordResponses, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
+import { useTimeoutFn } from '@vueuse/core'
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { AnnotationLayer, GlobalWorkerOptions, PDFWorker, PasswordResponses, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PDFPageProxy, type PDFStartDocument } from 'pdfjs-dist'
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFScriptingManager, PDFViewer, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { classifyPdfLoadError, reportPdfLoadFailure, type PdfLoadFailure } from './pdfLoadErrors'
 import { createPdfJumpHistory } from './pdfJumpHistory'
@@ -12,7 +13,8 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { usePdfPixelSnap } from './usePdfPixelSnap'
 import { usePdfScrollbarWidth } from './usePdfScrollbarWidth'
 import { usePdfPageMemory } from './usePdfPageMemory'
-import { usePdfViewHistory, type StoredView } from './usePdfViewHistory'
+import { forgetStartPages, readFileStamp, readStartPages, saveStartPages, type StartZoom } from './pdfStartPages'
+import { usePdfViewHistory, type PdfPlace, type StoredView } from './usePdfViewHistory'
 import { RANGE_CHUNK_BYTES, rangeTransportFor, type PdfRangeTransport } from './pdfRangeTransport'
 import { PDF_RESOURCES_URL } from './pdfResources'
 import { hostDiagLog } from '@/webview-host/hostDiagLog'
@@ -74,6 +76,12 @@ export type ScalePreset = (typeof SCALE_PRESETS)[number]
 export const MIN_SCALE = 0.25
 export const MAX_SCALE = 5
 const SCALE_STEP = 1.1
+/** The reader stands still for this long: what is on screen is kept for the next start of the app. */
+const KEEP_REST_MS = 2000
+/** How long an open document waits for its saved start pages. */
+const START_WAIT_MS = 1000
+/** How long an open waits for the file's saved place before it shows the file from its start. */
+const PLACE_WAIT_MS = 1000
 
 export { ScrollMode, SpreadMode }
 
@@ -90,18 +98,29 @@ export interface ViewState {
   spreadMode: number
 }
 
+/** What the toolbar shows of the place: page, page count, page label, zoom. */
+export interface ToolbarPlace {
+  pageNumber: number
+  pageCount: number
+  pageLabel: string | null
+  scale: number
+  preset: ScalePreset | null
+}
+/** The toolbar's last place of each file opened in this session, by its address (the host's token for the open file). */
+const lastToolbarPlaces = new Map<string, ToolbarPlace>()
+
 /**
  * The PDF.js headless scroller (PDFViewer + EventBus), mounted in our own element.
  * No PDF.js UI: every toolbar, find bar and panel is ours and talks to it only through this.
  */
-export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
+export function usePdfScroller(container: Ref<HTMLDivElement | null>, filePath: () => string | null) {
   const eventBus = new EventBus()
   // External links get target=_blank (never this page; usePdfExternalLinks sends them to the
   // system browser); link / outline jumps keep the reader's zoom.
   const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK, ignoreDestinationZoom: true })
   const findController = new PDFFindController({ eventBus, linkService })
   // Page canvases on whole screen pixels: no browser resampling, text as sharp as drawn.
-  usePdfPixelSnap(container, eventBus)
+  const { snapNow } = usePdfPixelSnap(container, eventBus)
   usePdfScrollbarWidth(container, eventBus)
   /** Signature and comment managers for PDF.js's editors (dialogs: PdfEditDialogs.vue). */
   const editManagers = createPdfEditManagers(eventBus)
@@ -145,10 +164,41 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   /** Back / forward between the places jumps left (pdfJumpHistory). */
   const jumpHistory = createPdfJumpHistory(eventBus, viewer)
   // Drawn pages kept: 3; idle cleanup after 5 s; a jump cancels draws left behind (the old viewer's tuning).
-  const pageMemory = usePdfPageMemory(container, eventBus, viewer, pdfDocument)
+  const pageMemory = usePdfPageMemory(container, eventBus, viewer, pdfDocument, () => startDocument?.releasePictures())
   linkService.setHistory(jumpHistory.linkHistory)
   /** Each PDF reopens at its last place, zoom, rotation, modes and side panel (PDF.js's ViewHistory). */
-  const viewHistory = usePdfViewHistory(container, eventBus, linkService)
+  const viewHistory = usePdfViewHistory(container, eventBus)
+  /** The saved pages the viewer started on (pdfStartPages), while they stand for the document. */
+  let startDocument: PDFStartDocument | null = null
+  /** The stamp of the file those pages were of (pdfStartPages). */
+  let startStamp = ''
+  /** True from an open that can start on saved pages, unless there turn out to be none: no loading bar. */
+  const startsOnSaved = ref(false)
+  function endStart() {
+    startDocument?.destroy()
+    startDocument = null
+    startsOnSaved.value = false
+  }
+  function keepStartPages(resting = false) {
+    const doc = startDocument?.document ?? pdfDocument.value
+    // Never of a protected document: its pages would lie readable on disk.
+    // Saved pages kept again before the file is open: whether they are still right is not known yet.
+    const stamp = pdfDocument.value ? fileStamp : startStamp
+    if (viewer.value && doc && file && stamp != null && !openedPassword) saveStartPages(file, stamp, viewer.value, doc, resting)
+  }
+  /** What was on screen when it was last kept while open. */
+  let keptView = ''
+  /** The reader rests: kept now too, as a closed or reloaded app leaves no time to do it. */
+  function keepStartPagesWhileOpen() {
+    const v = viewer.value
+    if (!v || fileStamp == null) return
+    const view = [file, fileStamp, rotation.value, ...[...v.visiblePageNumbers].map((n) => `${n}:${v.getPageView(n - 1)?.canvas?.width}`)].join('|')
+    if (view === keptView) return
+    keptView = view
+    keepStartPages(true)
+  }
+  const { start: keepStartPagesSoon } = useTimeoutFn(keepStartPagesWhileOpen, KEEP_REST_MS, { immediate: false })
+  for (const name of ['updateviewarea', 'pagerendered']) eventBus.on(name, () => keepStartPagesSoon())
   eventBus.on('pagerendered', () => (loading.value = false))
 
   eventBus.on('pagechanging', (e: { pageNumber: number }) => (pageNumber.value = e.pageNumber))
@@ -156,7 +206,11 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     scale.value = e.scale
     preset.value = (SCALE_PRESETS as readonly string[]).includes(e.presetValue ?? '') ? (e.presetValue as ScalePreset) : null
   })
-  eventBus.on('rotationchanging', (e: { pagesRotation: number }) => (rotation.value = e.pagesRotation))
+  eventBus.on('rotationchanging', (e: { pagesRotation: number; pageNumber: number }) => {
+    rotation.value = e.pagesRotation
+    // As PDF.js's app (onRotationChanging): the turned pages have other heights, so the view would land on another page.
+    if (viewer.value) viewer.value.currentPageNumber = e.pageNumber
+  })
   eventBus.on('scrollmodechanged', (e: { mode: number }) => {
     scrollMode.value = e.mode
     applyHorizontalDirection()
@@ -208,6 +262,36 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     }
   }
 
+  /**
+   * Shows a saved place; the caller draws it (`update()`). PDFViewer draws at each step (zoom, turn, modes) the page shown
+   * at that moment, which would be page 1 or a page the turn moved into view, and the reader's page would wait behind it.
+   * So zoom and turn do not draw here (`defaultRenderingQueue` off, as for an app that draws by itself), and the modes,
+   * which always draw, come last: they go to the current page first (_updateScrollMode, _updateSpreadMode). The pages are aligned to the
+   * screen's pixels before the place is set, as they were when it was saved: else it moves a little on every reopen.
+   */
+  function setPlace(v: PDFViewer, place: PdfPlace, zoom?: StartZoom) {
+    const page = Math.min(Math.max(1, place.pageNumber), v.pagesCount)
+    const draws = v.defaultRenderingQueue
+    v.defaultRenderingQueue = false
+    try {
+      v.currentPageNumber = page
+      v.currentScaleValue = place.scaleValue
+      if (place.rotation != null) v.pagesRotation = place.rotation
+      if (place.scrollMode != null) v.scrollMode = place.scrollMode
+      if (place.spreadMode != null) v.spreadMode = place.spreadMode
+      // After the turn and the modes: they compute the preset anew.
+      if (zoom && zoom.scaleValue === place.scaleValue && zoom.width === v.container.clientWidth && zoom.height === v.container.clientHeight) {
+        v.restorePresetScale(zoom.scaleValue, zoom.scale)
+      }
+      v.currentPageNumber = page
+    } finally {
+      v.defaultRenderingQueue = draws
+    }
+    if (place.top == null) return
+    snapNow()
+    v.scrollPageIntoView({ pageNumber: page, destArray: [null, { name: 'XYZ' }, place.left ?? null, place.top, null], allowNegativeOffset: true })
+  }
+
   /** Bumped by each open: a late result or failure of an earlier open is ignored. */
   let openGeneration = 0
   /** How far each step of an open (step() names) brings the loading bar, up to the first drawn page. */
@@ -232,12 +316,15 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   let openedPassword: string | null = null
   async function open(source: string | Uint8Array, keep?: ViewState, placeElsewhere = false) {
     viewTop = null
+    placed.value = false
     const v = ensureViewer()
     const generation = ++openGeneration
     loadError.value = null
     loadFailure.value = null
     lastOpen = { source, keep, placeElsewhere }
+    if (!keep) rememberToolbarPlace()
     if (typeof source === 'string') address = source
+    reopening.value = keep || placeElsewhere ? null : (lastToolbarPlaces.get(addressKey() ?? '') ?? null)
     if (!keep) jumpHistory.reset()
     passwordRequest.value?.cancel()
     loading.value = true
@@ -310,10 +397,77 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     try {
       // Another file in this view: the old document is detached before it is destroyed (as on unmount). A reopen in
       // place (keep, after a save) keeps showing it until the new one replaces it, so it is not detached.
-      if (loadingTask && !keep && pdfDocument.value) {
+      if (!keep && (pdfDocument.value || startDocument)) {
+        keepStartPages()
         v.setDocument(null as never)
         linkService.setDocument(null)
+        pdfDocument.value = null
       }
+      // The viewer starts on what was kept of the file, while the file itself is being opened.
+      // A document made of bytes (page edits) is not the file on disk: nothing is kept of it.
+      file = typeof source === 'string' ? (filePath() ?? addressKey() ?? null) : null
+      const saved = !keep && !placeElsewhere && file ? readStartPages(file, v.container.ownerDocument) : null
+      fileStamp = null
+      const stampRead = (saved?.stamp ?? (file ? readFileStamp(file) : Promise.resolve(null))).then((stamp) => {
+        if (generation === openGeneration) fileStamp = stamp
+        return stamp
+      })
+      endStart()
+      startsOnSaved.value = !!saved
+      /** The document is open and was shown by itself: saved pages that come after that are not needed. */
+      let shownWithoutStart = false
+      const showDocument = (shown: PDFDocumentProxy, stored: StoredView | null, pages: PDFPageProxy[], { late, zoom }: { late?: Promise<StoredView | null>; zoom?: StartZoom } = {}) => {
+        eventBus.on('pagesinit', () => step('pagesinit'), { once: true })
+        eventBus.on('pagerendered', (e: { pageNumber: number }) => step('first page drawn', `page ${e.pageNumber}`), { once: true })
+        pageCount.value = shown.numPages
+        pageLabels.value = null
+        v.setDocument(shown)
+        // setDocument puts the viewer back to vertical scrolling without spreads, with no event.
+        scrollMode.value = v.scrollMode
+        spreadMode.value = v.spreadMode
+        linkService.setDocument(shown)
+        eventBus.on('pagesinit', () => {
+          if (generation !== openGeneration) return // another file was opened before this one had its pages
+          // Their real size, before the place is set.
+          for (const page of pages) v.getPageView(page.pageNumber - 1)?.setPdfPage(page)
+          if (late) {
+            // Shown from its start meanwhile; nothing is saved until the place is known.
+            v.currentScaleValue = 'page-width'
+            const shownAt = v.container.scrollTop
+            void late.then((view) => {
+              if (generation !== openGeneration) return
+              // The reader already moved on: they stay where they are.
+              if (v.container.scrollTop !== shownAt) viewHistory.markInitialViewSet()
+              else viewHistory.applyInitialView(v, view, 'page-width', (place) => setPlace(v, place), placeElsewhere)
+              v.update()
+            })
+          } else if (keep) {
+            setPlace(v, keep)
+            viewHistory.markInitialViewSet()
+          } else viewHistory.applyInitialView(v, stored, 'page-width', (place) => setPlace(v, place, zoom), placeElsewhere)
+          // As PDF.js's app after setInitialView: always update (draws, and the first save).
+          v.update()
+          pageNumber.value = v.currentPageNumber // a new document starts at page 1 with no event
+          reopening.value = null
+          placed.value = true
+          eventBus.dispatch('documentinit', { source: null })
+        }, { once: true })
+      }
+      const started = saved?.kept.then(async (kept) => {
+        const start = kept?.start
+        if (!start || shownWithoutStart || generation !== openGeneration) {
+          start?.destroy()
+          if (generation === openGeneration) startsOnSaved.value = false
+          return
+        }
+        const stored = await viewHistory.begin(start.document, address)
+        const pages = await Promise.all(start.pageNumbers.map((n) => start.document.getPage(n)))
+        if (shownWithoutStart || generation !== openGeneration) return start.destroy()
+        startDocument = start
+        startStamp = kept.stamp
+        step('started on saved pages', start.pageNumbers.join(','))
+        showDocument(start.document, stored, pages, { zoom: kept.zoom })
+      })
       void loadingTask?.destroy()
       if (!pdfWorker) pdfWorker = acquirePdfWorker()
       step('worker ready')
@@ -345,6 +499,8 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       // Protected document: ask (PdfPasswordDialog); Cancel hands PDF.js an error, as its password_prompt.js.
       loadingTask.onPassword = (updateCallback: (password: string | Error) => void, reason: number) => {
         if (generation !== openGeneration) return
+        // Protected since: pages kept of it before must not stay readable on disk.
+        if (file) forgetStartPages(file)
         let answered = false
         const answer = (value: string | Error) => {
           if (answered) return
@@ -364,20 +520,39 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
       const doc = await loadingTask.promise
       if (generation !== openGeneration) return
       step('document loaded', `${doc.numPages} pages`)
-      eventBus.on('pagesinit', () => step('pagesinit'), { once: true })
-      eventBus.on('pagerendered', (e: { pageNumber: number }) => step('first page drawn', `page ${e.pageNumber}`), { once: true })
+      // Not longer than this: the service that keeps them may still be starting with the app.
+      if (started && !startDocument) await Promise.race([started, new Promise((resolve) => setTimeout(resolve, START_WAIT_MS))])
+      if (generation !== openGeneration) return
+      if (!startDocument) shownWithoutStart = true
+      if (shownWithoutStart) startsOnSaved.value = false
+      const start = startDocument
+      const isSameFile = !start || (await stampRead) === startStamp
+      if (generation !== openGeneration) return
+      if (start && !(isSameFile && start.attach(doc))) {
+        // The file is another one now: opened as if nothing was kept.
+        endStart()
+        v.setDocument(null as never)
+      }
       rangeTransport.value = range
       openedPassword = password
+      if (!startDocument) {
+        // The service may still be starting with the app: the document does not wait for its place longer than this.
+        const place = viewHistory.begin(doc, address)
+        const notYet = Symbol('place not read yet')
+        const inTime = await Promise.race([place, new Promise<typeof notYet>((resolve) => setTimeout(() => resolve(notYet), PLACE_WAIT_MS))])
+        const stored = inTime === notYet ? null : inTime
+        if (generation !== openGeneration) return
+        const startPage = keep?.pageNumber ?? (placeElsewhere ? null : stored?.page)
+        void doc.getPage(1).catch(() => {}) // setDocument asks for it and reports a failure
+        // The reader's page itself, before the viewer has any pages: it then opens right there. Asked later, page 1 was
+        // drawn first; and the page had page 1's size until it came, so a place in it, which counts from the page's
+        // bottom, moved by the difference on every reopen.
+        const readerPage = startPage && startPage <= doc.numPages ? await doc.getPage(startPage).catch(logged('usePdfScroller: the reader\'s page')) : null
+        if (generation !== openGeneration) return
+        showDocument(doc, stored, readerPage ? [readerPage] : [], { late: inTime === notYet && !keep ? place : undefined })
+      }
       pdfDocument.value = doc
-      pageCount.value = doc.numPages
-      v.setDocument(doc)
-      // setDocument puts the viewer back to vertical scrolling without spreads, with no event.
-      scrollMode.value = v.scrollMode
-      spreadMode.value = v.spreadMode
-      linkService.setDocument(doc)
       void scriptingManager.setDocument(doc)
-      const stored = viewHistory.begin(doc, address)
-      pageLabels.value = null
       void doc.getPageLabels().then((labels) => {
         if (generation !== openGeneration || pdfDocument.value !== doc) return
         // As PDF.js's app: labels that only repeat the page numbers are ignored.
@@ -385,37 +560,17 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
         pageLabels.value = labels
         v.setPageLabels(labels)
       }).catch(logged('usePdfScroller: getPageLabels'))
-      eventBus.on('pagesinit', () => {
-        if (!keep) {
-          const show = (view: StoredView | null) => {
-            if (generation !== openGeneration) return
-            viewHistory.applyInitialView(v, view, 'page-width', placeElsewhere)
-            // As PDF.js's app after setInitialView: always update (draws, and the first save).
-            v.update()
-            eventBus.dispatch('documentinit', { source: null })
-          }
-          // Back to a tab: its place is known here, so it is set before the viewer's first update (right after this
-          // event). Set later, that update has already sent page 1 to be drawn, and the reader's page waits behind it.
-          const known = viewHistory.known()
-          if (known) show(known)
-          else void stored.then(show)
-          return
-        }
-        v.scrollMode = keep.scrollMode
-        v.spreadMode = keep.spreadMode
-        v.pagesRotation = keep.rotation
-        v.currentScaleValue = keep.scaleValue
-        const page = Math.min(Math.max(1, keep.pageNumber), doc.numPages)
-        if (keep.top == null) v.currentPageNumber = page
-        else v.scrollPageIntoView({ pageNumber: page, destArray: [null, { name: 'XYZ' }, keep.left ?? null, keep.top, null], allowNegativeOffset: true })
-        viewHistory.markInitialViewSet()
-        v.update()
-        eventBus.dispatch('documentinit', { source: null })
-      }, { once: true })
     } catch (err) {
       if (generation !== openGeneration) return
       step('FAILED', err instanceof Error ? `${err.name}: ${err.message}` : String(err))
       loading.value = false
+      if (startDocument) {
+        endStart()
+        v.setDocument(null as never)
+        linkService.setDocument(null)
+      }
+      startsOnSaved.value = false
+      reopening.value = null
       passwordRequest.value = null
       loadError.value = err instanceof Error ? err.message : String(err)
       loadFailure.value = classifyPdfLoadError(err, passwordCancelled)
@@ -424,9 +579,25 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   }
   /** The shown file's address; a reopen from bytes (a save) is still that file. */
   let address: string | null = null
+  /** What its start pages are kept by: its path, or its address when it has none (then for this session only). */
+  let file: string | null = null
+  /** That file's size and time when it was opened (null: not known yet, or no such file): what is kept is of that very file. */
+  let fileStamp: string | null = null
   /** The last open's arguments, for Retry. */
   let lastOpen: { source: string | Uint8Array; keep?: ViewState; placeElsewhere: boolean } | null = null
   const retryOpen = () => lastOpen && open(lastOpen.source, lastOpen.keep, lastOpen.placeElsewhere)
+
+  /** The shown document (or its saved pages) stands at its first place: before that a jump would be overridden by it. */
+  const placed = ref(false)
+  /** Runs an edit now, or, while saved pages stand for the file, once the file itself is open: it goes into that. */
+  function whenOpen(edit: () => void) {
+    if (pdfDocument.value) return edit()
+    const generation = openGeneration
+    const stop = watch([pdfDocument, loadFailure], ([doc]) => {
+      stop()
+      if (doc && generation === openGeneration) edit()
+    }, { flush: 'post' }) // after what starts anew with a document
+  }
 
   const goToPage = (n: number) => {
     if (viewer.value && n >= 1 && n <= pageCount.value) viewer.value.currentPageNumber = n
@@ -439,6 +610,21 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   }
   /** The label of page n (1-based): its page label when the document has them, else the number. */
   const pageLabel = (n: number) => pageLabels.value?.[n - 1] || String(n)
+  /** The file's last toolbar place while it opens again (back to its tab): else the toolbar shows page 1 at 100 % first. */
+  const reopening = shallowRef<ToolbarPlace | null>(null)
+  const toolbarPlace = computed<ToolbarPlace>(() => reopening.value ?? {
+    pageNumber: pageNumber.value,
+    pageCount: pageCount.value,
+    pageLabel: pageLabels.value ? pageLabel(pageNumber.value) : null,
+    scale: scale.value,
+    preset: preset.value,
+  })
+  /** The address without the reload mark a save adds (?kk-saved=). */
+  const addressKey = () => address?.split('?')[0]
+  function rememberToolbarPlace() {
+    const key = addressKey()
+    if (key && pdfDocument.value && !reopening.value) lastToolbarPlaces.set(key, toolbarPlace.value)
+  }
   /** Go to a typed page: a page label first (as PDF.js's page box), else a page number. False when neither fits. */
   function goToPageLabel(text: string): boolean {
     const typed = text.trim()
@@ -502,6 +688,8 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
 
 
   onBeforeUnmount(() => {
+    rememberToolbarPlace()
+    keepStartPages()
     // An open still running is superseded: its destroyed loading task must not be reported as a failed load.
     openGeneration++
     void scriptingManager.setDocument(null)
@@ -511,6 +699,7 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
     // ("Unable to get page for page view: Transport destroyed", seen on every tab switch).
     viewer.value?.setDocument(null as never)
     linkService.setDocument(null)
+    endStart()
     // The document first, then this view's hold on the shared worker.
     const task = loadingTask
     loadingTask = null
@@ -520,9 +709,9 @@ export function usePdfScroller(container: Ref<HTMLDivElement | null>) {
   })
 
   return {
-    eventBus, viewer, pdfDocument, open, openedPassword: () => openedPassword, viewHistory, viewState, loadError, editManagers,
-    loadFailure, retryOpen, loading, loadProgress, passwordRequest, jumpHistory,
-    pageNumber, pageCount, goToPage, jumpToPage, goToDestination, pageLabels, pageLabel, goToPageLabel, scriptAlerts,
+    eventBus, viewer, pdfDocument, placed, whenOpen, open, openedPassword: () => openedPassword, viewHistory, viewState, loadError, editManagers,
+    loadFailure, retryOpen, loading, loadProgress, startsOnSaved, passwordRequest, jumpHistory,
+    pageNumber, pageCount, toolbarPlace, goToPage, jumpToPage, goToDestination, pageLabels, pageLabel, goToPageLabel, scriptAlerts,
     scale, zoomIn, zoomOut, zoomBy, setScale, fitWidth, preset, setPreset,
     rotation, rotate,
     scrollMode, setScrollMode, horizontalDirection, setHorizontalDirection, spreadMode, setSpreadMode,

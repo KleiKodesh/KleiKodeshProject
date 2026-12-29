@@ -1508,6 +1508,19 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(true));
                 }
 
+                // What the reader needs to show each PDF again at once, on disk beside the app (Core).
+                case "pdfStartPagesLoad":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfStartPageArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(global::KitveiHakodesh.Core.PdfText.PdfStartPageStore.Load(a.File, a.StampOnly)));
+                }
+                case "pdfStartPagesSave":
+                {
+                    var a = MsgPack.De<global::KitveiHakodesh.Core.PdfText.PdfStartPageArgs>(req.Args);
+                    global::KitveiHakodesh.Core.PdfText.PdfStartPageStore.Save(a.File, a.Data);
+                    return RpcResponse.Ok(MsgPack.Ser(true));
+                }
+
                 // The in-book search in the library search's query language (Core); Language=false: use the substring search.
                 case "linesLanguageSearch":
                 {
@@ -2373,7 +2386,7 @@ public sealed class Dispatcher(
             // view: a broken pipe), that write fails too: the stream simply ends - a normal
             // disconnect, not an error. Any other write failure is still reported.
             try { await writeFrame(RpcResponse.Err(req!.Op!, ex)); }
-            catch (Exception gone) when (gone is System.IO.IOException or ObjectDisposedException)
+            catch (Exception gone) when (gone is System.IO.IOException or ObjectDisposedException or OperationCanceledException)
             {
                 // Client disconnected: end the stream quietly - unless the op itself failed for
                 // another reason, which still deserves a trace.

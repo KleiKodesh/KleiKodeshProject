@@ -35,12 +35,19 @@ declare global {
 export const isVstoEnvironment = window.__webviewIsVsto === true
 
 /**
+ * Dev browser only, off by default: `?tabs` in the address (localhost:5173/?tabs) gives the page the desktop app's
+ * tab strip, so tab switches can be tried without the desktop app. What only the app's window can do (docking a
+ * dragged tab, the caption buttons) is not there.
+ */
+export const hasDevTabs = import.meta.env.DEV && !hasHostBridge && new URLSearchParams(window.location.search).has('tabs')
+
+/**
  * True where a destination page must take over the current tab instead of opening
  * its own: the VSTO task pane (one tab visible, nowhere for a new one to go) and
  * the dev browser, which mirrors that behaviour so the task-pane path is what we
  * exercise day to day.
  */
-export const navigatesDestinationsInPlace = isVstoEnvironment || !hasHostBridge
+export const navigatesDestinationsInPlace = isVstoEnvironment || (!hasHostBridge && !hasDevTabs)
 
 /**
  * True only when a native chrome tab strip (FluentChromeTabsForm) is actually
@@ -50,9 +57,9 @@ export const navigatesDestinationsInPlace = isVstoEnvironment || !hasHostBridge
  * (e.g. the Ctrl+Shift+A tab list) can gate on the same flag.
  *
  * The dev browser has no strip, so it must behave like VSTO (Vue-owned tab list) — which
- * hasHostBridge already excludes, since dev has no bridge channel.
+ * hasHostBridge already excludes, since dev has no bridge channel. The exception is `?tabs` (hasDevTabs).
  */
-export const hasNativeChromeTabs = hasHostBridge && !isVstoEnvironment
+export const hasNativeChromeTabs = (hasHostBridge && !isVstoEnvironment) || hasDevTabs
 
 function action<T>(name: string, args?: object): Promise<T> {
   if (typeof window.__webviewAction !== 'function')
@@ -1570,13 +1577,13 @@ export function notifyTabsChanged(snapshot: TabsSnapshot): void {
  * half, a new window). Fire-and-forget.
  */
 export function reportTabDrag(windowKey: string, tabId: string, phase: 'started' | 'moved' | 'returned' | 'cancelled' | 'dropped'): void {
-  if (!hasNativeChromeTabs) return
+  if (!hasNativeChromeTabs || hasDevTabs) return
   action('tabDrag', { windowKey, tabId, phase }).catch(logged('bridge: tabDrag'))
 }
 
 /** The strip's tab midpoints (device px from the page's left edge, strip order), for tabs dropped onto it from elsewhere. */
 export function reportStripLayout(windowKey: string, midpoints: number[], rtl: boolean): void {
-  if (!hasNativeChromeTabs) return
+  if (!hasNativeChromeTabs || hasDevTabs) return
   action('stripLayout', { windowKey, midpoints, rtl }).catch(logged('bridge: stripLayout'))
 }
 
@@ -1606,6 +1613,8 @@ export async function raiseAppWindow(windowKey: string): Promise<void> {
 /** Every app window's caption-button corner the host knows (a page that loads late asks once). */
 export async function getCaptionAreas(): Promise<CaptionArea[]> {
   if (!hasNativeChromeTabs) return []
+  // A browser window has no caption buttons of its own in the page: no corner to leave free.
+  if (hasDevTabs) return [{ windowKey: '', width: 0, height: 32, maximized: false, onLeft: false }]
   const reply = (await action('captionAreas', {})) as { areas?: CaptionArea[] } | null
   return reply?.areas ?? []
 }

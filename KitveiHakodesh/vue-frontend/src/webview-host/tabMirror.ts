@@ -2,7 +2,7 @@ import { catalogBookTitle } from '@/stores/catalogBookTitle'
 import { computed, ref, watch } from 'vue'
 import { useTabStore } from '@/stores/tabStore'
 import { onDetachedWindowOpened } from '@/composables/detachedWindow/hostWindow'
-import { notifyTabsChanged, notifyTabIcons, hasNativeChromeTabs } from './bridge'
+import { notifyTabsChanged, notifyTabIcons, hasDevTabs, hasNativeChromeTabs } from './bridge'
 import { hostDrawnScale, rasterizeTabIcons, rasterizeWidgetTabIcons, widgetTabIconKey, type RasterizedIcon } from './rasterizeTabIcons'
 import { WIDGET_ITEMS, HIDDEN_WIDGET_ITEMS, findWidgetItem } from '@/features/widgets/widgetItems'
 import type { WidgetId } from '@/features/widgets/widgetWindowStore'
@@ -26,7 +26,7 @@ import type { MirroredTab } from './bridge'
  */
 
 export function initTabMirror(): void {
-  if (!hasNativeChromeTabs) return
+  if (!hasNativeChromeTabs || hasDevTabs) return
 
   const tabStore = useTabStore()
   // ── Favicons ────────────────────────────────────────────────────────────────

@@ -62,6 +62,8 @@ export function usePdfSave(
     annotationsDirty.value = false
     if (!doc) return
     const storage = doc.annotationStorage
+    // Edits made while the document was still loading (on its saved start pages) came before this.
+    annotationsDirty.value = storage.modified
     const prevSet = storage.onSetModified
     const prevReset = storage.onResetModified
     storage.onSetModified = () => { annotationsDirty.value = true; prevSet?.() }
