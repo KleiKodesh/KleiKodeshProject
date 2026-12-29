@@ -101,6 +101,7 @@ for (int i = 0; i < args.Length; i++)
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
         case "--dt-search-as-user-selftest": return KitveiHakodeshService.Tests.DtSearchAsUserCheck.Run(args) == 0 ? 0 : 1;
         case KitveiHakodeshService.Tests.DtSearchAsUserCheck.EchoArgument: return KitveiHakodeshService.Tests.DtSearchAsUserCheck.Echo(args[(i + 1)..]);
+        case "--update-live-check": return KitveiHakodeshService.Tests.UpdateLiveCheck.Run(args) == 0 ? 0 : 1;
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;
         case "--file-index-batch-selftest": return KitveiHakodeshService.Tests.FileIndexJournalBatchCheck.Run() == 0 ? 0 : 1;
         case "--file-index-journal-selftest": return KitveiHakodeshService.Tests.FileIndexJournalCheck.Run() == 0 ? 0 : 1;

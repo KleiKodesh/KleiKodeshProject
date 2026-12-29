@@ -78,6 +78,8 @@ const { t } = useI18n()
 const updateStatusText = computed(() => {
   if (!isUpdateStatusLoaded.value) return t('settings.updates.loading')
   if (isInstallingWithoutWaiting.value && isInstalling.value) return t('settings.updates.openingInstaller')
+  // Before a download's line: the progress of the install just done may still be on its way.
+  if (hasInstallerStarted.value && !isInstalling.value) return t('settings.updates.installerStarted')
   if (isDownloading.value)
     return t('settings.updates.downloading', {
       version: downloadProgress.value.downloadingVersion,
@@ -85,7 +87,6 @@ const updateStatusText = computed(() => {
     })
   // Installing checks for an even newer version first.
   if (isCheckingForUpdate.value || isInstalling.value) return t('settings.updates.checking')
-  if (hasInstallerStarted.value) return t('settings.updates.installerStarted')
   if (isUpdateStatusUnavailable.value) return t('settings.updates.unavailable')
   if (hasCheckFailed.value) return t('settings.updates.failed')
   if (readyVersion.value) return updatePromptBody(readyVersion.value)
