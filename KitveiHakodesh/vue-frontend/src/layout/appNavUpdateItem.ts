@@ -38,7 +38,8 @@ export function useAppNavUpdateItem() {
   const item = computed<AppNavUpdateItem | null>(() => {
     const tone = state.tone.value
     if (!tone) return null
-    const version = state.readyVersion.value ?? state.downloadingVersion.value
+    const version =
+      tone === 'downloading' ? state.downloadingVersion.value : (state.readyVersion.value ?? '')
     const text =
       tone === 'downloading'
         ? t('layout.nav.update.downloading', { version, percent: state.downloadPercent.value })

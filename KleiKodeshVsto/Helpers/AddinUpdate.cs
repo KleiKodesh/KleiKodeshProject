@@ -76,8 +76,9 @@ namespace KleiKodesh.Helpers.AddinUpdate
         /// <summary>
         /// Checks GitHub now and downloads a newer installer, so this can take minutes. Never
         /// throws: a failure comes back in <see cref="AddinUpdateStatus.CheckError"/>.
+        /// While another check runs: fails, or with <paramref name="waitForOther"/> waits for it (an install).
         /// </summary>
-        public static async Task<AddinUpdateStatus> CheckNow(CancellationToken ct)
+        public static async Task<AddinUpdateStatus> CheckNow(CancellationToken ct, bool waitForOther = false)
         {
             string installed = InstalledVersion();
             // Only an installed copy updates: a dev checkout or an unzipped copy must never start an installer.
@@ -85,7 +86,7 @@ namespace KleiKodesh.Helpers.AddinUpdate
                 return new AddinUpdateStatus { CheckError = "updates are checked only by the installed version" };
 
             string error = "";
-            try { await FindOrDownloadAsync(installed, ct).ConfigureAwait(false); }
+            try { await FindOrDownloadAsync(installed, waitForOther, ct).ConfigureAwait(false); }
             catch (Exception ex) { error = ex.Message; }
 
             var ready = UpdateInstallers.ReadyInstaller(DownloadFolder, installed);
@@ -98,21 +99,28 @@ namespace KleiKodesh.Helpers.AddinUpdate
             };
         }
 
-        /// <summary>Starts the downloaded installer. Returns null on success, the reason otherwise.</summary>
-        public static Task<string> Install(CancellationToken ct)
+        /// <summary>
+        /// Checks for an even newer release first (and downloads it, so this can take minutes), then
+        /// starts the newest downloaded installer. A failed check (offline) starts the one already
+        /// here. Returns null on success, the reason otherwise.
+        /// </summary>
+        public static async Task<string> Install(CancellationToken ct)
         {
             string installed = InstalledVersion();
-            if (installed.Length == 0) return Task.FromResult("updates are installed only by the installed version");
+            if (installed.Length == 0) return "updates are installed only by the installed version";
+            await CheckNow(ct, waitForOther: true).ConfigureAwait(false);
             var ready = UpdateInstallers.ReadyInstaller(DownloadFolder, installed);
-            if (ready == null) return Task.FromResult("no update is ready");
+            if (ready == null) return "no update is ready";
             // No arguments, ever: the installer is a release of its own. It asks to close Word itself.
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ready.Value.Path) { UseShellExecute = true });
-            return Task.FromResult<string>(null);
+            return null;
         }
 
-        private static async Task FindOrDownloadAsync(string installed, CancellationToken ct)
+        private static async Task FindOrDownloadAsync(string installed, bool waitForOther, CancellationToken ct)
         {
-            FileStream gate = UpdateInstallers.TryTakeDownloadLock(DownloadFolder);
+            FileStream gate = waitForOther
+                ? await UpdateInstallers.WaitForDownloadLockAsync(DownloadFolder, TimeSpan.FromMinutes(15), ct).ConfigureAwait(false)
+                : UpdateInstallers.TryTakeDownloadLock(DownloadFolder);
             // The service (or another Word) is checking right now; its download lands in the same
             // folder. Reported as not run, so the weekly stamp is not written and the next pass retries.
             if (gate == null) throw new InvalidOperationException(AddinUiLanguage.T("בדיקה אחרת כבר רצה, נסו שוב בעוד כמה דקות", "another check is already running, try again in a few minutes"));
@@ -130,9 +138,12 @@ namespace KleiKodesh.Helpers.AddinUpdate
                 if (asset == null) return;
 
                 string target = Path.Combine(DownloadFolder, asset.Name);
-                DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
                 // Already downloaded (by either updater): reused only when its sha256 is the published one.
-                if (OurReleaseFiles.FileMatches(target, asset)) return;
+                if (OurReleaseFiles.FileMatches(target, asset))
+                {
+                    DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
+                    return;
+                }
 
                 string partial = target + ".part";
                 try
@@ -146,6 +157,8 @@ namespace KleiKodesh.Helpers.AddinUpdate
                     }
                     if (File.Exists(target)) File.Delete(target);
                     File.Move(partial, target);
+                    // Only now: a failed download must leave the older ready installer installable.
+                    DeleteInstallers(f => !string.Equals(f, target, StringComparison.OrdinalIgnoreCase));
                 }
                 finally
                 {
@@ -444,8 +457,12 @@ namespace KleiKodesh.Helpers.AddinUpdate
             "Update available - version " + version);
 
         public static string InstallPrompt(string version) => AddinUiLanguage.T(
-            "גרסה " + version + " מוכנה להתקנה.\nהתוכנית תבקש לסגור את וורד כדי להתקין. להתקין עכשיו?",
-            "Version " + version + " is ready to install.\nThe installer will ask to close Word. Install now?");
+            "גרסה " + version + " מוכנה להתקנה.\nלפני ההתקנה תיבדק גרסה חדשה עוד יותר, ואם יש היא תורד - זה עשוי לקחת כמה דקות.\nהתוכנית תבקש לסגור את וורד כדי להתקין. להתקין עכשיו?",
+            "Version " + version + " is ready to install.\nFirst, an even newer version is checked for and downloaded if there is one; this may take a few minutes.\nThe installer will ask to close Word. Install now?");
+
+        public static string InstallPreparing => AddinUiLanguage.T(
+            "ההתקנה כבר בהכנה. המתקין ייפתח בעוד זמן קצר.",
+            "The update is already being prepared. The installer will open shortly.");
 
         public static string NoLongerAvailable => AddinUiLanguage.T(
             "העדכון כבר הותקן או שאינו זמין יותר.",
@@ -484,13 +501,22 @@ namespace KleiKodesh.Helpers.AddinUpdate
 
     /// <summary>
     /// The ribbon update button's click: re-read what is ready (the button may be stale),
-    /// ask the user, and start the downloaded installer (which itself asks
-    /// to close Word).
+    /// ask the user, check for an even newer release (downloading it first), and start the
+    /// installer (which itself asks to close Word).
     /// </summary>
     internal static class AddinUpdateInstall
     {
+        // A check / download before an install is running. Touched on the UI thread only.
+        private static bool _isPreparing;
+
         public static void PromptAndInstall()
         {
+            if (_isPreparing)
+            {
+                Show(AddinUpdateText.InstallPreparing, WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Information);
+                return;
+            }
+
             // The item was drawn from a cached read. Read again: an update installed from the
             // app, or one that is not newer than the installed version, is no longer offered
             // (and the same re-read drops the ribbon item).
@@ -506,19 +532,21 @@ namespace KleiKodesh.Helpers.AddinUpdate
                 != WinForms.DialogResult.Yes)
                 return;
 
-            // Off the UI thread, so Word never waits on the disk. Only the failure message comes back to the UI thread.
+            _isPreparing = true;
+            // Off the UI thread, so Word never waits on the network or the disk. Only the failure message comes back to the UI thread.
             Task.Run(async () =>
             {
                 string error;
                 try
                 {
-                    using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+                    using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
                         error = await AddinUpdateClient.Install(timeout.Token).ConfigureAwait(false);
                 }
                 catch (Exception ex) { error = ex.Message; }
 
                 AddinUpdateState.PostToUi(() =>
                 {
+                    _isPreparing = false;
                     AddinUpdateState.Reload();
                     if (error != null)
                         Show(AddinUpdateText.InstallFailed(error), WinForms.MessageBoxButtons.OK, WinForms.MessageBoxIcon.Warning);

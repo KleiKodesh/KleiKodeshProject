@@ -758,13 +758,8 @@ public sealed class Dispatcher(
                     // A dev build or an unzipped copy never starts the installer (see UpdaterService).
                     if (!Hosting.WindowsServiceMode.IsInstalledCopy)
                         return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "updates are installed only by the installed copy" }));
-                    var ready = KitveiHakodeshService.KitveiHakodesh.Updater.ReadyInstaller(userAsked: true);
-                    if (ready is null)
-                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = false, Error = "no update is ready" }));
-                    // No arguments, ever: the installer is a release of its own (a flag it does not
-                    // know has wedged updates before). It asks to close Word and the app itself.
-                    Hosting.UserSessionProcess.Launch(ready.Value.Path);
-                    return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = true }));
+                    string? installError = await updater.InstallAsync(ct);
+                    return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = installError is null, Error = installError }));
                 }
 
                 // A host using this console instance says hello / goodbye (Http/OwnerWatcher). The

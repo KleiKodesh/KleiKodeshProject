@@ -263,6 +263,8 @@ namespace KitveiHakodesh.Core.Updates
                     throw new InvalidDataException(file.Name + ": server sends " + length.Value + " bytes, release says " + file.Size);
                 total = file.Size > 0 ? file.Size : length ?? -1;
                 progress?.Invoke(0, total);
+                // .NET Framework's network stream ignores the token once a read waits: closing the response ends it.
+                using (ct.Register(response.Dispose))
                 using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                 using (var destination = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
                 {

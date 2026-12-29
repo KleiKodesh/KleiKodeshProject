@@ -2346,7 +2346,8 @@ export async function checkForUpdateNow(): Promise<UpdateStatus | null> {
 }
 
 /**
- * Ask the service to start the downloaded installer (as the user, no arguments). The
+ * Ask the service to check for an even newer release (downloading it first, so this can take
+ * MINUTES) and then start the newest downloaded installer (as the user, no arguments). The
  * installer itself asks to close Word and the app. Returns false when it could not start.
  */
 export async function installReadyUpdate(): Promise<boolean> {

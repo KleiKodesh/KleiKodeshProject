@@ -113,6 +113,43 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
         return global::KitveiHakodesh.Core.Updates.UpdateInstallers.ReadyInstaller(DownloadFolder, InstalledVersion());
     }
 
+    /// <summary>How long an install waits for the Word add-in's own check or download (its limit is the same).</summary>
+    private static readonly TimeSpan AddinWaitLimit = TimeSpan.FromMinutes(15);
+
+    private readonly Lock installGate = new();
+    private Task<string?>? runningInstall;
+
+    /// <summary>
+    /// The user's "install now": checks for an even newer release first (downloading it, so this can
+    /// take minutes), then starts the newest installer on disk. A failed check (offline) starts the one
+    /// already here. Null on success, the reason otherwise. A second click, from any button or
+    /// window, joins the install that is running, so the installer opens once.
+    /// </summary>
+    public Task<string?> InstallAsync(CancellationToken ct)
+    {
+        lock (installGate)
+        {
+            if (runningInstall is null || runningInstall.IsCompleted) runningInstall = CheckAndLaunchAsync(ct);
+            return runningInstall;
+        }
+    }
+
+    private async Task<string?> CheckAndLaunchAsync(CancellationToken ct)
+    {
+        try { await FindOrDownloadNewerInstallerAsync(ct, waitForAddin: true); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Update check before installing failed");
+        }
+        ct.ThrowIfCancellationRequested();
+        var ready = ReadyInstaller(userAsked: true);
+        if (ready is null) return "no update is ready";
+        // No arguments, ever: the installer is a release of its own (a flag it does not
+        // know has wedged updates before). It asks to close Word and the app itself.
+        Hosting.UserSessionProcess.Launch(ready.Value.Path);
+        return null;
+    }
+
     /// <summary>The installer's own stamp; null when this is not an installed copy.</summary>
     public static string? InstalledVersion() =>
         global::KitveiHakodesh.Core.Updates.UpdateInstallers.InstalledVersion(UserProfile.Hive);
@@ -120,17 +157,21 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
     /// <summary>
     /// The installer of a release newer than the installed one, on disk and complete; null
     /// when there is nothing newer (or no usable asset). Throws when GitHub or the download
-    /// fails - the caller logs it and tries again next week.
+    /// fails - the caller logs it and tries again next week. While the Word add-in checks or
+    /// downloads: throws, or with <paramref name="waitForAddin"/> waits for it (an install).
     /// </summary>
-    public async Task<string?> FindOrDownloadNewerInstallerAsync(CancellationToken ct)
+    public async Task<string?> FindOrDownloadNewerInstallerAsync(CancellationToken ct, bool waitForAddin = false)
     {
         await passGate.WaitAsync(ct);
         // The lock across processes: the Word add-in has its own updater writing to the same
-        // folder (it updates also without this service). While it holds the lock, skip; its
+        // folder (it updates also without this service). While it holds the lock, skip (or wait); its
         // download lands here too and ReadyInstaller picks it up.
-        FileStream? crossProcess = global::KitveiHakodesh.Core.Updates.UpdateInstallers.TryTakeDownloadLock(DownloadFolder);
+        FileStream? crossProcess = null;
         try
         {
+            crossProcess = waitForAddin
+                ? await UpdateInstallers.WaitForDownloadLockAsync(DownloadFolder, AddinWaitLimit, ct)
+                : UpdateInstallers.TryTakeDownloadLock(DownloadFolder);
             if (crossProcess is null)
                 throw new IOException("the Word add-in is checking for updates right now");
             return await FindOrDownloadNewerInstallerUnguardedAsync(ct);
@@ -175,13 +216,13 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
 
         Directory.CreateDirectory(DownloadFolder);
         string target = Path.Combine(DownloadFolder, asset.Name);
-        DeleteOtherInstallers(keep: target);
 
         // Already downloaded on an earlier pass (e.g. the user closed the installer last week):
         // reused only when its sha256 is the published one.
         if (OurReleaseFiles.FileMatches(target, asset))
         {
             logger.LogInformation("Update {Version}: installer already downloaded (sha256 checked)", release.Tag);
+            DeleteOtherInstallers(keep: target);
             return target;
         }
 
@@ -210,6 +251,8 @@ public sealed class Updater(HttpClient http, ILogger<Updater> logger)
             }, ct);
             logger.LogInformation("Update {Version}: downloaded, size and sha256 checked", release.Tag);
             File.Move(partial, target, overwrite: true);
+            // Only now: a failed download must leave the older ready installer installable.
+            DeleteOtherInstallers(keep: target);
             return target;
         }
         finally

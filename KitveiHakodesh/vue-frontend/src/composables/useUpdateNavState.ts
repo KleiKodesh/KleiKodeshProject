@@ -74,7 +74,8 @@ function create() {
   )
 
   const tone = computed<UpdateNavTone | null>(() => {
-    if (update.isInstalling.value) return 'installing'
+    // An install first fetches an even newer release, if there is one: show that download.
+    if (update.isInstalling.value) return progress.value.downloadingVersion ? 'downloading' : 'installing'
     if (update.hasInstallFailed.value) return 'failed'
     if (update.readyVersion.value) {
       const age = now.value - (readySince.value ?? now.value)

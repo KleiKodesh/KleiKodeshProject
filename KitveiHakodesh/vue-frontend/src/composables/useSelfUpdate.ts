@@ -18,6 +18,8 @@ import {
  *   moment the service finishes a download (pushed, useUpdateDownloadProgress).
  * installedVersion — the installed copy's version ('' when unknown / not an installed copy).
  * isUpdateStatusUnavailable — the last status read failed (service unreachable).
+ * hasInstallerStarted — the installer was launched from this view. The update is not installed yet
+ *   (the user may still cancel it), so readyVersion stays.
  * hasCheckedForUpdate — a check-now has finished in this view (with or without a result).
  * isAutomaticUpdateTurnedOff — the TurnOffUpdates registry value shared with the Word add-in,
  *   read and written through the service, never the settings store. Only callers that show
@@ -32,6 +34,7 @@ export function useSelfUpdate() {
   const hasCheckFailed = ref(false)
   const isInstalling = ref(false)
   const hasInstallFailed = ref(false)
+  const hasInstallerStarted = ref(false)
   const isAutomaticUpdateTurnedOff = ref(false)
 
   // Keeps the last known answer when the service cannot reply; a ready version does not
@@ -61,6 +64,8 @@ export function useSelfUpdate() {
     if (isCheckingForUpdate.value) return
     isCheckingForUpdate.value = true
     hasCheckFailed.value = false
+    hasInstallFailed.value = false
+    hasInstallerStarted.value = false
     const status = await runUpdateCheckNow()
     applyUpdateStatus(status)
     hasCheckFailed.value = status === null || status.checkError !== ''
@@ -68,13 +73,15 @@ export function useSelfUpdate() {
     isCheckingForUpdate.value = false
   }
 
+  // Can take minutes: the service first checks for an even newer release and downloads it.
   async function installUpdate() {
     if (isInstalling.value) return
     isInstalling.value = true
     hasInstallFailed.value = false
+    hasInstallerStarted.value = false
     const isStarted = await installReadyUpdate()
-    if (isStarted) readyVersion.value = null
-    else hasInstallFailed.value = true
+    hasInstallerStarted.value = isStarted
+    hasInstallFailed.value = !isStarted
     isInstalling.value = false
   }
 
@@ -101,6 +108,7 @@ export function useSelfUpdate() {
     hasCheckFailed,
     isInstalling,
     hasInstallFailed,
+    hasInstallerStarted,
     isAutomaticUpdateTurnedOff,
     loadUpdateStatus,
     checkForUpdateNow,

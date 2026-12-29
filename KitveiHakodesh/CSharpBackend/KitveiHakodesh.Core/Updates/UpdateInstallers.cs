@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace KitveiHakodesh.Core.Updates
@@ -90,6 +92,35 @@ namespace KitveiHakodesh.Core.Updates
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>
+        /// The same lock for an install the user asked for: while the other updater holds it (it may be
+        /// downloading the newer release right now), waits for it, at most <paramref name="limit"/>.
+        /// Null when it is still held then, or when the folder cannot be written at all.
+        /// </summary>
+        public static async Task<FileStream?> WaitForDownloadLockAsync(string downloadFolder, TimeSpan limit, CancellationToken ct)
+        {
+            DateTime until = DateTime.UtcNow + limit;
+            while (true)
+            {
+                FileStream? held = TryTakeDownloadLock(downloadFolder);
+                if (held != null || DateTime.UtcNow >= until || !IsHeldByOther(downloadFolder)) return held;
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+        }
+
+        // A sharing violation (0x80070020), or free again by now: worth another try. Anything else is not.
+        private static bool IsHeldByOther(string downloadFolder)
+        {
+            try
+            {
+                using (new FileStream(System.IO.Path.Combine(downloadFolder, "download.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                    return true;
+            }
+            catch (IOException ex) { return ex.HResult == unchecked((int)0x80070020); }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static int ComponentCount(Version version) =>
