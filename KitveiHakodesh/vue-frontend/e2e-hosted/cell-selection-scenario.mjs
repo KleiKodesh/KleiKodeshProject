@@ -455,7 +455,8 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
         wrong.push({ edit: name, when, wanted, got })
         return false
       }
-      // the undo before it is over: a caret put by script is no press of the user's, and the undo's last step would select over it (real presses in that time: runPressesOverUndo)
+      // A KNOWN FAULT, waited out here: what is pressed or selected between an undo's redraw and its landing is lost, in table cells for real presses too, the undo's
+      // selection lands over it (VS Code's undo is done in the model at the key). This wait goes once that is mended.
       await waitFor('the edits before it', async () => (await state())?.editorIdle !== false, 20_000, 10)
       await where.evaluate((args) => window.__cells.caret(...args), [first + 1, textAt, Number(letter)])
       await page.waitForTimeout(40)
