@@ -21,22 +21,27 @@ internal static class RelatedBooksExtensionCheck
             var mb = System.Diagnostics.Stopwatch.StartNew();
             bool tree = mainDb.EnsureBookTreeOrder();
             bool pairs = mainDb.RelatedBookPairsReady() || mainDb.BuildRelatedBookPairsNow();
-            Console.WriteLine($"main baseline: tree order {tree}, stored pairs {pairs} ({mb.ElapsedMilliseconds} ms)");
+            Console.WriteLine($"main baseline: tree order {tree}, stored pairs {pairs}, embedded {mainDb.RelatedBookPairsEmbedded} ({mb.ElapsedMilliseconds} ms)");
             foreach (int id in main[(colon + 1)..].Split(',').Select(int.Parse)) TimeBook(mainDb, id);
         }
 
         var reader = SeforimDbQueries.ForAdditionalLibrary(libraryPath);
         Console.WriteLine($"own companion: {SeforimDbQueries.AdditionalLibraryCompanionFileName(libraryPath)}");
+        bool readyAtStart = reader.RelatedBookPairsReady();
+        bool embedded = reader.RelatedBookPairsEmbedded;
+        Console.WriteLine($"related-book tables embedded in the library file: {(embedded ? "yes (read from it; no companion build)" : "no")}");
+        if (Environment.GetEnvironmentVariable("RBX_BUILD") == "1" && embedded)
+            Console.WriteLine("RBX_BUILD ignored for the pairs: the file carries them");
         if (Environment.GetEnvironmentVariable("RBX_BUILD") == "1")
         {
             var b = System.Diagnostics.Stopwatch.StartNew();
             bool tree = reader.EnsureBookTreeOrder();
             Console.WriteLine($"tree order: {tree} in {b.Elapsed.TotalSeconds:F1} s");
             b.Restart();
-            bool pairs = reader.BuildRelatedBookPairsNow();
-            Console.WriteLine($"stored pairs: {(pairs ? "ok" : "FAILED " + reader.RelatedBookPairsUnavailableReason)} in {b.Elapsed.TotalSeconds:F1} s");
+            bool pairs = embedded || reader.BuildRelatedBookPairsNow();
+            if (!embedded) Console.WriteLine($"stored pairs: {(pairs ? "ok" : "FAILED " + reader.RelatedBookPairsUnavailableReason)} in {b.Elapsed.TotalSeconds:F1} s");
         }
-        Console.WriteLine($"stored pairs ready: {reader.RelatedBookPairsReady()}");
+        Console.WriteLine($"stored pairs ready: {reader.RelatedBookPairsReady()} (at start {readyAtStart}, embedded {reader.RelatedBookPairsEmbedded})");
         int failures = 0;
         foreach (int local in localBookIds)
         {

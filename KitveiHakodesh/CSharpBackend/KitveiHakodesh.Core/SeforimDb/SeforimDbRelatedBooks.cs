@@ -78,6 +78,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             bool withTreeOrders = EnsureBookTreeOrder();   // before the read: it may write the companion file
             bool storedPairs = RelatedBookPairsReady();     // never waits: starts the build, reads live meanwhile
             using var db = OpenReadSession();
+            if (storedPairs && RelatedBookPairsEmbedded) db.StoredRelatedPairsSchema = "main";
             db.UseStoredRelatedPairs = storedPairs;
             var typeNames = db.ReadConnectionTypeNames();
             var dependantTypeIds = DependantTypeIds(typeNames);

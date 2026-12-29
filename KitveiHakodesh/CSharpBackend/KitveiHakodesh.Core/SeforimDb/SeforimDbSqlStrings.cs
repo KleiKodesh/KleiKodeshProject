@@ -861,6 +861,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string StoredRelatedBookState = "SELECT signature, libraryStamp FROM companion.related_book_state LIMIT 1";
 
+        /// <summary>The related-book tables written INTO the library file itself (its exporter did the
+        /// build): checked by name in the main schema, then their state row.</summary>
+        internal const string MainHasTable = "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
+        internal const string EmbeddedRelatedBookSignature = "SELECT signature FROM main.related_book_state LIMIT 1";
+
         /// <summary>Build read 1: every (source, target, type) book pair of the given types - its links,
         /// first link id and highest declared-base flag.</summary>
         internal static string RelatedBookPairScan(SeforimDbSchema schema, string typeIdList) => $@"
@@ -931,42 +936,42 @@ namespace KitveiHakodesh.Core.SeforimDb
         // statements they stand for (StaticForwardBooks, GetLinkedCatalogCommentaryBooks,
         // DeclaredBaseLinkBooks, DependantLinkCountsInto, BaseCoverageCounts, ParallelWorkBooks).
 
-        internal static string StoredStaticForwardBooks(int typeCount) => $@"
-            SELECT targetBookId, typeId FROM companion.related_book_pair
+        internal static string StoredStaticForwardBooks(int typeCount, string schema = "companion") => $@"
+            SELECT targetBookId, typeId FROM {schema}.related_book_pair
             WHERE sourceBookId = @bookId AND typeId IN ({InPlaceholders("c", typeCount)})
             ORDER BY minLinkId";
 
-        public const string StoredLinkedCatalogCommentaryBooks = @"
+        internal static string StoredLinkedCatalogCommentaryBooks(string schema = "companion") => @"
             SELECT cb.id
             FROM (" + GetCatalogCommentaryBooks + @") cb
-            WHERE cb.id IN (SELECT commentaryBookId FROM companion.related_book_catalog WHERE bookId = @bookId)";
+            WHERE cb.id IN (SELECT commentaryBookId FROM " + schema + @".related_book_catalog WHERE bookId = @bookId)";
 
-        internal static string StoredDeclaredBaseLinkBooks(string bookIdList, string typeIdList) => $@"
+        internal static string StoredDeclaredBaseLinkBooks(string bookIdList, string typeIdList, string schema = "companion") => $@"
             SELECT targetBookId, sourceBookId, MAX(maxDeclared)
-            FROM companion.related_book_pair
+            FROM {schema}.related_book_pair
             WHERE targetBookId IN ({bookIdList}) AND typeId IN ({typeIdList})
               AND maxDeclared > 0 AND sourceBookId != targetBookId
             GROUP BY targetBookId, sourceBookId";
 
-        internal static string StoredDependantLinkCountsInto(int typeCount) => $@"
+        internal static string StoredDependantLinkCountsInto(int typeCount, string schema = "companion") => $@"
             SELECT sourceBookId, SUM(linkCount)
-            FROM companion.related_book_pair
+            FROM {schema}.related_book_pair
             WHERE targetBookId = @bookId AND typeId IN ({InPlaceholders("c", typeCount)})
               AND sourceBookId != targetBookId
             GROUP BY sourceBookId";
 
-        internal static string StoredBaseCoverageCounts(string targetIdList, string sourceIdList) => $@"
+        internal static string StoredBaseCoverageCounts(string targetIdList, string sourceIdList, string schema = "companion") => $@"
             SELECT targetBookId, sourceBookId, lineCount, declaredLineCount
-            FROM companion.related_book_coverage
+            FROM {schema}.related_book_coverage
             WHERE targetBookId IN ({targetIdList}) AND sourceBookId IN ({sourceIdList})";
 
-        internal const string StoredParallelWorkBooks = @"
+        internal static string StoredParallelWorkBooks(string schema = "companion") => $@"
             WITH rel AS (SELECT id FROM connection_type WHERE name = 'RELATED'),
             pairs AS (
-                SELECT targetBookId AS b, linkCount AS n FROM companion.related_book_pair
+                SELECT targetBookId AS b, linkCount AS n FROM {schema}.related_book_pair
                 WHERE sourceBookId = @bookId AND typeId = (SELECT id FROM rel)
                 UNION ALL
-                SELECT sourceBookId, linkCount FROM companion.related_book_pair
+                SELECT sourceBookId, linkCount FROM {schema}.related_book_pair
                 WHERE targetBookId = @bookId AND typeId = (SELECT id FROM rel)),
             roots AS (
                 SELECT c.id FROM book bk
@@ -2060,8 +2065,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         internal static readonly string TocSectionSeifById = TocSectionSeifSelect + " AND k.id = @id";
 
+        /// <summary>The book's (structure's) entries with one of the labels. Driven from the book's own TOC
+        /// (the unary + keeps SQLite off the text index, which reads that heading in EVERY book of the
+        /// library first): 32 -> 11.5 ms for a label with 65k entries library-wide, main 21 -> 9 ms cold.</summary>
         internal static string TocSectionEntriesByTextIds(bool alt, string textIdList) =>
-            TocSectionEntrySelect(alt) + $" AND te.textId IN ({textIdList})";
+            TocSectionEntrySelect(alt) + $" AND +te.textId IN ({textIdList})";
 
         internal static string TocSectionSeifsByTextIds(string textIdList) =>
             TocSectionSeifSelect + $" AND k.textId IN ({textIdList})";
