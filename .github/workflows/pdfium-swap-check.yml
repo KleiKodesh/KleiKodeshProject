@@ -39,6 +39,7 @@ jobs:
         with: { name: out, path: out, retention-days: 1, compression-level: 1 }
   index:
     needs: build
+    if: ${{ !contains(github.event.head_commit.message, '[same only]') }}
     strategy:
       fail-fast: false
       matrix: { pdfs: [books, digital, generated] }
