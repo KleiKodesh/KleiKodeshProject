@@ -73,6 +73,7 @@ for (int i = 0; i < args.Length; i++)
         case "--treeorder-selftest": treeOrderSelfTest = true; break;
         case "--related-books-nobase": return KitveiHakodeshService.Tests.RelatedBooksEquivalence.RunNoBaseData(args[++i], args[++i].Split(',').Select(int.Parse).ToArray());
         case "--filter-groups": { int at = Array.IndexOf(args, "--ref-db"); return KitveiHakodeshService.Tests.CommentaryFilterGroupsEquivalence.Run(dbPath ?? (Array.IndexOf(args, "--db") is int d && d >= 0 ? args[d + 1] : "C:/Users/Admin/AppData/Roaming/otzaria/books/seforim.db"), at >= 0 ? args[at + 1] : null, args.Contains("--new-first")); }
+        case "--related-books-extension": return KitveiHakodeshService.Tests.RelatedBooksExtensionCheck.Run(args[++i], args.Skip(i + 1).TakeWhile(x => !x.StartsWith("--")).Select(int.Parse).DefaultIfEmpty(619).ToArray());
         case "--related-books": return KitveiHakodeshService.Tests.RelatedBooksEquivalence.Run(dbPath ?? "C:/Users/Admin/AppData/Roaming/otzaria/books/seforim.db", args.Contains("--quick"));
         case "--daily-learning-toc": return KitveiHakodeshService.Tests.DailyLearningTocCheck.Run();
         case "--dict-lookup": return KitveiHakodeshService.Tests.DictionaryLookupCheck.Run(args.Skip(i + 1).ToArray());

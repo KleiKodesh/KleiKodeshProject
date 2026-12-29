@@ -2959,7 +2959,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 get => _useStoredRelatedPairs;
                 set
                 {
-                    if (value && _owner != null && !CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, CompanionDatabasePath());
+                    if (value && _owner != null && !CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, _owner.CompanionDatabasePath());
                     _useStoredRelatedPairs = value && CompanionAttached(_conn);
                 }
             }
@@ -3082,10 +3082,26 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return cmd.ExecuteScalar() as string;
             }
 
+            /// <summary>Lines walked near the reader's place before the nearest linked line is looked up
+            /// from the target's links instead (a target linked from only part of a long book: the walk
+            /// would pass most of the book, 9 s on a 285k-line tractate).</summary>
+            private const int NearestLinkedLineWalkWindow = 2000;
+
             internal int? ReadNearestLinkedLineId(int fromBookId, int targetBookId, int lineIndex, bool ahead)
             {
+                // The walk near the reader first (the usual answer, a few index probes), then the
+                // target's own links - the same nearest line either way.
+                using (var near = _conn.CreateCommand())
+                {
+                    near.CommandText = SeforimDbSqlStrings.RelatedNearestLinkedLine(ahead, windowed: true);
+                    near.Parameters.AddWithValue("@fromBookId", fromBookId);
+                    near.Parameters.AddWithValue("@targetBookId", targetBookId);
+                    near.Parameters.AddWithValue("@lineIndex", lineIndex);
+                    near.Parameters.AddWithValue("@window", NearestLinkedLineWalkWindow);
+                    if (near.ExecuteScalar() is long found) return (int)found;
+                }
                 using var cmd = _conn.CreateCommand();
-                cmd.CommandText = SeforimDbSqlStrings.RelatedNearestLinkedLine(ahead);
+                cmd.CommandText = SeforimDbSqlStrings.RelatedNearestLinkedLineByLinks(ahead);
                 cmd.Parameters.AddWithValue("@fromBookId", fromBookId);
                 cmd.Parameters.AddWithValue("@targetBookId", targetBookId);
                 cmd.Parameters.AddWithValue("@lineIndex", lineIndex);
@@ -3192,6 +3208,9 @@ namespace KitveiHakodesh.Core.SeforimDb
 
             internal List<TocEntrySectionRow> ReadTocEntryById(bool alt, int bookId, int structureId, int id) =>
                 ReadTocRows(SeforimDbSqlStrings.TocSectionEntryById(alt), bookId, structureId, EntryRow, "@id", id);
+
+            internal List<TocEntrySectionRow> ReadTocEntriesByIds(bool alt, int bookId, int structureId, IReadOnlyCollection<int> ids) =>
+                ReadTocRows(SeforimDbSqlStrings.TocSectionEntriesByIds(alt, string.Join(",", ids)), bookId, structureId, EntryRow);
 
             internal List<TocSeifRow> ReadTocSeifById(int bookId, int structureId, int seifId) =>
                 ReadTocRows(SeforimDbSqlStrings.TocSectionSeifById, bookId, structureId, SeifRow, "@id", seifId);
@@ -4027,7 +4046,7 @@ namespace KitveiHakodesh.Core.SeforimDb
             internal void ForgetTables()
             {
                 _tablesPresent = null;
-                if (!CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, CompanionDatabasePath());
+                if (!CompanionAttached(_conn)) _owner.AttachCompanionIfPresent(_conn, _owner.CompanionDatabasePath());
             }
 
             /// <summary>The library lists base texts in book_base_text (probed, never by app name).</summary>
