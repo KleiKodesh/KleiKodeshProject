@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.UserSpace;
 
 namespace KitveiHakodesh.Core.PdfText;
 
@@ -8,7 +9,7 @@ namespace KitveiHakodesh.Core.PdfText;
 /// Page texts of PDFs read in helper processes, several at once (a folder index's PDFs). PDFium is one engine per process and
 /// not thread-safe (<see cref="PdfiumTextExtractor"/> reads one page at a time under one lock), so reading PDFs side by side
 /// needs a PDFium per process: each helper is this program again, started with <see cref="WorkerArgument"/>, reading one PDF at
-/// a time with the same <see cref="PdfiumTextExtractor.ExtractFile"/> (the same text, byte for byte) in the OS background mode.
+/// a time with the same <see cref="PdfiumTextExtractor.ExtractFile"/> (the same text, byte for byte) at idle CPU priority.
 /// <list type="bullet">
 /// <item><b>Who can.</b> Only a host whose Main answers <see cref="WorkerArgument"/> with <see cref="RunWorker"/> sets
 /// <see cref="HostRunsWorkers"/>; elsewhere, on a machine of fewer than 4 logical CPUs, or when a helper cannot be started, the
@@ -35,20 +36,19 @@ public sealed partial class PdfTextWorkers : IDisposable
 
     private readonly object _gate = new();
     private readonly Stack<Worker> _idle = new();
-    private readonly SemaphoreSlim _free;
     private readonly Timer _idleTimer;
     private bool _disposed;
     /// <summary>Set once a helper could not be started: the rest is read in this process.</summary>
     private volatile bool _broken;
 
-    /// <summary>Helpers that run at once: half the logical CPUs, at most 4; 1 = read in this process.</summary>
+    /// <summary>Helpers that run at once, the places shared with the other files read for the folder indexes
+    /// (<see cref="UserSpaceFolderIndexReaders"/>); 1 = read in this process.</summary>
     public int Parallelism { get; }
 
     public PdfTextWorkers()
     {
-        int helpers = Math.Min(4, Environment.ProcessorCount / 2);
+        int helpers = UserSpaceFolderIndexReaders.Count;
         Parallelism = HostRunsWorkers && helpers >= 2 && Command() is not null ? helpers : 1;
-        _free = new SemaphoreSlim(Math.Max(1, Parallelism));
         _idleTimer = new Timer(_ => EndIdle(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -56,10 +56,10 @@ public sealed partial class PdfTextWorkers : IDisposable
     /// helpers. Blocks until a helper is free. Cancelling kills the helper reading this PDF.</summary>
     public string?[] ExtractFile(string path, int probePages, CancellationToken cancel)
     {
-        if (Parallelism == 1 || _broken) return PdfiumTextExtractor.ExtractFile(path, probePages, cancel);
-        _free.Wait(cancel);
+        UserSpaceFolderIndexReaders.Free.Wait(cancel);
         try
         {
+            if (Parallelism == 1 || _broken) return PdfiumTextExtractor.ExtractFile(path, probePages, cancel);
             for (int attempt = 0; ; attempt++)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -86,7 +86,7 @@ public sealed partial class PdfTextWorkers : IDisposable
                 }
             }
         }
-        finally { _free.Release(); }
+        finally { UserSpaceFolderIndexReaders.Free.Release(); }
     }
 
     private Worker? Take()
@@ -166,10 +166,12 @@ public sealed partial class PdfTextWorkers : IDisposable
 
     // ── the helper's side ──────────────────────────────────────────────────
 
-    /// <summary>The helper's Main: reads requests from stdin until it ends, one PDF at a time, in the OS background mode.</summary>
+    /// <summary>The helper's Main: reads requests from stdin until it ends, one PDF at a time, at idle priority: other programs come
+    /// first. Not the OS background mode, which holds a process to about 40 MB of memory: PDFium needs 100-140 MB, and the page
+    /// faults made the reading 11 times slower (60 PDFs with 4 helpers: 456 s against 30-40 s).</summary>
     public static int RunWorker()
     {
-        SetPriorityClass(GetCurrentProcess(), ProcessModeBackgroundBegin);
+        SetPriorityClass(GetCurrentProcess(), IdlePriorityClass);
         var reports = new List<(string Where, string Text)>();
         HandledErrorLog.Sink = (where, exception) => { lock (reports) reports.Add((where, exception?.ToString() ?? "")); };
         using Stream input = Console.OpenStandardInput();
@@ -339,7 +341,7 @@ public sealed partial class PdfTextWorkers : IDisposable
         }
     }
 
-    private const uint ProcessModeBackgroundBegin = 0x00100000;
+    private const uint IdlePriorityClass = 0x00000040;
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

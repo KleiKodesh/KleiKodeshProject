@@ -220,16 +220,48 @@ public static class SeforimDbCatalogTextNormalizer
     /// </summary>
     public static List<QueryToken> TokenizeQuery(string text) => TokenizeQueryWords(SplitWords(text), null);
 
-    /// <summary><see cref="TokenizeQuery"/> on words already split. <paramref name="rawOf"/>, when
-    /// given, receives per token the index of the (first) word it came from.</summary>
-    internal static List<QueryToken> TokenizeQueryWords(string[] raws, List<int>? rawOf)
+    /// <summary><see cref="TokenizeQuery"/> for the library's catalog, where the Gemara is the Bavli:
+    /// its books are filed under that word alone. Headings that say "gemara" are still found.</summary>
+    public static List<QueryToken> TokenizeCatalogQuery(string text) => TokenizeQueryWords(SplitWords(text), null, catalog: true);
+
+    /// <summary>The word "gemara" at <paramref name="i"/>, in full or short with its geresh (after a
+    /// counter word the short one is a number), without its marks; null when it is another word.</summary>
+    private static string? GemaraWord(string[] raws, int i)
     {
+        string word = TrimEdgeNonWord(raws[i]);
+        if (word == "גמרא") return word;
+        int end = raws[i].IndexOf(word, StringComparison.Ordinal) + word.Length;
+        return word == "גמ" && end < raws[i].Length && raws[i][end] is ('\'' or '׳' or '’')
+            && (i == 0 || !IsCounterWord(StripQuoteGlyphs(TrimEdgeNonWord(raws[i - 1])))) ? word : null;
+    }
+
+    private const string Bavli = "בבלי";
+
+    /// <summary><see cref="TokenizeQuery"/> on words already split. <paramref name="rawOf"/>, when
+    /// given, receives per token the index of the (first) word it came from. <paramref name="catalog"/>:
+    /// see <see cref="TokenizeCatalogQuery"/>.</summary>
+    internal static List<QueryToken> TokenizeQueryWords(string[] raws, List<int>? rawOf, bool catalog = false)
+    {
+        bool bavliTyped = catalog && Array.Exists(raws, raw => TrimEdgeNonWord(raw) == Bavli);
         var result = new List<QueryToken>();
         // A scratch list reused for the daf/amud lookback: the amud rule keys off the
         // PREVIOUS emitted plain token being "דף".
         var flat = new List<string>();
         for (int i = 0; i < raws.Length; )
         {
+            if (catalog && GemaraWord(raws, i) is { } gemara)
+            {
+                // (with the Bavli's own word typed too, it adds nothing)
+                if (!bavliTyped)
+                {
+                    result.Add(new QueryToken([[Bavli], [gemara]], oneWord: true));
+                    rawOf?.Add(i);
+                    flat.Add(Bavli);
+                }
+                i++;
+                continue;
+            }
+
             if (!IsNumeralAfterCounter(raws, i) && TryMatchAbbrev(raws, i, out var alts, out int consumed, indexSide: false))
             {
                 // A lone UNQUOTED word that is also a key keeps its literal form as one more
@@ -505,8 +537,13 @@ public static class SeforimDbCatalogTextNormalizer
         /// when <see cref="PreferLiteral"/>, else the first (canonical) expansion.</summary>
         public string[] RankingWords => PreferLiteral ? Alternatives[^1] : Alternatives[0];
 
-        public QueryToken(string word) { Alternatives = [[word]]; PreferLiteral = false; }
-        public QueryToken(string[][] alternatives, bool preferLiteral = false) { Alternatives = alternatives; PreferLiteral = preferLiteral; }
+        /// <summary>The alternatives are one word written in different ways: a row holding any of
+        /// them holds the typed word.</summary>
+        public readonly bool OneWord;
+
+        public QueryToken(string word) { Alternatives = [[word]]; PreferLiteral = false; OneWord = false; }
+        public QueryToken(string[][] alternatives, bool preferLiteral = false, bool oneWord = false)
+        { Alternatives = alternatives; PreferLiteral = preferLiteral; OneWord = oneWord; }
     }
 
     /// <summary>

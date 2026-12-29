@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { dbReady } from '@/webview-host/seforimDb'
+import { keepDbPath } from '@/webview-host/bridge'
 import { resetting } from './appResetState'
 import { useSettings } from './useSettingsPage'
 import PageCard from '@/components/PageCard.vue'
@@ -41,8 +42,8 @@ type Step =
   | 'divine-names'
   | 'shortcuts'
 
-// The db step is shown when the service reports that the resolved seforim DB does
-// not exist on disk (dbReady is the same probe, kept current by seforimDb).
+// The db step is always shown: with more than one library on the computer (or a portable
+// Otzaria, which nothing finds by itself) the user chooses. Next waits for a library (dbReady).
 // The terms step is mandatory and is the LAST step, so Skip jumps straight to it. A user who already finished (or
 // skipped) the wizard before the terms existed sees ONLY the terms step. Captured
 // once at mount so accepting the terms does not reshape the flow mid-way.
@@ -59,8 +60,7 @@ watch(termsAgreed, v => {
 
 const steps = computed<Step[]>(() => {
   if (termsOnly) return ['terms']
-  const s: Step[] = ['welcome']
-  if (!dbReady.value) s.push('db')
+  const s: Step[] = ['welcome', 'db']
   s.push('theme', 'quick-settings', 'book-display', 'commentary-display', 'divine-names', 'shortcuts')
   s.push('terms')
   return s
@@ -162,6 +162,8 @@ function next() {
     if (!termsAgreed.value) return
     settings.acceptTerms()
   }
+  // Going on from the library step confirms the library marked there.
+  if (currentStep.value === 'db') void keepDbPath()
   if (!isLast.value) {
     stepIndex.value++
   } else {

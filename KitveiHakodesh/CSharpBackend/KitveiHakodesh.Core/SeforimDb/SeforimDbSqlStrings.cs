@@ -861,6 +861,11 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         public const string StoredRelatedBookState = "SELECT signature, libraryStamp FROM companion.related_book_state LIMIT 1";
 
+        /// <summary>The related-book tables written INTO the library file itself (its exporter did the
+        /// build): checked by name in the main schema, then their state row.</summary>
+        internal const string MainHasTable = "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = @t LIMIT 1";
+        internal const string EmbeddedRelatedBookSignature = "SELECT signature FROM main.related_book_state LIMIT 1";
+
         /// <summary>Build read 1: every (source, target, type) book pair of the given types - its links,
         /// first link id and highest declared-base flag.</summary>
         internal static string RelatedBookPairScan(SeforimDbSchema schema, string typeIdList) => $@"
@@ -931,42 +936,42 @@ namespace KitveiHakodesh.Core.SeforimDb
         // statements they stand for (StaticForwardBooks, GetLinkedCatalogCommentaryBooks,
         // DeclaredBaseLinkBooks, DependantLinkCountsInto, BaseCoverageCounts, ParallelWorkBooks).
 
-        internal static string StoredStaticForwardBooks(int typeCount) => $@"
-            SELECT targetBookId, typeId FROM companion.related_book_pair
+        internal static string StoredStaticForwardBooks(int typeCount, string schema = "companion") => $@"
+            SELECT targetBookId, typeId FROM {schema}.related_book_pair
             WHERE sourceBookId = @bookId AND typeId IN ({InPlaceholders("c", typeCount)})
             ORDER BY minLinkId";
 
-        public const string StoredLinkedCatalogCommentaryBooks = @"
+        internal static string StoredLinkedCatalogCommentaryBooks(string schema = "companion") => @"
             SELECT cb.id
             FROM (" + GetCatalogCommentaryBooks + @") cb
-            WHERE cb.id IN (SELECT commentaryBookId FROM companion.related_book_catalog WHERE bookId = @bookId)";
+            WHERE cb.id IN (SELECT commentaryBookId FROM " + schema + @".related_book_catalog WHERE bookId = @bookId)";
 
-        internal static string StoredDeclaredBaseLinkBooks(string bookIdList, string typeIdList) => $@"
+        internal static string StoredDeclaredBaseLinkBooks(string bookIdList, string typeIdList, string schema = "companion") => $@"
             SELECT targetBookId, sourceBookId, MAX(maxDeclared)
-            FROM companion.related_book_pair
+            FROM {schema}.related_book_pair
             WHERE targetBookId IN ({bookIdList}) AND typeId IN ({typeIdList})
               AND maxDeclared > 0 AND sourceBookId != targetBookId
             GROUP BY targetBookId, sourceBookId";
 
-        internal static string StoredDependantLinkCountsInto(int typeCount) => $@"
+        internal static string StoredDependantLinkCountsInto(int typeCount, string schema = "companion") => $@"
             SELECT sourceBookId, SUM(linkCount)
-            FROM companion.related_book_pair
+            FROM {schema}.related_book_pair
             WHERE targetBookId = @bookId AND typeId IN ({InPlaceholders("c", typeCount)})
               AND sourceBookId != targetBookId
             GROUP BY sourceBookId";
 
-        internal static string StoredBaseCoverageCounts(string targetIdList, string sourceIdList) => $@"
+        internal static string StoredBaseCoverageCounts(string targetIdList, string sourceIdList, string schema = "companion") => $@"
             SELECT targetBookId, sourceBookId, lineCount, declaredLineCount
-            FROM companion.related_book_coverage
+            FROM {schema}.related_book_coverage
             WHERE targetBookId IN ({targetIdList}) AND sourceBookId IN ({sourceIdList})";
 
-        internal const string StoredParallelWorkBooks = @"
+        internal static string StoredParallelWorkBooks(string schema = "companion") => $@"
             WITH rel AS (SELECT id FROM connection_type WHERE name = 'RELATED'),
             pairs AS (
-                SELECT targetBookId AS b, linkCount AS n FROM companion.related_book_pair
+                SELECT targetBookId AS b, linkCount AS n FROM {schema}.related_book_pair
                 WHERE sourceBookId = @bookId AND typeId = (SELECT id FROM rel)
                 UNION ALL
-                SELECT sourceBookId, linkCount FROM companion.related_book_pair
+                SELECT sourceBookId, linkCount FROM {schema}.related_book_pair
                 WHERE targetBookId = @bookId AND typeId = (SELECT id FROM rel)),
             roots AS (
                 SELECT c.id FROM book bk
@@ -1934,36 +1939,52 @@ namespace KitveiHakodesh.Core.SeforimDb
 
         /// <summary>Base-text links (stored base -> this book) of the lines in [@lo, @hi] of @from.
         /// <paramref name="undeclaredOk"/> false: only DECLARED base links.</summary>
+        // The unary + (here and in RelatedReverseLinksIntoLines) keeps these on the line range and
+        // idx_link_target_line: without ANALYZE statistics SQLite took idx_link_type or the base
+        // book's index and read millions of links (12 s per probe on a 43M-link library).
         internal static string RelatedBaseLinksNear(SeforimDbSchema schema, int typeCount, bool undeclaredOk) => $@"
                 SELECT ln.lineIndex, l.sourceLineId, sl.lineIndex, l.connectionTypeId, l.id
                 FROM line ln
                 JOIN link l ON l.targetLineId = ln.id
                 JOIN line sl ON sl.id = l.sourceLineId
                 WHERE ln.bookId = @from AND ln.lineIndex BETWEEN @lo AND @hi
-                  AND l.connectionTypeId IN ({InPlaceholders("c", typeCount)})
-                  AND l.sourceBookId = @base
+                  AND +l.connectionTypeId IN ({InPlaceholders("c", typeCount)})
+                  AND +l.sourceBookId = @base
                   {(undeclaredOk ? "" : $"AND {schema.DeclaredBaseExpr("l")} > 0")}";
 
-        /// <summary>Every link target of @sourceLineId in @targetBookId, with its reference and link type.</summary>
+        /// <summary>Every link target of @sourceLineId in @targetBookId, with its reference and link type.
+        /// The unary + on targetBookId here and in the two queries below keeps a library without
+        /// ANALYZE statistics on the source-line index (the plan the main library's statistics pick):
+        /// otherwise SQLite may take idx_link_target_book and read every link into a large book.</summary>
         internal const string RelatedLinkTargets = @"
                 SELECT ln.id, ln.lineIndex, ln.heRef, ct.name
                 FROM link lk
                 JOIN line ln ON ln.id = lk.targetLineId
                 LEFT JOIN connection_type ct ON ct.id = lk.connectionTypeId
-                WHERE lk.sourceLineId = @sourceLineId AND lk.targetBookId = @targetBookId";
+                WHERE lk.sourceLineId = @sourceLineId AND +lk.targetBookId = @targetBookId";
 
         internal const string RelatedLineHeRef = "SELECT heRef FROM line WHERE id = @id";
 
         /// <summary>The nearest line of @fromBookId ahead of (or behind) @lineIndex with any link to
         /// @targetBookId, probed by (sourceLineId, targetBookOrderIndex).</summary>
-        internal static string RelatedNearestLinkedLine(bool ahead) => $@"
+        internal static string RelatedNearestLinkedLine(bool ahead, bool windowed = false) => $@"
                 SELECT ln.id FROM line ln
                 WHERE ln.bookId = @fromBookId AND ln.lineIndex {(ahead ? ">" : "<")} @lineIndex
+                  {(windowed ? (ahead ? "AND ln.lineIndex <= @lineIndex + @window" : "AND ln.lineIndex >= @lineIndex - @window") : "")}
                   AND EXISTS (SELECT 1 FROM link lk
                               WHERE lk.sourceLineId = ln.id
                                 AND lk.targetBookOrderIndex = (SELECT orderIndex FROM book WHERE id = @targetBookId)
-                                AND lk.targetBookId = @targetBookId)
+                                AND +lk.targetBookId = @targetBookId)
                 ORDER BY ln.lineIndex {(ahead ? "ASC" : "DESC")} LIMIT 1";
+
+        /// <summary>The same answer as <see cref="RelatedNearestLinkedLine"/>, read from the links INTO
+        /// @targetBookId (idx_link_target_book; the unary + keeps the planner off the source book's
+        /// index): cheap when the target has few links, where the line walk would pass a whole book.</summary>
+        internal static string RelatedNearestLinkedLineByLinks(bool ahead) => $@"
+                SELECT sl.id FROM link lk JOIN line sl ON sl.id = lk.sourceLineId
+                WHERE lk.targetBookId = @targetBookId AND +lk.sourceBookId = @fromBookId
+                  AND sl.lineIndex {(ahead ? ">" : "<")} @lineIndex
+                ORDER BY sl.lineIndex {(ahead ? "ASC" : "DESC")} LIMIT 1";
 
         /// <summary>getLinesPaged's positional OFFSET, as the frontend paged it.</summary>
         internal const string RelatedLineIdsByPosition = "SELECT id FROM line WHERE bookId = @b ORDER BY lineIndex LIMIT @n OFFSET @o";
@@ -1972,15 +1993,15 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal static string RelatedReverseLinksIntoLines(SeforimDbSchema schema, string lineIdList, string typeIdList, bool undeclaredOk) => $@"
                     SELECT sl.lineIndex FROM link l JOIN line sl ON sl.id = l.sourceLineId
                     WHERE l.targetLineId IN ({lineIdList})
-                      AND l.connectionTypeId IN ({typeIdList})
-                      AND l.sourceBookId = @reader
+                      AND +l.connectionTypeId IN ({typeIdList})
+                      AND +l.sourceBookId = @reader
                       {(undeclaredOk ? "" : $"AND {schema.DeclaredBaseExpr("l")} > 0")}";
 
         /// <summary>The given lines' own links into @reader's book.</summary>
         internal static string RelatedForwardLinksIntoBook(string lineIdList) => $@"
                     SELECT lk.sourceLineId, lk.connectionTypeId, ln.lineIndex
                     FROM link lk JOIN line ln ON ln.id = lk.targetLineId
-                    WHERE lk.sourceLineId IN ({lineIdList}) AND lk.targetBookId = @reader";
+                    WHERE lk.sourceLineId IN ({lineIdList}) AND +lk.targetBookId = @reader";
 
         // ── Related books: TOC sections (SeforimDbTocSectionLookup.cs) ────────────────
 
@@ -2015,7 +2036,13 @@ namespace KitveiHakodesh.Core.SeforimDb
             string positioned = !alt
                 ? "FROM line ln JOIN tocEntry te ON te.lineId = ln.id WHERE ln.bookId = @b AND te.bookId = @b AND ln.lineIndex <= @L"
                 : "FROM line ln JOIN alt_toc_entry te ON te.lineId = ln.id WHERE ln.bookId = @b AND te.structureId = @s AND ln.lineIndex <= @L";
-            return TocSectionEntrySelect(alt) + $" AND ln.lineIndex = (SELECT ln.lineIndex {positioned} ORDER BY ln.lineIndex DESC LIMIT 1)";
+            // Driven from that one line (idx_line_book_index, then the entries on it), not from every
+            // entry of the book: 39 ms -> 0.3 ms on an 8,000-entry TOC, 13 ms -> 0.2 ms on a main one.
+            string entries = !alt
+                ? "FROM line ln JOIN tocEntry te ON te.lineId = ln.id JOIN tocText tt ON tt.id = te.textId WHERE ln.bookId = @b AND te.bookId = @b"
+                : "FROM line ln JOIN alt_toc_entry te ON te.lineId = ln.id JOIN tocText tt ON tt.id = te.textId WHERE ln.bookId = @b AND te.structureId = @s";
+            return $"SELECT te.id, te.parentId, te.level, ln.lineIndex, tt.text {entries}"
+                + $" AND ln.lineIndex = (SELECT ln.lineIndex {positioned} ORDER BY ln.lineIndex DESC LIMIT 1)";
         }
 
         /// <summary>Every merged seif on the last line at or before @L that opens one.</summary>
@@ -2025,12 +2052,24 @@ namespace KitveiHakodesh.Core.SeforimDb
                         WHERE kl2.bookId = @b AND k2.structureId = @s AND k2.parentId IS NOT NULL AND kl2.lineIndex <= @L
                         ORDER BY kl2.lineIndex DESC LIMIT 1)";
 
-        internal static string TocSectionEntryById(bool alt) => TocSectionEntrySelect(alt) + " AND te.id = @id";
+        internal static string TocSectionEntryById(bool alt) => TocSectionEntryByKeySelect(alt) + " AND te.id = @id";
+
+        /// <summary>Entries by id, many at once (the parents of a repeated label's entries).</summary>
+        internal static string TocSectionEntriesByIds(bool alt, string idList) => TocSectionEntryByKeySelect(alt) + $" AND te.id IN ({idList})";
+
+        /// <summary>The entry select with the book / structure filter kept OFF its index (unary +), so an
+        /// id lookup is a primary-key read: on a library with statistics SQLite took idx_toc_book and read
+        /// the whole book's TOC per id (up to 70 ms each, thousands of times per click).</summary>
+        private static string TocSectionEntryByKeySelect(bool alt) =>
+            TocSectionEntrySelect(alt).Replace("WHERE te.bookId = @b", "WHERE +te.bookId = @b").Replace("WHERE te.structureId = @s", "WHERE +te.structureId = @s");
 
         internal static readonly string TocSectionSeifById = TocSectionSeifSelect + " AND k.id = @id";
 
+        /// <summary>The book's (structure's) entries with one of the labels. Driven from the book's own TOC
+        /// (the unary + keeps SQLite off the text index, which reads that heading in EVERY book of the
+        /// library first): 32 -> 11.5 ms for a label with 65k entries library-wide, main 21 -> 9 ms cold.</summary>
         internal static string TocSectionEntriesByTextIds(bool alt, string textIdList) =>
-            TocSectionEntrySelect(alt) + $" AND te.textId IN ({textIdList})";
+            TocSectionEntrySelect(alt) + $" AND +te.textId IN ({textIdList})";
 
         internal static string TocSectionSeifsByTextIds(string textIdList) =>
             TocSectionSeifSelect + $" AND k.textId IN ({textIdList})";

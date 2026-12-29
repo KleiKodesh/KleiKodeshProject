@@ -20,16 +20,10 @@ namespace KitveiHakodesh.Core.SeforimDbCatalog;
 ///   - Search is contains-all: per query token, a MUST over (path OR catalog OR
 ///     author), plus ה-prefix and חסר/מלא skeleton variants found in the actual
 ///     indexed vocabulary (see VariantIndex — ported from the Vue frontend's
-///     book-catalog search, always active) and, only as a last-resort fallback when
-///     the exact search finds nothing, fuzzy terms on catalog/author. No
-///     scoring, no boosting, no phrase/proximity/wildcard queries, and results are
-///     NEVER capped.
-///   - Ordering ignores relevance scores entirely: Level ascending (book title = 0,
-///     then TOC depth), then TreeOrder ascending (catalog tree order, then the
-///     original TOC order within the book). Nothing else affects ordering.
-///   - After ordering, each book's each TOC structure (per literal block) is truncated
-///     to its shallowest matched level: a shallower hit is the more accurate address,
-///     so the deeper ones under it are dropped (see Search).
+///     book-catalog search, always active) and, when few rows are found, fuzzy terms on
+///     catalog/author. Results are NEVER capped.
+///   - Which rows a better row of the same book already says, and the order of the rest, are the
+///     rules of SeforimDbCatalogOrder.cs, carried out by the engine inside the one search.
 ///
 /// SEARCH-WHILE-BUILDING: there is ONE in-place index directory. A rebuild closes the old
 /// index (paged results dropped, searches in flight waited for), recreates it and commits as
@@ -73,7 +67,7 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     private const string FieldTitleLength = "titleLength";   // chars of the book title at the head of "fullTocPath"
     private const string FieldLevelDv = "levelSortKey";          // numeric doc-values (sort key)
     private const string FieldTreeOrderDv = "treeOrderSortKey";  // numeric doc-values (sort key)
-    private const string FieldStructureDv = "tocStructureId";    // numeric doc-values (truncation group)
+    private const string FieldStructureDv = "tocStructureId";    // numeric doc-values (each table of contents on its own when repeats are left out)
     // Search-side data computed here so no search builds a table off the reader:
     private const string FieldVariantSkeleton = "variantSkeleton";   // every indexed word as "skeleton + U+0001 + word" (spelling-variant lookup)
     private const string FieldBookTitle = "bookTitleWords";           // level 0 only: the title's words (title ranking, "query names the book")
@@ -82,16 +76,16 @@ public sealed partial class SeforimDbCatalogIndex : IDisposable
     private const string FieldMainWorkDv = "mainWorkValue";           // every row: its book's MainWork tier (2 base text, 1 own work, 0 commentary/targum)
     private const string FieldBookIdDv = "bookIdValue";               // every row: book id as doc-values (per-book grouping; the title search reads level 0)
     private const string FieldBookTitleWordCountDv = "bookTitleWordCount"; // level 0 only: title word count WITH repeats (the title-length ranking key)
-    private const string FieldQuotedKey = "quotedAbbreviationKey";    // every row: every quoted acronym key the stored texts carry, one untokenized term each (QuotedFormMatch)
+    private const string FieldQuotedKey = "quotedAbbreviationKey";    // every row: every quoted acronym key the stored texts carry, one untokenized term each
     /// <summary>Every row: 1 when the row right above it (its TOC parent, same structure; the book's
     /// title row for a regular level-1 row) is itself indexed. The search's survivor filter
     /// (SeforimDbCatalogSearcher.SurvivorFilter) reads it.</summary>
     private const string FieldParentIndexed = "parentIndexed";
     /// <summary>Level 1+: the path words the row adds to its parent's path words (the survivor filter).</summary>
     private const string FieldAddedWords = "addedWords";
-    private const string FieldLeafWords = "leafWords";                // level 1+ only: the entry's own (last) segment's words (LeafCovered)
+    private const string FieldLeafWords = "leafWords";                // level 1+ only: the entry's own (last) segment's words
     private const string FieldLeafDistinctWordsDv = "leafDistinctWords"; // level 1+ only: distinct leaf word count
-    private const string FieldLeafAddsTitleWordDv = "leafAddsTitleWord"; // level 1+ only: 1 when the leaf has a word the title lacks (LeafAddsWord)
+    private const string FieldLeafAddsTitleWordDv = "leafAddsTitleWord"; // level 1+ only: 1 when the leaf has a word the title lacks
     private const string FieldCategoryAncestor = "categoryAncestor";  // every category id from the book's own up to the root (untokenized, stored; scope filter)
     internal const string VariantSkeletonField = FieldVariantSkeleton;
     internal const char SkeletonSeparator = '\u0001';

@@ -420,6 +420,10 @@
     "commentators": "מפרשים על פסקה זו",
     "links": "קישורים",
     "showAll": "הצג הכל בחלונית",
-    "loading": "טוען…"
+    "loading": "טוען…",
+    "openSource": "פתח מקור הספר",
+    "openSourceOf": "פתח מקור: {title}",
+    "moreCommentaries": "פתח מפרשים נוספים",
+    "noMore": "אין מפרשים נוספים"
   }
 }

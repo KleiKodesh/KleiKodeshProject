@@ -387,7 +387,7 @@ impl<'a> P<'a> {
     /// The clean-install row above the buttons, with its warning on minor and major updates.
     fn clean_choice(&self) -> Node<'a> {
         let app = self.app;
-        let caption = self.tr("התקנה נקייה (מסיר קודם הגדרות, מטמון ואינדקסים)", "Clean install (removes settings, caches and indexes first)");
+        let caption = self.tr("התקנה נקייה (מסיר קודם הגדרות, מטמון ואינדקס הספרייה)", "Clean install (removes settings, caches and the library index first)");
         let mut v = vec![self.check_row(caption, "", "", None, true, app.clean_install, Act::CleanInstall)];
         if app.update_kind > 0 {
             let warn = if app.update_kind == 2 { rgb(0xd92d20) } else { rgb(0xe8820c) };
@@ -489,6 +489,29 @@ impl<'a> P<'a> {
             vec![self.button(cancel, false, true, 80.0, cancel_act), Node::rect().hstretch(1.0), self.button(ok, true, true, 80.0, ok_act)]
         };
         Node::hbox(8.0, [16.0, pad_top, 16.0, 12.0], Align::Stretch, v).height(height)
+    }
+
+    /// Before a clean install: the indexes that take long to build again, kept unless ticked.
+    fn clean_indexes(&self) -> Node<'a> {
+        let mut v = vec![self.page_title(
+            self.tr("מה למחוק בהתקנה הנקייה?", "What should the clean install delete?"),
+            self.tr(
+                "בנייה מחדש של האינדקסים האלה עשויה להימשך זמן רב, לכן הם נשמרים. סמנו כדי למחוק גם אותם.",
+                "These indexes can take a long time to build again, so they are kept. Tick the ones to delete too.",
+            ),
+            false,
+        )];
+        for (i, (kind, on)) in self.app.clean_indexes.iter().enumerate() {
+            let paths = kind.paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+            let mb = kind.bytes as f64 / (1024.0 * 1024.0);
+            let size = if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{:.0} MB", mb.max(1.0)) };
+            let size = format!("{}{size}", self.tr("כ־", "about "));
+            v.push(self.check_row(kind.title.get(self.en), &paths, &size, None, true, *on, Act::CleanIndex(i)));
+        }
+        v.push(Node::rect().vstretch(1.0));
+        let body = Node::vbox(14.0, [24.0, 8.0, 24.0, 0.0], Align::Stretch, v).vstretch(1.0);
+        let buttons = self.ok_cancel(self.tr("המשך", "Continue"), self.tr("ביטול", "Cancel"), Act::CleanContinue, Act::CleanCancel, 0.0, 42.0);
+        Node::vbox(0.0, NONE, Align::Stretch, vec![body, buttons])
     }
 
     fn options(&self) -> Node<'a> {
@@ -1052,6 +1075,7 @@ pub fn paint(app: &App, c: &mut Canvas, frame: &mut Frame) {
         Page::Progress => p.progress(),
         Page::Done => p.done(),
         Page::Manage => p.manage(),
+        Page::CleanIndexes => p.clean_indexes(),
     };
     let root = Node::vbox(0.0, NONE, Align::Stretch, vec![p.top_bar(), page.vstretch(1.0)]);
     let mouse = app.mouse;

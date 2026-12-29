@@ -63,6 +63,8 @@ pub enum Page {
     Progress,
     Done,
     Manage,
+    /// Before a clean install: which folder indexes to delete too.
+    CleanIndexes,
 }
 
 /// Everything clickable.
@@ -77,6 +79,10 @@ pub enum Act {
     /// Uninstall: delete this data folder outside the install folder (index in `external`).
     External(usize),
     CleanInstall,
+    /// Clean install: delete this kind of folder index too (index in `clean_indexes`).
+    CleanIndex(usize),
+    CleanContinue,
+    CleanCancel,
     Install,
     /// Opens the install options; returns to the given page.
     Options(Page),
@@ -212,6 +218,9 @@ pub struct App {
     pub confirm_uninstall: bool,
     /// Data outside the install folder, and whether uninstall deletes it (asked on confirm).
     pub external: Vec<(install::state::ExternalData, bool)>,
+    /// The folder indexes found when a clean install starts, and whether it deletes them.
+    pub clean_indexes: Vec<(install::state::FolderIndexes, bool)>,
+    pub clean_indexes_back: Page,
     /// Gallery position per card (add-in, Kitvei Hakodesh, tutor) and when it last moved.
     pub gallery: [usize; 3],
     pub gallery_moved: std::time::Instant,
@@ -577,7 +586,27 @@ fn app_act(app: &mut App, a: Act) {
             }
         }
         Act::CleanInstall => app.clean_install = !app.clean_install,
-        Act::Install | Act::Change => start_engine(app, Action::Apply),
+        Act::CleanIndex(i) => {
+            if let Some(item) = app.clean_indexes.get_mut(i) {
+                item.1 = !item.1;
+            }
+        }
+        Act::Install | Act::Change => {
+            // A clean install asks first about indexes that take long to build again.
+            app.clean_indexes = if app.clean_install && app.kitvei_selected {
+                install::state::folder_indexes(&app.ctx.layout).into_iter().map(|k| (k, false)).collect()
+            } else {
+                Vec::new()
+            };
+            if app.clean_indexes.is_empty() {
+                start_engine(app, Action::Apply);
+            } else {
+                app.clean_indexes_back = app.page;
+                app.set_page(Page::CleanIndexes);
+            }
+        }
+        Act::CleanContinue => start_engine(app, Action::Apply),
+        Act::CleanCancel => app.set_page(app.clean_indexes_back),
         Act::Repair => start_engine(app, Action::Repair),
         Act::Remove => {
             // First click asks, second click removes.
@@ -682,6 +711,7 @@ fn start_engine(app: &mut App, action: Action) {
             products: ctx.installed.iter().copied().collect(),
             options: Options::current(&ctx.layout, english),
             clean: false,
+            clean_deletes: Vec::new(),
             addin_settings: None,
             delete_kitvei_files: false,
             delete_outside: None,
@@ -698,8 +728,10 @@ fn start_engine(app: &mut App, action: Action) {
                 english,
             },
             clean: action == Action::Apply && app.clean_install,
+            clean_deletes: app.clean_indexes.iter().filter(|(_, on)| *on).map(|(k, _)| k.section).collect(),
             addin_settings: Some(app.edited_addin()),
-            delete_kitvei_files: app.delete_kitvei_files,
+            // Only the tick the user saw (its row shows while an installed Kitvei Hakodesh is unticked).
+            delete_kitvei_files: app.delete_kitvei_files && app.kitvei_installed && !app.kitvei_selected,
             delete_outside: Some(app.external.iter().filter(|(_, on)| *on).flat_map(|(d, _)| d.delete.clone()).collect()),
         }
     };
@@ -707,6 +739,7 @@ fn start_engine(app: &mut App, action: Action) {
     // Try again keeps where the first run started from.
     let from_manage = match (app.page, app.last_run) {
         (Page::Done, Some((_, from_manage))) => from_manage,
+        (Page::CleanIndexes, _) => app.clean_indexes_back == Page::Manage,
         (page, _) => page == Page::Manage,
     };
     app.last_run = Some((action, from_manage));
@@ -901,6 +934,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     };
     app.clean_install = scene == "welcome-major";
     app.confirm_uninstall = scene == "manage-remove";
+    app.clean_indexes = if scene == "clean-indexes" { install::state::sample_folder_indexes() } else { Vec::new() };
     // Windows older than 10: what is installed, greyed; Change, Repair and the options off; Remove on.
     app.only_remove = scene == "manage-old-windows";
     app.delete_kitvei_files = true;
@@ -930,6 +964,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.addin_options_back = Page::Welcome;
     app.whats_new_back = Page::Welcome;
     let page = match scene {
+        "clean-indexes" => Page::CleanIndexes,
         "options" => Page::Options,
         "addin-options" => Page::AddinOptions,
         "whats-new" => Page::WhatsNew,
@@ -1131,6 +1166,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                                     | Act::PickDb
                                     | Act::AddinOk
                                     | Act::AddinCancel
+                                    | Act::CleanContinue
+                                    | Act::CleanCancel
                                     | Act::WhatsNewBack
                                     | Act::CloseApps(_)
                                     | Act::Quit
@@ -1344,6 +1381,8 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             only_remove: ctx.uninstall_only,
             confirm_uninstall: false,
             external: Vec::new(),
+            clean_indexes: Vec::new(),
+            clean_indexes_back: Page::Welcome,
             gallery: [0; 3],
             gallery_moved: std::time::Instant::now(),
             animate: shot.is_none(),

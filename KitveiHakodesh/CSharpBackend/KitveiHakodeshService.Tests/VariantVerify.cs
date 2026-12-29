@@ -28,6 +28,20 @@ namespace KitveiHakodeshService.Tests
                     Console.WriteLine("  OK: he-aware abbrev: 'היד החזקה' resolves to משנה תורה");
             }
 
+            // The Gemara is the Bavli in the catalog search, and only there; short, it needs its
+            // geresh, and after a counter word it is a number.
+            {
+                bool IsBavli(string query, int at) => CatalogTocTextRules.TokenizeCatalogQuery(query)[at].OneWord;
+                foreach (var (query, at, bavli) in new[]
+                {
+                    ("גמרא", 0, true), ("גמ' ברכות", 0, true), ("גמ׳ ברכות", 0, true), ("משנה גמרא ברכות", 1, true),
+                    ("גמ ברכות", 0, false), ("סימן גמ'", 1, false), ("ג\"מ ברכות", 0, false),
+                })
+                    if (IsBavli(query, at) != bavli) Fail0($"gemara: '{query}' read wrongly");
+                if (CatalogTocTextRules.TokenizeQuery("גמרא ברכות")[0].OneWord) Fail0("gemara: read as Bavli outside the catalog search");
+                if (CatalogTocTextRules.TokenizeCatalogQuery("גמרא בבלי ברכות").Count != 2) Fail0("gemara: 'גמרא בבלי ברכות' asks for the Bavli twice");
+            }
+
             string dir = Path.Combine(Path.GetTempPath(), $"varianttest-{Environment.ProcessId}");
             Directory.CreateDirectory(dir);
             string dbPath = Path.Combine(dir, "seforim.db");

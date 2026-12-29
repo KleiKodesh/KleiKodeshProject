@@ -14,9 +14,11 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// per page (locator = 1-based page), then put into the folder's index. The text is NOT kept (postings and positions only): a
 /// shown hit's page is read again with PDFium for its snippet (<see cref="UserSpaceFolderIndexSearch"/>).
 /// <list type="bullet">
-/// <item><b>Threads.</b> One below-normal thread (OS background mode) takes the queue and puts the PDFs in queue order. PDFium reads
+/// <item><b>Threads.</b> One below-normal thread (OS background mode) takes the queue and puts each PDF as soon as it is read. PDFium reads
 /// one document at a time per process, so where the host runs helper processes (<see cref="PdfTextWorkers"/>, half the CPUs, up to
-/// 4) the next PDFs are read in them side by side while this thread puts the ones before; else they are read here one by one.</item>
+/// 4) the next PDFs are read in them side by side while this thread puts the finished ones, whatever their order: a huge book
+/// holds up no other PDF. At most two PDFs per helper are read or wait for their put (bounded memory). Else they are read here
+/// one by one.</item>
 /// <item><b>Failures.</b> A PDF PDFium cannot open (corrupt, encrypted) is counted in <see cref="UserSpaceFolderIndexState.PdfsFailed"/>,
 /// reported in full to <see cref="HandledErrorLog"/> and put with no pages under its stamp, so it is tried again only when the
 /// file changes. A page PDFium cannot read is left out; the other pages are put.</item>
@@ -131,9 +133,10 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     private void Run()
     {
         using BackgroundPriority background = BackgroundPriority.Enter();
-        // the PDFs taken from the queue, read side by side in helpers (one at a time in this process without them) and put in
-        // the order they were queued: the batches, the merge after an index's last PDF and the status go as with one at a time
-        var reads = new Queue<Read>();
+        // the PDFs taken from the queue, read side by side in helpers (one at a time in this process without them) and put as
+        // each is read, the oldest first of those that are: waiting for the oldest itself left the helpers idle behind a huge
+        // book (32 s for one, with 7 read PDFs behind it). An index's merge comes with its last PUT, by count, not by order
+        var reads = new List<Read>();
         int window = _workers.Parallelism == 1 ? 1 : _workers.Parallelism * 2;
         try
         {
@@ -151,19 +154,20 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
                     else taken = _queue.TryTake(out item);
                     if (taken)
                     {
-                        reads.Enqueue(Begin(item.Entry, item.Path));
+                        reads.Add(Begin(item.Entry, item.Path));
                         continue;
                     }
                 }
-                Read head = reads.Peek();
-                // not read yet: a PDF queued meanwhile starts at once (a helper is free), else wait for the head
-                if (head.Pages is { IsCompleted: false } pending)
+                int next = reads.FindIndex(read => read.Pages is not { IsCompleted: false });
+                if (next < 0)
                 {
-                    Task.WaitAny(new Task[] { pending }, reads.Count < window ? 50 : Timeout.Infinite);
-                    if (!pending.IsCompleted) continue;
+                    // none read yet: a PDF queued meanwhile starts at once (a helper is free), else wait for the first one read
+                    Task.WaitAny(reads.Select(read => (Task)read.Pages!).ToArray(), reads.Count < window ? 50 : Timeout.Infinite);
+                    continue;
                 }
-                reads.Dequeue();
-                using (head) Finish(head);
+                Read ready = reads[next];
+                reads.RemoveAt(next);
+                using (ready) Finish(ready);
             }
         }
         catch (OperationCanceledException) { }
@@ -187,7 +191,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         public CancellationTokenSource? Stop;
         public IDisposable? RemovalNotice;
         public Task<string?[]>? Pages;
-        /// <summary>The checks before the read threw: rethrown when the PDF's turn comes (<see cref="Finish"/>).</summary>
+        /// <summary>The checks before the read threw: rethrown when the PDF is put (<see cref="Finish"/>).</summary>
         public ExceptionDispatchInfo? Failure;
         public void Dispose()
         {
@@ -242,7 +246,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
         return read;
     }
 
-    /// <summary>A PDF's turn, in queue order: its pages put (<see cref="Put"/>), then, after an index's last PDF, its merge.</summary>
+    /// <summary>A PDF that was read: its pages put (<see cref="Put"/>), then, after an index's last PDF, its merge.</summary>
     private void Finish(Read read)
     {
         UserSpaceFolderIndexEntry entry = read.Entry;

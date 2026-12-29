@@ -48,13 +48,13 @@ public sealed class UserSpaceSearchResult
 
 /// <summary>
 /// The UserSpace search: ONE query over the user's roots — catalog categories and local
-/// folders — ranked as ONE list by the catalog search's own rules, as if each file were a
+/// folders — as ONE list, each file ranked by the catalog search's rules as if it were a
 /// book in the catalog.
 ///
 /// Both halves filter at the index level (category-ancestor clause on the catalog index,
-/// folder-prefix clause on the file index) and run concurrently. Catalog hits come back
-/// keyed by the catalog searcher; each file hit comes back keyed by the file index with the
-/// SAME keys (<see cref="RankKeys"/>), measured inside its collector as a book-title hit:
+/// folder-prefix clause on the file index) and run concurrently. Catalog hits come back in
+/// the catalog's order; each file hit comes back keyed by the file index
+/// (<see cref="RankKeys"/>), measured inside its collector as a book-title hit:
 /// Level 0, its file name (no extension) as the title, the folders on its path in the role of
 /// the category path. Variants (spelling / he-prefix) need the catalog index's term
 /// dictionary, so file keys use literal word matching only.
@@ -62,11 +62,11 @@ public sealed class UserSpaceSearchResult
 /// Like the catalog half, the file half is a WINDOW: the file index matches and orders every
 /// file under the folders inside the file index (see <see cref="LocalFileIndex.SearchUnderFolders"/>)
 /// and hands back only its ordered top <see cref="LocalFileIndex.MaterializeCap"/>. Nothing
-/// is measured here: this is a merge of two ranked lists on their keys.
+/// is measured here: this is a merge of two ordered lists.
 ///
-/// Final order: root index in the user's list first, then within a root the catalog's ranking
-/// keys (with proximity for a 2+ word query), then Level, then the catalog TreeOrder
-/// (catalog hits) or the path, ordinal ignoring case (file hits).
+/// Final order: root index in the user's list first, then within a root the catalog's order
+/// (catalog hits) or the ranking keys (with proximity for a 2+ word query) and the path,
+/// ordinal ignoring case (file hits).
 /// </summary>
 public static class UserSpaceSearch
 {
@@ -118,8 +118,8 @@ public static class UserSpaceSearch
     }
 
     /// <summary>The merge of both halves (no index access, no measuring): catalog hits as the
-    /// scoped catalog search returned them, file entries as the folder-scoped file index did -
-    /// each already carrying its ranking keys, read from its own index while collecting.</summary>
+    /// scoped catalog search returned them, in its order; file entries as the folder-scoped file
+    /// index did, each carrying its ranking keys, read from its own index while collecting.</summary>
     internal static List<UserSpaceSearchHit> Rank(
         string query, IReadOnlyList<UserSpaceRoot> roots,
         IReadOnlyList<CatalogTocHit>? catalogHits, IReadOnlyList<PathEntry> fileEntries, CancellationToken ct)
@@ -128,7 +128,7 @@ public static class UserSpaceSearch
         var ranked = new List<Ranked>();
         if (catalogHits is not null)
             foreach (var hit in catalogHits)
-                ranked.Add(new Ranked(hit.Keys, hit.Level, hit.TreeOrder, CatalogRootIndex(hit, roots), hit, "", 0));
+                ranked.Add(new Ranked(default, CatalogRootIndex(hit, roots), hit, "", 0));
 
         foreach (var entry in fileEntries)
         {
@@ -137,8 +137,7 @@ public static class UserSpaceSearch
             if (path.Length == 0) continue;
             int rootIndex = FolderRootIndex(path, roots);
             if (rootIndex < 0) continue;   // cannot happen: the index filter matched a root
-            // A file is a book-title hit: level 0.
-            ranked.Add(new Ranked(entry.Keys, 0, 0, rootIndex, null, path, long.TryParse(entry.DateMs, out long modified) ? modified : 0));
+            ranked.Add(new Ranked(entry.Keys, rootIndex, null, path, long.TryParse(entry.DateMs, out long modified) ? modified : 0));
         }
 
         var tokens = SeforimDbCatalogTextNormalizer.TokenizeQuery(query);
@@ -154,14 +153,11 @@ public static class UserSpaceSearch
             // a later root (a catalog root added last never jumps ahead of the folders above it).
             int c = a.RootIndex.CompareTo(b.RootIndex);
             if (c != 0) return c;
+            // Same root = same kind: a root is a category OR a folder, never both. The catalog's rows
+            // arrive in the catalog's order.
+            if (a.Hit is not null || b.Hit is not null) return x.CompareTo(y);
             c = SeforimDbCatalogRankingKeys.Compare(a.Keys, b.Keys, proximity);
-            if (c != 0) return c;
-            c = a.Level.CompareTo(b.Level);   // the keys rank title-or-not only; depth is catalog order
-            if (c != 0) return c;
-            // Same root = same kind: a root is a category OR a folder, never both.
-            c = a.FilePath.Length == 0 && b.FilePath.Length == 0
-                ? a.TreeOrder.CompareTo(b.TreeOrder)
-                : string.Compare(a.FilePath, b.FilePath, StringComparison.OrdinalIgnoreCase);
+            if (c == 0) c = string.Compare(a.FilePath, b.FilePath, StringComparison.OrdinalIgnoreCase);
             return c != 0 ? c : x.CompareTo(y);
         });
 
@@ -208,7 +204,7 @@ public static class UserSpaceSearch
         return resolved;
     }
 
-    private readonly record struct Ranked(RankKeys Keys, int Level, long TreeOrder, int RootIndex, CatalogTocHit? Hit, string FilePath, long ModifiedDate);
+    private readonly record struct Ranked(RankKeys Keys, int RootIndex, CatalogTocHit? Hit, string FilePath, long ModifiedDate);
 
     /// <summary>The first root, in the user's order, that is a category above the hit's book.</summary>
     private static int CatalogRootIndex(CatalogTocHit hit, IReadOnlyList<UserSpaceRoot> roots)

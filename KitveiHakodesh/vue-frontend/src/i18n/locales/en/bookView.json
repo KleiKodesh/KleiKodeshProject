@@ -420,6 +420,10 @@
     "commentators": "Commentaries on this paragraph",
     "links": "Links",
     "showAll": "Show all in panel",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "openSource": "Open the source",
+    "openSourceOf": "Open source: {title}",
+    "moreCommentaries": "Open more commentaries",
+    "noMore": "No more commentaries"
   }
 }

@@ -26,7 +26,7 @@
 import { computed, ref, shallowReactive, shallowRef, type Ref } from 'vue'
 import type { PagedEditReach } from '@fast-doc-view-paged'
 import { useDebounceFn } from '@vueuse/core'
-import { acquireSharedOpen, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
+import { acquireSharedOpen, type FastDocViewCellsMoved, type SharedOpenHandle } from '@/features/fast-doc-view/fastDocViewSharedOpens'
 import { movedPairs, reachOf } from '@/features/fast-doc-view/fastDocViewEditReach'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
 import { madeAs, replacedBy, stepChangeOf, textChangeOf, thingPutBy, type FastDocViewReplacedRange, type FastDocViewTextChanges } from '@/features/fast-doc-view/fastDocViewTextChange'
@@ -38,8 +38,8 @@ import { deleteNotebookFile } from '@/webview-host/bridge'
 import { fastDocViewApi, isFastDocViewSourceChangedError, type FastDocViewSummary } from '@/webview-host/fastDocViewApi'
 import {
   FAST_DOC_VIEW_CHANGED_OUTSIDE, FAST_DOC_VIEW_FILE_BUSY, FAST_DOC_VIEW_PLACE_OUTSIDE_PARAGRAPH,
-  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
-  type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
+  fastDocViewEdit, fastDocViewKeptVersions, type FastDocViewSelectionSides, fastDocViewEditHistory, NO_EDIT_HISTORY, type FastDocViewEditHistory, fastDocViewFind, fastDocViewFindPlaces, fastDocViewCellPlaces, fastDocViewFindPlain, fastDocViewFindTexts, fastDocViewNoteProperties, fastDocViewParagraphLooks, fastDocViewQuickStyles, fastDocViewNoteText, fastDocViewParagraphText, fastDocViewSaveEditsAsCopy, fastDocViewSelectionHtml, fastDocViewSelectionText, fastDocViewSaveEdits, notebookFile,
+  type FastDocViewBlocksChange, type FastDocViewEditAction, type FastDocViewEditResult, type FastDocViewFindOptions, type FastDocViewPlainFind, type FastDocViewPlainFindMore, type FastDocViewNoteText, type FastDocViewSaveResult,
   fastDocViewHeaderFooterState, fastDocViewHeaderFooterText, NO_HEADERS_FOOTERS, NO_HEADER_FOOTER_TEXT, type FastDocViewHeaderFooterState, type FastDocViewHeaderFooterText,
   type FastDocViewNoteProperties, type FastDocViewParagraphLooks, type FastDocViewQuickStyle, DEFAULT_NOTE_PROPERTIES, NO_NOTE_TEXT,
 } from '@/webview-host/notebooksApi'
@@ -984,14 +984,15 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     // Drawn here, or with blocks more or fewer: by the blocks the edit is of (the places in the blocks after them move by it), the file's wider range named beside them.
     // One change of text at a place too: the other views' places in its blocks go with their letters.
     const isAtPlace = !isStep && !!replacedBy(made)
+    const cellsOf = (told: readonly FastDocViewBlocksChange[]) => (told.length > 0 && told.every((one) => one.cells) ? { added: told.reduce((sum, one) => sum + one.cells!.added, 0), removed: told.reduce((sum, one) => sum + one.cells!.removed, 0) } : undefined)
     const stepText = result.stepText, stepChange = isStep ? stepChangeOf(stepText) : null
     // (an undo over paragraphs: by those its text is of, as the edit it takes back)
     const overParagraphs = stepChange && 'replaced' in stepChange && fileTold.length === 1 ? stepChange : null
-    const changes: { first: number; oldLast: number; newLast: number; reach?: PagedEditReach; changedBlocks?: readonly number[] }[] | null = !isTold ? null
-      : overParagraphs ? [{ first: overParagraphs.first, oldLast: overParagraphs.oldLast, newLast: overParagraphs.newLast, reach: reachOf(fileTold[0]!, overParagraphs) }]
-      : fileTold.length === 0 ? own && !isStep ? [own] : []
-      : fileTold.length === 1 && own && (drawn || shift !== 0 || isAtPlace) ? [{ ...own, reach: reachOf(fileTold[0]!, own) }]
-      : fileTold.map((one) => ({ first: one.first, oldLast: one.oldLast, newLast: one.newLast, reach: reachOf(one), changedBlocks: one.changedBlocks ?? undefined }))
+    const changes: { first: number; oldLast: number; newLast: number; reach?: PagedEditReach; changedBlocks?: readonly number[]; cells?: FastDocViewCellsMoved }[] | null = !isTold ? null
+      : overParagraphs ? [{ first: overParagraphs.first, oldLast: overParagraphs.oldLast, newLast: overParagraphs.newLast, reach: reachOf(fileTold[0]!, overParagraphs), cells: cellsOf(fileTold) }]
+      : fileTold.length === 0 ? own && !isStep ? [{ ...own, cells: cellsOf([]) }] : []
+      : fileTold.length === 1 && own && (drawn || shift !== 0 || isAtPlace) ? [{ ...own, reach: reachOf(fileTold[0]!, own), cells: cellsOf(fileTold) }]
+      : fileTold.map((one) => ({ first: one.first, oldLast: one.oldLast, newLast: one.newLast, reach: reachOf(one), changedBlocks: one.changedBlocks ?? undefined, cells: cellsOf([one]) }))
     // a letter or two moves no scroll bar; more text than a few lines since the lengths were last read does
     typedSinceOutline += made.action === 'text' ? made.text.length + made.length : 0
     const outlineKept = made.action === 'text' && result.outlineKept === true && typedSinceOutline < TYPED_BEFORE_OUTLINE
@@ -1008,7 +1009,8 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     changes?.forEach((one, step) => copy?.noteContentChanged({ kind: 'blocks', version: result.version, ...one, ...textToldOf(one), origin: drawnAs?.origin, madeBy: madeBy ?? drawnAs?.origin,
       notesChanged: step === 0 && notesChanged, outlineKept }))
     // an edit made without its change told is between (isOneMissed): the content changed more than `madeBy` knows of
-    if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined })
+    if (!changes) copy?.noteContentChanged({ kind: 'all', version: result.version, blockCount: result.blockCount, notesChanged, origin: drawnAs?.origin, madeBy: isOneMissed ? undefined : madeBy ?? drawnAs?.origin, drawnShift: drawn ? drawnShift : undefined,
+      cells: isOneMissed ? undefined : cellsOf(fileTold) })
     // (drawn whole: the headers with it, their text may be of a style that changed)
     const stories = changes && result.headerStories !== null ? result.headerStories ?? [] : null, othersShown = !changes || !!result.hasOtherHeaders
     if (othersShown || stories === null || stories.length > 0) copy?.noteContentChanged({ kind: 'headers', version: result.version, stories, othersShown })
@@ -1289,6 +1291,11 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewFindPlain(id, finder, find, ...range))).value : { places: [], nextBlock: -1 })
   }
 
+  /** Where the selected cells' text stands, as the edits queued before left it (in the same queue as `find`). */
+  function cellPlaces(block: number, cells: number[], isCell: boolean) {
+    return enqueue(async () => summary.value ? (await onOpenCopy((id) => fastDocViewCellPlaces(id, block, cells, isCell))).value : cells)
+  }
+
   /** Resolves once every edit queued before has been made (and told to the copy's holders). */
   function settled(): Promise<void> {
     return enqueue(async () => {})
@@ -1310,7 +1317,7 @@ function createSharedNotebook(location: NotebookLocation, forget: () => void) {
     isUserFile: !!location.filePath, savesByItself, hasUnsaved, noteTyped, inputsWait, keepRecovered,
     /** The user was told where the rescued edits are. */
     rescuedTold: () => { if (path) rescuedPaths.delete(path) },
-    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, headerFooterState, headerFooterText, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, findTexts, settled,
+    attach, detach, edit, drawLocally, save, saveHeld, saveAs, discard, revertToFile, takeBack, leave, remove, paragraphText, knownText, reloadAll, recover, selectionText, selectionHtml, noteText, noteProperties, headerFooterState, headerFooterText, paragraphLooks, quickStyles, editHistory, find, findPlaces, findPlain, cellPlaces, findTexts, settled,
     filePath: () => path,
     afterPendingSave,
     isSaved: () => !hasUnsaved() && !pendingSave,
@@ -1436,6 +1443,7 @@ export function useNotebookDocument() {
     findPlaces: (options: FastDocViewFindOptions, blocks: readonly number[]) => shared.value?.findPlaces(options, blocks) ?? Promise.resolve([]),
     findPlain: (find: FastDocViewPlainFind, fromBlock: number, fromOffset: number, endBlock: number, endOffset: number, limit: number, more?: FastDocViewPlainFindMore) =>
       shared.value?.findPlain(more?.replaceText === undefined ? finder : `${finder} replace`, find, fromBlock, fromOffset, endBlock, endOffset, limit, more) ?? Promise.resolve({ places: [], nextBlock: -1 }),
+    cellPlaces: (block: number, cells: number[], isCell: boolean) => shared.value?.cellPlaces(block, cells, isCell) ?? Promise.resolve(cells),
     findTexts: (fromBlock: number, maxBlocks: number, containing?: string) => shared.value?.findTexts(fromBlock, maxBlocks, containing) ?? Promise.resolve({ texts: [], marks: [], edges: [], nextBlock: -1, reachedEnd: true }),
     /** A view drawing no blocks (FastDocViewPage's editor): how it counts its edits' shapes, and its redraw from the file. */
     attachDrawer: (hooks: { shapeOf: NotebookView['shapeOf']; beforeRedraw: () => void; redrawn: () => void; flush: () => Promise<void>; isBusy?: () => boolean }) => {

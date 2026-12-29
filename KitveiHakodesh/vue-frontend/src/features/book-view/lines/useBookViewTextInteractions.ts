@@ -263,7 +263,7 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     resolveWordLinkTarget,
     readLines: o.readLines,
   })
-  // The last listed rows, before the icon row: the line's commentators and links.
+  // The last listed rows, before the icon row: the line's commentators and links, its source and the source's other commentaries.
   const paragraphLinks = useParagraphLinksMenu({
     bookId: o.bookId,
     scrollerEl,
@@ -272,7 +272,8 @@ export function useBookViewTextInteractions(o: BookViewTextInteractionsOptions) 
     onShowAllCommentaries: o.onShowAllCommentaries,
     onOpenLink: o.onOpenLink,
   })
-  contextMenuItems.splice(contextMenuItems.findIndex((item) => 'iconRow' in item && item.iconRow), 0, paragraphLinks.commentatorsItem, paragraphLinks.linksItem)
+  contextMenuItems.splice(contextMenuItems.findIndex((item) => 'iconRow' in item && item.iconRow), 0,
+    paragraphLinks.commentatorsItem, paragraphLinks.linksItem, paragraphLinks.sourceItem, paragraphLinks.moreCommentariesItem)
   useScopedCopy(scrollerEl, () => [], isSelectAll, buildFormattedHtml, () => ensureCopyAllowed(o.protection(), selectedLineCount()))
   useContextMenuLongPress(scrollerEl, (event) => {
     contextMenuRef.value?.showAtPosition(event.clientX, event.clientY)

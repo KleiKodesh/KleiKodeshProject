@@ -73,6 +73,7 @@ for (int i = 0; i < args.Length; i++)
         case "--treeorder-selftest": treeOrderSelfTest = true; break;
         case "--related-books-nobase": return KitveiHakodeshService.Tests.RelatedBooksEquivalence.RunNoBaseData(args[++i], args[++i].Split(',').Select(int.Parse).ToArray());
         case "--filter-groups": { int at = Array.IndexOf(args, "--ref-db"); return KitveiHakodeshService.Tests.CommentaryFilterGroupsEquivalence.Run(dbPath ?? (Array.IndexOf(args, "--db") is int d && d >= 0 ? args[d + 1] : "C:/Users/Admin/AppData/Roaming/otzaria/books/seforim.db"), at >= 0 ? args[at + 1] : null, args.Contains("--new-first")); }
+        case "--related-books-extension": return KitveiHakodeshService.Tests.RelatedBooksExtensionCheck.Run(args[++i], args.Skip(i + 1).TakeWhile(x => !x.StartsWith("--")).Select(int.Parse).DefaultIfEmpty(619).ToArray());
         case "--related-books": return KitveiHakodeshService.Tests.RelatedBooksEquivalence.Run(dbPath ?? "C:/Users/Admin/AppData/Roaming/otzaria/books/seforim.db", args.Contains("--quick"));
         case "--daily-learning-toc": return KitveiHakodeshService.Tests.DailyLearningTocCheck.Run();
         case "--dict-lookup": return KitveiHakodeshService.Tests.DictionaryLookupCheck.Run(args.Skip(i + 1).ToArray());
@@ -107,6 +108,7 @@ for (int i = 0; i < args.Length; i++)
         case "--file-index-journal-selftest": return KitveiHakodeshService.Tests.FileIndexJournalCheck.Run() == 0 ? 0 : 1;
         case "--shared-data-selftest": return KitveiHakodeshService.Tests.SharedDataChangesCheck.Run() == 0 ? 0 : 1;
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
+        case "--found-libraries-selftest": return KitveiHakodeshService.Tests.FoundLibrariesCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-notes-selftest": return KitveiHakodeshService.Tests.OtzariaNotesCheck.Run() == 0 ? 0 : 1;
         case "--personal-books-selftest": return KitveiHakodeshService.Tests.PersonalBooksMergeCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
@@ -561,6 +563,7 @@ ManualCatalogPipeline.AssignTreeOrderAndPaths(categories, books);
 ManualCatalogPipeline.PrepareBookTokens(books);
 
 var bookById = books.ToDictionary(b => b.Id);
+var literalRows = new CatalogLiteralRows(id => bookById.GetValueOrDefault(id)?.ParentPath ?? "", id => bookById.GetValueOrDefault(id)?.Authors ?? "");
 
 // Legacy-stripped rows — the frozen oracle's rule, used ONLY by --compare.
 var strippedRowsByBook = new Dictionary<int, List<ManualCatalogPipeline.TocRow>>(rowsByBook.Count);
@@ -705,25 +708,10 @@ if (compareQuery is not null)
     for (int i = 0; i < Math.Min(30, lucene.Count); i++)
     {
         var h = lucene[i];
-        Console.WriteLine($"  L#{i + 1,-4} lvl={h.Level} ord={(h.Keys.QueryInOrder ? 'y' : 'n')} {h.FullTocPath}");
+        Console.WriteLine($"  L#{i + 1,-4} lvl={h.Level} {h.FullTocPath}");
     }
     if (lucene.Count > 30) Console.WriteLine($"  … {lucene.Count - 30} more");
 
-    // Show where the word-order tiebreak actually fired: (book, level) groups that
-    // contain BOTH in-order and out-of-order hits.
-    var mixed = lucene
-        .GroupBy(h => (h.BookId, h.Level))
-        .Where(g => g.Any(h => h.Keys.QueryInOrder) && g.Any(h => !h.Keys.QueryInOrder))
-        .Take(5)
-        .ToList();
-    Console.WriteLine();
-    Console.WriteLine($"mixed word-order groups (tiebreak applied): {mixed.Count} shown");
-    foreach (var g in mixed)
-    {
-        Console.WriteLine($"  book {g.Key.BookId} lvl={g.Key.Level}:");
-        foreach (var h in g.Take(6))
-            Console.WriteLine($"    ord={(h.Keys.QueryInOrder ? 'y' : 'n')} {h.FullTocPath}");
-    }
     return 0;
 }
 
@@ -837,7 +825,7 @@ if (compareQuery is not null)
     // (a) Zero exact (pure typo on a fuzzable token) still returns fuzzy results — the
     //     old "exact found nothing" fallback, now subsumed by the < 10 sparse rule.
     var zero = index.Search("רמבם הלכות שבתת");   // שבתת ~ שבת (fuzzable author/catalog token)
-    bool fromZero = zero.Count > 0 && zero.All(h => !h.IsLiteral);
+    bool fromZero = zero.Count > 0 && zero.All(h => !literalRows.IsLiteral(h, "רמבם הלכות שבתת"));
     if (!fromZero) Fail($"sparse-fuzzy: pure-typo query returned no fuzzy results ({zero.Count} hits)");
 
     // (b) Any appended fuzzy hit is non-literal and sits strictly AFTER every literal
@@ -845,10 +833,7 @@ if (compareQuery is not null)
     int interleave = 0;
     foreach (var q in new[] { "רמבם הלכות שבתת", "תבך בראשית פרק ב" })
     {
-        var h = index.Search(q);
-        int firstVar = h.FindIndex(x => !x.IsLiteral);
-        int lastLit = h.FindLastIndex(x => x.IsLiteral);
-        if (firstVar >= 0 && lastLit >= 0 && firstVar < lastLit) interleave++;
+        if (literalRows.FirstOutOfPlace(index.Search(q), q) >= 0) interleave++;
     }
     if (interleave > 0) Fail($"sparse-fuzzy: appended fuzzy hits interleaved with literal hits ({interleave} queries)");
 
@@ -856,10 +841,10 @@ if (compareQuery is not null)
     //     the append only fires when results are sparse. "שבת" has thousands of exact
     //     hits; every returned hit must be literal (no fuzzy pollution).
     var abundant = index.Search("שבת");
-    bool noPollution = abundant.Count >= 10 && abundant.All(h => h.IsLiteral);
+    bool noPollution = abundant.Count >= 10 && abundant.All(h => literalRows.IsLiteral(h, "שבת"));
     if (!noPollution)
         Fail($"sparse-fuzzy: abundant query polluted with fuzzy ({abundant.Count} hits, " +
-             $"{abundant.Count(h => !h.IsLiteral)} non-literal)");
+             $"{abundant.Count(h => !literalRows.IsLiteral(h, "שבת"))} non-literal)");
 
     Console.WriteLine($"sparse-fuzzy append checks: from-zero={fromZero}, no-interleave={interleave == 0}, " +
                       $"abundant-not-polluted={noPollution}");
@@ -875,14 +860,11 @@ if (compareQuery is not null)
     foreach (var q in new[] { "עדות", "מזוזה", "עדיות משנה ב" })
     {
         var hits = index.Search(q);
-        int firstVariant = hits.FindIndex(h => !h.IsLiteral);
-        int lastLiteral = hits.FindLastIndex(h => h.IsLiteral);
-        // OK when there is no variant, no literal, or the whole literal block precedes
-        // the whole variant block.
-        if (firstVariant >= 0 && lastLiteral >= 0 && firstVariant < lastLiteral)
+        int below = literalRows.FirstOutOfPlace(hits, q);
+        if (below >= 0)
         {
             ordViol++;
-            Fail($"accuracy-first: q=\"{q}\" a variant hit (#{firstVariant + 1}) precedes a literal hit (#{lastLiteral + 1})");
+            Fail($"accuracy-first: q=\"{q}\" the literal hit #{below + 1} stands below a variant hit");
         }
     }
     if (ordViol == 0)
@@ -964,73 +946,10 @@ for (int qi = 0; qi < corpus.Count; qi++)
             Fail($"self-recall q=\"{query}\" missing book={expectedBookId} path=\"{expectedPath}\" ({hits.Count} hits)");
     }
 
-    // 5. Ordering - accuracy first, then catalog position: (IsLiteral desc,
-    //    QuotedFormMatch desc, MatchesTitleOrAuthor desc, Level asc, TreeOrder asc)
-    //    non-decreasing. A literal (exact) hit never sits below a variant/fuzzy one; a
-    //    hit written as the typed acronym, or matching on title/author rather than only
-    //    on a category name, leads within its literalness block; and within one such
-    //    block (Level, TreeOrder) is monotonic.
-    //    Plus the token-order discard invariant: no (level, book) group may contain both
-    //    an in-order and an out-of-order hit (the out-of-order ones must have been dropped).
-    {
-        for (int i = 1; i < hits.Count; i++)
-        {
-            var prev = hits[i - 1];
-            var cur = hits[i];
-            // The WHERE-it-matched keys (QuotedFormMatch, MatchesTitleOrAuthor) sit
-            // between IsLiteral and Level, so they legitimately break (Level, TreeOrder)
-            // monotonicity. Compare them first; only when a pair is equal on all three
-            // accuracy keys does the catalog-position order have to hold.
-            bool ok =
-                (prev.IsLiteral && !cur.IsLiteral) ||                    // literal block ends before variant block
-                (prev.IsLiteral == cur.IsLiteral && (
-                    (prev.Keys.QuotedFormMatch && !cur.Keys.QuotedFormMatch) ||    // quoted-form block ends
-                    (prev.Keys.QuotedFormMatch == cur.Keys.QuotedFormMatch && (
-                        (prev.Keys.MatchesTitleOrAuthor && !cur.Keys.MatchesTitleOrAuthor) || // title/author block ends
-                        (prev.Keys.MatchesTitleOrAuthor == cur.Keys.MatchesTitleOrAuthor && ( // same block: (Level, TreeOrder)
-                            prev.Level < cur.Level ||
-                            (prev.Level == cur.Level && prev.TreeOrder <= cur.TreeOrder)))))));
-            if (!ok)
-            {
-                orderViolations++;
-                if (orderViolations <= 5)
-                    Fail($"ordering q=\"{query}\" hit {i - 1}(lit={prev.IsLiteral},lvl={prev.Level},to={prev.TreeOrder}) " +
-                         $"before {i}(lit={cur.IsLiteral},lvl={cur.Level},to={cur.TreeOrder})");
-                break;
-            }
-        }
-
-        var qTokensOrdered = CatalogTocTextRules.Tokenize(query);
-        if (qTokensOrdered.Count >= 2)
-        {
-            // Same definition as the service: only query tokens PRESENT in the path
-            // participate; < 2 participants = trivially in order.
-            bool InOrder(CatalogTocHit h)
-            {
-                var pathTokens = CatalogTocTextRules.Tokenize(h.FullTocPath);
-                var pathSet = pathTokens.ToHashSet();
-                var participating = qTokensOrdered.Where(pathSet.Contains).ToList();
-                if (participating.Count < 2) return true;
-                int qi2 = 0;
-                foreach (var t in pathTokens)
-                    if (t == participating[qi2] && ++qi2 == participating.Count) return true;
-                return false;
-            }
-            foreach (var g in hits.GroupBy(h => (h.Level, h.TreeOrder >> 24)))
-            {
-                bool anyIn = false, anyOut = false;
-                foreach (var h in g)
-                    if (InOrder(h)) anyIn = true; else anyOut = true;
-                if (anyIn && anyOut)
-                {
-                    orderViolations++;
-                    if (orderViolations <= 5)
-                        Fail($"token-order discard q=\"{query}\": (lvl={g.Key.Item1}, book) group kept both orders");
-                    break;
-                }
-            }
-        }
-    }
+    // 5. Ordering - accuracy first: a literal (exact) hit never sits below a variant / fuzzy one.
+    //    (The engine's own tests check every step of an order.)
+    if (literalRows.FirstOutOfPlace(hits, query) is >= 0 and var outOfPlace && ++orderViolations <= 5)
+        Fail($"ordering q=\"{query}\": the literal hit #{outOfPlace + 1} stands below a variant hit");
 
     // 4. Contains-all — sampled hits must satisfy every query token in
     //    catalog-path + path + authors, OR a variant of it that CatalogTocIndex.Search

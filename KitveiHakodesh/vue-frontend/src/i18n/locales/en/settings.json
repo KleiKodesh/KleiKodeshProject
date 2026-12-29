@@ -343,7 +343,7 @@
     },
     "db": {
       "title": "Choose a database",
-      "desc": "Kitvei Hakodesh needs the Otzaria or Zayit database. If one of them is already installed, run it once to finish its setup, then choose the database path. You can change the path any time in the app settings."
+      "desc": "These are the book libraries found on this computer. Choose the one to use. If you have a portable Otzaria, or a library somewhere else, point to it here. You can change this any time in the settings."
     },
     "theme": {
       "title": "How should the app look?",
@@ -381,7 +381,9 @@
     "downloadLibrary": "Download the book library (about 2.2 GB)",
     "importLibrary": "Already downloaded the library from the website? Choose the file to install it",
     "pick": "Choose a database file",
-    "devPlaceholder": "Full path to seforim.db"
+    "devPlaceholder": "Full path to seforim.db",
+    "portable": "Portable Otzaria? Choose its folder",
+    "app": {"otzaria": "Otzaria", "zayit": "Zayit", "pardes": "Pardes", "own": "Downloaded by this app"}
   },
   "terms": {
     "p0": "General",

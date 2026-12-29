@@ -2178,10 +2178,38 @@ async function setDbPathRetryingWhileUnavailable(path: string): Promise<void> {
  * Persist a typed seforim DB path. The service writes the registry value and restarts
  * itself; throws when the file doesn't exist.
  */
-export async function setDbPath(path: string): Promise<void> {
+export async function setDbPath(path: string): Promise<string> {
   const res = await serviceCall<{ path: string; error?: string; instanceId?: string }>('setSeforimDbPath', { path })
   if (res.error) throw new Error(res.error)
   switchedFromInstanceId = res.instanceId ?? null
+  return res.path
+}
+
+/** Saves the library in use as the user's own choice; nothing restarts. */
+export async function keepDbPath(): Promise<void> {
+  try {
+    await serviceCall('keepSeforimDbPath')
+  } catch (err) {
+    console.error('[bridge] keepDbPath failed:', err)
+  }
+}
+
+/** A library found on this computer (Core SeforimDbFoundLibraries). */
+export interface FoundSeforimLibrary {
+  app: 'otzaria' | 'zayit' | 'pardes' | 'own'
+  path: string
+  /** The library in use now. */
+  current: boolean
+}
+
+/** The libraries found on this computer; empty when the service cannot say. */
+export async function listSeforimLibraries(): Promise<FoundSeforimLibrary[]> {
+  try {
+    return (await serviceCall<{ libraries?: FoundSeforimLibrary[] }>('listSeforimLibraries')).libraries ?? []
+  } catch (err) {
+    console.error('[bridge] listSeforimLibraries failed:', err)
+    return []
+  }
 }
 
 /**

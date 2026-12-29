@@ -4,7 +4,8 @@
  */
 import { matchesIn, Searcher, type VsCodeSearch } from './vsCodeFind'
 
-export interface FindPlace { block: number; offset: number }
+/** `isCell`, of a selection's start: it is one cell of a table, selected as a cell. */
+export interface FindPlace { block: number; offset: number; isCell?: true }
 export interface FindRange { start: FindPlace; end: FindPlace }
 export interface FindMatch extends FindRange { groups: string[] | null }
 /** One change of the text, as the service takes it (replaceEach). */
@@ -28,6 +29,81 @@ export const isEmptyRange = (range: FindRange) => samePlace(range.start, range.e
 export const isTableText = (text: string) => /[\r\x07]/.test(text)
 /** The line ends of a table's text as \n (one character each: the offsets stay). */
 export const linesText = (text: string) => text.replace(/[\r\x07]/g, '\n')
+
+/**
+ * The cells a find stays in (LibreOffice swcrsr.cxx SwTableCursor::MakeBoxSels: each selected cell is a region of its own): the table's text goes from cell to cell, and which stretch of it the
+ * selection's two ends stand in is kept, a number that no typing and no replace changes. `places`: start and end of each stretch that is in a selected cell, as the service tells it.
+ */
+export interface FindCells { from: number; to: number; isCell: boolean; places: readonly number[] }
+const CELL_END = '\x07'
+const cellEnds = (text: string, until = text.length) => { let count = 0; for (let at = text.indexOf(CELL_END); at >= 0 && at < until; at = text.indexOf(CELL_END, at + 1)) count++; return count }
+/** The stretch of a table's text a place is in, and where one is. */
+export const stretchAt = (text: string, offset: number) => cellEnds(text, offset)
+export function stretchPlaces(text: string, stretch: number): [start: number, end: number] {
+  let start = 0
+  for (let left = stretch; left > 0; left--) {
+    const end = text.indexOf(CELL_END, start)
+    if (end < 0) break
+    start = end + 1
+  }
+  const end = text.indexOf(CELL_END, start)
+  return [start, end < 0 ? text.length : end]
+}
+/** The two places that tell the service which cells. */
+export const placesOfCells = (text: string, { from, to }: FindCells): [number, number] => [stretchPlaces(text, from)[0], stretchPlaces(text, to)[1]]
+/** Where each of `few` stands among `many`, in order: as early as can be, or as late. Null: they are not all there. */
+function placesAmong(few: readonly string[], many: readonly string[], isLate: boolean): number[] | null {
+  const places: number[] = new Array(few.length), step = isLate ? -1 : 1
+  let at = isLate ? many.length - 1 : 0
+  for (let i = isLate ? few.length - 1 : 0; i >= 0 && i < few.length; i += step, at += step) {
+    while (at >= 0 && at < many.length && many[at] !== few[i]) at += step
+    if (at < 0 || at >= many.length) return null
+    places[i] = at
+  }
+  return places
+}
+/**
+ * The two ends once the table's text changed, `added` and `removed` cells by what the file told of the changes (DocxBlocksChange.Cells); null: one of them is gone, or which cell it is now is
+ * not sure, and the scope ends: it never takes in a cell that was not selected. No cell came or went: each is where it was, whatever its text. Cells only came, or only went: the others keep their
+ * order, and an end is known where its text can stand at one place alone. Both, or with another text changed too (`added`, `removed`: both, then): not known.
+ * (VS Code's scope is a decoration, moved by the edits themselves; LibreOffice's two ends stand in their boxes, swcrsr.cxx IsCursorMovedUpdate, and the boxes between are read again. Here the file's change does not say
+ * which cells.)
+ */
+export function movedCells(cells: Omit<FindCells, 'places'>, before: string, after: string, { added, removed }: { added: number; removed: number }): Omit<FindCells, 'places'> | null {
+  if (added > 0 && removed > 0) return null      // (the same text too: other cells may read as those did)
+  if (before === after) return cells
+  const old = before.split(CELL_END), now = after.split(CELL_END)
+  if (added === 0 && removed === 0) return now.length === old.length ? cells : null
+  // (the cells that came or went are another table's)
+  if (now.length === old.length) return cells
+  if (now.length < old.length ? added > 0 : removed > 0) return null
+  const [few, many] = now.length > old.length ? [old, now] : [now, old]
+  const early = placesAmong(few, many, false), late = placesAmong(few, many, true)
+  if (!early || !late) return null
+  const placeOf = (cell: number) => {
+    const at = few === old ? cell : early.indexOf(cell)
+    return at < 0 || early[at] !== late[at] ? null : few === old ? early[at]! : at
+  }
+  const from = placeOf(cells.from), to = placeOf(cells.to)
+  return from === null || to === null ? null : { from, to, isCell: cells.isCell }
+}
+/** How many of the cells' stretches begin at `offset` or before it. */
+function begunBefore({ places }: FindCells, offset: number): number {
+  let low = 0, high = places.length / 2
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (places[2 * middle]! <= offset) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+/** Whether a match is in the cells. */
+export function isInCells(cells: FindCells, { start, end }: FindRange): boolean {
+  const begun = begunBefore(cells, start.offset)
+  return begun > 0 && end.offset <= cells.places[2 * begun - 1]!
+}
+/** Where the next of the cells' stretches begins after `offset`; undefined: none. */
+export const nextCell = (cells: FindCells, offset: number): number | undefined => cells.places[2 * begunBefore(cells, offset)]
 
 /** The bounds of the line holding `offset`. */
 export function lineBounds(text: string, offset: number): { start: number; end: number } {
