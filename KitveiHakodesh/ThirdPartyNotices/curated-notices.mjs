@@ -300,6 +300,14 @@ export const curatedGroups = [
         files: [L + 'Leptonica-BSD-2.txt'],
       },
       {
+        name: 'PDFium',
+        use: 'Text, page images and outlines of PDF files (pdfium.dll, prebuilt by LlamaIndex from Google\'s PDFium)',
+        copyright: 'Copyright 2014 The PDFium Authors; build: Copyright 2014-2025 Benoit Blanchon, LlamaIndex',
+        license: 'BSD 3-Clause / Apache 2.0 (PDFium), MIT (build); bundled components: see its ThirdPartyNotices',
+        url: 'https://github.com/run-llama/pdfium-binaries',
+        files: [L + 'pdfium-binaries-LICENSE.txt', L + 'pdfium-ThirdPartyNotices.txt'],
+      },
+      {
         name: 'ONNX Runtime',
         use: 'Offline nikud and the semantic search query model (onnxruntime.dll, built from source with the static MSVC runtime by .github/workflows/onnxruntime-native.yml)',
         copyright: 'Copyright (c) Microsoft Corporation',

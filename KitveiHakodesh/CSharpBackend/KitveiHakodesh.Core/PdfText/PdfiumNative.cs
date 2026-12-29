@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace KitveiHakodesh.Core.PdfText;
 
 /// <summary>
-/// The PDFium calls the text extraction uses (pdfium.dll of the bblanchon.PDFium.Win32 package, win-x64). Source-generated
+/// The PDFium calls the text extraction uses (Pdfium/pdfium.dll, win-x64). Source-generated
 /// imports (AOT-safe). PDFium is not thread-safe: every call goes through <see cref="PdfiumTextExtractor"/>'s lock.
 /// </summary>
 internal static partial class PdfiumNative
