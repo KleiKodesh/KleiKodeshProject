@@ -986,6 +986,35 @@ namespace KitveiHakodesh.Core.SeforimDb
             GROUP BY p.b
             ORDER BY n DESC, p.b";
 
+        // ── Which lines have a word-link mark (companion.word_link_line_map, built by SeforimDbWordLinkLineMap.cs) ──
+
+        public const string WordLinkLineMapTableName = "word_link_line_map";
+        public const string WordLinkLineMapStateTableName = "word_link_line_map_state";
+
+        /// <summary>Link side and line of every mark (the build's one walk over link_anchor).</summary>
+        public const string AllWordLinkAnchorLines = @"
+            SELECT la.side, CASE la.side WHEN 0 THEN l.sourceLineId ELSE l.targetLineId END AS lineId
+            FROM link_anchor la JOIN link l ON l.id = la.linkId
+            WHERE la.side IN (0, 1) AND CASE la.side WHEN 0 THEN l.sourceLineId ELSE l.targetLineId END >= 0";
+
+        /// <summary>Run on the companion file's OWN connection: rebuilds the map's tables.</summary>
+        public const string ReplaceWordLinkLineMapTables = @"
+            DROP TABLE IF EXISTS word_link_line_map;
+            DROP TABLE IF EXISTS word_link_line_map_state;
+            CREATE TABLE word_link_line_map (chunk INTEGER NOT NULL, side INTEGER NOT NULL, lines BLOB NOT NULL, PRIMARY KEY (chunk, side)) WITHOUT ROWID;
+            CREATE TABLE word_link_line_map_state (signature TEXT NOT NULL, libraryStamp TEXT NOT NULL);";
+
+        public const string InsertWordLinkLineMap = "INSERT INTO word_link_line_map VALUES ($chunk, $side, $lines)";
+        public const string InsertWordLinkLineMapState = "INSERT INTO word_link_line_map_state VALUES ($signature, $stamp)";
+
+        /// <summary>The map's rows of the chunks @p0..; no row at all when the map is not of this library
+        /// file, one row of nulls when it is and none of the chunks has a mark.</summary>
+        public static string StoredWordLinkLineMap(int count) => $@"
+            SELECT m.chunk, m.side, m.lines
+            FROM companion.word_link_line_map_state s
+            LEFT JOIN companion.word_link_line_map m ON m.chunk IN ({InPlaceholders("p", count)})
+            WHERE s.signature = @signature AND s.libraryStamp = @stamp";
+
         // ── Headword index (companion.headword*, built by SeforimDbHeadwordIndex.cs) ─────────────
         // Compressed libraries only: their text cannot be searched with LIKE, so the reference
         // works' headwords are extracted once into the companion. Plain libraries are searched live.

@@ -587,23 +587,106 @@ namespace KitveiHakodesh.Core.SeforimDb
         }
 
         /// <summary>Word-level link anchors for a batch of source lines (needs link_anchor;
-        /// GetWordLinkAnchorsForLines checks). Supported = true.</summary>
-        internal WordLinkAnchorsResult ReadWordLinkAnchors(List<int> lineIds)
+        /// GetWordLinkAnchorsForLines checks). Supported = true. When the companion's line map is of this
+        /// library (signature and stamp), only the lines it marks are looked up; <paramref name="mapUsed"/>
+        /// says whether it was (thinking in SeforimDbWordLinkLineMap.cs).</summary>
+        private WordLinkAnchorsResult ReadWordLinkAnchors(List<int> lineIds, string mapSignature, string libraryStamp, out bool mapUsed)
         {
             var result = new WordLinkAnchorsResult { Supported = true };
             using var conn = Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(lineIds.Count, SchemaOf(conn).LinkHasTargetLineIndex);
-            BindList(cmd, "p", lineIds);
-            AddWordLinkAnchorRows(cmd, result);
+            var map = ReadWordLinkLineMap(conn, lineIds, mapSignature, libraryStamp);
+            mapUsed = map != null;
+            var sourceLines = map is null ? lineIds : LinesWithWordLinks(lineIds, 0, map);
+            var targetLines = map is null ? lineIds : LinesWithWordLinks(lineIds, 1, map);
+            if (sourceLines.Count > 0)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.GetWordLinkAnchorsForLines(sourceLines.Count, SchemaOf(conn).LinkHasTargetLineIndex);
+                BindList(cmd, "p", sourceLines);
+                AddWordLinkAnchorRows(cmd, result);
+            }
 
             // The same lines seen from the TARGET end of a link (side-1 anchors): the letters a
             // commentary prints that point back at its base text.
-            using var incoming = conn.CreateCommand();
-            incoming.CommandText = SeforimDbSqlStrings.GetIncomingWordLinkAnchorsForLines(SchemaOf(conn), lineIds.Count);
-            BindList(incoming, "p", lineIds);
-            AddWordLinkAnchorRows(incoming, result);
+            if (targetLines.Count > 0)
+            {
+                using var incoming = conn.CreateCommand();
+                incoming.CommandText = SeforimDbSqlStrings.GetIncomingWordLinkAnchorsForLines(SchemaOf(conn), targetLines.Count);
+                BindList(incoming, "p", targetLines);
+                AddWordLinkAnchorRows(incoming, result);
+            }
             return result;
+        }
+
+        /// <summary>The map's chunks that hold the lines (a chunk without marks is absent), or null when the
+        /// companion has no map built from this library file as it is now, or cannot be read.</summary>
+        private static Dictionary<(int Chunk, int Side), byte[]>? ReadWordLinkLineMap(SqliteConnection conn, List<int> lineIds, string signature, string libraryStamp)
+        {
+            try
+            {
+                if (!CompanionHasTable(conn, SeforimDbSqlStrings.WordLinkLineMapTableName)
+                    || !CompanionHasTable(conn, SeforimDbSqlStrings.WordLinkLineMapStateTableName)) return null;
+                var wanted = lineIds.Select(id => id / WordLinkLineMapChunk).Distinct().ToList();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.StoredWordLinkLineMap(wanted.Count);
+                cmd.Parameters.AddWithValue("@signature", signature);
+                cmd.Parameters.AddWithValue("@stamp", libraryStamp);
+                BindList(cmd, "p", wanted);
+                using var r = cmd.ExecuteReader();
+                Dictionary<(int, int), byte[]>? chunks = null;
+                while (r.Read())
+                {
+                    chunks ??= new();
+                    if (!r.IsDBNull(0)) chunks[(r.GetInt32(0), r.GetInt32(1))] = r.GetFieldValue<byte[]>(2);
+                }
+                return chunks;
+            }
+            catch (SqliteException) { return null; }   // being rebuilt, or damaged: looked up by link
+        }
+
+        /// <summary>Link side and line of every word-link mark, streamed.</summary>
+        private IEnumerable<(int Side, int LineId)> ReadWordLinkAnchorLines()
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.AllWordLinkAnchorLines;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) yield return (r.GetInt32(0), r.GetInt32(1));
+        }
+
+        /// <summary>Replaces the companion's word-link line map. One writer transaction; the library is not touched.</summary>
+        private static void WriteWordLinkLineMap(Dictionary<(int Chunk, int Side), byte[]> chunks, string signature, string libraryStamp, string companionPath)
+        {
+            using var write = SqliteConnectionFactory.OpenCompanionWrite(companionPath);
+            using var tx = write.BeginTransaction();
+            using (var create = write.CreateCommand())
+            {
+                create.Transaction = tx;
+                create.CommandText = SeforimDbSqlStrings.ReplaceWordLinkLineMapTables;
+                create.ExecuteNonQuery();
+            }
+            using (var insert = write.CreateCommand())
+            {
+                insert.Transaction = tx;
+                insert.CommandText = SeforimDbSqlStrings.InsertWordLinkLineMap;
+                var chunk = insert.Parameters.Add("$chunk", SqliteType.Integer);
+                var side = insert.Parameters.Add("$side", SqliteType.Integer);
+                var lines = insert.Parameters.Add("$lines", SqliteType.Blob);
+                foreach (var (key, bits) in chunks.OrderBy(c => c.Key))   // in key order: a smaller file, and no early lock on its readers
+                {
+                    chunk.Value = key.Chunk; side.Value = key.Side; lines.Value = bits;
+                    insert.ExecuteNonQuery();
+                }
+            }
+            using (var state = write.CreateCommand())
+            {
+                state.Transaction = tx;
+                state.CommandText = SeforimDbSqlStrings.InsertWordLinkLineMapState;
+                state.Parameters.AddWithValue("$signature", signature);
+                state.Parameters.AddWithValue("$stamp", libraryStamp);
+                state.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
 
         private static void AddWordLinkAnchorRows(SqliteCommand cmd, WordLinkAnchorsResult result)

@@ -20,6 +20,8 @@ SELFTESTS = [
     # What a batch of journal records changes in the file index: random renames, moves, deletes on a drive made up in memory, against a fresh listing
     ('--file-index-batch-selftest', [], 'file-index batch selftest: PASS'),
     ('--fts-scope-selftest', [], 'fts-scope selftest: PASS'),
+    # The companion's map of the lines that have a word-link mark (issue #403): same marks as the lookup by link, rebuilt for a changed or another library
+    ('--word-link-map-selftest', [], 'word-link map selftest: PASS'),
     ('--notesbook-selftest', [], 'notes-book selftest: PASS'),
     # Synthetic files: packs, user notes shared with Otzaria, library-switch merge, semantic catalog parity with the engine's Dart reader, the notebook's service side
     ('--semantic-pack-selftest', [], 'SEMANTIC-PACK: PASS'),
