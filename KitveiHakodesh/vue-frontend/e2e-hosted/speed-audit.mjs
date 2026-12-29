@@ -34,6 +34,7 @@
  *   - click a line (a real mouse click) -> its commentaries on screen;
  *   - the full-text search page opened -> its search box on screen;
  *   - a start with the last session's book restored (desktop and Word pane): spawn -> lines, -> commentaries.
+ * Results (--phases results): the same searches on every side, compared row by row (search-results-scenario.mjs).
  * Output: RESULT lines (median, quartiles, samples) and one TABLE at the end.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -41,6 +42,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { collectSearchResults, compareSearchResults } from './search-results-scenario.mjs'
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
 
 const argv = process.argv.slice(2)
@@ -49,7 +51,7 @@ const option = (name, fallback) => options(name)[0] ?? fallback
 const sides = options('--side').map((s) => { const [name, dir] = s.split('='); return { name, dir: path.resolve(dir) } })
 if (sides.length === 0) throw new Error('--side name=<app folder> is required')
 const rounds = Number(option('--rounds', '7'))
-/** Which parts to run (default all): startup,wordpane,book,search. */
+/** Which parts to run: startup,wordpane,book,search (default), results, splash, trace, channel. */
 const phases = new Set(option('--phases', 'startup,wordpane,book,search').split(','))
 const work = path.resolve(option('--work', 'C:\\speed-rig'))
 const docs = option('--docs', null)
@@ -748,6 +750,19 @@ async function searchSession(side, docsFolder) {
   }
 }
 
+async function resultsSession(side, docsFolder) {
+  const run = await launch(side)
+  await waitFor('contentReady', async () => 'page contentReady' in hostStages(run), 120_000, 50)
+  const { browser, page } = await attach(run)
+  try {
+    await sleep(45_000) // startup's background work (the file index warm-up waits 30 s)
+    return await collectSearchResults(page, side, { record, docsFolder, attempt, typeAndWatch, openRoute, homeBox: HOME_BOX, ftsArgs: FTS_ARGS, globalArgs: GLOBAL_ARGS, ftsQueries: FTS_QUERIES, call })
+  } finally {
+    await browser.close().catch(() => {})
+    killAll()
+  }
+}
+
 /**
  * Which service calls the page makes before it is usable: a reload with DevTools attached, the page's own
  * "[service] <- op N ms" console lines, until kh:contentReady. A list, not a timing claim (a reload is not a cold start).
@@ -795,7 +810,7 @@ async function prepare(side, docsFolder, from) {
     log(`${side.name}: seeded ${seeded} first-run settings`)
     // The indexes serve the search phase only; without it they are not waited for (the service may still be
     // building them in the background while the other phases run).
-    if (!phases.has('search')) { log(`${side.name}: no search phase, indexes not waited for`); await sleep(5_000); return }
+    if (!phases.has('search') && !phases.has('results')) { log(`${side.name}: no search phase, indexes not waited for`); await sleep(5_000); return }
     const t = Date.now()
     await waitFor('full-text index ready', () => page.evaluate(async () => {
       for await (const f of window.__khTest.serviceStream('ftsIndexProgressStream', {})) if (f.isReady && !f.isIndexing) return true; else if (f.failed || f.dbMissing) throw new Error(JSON.stringify(f))
@@ -881,6 +896,11 @@ try {
   // searches: one session per side, twice, in the order A B B A
   const order = [...sides, ...[...sides].reverse()]
   if (phases.has('search')) for (const side of order) { log(`search session ${side.name}`); await searchSession(side, docs) }
+  if (phases.has('results')) {
+    const answers = {}
+    for (const side of sides) { log(`results session ${side.name}`); answers[side.name] = await resultsSession(side, docs) }
+    if (!compareSearchResults(sides, answers)) failed = true
+  }
 } catch (e) {
   failed = true
   log(`ERROR ${e.stack ?? e}`)
