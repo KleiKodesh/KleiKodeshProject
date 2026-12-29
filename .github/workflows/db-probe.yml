@@ -5,7 +5,7 @@ name: seforim.db probe
 on:
   workflow_dispatch:
     inputs:
-      script: { description: "Probe in .github/scripts", type: choice, default: seforim-db-probe.py, options: [seforim-db-probe.py, word-link-marks-probe.py] }
+      script: { description: "Probe in .github/scripts", type: choice, default: seforim-db-probe.py, options: [seforim-db-probe.py, word-link-marks-probe.py, word-link-marks-companion-probe.py] }
   push:
     branches: [speed-audit-403]
     paths: ['.github/scripts/seforim-db-probe.py', '.github/workflows/db-probe.yml']
