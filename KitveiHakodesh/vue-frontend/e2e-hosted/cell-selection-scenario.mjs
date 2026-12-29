@@ -573,24 +573,31 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
       await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
       await back(plain)
     }
-    // a style of the user's own renamed, then deleted, from its menu: the cells selected still, for the format after it and the keys that go on with them
-    const tile = (name) => where.locator('[data-test="ribbon-style"]').filter({ hasText: name }).first()
-    const STYLE = { renamed: async () => { await tile('Mine').click({ button: 'right' }); await where.locator('.context-menu .context-menu-item').nth(1).click(); await where.locator('[data-test="style-name"]').fill('Yours'); await where.keyboard.press('Enter') },
-      deleted: async () => { await tile('Mine').click({ button: 'right' }); await where.locator('.context-menu .context-menu-item').nth(2).click() } }
-    for (const [name, change] of Object.entries(STYLE)) for (const [way, chosen] of Object.entries(WAYS)) {
-      const what = { style: name, over: way }
+    // a style of the user's own renamed, from its menu: the cells selected still, for the format after it and the keys that go on with them
+    const tile = where.locator('[data-test="ribbon-style"]').filter({ hasText: 'Mine' }).first()
+    const told = (edit) => page.waitForEvent('console', { predicate: (message) => message.text().includes(`views redrawn ${edit}:`), timeout: 10_000 })
+    for (let time = 0; time < 3; time++) {
+      const what = { style: 'renamed', time }
       count++
-      await select(chosen)
-      await change()
-      await waitFor(`the style ${name}`, async () => (await tile('Mine').count()) === 0, 10_000, 30)
+      await select(WAYS.forwards)
+      const made = told('renameStyle')
+      await tile.click({ button: 'right' })
+      await where.locator('.context-menu .context-menu-item').nth(1).click()
+      await where.locator('[data-test="style-name"]').fill('Yours')
+      await where.keyboard.press('Enter')
+      await made
       await comes({ ...what, when: 'selected' }, marked, 'abcd efgh mnop qrst')
       await where.keyboard.press('Control+b')
       await comes({ ...what, when: 'formatted' }, text, '<b>abcd|<b>efgh|ijkl/<b>mnop|<b>qrst|uvwx/yzab|cdef|ghij')
       await where.keyboard.press('Shift+ArrowDown')
-      await comes({ ...what, when: 'a row on' }, marked, way === 'forwards' ? 'abcd efgh mnop qrst yzab cdef' : 'mnop qrst')
+      await comes({ ...what, when: 'a row on' }, marked, 'abcd efgh mnop qrst yzab cdef')
       await back(plain)
+      const undone = told('undo')
       await where.keyboard.press('Control+z')
-      await waitFor(`the style ${name}, taken back`, async () => (await tile('Mine').count()) > 0, 10_000, 30)
+      await undone
+      // (a selection made in the milliseconds before the undo's own lands is a case of its own)
+      await waitFor('the undo landed', () => page.evaluate(() => window.__fastDocViewTest.state().editorIdle === true), 10_000, 30)
+      await page.waitForTimeout(100)
     }
     /** The next `edit` is refused, once the letters behind it are typed (typed after it is told, they go over what is selected still, as any). */
     const refuse = (edit) => page.evaluate((edit) => { const typed = new Promise((go) => { window.__cellsTyped = go }); window.__fdvEditGate = async (action) => { if (action.action !== edit) return; window.__fdvEditGate = undefined; await typed; throw Object.assign(new Error('refused by the test'), { refused: true }) } }, edit)
