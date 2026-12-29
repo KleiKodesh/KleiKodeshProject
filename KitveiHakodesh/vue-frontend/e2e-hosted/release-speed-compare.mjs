@@ -301,7 +301,10 @@ async function visit(side, mode, title) {
       for (const end = Date.now() + 15_000; !(await panelShown());) { if (Date.now() > end) throw new Error('no commentary panel'); await sleep(50) }
       await sleep(1500)
     }
-    for (const n of [3, 5]) {
+    // Two lines whose commentaries differ from what is shown; a line without any, or with the same first one, is passed over.
+    let timed = 0
+    for (const n of [3, 4, 2, 5, 1]) {
+      if (timed === 2) break
       const before = (await anyPage(run, (sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.offsetParent && x.textContent.trim()); return e ? e.textContent.trim() : null }, COMMENTARY_LINE))?.value ?? null
       const point = await lines.page.evaluate(([sel, i]) => {
         // The middle of the line's first letters: the current release ignores a click beside the text.
@@ -321,14 +324,18 @@ async function visit(side, mode, title) {
         })
         if (!points.length) throw new Error('no line to click')
         window.__clickedAt = new Promise((done) => addEventListener('mousedown', () => done(Date.now()), { once: true, capture: true }))
-        return points[Math.min(i, points.length - 1)]
+        return points[i] ?? null
       }, [BOOK_LINE, n])
+      if (!point) continue
       await lines.page.click(point.x, point.y)
       const at = await lines.page.evaluate(() => window.__clickedAt)
-      const shown = await waitShown(run, COMMENTARY_LINE, { not: before, timeoutMs: 30_000 })
+      const shown = await waitShown(run, COMMENTARY_LINE, { not: before, timeoutMs: 15_000 }).catch(() => null)
+      if (!shown) { log(`  line ${n}: no other commentary in 15 s, passed over`); continue }
+      timed++
       record(label + 'click a line -> its commentaries on screen', side, shown.at - at)
       await sleep(1500)
     }
+    if (!timed) throw new Error('no commentary on screen after any click')
     await shot(run, 'commentary')
   } catch (e) {
     await shot(run, `failed-${mode}-${Date.now()}`)

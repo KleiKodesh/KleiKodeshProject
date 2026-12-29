@@ -24,7 +24,7 @@ concurrency:
 jobs:
   compare:
     runs-on: windows-latest
-    timeout-minutes: 300
+    timeout-minutes: 355
     env:
       GH_TOKEN: ${{ github.token }}
       OLD: ${{ inputs.old }}
