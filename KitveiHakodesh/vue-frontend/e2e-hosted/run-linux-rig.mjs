@@ -352,7 +352,10 @@ function teardown() {
   isOver = true
   for (const one of started) if (isRunning(one)) one.child.kill('SIGKILL')
   if (root && keep) log(`kept ${root}`)
-  else if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  else if (root) {
+    // (a process of the browser may still be writing its profile: the results are told all the same)
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch (error) { log(`left behind, not deleted: ${root} (${error.code})`) }
+  }
 }
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { teardown(); process.exit(1) })
 

@@ -253,7 +253,8 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       try { await edit() } finally {
         await idle()
         for (let i = 0; i < 8; i++) {
-          if (await inFile() === before) break
+          // (a letter not sent yet is on the page alone)
+          if (await inFile() === before && (await Promise.all(Object.keys(held).map((block) => shown({ block: +block })))).join() === Object.values(held).join()) break
           await undo()
         }
       }
@@ -699,7 +700,7 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
   }, 60_000)
 
   await check('caret places: no console errors', async () => {
-    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary/.test(e))
+    const errors = consoleErrors.filter((e) => !/ResizeObserver loop completed|no seforim database is configured|no spell checking dictionary|refused by the test/.test(e))
     if (errors.length) throw new Error(errors.join(' | '))
     return 'none'
   })

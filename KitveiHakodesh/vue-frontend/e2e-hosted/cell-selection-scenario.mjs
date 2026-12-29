@@ -455,6 +455,8 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
         wrong.push({ edit: name, when, wanted, got })
         return false
       }
+      // the undo before it is over: a caret put by script is no press of the user's, and the undo's last step would select over it (real presses in that time: runPressesOverUndo)
+      await waitFor('the edits before it', async () => (await state())?.editorIdle !== false, 20_000, 10)
       await where.evaluate((args) => window.__cells.caret(...args), [first + 1, textAt, Number(letter)])
       await page.waitForTimeout(40)
       for (const key of keys) { await where.keyboard.press(KEYS[key]); await page.waitForTimeout(40) }
