@@ -15,7 +15,7 @@
  *   start -> home search box on screen -> type a book name -> first result -> click it -> its lines on screen
  *   -> open the commentary panel, click a line -> its commentaries on screen; and full-text searches: Enter -> first result.
  * startup = files already in Windows' cache; cold = the cache emptied first (like after a reboot, cold-disk.ps1);
- * onecore = the app held to one processor core (a weak computer). Each launch starts from the same saved profile.
+ * onecore = the app held to one processor core (a weak computer); trial = no wait for the indexes, only to see that the steps work. Each launch starts from the same saved profile.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -178,9 +178,9 @@ async function anyPage(run, fn, arg) {
 
 /**
  * Resolves when an element of `selector` that is on screen (and has text, unless `empty`) appears in any window and its
- * text is not `not`: { at: Date.now() in the page (checked every 5 ms), first: it was there at the first look, page }.
+ * text is not `not` (and is exactly `is`, when given): { at: Date.now() in the page (checked every 5 ms), first: it was there at the first look, page }.
  */
-async function waitShown(run, selector, { empty = false, not = null, timeoutMs = 60_000 } = {}) {
+async function waitShown(run, selector, { empty = false, not = null, is = null, timeoutMs = 60_000 } = {}) {
   const end = Date.now() + timeoutMs
   const watched = new Set()
   let found = null
@@ -189,14 +189,14 @@ async function waitShown(run, selector, { empty = false, not = null, timeoutMs =
     for (const page of await pagesOf(run)) {
       if (watched.has(page)) continue
       watched.add(page)
-      page.evaluate(([sel, allowEmpty, notText, limit]) => new Promise((resolve) => {
+      page.evaluate(([sel, allowEmpty, notText, isText, limit]) => new Promise((resolve) => {
         const start = Date.now()
         let first = true
         const check = () => {
           for (const e of document.querySelectorAll(sel)) {
             const text = (e.textContent ?? '').trim()
             const r = e.getBoundingClientRect()
-            if (e.offsetParent && r.width > 0 && r.bottom > 0 && r.top < innerHeight && (allowEmpty || text) && text !== notText) return resolve({ at: Date.now(), first, text })
+            if (e.offsetParent && r.width > 0 && r.bottom > 0 && r.top < innerHeight && (allowEmpty || text) && text !== notText && (isText == null || text === isText)) return resolve({ at: Date.now(), first, text })
             if (notText != null) break // the first one decides whether the list is a new one
           }
           first = false
@@ -204,7 +204,7 @@ async function waitShown(run, selector, { empty = false, not = null, timeoutMs =
           else setTimeout(check, 5)
         }
         check()
-      }), [selector, empty, not, timeoutMs]).then((r) => { if (r && !found) found = { ...r, page } }, () => watched.delete(page)) // navigated: watch again
+      }), [selector, empty, not, is, timeoutMs]).then((r) => { if (r && !found) found = { ...r, page } }, () => watched.delete(page)) // navigated: watch again
     }
     await sleep(10)
   }
@@ -267,6 +267,19 @@ async function visit(side, mode, title) {
     record(label + 'start -> first result of a book search', side, row.at - run.t0)
     await sleep(2500) // the list is final
     await shot(run, 'home-search')
+    // Release 8 looks in its catalog only while keys are typed: typed before the catalog was loaded, the book never appears.
+    const bookShown = await anyPage(run, ([sel, wanted]) => ([...document.querySelectorAll(sel)].some((e) => e.offsetParent && e.textContent.trim() === wanted) ? true : null), [HOME_ROW_TITLE, title])
+    record(label + 'searched right after start: the book is missing from the results (1 = missing)', side, bookShown ? 0 : 1)
+    await box.page.evaluate((sel) => {
+      const input = [...document.querySelectorAll(sel)].find((e) => e.offsetParent)
+      input.value = ''
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+    }, HOME_BOX)
+    await sleep(3000)
+    const again = await typeInto(box.page, HOME_BOX, title)
+    const bookRow = await waitShown(run, HOME_ROW_TITLE, { is: title, timeoutMs: 30_000 })
+    record(label + 'home search a few seconds later: first key -> the book in the results', side, bookRow.at - again.firstKey)
+    await sleep(2500)
 
     const clicked = await anyPage(run, ([rowSel, titleSel, wanted]) => {
       const rows = [...document.querySelectorAll(rowSel)].filter((e) => e.offsetParent)
@@ -291,11 +304,24 @@ async function visit(side, mode, title) {
     for (const n of [3, 5]) {
       const before = (await anyPage(run, (sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.offsetParent && x.textContent.trim()); return e ? e.textContent.trim() : null }, COMMENTARY_LINE))?.value ?? null
       const point = await lines.page.evaluate(([sel, i]) => {
-        const shown = [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return e.offsetParent && e.textContent.trim() && r.top >= 0 && r.top + 12 <= innerHeight && document.elementFromPoint(r.right - 20, r.top + 10)?.closest('.line') === e })
-        const e = shown[Math.min(i, shown.length - 1)]
-        const r = e.getBoundingClientRect()
+        // The middle of the line's first letters: the current release ignores a click beside the text.
+        const points = [...document.querySelectorAll(sel)].flatMap((e) => {
+          if (!e.offsetParent) return []
+          const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT)
+          while (texts.nextNode()) {
+            if (texts.currentNode.data.trim().length < 2) continue
+            const range = document.createRange()
+            range.selectNodeContents(texts.currentNode)
+            const r = range.getClientRects()[0]
+            if (!r) continue
+            const x = r.left + r.width / 2, y = r.top + r.height / 2
+            return document.elementFromPoint(x, y)?.closest('.line') === e ? [{ x, y }] : []
+          }
+          return []
+        })
+        if (!points.length) throw new Error('no line to click')
         window.__clickedAt = new Promise((done) => addEventListener('mousedown', () => done(Date.now()), { once: true, capture: true }))
-        return { x: r.right - 20, y: r.top + 10 }
+        return points[Math.min(i, points.length - 1)]
       }, [BOOK_LINE, n])
       await lines.page.click(point.x, point.y)
       const at = await lines.page.evaluate(() => window.__clickedAt)
@@ -335,7 +361,7 @@ async function searches(side) {
   } finally { close(run) }
 }
 
-/** The first run of a side: first-run questions answered, indexes built (search phase), its profile saved. */
+/** The first run of a side: first-run questions answered, indexes built, its profile saved. */
 async function prepare(side) {
   log(`  ${path.basename(hostExe(side))}, library ${side.books}`)
   const t = Date.now()
@@ -347,7 +373,7 @@ async function prepare(side) {
     await page.evaluate(() => { for (const k of ['setupDone', 'app.setupDone', 'app.termsAccepted']) localStorage.setItem('kitvei-hakodesh.' + k, 'true') }).catch(() => {})
   }
   await shot(run, 'first-run')
-  if (phases.has('search')) {
+  if (!phases.has('trial')) { // a trial of the steps: its numbers are taken while the indexes are built
     // Both releases build their indexes by themselves; done = the app's processes stay idle for 90 s.
     const started = Date.now()
     let idle = 0, last = cpuSeconds(side)
