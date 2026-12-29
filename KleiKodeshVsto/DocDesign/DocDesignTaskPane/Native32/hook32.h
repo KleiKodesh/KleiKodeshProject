@@ -45,7 +45,8 @@ static BYTE* FindUnique32(HMODULE mod, const char* sig) {
 
 // Hooks target with "jmp rel32". len = whole instructions copied to the trampoline, 5..16 bytes, position independent
 // except for one "call rel32" that may be the last of them (callAt = its offset, else -1). *orig is set before the jump
-// goes live. Word's other threads are paused while it is written; if one stands inside those bytes, Word is left as is.
+// goes live. Word's other threads are paused while it is written; if one stands inside those bytes it is
+// tried again, up to 20 times, and then Word is left as is.
 static BOOL Hook32(BYTE* target, int len, int callAt, void* hook, void** orig) {
     if (!target || len < 5 || len > 16) return FALSE;
     BYTE* tr = (BYTE*)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -58,26 +59,30 @@ static BOOL Hook32(BYTE* target, int len, int callAt, void* hook, void** orig) {
     FlushInstructionCache(GetCurrentProcess(), tr, 32);
     if (!VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old)) { VirtualFree(tr, 0, MEM_RELEASE); return FALSE; }
     *orig = tr;
-    HANDLE th[256]; int n = 0; BOOL busy = FALSE; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap != INVALID_HANDLE_VALUE) {
-        THREADENTRY32 te; te.dwSize = sizeof te;
-        for (BOOL ok = Thread32First(snap, &te); ok && n < 256; ok = Thread32Next(snap, &te)) {
-            if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
-            HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
-            if (!h) continue;
-            if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
-            th[n++] = h;
-            CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
-            if (GetThreadContext(h, &c) && c.Eip > (DWORD)target && c.Eip < (DWORD)(target + len)) busy = TRUE;
+    BOOL busy = TRUE;
+    for (int tries = 0; busy && tries < 20; tries++) {
+        if (tries) Sleep(1);
+        HANDLE th[256]; int n = 0; busy = FALSE; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            THREADENTRY32 te; te.dwSize = sizeof te;
+            for (BOOL ok = Thread32First(snap, &te); ok && n < 256; ok = Thread32Next(snap, &te)) {
+                if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+                HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
+                if (!h) continue;
+                if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
+                th[n++] = h;
+                CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
+                if (GetThreadContext(h, &c) && c.Eip > (DWORD)target && c.Eip < (DWORD)(target + len)) busy = TRUE;
+            }
+            CloseHandle(snap);
         }
-        CloseHandle(snap);
+        if (!busy) {
+            target[0] = 0xE9; *(INT32*)(target + 1) = (INT32)((BYTE*)hook - (target + 5));
+            for (int i = 5; i < len; i++) target[i] = 0x90;
+        }
+        for (int i = 0; i < n; i++) { ResumeThread(th[i]); CloseHandle(th[i]); }
     }
-    if (!busy) {
-        target[0] = 0xE9; *(INT32*)(target + 1) = (INT32)((BYTE*)hook - (target + 5));
-        for (int i = 5; i < len; i++) target[i] = 0x90;
-    }
-    for (int i = 0; i < n; i++) { ResumeThread(th[i]); CloseHandle(th[i]); }
     VirtualProtect(target, len, old, &tmp);
     FlushInstructionCache(GetCurrentProcess(), target, len);
     if (busy) { *orig = NULL; VirtualFree(tr, 0, MEM_RELEASE); return FALSE; }

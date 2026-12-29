@@ -1,4 +1,4 @@
-// ftnlay.dll - footnote layout options for Word (64-bit Microsoft 365).
+// ftnlay.dll - footnote layout options for Word (Microsoft 365, 64 and 32-bit).
 //   1. Gap between footnote columns (Word fixes it at 720 twips = 0.5").
 //   2. Run-in footnotes: the add-in hides each footnote's final paragraph mark; Word then draws the next
 //      footnote's text on the same line once both are in one layout segment. The hook (wwlib!GetCaFromCmnmseg)

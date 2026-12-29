@@ -16,11 +16,9 @@ namespace DocDesignTaskPane.HebrewNumbering
     {
         public const string DllName = "hebnum.dll";
 
-        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibrary(string path);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int HebnumConfigure(int enabled, int marks, int footnoteMarksNone, int taboo, int thousands, int alphabetic);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate int HebnumConfigureFn(int enabled, int marks, int footnoteMarksNone, int taboo, int thousands, int alphabetic);
+        static HebnumConfigureFn HebnumConfigure;
 
         static bool _loaded;
 
@@ -34,7 +32,8 @@ namespace DocDesignTaskPane.HebrewNumbering
             {
                 if (!_loaded)
                 {
-                    if (LoadLibrary(NativeDll.PathOf(DllName)) == IntPtr.Zero) return;
+                    HebnumConfigure = NativeDll.Load<HebnumConfigureFn>(DllName, "HebnumConfigure");
+                    if (HebnumConfigure == null) return;
                     _loaded = true;
                 }
                 Apply();

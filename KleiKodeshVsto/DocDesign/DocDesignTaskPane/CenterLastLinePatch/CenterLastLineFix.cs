@@ -16,11 +16,9 @@ namespace DocDesignTaskPane.CenterLastLinePatch
         public const string DllName = "centerlast.dll";
         public const int ModeHack = 0, ModeClean = 1;
 
-        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibrary(string path);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int CenterLastConfigure(int enabled);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate int CenterLastConfigureFn(int enabled);
+        static CenterLastConfigureFn CenterLastConfigure;
 
         static bool _loaded;
 
@@ -46,7 +44,8 @@ namespace DocDesignTaskPane.CenterLastLinePatch
                 if (!_loaded)
                 {
                     if (!on) { IsActive = false; return; }
-                    if (LoadLibrary(NativeDll.PathOf(DllName)) == IntPtr.Zero) return;
+                    CenterLastConfigure = NativeDll.Load<CenterLastConfigureFn>(DllName, "CenterLastConfigure");
+                    if (CenterLastConfigure == null) return;
                     _loaded = true;
                 }
                 IsSupported = CenterLastConfigure(on ? 1 : 0) != 0;

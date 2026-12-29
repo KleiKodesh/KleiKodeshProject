@@ -15,11 +15,9 @@ namespace DocDesignTaskPane.FootnoteLayout
     {
         public const string DllName = "ftnlay.dll";
 
-        [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibrary(string path);
-
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int FtnLayConfigure(int gapTwips, int runIn);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate int FtnLayConfigureFn(int gapTwips, int runIn);
+        static FtnLayConfigureFn FtnLayConfigure;
 
         static bool _loaded;
 
@@ -37,7 +35,8 @@ namespace DocDesignTaskPane.FootnoteLayout
             {
                 if (!_loaded)
                 {
-                    if (LoadLibrary(NativeDll.PathOf(DllName)) == IntPtr.Zero) return;
+                    FtnLayConfigure = NativeDll.Load<FtnLayConfigureFn>(DllName, "FtnLayConfigure");
+                    if (FtnLayConfigure == null) return;
                     _loaded = true;
                 }
                 Apply();
