@@ -195,6 +195,7 @@
     "otherHint": "Split with a hyphen; click a name to toggle"
   },
   "reportProblem": {
+    "group": "Problems with the app",
     "label": "Found a problem or have a suggestion?"
   },
   "updates": {
@@ -682,9 +683,7 @@
     "noResults": "No shortcut matches the search."
   },
   "errorReports": {
-    "label": "Your error reports",
-    "hint": "Saved to send: {pending} · Sent: {sent}",
-    "open": "Manage reports"
+    "group": "Reports of mistakes in the text"
   },
   "notebooks": {
     "section": "Notebooks",

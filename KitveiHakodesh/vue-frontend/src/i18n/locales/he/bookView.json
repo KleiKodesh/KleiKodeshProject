@@ -395,7 +395,6 @@
   "otzariaNotesMoved": "{count} הערות הועברו לאוצריא",
   "otzariaNotesMoveFailed": "העברת ההערות לאוצריא נכשלה; ההערות נשארו כאן",
   "reports": {
-    "title": "הדיווחים שלך",
     "total": "סך הכל דיווחים ששלחת: {count}",
     "pendingTab": "שמורים ({count})",
     "sentTab": "נשלחו ({count})",

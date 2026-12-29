@@ -174,7 +174,11 @@ const updateStatusText = computed(() => {
       />
     </SettingRow>
 
+    <!-- Mistakes in the text of the library's books: not the same as a problem with the app, below. -->
+    <div class="settings-group-title">{{ $t('settings.errorReports.group') }}</div>
     <SettingsPageErrorReportsRow />
+
+    <div class="settings-group-title">{{ $t('settings.reportProblem.group') }}</div>
     <SettingsPageReportProblemRow />
   </div>
 </template>
@@ -182,6 +186,9 @@ const updateStatusText = computed(() => {
 <style scoped>
 .updates-status {
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .updates-status-text {
   font-size: 12px;

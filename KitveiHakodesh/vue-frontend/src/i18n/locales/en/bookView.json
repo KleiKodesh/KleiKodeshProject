@@ -395,7 +395,6 @@
   "otzariaNotesMoved": "{count} notes moved to Otzaria",
   "otzariaNotesMoveFailed": "Moving the notes to Otzaria failed; the notes stayed here",
   "reports": {
-    "title": "Your reports",
     "total": "Reports you sent in total: {count}",
     "pendingTab": "Saved ({count})",
     "sentTab": "Sent ({count})",
