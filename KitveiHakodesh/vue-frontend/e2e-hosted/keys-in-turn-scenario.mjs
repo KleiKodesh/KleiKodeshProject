@@ -1,0 +1,197 @@
+/**
+ * `keys-in-turn` scenario of the hosted rig: a key acts on what the keys before it left, however fast they come. The same keys are pressed in paragraphs that are alike:
+ * slowly, each once the one before it is answered; with every edit held back till the last key is pressed; and with 0, 12 and 40 ms between them. The text, its formats, and the
+ * caret or selection must be the same each time, and the slow ones as written here (VS Code: every command acts on the model's cursor, which the command before it moved at once, cursor.ts).
+ */
+import path from 'node:path'
+import { writeDocxParts } from './docx-files.mjs'
+
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+const LINE = 'שורה אחת', FEW = ['>', '>', '>']
+/**
+ * `text`: the paragraph, P a picture and S a symbol. `at`: letters before the caret. `keys`: > and < an arrow forward and back in the text, with + Shift held. `right`: the paragraphs after it.
+ * `cells`: the text is a table's, rows by /, cells by |; `at`: cell, letters.
+ */
+const CASES = [
+  { name: 'an arrow forward behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', '>', 'x'], right: ['שורהx אחת'] },
+  { name: 'an arrow back behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', '<', 'x'], right: ['שxורה אחת'] },
+  { name: 'an arrow and Backspace behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', '>', 'Backspace', 'x'], right: ['שורx אחת'] },
+  { name: 'an arrow back behind centred, from the start', text: 'אבP', at: 0, keys: ['+>', '+>', '+>', 'Control+e', '<', 'x'], right: ['xאבP'] },
+  { name: 'cut behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', 'Control+x', 'x'], right: ['שx אחת'] },
+  { name: 'Delete behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', 'Delete'], right: ['ש אחת'] },
+  { name: 'Backspace behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', 'Backspace'], right: ['ש אחת'] },
+  { name: 'a letter behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', 'x'], right: ['שx אחת'] },
+  { name: 'Enter behind bold', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+b', 'Enter', 'x'], right: ['ש', 'x אחת'] },
+  { name: 'the selection made longer behind bold', text: LINE, at: 1, keys: ['+>', '+>', 'Control+b', '+>', 'x'], right: ['שx אחת'] },
+  { name: 'the selection made shorter behind bold, selected backward', text: LINE, at: 4, keys: ['+<', '+<', '+<', 'Control+b', '+>', 'x'], right: ['שוx אחת'] },
+  { name: 'an arrow and cut behind italic', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+i', '<', 'Control+x'], right: [LINE] },
+  { name: 'an arrow and bold behind italic', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+i', '<', 'Control+b'], right: [LINE] },
+  { name: 'an arrow, one letter selected and cut behind italic', text: LINE, at: 1, keys: ['+>', '+>', '+>', 'Control+i', '>', '+>', 'Control+x'], right: ['שורהאחת'] },
+  { name: 'a letter, Enter before a symbol', text: 'אבPSגד', at: 3, keys: ['x', 'Enter', 'x'], right: ['אבPx', 'xSגד'] },
+  { name: 'bold, an arrow, Enter before a picture', text: 'אבPSגד', at: 1, keys: ['+>', 'Control+b', '>', 'Enter', 'x'], right: ['אב', 'xPSגד'] },
+  { name: 'Backspace, Enter before a picture', text: 'אבPSגד', at: 2, keys: ['Backspace', 'Enter', 'x'], right: ['א', 'xPSגד'] },
+  { name: 'bold, letters', text: LINE, at: 4, keys: ['x', 'Control+b', 'y', 'z'], right: ['שורהxyz אחת'] },
+  { name: 'cells: an arrow and cut behind italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [1, 0], keys: ['Shift+ArrowDown', 'Control+i', 'ArrowLeft', 'Control+x'] },
+  { name: 'cells: an arrow and bold behind centred', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'Control+e', 'ArrowLeft', 'Control+b'] },
+  { name: 'cells: letters and bold', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 4], keys: ['Shift+ArrowDown', 'x', 'y', 'Control+b'] },
+  { name: 'cells: Delete and italic', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [3, 3], keys: ['Shift+ArrowUp', 'Delete', 'Control+i'] },
+  { name: 'cells: Delete, a size and letters', cells: 'abcd|efgh/ijkl|mnop/qrst|uvwx', at: [0, 3], keys: ['Shift+ArrowDown', 'Shift+ArrowUp', 'Delete', 'Control+Shift+Period', 'p', 'q'] },
+]
+/** The time between the keys (null: each once the one before it is answered). A script puts the caret in every other one, a press and arrows in the rest. */
+const WAYS = [['slow', null], ['held', 0], ['held, 300 ms', 300], ['0 ms', 0], ['5 ms', 5], ['10 ms', 10], ['15 ms', 15], ['20 ms', 20], ['30 ms', 30]]
+const VIEWS = ['continuous', 'Pages']
+/** Each case, view and way has three blocks of its own: a paragraph, the case's, a paragraph. */
+const blockOf = (one, view, way) => ((one * VIEWS.length + view) * WAYS.length + way) * 3 + 1
+
+function writeDocument(file) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const names = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${rel}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"`
+  let id = 10
+  const things = {
+    P: () => `<w:r><w:drawing><wp:inline><wp:extent cx="190500" cy="190500"/><wp:docPr id="${++id}" name="p"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdPixel"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="190500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
+    S: () => '<w:r><w:sym w:font="Wingdings" w:char="F04A"/></w:r>',
+  }
+  const paragraph = (text) => `<w:p>${/[א-ת]/.test(text) ? '<w:pPr><w:bidi/></w:pPr>' : ''}${text.split(/([PS])/).filter(Boolean).map((part) => things[part]?.() ?? `<w:r><w:t xml:space="preserve">${part}</w:t></w:r>`).join('')}</w:p>`
+  const table = (cells) => `<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>${cells.split('/').map((row) => `<w:tr>${row.split('|').map((text) => `<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>${paragraph(text)}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`
+  const body = CASES.map(({ text, cells }) => `${paragraph('לפני')}${cells ? table(cells) : paragraph(text)}${paragraph('אחרי')}`.repeat(VIEWS.length * WAYS.length)).join('')
+  writeDocxParts(file, {
+    '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    '_rels/.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdPixel" Type="${rel}/image" Target="media/pixel.png"/></Relationships>`,
+    'word/media/pixel.png': Buffer.from(PIXEL, 'base64'),
+    'word/document.xml': `${head}<w:document ${names}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+  })
+}
+
+export async function runKeysInTurn({ page, check, waitFor, root }) {
+  const only = process.env.KEYS_IN_TURN_ONLY ? new RegExp(process.env.KEYS_IN_TURN_ONLY) : null
+  const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  const file = path.join(root, 'keys-in-turn.docx')
+  writeDocument(file)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
+  const idle = () => waitFor('the edits taken in', async () => (await state())?.editorIdle !== false, 30_000, 10)
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))))
+  await check('keys in turn: a document of paragraphs that are alike open for editing', async () => {
+    await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+    await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 30_000 })
+    await page.locator('[data-fast-doc-view-text-root]:visible').first().waitFor({ timeout: 60_000 })
+    await waitFor('its editor', async () => (await state())?.editorIdle === true, 30_000)
+    await page.evaluate(() => {
+      /** A row on the screen, its paragraphs, and the places in them: one for each letter, and for each thing that has no letter. */
+      const rig = window.__keysRig = {}
+      rig.row = (block) => [...document.querySelectorAll(`[data-index="${block}"], .paged-page:not([data-retiring]) .paged-block[data-block="${block}"]`)].find((one) => one.offsetParent !== null) ?? null
+      const THING = '[data-place], fdv-place'
+      rig.shown = (element) => {
+        const copy = element.cloneNode(true)
+        for (const one of [...copy.querySelectorAll(THING)]) if (copy.contains(one)) one.replaceWith(one.matches('img') || one.querySelector('img') ? 'P' : 'S')
+        return copy.textContent.replace(/[\u200b\u200e\u200f]/g, '')
+      }
+      /** The letters and things of `block` before a place in the page. */
+      rig.before = (row, node, offset) => {
+        const range = document.createRange()
+        range.setStart(row, 0)
+        range.setEnd(node, offset)
+        const box = document.createElement('div')
+        box.append(range.cloneContents())
+        return rig.shown(box).length
+      }
+    })
+  }, 90_000)
+
+  const press = (key, isRtl) => {
+    const arrow = { '>': isRtl ? 'ArrowLeft' : 'ArrowRight', '<': isRtl ? 'ArrowRight' : 'ArrowLeft' }[key.at(-1)]
+    return page.keyboard.press(!arrow ? key : key.length > 1 ? `Shift+${arrow}` : arrow)
+  }
+  /** The keys of `one` pressed in the block, and what is there then: the paragraphs' drawings from the service, their text, and what is selected. */
+  async function pressed({ text = '', cells, at, keys }, block, [way, pause], isByScript) {
+    await page.evaluate((block) => window.__fastDocViewTest.scrollToBlock(block), block)
+    await waitFor('the paragraph on the screen', () => page.evaluate((block) => !!window.__keysRig.row(block)?.getClientRects().length, block), 10_000, 20)
+    await frames()
+    const isRtl = /[א-ת]/.test(text), before = cells ? at[1] : at
+    const spot = await page.evaluate(({ block, cell, before, isByScript }) => {
+      const row = window.__keysRig.row(block), element = cell === null ? row : row.querySelectorAll('td')[cell], walk = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      const { top, bottom } = element.getBoundingClientRect(), view = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect()
+      if (bottom > Math.min(innerHeight - 40, view?.bottom ?? innerHeight) || top < (view?.top ?? 0)) element.scrollIntoView({ block: 'center' })
+      let node
+      while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place'))) { /* on */ }
+      const range = document.createRange()
+      if (isByScript) {
+        range.setStart(node, before)
+        element.closest('[contenteditable="true"]').focus({ preventScroll: true })
+        getSelection().collapse(node, before)
+      }
+      range.selectNodeContents(node)
+      const box = range.getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    }, { block, cell: cells ? at[0] : null, before, isByScript })
+    if (!isByScript) {
+      await page.mouse.click(spot.x, spot.y)
+      await page.keyboard.press('Home')
+      await frames()
+      for (let i = 0; i < before; i++) { await press('>', isRtl); await frames() }
+    }
+    await frames()
+    await idle()
+    const count = (await state()).blockCount
+    if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = new Promise((go) => { window.__keysAnswer = go }) })
+    for (const key of keys) {
+      await press(key, isRtl)
+      if (pause) await page.waitForTimeout(pause)
+      if (pause === null) { await idle(); await frames(); await page.waitForTimeout(30) }
+    }
+    if (way.startsWith('held')) await page.evaluate(() => { window.__fdvEditGate = undefined; window.__keysAnswer() })
+    await idle()
+    await page.waitForTimeout(80)
+    await idle()
+    return page.evaluate(async ({ block, was, isCells }) => {
+      const rig = window.__keysRig, hook = window.__fastDocViewTest, texts = [], html = []
+      const end = block + 2 + hook.state().blockCount - was
+      for (let i = block - 1; i < end; i++) {
+        const theirs = document.createElement('div')
+        theirs.innerHTML = await hook.blockFromService(i)
+        const row = rig.row(i), text = rig.shown(theirs)
+        if (row && rig.shown(row) !== text) texts.push(`[the page shows ${rig.shown(row)}]`)
+        texts.push(text)
+        html.push(theirs.innerHTML.replace(/\d{4,}/g, '#').replace(/ (id|src|data-[a-z-]+)="[^"]*"/g, ''))
+      }
+      const at = (node, offset) => {
+        const row = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-index], .paged-block[data-block]')
+        return row ? `${Number(row.dataset.index ?? row.dataset.block) - block}:${rig.before(row, node, offset)}` : 'outside the text'
+      }
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()
+      const cells = isCells ? [...rig.row(block)?.querySelectorAll('td') ?? []].map((cell) => cell.className ? 1 : 0).join('') : ''
+      return {
+        texts, html, selected: anchorNode ? `${at(anchorNode, anchorOffset)} to ${at(focusNode, focusOffset)}${cells && `, cells ${cells}`}` : 'nothing',
+        told: [...document.querySelectorAll('.toast')].map((one) => one.innerText),
+      }
+    }, { block, was: count, isCells: !!cells })
+  }
+
+  // from the end of the document: an Enter gives the paragraphs behind it other numbers
+  for (const [index, one] of [...CASES.entries()].reverse()) {
+    if (only && !only.test(one.name)) continue
+    for (const view of [1, 0]) {
+      await check(`keys in turn: ${VIEWS[view]} view, ${one.name}`, async () => {
+        const isPages = view === 1
+        await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), isPages)
+        await waitFor(`the ${VIEWS[view]} view`, async () => { const now = await page.evaluate(() => window.__fastDocViewTest.pagesState()); return isPages ? (now?.mountedPages ?? 0) > 0 : now === null }, 30_000, 20)
+        const wrong = [], made = {}
+        for (const [w, way] of [...WAYS.entries()].reverse()) made[way[0]] = await pressed(one, blockOf(index, view, w), way, (index + w) % 2 === 1)
+        const { slow } = made, asked = one.right ? ['לפני', ...one.right, 'אחרי'].join(' / ') : null
+        if (asked && slow.texts.join(' / ') !== asked) wrong.push(`slow: ${slow.texts.join(' / ')}, not ${asked}`)
+        for (const [way, is] of Object.entries(made)) {
+          if (way !== 'slow') for (const part of ['texts', 'html', 'selected']) {
+            if (JSON.stringify(is[part]) === JSON.stringify(slow[part])) continue
+            wrong.push(`${way}: ${part} ${part === 'html' ? is.html.find((html, i) => html !== slow.html[i]) : [is[part]].flat().join(' / ')}, slow ${part === 'html' ? slow.html.find((html, i) => html !== is.html[i]) : [slow[part]].flat().join(' / ')}`)
+            break
+          }
+          if (is.told.length) wrong.push(`${way}: told ${is.told.join(', ')}`)
+        }
+        if (wrong.length) throw new Error(wrong.join('\n      '))
+        return `${slow.texts.slice(1, -1).join(' / ')}; ${slow.selected}`
+      }, 180_000)
+    }
+  }
+}
