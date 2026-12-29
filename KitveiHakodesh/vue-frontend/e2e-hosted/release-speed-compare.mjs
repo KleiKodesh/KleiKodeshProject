@@ -1,0 +1,346 @@
+#!/usr/bin/env node
+/**
+ * Speed of two SHIPPED releases, side by side on one machine (issue #403: "still not like the 8").
+ *
+ *   node e2e-hosted/release-speed-compare.mjs --side old=<app folder>=<books folder> --side new=<app folder>=<books folder>
+ *        [--rounds 5] [--phases startup,cold,onecore,search] [--work <folder>]
+ *
+ * An <app folder> is an unpacked KitveiHakodeshPortable zip, exactly as users get it: no test build and no test
+ * switch, because old releases have none (speed-audit.mjs compares commits, with stage marks). DevTools is opened with
+ * WebView2's own WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. A <books folder> holds that side's seforim.db; before each
+ * launch %APPDATA%\otzaria\books (where every release looks) is pointed at it.
+ *
+ * What is timed is only what the user sees, by the page's own elements, with the same steps on every side:
+ *   start -> home search box on screen -> type a book name -> first result -> click it -> its lines on screen
+ *   -> open the commentary panel, click a line -> its commentaries on screen; and full-text searches: Enter -> first result.
+ * startup = files already in Windows' cache; cold = the cache emptied first (like after a reboot, cold-disk.ps1);
+ * onecore = the app held to one processor core (a weak computer). Each launch starts from the same saved profile.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import { chromium } from 'playwright'
+
+const argv = process.argv.slice(2)
+const options = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []))
+const option = (name, fallback) => options(name)[0] ?? fallback
+const sides = options('--side').map((s) => { const [name, dir, books] = s.split('='); return { name, dir: path.resolve(dir), books: path.resolve(books) } })
+const rounds = Number(option('--rounds', '5'))
+const phases = new Set(option('--phases', 'startup,cold,onecore,search').split(','))
+const work = path.resolve(option('--work', 'C:\\speed\\work'))
+const BOOKS_LINK = path.join(process.env.APPDATA, 'otzaria', 'books')
+
+const HOME_BOX = '.home-search-bar__field'
+const HOME_ROW = '.home-search-dropdown__item, .global-search-dropdown__list .global-search-dropdown__item'
+const HOME_ROW_TITLE = '.home-search-dropdown__item-title, .global-search-dropdown__item-title'
+const BOOK_LINE = '.lines-content .line'
+const COMMENTARY_LINE = '.commentary-view .line'
+const SEARCH_BOX = '.search-input'
+const RESULT = '.result-item'
+const BOOKS = ['ברכות', 'בראשית', 'שבת']
+const FTS_QUERIES = ['אמר רבי יוחנן', 'קידוש השם', 'בית המקדש', 'אהבת ישראל', 'תשובה', 'משה']
+
+const log = (msg) => console.log(`[${new Date().toISOString().slice(11, 23)}] ${msg}`)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const samples = {}
+const record = (metric, side, value) => {
+  ;((samples[metric] ??= {})[side.name] ??= []).push(value)
+  log(`  ${metric} | ${side.name} | ${Math.round(value)} ms`)
+}
+const powershell = (script) => spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' })
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer()
+    s.on('error', reject)
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) })
+  })
+}
+
+/** Ends every process running from a side's folder, and the browser processes they started. */
+function killAll() {
+  for (const side of sides) powershell(`Get-Process | Where-Object { $_.Path -like '${side.dir}\\*' } | Stop-Process -Force`)
+  spawnSync('taskkill', ['/F', '/IM', 'msedgewebview2.exe'], { stdio: 'ignore' })
+}
+const cpuSeconds = (side) => Number(powershell(`(Get-Process | Where-Object { $_.Path -like '${side.dir}\\*' } | Measure-Object -Property CPU -Sum).Sum`).stdout.trim().replace(',', '.')) || 0
+
+const hostExe = (side) => path.join(side.dir, fs.readdirSync(side.dir).find((n) => n.endsWith('.exe') && !/Service/.test(n)))
+const profileOf = (side) => path.join(side.dir, 'KitveiHakodesh')
+const savedProfileOf = (side) => path.join(work, side.name, 'profile')
+function mirror(from, to) {
+  const r = spawnSync('robocopy', [from, to, '/MIR', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:5', '/W:1'], { encoding: 'utf8' })
+  if (r.status >= 8) throw new Error(`robocopy ${from}: ${r.stdout}`)
+}
+function pointBooksAt(side) {
+  if (fs.lstatSync(BOOKS_LINK, { throwIfNoEntry: false })) fs.rmdirSync(BOOKS_LINK)
+  fs.mkdirSync(path.dirname(BOOKS_LINK), { recursive: true })
+  fs.symlinkSync(side.books, BOOKS_LINK, 'junction')
+}
+function coldDisk() {
+  const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(import.meta.dirname, 'cold-disk.ps1')], { encoding: 'utf8' })
+  log(`  ${(r.stdout || r.stderr).trim()}`)
+}
+
+/** Starts the app as a user does, nothing of it running before; t0 = the moment of the start. */
+async function launch(side, mode = 'startup', fromSaved = true) {
+  killAll()
+  await sleep(1500)
+  pointBooksAt(side)
+  if (fromSaved) mirror(savedProfileOf(side), profileOf(side))
+  if (mode === 'cold') coldDisk()
+  const port = await freePort()
+  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }
+  // One core: the app and everything it starts inherit cmd's /affinity mask.
+  const t0 = Date.now()
+  const child = mode === 'onecore'
+    ? spawn('cmd', ['/d', '/c', 'start', '""', '/affinity', '1', hostExe(side)], { cwd: side.dir, env, stdio: 'ignore' })
+    : spawn(hostExe(side), [], { cwd: side.dir, env, stdio: 'ignore' })
+  child.on('error', (e) => log(`  spawn error ${e.message}`))
+  const end = Date.now() + 120_000
+  for (;;) {
+    try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break } catch { /* not up yet */ }
+    if (Date.now() > end) throw new Error('no DevTools endpoint in 120 s')
+    await sleep(20)
+  }
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+  return { side, browser, t0 }
+}
+const pagesOf = (run) => run.browser.contexts().flatMap((c) => c.pages())
+async function close(run) { await run.browser.close().catch(() => {}); killAll() }
+
+/** The first non-null answer of `fn(arg)` over the app's windows (the current release draws in several). */
+async function anyPage(run, fn, arg) {
+  for (const page of pagesOf(run)) {
+    const value = await page.evaluate(fn, arg).catch(() => null)
+    if (value != null) return { page, value }
+  }
+  return null
+}
+
+/**
+ * Resolves when an element of `selector` that is on screen (and has text, unless `empty`) appears in any window and its
+ * text is not `not`: { at: Date.now() in the page (checked every 5 ms), first: it was there at the first look, page }.
+ */
+async function waitShown(run, selector, { empty = false, not = null, timeoutMs = 60_000 } = {}) {
+  const end = Date.now() + timeoutMs
+  const watched = new Set()
+  let found = null
+  while (!found) {
+    if (Date.now() > end) throw new Error(`${selector} not on screen in ${timeoutMs} ms`)
+    for (const page of pagesOf(run)) {
+      if (watched.has(page)) continue
+      watched.add(page)
+      page.evaluate(([sel, allowEmpty, notText, limit]) => new Promise((resolve) => {
+        const start = Date.now()
+        let first = true
+        const check = () => {
+          for (const e of document.querySelectorAll(sel)) {
+            const text = (e.textContent ?? '').trim()
+            const r = e.getBoundingClientRect()
+            if (e.offsetParent && r.width > 0 && r.bottom > 0 && r.top < innerHeight && (allowEmpty || text) && text !== notText) return resolve({ at: Date.now(), first, text })
+            if (notText != null) break // the first one decides whether the list is a new one
+          }
+          first = false
+          if (Date.now() - start > limit) resolve(null)
+          else setTimeout(check, 5)
+        }
+        check()
+      }), [selector, empty, not, timeoutMs]).then((r) => { if (r && !found) found = { ...r, page } }, () => watched.delete(page)) // navigated: watch again
+    }
+    await sleep(10)
+  }
+  return found
+}
+
+/** Types into the box as a person does (90 ms between keys); the moments of the first and last key. */
+const typeInto = (page, selector, text) => page.evaluate(async ([sel, value]) => {
+  const input = [...document.querySelectorAll(sel)].find((e) => e.offsetParent)
+  input.focus()
+  let firstKey = null, lastKey = null
+  for (let i = 1; i <= value.length; i++) {
+    input.value = value.slice(0, i)
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value[i - 1] }))
+    lastKey = Date.now()
+    firstKey ??= lastKey
+    if (i < value.length) await new Promise((r) => setTimeout(r, 90))
+  }
+  return { firstKey, lastKey }
+}, [selector, text])
+const pressEnter = (page, selector) => page.evaluate((sel) => {
+  const input = [...document.querySelectorAll(sel)].find((e) => e.offsetParent)
+  const at = Date.now()
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
+  return at
+}, selector)
+
+const shotsTaken = new Set()
+/** One picture of each step on each side, to see that both did the same thing. */
+async function shot(run, step) {
+  const name = `${run.side.name}-${step}`
+  if (shotsTaken.has(name)) return
+  shotsTaken.add(name)
+  let i = 0
+  for (const page of pagesOf(run))
+    await page.screenshot({ path: path.join(work, 'shots', `${name}-${i++}.png`), timeout: 5_000 }).catch(() => {})
+}
+
+/** One whole visit: start, find a book, open it, its commentaries. */
+async function visit(side, mode, title) {
+  const run = await launch(side, mode)
+  const label = { startup: '', cold: 'cold disk: ', onecore: 'one core: ' }[mode]
+  try {
+    const box = await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 })
+    // The current release keeps a splash or picture of the last session over the window until its page says kh:contentReady.
+    const contentReady = async () => (await anyPage(run, () => { const m = performance.getEntriesByName('kh:contentReady')[0]; return m ? performance.timeOrigin + m.startTime : null }))?.value
+    const usesReadyMark = await anyPage(run, () => (performance.getEntriesByName('kh:main').length ? true : null))
+    let ready = box.at
+    if (usesReadyMark) {
+      let mark
+      for (const end = Date.now() + 60_000; !(mark = await contentReady());) { if (Date.now() > end) throw new Error('no kh:contentReady'); await sleep(10) }
+      ready = Math.max(ready, mark)
+    }
+    record(label + 'start -> home page usable', side, ready - run.t0)
+    if (box.first) log('  (the box was there at the first look: this time is an upper bound)')
+
+    const keys = await typeInto(box.page, HOME_BOX, title)
+    const row = await waitShown(run, HOME_ROW)
+    record(label + 'home search right after start: first key -> first result', side, row.at - keys.firstKey)
+    record(label + 'start -> first result of a book search', side, row.at - run.t0)
+    await sleep(2500) // the list is final
+    await shot(run, 'home-search')
+
+    const clicked = await anyPage(run, ([rowSel, titleSel, wanted]) => {
+      const rows = [...document.querySelectorAll(rowSel)].filter((e) => e.offsetParent)
+      const row = rows.find((r) => r.querySelector(titleSel)?.textContent.trim() === wanted)
+      if (!row) return null
+      const at = Date.now()
+      row.click()
+      return at
+    }, [HOME_ROW, HOME_ROW_TITLE, title])
+    if (!clicked) throw new Error(`no result titled ${title}`)
+    const lines = await waitShown(run, BOOK_LINE)
+    record(label + 'open a book -> its text on screen', side, lines.at - clicked.value)
+    await sleep(1500)
+    await shot(run, 'book')
+
+    const panelShown = () => anyPage(run, () => ([...document.querySelectorAll('.commentary-view')].some((e) => e.offsetParent) ? true : null))
+    if (!(await panelShown())) {
+      await lines.page.evaluate(() => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', ctrlKey: true, bubbles: true, cancelable: true })))
+      for (const end = Date.now() + 15_000; !(await panelShown());) { if (Date.now() > end) throw new Error('no commentary panel'); await sleep(50) }
+      await sleep(1500)
+    }
+    for (const n of [3, 5]) {
+      const before = (await anyPage(run, (sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.offsetParent && x.textContent.trim()); return e ? e.textContent.trim() : null }, COMMENTARY_LINE))?.value ?? null
+      const point = await lines.page.evaluate(([sel, i]) => {
+        const shown = [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(); return e.offsetParent && e.textContent.trim() && r.top >= 0 && r.top + 12 <= innerHeight && document.elementFromPoint(r.right - 20, r.top + 10)?.closest('.line') === e })
+        const e = shown[Math.min(i, shown.length - 1)]
+        const r = e.getBoundingClientRect()
+        window.__clickedAt = new Promise((done) => addEventListener('mousedown', () => done(Date.now()), { once: true, capture: true }))
+        return { x: r.right - 20, y: r.top + 10 }
+      }, [BOOK_LINE, n])
+      await lines.page.mouse.click(point.x, point.y)
+      const at = await lines.page.evaluate(() => window.__clickedAt)
+      const shown = await waitShown(run, COMMENTARY_LINE, { not: before, timeoutMs: 30_000 })
+      record(label + 'click a line -> its commentaries on screen', side, shown.at - at)
+      await sleep(1500)
+    }
+    await shot(run, 'commentary')
+  } catch (e) {
+    await shot(run, `failed-${mode}-${Date.now()}`)
+    throw e
+  } finally { await close(run) }
+}
+
+/** Full-text searches one after another: the first from the home box, the rest from the search page's box. */
+async function searches(side) {
+  const run = await launch(side)
+  try {
+    const box = await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 })
+    await sleep(20_000)
+    let before = null
+    for (const [i, query] of FTS_QUERIES.entries()) {
+      const selector = i === 0 ? HOME_BOX : SEARCH_BOX
+      const page = i === 0 ? box.page : (await waitShown(run, SEARCH_BOX, { empty: true })).page
+      await typeInto(page, selector, query)
+      await sleep(1500)
+      const at = await pressEnter(page, selector)
+      const first = await waitShown(run, RESULT, { not: before, timeoutMs: 120_000 })
+      record(i === 0 ? 'full-text search, the first after a start: Enter -> first result' : 'full-text search, the next ones: Enter -> first result', side, first.at - at)
+      await sleep(6000)
+      before = (await anyPage(run, (sel) => document.querySelector(sel)?.textContent.trim() || null, RESULT))?.value ?? null
+      await shot(run, `search-${i}`)
+    }
+  } catch (e) {
+    await shot(run, `failed-search-${Date.now()}`)
+    throw e
+  } finally { await close(run) }
+}
+
+/** The first run of a side: first-run questions answered, indexes built (search phase), its profile saved. */
+async function prepare(side) {
+  log(`prepare ${side.name}: ${path.basename(hostExe(side))}, library ${side.books}`)
+  let run = await launch(side, 'startup', false)
+  await sleep(8000)
+  for (const page of pagesOf(run)) {
+    log(`  page ${page.url()}`)
+    await page.evaluate(() => { for (const k of ['setupDone', 'app.setupDone', 'app.termsAccepted']) localStorage.setItem('kitvei-hakodesh.' + k, 'true') }).catch(() => {})
+  }
+  await shot(run, 'first-run')
+  if (phases.has('search')) {
+    // Both releases build their indexes by themselves; done = the app's processes stay idle for 90 s.
+    const started = Date.now()
+    let idle = 0, last = cpuSeconds(side)
+    while (idle < 9) {
+      if (Date.now() - started > 80 * 60_000) throw new Error('indexes not finished in 80 min')
+      await sleep(10_000)
+      const now = cpuSeconds(side)
+      idle = now - last < 1 && Date.now() - started > 120_000 ? idle + 1 : 0
+      if (Math.round((Date.now() - started) / 10_000) % 12 === 0) log(`  ${side.name}: ${Math.round((Date.now() - started) / 60_000)} min, processor time ${Math.round(now)} s`)
+      last = now
+    }
+    log(`  ${side.name}: indexes built, idle after ${((Date.now() - started - 90_000) / 60_000).toFixed(1)} min`)
+  }
+  // Closed as a user closes it, so that the settings are written; then one more start to fill the browser's code cache.
+  for (let i = 0; i < 2; i++) {
+    await run.browser.close().catch(() => {})
+    spawnSync('taskkill', ['/IM', path.basename(hostExe(side))], { stdio: 'ignore' })
+    await sleep(8000)
+    killAll()
+    await sleep(1500)
+    if (i === 0) { run = await launch(side, 'startup', false); await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 }); await sleep(20_000); await shot(run, 'home') }
+  }
+  mirror(profileOf(side), savedProfileOf(side))
+}
+
+const sorted = (a) => [...a].sort((x, y) => x - y)
+const quantile = (a, p) => { const s = sorted(a); return s[Math.min(s.length - 1, Math.floor(p * s.length))] }
+let failures = 0
+async function attempt(what, fn) {
+  log(what)
+  try { await fn() } catch (e) { failures++; log(`  FAILED ${what}: ${String(e.message ?? e).split('\n')[0]}`) }
+}
+
+fs.mkdirSync(path.join(work, 'shots'), { recursive: true })
+try {
+  for (const side of sides) await prepare(side)
+  // The order turns every round, so that no side always goes first.
+  const turn = (r) => sides.map((_, i) => sides[(i + r) % sides.length])
+  for (const mode of ['startup', 'cold', 'onecore']) {
+    if (!phases.has(mode)) continue
+    for (let r = 0; r < rounds; r++) for (const side of turn(r)) await attempt(`${mode} round ${r} ${side.name}`, () => visit(side, mode, BOOKS[r % BOOKS.length]))
+  }
+  if (phases.has('search')) for (let r = 0; r < Math.min(rounds, 3); r++) for (const side of turn(r)) await attempt(`search round ${r} ${side.name}`, () => searches(side))
+} catch (e) {
+  failures++
+  log(`ERROR ${e.stack ?? e}`)
+} finally {
+  killAll()
+  for (const [metric, bySide] of Object.entries(samples)) for (const [name, a] of Object.entries(bySide))
+    console.log(`RESULT ${metric} | ${name} | median ${Math.round(quantile(a, 0.5))} (min ${Math.round(Math.min(...a))}, max ${Math.round(Math.max(...a))}) n=${a.length} | ${a.map(Math.round).join(',')}`)
+  console.log(`\n=== TABLE (median ms) ===\n| what the user sees | ${sides.map((s) => s.name).join(' | ')} |\n|---|${sides.map(() => '---:').join('|')}|`)
+  for (const [metric, bySide] of Object.entries(samples))
+    console.log(`| ${metric} | ${sides.map((s) => (bySide[s.name] ? Math.round(quantile(bySide[s.name], 0.5)) : '-')).join(' | ')} |`)
+  console.log(`failed steps: ${failures}`)
+}
+process.exit(failures ? 1 : 0)
