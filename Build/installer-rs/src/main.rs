@@ -100,6 +100,7 @@ fn run_silent(layout: &Layout, payload: Option<&Payload>, installed: &HashSet<Pr
         options: Options::current(layout, english),
         // --clean: the clean install the window offers (CI tests it without the window).
         clean: clean && !uninstall,
+        clean_deletes: Vec::new(),
         addin_settings: None,
         delete_kitvei_files: false,
         delete_outside: None,

@@ -74,8 +74,11 @@ pub struct Request {
     /// The products that should be installed when done (ignored for Uninstall).
     pub products: HashSet<Product>,
     pub options: Options,
-    /// Remove the previous install first (files, caches, indexes, settings), then install.
+    /// Remove the previous install first (files, caches, the library index, settings; see `clean_deletes`), then install.
     pub clean: bool,
+    /// Clean install: the folder indexes to delete too, by section (the user's ticks, see
+    /// `state::folder_indexes`). The others are kept, so silent mode keeps them all.
+    pub clean_deletes: Vec<&'static str>,
     /// Word add-in options chosen in the installer; None = leave as they are.
     pub addin_settings: Option<addin_settings::AddinSettings>,
     /// Kitvei Hakodesh was installed and is now unticked: also delete its files and indexes
@@ -159,7 +162,7 @@ fn apply(layout: &Layout, payload: Option<&Payload>, request: &Request, reporter
                 "clean install without payload",
             ));
         }
-        remove_previous_install(layout, reporter)?;
+        remove_previous_install(layout, request, reporter)?;
     }
     sweep_leftovers(layout);
     let before = state::installed(layout);
@@ -235,9 +238,10 @@ pub fn windows_too_old() -> Failure {
 }
 
 /// Clean install, first half: everything the previous install left goes - registrations,
-/// settings, files, caches and indexes. The service registration stays; it is pointed at
+/// settings, files, caches and the library index. The folder indexes (HebrewBooks, the user's own
+/// folders) stay unless the user ticked them, beside the app and in a chosen folder alike. The service registration stays; it is pointed at
 /// the fresh files again right after.
-fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(), Failure> {
+fn remove_previous_install(layout: &Layout, request: &Request, reporter: &dyn Reporter) -> Result<(), Failure> {
     close_apps(layout, &ALL_APPS, reporter)?;
     reporter.step(Text::new("מסיר את ההתקנה הקודמת", "Removing the previous install"));
     service::stop(layout);
@@ -245,10 +249,17 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
     kitvei::unregister(layout);
     tutor::unregister(layout);
     calendar::unregister(layout);
-    // As before: only the library index outside the install folder goes; the user-space and
-    // HebrewBooks data stay (updates and Modify never delete them).
-    let library_index: Vec<_> = state::external_data(layout).into_iter().filter(|d| d.section == "FtsIndex").flat_map(|d| d.delete).collect();
-    state::forget_everything(layout, &library_index);
+    // Read before the registry is wiped, and after the service stopped writing.
+    let (delete, keep): (Vec<_>, Vec<_>) = state::folder_indexes(layout).into_iter().partition(|k| request.clean_deletes.contains(&k.section));
+    // Without Kitvei Hakodesh nothing reads them: its own "also delete its indexes" tick decides.
+    let keep_inside = request.products.contains(&Product::KitveiApp) || !request.delete_kitvei_files;
+    let keep: Vec<_> = if keep_inside { keep.into_iter().flat_map(|k| k.inside).collect() } else { Vec::new() };
+    for dir in &keep {
+        crate::log::line(&format!("clean: kept the index {}", dir.display()));
+    }
+    let mut outside: Vec<_> = state::external_data(layout).into_iter().filter(|d| d.section == "FtsIndex").flat_map(|d| d.delete).collect();
+    outside.extend(delete.into_iter().flat_map(|k| k.outside));
+    state::forget_everything(layout, &outside);
     // Never stop here: something still holding a file (our own program that did not exit, a
     // folder in use) is ended or waited out, and what is still locked after that is left for
     // the fresh files to overwrite (extraction keeps a locked file as it is).
@@ -256,7 +267,7 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
         if !layout.install_dir.exists() {
             break;
         }
-        let left = clear_install_folder(layout);
+        let left = clear_install_folder(layout, &keep);
         if left == 0 {
             break;
         }
@@ -278,11 +289,12 @@ fn remove_previous_install(layout: &Layout, reporter: &dyn Reporter) -> Result<(
 /// deleted but can be renamed: such files move into a side folder that is deleted at the
 /// next sign-in, so they never block the fresh install. A folder holding an open file
 /// cannot be renamed, so folders are emptied file by file.
+/// The folders in `keep` (and those on the way to them) stay.
 /// Best effort: returns how many items could be neither deleted nor moved aside.
-fn clear_install_folder(layout: &Layout) -> usize {
+fn clear_install_folder(layout: &Layout, keep: &[std::path::PathBuf]) -> usize {
     let aside = layout.install_dir.join(ASIDE_DIR);
     let mut left = 0;
-    clear_folder(&layout.install_dir, &aside, &mut left);
+    clear_folder(&layout.install_dir, &aside, keep, &mut left);
     if aside.exists() {
         crate::system::cleanup::delete_folder_at_sign_in(layout, &aside);
     }
@@ -313,20 +325,28 @@ fn sweep_leftovers(layout: &Layout) {
     }
 }
 
+/// `path` is `folder` or under it, by Windows' rules (letter case does not count).
+fn is_under(path: &std::path::Path, folder: &std::path::Path) -> bool {
+    let lower = |p: &std::path::Path| std::path::PathBuf::from(p.to_string_lossy().to_lowercase());
+    lower(path).starts_with(lower(folder))
+}
+
 /// Deletes what it can under `dir`; a locked file is moved into `aside`. Counts in `left`
 /// what could be neither (a folder still in use stays, emptied as far as possible).
-fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, left: &mut usize) {
+fn clear_folder(dir: &std::path::Path, aside: &std::path::Path, keep: &[std::path::PathBuf], left: &mut usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         *left += 1;
         return;
     };
     for path in entries.flatten().map(|e| e.path()) {
-        if path == aside {
+        if path == aside || keep.iter().any(|k| is_under(&path, k)) {
             continue;
         }
-        if path.is_dir() {
+        if keep.iter().any(|k| is_under(k, &path)) {
+            clear_folder(&path, aside, keep, left);
+        } else if path.is_dir() {
             if std::fs::remove_dir_all(&path).is_err() {
-                clear_folder(&path, aside, left);
+                clear_folder(&path, aside, keep, left);
                 if let Err(e) = std::fs::remove_dir(&path) {
                     crate::log::line(&format!("folder in use, kept: {} ({e})", path.display()));
                     *left += 1;
@@ -610,4 +630,67 @@ fn folder_size_kb(dir: &std::path::Path) -> u32 {
             .unwrap_or(0)
     }
     (size(dir) / 1024).min(u32::MAX as u64) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::registry::Hkcu;
+
+    struct Quiet;
+    impl Reporter for Quiet {
+        fn step(&self, _: Text) {}
+        fn progress(&self, _: f32) {}
+        fn confirm_close(&self, _: &[RunningApp]) -> bool {
+            true
+        }
+    }
+
+    /// The real clean step, with a HebrewBooks index and a personal one both beside the app and in chosen folders.
+    /// Returns which are left: books beside, books chosen, personal beside, personal chosen; and whether
+    /// the chosen HebrewBooks place is still saved.
+    fn clean(clean_deletes: Vec<&'static str>, products: &[Product], delete_kitvei_files: bool) -> ([bool; 4], bool) {
+        let base = std::env::temp_dir().join(format!("kks-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let layout = Layout::sandbox(&base);
+        let beside = layout.install_dir.join(crate::layout::SERVICE_DIR).join("UserSpaceIndexes");
+        let settings = r"Software\VB and VBA Program Settings\KitveiHakodesh";
+        let mut dirs = Vec::new();
+        for (section, sub, location) in [("HebrewBooksIndex", "HebrewBooksIndexes", "hebrewBooks"), ("UserSpaceIndex", "UserSpaceIndexes", "userSpace")] {
+            let chosen = base.join("chosen");
+            Hkcu::new(&layout).set_str(&format!(r"{settings}\{section}"), "Folder", &chosen.to_string_lossy()).unwrap();
+            for dir in [beside.join(location), chosen.join(sub).join(location)] {
+                std::fs::create_dir_all(dir.join("engine")).unwrap();
+                std::fs::write(dir.join("folder-index.json"), format!(r#"{{"Folder":"D:\\x","Location":"{location}"}}"#)).unwrap();
+                dirs.push(dir);
+            }
+        }
+        let request = Request {
+            action: Action::Apply,
+            products: products.iter().copied().collect(),
+            options: Options { desktop_shortcut: false, open_with: false, pdf_preview: false, seforim_db: String::new(), english: true },
+            clean: true,
+            clean_deletes,
+            addin_settings: None,
+            delete_kitvei_files,
+            delete_outside: None,
+        };
+        remove_previous_install(&layout, &request, &Quiet).unwrap();
+        let left = [0, 1, 2, 3].map(|i: usize| dirs[i].join("folder-index.json").exists());
+        let saved = Hkcu::new(&layout).get_str(&format!(r"{settings}\HebrewBooksIndex"), "Folder").is_some_and(|f| !f.is_empty());
+        Hkcu::new(&layout).delete_tree(settings);
+        let _ = std::fs::remove_dir_all(&base);
+        (left, saved)
+    }
+
+    #[test]
+    fn a_clean_install_deletes_only_the_ticked_folder_indexes() {
+        let app = [Product::KitveiApp];
+        assert_eq!(clean(vec![], &app, false), ([true; 4], true));
+        assert_eq!(clean(vec!["HebrewBooksIndex"], &app, false), ([false, false, true, true], false));
+        assert_eq!(clean(vec!["UserSpaceIndex"], &app, false), ([true, true, false, false], true));
+        // Without Kitvei Hakodesh, its own tick decides about what is beside the app.
+        assert_eq!(clean(vec![], &[Product::WordAddin], false), ([true; 4], true));
+        assert_eq!(clean(vec![], &[Product::WordAddin], true), ([false, true, false, true], true));
+    }
 }
