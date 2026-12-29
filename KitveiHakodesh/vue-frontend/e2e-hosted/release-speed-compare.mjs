@@ -6,8 +6,9 @@
  *        [--rounds 5] [--phases startup,cold,onecore,search] [--work <folder>]
  *
  * An <app folder> is an unpacked KitveiHakodeshPortable zip, exactly as users get it: no test build and no test
- * switch, because old releases have none (speed-audit.mjs compares commits, with stage marks). DevTools is opened with
- * WebView2's own WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. A <books folder> holds that side's seforim.db; before each
+ * switch, because old releases have none (speed-audit.mjs compares commits, with stage marks). DevTools is opened by
+ * WebView2's own policy AdditionalBrowserArguments in HKLM (its environment variable did nothing on the CI runner, whose
+ * processes are elevated). A <books folder> holds that side's seforim.db; before each
  * launch %APPDATA%\otzaria\books (where every release looks) is pointed at it.
  *
  * What is timed is only what the user sees, by the page's own elements, with the same steps on every side:
@@ -28,7 +29,7 @@ const option = (name, fallback) => options(name)[0] ?? fallback
 const sides = options('--side').map((s) => { const [name, dir, books] = s.split('='); return { name, dir: path.resolve(dir), books: path.resolve(books) } })
 const rounds = Number(option('--rounds', '5'))
 const phases = new Set(option('--phases', 'startup,cold,onecore,search').split(','))
-const work = path.resolve(option('--work', 'C:\\speed\\work'))
+const work = path.resolve(option('--work', 'D:\\speed\\work'))
 const BOOKS_LINK = path.join(process.env.APPDATA, 'otzaria', 'books')
 
 const HOME_BOX = '.home-search-bar__field'
@@ -87,7 +88,7 @@ function desktopPicture(name) {
   const r = powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save('${path.join(work, 'shots', name + '.png')}')
-    Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like 'C:\\speed\\*' -or $_.Name -like 'msedgewebview2*' } | ForEach-Object { "$($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(700, "$($_.Name) $($_.CommandLine)".Length)) }`)
+    Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like 'D:\\speed\\*' -or $_.Name -like 'msedgewebview2*' } | ForEach-Object { "$($_.Name) $($_.CommandLine)".Substring(0, [Math]::Min(2500, "$($_.Name) $($_.CommandLine)".Length)) }`)
   log(`  screen ${name}: ${r.stdout}${r.stderr}`)
 }
 
@@ -99,7 +100,9 @@ async function launch(side, mode = 'startup', fromSaved = true, limitMs = 120_00
   if (fromSaved) mirror(savedProfileOf(side), profileOf(side))
   if (mode === 'cold') coldDisk()
   const port = await freePort()
-  const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }
+  for (const root of ['HKLM', 'HKCU'])
+    spawnSync('reg', ['add', `${root}\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments`, '/v', '*', '/t', 'REG_SZ', '/d', `--remote-debugging-port=${port}`, '/f'])
+  const env = process.env
   // One core: the app and everything it starts inherit cmd's /affinity mask.
   const t0 = Date.now()
   const child = mode === 'onecore'
@@ -289,9 +292,8 @@ async function searches(side) {
 /** The first run of a side: first-run questions answered, indexes built (search phase), its profile saved. */
 async function prepare(side) {
   log(`  ${path.basename(hostExe(side))}, library ${side.books}`)
-  // The old release adds an index to the library before it shows anything, the first time.
   const t = Date.now()
-  let run = await launch(side, 'startup', false, 4 * 60_000)
+  let run = await launch(side, 'startup', false, 90_000)
   log(`  first start: page after ${((Date.now() - t) / 1000).toFixed(0)} s`)
   await sleep(8000)
   for (const page of pagesOf(run)) {
