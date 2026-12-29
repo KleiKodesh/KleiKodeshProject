@@ -21,7 +21,6 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { chromium } from 'playwright'
 
 const argv = process.argv.slice(2)
 const options = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []))
@@ -92,6 +91,54 @@ function desktopPicture(name) {
   log(`  screen ${name}: ${r.stdout}${r.stderr}`)
 }
 
+/**
+ * One window of the app over DevTools. Not Playwright: attached this early, it never lists the windows the current
+ * release opens after that (popups whose document the page writes itself), and those are the ones the user sees.
+ */
+class Page {
+  constructor(target) {
+    this.url = target.url
+    this.calls = new Map()
+    this.isGone = false
+    this.socket = new WebSocket(target.webSocketDebuggerUrl)
+    this.opened = new Promise((done, failed) => { this.socket.onopen = done; this.socket.onerror = () => failed(new Error('no socket')) })
+    this.opened.catch(() => { this.isGone = true })
+    this.socket.onmessage = (m) => {
+      const { id, result, error } = JSON.parse(m.data)
+      const call = this.calls.get(id)
+      if (!call) return
+      this.calls.delete(id)
+      if (error) call.failed(new Error(error.message)); else call.done(result)
+    }
+    this.socket.onclose = () => { this.isGone = true; for (const c of this.calls.values()) c.failed(new Error('window closed')); this.calls.clear() }
+  }
+  async send(method, params = {}) {
+    await this.opened
+    if (this.isGone) throw new Error('window closed')
+    const id = (this.lastId = (this.lastId ?? 0) + 1)
+    return new Promise((done, failed) => { this.calls.set(id, { done, failed }); this.socket.send(JSON.stringify({ id, method, params })) })
+  }
+  async evaluate(fn, arg) {
+    const r = await this.send('Runtime.evaluate', { expression: `(${fn})(${JSON.stringify(arg) ?? ''})`, awaitPromise: true, returnByValue: true, userGesture: true })
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
+    return r.result.value
+  }
+  async click(x, y) {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
+      await this.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 })
+  }
+  async screenshot(file) {
+    const r = await Promise.race([this.send('Page.captureScreenshot', { format: 'png' }), sleep(5000)])
+    if (r) fs.writeFileSync(file, Buffer.from(r.data, 'base64'))
+  }
+}
+/** The app's windows now (each attached once). */
+async function pagesOf(run) {
+  const targets = await fetch(`http://127.0.0.1:${run.port}/json/list`).then((x) => x.json()).catch(() => [])
+  for (const t of targets) if (t.type === 'page' && !run.pages.has(t.id)) run.pages.set(t.id, new Page(t))
+  return [...run.pages.values()].filter((p) => !p.isGone)
+}
+
 /** Starts the app as a user does, nothing of it running before; t0 = the moment of the start. */
 async function launch(side, mode = 'startup', fromSaved = true, limitMs = 120_000) {
   killAll()
@@ -115,15 +162,14 @@ async function launch(side, mode = 'startup', fromSaved = true, limitMs = 120_00
     if (Date.now() > end) { desktopPicture(`${side.name}-no-page`); throw new Error(`no DevTools endpoint in ${limitMs / 1000} s`) }
     await sleep(20)
   }
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  return { side, browser, t0 }
+  return { side, port, pages: new Map(), t0 }
 }
-const pagesOf = (run) => run.browser.contexts().flatMap((c) => c.pages())
-async function close(run) { await run.browser.close().catch(() => {}); killAll() }
+const detach = (run) => { for (const p of run.pages.values()) p.socket.close() }
+function close(run) { detach(run); killAll() }
 
 /** The first non-null answer of `fn(arg)` over the app's windows (the current release draws in several). */
 async function anyPage(run, fn, arg) {
-  for (const page of pagesOf(run)) {
+  for (const page of await pagesOf(run)) {
     const value = await page.evaluate(fn, arg).catch(() => null)
     if (value != null) return { page, value }
   }
@@ -140,7 +186,7 @@ async function waitShown(run, selector, { empty = false, not = null, timeoutMs =
   let found = null
   while (!found) {
     if (Date.now() > end) throw new Error(`${selector} not on screen in ${timeoutMs} ms`)
-    for (const page of pagesOf(run)) {
+    for (const page of await pagesOf(run)) {
       if (watched.has(page)) continue
       watched.add(page)
       page.evaluate(([sel, allowEmpty, notText, limit]) => new Promise((resolve) => {
@@ -193,8 +239,8 @@ async function shot(run, step) {
   if (shotsTaken.has(name)) return
   shotsTaken.add(name)
   let i = 0
-  for (const page of pagesOf(run))
-    await page.screenshot({ path: path.join(work, 'shots', `${name}-${i++}.png`), timeout: 5_000 }).catch(() => {})
+  for (const page of await pagesOf(run))
+    await page.screenshot(path.join(work, 'shots', `${name}-${i++}.png`)).catch(() => {})
 }
 
 /** One whole visit: start, find a book, open it, its commentaries. */
@@ -251,7 +297,7 @@ async function visit(side, mode, title) {
         window.__clickedAt = new Promise((done) => addEventListener('mousedown', () => done(Date.now()), { once: true, capture: true }))
         return { x: r.right - 20, y: r.top + 10 }
       }, [BOOK_LINE, n])
-      await lines.page.mouse.click(point.x, point.y)
+      await lines.page.click(point.x, point.y)
       const at = await lines.page.evaluate(() => window.__clickedAt)
       const shown = await waitShown(run, COMMENTARY_LINE, { not: before, timeoutMs: 30_000 })
       record(label + 'click a line -> its commentaries on screen', side, shown.at - at)
@@ -261,7 +307,7 @@ async function visit(side, mode, title) {
   } catch (e) {
     await shot(run, `failed-${mode}-${Date.now()}`)
     throw e
-  } finally { await close(run) }
+  } finally { close(run) }
 }
 
 /** Full-text searches one after another: the first from the home box, the rest from the search page's box. */
@@ -286,7 +332,7 @@ async function searches(side) {
   } catch (e) {
     await shot(run, `failed-search-${Date.now()}`)
     throw e
-  } finally { await close(run) }
+  } finally { close(run) }
 }
 
 /** The first run of a side: first-run questions answered, indexes built (search phase), its profile saved. */
@@ -296,8 +342,8 @@ async function prepare(side) {
   let run = await launch(side, 'startup', false, 90_000)
   log(`  first start: page after ${((Date.now() - t) / 1000).toFixed(0)} s`)
   await sleep(8000)
-  for (const page of pagesOf(run)) {
-    log(`  page ${page.url()}`)
+  for (const page of await pagesOf(run)) {
+    log(`  page ${page.url}`)
     await page.evaluate(() => { for (const k of ['setupDone', 'app.setupDone', 'app.termsAccepted']) localStorage.setItem('kitvei-hakodesh.' + k, 'true') }).catch(() => {})
   }
   await shot(run, 'first-run')
@@ -317,7 +363,7 @@ async function prepare(side) {
   }
   // Closed as a user closes it, so that the settings are written; then one more start to fill the browser's code cache.
   for (let i = 0; i < 2; i++) {
-    await run.browser.close().catch(() => {})
+    detach(run)
     spawnSync('taskkill', ['/IM', path.basename(hostExe(side))], { stdio: 'ignore' })
     await sleep(8000)
     killAll()

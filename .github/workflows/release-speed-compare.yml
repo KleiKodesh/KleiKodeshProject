@@ -67,15 +67,15 @@ jobs:
           fetch "$old" seforim.db.zst /d/speed/old/books
           fetch "$new" seforim-schema7.db.zst /d/speed/new/books
           mkdir -p /d/speed/new-same-lib/books && ln /d/speed/old/books/seforim.db /d/speed/new-same-lib/books/seforim.db   # one file, two names: 8 GB less
-          df -h /c /d
+          # The index release 8 adds to the library on its first start (DbAccess._EnsureIndexes), added here so that no launch is timed with it.
+          python -c "import sqlite3; c = sqlite3.connect('D:/speed/old/books/seforim.db'); c.execute('CREATE INDEX IF NOT EXISTS idx_link_type_target_line ON link(connectionTypeId, targetLineId)'); c.commit()"
+          df -h /d
 
       - name: Compare
         working-directory: KitveiHakodesh/vue-frontend
         shell: pwsh
         run: |
-          npm install --no-save --no-package-lock --ignore-scripts --prefix D:\speed\node playwright@1.59.1; if ($LASTEXITCODE) { throw 'npm failed' }
-          Copy-Item e2e-hosted\release-speed-compare.mjs, e2e-hosted\cold-disk.ps1 D:\speed\node
-          node D:\speed\node\release-speed-compare.mjs --side old=D:\speed\old\app=D:\speed\old\books --side new-same-lib=D:\speed\new-same-lib\app=D:\speed\new-same-lib\books --side new=D:\speed\new\app=D:\speed\new\books --rounds $env:ROUNDS --phases $env:PHASES --work D:\speed\work
+          node e2e-hosted\release-speed-compare.mjs --side old=D:\speed\old\app=D:\speed\old\books --side new-same-lib=D:\speed\new-same-lib\app=D:\speed\new-same-lib\books --side new=D:\speed\new\app=D:\speed\new\books --rounds $env:ROUNDS --phases $env:PHASES --work D:\speed\work
 
       - uses: actions/upload-artifact@v4
         if: always()
