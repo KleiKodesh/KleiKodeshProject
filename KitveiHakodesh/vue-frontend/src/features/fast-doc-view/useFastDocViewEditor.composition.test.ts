@@ -8,6 +8,7 @@ import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE, FAST_DOC_VIEW_EDIT_REFUSED } from '@/webview-host/notebooksApi'
 import { ServiceError } from '@/webview-host/serviceClient'
+import { COPIED, installTestClipboard } from './testClipboard'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 import { FastDocViewEditSkipped, FastDocViewPlaceOutsideParagraph, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
@@ -209,7 +210,7 @@ function setUp(texts: string[], undos: { file: string[]; caretBlock: number; car
       await nextTick()
       draw()
     }),
-    save: vi.fn(), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }
   const fastDocument = {
@@ -537,9 +538,9 @@ describe('an IME begun before the caret an edit left is drawn', () => {
 
   it('a cut that waits, then a click: its letters, moved by the keys before it, are taken out; the caret stays at the click', async () => {
     const written = vi.fn(async () => {})
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } })
+    installTestClipboard(written)
     const t = setUp(['אב', 'גדהו', 'זחט'])
-    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     t.caretAt(1, 2)
     t.send('insertParagraph')
     t.send('insertParagraph')
@@ -551,7 +552,7 @@ describe('an IME begun before the caret an edit left is drawn', () => {
     t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     click(t, 0, 1)
     await t.idle()
-    expect(t.session.selectionText).toHaveBeenCalledWith(4, 1, 4, 3, { cutOffset: 1, cutEndOffset: 3 })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(4, 1, 4, 3, { cutOffset: 1, cutEndOffset: 3 })
     expect(t.file()).toEqual(['אב', 'גד', '', 'הו', 'ז'])
     expect(t.caret()).toEqual({ block: 0, offset: 1 })
   })
@@ -1106,8 +1107,8 @@ describe("another view's edit in the paragraph typed in here", () => {
   it('made before a cut whose turn has not come: the letters it was made on are copied and taken out', async () => {
     const t = setUp(['אב', '1234', '5678'])
     const written = vi.fn(async () => {})
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } })
-    t.session.selectionText.mockImplementation(async () => 'copied')
+    installTestClipboard(written)
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     t.caretAt(0, 0)
     let open!: () => void
     t.state.gate = new Promise((resolve) => { open = resolve })
@@ -1120,7 +1121,7 @@ describe("another view's edit in the paragraph typed in here", () => {
     t.state.gate = null
     await t.idle()
     expect(written).toHaveBeenCalledTimes(1)
-    expect(t.session.selectionText).toHaveBeenCalledWith(1, 5, 2, 1, { cutOffset: 5, cutEndOffset: 1 })
+    expect(t.session.selectionCopy).toHaveBeenCalledWith(1, 5, 2, 1, { cutOffset: 5, cutEndOffset: 1 })
     expect(t.file()).toEqual(['קראב', 'אחר12678'])
   })
 
@@ -3522,7 +3523,7 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
   /** Enter and a letter, then 'וז' of 'הוזח' selected in the row that does not show the letter yet, `act` on it, and a click elsewhere. */
   const behindALetter = async (act: (t: ReturnType<typeof setUp>) => void) => {
     const t = setUp(['אב', 'גדהוזח'])
-    t.session.selectionText.mockImplementation(async () => 'copied')
+    t.session.selectionCopy.mockImplementation(async () => COPIED)
     t.caretAt(1, 2)
     t.send('insertParagraph')
     t.send('insertText', 'x')
@@ -3541,7 +3542,7 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
   }
 
   it('a cut that waits behind a letter in its paragraph, the row not drawn yet: the letters that were selected', async () => {
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } })
+    installTestClipboard()
     const t = await behindALetter((t) => {
       // (one the editor leaves to the browser comes as its delete)
       if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')

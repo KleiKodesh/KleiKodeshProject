@@ -7,6 +7,7 @@ vi.mock('@/composables/useToast', () => ({ showToast: vi.fn() }))
 import { t as i18n } from '@/i18n'
 import { showToast } from '@/composables/useToast'
 import { FAST_DOC_VIEW_DOCUMENT_EDGE } from '@/webview-host/notebooksApi'
+import { installTestClipboard } from './testClipboard'
 import type { FastDocViewEditorHooks } from './fastDocViewEditing'
 import { rootReplaced } from './fastDocViewTypedRoots'
 import { textChangeBetween, madeAs, replacedBy, textChangeOf, type FastDocViewReplacedRange } from './fastDocViewTextChange'
@@ -19,7 +20,7 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 type Edit = { action: string; block: number; offset: number; length: number; text: string; lines: string[]; endBlock: number; endOffset: number }
 
 let stop: (() => void) | null = null
-beforeEach(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } }) })
+beforeEach(() => { installTestClipboard() })
 afterEach(() => { stop?.(); stop = null })
 
 function random(seed: number): (below: number) => number {
@@ -377,7 +378,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
       return enqueue(() => { const text = textOf(file[block]!); if (editsGiven === before) known.set(block, text); return text })
     }),
     knownText: (block: number) => known.get(block),
-    save: vi.fn(), reloadAll: vi.fn(async () => { throw new Error('drawn whole') }), selectionText: vi.fn(async () => ''), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => { throw new Error('drawn whole') }), selectionCopy: vi.fn(async () => ({ text: '', html: '' })), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
     inputsWait: (areWaiting: boolean) => { state.saysInputsWait = areWaiting },
   }
@@ -742,7 +743,7 @@ describe('the row does not show an edit yet', () => {
     return t
   }
 
-  it.each(['deleteContentBackward', 'deleteContentForward', 'deleteWordBackward', 'deleteWordForward', 'deleteByCut'])('%s over letters taken out already: nothing, the next one beside them', async (type) => {
+  it.each(['deleteContentBackward', 'deleteContentForward', 'deleteWordBackward', 'deleteWordForward'])('%s over letters taken out already: nothing, the next one beside them', async (type) => {
     for (const isUndone of [false, true]) {
       const t = await deleted(isUndone)
       t.select(2, 4, 2)

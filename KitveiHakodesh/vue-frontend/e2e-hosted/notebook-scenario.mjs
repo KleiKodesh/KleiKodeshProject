@@ -15,6 +15,7 @@ import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
 import { checksOf, notebookChecks } from './notebook-parts.mjs'
 import { readDocx, saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
+import { BOTH_SETS, bothSetsAre, bothSetsIn, emptyClipboard, lettersCopied, readClipboard } from './both-sets.mjs'
 
 const BOOK_ID = 990001
 const TITLE = 'מחברת בדיקה'
@@ -740,21 +741,15 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     return 'keep source -> merge (red gone, bold kept, no heading) -> text only (plain); one Ctrl+Z took the paste back'
   })
 
+  // ── Letters with both of Word's sets of looks, Latin and right-to-left (both-sets.mjs) ──
+  const text2 = BOTH_SETS.text, kept = BOTH_SETS.kept, count = async () => (await pageParagraphs(page)).filter((one) => one === text2).length
+  const saved = async (what, ...wanted) => {
+    let last = null
+    await saveAndRead((x) => { last = x; return bothSetsAre(x.documentXml, wanted) }, what).catch(() => {})
+    if (!last || !bothSetsAre(last.documentXml, wanted)) throw new Error(`${what}: ${JSON.stringify(last && bothSetsIn(last.documentXml))}, wanted ${JSON.stringify(wanted)}`)
+  }
   await check('notebook: a paste keeps both sets of letters, Latin and right-to-left, from Word and from its own copy', async () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
-    const text = 'ab שתיהן', count = async () => (await pageParagraphs(page)).filter((one) => one === text).length
-    const two = "font-family:Arial;mso-bidi-font-family:David;font-size:14pt;mso-bidi-font-size:17pt;font-weight:bold;mso-bidi-font-weight:normal;mso-bidi-font-style:italic"
-    const kept = ['<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="David"/>', '<w:b/>', '<w:iCs/>', '<w:sz w:val="28"/>', '<w:szCs w:val="34"/>'], merged = ['<w:b/>', '<w:iCs/>']
-    // (one that is off may be said or not: no style here brings it)
-    const looksOf = (documentXml) => documentXml.split('</w:p>').filter((one) => one.includes('שתיהן')).map((one) => [...one.matchAll(/<w:r[ >][\s\S]*?<\/w:r>/g)].filter((run) => /<w:t[ >]/.test(run[0]))
-      .map((run) => [...(run[0].match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? '').matchAll(/<w:(?:rFonts|b|bCs|i|iCs|sz|szCs)(?: [^>]*)?\/>/g)].map((one) => one[0]).filter((one) => !one.includes('w:val="0"')).sort().join('')))
-    const isAs = (looks, wanted) => looks?.length > 0 && looks.every((one) => one === [...wanted].sort().join(''))
-    const saved = async (what, ...wanted) => {
-      const is = (x) => { const looks = looksOf(x.documentXml); return looks.length === wanted.length && wanted.every((one, i) => isAs(looks[i], one)) }
-      let last = null
-      await saveAndRead((x) => { last = x; return is(x) }, what).catch(() => {})
-      if (!last || !is(last)) throw new Error(`${what}: ${JSON.stringify(last && looksOf(last.documentXml))}, wanted ${JSON.stringify(wanted)}`)
-    }
     const option = async (key, name) => {
       await page.keyboard.press('Control+Period')
       await waitFor('the options open', async () => (await clipboardState()).optionsMenuOpen, 5_000)
@@ -765,11 +760,11 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await caretToEnd()
     await page.keyboard.press('Enter')
     await settle()
-    await dispatchPaste(`<html><body><!--StartFragment-->${`<p class=MsoNormal><span style="${two}">${text}</span></p>`.repeat(2)}<!--EndFragment--></body></html>`, `${text}\r\n${text}`)
+    await dispatchPaste(`<html><body><!--StartFragment-->${BOTH_SETS.paragraph.repeat(2)}<!--EndFragment--></body></html>`, `${text2}\r\n${text2}`)
     await pasteDone('two sets')
     await saved('Keep Source Formatting', kept, kept)
-    // its own copy, by the keys: over paragraphs, the service's (a part of one paragraph is copied as it is drawn, which knows one set: NOTES.md)
-    await page.evaluate(() => navigator.clipboard.writeText('nothing copied'))
+    // its own copy, by the keys: over paragraphs
+    await emptyClipboard(page)
     await page.keyboard.press('Home')
     await page.keyboard.press('ArrowUp')
     await page.keyboard.press('Home')
@@ -786,8 +781,8 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await saved('its own copy', kept, kept, kept, kept)
     await option('t', 'textOnly')
     await option('m', 'merge')
-    const looks = looksOf((await saveAndRead((x) => looksOf(x.documentXml).length === 4, 'merged')).documentXml)
-    if (!merged.every((one) => looks.slice(2).flat().every((run) => run.includes(one)))) throw new Error(`Merge Formatting: ${JSON.stringify(looks)}`)
+    const looks = bothSetsIn((await saveAndRead((x) => bothSetsIn(x.documentXml).length === 4, 'merged')).documentXml)
+    if (!BOTH_SETS.merged.every((one) => looks.slice(2).flat().every((run) => run.includes(one)))) throw new Error(`Merge Formatting: ${JSON.stringify(looks)}`)
     await option('k', 'keepSource')
     await saved('Keep Source Formatting again', kept, kept, kept, kept)
     await page.keyboard.press('Control+z')
@@ -799,6 +794,122 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await page.keyboard.press('Control+z')
     await settle()
     return 'fonts, sizes, bold and italic of both sets in the docx; merged: bold and italic'
+  })
+
+  await check('notebook: a part of one paragraph copied and cut keeps both sets of letters, in both views, behind letters still on their way and with the window left at once', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    const others = (await pageParagraphs(page)).length, told = []
+    const wholeLine = async () => { await page.keyboard.press('Home'); await page.keyboard.press('Shift+End') }
+    for (const pages of [false, true]) {
+      const view = pages ? 'Pages view' : 'continuous view'
+      await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
+      await settle()
+      await caretToEnd()
+      await page.keyboard.press('Enter')
+      await settle()
+      await dispatchPaste(BOTH_SETS.letters, text2)
+      await pasteDone(`${view}: two sets`)
+      if ((await pageParagraphs(page)).length !== others + 1) throw new Error(`${view}: letters pasted made paragraphs`)
+      // copied, and put into a line of its own
+      await wholeLine()
+      await emptyClipboard(page)
+      await page.keyboard.press('Control+c')
+      await lettersCopied(page, waitFor, text2)
+      await page.keyboard.press('End')
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Control+v')
+      await waitFor(`${view}: pasted`, async () => await count() === 4, 10_000)
+      await pasteDone(view)
+      await saved(`${view}: its own copy of one line`, kept, kept, kept, kept)
+      // cut right behind a letter typed: the letter is in it
+      await emptyClipboard(page)
+      await page.keyboard.press('End')
+      await page.keyboard.type('x')
+      await wholeLine()
+      await page.keyboard.press('Control+x')
+      await lettersCopied(page, waitFor, `${text2}x`)
+      await waitFor(`${view}: cut`, async () => await count() === 3, 10_000)
+      await settle()
+      await page.keyboard.press('Control+v')
+      await waitFor(`${view}: pasted back`, async () => (await pageParagraphs(page)).includes(`${text2}x`), 10_000)
+      await pasteDone(view)
+      await page.keyboard.press('Backspace')
+      await settle()
+      await saved(`${view}: cut and pasted back`, kept, kept, kept, kept)
+      told.push(view)
+      for (let i = 0; i < 30 && (await pageParagraphs(page)).length > others; i++) { await page.keyboard.press('Control+z'); await settle() }
+      if (await count() !== 2) throw new Error(`${view}: undone: ${await count()} lines`)
+    }
+    await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+    await settle()
+    // how long from the key until the clipboard has all of it: a word, 30,000 letters of one paragraph, that and the one before it
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    await dispatchPaste('', 'word '.repeat(6_000).trim())
+    await pasteDone('30,000 letters')
+    await page.evaluate(() => {
+      const clipboard = navigator.clipboard, write = clipboard.write.bind(clipboard)
+      window.__copy = { at: 0, took: null }
+      window.addEventListener('keydown', (event) => { if (event.code === 'KeyC') window.__copy = { at: performance.now(), took: null } }, true)
+      clipboard.write = async (items) => { await write(items); window.__copy.took = performance.now() - window.__copy.at }
+    })
+    for (const [what, back, letters] of [['a word', 0, 4], ['30,000 letters', 0, 29_999], ['those and the paragraph before', 1, null]]) {
+      const times = []
+      for (let i = 0; i < 5; i++) {
+        const length = await page.evaluate(([back, letters]) => {
+          const roots = [...document.querySelectorAll('[data-fast-doc-view-text-root]')].filter((one) => one.textContent), last = roots.at(-1), texts = (root) => { const all = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); while (walker.nextNode()) all.push(walker.currentNode); return all }
+          const start = texts(roots.at(-1 - back))[0], ends = texts(last)
+          let left = letters ?? last.textContent.length
+          const end = ends.find((one) => left <= one.length || (left -= one.length, false)) ?? ends.at(-1)
+          getSelection().setBaseAndExtent(start, 0, end, Math.min(left, end.length))
+          return getSelection().toString().length
+        }, [back, letters])
+        await page.waitForTimeout(150)
+        await emptyClipboard(page)
+        await page.keyboard.press('Control+c')
+        await waitFor(`${what}: copied`, () => page.evaluate(() => window.__copy.took !== null), 10_000)
+        const held = await readClipboard(page)
+        if (!held?.['text/html'] || held['text/plain'].length < (letters ?? 30_000)) throw new Error(`${what}: ${held?.['text/plain'].length} letters copied of ${length} selected`)
+        times.push(await page.evaluate(() => window.__copy.took))
+      }
+      told.push(`${what} ${times.sort((a, b) => a - b)[2].toFixed(1)} ms`)
+    }
+    await page.evaluate(() => { delete navigator.clipboard.write })
+    for (let i = 0; i < 10 && (await pageParagraphs(page)).length > others; i++) { await caretToEnd(); await page.keyboard.press('Control+z'); await settle() }
+    // the window left right after the key, the service's answer only then
+    await caretToEnd()
+    await page.keyboard.press('Enter')
+    await settle()
+    await dispatchPaste(BOTH_SETS.letters, text2)
+    await pasteDone('two sets')
+    const cdp = await page.context().newCDPSession(page).catch(() => null), other = cdp && await page.context().newPage().catch(() => null)
+    if (other) {
+      await page.bringToFront()
+      await wholeLine()
+      await emptyClipboard(page)
+      await page.evaluate(() => {
+        const Real = window.__realClipboardItem = window.ClipboardItem
+        window.ClipboardItem = class extends Real { constructor(data) { super(Object.fromEntries(Object.entries(data).map(([type, blob]) => [type, Promise.resolve(blob).then((one) => new Promise((done) => setTimeout(() => done(one), 1500)))]))) } }
+      })
+      try {
+        await page.keyboard.press('Control+c')
+        await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+        await other.bringToFront()
+        if (await page.evaluate(() => document.hasFocus())) throw new Error('the window still has the focus')
+        await page.waitForTimeout(2_500)
+      } finally {
+        await other.close()
+        await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+        await page.bringToFront()
+        await page.evaluate(() => { window.ClipboardItem = window.__realClipboardItem })
+      }
+      await lettersCopied(page, waitFor, text2)
+      told.push('the window left before the answer')
+    } else told.push('the window left: not tried, this rig opens no other window')
+    await page.keyboard.press('Control+z')
+    await settle()
+    return told.join(', ')
   })
 
   await check('notebook: rich paste from a web page (divs, <br>, bold by CSS)', async () => {
@@ -1872,6 +1983,41 @@ if ([K]::GetForegroundWindow() -eq $script:best) {
     const d = await saveAndRead((x) => x.footnotesXml.includes('הערה ראשונה לבדיקה') && x.documentXml.includes('w:footnoteReference'), 'footnote')
     await shot('04-footnote')
     return `reference in page; footnotes.xml ${d.footnotesXml.length} chars`
+  })
+
+  await check('notebook: a paste into a footnote, and a copy and a cut in it, keep both sets of letters', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    const inNote = async (wanted) => waitFor(`the note: "${wanted}"`, () => page.evaluate(([field, text]) => document.querySelector(field)?.textContent.replace(/\u00a0/g, ' ').replace(/^\S+ /, '') === text, [NOTE_FIELD, wanted]), 10_000)
+      .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await page.evaluate((field) => document.querySelector(field)?.innerHTML, NOTE_FIELD))}`) })
+    await caretToEnd()
+    await page.keyboard.press('Control+Alt+f')
+    await page.waitForFunction((field) => document.activeElement?.matches(field), NOTE_FIELD, { timeout: 10_000 })
+    await page.evaluate(([field, html, text]) => {
+      const data = new DataTransfer()
+      data.setData('text/html', html)
+      data.setData('text/plain', text)
+      document.querySelector(field).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, [NOTE_FIELD, BOTH_SETS.letters, text2])
+    await inNote(text2)
+    const selected = async () => { await page.keyboard.press('End'); for (let i = 0; i < text2.length; i++) await page.keyboard.press('Shift+ArrowLeft') }
+    // (the arrows go by the line's direction: the other way when nothing was taken to the left)
+    const isAll = () => page.evaluate((text) => getSelection().toString().trim() === text, text2)
+    await selected()
+    if (!await isAll()) { await page.keyboard.press('End'); for (let i = 0; i < text2.length; i++) await page.keyboard.press('Shift+ArrowRight') }
+    if (!await isAll()) throw new Error(`selected "${await page.evaluate(() => getSelection().toString())}"`)
+    await emptyClipboard(page)
+    await page.keyboard.press('Control+x')
+    await lettersCopied(page, waitFor, text2)
+    await inNote('')
+    await page.keyboard.press('Control+v')
+    await inNote(text2)
+    await page.keyboard.press('Control+v')
+    await inNote(text2 + text2)
+    await page.keyboard.press('Escape')
+    await page.locator(NOTE_FIELD).waitFor({ state: 'detached', timeout: 10_000 })
+    const d = await saveAndRead((x) => x.footnotesXml.includes('שתיהן'), 'a paste in a footnote')
+    if (!bothSetsAre(d.footnotesXml, [kept])) throw new Error(`in the footnote: ${JSON.stringify(bothSetsIn(d.footnotesXml))}`)
+    return 'pasted, cut and pasted twice: fonts, sizes, bold and italic of both sets in footnotes.xml'
   })
 
   await check('notebook: endnote (Ctrl+Alt+D) and Hebrew footnote numbers (the Notes tab of the dialog), page and docx', async () => {

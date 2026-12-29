@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { installHeldMeter, typeKeys, TYPED_TEXT } from './held-enter-meter.mjs'
 import { saveAndReadDocx, writeDocxParts } from './docx-files.mjs'
+import { BOTH_SETS, bothSetsAre, bothSetsIn, emptyClipboard, lettersCopied, readClipboard } from './both-sets.mjs'
 import { inWindowOfApp } from './windows-of-app.mjs'
 
 const FIRST = 200, SECOND = 200
@@ -166,6 +167,43 @@ export async function runHeaderFooter({ page, check, waitFor, root, log, connect
     await waitFor('the control gone after a press in the text', async () => await controls('header') === 0, 3_000)
     if (await field.count() !== 0) throw new Error('something is typed in')
   }, 60_000)
+
+  await check('headers: a paste into a header and into a footer, and a cut in each, keep both sets of letters', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+    const { text } = BOTH_SETS
+    for (const kind of ['header', 'footer']) {
+      const reads = (wanted) => waitFor(`the ${kind}: "${wanted}"`, async () => (await field.textContent()).replace(/\u00a0/g, ' ') === wanted, 10_000).catch(async (e) => { throw new Error(`${e.message}: "${await field.textContent()}"`) })
+      await pressMargin(0, kind)
+      await page.locator(`[data-test="${kind}-control-add"]`).first().click()
+      await typedIn()
+      await field.evaluate((element, [html, plain]) => {
+        const data = new DataTransfer()
+        data.setData('text/html', html)
+        data.setData('text/plain', plain)
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, [BOTH_SETS.letters, text])
+      await reads(text)
+      await page.keyboard.press('Home')
+      await page.keyboard.press('Shift+End')
+      await emptyClipboard(page)
+      await page.keyboard.press('Control+x')
+      await lettersCopied(page, waitFor, text)
+      await reads('')
+      await page.keyboard.press('Control+v')
+      await reads(text)
+      await sent()
+      await page.keyboard.press('Escape')
+      await closed()
+    }
+    const { headerFooterXml: parts } = await saveAndReadDocx(page, waitFor, file)
+    for (const kind of ['header', 'footer']) {
+      const xml = Object.entries(parts).filter(([name]) => name.includes(kind)).map(([, one]) => one).join('')
+      if (!bothSetsAre(xml, [BOTH_SETS.kept])) throw new Error(`the ${kind} in the file: ${JSON.stringify(bothSetsIn(xml))}`)
+    }
+    await page.locator('.paged-block[data-block="2"]:visible').first().click()
+    for (let i = 0; i < 30 && (await drawn()).some((one) => one.header !== null || one.footer !== null); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(300) }
+    return everyPage('undone', () => ({ header: null, footer: null }))
+  }, 180_000)
 
   await check('headers: put on from its control, typed in, taken out from its menu after a question; each undone', async () => {
     await pressMargin(0, 'header')
@@ -469,6 +507,16 @@ export async function runHeaderFooter({ page, check, waitFor, root, log, connect
       await other.keyboard.press('Escape')
       await waitFor('the header left', async () => await box.count() === 0, 5_000)
       await waitFor('typed there', async () => await story.textContent() === `${before}חלון`, 5_000)
+      // copied in that window, by its own clipboard
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+      await other.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+      await box.waitFor({ timeout: 10_000 })
+      await other.keyboard.press('Home')
+      await other.keyboard.press('Shift+End')
+      await other.keyboard.press('Control+c')
+      await waitFor('copied there', async () => { const held = await readClipboard(other); return held?.['text/plain'] === `${before}חלון` && !!held['text/html'] }, 10_000)
+      await other.keyboard.press('Escape')
+      await waitFor('the header left again', async () => await box.count() === 0, 5_000)
       for (let i = 0; i < 5 && await story.textContent() !== before; i++) { await other.keyboard.press('Control+z'); await sent() }
       if (await story.textContent() !== before) throw new Error(`undone: "${await story.textContent()}", not "${before}"`)
       await waitFor('the undo in the header there', () => other.evaluate(() => !!document.activeElement?.closest('.inline-note--story')), 5_000)

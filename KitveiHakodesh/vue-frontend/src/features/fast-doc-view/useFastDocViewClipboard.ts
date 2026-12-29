@@ -308,7 +308,7 @@ export function useFastDocViewClipboard(options: {
     pasteFromClipboard,
     cut: () => editor.cutSelection(),
     copy: () => {
-      // the drawn selection is the browser's copy (its HTML with the runs' styles); a selection past the drawn rows the editor's
+      // (what is no text of the document is the browser's)
       void editor.copySelection().then((written) => { if (written === null) hostWindow.document.execCommand('copy') })
     },
     lastPaste,

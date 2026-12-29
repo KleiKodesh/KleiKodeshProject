@@ -37,7 +37,7 @@ function setUp() {
     drawLocally: vi.fn(),
     paragraphText: vi.fn(async () => ''),
     knownText: () => '',
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(),
     attachEditor: (editor: FastDocViewEditorHooks) => { hooks = editor },
   }

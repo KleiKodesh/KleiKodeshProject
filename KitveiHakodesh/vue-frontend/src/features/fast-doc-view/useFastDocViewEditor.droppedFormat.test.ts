@@ -23,7 +23,7 @@ function setUp() {
   const session = {
     filePath: 'x.docx', edit: vi.fn(() => new Promise(() => {})), drawLocally: vi.fn(), startCaret: { block: 1, offset: 0 },
     paragraphText: vi.fn(async () => 'abcd'), knownText: () => 'abcd',
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(),
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(),
     settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const fastDocument = {

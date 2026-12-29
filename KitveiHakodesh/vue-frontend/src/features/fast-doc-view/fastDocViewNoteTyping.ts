@@ -80,8 +80,8 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
       if (field) void field.paste(field.selection(), pastedTextLines(text))
       else editor.pasteText(text)
     },
-    cutSelection: () => { const field = note(); if (field) field.cut(); else editor.cutSelection() },
-    copySelection: () => note() ? Promise.resolve(null) : editor.copySelection(),
+    cutSelection: () => { const field = note(); if (field) void field.cut(); else editor.cutSelection() },
+    copySelection: () => note()?.copy() ?? editor.copySelection(),
     selectAll: () => { const field = note(); if (field) field.selectAll(); else editor.selectAll() },
     undo: () => { const field = note(); if (field) field.undo(false); else editor.undo() },
     undoInTurn: (redo: boolean, steps = 1) => { const field = note(); if (field) field.undo(redo, steps); else editor.undoInTurn(redo, steps) },

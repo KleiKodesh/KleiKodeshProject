@@ -30,7 +30,7 @@ function opened() {
   const session = {
     filePath: 'x.docx', edit: vi.fn((_action: { action: string }) => new Promise(() => {})), drawLocally: vi.fn(),
     paragraphText: vi.fn(async (block: number) => textOf(block)), knownText: textOf, paragraphLooks: vi.fn(async () => ({ listKind: null })),
-    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionText: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
+    save: vi.fn(), reloadAll: vi.fn(async () => {}), selectionCopy: vi.fn(), noteText: vi.fn(), settled: vi.fn(async () => {}), recoverCopy: vi.fn(), attachEditor: () => {},
   }
   const blockCount = ref(blocks.length)
   let layout: { drawn: Promise<void>; end: () => void } | null = null

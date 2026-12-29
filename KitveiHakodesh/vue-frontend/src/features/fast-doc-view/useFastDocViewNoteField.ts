@@ -12,9 +12,12 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { showToast } from '@/composables/useToast'
 import { t } from '@/i18n'
 import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, heldForWord, textWithThings, thingsInText, moveToLineEnd, paragraphWithLocked, THING } from '@/features/notebooks/notebookDomText'
-import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat, FastDocViewSelectionCopy } from '@/webview-host/notebooksApi'
 import { TextWithThings } from './fastDocViewTextWithThings'
-import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
+import { plainLettersHtml, startClipboardWriting } from './fastDocViewClipboardWriting'
+import { failureText, isRefusal } from './fastDocViewRefusals'
+import { selectedText } from './fastDocViewSelectedDrawing'
+import { FAST_DOC_VIEW_DRAWN_ONLY_SELECTOR, FAST_DOC_VIEW_FIELD_CLASS, selectClickedField, isEnterAlone, pressedInputType } from './fastDocViewEditableParts'
 import { ALL_PLACES, changeCaret, notePasteEdits, noteTextChange, placeAfterChange, samePlace, sidesOfRange, withoutThings, type NotePlace } from './fastDocViewNoteText'
 import { PLACE_SELECTOR } from './fastDocViewPlaceMarks'
 import { drawnLooksOf, firstTextInSelectionOf, looksWith } from './fastDocViewSelectionLooks'
@@ -45,6 +48,8 @@ export function useFastDocViewNoteField(options: {
   prepareHtml: (html: string) => string
   /** One undo step in the note; false: not made (the reason is shown). */
   send: (edits: FastDocViewNoteEdit[]) => Promise<boolean>
+  /** `range` for the clipboard, after the edits sent before; `shownFields`: what the fields of each of its paragraphs show. */
+  copy: (range: NoteRange, shownFields: string[][]) => Promise<FastDocViewSelectionCopy>
   /** Resolves with what the step selects in this text, null when it does not say: the end of what changed. */
   undo: (redo: boolean, steps: number) => Promise<NoteRange | null>
   /** Selected when it opens; none: its end. */
@@ -337,15 +342,18 @@ export function useFastDocViewNoteField(options: {
 
   /**
    * Edits made by the service, the selection then `after`. False: not made, a paragraph it touches is not typed into.
-   * `decide`: awaited in the edits' turn, gives them as they are sent. `drawn`: told once the note shows it, or it was not made.
+   * `decide`: awaited in the edits' turn, gives them as they are sent; null: they are not made. `drawn`: told once the note shows it, or it was not made.
    */
-  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[]>, drawn: () => void = () => {}): boolean {
+  function edit(edits: FastDocViewNoteEdit[], after: NoteRange, decide?: () => Promise<FastDocViewNoteEdit[] | null>, drawn: () => void = () => {}): boolean {
     sendTyping()
     for (const change of edits.slice(0, 1))
       for (let index = change.block; index <= ('endBlock' in change ? change.endBlock : change.block) && index < texts.length; index++)
         if (isLocked(index)) { showToast(t('notebooks.cannotEditHere')); drawn(); return false }
     const before = selection
-    void drawAgain(async () => await options.send(decide ? await decide() : edits) ? after : before).then(drawn)
+    void drawAgain(async () => {
+      const made = decide ? await decide() : edits
+      return made && await options.send(made) ? after : before
+    }).then(drawn)
     return true
   }
 
@@ -356,15 +364,15 @@ export function useFastDocViewNoteField(options: {
     return isInside
   }
 
-  /** [start, end) becomes `lines`, in the caret's pending format. */
-  function replace([start, end]: NoteRange, lines: string[]): void {
+  /** [start, end) becomes `lines`, in the caret's pending format. `first`: done in the edit's turn before it, false: then it is not made. */
+  function replace([start, end]: NoteRange, lines: string[], first?: () => Promise<boolean>): void {
     if (isInThing([start, end])) return
     const pending = caretFormatAt(start)
     const change = { action: 'replace', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, ...sidesOfRange(start, end), lines } as const
     const caret = changeCaret(change)
     const edits: FastDocViewNoteEdit[] = [change]
     if (pending && lines.length === 1 && lines[0]) edits.push(formatEdit([start, caret], pending.format, pending.clear))
-    edit(edits, [caret, caret])
+    edit(edits, [caret, caret], first && (async () => await first() ? edits : null))
   }
 
   const formatEdit = ([start, end]: NoteRange, format: FastDocViewRunFormat, clear = false, resetParagraphs = false): FastDocViewNoteEdit => ({
@@ -670,13 +678,44 @@ export function useFastDocViewNoteField(options: {
       edit([{ action: 'insertField', block: start.paragraph, offset: start.offset, endBlock: end.paragraph, endOffset: end.offset, ...sidesOfRange(start, end), fieldCode, fieldResult }], [after, after])
     })
   }
-  /** The selection to the clipboard (the browser's copy), and out of the note. */
-  function cut(): void {
-    const [start, end] = selectionNow()
-    if (samePlace(start, end)) return
-    focus()
-    if (hostWindow.document.execCommand('copy')) inTurn([start, end], (at) => replace(at, ['']))
+  /** What the fields that are one character show in each paragraph of `range`. */
+  const shownFieldsIn = ([start, end]: NoteRange) => drawnParagraphs().slice(start.paragraph, end.paragraph + 1).map((paragraph) =>
+    paragraph.nodeType === Node.ELEMENT_NODE ? [...(paragraph as Element).querySelectorAll(`.${FAST_DOC_VIEW_FIELD_CLASS}`)].map((one) => one.textContent ?? '') : [])
+  /**
+   * The selection to the clipboard from the service, as the text's own (useFastDocViewEditor.ts onCopyOrCut): the drawing knows one of a run's two sets of letters. `isCut`: and then out of the note.
+   * Resolves once it is there: true, else false; null: nothing is selected. `data`: the event's, which has the drawn letters until the service has answered.
+   */
+  function toClipboard(isCut: boolean, data: DataTransfer | null = null): Promise<boolean | null> {
+    const isDrawnNow = !isBusy && !isComposing
+    const range = selectionNow(), drawnSelection = hostWindow.getSelection()
+    if (samePlace(...range)) return Promise.resolve(null)
+    const drawn = isDrawnNow && range[0].paragraph === range[1].paragraph && drawnSelection?.rangeCount ? selectedText(drawnSelection.getRangeAt(0)) : undefined
+    if (drawn !== undefined) data?.setData('text/plain', drawn)
+    const writing = startClipboardWriting(hostWindow)
+    return new Promise((resolve) => inTurn(range, (at) => {
+      sendTyping()
+      const copied = options.copy(at, shownFieldsIn(at)).catch((error: unknown) => {
+        if (isCut || drawn === undefined || !isRefusal(error)) throw error
+        return { text: drawn, html: plainLettersHtml(drawn) }      // (a paragraph the editor does not model)
+      })
+      const written = copied.then(({ text, html }) => writing.give(text, html)).then(() => true, (error: unknown) => {
+        console.error('[FastDocView] copying in a note failed', error)
+        showToast(isRefusal(error) ? failureText(error, t) : t('fastDocView.copyFailed'), { variant: 'error', duration: 6000 })
+        writing.drop()
+        return false
+      })
+      void written.then(resolve)
+      if (isCut) replace(at, [''], () => written)
+    }))
   }
+  const copy = () => toClipboard(false)
+  const cut = () => { selectionNow(); focus(); return toClipboard(true) }
+  for (const type of ['copy', 'cut'] as const) useEventListener(field, type, (event: ClipboardEvent) => {
+    if (samePlace(...selectionNow())) return
+    event.preventDefault()
+    event.stopPropagation()
+    void toClipboard(type === 'cut', event.clipboardData)
+  })
   function selectAll(): void {
     whenIdle(() => { sendTyping(); focus([{ paragraph: 0, offset: 0 }, endOfNote()[1]]) })
   }
@@ -700,7 +739,7 @@ export function useFastDocViewNoteField(options: {
     draw: () => draw(options.content),
     /** All that was typed is in the document, and no edit runs or waits (the live test's settle flag). */
     isSettled: () => !isBusy && !isComposing && !hasUnsent && sentNow === 0 && waiting.length === 0,
-    focus, sendNow, followOutside, undo, cut, selectAll, paste, insertField, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
+    focus, sendNow, followOutside, undo, cut, copy, selectAll, paste, insertField, applyRunFormat, clearFormatting, applyParagraphFormat, placeOf,
     /** The caret's paragraph text before and after it; null for a selection, an IME or an edit under way (an inline suggestion's read). */
     caretText: (): { before: string; after: string } | null => {
       if (isBusy || isComposing) return null
