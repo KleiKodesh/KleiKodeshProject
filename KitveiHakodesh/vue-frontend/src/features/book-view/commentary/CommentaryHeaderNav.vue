@@ -12,11 +12,11 @@ import {
   IconMoreHorizontal20Regular,
   IconTimeline20Regular,
   IconTimeline20Filled,
-  IconBookOpen20Regular,
 } from '@iconify-prerendered/vue-fluent'
 import type { CommentarySyncMode } from '../useBookViewScrollSync'
 import type { CommentaryGroup } from './useCommentary'
 import PaneWindowGlyph from '@/components/PaneWindowGlyph.vue'
+import IconListItems from '@/components/IconListItems.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
@@ -216,7 +216,7 @@ const hasNext = computed(
       :aria-pressed="!!single"
       @click.stop="emit('toggle-single')"
     >
-      <IconBookOpen20Regular />
+      <IconListItems :single="single" />
     </button>
     <button
       v-if="!collapsedKeys.has('sync')"
