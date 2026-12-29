@@ -94,7 +94,18 @@ export function useFastDocViewFormatting(options: {
    * sets one button's state by hand, superscript's off with subscript and the other way: SfxBindings::SetState in txtattr.cxx
    * SwTextShell::ExecCharAttr.)
    */
-  function showSent(format: FastDocViewRunFormat) {
+  function showSent(format: FastDocViewRunFormat) { afterKey(() => showSentNow(format)) }
+  /**
+   * What the ribbon shows of a command, a key's 50 ms later, as VS Code's (menuService.ts MenuImpl: a context key's change is told after `eventDebounceDelay`, 50; LibreOffice 300,
+   * bindings.cxx SfxBindings::Invalidate, TIMEOUT_FIRST). Sooner it asks for a frame, and till that one is drawn Chromium holds the service's answer back (serviceReplyBuffer.ts): bold by
+   * Ctrl+B was drawn a frame late for its button's sake.
+   */
+  function afterKey(show: () => void): void {
+    if (hostWindow.event?.type === 'keydown') setTimeout(show, KEY_SHOWN_AFTER_MS)
+    else show()
+  }
+  const KEY_SHOWN_AFTER_MS = 50
+  function showSentNow(format: FastDocViewRunFormat) {
     refreshLooks()
     if (!options.barShown()) return
     runLooks.value = withFormat(runLooks.value, { ...format, growSteps: undefined })      // its steps are counted: refreshLooks has the formats sent
@@ -297,7 +308,7 @@ export function useFastDocViewFormatting(options: {
     editor.applyParagraphStyle(target, style === 'Normal' ? null : style)
     // shown at once (the outline catches up a moment later and replaces it, a refused edit included)
     const block = target?.places?.[0].block ?? selectionBlock.value
-    if (block != null && block >= 0 && target) appliedStyle.value = { block, style }
+    if (block != null && block >= 0 && target) afterKey(() => { appliedStyle.value = { block, style } })
   }
 
   /** Word's Ctrl+Space (character formatting) or Home > Font eraser (`all`: the paragraphs reset to Normal too). */
@@ -307,7 +318,7 @@ export function useFastDocViewFormatting(options: {
     refreshLooks()
     // the paragraph shown as Normal at once (the outline catches up, as applyStyle)
     const block = target?.places?.[0].block ?? selectionBlock.value
-    if (all && block != null && block >= 0 && target) appliedStyle.value = { block, style: 'Normal' }
+    if (all && block != null && block >= 0 && target) afterKey(() => { appliedStyle.value = { block, style: 'Normal' } })
   }
 
   const ACTIONS: Record<FormatShortcutId, () => void> = {

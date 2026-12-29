@@ -192,6 +192,7 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     renumbered: (index) => pagesView.value ? pagedEditing?.renumbered(index) ?? null : null,
+    pagesRange: () => pagesView.value ? pagedEditing?.drawnRange() ?? null : null,
     isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)

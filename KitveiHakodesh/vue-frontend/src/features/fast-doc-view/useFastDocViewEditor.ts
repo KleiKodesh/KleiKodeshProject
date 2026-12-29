@@ -167,6 +167,8 @@ export function useFastDocViewEditor(options: {
   renumbered?: (index: number) => Promise<void> | null
   /** Whether the caret put at (node, offset) is seen (the Pages view: false in what a page holds hidden). `endsLine`: at a wrapped line's end is on that line. */
   isShownAt?: (node: Node, offset: number, endsLine?: boolean) => boolean
+  /** The Pages view's blocks [first, end) drawn now (useFastDocViewPagedEditing `drawnRange`); null in the continuous view, whose own are `shownRange`. */
+  pagesRange?: () => readonly [number, number] | null
   /**
    * Brings a row into view (the caret's after an edit). The Pages view: the page showing the text at `offset`; one the scroller has already
    * stays where it is (it may be just beside the view), the caret's own line is shown once drawn (revealCaretLine).
@@ -6387,7 +6389,7 @@ export function useFastDocViewEditor(options: {
     })
   }
 
-  session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? null, beforeRedraw: () => {
+  session.attachEditor({ shapeOf, shownRange: () => fastDocument.shownRange?.() ?? options.pagesRange?.() ?? null, beforeRedraw: () => {
     void options.beforeFlush?.()
     sendTyping(true)
   }, redrawn: () => {
