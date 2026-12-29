@@ -381,7 +381,19 @@ async function prepare(side) {
   }
   await shot(run, 'first-run')
   if (!phases.has('trial')) { // a trial of the steps: its numbers are taken while the indexes are built
-    // Both releases build their indexes by themselves; done = the app's processes stay idle for 90 s.
+    // The current release builds its full-text index only from the first full-text search on: start it on every side.
+    if (phases.has('search')) {
+      detach(run)
+      run = await launch(side, 'startup', false)
+      const box = await waitShown(run, HOME_BOX, { empty: true, timeoutMs: 120_000 })
+      await sleep(5000)
+      await typeInto(box.page, HOME_BOX, FTS_QUERIES[0])
+      await sleep(1500)
+      await pressEnter(box.page, HOME_BOX)
+      await sleep(15_000)
+      await shot(run, 'index-build')
+    }
+    // Done = the app's processes stay idle for 90 s.
     const started = Date.now()
     let idle = 0, last = cpuSeconds(side)
     while (idle < 9) {
@@ -392,6 +404,7 @@ async function prepare(side) {
       if (Math.round((Date.now() - started) / 10_000) % 12 === 0) log(`  ${side.name}: ${Math.round((Date.now() - started) / 60_000)} min, processor time ${Math.round(now)} s`)
       last = now
     }
+    await shot(run, 'index-built')
     log(`  ${side.name}: indexes built, idle after ${((Date.now() - started - 90_000) / 60_000).toFixed(1)} min`)
   }
   // Closed as a user closes it, so that the settings are written; then one more start to fill the browser's code cache.
