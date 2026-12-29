@@ -12,7 +12,8 @@ namespace KitveiHakodesh.Core.UserSpace;
 /// listed, later only the files the change scan reports (USN journal where it can be read, else size + write time,
 /// <see cref="UserSpaceFolderChangeScan"/>). A file whose stamp (size + write time) equals the index's is skipped, so an
 /// interrupted build resumes where it stopped. FastDocView files are opened with their full index (kept as a sidecar in the folder
-/// index's directory, reused while it is of the file as it is, else rebuilt) and indexed by block and note without their text; PDFs
+/// index's directory, reused while it is of the file as it is, else rebuilt), several read side by side ahead of the index
+/// (<see cref="UserSpaceFolderIndexReadChain"/>), and indexed by block and note without their text; PDFs
 /// are listed as waiting for their page texts and handed to the background extraction as they are found, so it runs beside the
 /// pass (<see cref="UserSpaceFolderIndexPdfText"/>). The index is merged once per change, after the pass and its PDFs' texts. The caller holds the index's write gate and runs this on a background
 /// thread; this thread enters the OS background mode for the pass.
@@ -123,50 +124,90 @@ internal static class UserSpaceFolderIndexPass
                 lock (entry.State) { entry.State.FilesChecked += deleted.Count; entry.State.FilesIndexed += deleted.Count; }
             }
 
-            foreach (string path in candidates)
+            // one unreadable file never stops the pass; it is tried again on the next pass that sees it changed
+            // stamp: the file's as it was read (null: as it is now), so one replaced since is not taken for the failed one
+            void Failed(string path, string? stamp, Exception exception)
             {
-                token.ThrowIfCancellationRequested();
-                bool isNew = true;
-                try
-                {
-                    isNew = !stamps.ContainsKey(UserSpaceFolderIndexPaths.EngineForm(path));
-                    failedFiles.Remove(path);
-                    if (IndexFile(entry, path, stamps, waitingPdfs, entry.Writer, token))
-                    {
-                        // a PDF is counted when its text is put: a changed one's old document was deleted here
-                        if (IsPdf(path)) documents--;
-                        else if (isNew) documents++;
-                        sinceCommit++;
-                        lock (entry.State) entry.State.FilesIndexed++;
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception exception)
-                {
-                    // the drive is going (unplugged, "Safely remove"): an I/O error then is no failure of the file and no deletion
-                    // (asked here, once per failed file, never inside an exception filter)
-                    bool gone = stillThere is not null && !stillThere();
-                    if (gone) throw new OperationCanceledException("the folder's drive was disconnected", exception);
-                    // one unreadable file never stops the pass; it is tried again on the next pass that sees it changed. A changed
-                    // FastDocView file's old document went with its failed put (IndexFile takes the partial one out)
-                    if (!isNew && !IsPdf(path)) { documents--; sinceCommit++; }
-                    lock (entry.State) entry.State.FilesFailed++;
-                    try { failedFiles[path] = StampOf(new FileInfo(path)); }
-                    catch (Exception stampError) when (stampError is IOException or UnauthorizedAccessException) { }
-                    HandledErrorLog.Report($"Folder index {entry.Folder}: could not index {path}", exception);
-                }
-                if (IsPdf(path) && waitingPdfs.Contains(path))
-                {
-                    // listed as waiting first (the extraction asks the meta), then queued
-                    lock (entry.State) { meta.PdfsWaitingForText.Add(path); entry.State.PdfsWaitingForText = meta.PdfsWaitingForText.Count; }
-                    queuePdf(path);
-                }
+                // the drive is going (unplugged, "Safely remove"): an I/O error then is no failure of the file and no deletion
+                // (asked here, once per failed file, never inside an exception filter)
+                bool gone = stillThere is not null && !stillThere();
+                if (gone) throw new OperationCanceledException("the folder's drive was disconnected", exception);
+                lock (entry.State) entry.State.FilesFailed++;
+                try { failedFiles[path] = stamp ?? StampOf(new FileInfo(path)); }
+                catch (Exception stampError) when (stampError is IOException or UnauthorizedAccessException) { }
+                HandledErrorLog.Report($"Folder index {entry.Folder}: could not index {path}", exception);
+            }
+            void Checked()
+            {
                 lock (entry.State) entry.State.FilesChecked++;
                 // a dying drive is noticed per batch, before what was read from it is committed as the folder's state
                 if (sinceCommit > 0 && (sinceCommit % 50 == 0) && stillThere is not null && !stillThere())
                     throw new OperationCanceledException("the folder's drive was disconnected");
                 CommitIfDue(force: false);
                 report();
+            }
+
+            // a chain: the files are looked at in order; an unchanged one is done at once, a PDF goes to its own background
+            // extraction, every other one is read ahead by the chain's readers and put here once it is read
+            using var chain = new UserSpaceFolderIndexReadChain(path => UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(entry.Directory, path), token);
+            for (int next = 0; next < candidates.Count || chain.Count > 0;)
+            {
+                token.ThrowIfCancellationRequested();
+                if (next < candidates.Count && chain.HasRoom)
+                {
+                    string path = candidates[next++];
+                    UserSpaceFolderIndexReadChain.ReadFile? toRead = null;
+                    try
+                    {
+                        failedFiles.Remove(path);
+                        toRead = Look(path, stamps);
+                        if (toRead is not null && IsPdf(path))
+                        {
+                            // the old pages are dropped at once (they no longer match the file); the background extraction puts
+                            // the new ones, and counts the PDF then
+                            if (!toRead.IsNew)
+                            {
+                                entry.Writer().DeleteDocuments(new[] { toRead.EnginePath });
+                                documents--;
+                                sinceCommit++;
+                                lock (entry.State) entry.State.FilesIndexed++;
+                            }
+                            waitingPdfs.Add(path);
+                            toRead = null;
+                        }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception exception) { Failed(path, null, exception); }
+                    if (toRead is not null)
+                    {
+                        chain.Add(toRead);
+                        continue;
+                    }
+                    if (IsPdf(path) && waitingPdfs.Contains(path))
+                    {
+                        // listed as waiting first (the extraction asks the meta), then queued
+                        lock (entry.State) { meta.PdfsWaitingForText.Add(path); entry.State.PdfsWaitingForText = meta.PdfsWaitingForText.Count; }
+                        queuePdf(path);
+                    }
+                    Checked();
+                    continue;
+                }
+                UserSpaceFolderIndexReadChain.ReadFile file = chain.Take();
+                try
+                {
+                    chain.Put(file, entry.Writer);
+                    if (file.IsNew) documents++;
+                    sinceCommit++;
+                    lock (entry.State) entry.State.FilesIndexed++;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception exception)
+                {
+                    // a changed file's old document went with its failed put
+                    if (!file.IsNew) { documents--; sinceCommit++; }
+                    Failed(file.Path, file.Stamp, exception);
+                }
+                Checked();
             }
 
             CommitIfDue(force: true);
@@ -201,29 +242,15 @@ internal static class UserSpaceFolderIndexPass
         }
     }
 
-    /// <summary>Indexes one new or changed file; false when it is unchanged (or gone).</summary>
-    private static bool IndexFile(UserSpaceFolderIndexEntry entry, string path, Dictionary<string, string> stamps, HashSet<string> waitingPdfs,
-        Func<UserSpaceWriter> writer, CancellationToken token)
+    /// <summary>What to read of a file that is new or changed; null when it is unchanged (or gone).</summary>
+    private static UserSpaceFolderIndexReadChain.ReadFile? Look(string path, Dictionary<string, string> stamps)
     {
         var file = new FileInfo(path);
-        if (!file.Exists) return false;
+        if (!file.Exists) return null;
         string enginePath = UserSpaceFolderIndexPaths.EngineForm(path);
         string stamp = StampOf(file);
-        if (stamps.TryGetValue(enginePath, out string? known) && known == stamp) return false;
-
-        if (IsPdf(path))
-        {
-            // the old pages are dropped at once (they no longer match the file); the background extraction puts the new ones
-            if (known is not null) writer().DeleteDocuments(new[] { enginePath });
-            waitingPdfs.Add(path);
-            return known is not null;
-        }
-
-        // FastDocView: one pass builds the kept sidecar (reused when it is of the file as it is now, e.g. an interrupted build's;
-        // FastDocView checks its size and write time) and streams every block and note into the index, without its text
-        UserSpaceFolderIndexFastDocViewText.IndexFile(writer(), path, enginePath, stamp,
-            UserSpaceFolderIndexPaths.FastDocViewSidecarDirectory(entry.Directory, path), token);
-        return true;
+        bool isNew = !stamps.TryGetValue(enginePath, out string? known);
+        return known == stamp ? null : new UserSpaceFolderIndexReadChain.ReadFile(path, enginePath, stamp, isNew);
     }
 
     private static bool IsWaitingPdf(UserSpaceFolderIndexEntry entry, string path)

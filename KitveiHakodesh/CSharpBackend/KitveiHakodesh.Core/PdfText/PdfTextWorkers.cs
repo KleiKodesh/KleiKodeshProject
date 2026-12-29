@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using KitveiHakodesh.Core.Common;
+using KitveiHakodesh.Core.UserSpace;
 
 namespace KitveiHakodesh.Core.PdfText;
 
@@ -35,20 +36,19 @@ public sealed partial class PdfTextWorkers : IDisposable
 
     private readonly object _gate = new();
     private readonly Stack<Worker> _idle = new();
-    private readonly SemaphoreSlim _free;
     private readonly Timer _idleTimer;
     private bool _disposed;
     /// <summary>Set once a helper could not be started: the rest is read in this process.</summary>
     private volatile bool _broken;
 
-    /// <summary>Helpers that run at once: half the logical CPUs, at most 4; 1 = read in this process.</summary>
+    /// <summary>Helpers that run at once, the places shared with the other files read for the folder indexes
+    /// (<see cref="UserSpaceFolderIndexReaders"/>); 1 = read in this process.</summary>
     public int Parallelism { get; }
 
     public PdfTextWorkers()
     {
-        int helpers = Math.Min(4, Environment.ProcessorCount / 2);
+        int helpers = UserSpaceFolderIndexReaders.Count;
         Parallelism = HostRunsWorkers && helpers >= 2 && Command() is not null ? helpers : 1;
-        _free = new SemaphoreSlim(Math.Max(1, Parallelism));
         _idleTimer = new Timer(_ => EndIdle(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -56,10 +56,10 @@ public sealed partial class PdfTextWorkers : IDisposable
     /// helpers. Blocks until a helper is free. Cancelling kills the helper reading this PDF.</summary>
     public string?[] ExtractFile(string path, int probePages, CancellationToken cancel)
     {
-        if (Parallelism == 1 || _broken) return PdfiumTextExtractor.ExtractFile(path, probePages, cancel);
-        _free.Wait(cancel);
+        UserSpaceFolderIndexReaders.Free.Wait(cancel);
         try
         {
+            if (Parallelism == 1 || _broken) return PdfiumTextExtractor.ExtractFile(path, probePages, cancel);
             for (int attempt = 0; ; attempt++)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -86,7 +86,7 @@ public sealed partial class PdfTextWorkers : IDisposable
                 }
             }
         }
-        finally { _free.Release(); }
+        finally { UserSpaceFolderIndexReaders.Free.Release(); }
     }
 
     private Worker? Take()
