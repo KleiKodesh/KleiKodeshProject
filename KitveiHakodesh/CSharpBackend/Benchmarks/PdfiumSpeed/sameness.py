@@ -50,6 +50,14 @@ def one(job):
     n, pdf = job
     (ca, a), (cb, b) = dump(old, pdf, f"{n}a"), dump(new, pdf, f"{n}b")
     c = collections.Counter(files=1, pages=len(a), characters=sum(max(0, int(p[0])) for p in a))
+    if (ca, a) != (cb, b) and (ca != cb or len(a) != len(b)):
+        # does each DLL end the same way every time, and in the same way as the other?
+        again = [collections.Counter(str((r[0], len(r[1]))) for r in (dump(dll, pdf, f"{n}r") for _ in range(10))) for dll in (old, new)]
+        if again[0] == again[1] and len(again[0]) == 1:
+            (ca, a), (cb, b) = dump(old, pdf, f"{n}a"), dump(new, pdf, f"{n}b")
+            c["alike 10 times of 10 after one odd end"] += 1
+        else:
+            return c + collections.Counter({"ends differ": 1}), f"10 times each: {dict(again[0])} / {dict(again[1])}"
     if ca != cb or len(a) != len(b):
         return c + collections.Counter({"ends differ": 1}), f"{ca} / {cb}, pages {len(a)} / {len(b)}"
     if ca[0] != 0:

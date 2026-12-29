@@ -25,6 +25,8 @@ static int rd(void *f, unsigned long p, unsigned char *b, unsigned long n) { ret
 static double cpu(void) { FILETIME c, e, k, u; GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
   return ((((U)k.dwHighDateTime << 32) + k.dwLowDateTime) + (((U)u.dwHighDateTime << 32) + u.dwLowDateTime)) * 1e-7; }
 static U hash(U h, const void *d, size_t n) { const unsigned char *p = d; while (n--) h = (h ^ *p++) * 1099511628211ull; return h; }
+/* everything written is on its way before the process ends, whatever the DLL does as it is unloaded */
+static int done(int code) { fflush(NULL); return code; }
 int main(int c, char **v) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   lib = LoadLibraryExA(v[1], 0, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -41,7 +43,7 @@ int main(int c, char **v) {
   long pages = 0, chars = 0; double t0 = cpu();
   for (int r = 0; r < reps; r++) for (int i = 4; i < c; i++) {
     FILE *f = fopen(v[i], "rb"); fseek(f, 0, SEEK_END); Access a = { (unsigned long)ftell(f), rd, f };
-    P d = FPDF_LoadCustomDocument(&a, 0); if (!d) { printf("cannot open: error %lu\n", FPDF_GetLastError()); return 4; }
+    P d = FPDF_LoadCustomDocument(&a, 0); if (!d) { printf("cannot open: error %lu\n", FPDF_GetLastError()); return done(4); }
     int n = FPDF_GetPageCount(d);
     for (int k = 0; k < n; k++) {
       P p = FPDF_LoadPage(d, k); if (!p) { if (dump) fprintf(tsv, "%d\t%d\t-1\t0\t0\t0\n", i - 3, k + 1); continue; }
@@ -62,5 +64,5 @@ int main(int c, char **v) {
   }
   PROCESS_MEMORY_COUNTERS mem = { sizeof mem }; double t = cpu() - t0; GetProcessMemoryInfo(GetCurrentProcess(), &mem, sizeof mem);
   printf("%.4f %ld %ld %.0f\n", t, pages, chars, mem.PeakPagefileUsage / 1048576.0);
-  return 0;
+  return done(0);
 }
