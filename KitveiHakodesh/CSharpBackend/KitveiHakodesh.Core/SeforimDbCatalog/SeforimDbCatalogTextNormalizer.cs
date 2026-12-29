@@ -220,6 +220,8 @@ public static class SeforimDbCatalogTextNormalizer
     /// </summary>
     public static List<QueryToken> TokenizeQuery(string text) => TokenizeQueryWords(SplitWords(text), null);
 
+    private const string Bavli = "בבלי";
+
     /// <summary><see cref="TokenizeQuery"/> on words already split. <paramref name="rawOf"/>, when
     /// given, receives per token the index of the (first) word it came from.</summary>
     internal static List<QueryToken> TokenizeQueryWords(string[] raws, List<int>? rawOf)
@@ -230,6 +232,17 @@ public static class SeforimDbCatalogTextNormalizer
         var flat = new List<string>();
         for (int i = 0; i < raws.Length; )
         {
+            if (!IsNumeralAfterCounter(raws, i) && StripQuoteGlyphs(TrimEdgeNonWord(raws[i])) is ("גמרא" or "גמ") and var gemara)
+            {
+                // The Gemara is the Bavli, whose books the library files under that word alone; the
+                // headings that say "gemara" are still found.
+                result.Add(new QueryToken([[Bavli], [gemara]], oneWord: true));
+                rawOf?.Add(i);
+                flat.Add(Bavli);
+                i++;
+                continue;
+            }
+
             if (!IsNumeralAfterCounter(raws, i) && TryMatchAbbrev(raws, i, out var alts, out int consumed, indexSide: false))
             {
                 // A lone UNQUOTED word that is also a key keeps its literal form as one more
@@ -505,8 +518,13 @@ public static class SeforimDbCatalogTextNormalizer
         /// when <see cref="PreferLiteral"/>, else the first (canonical) expansion.</summary>
         public string[] RankingWords => PreferLiteral ? Alternatives[^1] : Alternatives[0];
 
-        public QueryToken(string word) { Alternatives = [[word]]; PreferLiteral = false; }
-        public QueryToken(string[][] alternatives, bool preferLiteral = false) { Alternatives = alternatives; PreferLiteral = preferLiteral; }
+        /// <summary>The alternatives are one word written in different ways: a row holding any of
+        /// them holds the typed word.</summary>
+        public readonly bool OneWord;
+
+        public QueryToken(string word) { Alternatives = [[word]]; PreferLiteral = false; OneWord = false; }
+        public QueryToken(string[][] alternatives, bool preferLiteral = false, bool oneWord = false)
+        { Alternatives = alternatives; PreferLiteral = preferLiteral; OneWord = oneWord; }
     }
 
     /// <summary>
