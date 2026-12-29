@@ -3,7 +3,7 @@ name: PDFium speed trial
 on:
   push:
     branches: [wip/pdfium-speed]
-    paths: ['.github/workflows/pdfium-speed.yml', 'KitveiHakodesh/CSharpBackend/Benchmarks/PdfiumSpeed/**']
+    paths: ['.github/workflows/pdfium-speed.yml']
 permissions:
   contents: read
 concurrency:
@@ -53,7 +53,7 @@ jobs:
           curl -sSfL -o theirs.tgz https://github.com/run-llama/pdfium-binaries/releases/download/chromium%2F8193/pdfium-win-x64.tgz
           7z x -y -oours ours.zip >/dev/null; tar xzf theirs.tgz -C theirs
           cp ours/runtimes/win-x64/native/pdfium.dll ours/pdfium.dll; cp theirs/bin/pdfium.dll theirs/pdfium.dll
-          gcc -O2 $BENCH/PdfiumSpeed/driver.c -o driver.exe
+          gcc -O2 $BENCH/PdfiumSpeed/driver.c -o driver.exe -lpsapi
           i=0; for f in Arial "Times New Roman"; do python -X utf8 $BENCH/PdfiumSpeed/make_html.py e$i.html "$f"
             "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" --headless --disable-gpu --user-data-dir="$(cygpath -w $PWD/edge)" --no-pdf-header-footer \
               --print-to-pdf="$(cygpath -w $PWD/pdf/edge-windows-fonts)\\e$i.pdf" "file:///$(cygpath -m $PWD)/e$i.html" 2>/dev/null || true

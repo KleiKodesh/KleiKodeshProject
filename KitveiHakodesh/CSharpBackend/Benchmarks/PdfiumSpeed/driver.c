@@ -3,6 +3,7 @@
    driver DLL dump OUT PDF...       OUT.txt = raw UTF-16 text of every page; OUT.tsv = per page: characters, hash of the
                                     character boxes + text indexes, hash of the drawn page (first 2 pages of a file) */
 #include <windows.h>
+#include <psapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +58,7 @@ int main(int c, char **v) {
     }
     FPDF_CloseDocument(d); fclose(f);
   }
-  printf("%.4f %ld %ld\n", cpu() - t0, pages, chars);
+  PROCESS_MEMORY_COUNTERS mem = { sizeof mem }; double t = cpu() - t0; GetProcessMemoryInfo(GetCurrentProcess(), &mem, sizeof mem);
+  printf("%.4f %ld %ld %.0f\n", t, pages, chars, mem.PeakPagefileUsage / 1048576.0);
   return 0;
 }
