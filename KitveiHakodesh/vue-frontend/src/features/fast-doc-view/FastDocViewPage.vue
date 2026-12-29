@@ -1717,9 +1717,11 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       if (!on) return
       const { blocks } = fastDocViewApi, { shownRange } = fastDocument
       fastDocument.shownRange = () => null
+      const drawnRange = pagedEditing?.drawnRange
+      if (pagedEditing) pagedEditing.drawnRange = () => null
       let release!: () => void
       const released = new Promise<void>((resolve) => { release = resolve })
-      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; fastDocument.shownRange = shownRange; release() } }
+      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; fastDocument.shownRange = shownRange; if (pagedEditing) pagedEditing.drawnRange = drawnRange!; release() } }
       fastDocViewApi.blocks = async (...asked) => { held.asks++; return (await Promise.all([blocks(...asked), released]))[0] }
     },
     /** The readings that wait so. */
