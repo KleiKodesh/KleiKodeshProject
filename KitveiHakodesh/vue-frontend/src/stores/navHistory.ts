@@ -173,7 +173,7 @@ export function popCurrentAndGoBack(tabId: string): NavLocation | null {
 
 /**
  * Clears ALL history entries for a tab, leaving an empty stack.
- * Used by Ctrl+X ("close all") in environments without a native tab strip.
+ * Used by "close all pages" (Alt+X; without a native tab strip Ctrl+Shift+X too).
  * The caller is responsible for navigating home afterwards.
  */
 export function clearHistory(tabId: string): void {

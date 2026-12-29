@@ -58,6 +58,11 @@ export interface UseInputListNavigationOptions {
    * while the item is already fully visible), like the DOM path it stands in for.
    */
   scrollIntoView?: (index: number) => void
+  /**
+   * For a list the reader scrolls like a page: the first item in view. A movement key with nothing
+   * highlighted then enters THERE, not at an end of the list; at its top (0 / undefined) the usual rule stands.
+   */
+  getFirstVisible?: () => number | undefined
   /** Item selector inside containerElement (default '[data-nav-item]'). */
   itemSelector?: string
   /**
@@ -89,6 +94,7 @@ export function countGridColumns(
 }
 
 const PAGE_STEP = 10
+const ENTERING_KEYS = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp']
 
 // Grids move by column: Down past the bottom of a column wraps to the top of
 // the next column, and Up past the top wraps to the bottom of the previous one.
@@ -148,6 +154,15 @@ export function useInputListNavigation(options: UseInputListNavigationOptions) {
     const modified = ctrl || event.altKey
     const isGrid = !!options.getColumnsPerRow
     const rowStep = Math.max(1, options.getColumnsPerRow?.() ?? 1)
+
+    if (activeIndex.value < 0 && !modified && ENTERING_KEYS.includes(event.code)) {
+      const firstVisible = options.getFirstVisible?.()
+      if (firstVisible) {
+        event.preventDefault()
+        moveTo(firstVisible)
+        return true
+      }
+    }
 
     if (event.code === 'ArrowDown' && !modified) {
       event.preventDefault()

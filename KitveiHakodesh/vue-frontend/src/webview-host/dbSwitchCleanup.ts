@@ -14,8 +14,8 @@
  *
  * What is deliberately KEPT: theme, fonts, shortcuts, workspaces, and everything
  * about local files and HebrewBooks. Switching library is not a request to lose them.
- * Settings are kept too, with one exception called out below — the hidden word-link
- * markers, the only setting that stores book ids.
+ * Settings are kept too, with the two exceptions called out below: the only settings that
+ * store ids of the library.
  */
 import {
   lsDelete,
@@ -111,12 +111,14 @@ const STALE_DATABASES = [
 const STALE_LS_PREFIXES = ['tabs:', 'nav-side-panel.tabs:', 'search.scroll:'] as const
 
 /**
- * The one setting that is book-id-keyed: the commentary book ids whose word-link
+ * A setting that is book-id-keyed: the commentary book ids whose word-link
  * markers the reader hid. It is cleared with the rest, against the general rule that
  * settings survive — after a switch those ids address different commentaries, so
  * keeping it hides markers on books the reader never chose.
  */
 const HIDDEN_WORD_LINK_MARKERS_KEY = 'text.hiddenWordLinkMarkers'
+/** The user's order of the catalog's top shelves: category ids of the old library. */
+const CATALOG_ROOT_ORDER_KEY = 'books.rootOrder'
 
 /** This page saves none of the old library's data any more, until it reloads. */
 export function sealForDbSwitch(): void {
@@ -159,6 +161,7 @@ export async function clearStaleBookData(reloadFollows = true): Promise<void> {
     if (STALE_LS_PREFIXES.some((prefix) => key.startsWith(prefix))) lsDelete(key)
   }
   lsDelete(HIDDEN_WORD_LINK_MARKERS_KEY)
+  lsDelete(CATALOG_ROOT_ORDER_KEY)
   // MUST come last, for the same reason as in appResetState: the flag is the only
   // record that a wipe was owed, so clearing it before the drops finish would mean
   // a crash mid-wipe leaves nothing for the next boot to pick up. With a reload to follow it stays up until

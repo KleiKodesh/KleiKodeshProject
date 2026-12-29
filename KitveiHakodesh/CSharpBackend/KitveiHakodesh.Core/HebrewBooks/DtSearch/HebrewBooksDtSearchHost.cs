@@ -13,7 +13,12 @@ namespace KitveiHakodesh.Core.HebrewBooks.DtSearch;
 /// loaded into this 64-bit service). The installed Windows service (OtzariaHebrewBooksSearch, HTTP on 127.0.0.1:8080) is used when
 /// it answers and the user named no other exe or library; otherwise this starts its own copy on a free loopback port
 /// (`--serve --listen 127.0.0.1 --port N [--data-root R]`), tied to this process by a job object (it dies with the service), and
-/// restarts it when the exe or the library changes. Its log goes to logs\hbsearch.log beside the app.
+/// restarts it when the exe or the library changes. HebrewBooks' own build (3.0.114, plugin v0.6.0) has no --listen: it serves
+/// http://+:port/, which Windows allows an ordinary user only on a port reserved for them, so it gets <see cref="ReservedPort"/>,
+/// reserved once with the user's consent (<see cref="AllowPortAsync"/>, the netsh command hbsearch itself names). Its log goes to logs\hbsearch.log beside the app.
+/// It is the user's own program: it runs with the user's rights, never as the installed service's SYSTEM account (<see cref="StartAsUser"/>).
+/// Our copy does not run for nothing: unused for <see cref="StopWhenIdleFor"/> it is stopped, and the next search starts it again (as
+/// VS Code does with its editor worker: editorWorkerService.ts, WorkerManager._checkStopIdleWorker).
 /// hbsearch itself keeps its settings in %APPDATA%\HebrewBooks (its code, not ours).
 /// </summary>
 public static class HebrewBooksDtSearchHost
@@ -21,6 +26,8 @@ public static class HebrewBooksDtSearchHost
     private const string ServiceName = "OtzariaHebrewBooksSearch";
     private const string InstallerDataRootKey = @"Software\Otzaria\HebrewBooksSearch";
     private const int InstalledPort = 8080;
+    /// <summary>The port of an hbsearch without --listen (below Windows' range of ports given out at random).</summary>
+    private const int ReservedPort = 18980;
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>The service's own picker (dev, no WebView2 host): Win32 \0-separated filter and title.</summary>
@@ -32,12 +39,64 @@ public static class HebrewBooksDtSearchHost
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
+    /// <summary>Starts hbsearch as the user the service serves. Set by the installed service, which is SYSTEM itself; null = this process is the user's.</summary>
+    public static Func<string, IReadOnlyList<string>, HebrewBooksDtSearchProcess>? StartAsUser { get; set; }
+
+    private static HebrewBooksDtSearchProcess Start(string exe, IReadOnlyList<string> arguments)
+    {
+        if (StartAsUser is { } startAsUser) return startAsUser(exe, arguments);
+        using (var me = System.Security.Principal.WindowsIdentity.GetCurrent())
+            if (me.IsSystem) throw new InvalidOperationException("hbsearch.exe is not started with the system account's rights.");
+        var start = new ProcessStartInfo
+        {
+            FileName = exe, WorkingDirectory = Path.GetDirectoryName(exe) ?? "", UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardError = true, RedirectStandardOutput = true,
+        };
+        foreach (string argument in arguments) start.ArgumentList.Add(argument);
+        var process = Process.Start(start) ?? throw new InvalidOperationException("hbsearch.exe did not start: " + exe);
+        return new HebrewBooksDtSearchProcess(process, process.StandardOutput, process.StandardError);
+    }
+
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static Process? _own;
     private static string _ownExe = "";
     private static string _ownRoot = "";
     private static int _ownPort;
     private static IntPtr _job;
+
+    /// <summary>VS Code's STOP_WORKER_DELTA_TIME_MS.</summary>
+    private static readonly TimeSpan StopWhenIdleFor = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan IdleCheckEvery = TimeSpan.FromSeconds(30);
+    private static Timer? _idleCheck;
+    private static int _inUse;
+    private static long _lastUsed = Environment.TickCount64;
+
+    /// <summary>Held while hbsearch is asked something: it is not stopped as idle meanwhile.</summary>
+    internal static IDisposable Use() { Interlocked.Increment(ref _inUse); return new UseEnd(); }
+
+    private sealed class UseEnd : IDisposable
+    {
+        public void Dispose()
+        {
+            Volatile.Write(ref _lastUsed, Environment.TickCount64);
+            Interlocked.Decrement(ref _inUse);
+        }
+    }
+
+    private static void StopIfIdle()
+    {
+        if (!Gate.Wait(0)) return;   // starting or stopping right now: the next check looks again
+        try
+        {
+            if (_own == null || Volatile.Read(ref _inUse) > 0) return;
+            if (Environment.TickCount64 - Volatile.Read(ref _lastUsed) < StopWhenIdleFor.TotalMilliseconds) return;
+            Console.Error.WriteLine($"[hbsearch] stopped: not used for {StopWhenIdleFor.TotalMinutes:0.#} minutes");
+            StopOwnLocked();
+        }
+        finally { Gate.Release(); }
+    }
+    /// <summary>The exe last asked whether it has --listen, by path and time of change.</summary>
+    private static (string Exe, DateTime Changed, bool Listens) _asked;
 
     /// <summary>The installed service's hbsearch.exe ("" = not installed): the WinSW wrapper's folder, runtime\hbsearch.exe.</summary>
     public static string InstalledExePath()
@@ -81,23 +140,26 @@ public static class HebrewBooksDtSearchHost
                 && string.Equals(_ownRoot, root, StringComparison.OrdinalIgnoreCase))
                 return (Url(_ownPort), false);
             StopOwnLocked();
-            int port = FreePort();
-            var start = new ProcessStartInfo
-            {
-                FileName = exe, WorkingDirectory = Path.GetDirectoryName(exe) ?? "", UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardError = true, RedirectStandardOutput = true,
-            };
-            foreach (string arg in new[] { "--serve", "--listen", "127.0.0.1", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture) })
-                start.ArgumentList.Add(arg);
-            if (root.Length > 0) { start.ArgumentList.Add("--data-root"); start.ArgumentList.Add(root); }
-            var process = Process.Start(start) ?? throw new InvalidOperationException("hbsearch.exe did not start: " + exe);
+            // without its library hbsearch finds nothing (3.0.114 ends at once), and the page asks again every few seconds: not started for that
+            if (ResolveDataRoot(config, false).Length == 0) throw new HebrewBooksDtSearchNoLibraryException();
+            bool listens = await HasListenAsync(exe, ct);
+            int port = listens ? FreePort() : ReservedPort;
+            if (!listens) CheckReservedPort();
+            var arguments = new List<string> { "--serve", "--port", port.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            if (listens) arguments.AddRange(["--listen", "127.0.0.1"]);
+            if (root.Length > 0) arguments.AddRange(["--data-root", root]);
+            var started = Start(exe, arguments);
+            var process = started.Process;
             AssignToJob(process);
-            PipeLog(process);
+            PipeLog(started);
             _own = process; _ownExe = exe; _ownRoot = root; _ownPort = port;
+            _idleCheck = new Timer(_ => StopIfIdle(), null, IdleCheckEvery, IdleCheckEvery);
             Console.Error.WriteLine($"[hbsearch] started {exe} on port {port}" + (root.Length > 0 ? $" for {root}" : ""));
             var until = DateTime.UtcNow + StartTimeout;
             while (DateTime.UtcNow < until)
             {
+                // the port is free (checked above), so what hbsearch could not have is the permission for it
+                if (process.HasExited && !listens && process.ExitCode == CannotListenExitCode) throw new HebrewBooksDtSearchPortException();
                 if (process.HasExited)
                     throw new InvalidOperationException($"hbsearch.exe exited at start (code {process.ExitCode}; logs\\hbsearch.log has its words)");
                 if (await HealthAsync(Url(port), ct) != null) return (Url(port), false);
@@ -118,6 +180,7 @@ public static class HebrewBooksDtSearchHost
     /// <summary>The state for the index tab: never throws (errors land in <see cref="HebrewBooksDtSearchStatus.Error"/>).</summary>
     public static async Task<HebrewBooksDtSearchStatus> StatusAsync(HebrewBooksDtSearchConfig config, bool start, CancellationToken ct)
     {
+        using var use = Use();
         string installed = InstalledExePath();
         var status = new HebrewBooksDtSearchStatus
         {
@@ -135,12 +198,21 @@ public static class HebrewBooksDtSearchHost
             if (health == null) return status;
             var h = health.RootElement;
             status.Running = true;
-            status.Searchable = h.TryGetProperty("searchable", out var s) && s.ValueKind == JsonValueKind.True;
+            // HebrewBooks' own hbsearch (plugin v0.6.0) answers only {"ok":true,"service":"hbsearch"}: no "searchable" = it can be asked
+            status.Searchable = h.TryGetProperty("searchable", out var s) ? s.ValueKind == JsonValueKind.True : h.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
             status.WarmingUp = status.Searchable && h.TryGetProperty("ready", out var r) && r.ValueKind == JsonValueKind.False;
             if (h.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String) status.Reason = reason.GetString() ?? "";
             status.DataRoot = ResolveDataRoot(config, status.UsesInstalledService);
+            if (status.DataRoot.Length == 0 && !status.UsesInstalledService)
+            {
+                // its drive was taken out: our copy does not wait for it
+                await StopOwnAsync();
+                status.Running = status.Searchable = status.WarmingUp = false;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (HebrewBooksDtSearchPortException) { status.NeedsPortPermission = true; }
+        catch (HebrewBooksDtSearchNoLibraryException) { }   // not searchable, no library: the page asks for the drive
         catch (Exception e)
         {
             Console.Error.WriteLine($"[hbsearch] status failed: {e}");
@@ -169,7 +241,7 @@ public static class HebrewBooksDtSearchHost
         try
         {
             // hbsearch's own settings (another app's file, read only): Paths.LastDataRootPath
-            string settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HebrewBooks", "settings.json");
+            string settings = Path.Combine(Settings.UserProfile.RoamingAppData, "HebrewBooks", "settings.json");
             if (File.Exists(settings))
             {
                 using var doc = JsonDocument.Parse(File.ReadAllBytes(settings));
@@ -219,10 +291,80 @@ public static class HebrewBooksDtSearchHost
     {
         var process = _own;
         _own = null;
+        _idleCheck?.Dispose();
+        _idleCheck = null;
         if (process == null) return;
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        try { if (!process.HasExited) { process.Kill(entireProcessTree: true); process.WaitForExit(3000); } }   // its port is free again
         catch (Exception e) { Console.Error.WriteLine($"[hbsearch] stopping our copy failed: {e}"); }
         process.Dispose();
+    }
+
+    // ── An hbsearch without --listen ──
+
+    /// <summary>Whether this hbsearch can be told to serve this computer only: its --help names the option.</summary>
+    private static async Task<bool> HasListenAsync(string exe, CancellationToken ct)
+    {
+        var changed = File.GetLastWriteTimeUtc(exe);
+        if (_asked.Exe == exe && _asked.Changed == changed) return _asked.Listens;
+        var started = Start(exe, ["--help"]);
+        using var process = started.Process;
+        AssignToJob(process);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(StartTimeout);
+        try
+        {
+            var output = started.Output.ReadToEndAsync(timeout.Token);
+            var errors = started.Errors.ReadToEndAsync(timeout.Token);
+            string help = await output + await errors;
+            await process.WaitForExitAsync(timeout.Token);
+            if (!help.Contains("--serve", StringComparison.Ordinal)) throw new InvalidOperationException("this is not an hbsearch that can serve searches: " + exe);
+            _asked = (exe, changed, help.Contains("--listen ", StringComparison.Ordinal));
+            return _asked.Listens;
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }   // it has just ended
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException("hbsearch.exe did not answer within " + StartTimeout.TotalSeconds + " s");
+        }
+    }
+
+    /// <summary>hbsearch's exit code when it could not serve on its port (its Program.cs, TryListen).</summary>
+    private const int CannotListenExitCode = 4;
+
+    /// <summary>Asks Windows for the port just as hbsearch will: throws when it is taken, or when this user has no permission for it yet.
+    /// The installed service is not the user, so a refusal says nothing there: hbsearch, started as the user, finds out (<see cref="CannotListenExitCode"/>).</summary>
+    private static void CheckReservedPort()
+    {
+        const int accessDenied = 5;
+        using var probe = new HttpListener();
+        probe.Prefixes.Add(ReservedPrefix);
+        try { probe.Start(); }
+        catch (HttpListenerException e) when (e.ErrorCode == accessDenied) { if (StartAsUser == null) throw new HebrewBooksDtSearchPortException(); }
+        catch (HttpListenerException e) { throw new InvalidOperationException($"Port {ReservedPort}, which this hbsearch needs, is not free: {e.Message}", e); }
+    }
+
+    private static readonly string ReservedPrefix = "http://+:" + ReservedPort.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/";
+
+    /// <summary>Reserves the port for this Windows user, once and for good; Windows asks for an administrator's consent. False = declined.</summary>
+    public static async Task<bool> AllowPortAsync(CancellationToken ct)
+    {
+        const int cancelledByUser = 1223;
+        using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var start = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "netsh.exe"),
+            Arguments = $"http add urlacl url={ReservedPrefix} sddl=D:(A;;GX;;;{user.User!.Value})",
+            UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        try
+        {
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("netsh did not start");
+            await process.WaitForExitAsync(ct);
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Windows did not reserve port {ReservedPort} (netsh exit code {process.ExitCode})");
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == cancelledByUser) { return false; }
     }
 
     private static int FreePort()
@@ -234,13 +376,13 @@ public static class HebrewBooksDtSearchHost
         return port;
     }
 
-    private static void PipeLog(Process process)
+    private static void PipeLog(HebrewBooksDtSearchProcess started)
     {
         string log = AppFileLocator.ResolveWritablePath(Path.Combine("logs", "hbsearch.log"));
         Directory.CreateDirectory(Path.GetDirectoryName(log)!);
         var writer = new StreamWriter(new FileStream(log, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
         var sync = new object();
-        int open = 2;   // the two streams: the file closes when both have ended (Exited can come before their last lines)
+        int open = 2;   // the two streams: the file closes when both have ended
         void Write(string? line)
         {
             lock (sync)
@@ -250,11 +392,14 @@ public static class HebrewBooksDtSearchHost
                 if (--open == 0) writer.Dispose();
             }
         }
-        process.ErrorDataReceived += (_, e) => Write(e.Data);
-        process.OutputDataReceived += (_, e) => Write(e.Data);
-        process.EnableRaisingEvents = true;
-        process.BeginErrorReadLine();
-        process.BeginOutputReadLine();
+        async Task Copy(TextReader from)
+        {
+            try { while (await from.ReadLineAsync() is { } line) Write(line); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException) { }   // hbsearch was stopped
+            finally { Write(null); from.Dispose(); }
+        }
+        _ = Task.Run(() => Copy(started.Output));
+        _ = Task.Run(() => Copy(started.Errors));
     }
 
     // ── Job object: our copy is killed when this process ends, however it ends ──

@@ -243,7 +243,11 @@ namespace KitveiHakodeshLib
 
                 await popupView.EnsureCoreWebView2Async(_webView.CoreWebView2.Environment);
                 FollowPageZoom(popupView);
-                if (isAppWindow) ConfigureAppWindowView(popupView.CoreWebView2, form);
+                if (isAppWindow)
+                {
+                    ConfigureAppWindowView(popupView.CoreWebView2, form);
+                    TrackAppWindowView(name.Substring(AppWindowPrefix.Length), popupView, form);
+                }
                 popupView.CoreWebView2.DocumentTitleChanged += (s, _) =>
                     form.Text = popupView.CoreWebView2.DocumentTitle;
                 bool closingAnswered = false;
@@ -293,7 +297,10 @@ namespace KitveiHakodeshLib
                     // it shows at startup goes there (TakeWaitingPopupWindow).
                     AppSettingsRegistry.SetPopupBounds(name, place.Left, place.Top, size.Width, size.Height);
                 };
-                form.FormClosed += (s, _) => popupView.Dispose();
+                // Hidden before its view goes: the window's own surface under the view still holds the startup
+                // picture's last frame (nothing repaints there while the view covers it), and a view destroyed
+                // in a visible window uncovered it for one frame at quit (measured on screen).
+                form.FormClosed += (s, _) => { form.Hide(); popupView.Dispose(); };
                 // A widget's or a commentary panel's window docks like the app's other windows
                 // (the host's screen docking); let go on a tab strip it becomes a tab there.
                 bool isWidget = name.StartsWith(WidgetWindowPrefix, StringComparison.Ordinal);

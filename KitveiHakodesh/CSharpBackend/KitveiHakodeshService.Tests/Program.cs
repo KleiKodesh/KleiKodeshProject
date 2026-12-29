@@ -99,6 +99,8 @@ for (int i = 0; i < args.Length; i++)
         case "--removable-drives-selftest": return KitveiHakodeshService.Tests.RemovableDriveChecks.Run(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--resumable-walk-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunResumableWalk(args[Array.IndexOf(args, "--root") + 1]) == 0 ? 0 : 1;
         case "--crawler-background-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunCrawler(args[Array.IndexOf(args, "--drive") + 1][0]) == 0 ? 0 : 1;
+        case "--dt-search-as-user-selftest": return KitveiHakodeshService.Tests.DtSearchAsUserCheck.Run(args) == 0 ? 0 : 1;
+        case KitveiHakodeshService.Tests.DtSearchAsUserCheck.EchoArgument: return KitveiHakodeshService.Tests.DtSearchAsUserCheck.Echo(args[(i + 1)..]);
         case "--installed-copy-selftest": return KitveiHakodeshService.Tests.NoAdminChecks.RunInstalledCopy(bool.Parse(args[Array.IndexOf(args, "--expect-installed") + 1])) == 0 ? 0 : 1;
         case "--file-index-batch-selftest": return KitveiHakodeshService.Tests.FileIndexJournalBatchCheck.Run() == 0 ? 0 : 1;
         case "--file-index-journal-selftest": return KitveiHakodeshService.Tests.FileIndexJournalCheck.Run() == 0 ? 0 : 1;

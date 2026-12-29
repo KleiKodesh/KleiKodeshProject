@@ -5,8 +5,10 @@
  * Built on `e.code` (the physical key), never `e.key`: `e.key` is the character the key types,
  * which changes with the keyboard language (with Hebrew active, Ctrl+J arrives as key "ח").
  *
- * Pure functions only - no Vue, no store.
+ * No Vue, no store.
  */
+
+import { hasNativeChromeTabs } from '@/webview-host/bridge'
 
 export type Combo = string
 
@@ -48,7 +50,7 @@ export const isFunctionKey = (code: string) => /^F([1-9]|1[0-2])$/.test(code)
  * Why a combination may not be chosen, or null when it may.
  *
  * - `browser`: keys the browser / WebView2 / Word takes before the page, or acts on even when the
- *   page cancels them: Ctrl+Shift+W closes the window, Ctrl+R/F5 reload, F12 DevTools, F7 caret
+ *   page cancels them: Ctrl+R/F5 reload, F12 DevTools, F7 caret
  *   browsing, F10 the menu; Word's pane never receives Ctrl+Shift+J/K/Q/0 (measured 2026-11-16).
  * - `editing`: copy, paste, cut, select all, undo/redo, print and find belong to every text field
  *   and document; Ctrl+U is view-source if the app ever let it through.
@@ -57,26 +59,28 @@ export const isFunctionKey = (code: string) => /^F([1-9]|1[0-2])$/.test(code)
  * - `unsupported`: the key would be lost inside a Torah website's frame, where only this set
  *   reaches the app (siteFrameShortcutKeys.ts / AppViewerSiteShortcuts.cs). Keeping every choice
  *   inside that set is what makes a re-bound shortcut work there too, with no per-user rule in C#.
- *   Also: without Ctrl a key types, scrolls or moves focus, so only F-keys, Alt+Left/Right/W/X and Alt+1..9
+ *   Also: without Ctrl a key types, scrolls or moves focus, so only F-keys, Alt+Left/Right/Home/W/X and Alt+1..9
  *   are allowed bare of Ctrl.
  */
 export type ComboProblem = 'browser' | 'editing' | 'system' | 'altGr' | 'unsupported'
 
 const BROWSER = new Set([
-  'Ctrl+Shift+KeyW', 'Ctrl+Shift+KeyQ', 'Ctrl+Shift+KeyJ', 'Ctrl+Shift+KeyK', 'Ctrl+Shift+KeyI', 'Ctrl+Shift+Digit0',
+  'Ctrl+Shift+KeyQ', 'Ctrl+Shift+KeyJ', 'Ctrl+Shift+KeyK', 'Ctrl+Shift+KeyI', 'Ctrl+Shift+Digit0',
   'Ctrl+KeyR', 'Ctrl+Shift+KeyR', 'F5', 'Ctrl+F5', 'Shift+F5', 'F12', 'F7', 'F10', 'Shift+F10',
 ])
+/** Word's own (words-only underline, close the document); what its pane gets of them is not tested. */
+const WORD = new Set(['Ctrl+Shift+KeyW', 'Ctrl+F4'])
 const EDITING = new Set([
   'Ctrl+KeyA', 'Ctrl+KeyC', 'Ctrl+KeyV', 'Ctrl+KeyX', 'Ctrl+KeyZ', 'Ctrl+KeyY', 'Ctrl+Shift+KeyZ',
   'Ctrl+KeyP', 'Ctrl+KeyF', 'Ctrl+KeyU', 'Ctrl+Shift+KeyV', 'Ctrl+Shift+KeyC',
 ])
-const SYSTEM = new Set(['Alt+F4', 'Ctrl+F4', 'Ctrl+Escape', 'Ctrl+Shift+Escape'])
+const SYSTEM = new Set(['Alt+F4', 'Ctrl+Escape', 'Ctrl+Shift+Escape'])
 
 /** Mirrors siteFrameShortcutKeys.ts `isAppShortcutKey` (and the C# copy) exactly. */
 function reachesAppFromSiteFrame(p: ParsedCombo): boolean {
   if (isFunctionKey(p.code)) return true
   if (p.ctrl && p.alt) return false
-  if (p.alt) return ['ArrowLeft', 'ArrowRight', 'KeyW', 'KeyX'].includes(p.code) || /^Digit[1-9]$/.test(p.code)
+  if (p.alt) return ['ArrowLeft', 'ArrowRight', 'Home', 'KeyW', 'KeyX'].includes(p.code) || /^Digit[1-9]$/.test(p.code)
   if (!p.ctrl) return false
   if (p.code === 'KeyF') return p.shift
   return /^(Key[A-Z]|Digit\d)$/.test(p.code) || ['Tab', 'PageUp', 'PageDown', 'Equal', 'Minus', 'Backslash'].includes(p.code)
@@ -85,7 +89,7 @@ function reachesAppFromSiteFrame(p: ParsedCombo): boolean {
 export function comboProblem(combo: Combo): ComboProblem | null {
   const p = parseCombo(combo)
   if (SYSTEM.has(combo)) return 'system'
-  if (BROWSER.has(combo)) return 'browser'
+  if (BROWSER.has(combo) || (!hasNativeChromeTabs && WORD.has(combo))) return 'browser'
   if (EDITING.has(combo)) return 'editing'
   if (p.ctrl && p.alt) return 'altGr'
   // Ctrl+Tab is the tab switcher (fixed); zoom keys are fixed rows - their conflicts say so.

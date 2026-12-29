@@ -64,11 +64,14 @@ public static class WindowsServiceMode
     /// <summary>
     /// Who may talk to the pipe. The default DACL of a pipe created by SYSTEM admits nobody
     /// else; every logged-on user must be able to connect, and only SYSTEM may create more
-    /// instances. Harmless on a console instance (its own user already had full access).
+    /// instances. Never from another computer: the pipe is this one's own. Harmless on a console instance (its own user already had full access).
     /// </summary>
     public static PipeSecurity PipeSecurity()
     {
         var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.NetworkSid, null),
+            PipeAccessRights.FullControl, AccessControlType.Deny));
         security.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
             PipeAccessRights.ReadWrite, AccessControlType.Allow));

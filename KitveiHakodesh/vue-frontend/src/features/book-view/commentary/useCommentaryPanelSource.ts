@@ -66,6 +66,8 @@ export interface LiveCommentarySource {
    * place the service resolves for it. Hosts with no book line (documents) give `hostPlace`.
    */
   hostLine?: () => { bookId: number; lineId: number } | null
+  /** The line at the top of the text now, null while no lines are drawn. */
+  topLine?: () => { bookId: number; lineId: number } | null
 }
 
 /** A panel's own line, held while it does not share the book's. */
@@ -96,6 +98,8 @@ export function useCommentaryPanelSource(
   inputs: CommentaryPanelInputs,
   /** The other book the panel shows the commentaries of, or null for the book itself. */
   linked: ShallowRef<LinkedCommentaryBook | null>,
+  /** The panel shows the grouped list (not one commentary as a book): without it none is read. */
+  showsList: () => boolean,
 ) {
   const own = shallowRef<OwnSource | null>(null)
   /**
@@ -291,7 +295,7 @@ export function useCommentaryPanelSource(
   // or its own anchor. A closed panel reads nothing (and frees what it held).
   const data = useCommentary(
     {
-      lineId: () => (visible.value ? commentaryLineId.value : null),
+      lineId: () => (visible.value && showsList() ? commentaryLineId.value : null),
       lineIds: () => (linked.value ? null : own.value ? own.value.lineIds() : live.sectionLineIds()),
       bookId: () => linked.value?.bookId ?? bookId,
       range: () => (linked.value ? linked.value.range.value : own.value ? own.value.range() : live.sectionRange()),
@@ -315,6 +319,8 @@ export function useCommentaryPanelSource(
     loadTocEntry,
     openAtHostPlace,
     dropOwedHostPlace,
+    /** The book's commentaries, whatever the line (the linked book's while one is linked). */
+    staticFilter,
     tocEntries: () => (linked.value ? linked.value.tocEntries.value : live.tocEntries()),
     tocSearchTree: () => (linked.value ? linked.value.tocSearchTree.value : live.tocSearchTree()),
     /** The TOC entry's heading line picked in this panel, while it shows that section. */

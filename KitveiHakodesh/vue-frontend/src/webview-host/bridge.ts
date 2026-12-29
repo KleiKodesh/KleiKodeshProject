@@ -47,7 +47,7 @@ export const navigatesDestinationsInPlace = isVstoEnvironment || !hasHostBridge
  * present to mirror the tabs — i.e. the standalone/demo WebView2 host, not the
  * VSTO task pane and not the dev browser. This is the exact condition under which
  * initTabMirror() wires up the strip, so UI that delegates to the native strip
- * (e.g. the Ctrl+T tab list) can gate on the same flag.
+ * (e.g. the Ctrl+Shift+A tab list) can gate on the same flag.
  *
  * The dev browser has no strip, so it must behave like VSTO (Vue-owned tab list) — which
  * hasHostBridge already excludes, since dev has no bridge channel.
@@ -959,6 +959,8 @@ export type FolderIndexState = {
   fmSidecarProblem: string
   /** False while the folder's drive is not connected: its files are hidden, not deleted. */
   connected?: boolean
+  /** The HebrewBooks folder's own index: that page's, not one of the user space's. */
+  isHebrewBooks?: boolean
   /** The user paused this index: no building until resumed. */
   paused?: boolean
 }
@@ -1121,12 +1123,19 @@ export type HebrewBooksDtSearchStatus = {
   warmingUp: boolean
   reason: string
   dataRoot: string
+  /** This hbsearch waits for a one-time Windows permission (`hebrewBooksDtSearchAllowPort`). */
+  needsPortPermission: boolean
   error: string
 }
 
 /** The DT search's state; `start`: start hbsearch when nothing answers. Never rejects for hbsearch's own failures (they are in `error`). */
 export async function hebrewBooksDtSearchStatus(config: HebrewBooksDtSearchConfig, start: boolean): Promise<HebrewBooksDtSearchStatus> {
   return serviceCall('hebrewBooksDtSearchStatus', { config, start })
+}
+
+/** Asks Windows, once, for the port HebrewBooks' own hbsearch needs (an administrator's consent); false = declined. */
+export async function hebrewBooksDtSearchAllowPort(): Promise<boolean> {
+  return !(await serviceCall<{ cancelled: boolean }>('hebrewBooksDtSearchAllowPort', {})).cancelled
 }
 
 /** Stops our own copy of hbsearch.exe (the installed service is never touched). */
@@ -1589,11 +1598,31 @@ export async function swapWindowLayout(next: string | null): Promise<string> {
   return (await action<{ current?: string }>('swapWindowLayout', { next })).current ?? ''
 }
 
+/** The desktop app brings this app window to the front (AppViewer.RaiseAppWindow); nothing elsewhere. */
+export async function raiseAppWindow(windowKey: string): Promise<void> {
+  if (window.__khsPageHost) await action('raiseAppWindow', { windowKey })
+}
+
 /** Every app window's caption-button corner the host knows (a page that loads late asks once). */
 export async function getCaptionAreas(): Promise<CaptionArea[]> {
   if (!hasNativeChromeTabs) return []
   const reply = (await action('captionAreas', {})) as { areas?: CaptionArea[] } | null
   return reply?.areas ?? []
+}
+
+/**
+ * A small picture of part of an app window as it is drawn now, for the tab strip's hover card: `area` in
+ * fractions of the page, `width` x `height` the picture's own pixels. Null when the window cannot be captured.
+ */
+export async function captureTabPreview(
+  windowKey: string,
+  area: { x: number; y: number; w: number; h: number },
+  width: number,
+  height: number,
+): Promise<string | null> {
+  if (!hasNativeChromeTabs) return null
+  const reply = (await action('captureTabPreview', { windowKey, ...area, width, height })) as { image?: string } | null
+  return reply?.image || null
 }
 
 /**

@@ -53,10 +53,12 @@ export interface CommentarySyncRegistry {
   readerPicks: Set<() => void>
   /** Moves a follower to the current place at once (a mode was just chosen). Set by the scroll sync. */
   resync: (follower: CommentarySyncFollower) => void
+  /** The lines the view's opening landing put the followers on (not the reader's move). */
+  openingLineIds: Set<number>
 }
 
 export function createCommentarySyncRegistry(): CommentarySyncRegistry {
-  return { followers: new Set(), lastLiveCommit: null, readerPicks: new Set(), resync: () => {} }
+  return { followers: new Set(), lastLiveCommit: null, readerPicks: new Set(), resync: () => {}, openingLineIds: new Set() }
 }
 
 /**
@@ -127,13 +129,18 @@ export function useBookViewScrollSync(
    * auto-select now loads the commentary where they stopped.
    */
   function onLinesMoveEnd() {
+    const isOpeningLanding = isOpening
+    isOpening = false
     if (isJumpPending) {
       isSettled = true
       isJumpPending = false
       const live = readLivePosition()
       if (live) applyPositionSync(live.lineIndex, live.fullLineIndex, false)
     }
-    for (const follower of sync.followers) commitPending(follower)
+    for (const follower of sync.followers) {
+      commitPending(follower)
+      if (isOpeningLanding && follower.mode() !== 'off' && follower.commentaryLineId.value != null) sync.openingLineIds.add(follower.commentaryLineId.value)
+    }
   }
 
   /**
@@ -143,6 +150,8 @@ export function useBookViewScrollSync(
    */
   const userScrollTick = ref(0)
 
+  /** Until the view's first landing (its opening) ends, or the reader moves first. */
+  let isOpening = true
   /** A programmatic jump moved the view and its resting place is not synced yet. */
   let isJumpPending = false
   /**
@@ -285,6 +294,7 @@ export function useBookViewScrollSync(
     // on top of where the reader just moved.
     if (isUserScroll) {
       userScrollTick.value++
+      isOpening = false
       isSettled = true
       isJumpPending = false
       applyPositionSync(lineIndex, fullLineIndex, true)
@@ -354,6 +364,7 @@ export function useBookViewScrollSync(
    * follows reads it, takes the entry's own level, and lands on its section.
    */
   function onTocEntryChosen(lineId: number | null) {
+    isOpening = false
     for (const follower of sync.followers) {
       follower.followedLevel = null
       if (lineId != null && follower.mode() !== 'off') follower.pending = lineId

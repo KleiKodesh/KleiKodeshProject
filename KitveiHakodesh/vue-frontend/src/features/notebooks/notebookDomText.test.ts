@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { deletedBeside, placeOverThing, placesBehindAll, thingsInText, thingsNear, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped, isOnMarksLine, moveIntoBreaksRun } from './notebookDomText'
+import { deletedBeside, heldForWord, placeOverThing, placesBehindAll, thingsInText, thingsNear, placeCaret, placesAt, placesBefore, stepOverThing, splitDrawnParagraph, afterEmptyDrawnPart, alignDrawing, cutDrawnParagraphs, joinDrawnParagraphs, fieldPartsBefore, domOffset, domPosition, domText, lineAround, placeInOther, positionBeforeEmptyDrawnPart, sameCellParagraph, meetsLinkEdge, drawnTextBeside, readDrawing, readsAs, drawnCharacterBeside, isDrawnAsFile, takeOwnLineOfTyped, isOnMarksLine, moveIntoBreaksRun } from './notebookDomText'
 
 const root = (html: string) => { const div = document.createElement('div'); div.innerHTML = html; return div }
 
@@ -582,4 +582,28 @@ it('a picture last in a cell: both sides of it told', () => {
   const paragraph = root.querySelectorAll('p')[1]!
   expect([domOffset(paragraph, paragraph, 2), domOffset(root, paragraph, 2), placesBefore(root, paragraph, 1).places, placesBefore(root, paragraph, 2).places]).toEqual([2, 5, 0, 1])
   root.remove()
+})
+
+describe('a word composed beside what has a place and no letter', () => {
+  const at = (root: Element, node: Node, offset: number) => { root.ownerDocument.getSelection()!.collapse(node, offset); return root.ownerDocument.getSelection()!.getRangeAt(0) }
+  const drawn = (html: string) => { const root = document.createElement('div'); root.innerHTML = html; document.body.replaceChildren(root); return root.firstElementChild! }
+  it('gets a text of its own on the caret\'s side, which goes when the word ends', () => {
+    const p = drawn('<p><img data-place>ab<img data-place></p>'), html = p.outerHTML
+    for (const [node, offset, index] of [[p, 0, 0], [p, 1, 1], [p, 2, 2], [p, 3, 3], [p.childNodes[1]!, 0, 1], [p.childNodes[1]!, 2, 2]] as const) {
+      const letGo = heldForWord(p, at(p, node, offset))!
+      const text = p.childNodes[index] as Text
+      expect([text.data, document.getSelection()!.anchorNode === text, document.getSelection()!.anchorOffset]).toEqual(['\u200B', true, 1])
+      letGo()
+      expect(p.outerHTML).toBe(html)
+    }
+    const letGo = heldForWord(p, at(p, p, 3))!
+    ;(p.lastChild as Text).appendData('word')
+    letGo()
+    expect(p.lastChild!.textContent).toBe('word')
+  })
+  it('none beside letters alone', () => {
+    const p = drawn('<p>ab<img data-place></p>')
+    expect(heldForWord(p, at(p, p.firstChild!, 1))).toBeNull()
+    expect(p.childNodes).toHaveLength(2)
+  })
 })

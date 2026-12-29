@@ -54,6 +54,15 @@ export function buildPassageLink(bookId: number, { index, from, endIndex, to }: 
   return `${buildLineLink(bookId, index)}&from=${from}${endIndex === index ? '' : `&endIndex=${endIndex}`}&to=${to}`
 }
 
+/**
+ * A link to one page (1-based) of a PDF on this computer: kitveihakodeshapp://pdf?file=<path>&page=<n>.
+ * Null for a file such a link does not open (KitveiHakodeshLib/PdfLink.cs: only a .pdf on a drive letter).
+ */
+export function buildPdfPageLink(filePath: string | null | undefined, page: number): string | null {
+  if (!filePath || !/^[a-z]:[\\/][^:]*\.pdf$/i.test(filePath)) return null
+  return `${APP_LINK_SCHEME}://pdf?file=${encodeURIComponent(filePath)}&page=${page}`
+}
+
 /** The passage a link's values name, or undefined when they name none (the link then opens at its line). */
 export function passageOf(index: number | undefined, from: number | undefined, endIndex: number | undefined, to: number | undefined): LinkPassage | undefined {
   if (index == null || from == null || to == null) return undefined

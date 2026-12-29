@@ -55,7 +55,7 @@ export function useHomeNavCards(navigate: (label: string) => unknown) {
       navDestination('userSpaceSearch', 'חיפוש תוכן בקבצים אישיים'),
       // Notebooks: dev build only until they are ready (user, 2026-12-14: shown again in dev).
       ...(import.meta.env.DEV ? [navDestination('notebooks', 'מחברות')] : []),
-      navDestination('globe', 'אתרים ותוספים'),
+      navDestination('websites', 'אתרים ותוספים'),
       navDestination('settings', 'הגדרות'),
     ]
     return destinations.map((destination) => ({

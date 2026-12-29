@@ -10,8 +10,8 @@
  *   Otherwise: commentary open → select the next / previous line; no commentary →
  *   scroll one line. Not while typing in a field.
  * - Enter: with a commentary open, select the line the caret is in.
- * - book.cleanText (Ctrl+D by default, re-bindable): toggle clean text (the toolbar's eraser button).
- * - book.bookmark (Ctrl+Shift+D by default): create a bookmark at the top line.
+ * - book.cleanText (Ctrl+Shift+D by default, re-bindable): toggle clean text (the toolbar's eraser button).
+ * - book.bookmark (Ctrl+D by default): create a bookmark at the top line.
  */
 import { inject } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -69,7 +69,7 @@ export function useBookViewKeyboardShortcuts(
       return
     }
 
-    // The user's keys (Settings): Ctrl+D / Ctrl+Shift+D by default.
+    // The user's keys (Settings): Ctrl+Shift+D / Ctrl+D by default.
     const action = shortcuts.which(event, ['book.cleanText', 'book.bookmark'] as const)
     if (action) {
       event.preventDefault()

@@ -105,9 +105,9 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
       let node
       while ((node = walk.nextNode()) && (!node.data.trim() || node.parentElement.closest('[data-place], fdv-place, .note-mark, .te-label'))) { /* on */ }
       if (node) range.selectNodeContents(node)
-      // (under the ribbon the press would be a button's)
-      const { top, bottom } = element.getBoundingClientRect(), above = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect().top ?? 0
-      if (bottom > innerHeight - 40 || top < above) element.scrollIntoView({ block: 'center' })
+      // (under the ribbon the press would be a button's, under the notes' pane a note's)
+      const { top, bottom } = element.getBoundingClientRect(), view = element.closest('.windowed-scroller-viewport, .paged-view-scroll')?.getBoundingClientRect()
+      if (bottom > Math.min(innerHeight - 40, view?.bottom ?? innerHeight) || top < (view?.top ?? 0)) element.scrollIntoView({ block: 'center' })
       const box = (node ? range : element).getBoundingClientRect()
       return { x: box.left + Math.min(3, box.width / 2), y: box.top + box.height / 2, isRtl: getComputedStyle(element).direction === 'rtl' }
     }, where)
@@ -428,6 +428,48 @@ export async function runCaretPlaces({ page, check, waitFor, root, consoleErrors
           await shows({ block }, held, `${keys.join(', ')} undone`)
         }
       }
+    }, 120_000)
+
+    // an input method's word: [where, what is there, the places, how many letters from there are selected, what else happens]
+    const keyboard = await page.context().newCDPSession(page)
+    const composed = async (where, held, places, { selected = 0, isCancelled = false, isSaved = false } = {}) => {
+      const wrong = [], around = where.block === undefined || where.paragraph !== undefined ? [] : [{ block: where.block - 1 }, { block: where.block + 1 }]
+      const beside = () => Promise.all(around.map(shown))
+      const compose = async (text) => { await keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }); await frame() }
+      for (const at of places) {
+        await go(where, at)
+        for (let i = 0; i < selected; i++) await press('Shift+ArrowLeft')
+        const before = await beside(), put = (text) => held.slice(0, at) + text + held.slice(at + selected)
+        const as = async (expected, when) => { try { await shows(where, expected, when) } catch (error) { wrong.push(`${held} at ${at}: ${error.message}`) } }
+        await compose('q')
+        if (isSaved) { await page.keyboard.press('Control+s'); await frame() }
+        await compose('qw')
+        await as(put('qw'), 'while composed')
+        if (isCancelled) await compose('')
+        else await keyboard.send('Input.insertText', { text: 'qw' })
+        await idle()
+        await as(put(isCancelled ? '' : 'qw'), isCancelled ? 'cancelled' : 'the word')
+        await press('e')
+        await as(put(isCancelled ? 'e' : 'qwe'), 'a letter behind it')
+        const now = await beside()
+        if (String(now) !== String(before)) wrong.push(`${held} at ${at}: the paragraphs beside it, ${before}, became ${now}`)
+        await idle()
+        for (let i = 0; i < 4 && await shown(where) !== held; i++) await undo()
+        await shows(where, held, `the word undone at ${at}`)
+      }
+      if (wrong.length) throw new Error(wrong.join('; '))
+    }
+    const BOXES = 'BBאבB', MARKS = 'NאבN'
+    for (const [name, all] of [
+      ['a word composed', [[{ block: 9 }, BOXES, [0, 1, 2, 3, 4, 5]], [{ block: 20 }, MARKS, [0, 1, 2, 3, 4]], [{ block: 10 }, BESIDE[10], [2, 3, 5]], [{ block: GRID_BLOCK, paragraph: 1 }, GRID[1], [0, 1, 2, 3]]]],
+      ['a word composed over selected letters', [[{ block: 9 }, BOXES, [2], { selected: 2 }], [{ block: 20 }, MARKS, [1], { selected: 2 }], [{ block: 10 }, BESIDE[10], [0, 3], { selected: 2 }]]],
+      ['a word composed and cancelled', [[{ block: 9 }, BOXES, [0, 1, 5], { isCancelled: true }], [{ block: 10 }, BESIDE[10], [2, 3], { isCancelled: true }]]],
+      ['a word saved while it is composed', [[{ block: 9 }, BOXES, [0, 5], { isSaved: true }], [{ block: 10 }, BESIDE[10], [3], { isSaved: true }]]],
+    ]) await check(`caret places: ${view}, ${name} beside a box, a picture, a mark`, async () => { for (const one of all) await composed(...one) }, 180_000)
+    await check(`caret places: ${view}, a word composed in a note beside a picture and a control`, async () => {
+      await page.locator('[data-fast-doc-view-text-root]:visible .note-reference').first().click()
+      await typedIn()
+      try { await composed({ note: true }, NOTE, [0, 1, 2, 3, 4]) } finally { await leaveNote() }
     }, 120_000)
 
     await check(`caret places: ${view}, Tab at a list item's start changes its level, behind a picture there it is a tab`, async () => {

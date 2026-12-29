@@ -39,6 +39,10 @@ defineExpose({
   expandNode: (id: number) => treeViewRef.value?.expandNode(id),
   revealNode: (id: number) => treeViewRef.value?.revealNode(id),
   focusedNode: () => treeViewRef.value?.focusedNode() ?? null,
+  /** The search box's keydown: moves the tree's highlight, the box keeps the focus. */
+  onSearchKeydown: (event: KeyboardEvent) => treeViewRef.value?.onSearchKeydown(event) ?? false,
+  highlightedNode: () => treeViewRef.value?.highlightedNode() ?? null,
+  clearHighlight: () => treeViewRef.value?.clearHighlight(),
 })
 </script>
 

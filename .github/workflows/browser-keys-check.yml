@@ -1,0 +1,20 @@
+# What WebView2 does with the browser's own keys (Ctrl+Shift+W, Ctrl+N...) and whether the app can take them first.
+# Real key presses in a WinForms window: KitveiHakodesh/CSharpBackend/BrowserKeysCheck. By hand only.
+name: Browser keys check
+on:
+  workflow_dispatch:
+concurrency:
+  group: browser-keys-check
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  keys:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: KitveiHakodesh/CSharpBackend/BrowserKeysCheck
+      - name: Press the keys
+        run: dotnet run -c Release --project KitveiHakodesh/CSharpBackend/BrowserKeysCheck

@@ -1166,6 +1166,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             state.Folder = state.Connected ? External(state.Folder, volumes)
                 : entry.Meta.LastMountPath.Length > 0 ? entry.Meta.LastMountPath : entry.Meta.VolumeLabel;
             state.VolumeLabel = entry.Meta.VolumeLabel ?? "";
+            state.IsHebrewBooks = UserSpaceFolderIndexLocations.Of(entry.Meta) == UserSpaceFolderIndexLocations.HebrewBooks;
             status.Indexes.Add(state);
         }
         lock (_gate)

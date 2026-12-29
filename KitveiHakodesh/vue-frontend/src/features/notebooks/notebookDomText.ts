@@ -381,6 +381,24 @@ export function placesBefore(root: Element, node: Node, offset: number): { place
   const beside = besideDrawn(root, node, offset)
   return beside ? { places: beside.places, ...(beside.within !== undefined && { within: beside.within }) } : {}
 }
+/**
+ * A text of its own for a word an input method composes at the caret `at`, which stands beside a thing: Chromium has no caret place beside a box, a line or a note's mark that ends or begins a line,
+ * and composes at the next one it has, in the paragraph before or after too. The caret is put in it; what is returned takes it away again (a character that shows nothing: an empty text takes no caret).
+ * Null: nothing stands there, the word is composed where the caret is.
+ */
+export function heldForWord(root: Element, at: Range): (() => void) | null {
+  const { places, within } = at.collapsed ? placesBefore(root, at.startContainer, at.startOffset) : {}
+  if (places === undefined || within !== undefined) return null
+  const text = root.ownerDocument.createTextNode('\u200B'), { startContainer: node, startOffset: offset } = at
+  if (node.nodeType !== Node.TEXT_NODE) node.insertBefore(text, node.childNodes[offset] ?? null)
+  else if (offset === 0) (node as Text).before(text)
+  else (node as Text).after(text)      // (a thing stands beside a text's end alone)
+  root.ownerDocument.getSelection()!.collapse(text, 1)
+  return () => {
+    if (text.data.startsWith('\u200B')) text.deleteData(0, 1)
+    if (!text.data) text.remove()
+  }
+}
 /** How many things stand at `offset` of `root`'s text. `text`: as for thingsAt, here and below. */
 export const placesAt = (root: Element, offset: number, text?: string): number => thingsAt(root, offset, text).length
 /** How many of those are before a caret put behind them all (seenPlaces). */

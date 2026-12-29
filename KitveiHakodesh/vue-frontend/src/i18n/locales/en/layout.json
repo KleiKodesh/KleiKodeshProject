@@ -48,7 +48,7 @@
       "installHint": "Click to install. Installing closes Word and the program.",
       "retryHint": "Click to try starting the installer again."
     },
-    "globe": {
+    "websites": {
       "label": "Websites & add-ins",
       "description": "Known Torah-book websites and Otzaria add-ins, inside the app"
     },
@@ -87,13 +87,13 @@
   "holdHint": "Press and hold to show the history list",
   "back": "Back (Alt+Right arrow)",
   "forward": "Forward (Alt+Left arrow)",
-  "barTitleHint": "Click for quick navigation and recent places (Ctrl+E)",
+  "barTitleHint": "Click for quick navigation and recent places (Ctrl+L)",
   "hideToolbar": "Hide toolbar",
   "showToolbar": "Show toolbar",
   "menu": "Menu (Ctrl+M)",
   "findInText": "Find in text (Ctrl+F)",
   "ocrSelect": "Select text in an area (OCR)",
-  "home": "Home (Ctrl+G)",
+  "home": "Home (Alt+Home)",
   "htmlTheme": "Apply theme to HTML pages",
   "widgets": {
     "title": "Widgets & tools",

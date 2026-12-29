@@ -485,8 +485,8 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     lines.value.markAllStale()
   }
 
-  /** A new book: everything of the old one goes; the book's open (`open`) reads it. */
-  function load(id: number) {
+  /** A new book (none: no book is shown): everything of the old one goes; the book's open (`open`) reads it. */
+  function load(id: number | undefined) {
     currentBookId = id
     openedBookId = undefined
     versionsAsked = undefined
@@ -500,7 +500,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     userHighlightsByLine.clear()
     // The marker treatments scan the whole book's links: ask now, beside the book's open; the
     // text never waits for them (fetchWindow).
-    void options.wordLinkTreatments?.(id)
+    if (id != null) void options.wordLinkTreatments?.(id)
     hasVersions.value = false
     versions.value = []
     versionReadFailures.value = 0
@@ -509,6 +509,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     versionsRetryTimer = undefined
     versionsUnknown = false
     activeVersionId.value = null
+    title.value = ''
     hebrewBooksEditions.value = []
     hebrewBooksTalmudPdfPath.value = null
     hebrewBooksTalmudPdfDownloadable.value = false
@@ -516,8 +517,8 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
 
   watch(
     () => bookId(),
-    (id) => {
-      if (id != null) load(id)
+    (id, previous) => {
+      if (id != null || previous != null) load(id)
     },
     { immediate: true },
   )

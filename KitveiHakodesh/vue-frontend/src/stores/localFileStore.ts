@@ -5,6 +5,7 @@ import type { Tab, TabRoute } from './tabStore'
 import { useBookViewStore } from './bookViewStore'
 import {
   openLocalFile,
+  raiseAppWindow,
   restoreHbPdf,
   getHbDownloadProgress,
   // Aliased: the store's own cancelHbDownload (the hbPdfCancelled handler below) would otherwise
@@ -20,6 +21,7 @@ import { serviceCall } from '@/webview-host/serviceClient'
 import { useSeforimLibraryDownload, SeforimLibraryDownloadPhase } from '@/composables/useSeforimLibraryDownload'
 import { useSettingsStore } from './settingsStore'
 import { t } from '@/i18n'
+import { logged } from '@/utils/errorLog'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
 
 function stripFileExtension(fileName: string): string {
@@ -103,6 +105,8 @@ export const useLocalFileStore = defineStore('localFile', () => {
 
   // Set of tabIds currently converting — used to ignore results after cancel/navigate/close
   const _converting = new Set<string>()
+  // The file a tab is being given an address for now (restoreTab): a second ask meanwhile registers nothing more
+  const _serving = new Map<string, string>()
 
   // Active HB download progress pollers, keyed by tabId (dev only — the C# service streams the
   // download and we poll its byte progress to update the loading text under the spinner).
@@ -143,6 +147,34 @@ export const useLocalFileStore = defineStore('localFile', () => {
       tabStore.updateTab(tabId, { localFileDownloadProgress: text })
     }, 300)
     _hbProgressTimers.set(tabId, timer)
+  }
+
+  /**
+   * A PDF opened from outside at a page (a link or a launch argument, PdfLink.cs): the tab that shows the file
+   * already goes to the page (PdfReaderPage takes pdfInitialPage), else it opens in a tab of its own.
+   */
+  function openPdfAtPage(filePath: string, page: number | undefined) {
+    // Windows paths: letter case does not matter.
+    const wanted = filePath.toLowerCase()
+    const shown = tabStore.tabs.filter((tab) => tab.route === '/pdf-view' && tab.localFilePath?.toLowerCase() === wanted)
+    const open = shown.find((tab) => tab.id === tabStore.keyTabOf(tabStore.activeTabId)) ?? shown[0]
+    if (open) {
+      if (page) tabStore.updateTabWithoutHistory(open.id, { pdfInitialPage: page })
+      const raised = tabStore.focusedWindow
+      tabStore.switchTab(open.id)
+      tabStore.setKeyPane(open.id)
+      // The host raised the window used last; the tab may be in another.
+      if (tabStore.focusedWindow !== raised) raiseAppWindow(tabStore.focusedWindow).catch(logged('openPdfAtPage: raiseAppWindow'))
+      // Not loaded yet, or the file was missing then (a drive not connected).
+      if (!open.localFileVirtualUrl && !open.localFileConverting) void restoreTab(open.id)
+      return
+    }
+    const fileName = filePath.substring(filePath.lastIndexOf('\\') + 1)
+    const fields = {
+      ...NO_FILE, route: '/pdf-view' as TabRoute, title: stripFileExtension(fileName), localFileName: fileName, localFilePath: filePath,
+      isOtzariaAddin: false, pdfInitialPage: page,
+    }
+    void restoreTab(targetPaneHasOnlyHomeTab() ? updateActiveInTargetPane(fields) : openInTargetPane(fields))
   }
 
   // Listen for C# push events
@@ -218,6 +250,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
         })
       }
     }
+    if (msg.event === 'hostOpenPdf') openPdfAtPage(msg.filePath as string, (msg.page as number | null) ?? undefined)
     if (msg.event === 'localFileError') {
       // Conversion failed while a Word file was being opened via "Open With".
       // If the active tab is still showing the converting placeholder, reset it to home.
@@ -700,7 +733,9 @@ export const useLocalFileStore = defineStore('localFile', () => {
         tabStore.updateTab(tabId, { route: '/fast-doc-view' })
       } else {
         const filePath = tab.localFilePath
-        const res = await openLocalFile(filePath)
+        if (_serving.get(tabId) === filePath) return
+        _serving.set(tabId, filePath)
+        const res = await openLocalFile(filePath).finally(() => { if (_serving.get(tabId) === filePath) _serving.delete(tabId) })
         // A second quick pick can retarget this tab during the await — a late
         // result for the OLD file must not overwrite the new document's URL.
         const liveTab = tabStore.tabs.find((t) => t.id === tabId)

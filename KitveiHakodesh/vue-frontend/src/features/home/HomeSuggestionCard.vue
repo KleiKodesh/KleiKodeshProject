@@ -49,7 +49,7 @@ const shownTitle = computed(() =>
   isLongTitle.value ? props.card.title.replace(/\s+על\s+/g, ' ') : props.card.title,
 )
 
-const actions = computed(() => !!props.card.pinning || !!props.card.remove || !!props.card.extraActions?.length)
+const actions = computed(() => !!props.card.pinning || !!props.card.remove || !!props.card.move || !!props.card.extraActions?.length)
 
 const isRemoving = ref(false)
 
@@ -77,7 +77,7 @@ const shortPath = computed(() => {
 
 // Tooltip: title + full path, plus the open-in-new-tab hint (every card honours
 // Ctrl+click / Ctrl+Enter).
-const cardTooltip = computed(() =>
+const cardTooltip = computed(() => props.card.tooltip ??
   [props.card.title, props.card.info, props.card.path, props.card.tooltipExtra, OPEN_IN_NEW_TAB_HINT].filter(Boolean).join('\n'),
 )
 

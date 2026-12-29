@@ -79,13 +79,13 @@ function onSelectGregYear(y: number) {
   weekly.goToDate(new Date(y, monthly.gregMonth.value, 1))
 }
 
-// Inside a widget window there is no title bar, so the dark mode toggle and Ctrl+L live here.
+// Inside a widget window there is no title bar, so the dark mode toggle and Ctrl+Shift+L live here.
 const pageRoot = ref<HTMLElement | null>(null)
 const inWidget = ref(false)
 const hostWindow = useHostWindow()
 const themeStore = useThemeStore()
 useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
-  if (!inWidget.value || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyL') return
+  if (!inWidget.value || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.code !== 'KeyL') return
   e.preventDefault()
   themeStore.toggleDarkMode()
 })

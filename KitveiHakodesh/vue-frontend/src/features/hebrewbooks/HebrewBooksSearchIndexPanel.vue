@@ -55,7 +55,8 @@ async function setPaused(s: FolderIndexState, paused: boolean) {
         <template v-if="!dtStatus">{{ dtChecking ? $t('hebrewBooks.fts.dt.starting') : '' }}</template>
         <template v-else-if="dtStatus.error" />
         <template v-else-if="!dtStatus.exePath">{{ $t('hebrewBooks.fts.dt.noExe') }}</template>
-        <template v-else-if="!dtStatus.running">{{ $t('hebrewBooks.fts.dt.stateStopped') }}</template>
+        <template v-else-if="dtStatus.needsPortPermission">{{ $t('hebrewBooks.fts.dt.stateNeedsPermission') }}</template>
+        <template v-else-if="!dtStatus.running && dtStatus.dataRoot">{{ $t('hebrewBooks.fts.dt.stateStopped') }}</template>
         <template v-else-if="!dtStatus.searchable">{{ dtStatus.reason || $t('hebrewBooks.fts.dt.notSearchable') }}</template>
         <template v-else-if="dtStatus.warmingUp">{{ $t('hebrewBooks.fts.dt.warmingUp') }}</template>
         <template v-else>{{ $t('hebrewBooks.fts.dt.stateReady') }}</template>

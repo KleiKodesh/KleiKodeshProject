@@ -8,12 +8,13 @@ import SidePanelSearchBar from './SidePanelSearchBar.vue'
  * The table-of-contents panel's frame: the side panels' search bar (SidePanelSearchBar) on top, the
  * tree(s) in the default slot under it (type="search": its own clear X), and the loading / error states. The book view's TOC and
  * the FastDocView outline both use it, so they look the same by construction. `query` is the
- * search box's model; arrow keys / Tab in the box ask the page to focus the list (`focusList`).
+ * search box's model; its keydowns go to the page (`searchKeydown`), whose tree moves a highlight while the
+ * box keeps the focus; Tab asks the page to focus the list (`focusList`).
  */
 const props = withDefaults(defineProps<{ loading?: boolean; error?: string | null; dir?: 'rtl' | 'ltr'; resettable?: boolean; keepFocus?: boolean }>(), { dir: 'rtl' })
 const query = defineModel<string>('query', { default: '' })
 // `reset` (only with `resettable`): the reset button in the search box - collapse the tree(s).
-const emit = defineEmits<{ focusList: []; reset: [] }>()
+const emit = defineEmits<{ searchKeydown: [event: KeyboardEvent]; focusList: []; reset: [] }>()
 
 const searchRef = ref<HTMLInputElement | null>(null)
 // The panel mounts fresh each time it opens (v-if), so onMounted focuses the box; the watcher
@@ -44,8 +45,7 @@ watch(
           type="search"
           class="search-input"
           :placeholder="$t('components.searchPlaceholder')"
-          @keydown.up.prevent="emit('focusList')"
-          @keydown.down.prevent="emit('focusList')"
+          @keydown="emit('searchKeydown', $event)"
           @keydown.tab.prevent="emit('focusList')"
         />
         <template v-if="$slots.actions || resettable" #right>

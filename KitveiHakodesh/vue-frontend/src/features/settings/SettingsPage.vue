@@ -391,6 +391,11 @@ function clearSearch() {
       linear-gradient(color-mix(in srgb, var(--text-primary) 6%, transparent) 0 0),
       var(--bg-toolbar);
   }
+  /* No cards: the page scrolls with a thin scrollbar. */
+  .settings-body {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) transparent;
+  }
   /* In the app's side panel: the plain app background. */
   :global(.nav-side-panel) .settings-body,
   :global(.nav-side-panel) .pane-toolbar,

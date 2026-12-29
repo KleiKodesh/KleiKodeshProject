@@ -67,8 +67,8 @@ namespace KitveiHakodeshLib
             if (alt && code == "F4") return false; // Alt+F4 = Windows closes the window
             if (code.Length >= 2 && code[0] == 'F' && char.IsDigit(code[1])) return true; // F1-F12
             if (ctrl && alt) return false; // AltGr: typing a character (shekel sign, maqaf...)
-            if (alt) return code == "ArrowLeft" || code == "ArrowRight" || code == "KeyW" || code == "KeyX" // Back/Forward, history
-                || (code.Length == 6 && code.StartsWith("Digit") && code[5] >= '1' && code[5] <= '9'); // Alt+1..9: go to tab
+            if (alt) return code == "ArrowLeft" || code == "ArrowRight" || code == "Home" || code == "KeyW" || code == "KeyX" // Back/Forward, home, history
+                || (code.Length == 6 && code.StartsWith("Digit") && code[5] >= '1' && code[5] <= '9'); // Alt+1..9: the app's pages
             if (!ctrl) return false;
             if (code == "KeyF") return shift; // Ctrl+Shift+F = app fullscreen; Ctrl+F = the site's find
             switch (code)
@@ -91,6 +91,7 @@ namespace KitveiHakodeshLib
             {
                 case Keys.Left: return "ArrowLeft";
                 case Keys.Right: return "ArrowRight";
+                case Keys.Home: return "Home";
                 case Keys.Tab: return "Tab";
                 case Keys.PageUp: return "PageUp";
                 case Keys.PageDown: return "PageDown";
