@@ -874,6 +874,58 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   }
 
   /**
+   * Find in selected cells, then the text gets the focus back and those cells a format while the find is open, made and refused: no cell comes or goes, so the find stays on them. (An edit elsewhere in the text
+   * begins with a press there, which ends the cells' selection and the find's with it.)
+   */
+  async function runFindOverFormats(where) {
+    const wrong = [], block = (await show(where, FITTED)) + 1, cells = 'fb fe'
+    const drawn = () => where.evaluate(() => [...(CSS.highlights.get('fast-doc-view-find-scope') ?? [])].map((range) => range.toString()).join(' '))
+    const inFile = () => page.evaluate((block) => window.__fastDocViewTest.blockFromService(block), block)
+    const counted = () => where.locator('[data-test="find-count"]').first().textContent()
+    const isScoped = async () => (await drawn()) === cells && /(^|\D)2\D*$/.test(await counted())
+    await where.bringToFront()
+    await where.evaluate((args) => window.__cells.caret(...args), [block, 'fb', 1])
+    await page.waitForTimeout(60)
+    await where.keyboard.press(KEYS.down)
+    await page.waitForTimeout(60)
+    await where.keyboard.press('Control+f')
+    await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+    // (what is in the box already matches: another query typed would select its first match, and that alone would be formatted)
+    if (await where.locator('[data-test="find-input"]').first().inputValue() !== 'f') {
+      await where.locator('[data-test="find-input"]').first().fill('f')
+      await waitFor('the cells searched', isScoped, 5_000, 30)
+      await where.locator('[data-test="find-close"]').first().click()
+      await where.evaluate((args) => window.__cells.caret(...args), [block, 'fb', 1])
+      await page.waitForTimeout(60)
+      await where.keyboard.press(KEYS.down)
+      await page.waitForTimeout(60)
+      await where.keyboard.press('Control+f')
+      await where.locator('[data-test="find-input"]').first().waitFor({ timeout: 5_000 })
+    }
+    await waitFor('the cells searched, no match selected', isScoped, 5_000, 30)
+    let count = 0
+    for (const key of ['Control+b', 'Control+e']) for (const isRefused of [true, false]) {
+      count++
+      const before = await inFile(), what = { key, isRefused }
+      if (isRefused) await page.evaluate(() => { window.__fdvEditGate = async () => { window.__fdvEditGate = undefined; throw Object.assign(new Error('refused by the test'), { refused: true }) } })
+      await where.evaluate(() => [...document.querySelectorAll('td')].find((one) => one.textContent === 'fb' && one.isContentEditable && one.getClientRects().length > 0).closest('[contenteditable="true"]').focus({ preventScroll: true }))
+      await page.waitForTimeout(60)
+      await where.keyboard.press(key)
+      await page.waitForTimeout(700)      // (searched again after a moment)
+      if (((await inFile()) !== before) === isRefused) wrong.push({ ...what, why: isRefused ? 'made, though refused' : 'not made' })
+      if (!(await isScoped())) wrong.push({ ...what, wanted: cells, got: [await drawn(), await counted()] })
+      await page.evaluate(() => { window.__fdvEditGate = undefined })
+      if (isRefused) continue
+      await where.evaluate(() => window.__fastDocViewTest.editAsAnotherView({ action: 'undo' }))
+      await waitFor(`${key}: taken back`, async () => (await inFile()) === before, 10_000, 30)
+      await page.waitForTimeout(700)
+      if (!(await isScoped())) wrong.push({ ...what, when: 'taken back', wanted: cells, got: [await drawn(), await counted()] })
+    }
+    await where.locator('[data-test="find-close"]').first().click()
+    finish(wrong, count)
+  }
+
+  /**
    * Find in selected cells while another window changes the table, every cell the same text, so that nothing but what is told of the change says which cell is which. The selected cells are made bold first: a Q that is not bold
    * stands in a cell that was not selected. `matches`: how many the box counts after the edits, where that is certain (0: which cells they were is not known any more, and nothing is found or replaced until the user selects anew).
    */
@@ -956,6 +1008,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the mouse', () => runDrags(page))
   await check('cell selection: edits and formats over cells, taken back and made again', () => runEdits(page))
   await check('cell selection: find and Replace All in the cells', () => runFind(page))
+  await check('cell selection: find in the cells, over formats made on them', () => runFindOverFormats(page))
   await check('cell selection: cells copied and pasted, and tables of other programs', async () => { await page.context().grantPermissions(['clipboard-read', 'clipboard-write']); await runPastes(page) })
   await check('cell selection: a selection of cells kept: under formats, and where a cut or a paste is refused', () => runKept(page))
   await check('cell selection: a table pasted into the text', () => runTablePastes(page))
@@ -1018,6 +1071,7 @@ export async function runCellSelection({ page, check, waitFor, root, log, connec
   await check('cell selection: the Pages view, edits and formats over cells', async () => { await view(true); await runEdits(page) })
   await check('cell selection: the Pages view, a selection of cells kept', async () => { await view(true); await runKept(page) })
   await check('cell selection: the Pages view, find and Replace All in the cells', async () => { await view(true); await runFind(page) })
+  await check('cell selection: the Pages view, find in the cells, over formats made on them', async () => { await view(true); await runFindOverFormats(page) })
   await check('cell selection: the Pages view, cells copied and pasted', async () => { await view(true); await runPastes(page) })
   await check('cell selection: the Pages view, a table pasted into the text', async () => { await view(true); await runTablePastes(page) })
   await check('cell selection: the Pages view, a press while an undo is on its way', async () => { await view(true); await runPressesOverUndo(page) })
