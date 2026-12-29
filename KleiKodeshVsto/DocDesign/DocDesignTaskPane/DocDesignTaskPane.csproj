@@ -82,8 +82,17 @@
     <Compile Include="Columns\SnapColumns.cs" />
     <!-- Helpers -->
     <Compile Include="Helpers\NativeDll.cs" />
-    <Content Include="Native32\x86\*.dll">
-      <Link>x86\%(Filename)%(Extension)</Link>
+    <!-- for 32-bit Word, built by Native32\build32.cmd (MsWordPatch word-check.yml); by name, so that a lost file breaks the build -->
+    <Content Include="Native32\x86\hebnum.dll">
+      <Link>x86\hebnum.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Native32\x86\centerlast.dll">
+      <Link>x86\centerlast.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Native32\x86\ftnlay.dll">
+      <Link>x86\ftnlay.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <None Include="Native32\hook32.h" />
