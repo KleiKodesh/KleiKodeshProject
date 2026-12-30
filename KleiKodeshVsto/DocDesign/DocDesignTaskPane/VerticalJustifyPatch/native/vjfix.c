@@ -1,4 +1,4 @@
-// vjfix.c - Word bug: vertical alignment "Justified" + 2 columns + footnotes in a right-to-left section.
+// vjfix.c (in WordPatches32/64.dll) - Word bug: vertical alignment "Justified" + 2 columns + footnotes in a right-to-left section.
 // The body runs into the footnotes because PTLS7 (MSPTS70.DLL) spreads each column's slack over the wrong column.
 //
 // Traced in FINDINGS.md (Case 5). In MSPTS70, function E (justify apply) loops over the section's
@@ -13,13 +13,13 @@
 // 16.0.14334 (LTSC 2021), 16.0.10417 (LTSC 2019) and Word 2016 from an MSI have no MSPTS70: the same engine, with the same fault,
 // is inside WWLIB. In Word 2013 it is MSPTLS.DLL (namespace Ptls6).
 //
-// FsQuerySectionDetails, E and K are hooked whole (K is called by E only): Native32\hook32.h, Native64\hook64.h. E and K are
+// FsQuerySectionDetails, E and K are hooked whole (K is called by E only): Native\hook32.h, Native\hook64.h. E and K are
 // found by byte signatures that match exactly once, FsQuerySectionDetails is an export whose bytes are checked (in WWLIB: what B
 // calls, bytes checked too); on any other build nothing is changed. Office files on disk are never touched. FINDINGS.md, case 6.
 #include <windows.h>
 #include <intrin.h>
 #ifdef _M_IX86
-#include "../../Native32/hook32.h"
+#include "../../Native/hook32.h"
 #pragma comment(linker, "/EXPORT:VjFixConfigure=_VjFixConfigure@4")
 #pragma comment(linker, "/EXPORT:VjFixSuppress=_VjFixSuppress@4")
 #pragma comment(linker, "/EXPORT:VjFixRemote=_VjFixRemote@4")
@@ -61,7 +61,7 @@ static const char kE13[] = "55 8b ec 83 ec 5c 8b 45 1c 53 8b 5d 10 33 c9 56 89 0
 #define MATCHES Matches32
 #define HOOK(at, len, hook, orig) Hook32(at, len, -1, (void*)(hook), (void**)&(orig))
 #else
-#include "../../Native64/hook64.h"
+#include "../../Native/hook64.h"
 // The same functions and arguments in the 64-bit builds. len = first bytes, whole instructions, that the hook replaces.
 // lists = B does not call FsQuerySectionDetails: the column lists are hooked instead.
 typedef struct { const char* sig; int len; BOOL lists; } SIG64;
@@ -222,7 +222,9 @@ static int __fastcall HookK13(void* ctx, void* none, void* list, int shift, int*
 
 // on: 0 = off, 1 = fix, -1 = only read. Returns: bit 0 = installed; bit 1 = the on/off switch; bit 2 = suppress;
 // high word = bands mirrored so far.
+static void Install(void);
 __declspec(dllexport) int WINAPI VjFixConfigure(int on) {
+    static volatile LONG tried; if (!InterlockedExchange(&tried, 1)) Install();     // the first call hooks Word
     if (on >= 0) InterlockedExchange(&g_on, on ? 1 : 0);
     return (g_installed ? 1 : 0) | (g_on ? 2 : 0) | (g_suppress ? 4 : 0) | (int)((g_mirrored & 0x7FFF) << 16);
 }
@@ -310,8 +312,3 @@ static void Install(void) {
 #endif
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); Install(); }
-    return TRUE;
-}

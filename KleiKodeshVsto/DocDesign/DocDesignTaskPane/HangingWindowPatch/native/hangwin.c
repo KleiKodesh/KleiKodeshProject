@@ -1,4 +1,4 @@
-// hangwin.dll - clean "window" (hanging indent under the first word) for KleiKodesh DocDesign.
+// hangwin.c (in WordPatches32/64.dll) - clean "window" (hanging indent under the first word) for KleiKodesh DocDesign.
 // Research: KleiKodeshVsto\MsWordPatch\FINDINGS.md, case 4.
 //
 // A window paragraph is stored as a plain hanging indent: first-line indent -W, left indent W + 2k twips, where
@@ -14,7 +14,7 @@
 //    Word's stored paragraph properties are not touched. A changed first word shows from the next layout of the
 //    paragraph, which Word does right after an edit.
 // The marker is read in exact twips from Word's paragraph client (left indent, first-line indent).
-// All hooked functions are found by their bytes (Native32\hook32.h, Native64\hook64.h), and Word's own helpers and field
+// All hooked functions are found by their bytes (Native\hook32.h, Native\hook64.h), and Word's own helpers and field
 // offsets are read from inside them. Word LTSC 2024 (16.0.17932) has a second set of bytes and offsets (names ending
 // 32v2024 / 64v2024, Install2024). Older builds are rows of a table (BUILD kBuilds, InstallBuild); Word 2013 works another way
 // (Install2013). On any other build nothing is patched (all or none).
@@ -23,9 +23,10 @@
 
 typedef UINT_PTR Q;
 static volatile LONG g_enabled = 1, g_ready;           // g_ready: every hook is in
+static void InstallAny(void);
 static volatile LONG g_calls, g_flagged, g_window, g_measured, g_applied;
 #ifdef _M_IX86
-#include "../../Native32/hook32.h"
+#include "../../Native/hook32.h"
 #pragma comment(linker, "/EXPORT:HangWinConfigure=_HangWinConfigure@4")
 #pragma comment(linker, "/EXPORT:HangWinCount=_HangWinCount@4")
 #pragma comment(linker, "/EXPORT:HangWinRemote=_HangWinRemote@4")
@@ -45,7 +46,7 @@ typedef LONG (__stdcall *PFN_FR32V2024)(Q,Q,Q,Q,Q,Q,Q,Q,Q,Q);
 static PFN_APL32V2024 g_apl2024; static PFN_IND32V2024 g_ind2024; static PFN_FR32V2024 g_fr2024;
 #define WORDCALL __fastcall
 #else
-#include "../../Native64/hook64.h"
+#include "../../Native/hook64.h"
 typedef void (*PFN_APL)(Q,Q,Q,Q,Q,Q,Q);                 // ApplyPapToLine(FLILS*, GRFLO, lslinerestr*, long cp, ...)
 typedef void (*PFN_APLLEG)(Q,Q,Q,Q,Q,Q,Q,Q,Q);          // ApplyPapToLineLegacy(FLILS*, GRFLO, lslinerestr*, long cp, ...)
 typedef LONG (*PFN_FP)(Q,Q,Q,Q,Q,Q,Q);                  // LserrFetchPap(paraclient, FIGU&, long, long, CPOS& (cp at +0), CSO&, lspap*)
@@ -486,7 +487,10 @@ static LONG HookFr16(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8) {
 #endif
 
 // Called by the add-in. Returns 1 when the hooks are installed (Word build recognised), else 0.
-__declspec(dllexport) int WINAPI HangWinConfigure(int enabled) { InterlockedExchange(&g_enabled, enabled ? 1 : 0); return g_ready; }
+__declspec(dllexport) int WINAPI HangWinConfigure(int enabled) {
+    static volatile LONG tried; if (!InterlockedExchange(&tried, 1)) InstallAny();     // the first call hooks Word
+    InterlockedExchange(&g_enabled, enabled ? 1 : 0); return g_ready;
+}
 // Diagnostics: 0 lines seen, 1 flagged full width, 2 lines in window paragraphs, 3 W measured, 4 W applied, 5 entries in the table, 6 table slots.
 __declspec(dllexport) int WINAPI HangWinCount(int what) {
     switch (what) { case 1: return g_flagged; case 2: return g_window; case 3: return g_measured; case 4: return g_applied; case 5: return g_count; case 6: return g_cap; default: return g_calls; }
@@ -1122,8 +1126,3 @@ static void InstallAny(void) {
     if (rows & WORD_2013) Install2013(w);
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); InstallAny(); }
-    return TRUE;
-}

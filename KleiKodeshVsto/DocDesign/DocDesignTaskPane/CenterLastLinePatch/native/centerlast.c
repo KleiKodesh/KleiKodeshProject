@@ -1,20 +1,21 @@
-// centerlast.dll - centers the last line of Distribute paragraphs instead of stretching it.
-// Inline-hooks WWLIB!LserrFGetLastLineJustification (not exported; found by its bytes, Native32\hook32.h and Native64\hook64.h):
+// centerlast.c (in WordPatches32/64.dll) - centers the last line of Distribute paragraphs instead of stretching it.
+// Inline-hooks WWLIB!LserrFGetLastLineJustification (not exported; found by its bytes, Native\hook32.h and Native\hook64.h):
 //   LSERR f(ols*, lsparaclient*, lskjust kjust, int, lskalign align, endres, int* pfJustify, lskalign* palignOut)
 // Distribute paragraphs reach it with kjust == 1 (live check, FINDINGS.md case 3). For those we answer
 // "do not justify, align center". Every other paragraph keeps Word's answer.
 #include <windows.h>
 #ifdef _M_IX86
-#include "../../Native32/hook32.h"
+#include "../../Native/hook32.h"
 #pragma comment(linker, "/EXPORT:CenterLastConfigure=_CenterLastConfigure@4")
 #else
-#include "../../Native64/hook64.h"
+#include "../../Native/hook64.h"
 #endif
 
 typedef LONG (WINAPI *PFN)(void*, void*, int, int, int, int, int*, int*);
 static PFN g_orig;
 static int g_pcKjust;                                          // Word 2013: where the paraclient (argument 1) holds the real kjust
 static volatile LONG g_enabled = 1;
+static BOOL Install(void);
 #ifndef _M_IX86
 // 64-bit 16.0.20625 and 20729: push rbx,rbp,rsi,rdi; sub rsp,48h; call FUseParaClientExtraProp ... the paraclient's own flag, then
 // the rest of the arguments go on to the function that decides
@@ -96,6 +97,7 @@ static LONG WINAPI Hook(void* ols, void* pc, int kjust, int a4, int align, int e
 
 // Called by the add-in. Returns 1 when the hook is installed (Word build recognised), else 0.
 __declspec(dllexport) int WINAPI CenterLastConfigure(int enabled) {
+    static volatile LONG tried; if (!InterlockedExchange(&tried, 1)) Install();     // the first call hooks Word
     InterlockedExchange(&g_enabled, enabled ? 1 : 0);
     return g_orig != NULL;
 }
@@ -131,8 +133,3 @@ static BOOL Install(void) {
     return FALSE;                                               // unknown build: nothing is written
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); Install(); }
-    return TRUE;
-}

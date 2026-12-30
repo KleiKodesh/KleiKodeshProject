@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace DocDesignTaskPane.FootnoteLayout
 {
     /// <summary>
-    /// Loads native\ftnlay.dll into Word's process and passes it the user's footnote column gap (and enables run-in).
+    /// Loads the ftnlay patch (native\ftnlay.c) into Word's process and passes it the user's footnote column gap (and enables run-in).
     /// Word fixes the gap between footnote columns at 0.5"; the DLL hooks Word's footnote column callback
     /// (WWLIB!FserrGetFootnoteColumnInfo) in memory only and sets the chosen gap, keeping the total width.
     /// Nothing on disk or in the documents changes; it starts no thread. Research: MsWordPatch\FINDINGS.md, case 2.
@@ -13,8 +13,6 @@ namespace DocDesignTaskPane.FootnoteLayout
     /// </summary>
     public static class FootnoteLayoutFix
     {
-        public const string DllName = "ftnlay.dll";
-
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         delegate int FtnLayConfigureFn(int gapTwips, int runIn);
         static FtnLayConfigureFn FtnLayConfigure;
@@ -35,7 +33,7 @@ namespace DocDesignTaskPane.FootnoteLayout
             {
                 if (!_loaded)
                 {
-                    FtnLayConfigure = NativeDll.Load<FtnLayConfigureFn>(DllName, "FtnLayConfigure");
+                    FtnLayConfigure = NativeDll.Load<FtnLayConfigureFn>("FtnLayConfigure");
                     if (FtnLayConfigure == null) return;
                     _loaded = true;
                 }

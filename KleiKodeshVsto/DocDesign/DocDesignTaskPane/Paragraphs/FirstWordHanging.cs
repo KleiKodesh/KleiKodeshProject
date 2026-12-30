@@ -44,7 +44,7 @@ namespace DocDesignTaskPane.Paragraphs
         }
 
         /// <summary>Clean mode: a hanging indent W (to the end of the first space) plus the window marker.
-        /// hangwin.dll makes the lines after the window full width. No text is added.</summary>
+        /// The hangwin patch makes the lines after the window full width. No text is added.</summary>
         static bool ApplyClean(Paragraph paragraph, int lines)
         {
             Range start = paragraph.Range;

@@ -1,4 +1,4 @@
-﻿// hebnum.dll - fixes Word/Office Hebrew numbering above 392 and adds Hebrew numbering styles.
+﻿// hebnum.c (in WordPatches32/64.dll) - fixes Word/Office Hebrew numbering above 392 and adds Hebrew numbering styles.
 // Inline-hooks MSO!MsoCchFormatLongNfc (an export by ordinal, kOrd):
 //   int MsoCchFormatLongNfc(long n, wchar_t* buf, int nfc, int cch, WORD lid, int flags)
 // nfc 45 (hebrew1, gematria) and 47 (hebrew2, alphabetic) are produced here; every other format goes to Office.
@@ -6,14 +6,16 @@
 // See FINDINGS.md (MsWordPatch) for how the function, its 392 limit and the callers were found.
 #include <windows.h>
 #ifdef _M_IX86
-#include "../../Native32/hook32.h"
+#include "../../Native/hook32.h"
 #pragma comment(linker, "/EXPORT:HebnumFormat=_HebnumFormat@20")
 #pragma comment(linker, "/EXPORT:HebnumConfigure=_HebnumConfigure@24")
+#pragma comment(linker, "/EXPORT:HebnumRemote=_HebnumRemote@4")
 #else
-#include "../../Native64/hook64.h"
+#include "../../Native/hook64.h"
 #endif
 
 typedef int (WINAPI *PFN)(long, wchar_t*, int, int, WORD, int);
+static BOOL Install(void);
 static PFN g_orig;                         // trampoline to the original function
 // MSO exports by ordinal, the numbers differ between versions: MsoCchFormatLongNfc, MsoNfcFirstLast.
 typedef struct { int format, firstLast; } ORDS;
@@ -210,6 +212,7 @@ static int WINAPI Hook(long n, wchar_t* buf, int nfc, int cch, WORD lid, int fla
 // Called by the add-in. Returns 1 when the hook is installed (Word build recognised), else 0.
 __declspec(dllexport) int WINAPI HebnumConfigure(int enabled, int marks, int footnoteMarksNone,
                                                  int taboo, int thousands, int alphabetic) {
+    static volatile LONG tried; if (!InterlockedExchange(&tried, 1)) Install();     // the first call hooks Word
     InterlockedExchange(&g_enabled, enabled ? 1 : 0);
     InterlockedExchange(&g_marks, marks);
     InterlockedExchange(&g_footMarksNone, footnoteMarksNone ? 1 : 0);
@@ -218,6 +221,8 @@ __declspec(dllexport) int WINAPI HebnumConfigure(int enabled, int marks, int foo
     InterlockedExchange(&g_alpha, alphabetic);
     return g_orig != NULL;
 }
+// For tests from outside (one argument): 0 / 1 = off / on, Word's own style.
+__declspec(dllexport) DWORD WINAPI HebnumRemote(LPVOID p) { return (DWORD)HebnumConfigure((int)(INT_PTR)p, 0, 0, 0, 0, 0); }
 
 // MSO!MsoNfcFirstLast: void (int nfc, int* first, int* last, DWORD flags).
 // Word asks it for a format's allowed range; for hebrew1/hebrew2 Office's data says 1..392, so Word refuses a list
@@ -257,8 +262,3 @@ static BOOL Install(void) {
     return FALSE;
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); Install(); }
-    return TRUE;
-}

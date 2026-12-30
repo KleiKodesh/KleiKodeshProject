@@ -1,4 +1,4 @@
-// ftnlay.dll - footnote layout options for Word (15.0 = 2013, 16.0 MSI = 2016, 16.0.10417 = LTSC 2019,
+// ftnlay.c (in WordPatches32/64.dll) - footnote layout options for Word (15.0 = 2013, 16.0 MSI = 2016, 16.0.10417 = LTSC 2019,
 // 14334 = LTSC 2021, 17932 = LTSC 2024, 19127, 20326, 20625 and 20729; 64 and 32-bit).
 //   1. Gap between footnote columns (Word fixes it at 720 twips = 0.5").
 //   2. Run-in footnotes: the add-in hides each footnote's final paragraph mark; Word then draws the next
@@ -7,11 +7,11 @@
 // Hooks wwlib!FserrGetFootnoteColumnInfo, the page-layout callback that returns the footnote columns as
 // n entries of {gapBefore, width} in layout units (twips * res / 1440; res = a field of fsclient, the next one if flags & 2,
 // read from the code: +0x140 / +0x144 in 64-bit 365).
-// Every function is found by byte signatures that match exactly once in WWLIB (Native32\hook32.h, Native64\hook64.h); a part
+// Every function is found by byte signatures that match exactly once in WWLIB (Native\hook32.h, Native\hook64.h); a part
 // that is not found stays off. See FINDINGS.md (MsWordPatch), cases 2 and 6.
 #include <windows.h>
 #ifdef _M_IX86
-#include "../../Native32/hook32.h"
+#include "../../Native/hook32.h"
 #pragma comment(linker, "/EXPORT:FtnLayConfigure=_FtnLayConfigure@8")
 #pragma comment(linker, "/EXPORT:FtnLayRemote=_FtnLayRemote@4")
 #define WWCALL __fastcall      // 32-bit Word passes the first two arguments of its own functions in ecx, edx
@@ -19,7 +19,7 @@
 #define SEG_DOD 0xc            // a layout segment's DOD and table depth, the same in every build with AtSegmentEnd
 #define SEG_DEPTH 0x10
 #else
-#include "../../Native64/hook64.h"
+#include "../../Native/hook64.h"
 #define WWCALL
 #define DOD_KIND 0x90
 #define SEG_DOD 0x10
@@ -426,7 +426,9 @@ static int WINAPI HookAtEnd13(void* client, long* cp, BYTE* seg, int next) {
 }
 
 // Settings from the add-in. gapTwips < 0 = Word's own gap. Returns a bit mask of installed hooks (1 = columns, 2 = run-in).
+static void Install(void);
 __declspec(dllexport) int WINAPI FtnLayConfigure(int gapTwips, int runIn) {
+    static volatile LONG tried; if (!InterlockedExchange(&tried, 1)) Install();     // the first call hooks Word
     InterlockedExchange(&g_gapTwips, gapTwips < 0 ? 720 : gapTwips);
     InterlockedExchange(&g_gapOn, gapTwips >= 0);
     InterlockedExchange(&g_runIn, runIn && g_runInOk ? 1 : 0);
@@ -486,7 +488,18 @@ static void InstallColInfoNear(HMODULE ww, int rows) {
     }
 }
 
+// Test log: only if a file ftnlay.log already exists beside the DLL.
+static void FindLog(void) {
+    HMODULE h; char path[MAX_PATH];
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)FindLog, &h)) return;
+    DWORD n = GetModuleFileNameA(h, path, MAX_PATH);
+    while (n && path[n - 1] != '\\') n--;
+    if (!n || n + 11 > MAX_PATH) return;
+    lstrcpyA(path + n, "ftnlay.log");
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) lstrcpyA(g_log, path);
+}
 static void Install(void) {
+    FindLog();
     HMODULE ww = GetModuleHandleW(L"wwlib.dll");
     if (!ww) return;
     int rows = WordRows(ww); BOOL isNew = (rows & WORD_NEW) != 0;   // only what can fit this Word is looked for
@@ -533,14 +546,3 @@ static void Install(void) {
     if (!ca) InstallAtEnd(ww, rows);
 }
 
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
-    (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(h);
-        // Test log: only if a file ftnlay.log already exists beside the DLL.
-        char path[MAX_PATH]; DWORD n = GetModuleFileNameA(h, path, MAX_PATH);
-        if (n > 4 && n < MAX_PATH) { lstrcpyA(path + n - 4, ".log"); if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) lstrcpyA(g_log, path); }
-        Install();
-    }
-    return TRUE;
-}

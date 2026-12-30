@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace DocDesignTaskPane.CenterLastLinePatch
 {
     /// <summary>
-    /// Clean "center last line": loads native\centerlast.dll, which hooks Word's last-line layout callback
+    /// Clean "center last line": loads the centerlast patch (native\centerlast.c), which hooks Word's last-line layout callback
     /// (WWLIB!LserrFGetLastLineJustification) in memory so a Distribute paragraph's last line is centered
     /// instead of stretched. No text or tabs are added to the document. Research: MsWordPatch\FINDINGS.md (case 3).
     /// Only shows on a Word where this add-in runs; elsewhere such paragraphs look plain Distribute.
@@ -13,7 +13,6 @@ namespace DocDesignTaskPane.CenterLastLinePatch
     /// </summary>
     public static class CenterLastLineFix
     {
-        public const string DllName = "centerlast.dll";
         public const int ModeHack = 0, ModeClean = 1;
 
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -44,7 +43,7 @@ namespace DocDesignTaskPane.CenterLastLinePatch
                 if (!_loaded)
                 {
                     if (!on) { IsActive = false; return; }
-                    CenterLastConfigure = NativeDll.Load<CenterLastConfigureFn>(DllName, "CenterLastConfigure");
+                    CenterLastConfigure = NativeDll.Load<CenterLastConfigureFn>("CenterLastConfigure");
                     if (CenterLastConfigure == null) return;
                     _loaded = true;
                 }
