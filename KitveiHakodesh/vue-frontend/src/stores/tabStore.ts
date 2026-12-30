@@ -6,6 +6,7 @@ import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-
 import { useCoalescedWrite } from '@/composables/useCoalescedWrite'
 import { capturePositionsForTab } from '@/webview-host/persistenceFlush'
 import { tabsListKey } from './workspaceStore'
+import { mergeTabLists, showsSame, type SavedTab } from './mergeTabLists'
 import { hasTabStrip, opensPagesInPlace, showsTabStrip } from '@/webview-host/tabMode'
 import { useWorkspaceStore } from './workspaceStore'
 import {
@@ -410,6 +411,8 @@ interface PersistedTabList {
   /** Each extra window's active tab, by window key (the main window's is activeTabId). */
   activeByWindow?: Record<string, string>
   nextId: number
+  /** The Word panes' shared list: the tabs closed lately in any of them, newest last (mergeTabLists.ts). */
+  closed?: string[]
   /**
    * Tab-id → access stamp, most-recently-active = highest. Optional: a list saved
    * by an older build restores with no recency and falls back to strip order.
@@ -442,6 +445,13 @@ export const useTabStore = defineStore('tabs', () => {
   // Each tab's host registration is given back exactly once, when the tab really drops its file (tabFileRegistrations.ts).
   trackTabFileRegistrations(tabs)
   let nextId = 1
+  // Word's panes (and the dev browser's pages) show one tab list, kept in sync; the desktop app is one page with a list of its own.
+  const sharesTabList = !hasNativeChromeTabs
+  /** Never used before, in any pane that shares the list: there the clock is in it. */
+  function newTabId(): string {
+    nextId = sharesTabList ? Math.max(nextId + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000)) : nextId + 1
+    return String(nextId)
+  }
 
   // ── Windows ───────────────────────────────────────────────────────────────
   // The page can draw more than one app window (AppWindowLayer.vue): '' is the main
@@ -652,7 +662,7 @@ export const useTabStore = defineStore('tabs', () => {
       applyTabPatch(existing, { ...fields, navNonce: nextNavNonce() })
       return existing.id
     }
-    const pane: Tab = { ...fields, id: String(++nextId), splitOf: hostId }
+    const pane: Tab = { ...fields, id: newTabId(), splitOf: hostId }
     if (host.windowKey) pane.windowKey = host.windowKey
     tabs.value.push(pane)
     recordNavigation(pane)
@@ -896,7 +906,7 @@ export const useTabStore = defineStore('tabs', () => {
           focusedWindow.value = mainWindowClosed ? (Object.keys(next).find((k) => k !== '') ?? '') : ''
         return
       }
-      const home: Tab = { id: String(++nextId), title: t('stores.tabTitle.home'), route: '/' }
+      const home: Tab = { id: newTabId(), title: t('stores.tabTitle.home'), route: '/' }
       tabs.value.push(home)
       next[''] = home.id
     } else if (next[windowKey] === goneTabId || !next[windowKey]) {
@@ -1040,7 +1050,13 @@ export const useTabStore = defineStore('tabs', () => {
         accessOrder.value = live
         accessTick = live.size > 0 ? Math.max(...live.values()) : 0
       }
+    } else if (sharesTabList) {
+      // Nothing saved: a home tab with an id of its own, so that two panes' first tabs are not taken for one.
+      const home: Tab = { ...DEFAULT_TAB, id: newTabId() }
+      tabs.value = [home]
+      activeByWindow.value = { '': home.id }
     }
+    if (sharesTabList) startTabSync(saved)
 
     // The page host's tabs come back in windows it opens; the first takes the main window's
     // tabs (an older session's too). A launch that opens no window leaves them waiting.
@@ -1114,24 +1130,16 @@ export const useTabStore = defineStore('tabs', () => {
     // Settings is the one destination that survives a restart: reopening on the
     // settings page (and its scroll, see settingsViewMemory) is where the user left off.
     // A split tab's second pane is saved whatever it shows: it is part of its host tab.
-    const persistable = tabs.value.filter(
-      isPersistedTab,
-    )
+    if (sharesTabList) return syncTabs(wsId, true)
+    const persistable = tabs.value.filter(isPersistedTab)
     // A window with only unsaved pages (the catalog, a search) comes back too, with a home tab.
     for (const key of extraWindowKeys.value) {
       if (persistable.some((t) => t.windowKey === key && !t.splitOf)) continue
       const id = activeIdIn(key)
       if (id) persistable.push({ id, title: t('stores.tabTitle.home'), route: '/', windowKey: key })
     }
-    // Single tab mode on an unsaved page with tabs hidden behind it: it starts again on a home tab, not on one of those.
-    const shownId = activeIdIn('')
-    if (!hasTabStrip() && persistable.some((t) => !t.splitOf) && !persistable.some((t) => t.id === shownId))
-      persistable.push({ id: shownId, title: t('stores.tabTitle.home'), route: '/' })
     lsSet<PersistedTabList>(tabsListKey(wsId), {
-      tabs: persistable.map(withoutTransientFields).map((t) => {
-        if (import.meta.env.DEV) assertWatched(t)
-        return t
-      }),
+      tabs: persistable.map(savedFormOf),
       activeTabId: persistable.some((t) => t.id === activeIdIn(''))
         ? activeIdIn('')
         : (persistable.find((t) => !t.windowKey && !t.splitOf)?.id ?? activeIdIn('')),
@@ -1145,6 +1153,207 @@ export const useTabStore = defineStore('tabs', () => {
           .filter((e): e is readonly [string, number] => e[1] !== undefined),
       ),
     })
+  }
+
+  /** The tab as it is saved. */
+  function savedFormOf(tab: Tab): Tab {
+    const saved = withoutTransientFields(tab)
+    if (import.meta.env.DEV) assertWatched(saved)
+    return saved
+  }
+
+  // ── One tab list in all Word panes ────────────────────────────────────────
+  // In tabs mode every pane has the same tabs, whatever they show, and each pane chooses which one is on its screen. In
+  // single tab mode a pane is on its own: it saves its tab into the list and takes nothing from the others.
+
+  /** The tabs as this pane last saved them: what differs now was changed here. Null until init. */
+  let syncBase: Map<string, SavedTab> | null = null
+  /** Every tab this pane had then, the unsaved ones too: one missing now was closed here. */
+  let syncedIds = new Set<string>()
+  /** Told with every save until it is read back from the list: another pane's save in the same moment may have missed it. */
+  const closedHere = new Set<string>()
+  const MAX_CLOSED_IDS = 1000
+  let savedOwnView = ''
+  /** Local files of tabs taken from another pane: served to this page once the tab is shown here. */
+  const filesToRestore = new Set<string>()
+
+  /** The workspace these tabs belong to: a switch names the next one before the page reloads into it. */
+  let syncedWorkspaceId = ''
+
+  function startTabSync(saved: PersistedTabList | null) {
+    syncedWorkspaceId = useWorkspaceStore().storageId
+    syncBase = new Map((saved?.tabs ?? []).map((tab) => [tab.id, toPlainTab(tab as Tab)]))
+    syncedIds = new Set(tabs.value.map((tab) => tab.id))
+  }
+  const toPlainTab = (tab: Tab) => JSON.parse(JSON.stringify(savedFormOf(tab))) as SavedTab
+
+  /** What this pane saves. A single tab on a page that is not kept (the catalog, a search) starts again on a home tab. */
+  function tabsToSync(): SavedTab[] {
+    const shownId = activeIdIn('')
+    return tabs.value.map((tab) => toPlainTab(
+      hasTabStrip() || tab.id !== shownId || isPersistedTab(tab) ? tab : { id: tab.id, title: t('stores.tabTitle.home'), route: '/' },
+    ))
+  }
+
+  /**
+   * Brings this pane's changes into the stored list and, in tabs mode, takes the others'. `ownChange` false: another pane
+   * saved. Then only a difference in the tabs themselves is written: which tab is on screen differs from pane to pane, and
+   * they would answer each other for ever.
+   */
+  function syncTabs(wsId: string, ownChange: boolean) {
+    if (!syncBase || wsId !== syncedWorkspaceId) return
+    // Another page deleted the workspace: its list must not come back.
+    if (!useWorkspaceStore().existsInSharedList(wsId.split('@')[0]!)) return
+    const stored = lsGet<PersistedTabList>(tabsListKey(wsId))
+    const mine = tabsToSync()
+    const present = new Set(tabs.value.map((tab) => tab.id))
+    for (const id of syncedIds) if (!present.has(id)) closedHere.add(id)
+    for (const id of stored?.closed ?? []) closedHere.delete(id)
+    // In single tab mode the tab on screen is this pane's own, also when another pane closed the one it began as.
+    const isOwnTab = (id: string) => !hasTabStrip() && id === activeIdIn('')
+    const closed = [...new Set([...(stored?.closed ?? []), ...closedHere])].filter((id) => !isOwnTab(id))
+    const merged = mergeTabLists(syncBase, mine, stored?.tabs as SavedTab[] | undefined ?? [], new Set(closed), IDENTITY_FIELDS)
+
+    const closedToKeep = closed.slice(-MAX_CLOSED_IDS)
+    const isChanged = JSON.stringify([merged, closedToKeep]) !== JSON.stringify([stored?.tabs ?? [], stored?.closed ?? []])
+    // Which tab is on screen and the order of use: saved when they changed here, never because another pane's list was taken.
+    const ownView = JSON.stringify([activeIdIn(''), [...accessOrder.value]])
+    if (isChanged || (ownChange && ownView !== savedOwnView)) {
+      const order = { ...stored?.accessOrder, ...Object.fromEntries(accessOrder.value) }
+      const shownId = activeIdIn('')
+      const isSaved = lsSet<PersistedTabList>(tabsListKey(wsId), {
+        tabs: merged as unknown as Tab[],
+        activeTabId: merged.some((tab) => tab.id === shownId) ? shownId : (merged.find((tab) => !tab.splitOf)?.id ?? shownId),
+        nextId,
+        closed: closedToKeep,
+        accessOrder: Object.fromEntries(merged.filter((tab) => order[tab.id] !== undefined).map((tab) => [tab.id, order[tab.id]!])),
+      })
+      // Storage full: this pane's changes stay its own, for the next save.
+      if (isSaved === false) return
+      savedOwnView = ownView
+      if (isChanged) announceSharedChange('tabs')
+    }
+    if (hasTabStrip()) adoptSharedTabs(merged)
+    syncBase = new Map(tabsToSync().map((tab) => [tab.id, tab]))
+    syncedIds = new Set(tabs.value.map((tab) => tab.id))
+  }
+
+  /** Edits or a save under way in the tab or its second pane: another pane neither closes it here nor moves it to another page. */
+  function isHeldHere(tab: Tab): boolean {
+    const hostId = tab.splitOf ?? tab.id
+    const pane = splitPaneOf(hostId)
+    return hasUnsavedEdits(hostId) || useBookViewStore().pendingSaves(pane ? [hostId, pane.id] : [hostId]).length > 0
+  }
+
+  /** Makes this pane's tabs the shared list. Which tab is on screen here stays, unless another pane closed it. */
+  function adoptSharedTabs(shared: readonly SavedTab[]) {
+    const shownId = activeIdIn('')
+    const isOnScreen = (tab: Tab) => (tab.splitOf ?? tab.id) === shownId
+    const own = new Map(tabs.value.map((tab) => [tab.id, tab]))
+    const next = shared.map((saved) => {
+      const tab = own.get(saved.id)
+      if (tab) {
+        if (!isHeldHere(tab)) takeSharedFields(tab, saved, isOnScreen(tab))
+        return tab
+      }
+      filesToRestore.add(saved.id)
+      const added = { ...saved } as unknown as Tab
+      // Its first history entry, as for a tab restored at start: something to go back to.
+      if (isHistoryWorthy(added)) pushLocation(added.id, locationFromTab(added, nextRecentStamp(), undefined))
+      return added
+    })
+    const sharedIds = new Set(shared.map((saved) => saved.id))
+    tabs.value.forEach((tab, at) => {
+      if (sharedIds.has(tab.id)) return
+      if (isHeldHere(tab)) next.splice(Math.min(at, next.length), 0, tab)
+      else forgetTabClosedElsewhere(tab.id)
+    })
+    if (!next.some((tab) => !tab.splitOf)) next.push({ ...DEFAULT_TAB, id: newTabId() })
+    if (next.length === tabs.value.length && next.every((tab, at) => tab.id === tabs.value[at]!.id)) return
+    const wasAt = tabsIn('').findIndex((tab) => tab.id === shownId)
+    tabs.value = next
+    const left = tabsIn('')
+    // Closed in another pane while it was on screen here: its neighbour, as when it is closed here.
+    if (!left.some((tab) => tab.id === shownId))
+      activeByWindow.value = { ...activeByWindow.value, '': left[Math.min(Math.max(wasAt, 0), left.length - 1)]!.id }
+  }
+
+  /** The pane that closed the tab deleted what is stored for it; here only this page's memory of it goes. */
+  function forgetTabClosedElsewhere(id: string) {
+    releasePdfCloseState(id)
+    dropHistory(id)
+    filesToRestore.delete(id)
+    nextTick(() => dropUncheckedCommentaryForTab(id))
+  }
+
+  /**
+   * Another pane's changes to a tab. On screen here with the same page, only its name and pin are taken: the place in the
+   * text, the open folder and the like are this pane's own.
+   */
+  function takeSharedFields(tab: Tab, saved: SavedTab, onScreen: boolean) {
+    const now = toPlainTab(tab)
+    const isMoved = !showsSame(now, saved, IDENTITY_FIELDS)
+    const fields: readonly (keyof Tab)[] = isMoved || !onScreen ? WATCHED_FIELDS : ['title', 'pinned']
+    const changed = fields.filter((field) => JSON.stringify(now[field]) !== JSON.stringify(saved[field]))
+    if (changed.length === 0) return
+    if (isMoved) {
+      leaveLocation(tab.id)
+      useLocalFileStore().releaseTabFile(tab.id)
+      for (const field of TRANSIENT_FIELDS) delete tab[field]
+      tab.navNonce = nextNavNonce()
+      filesToRestore.add(tab.id)
+    }
+    for (const field of changed) {
+      if (saved[field] === undefined) delete tab[field]
+      else Object.assign(tab, { [field]: saved[field] })
+    }
+    if (!isMoved) return
+    if (isHistoryWorthy(tab)) pushLocation(tab.id, locationFromTab(tab, nextRecentStamp(), undefined))
+    if (onScreen) restoreSharedFile(tab)
+  }
+
+  function restoreSharedFile(tab: Tab) {
+    if (!filesToRestore.delete(tab.id) || tab.localFileVirtualUrl || tab.localFileConverting) return
+    if ((tab.route === '/pdf-view' || tab.route === '/html-view') && (tab.localFilePath || tab.localFileHbBookId))
+      void useLocalFileStore().restoreTab(tab.id, true)
+  }
+
+  /**
+   * A file that could not be loaded in this pane: true when its tab is every pane's, so it stays as it is and the file is
+   * asked for again the next time the tab is shown here.
+   */
+  function keepsTabForLater(tabId: string): boolean {
+    if (!sharesTabList || !hasTabStrip()) return false
+    filesToRestore.add(tabId)
+    return true
+  }
+
+  if (sharesTabList) {
+    watch(() => [activeIdIn(''), splitPaneOf(activeIdIn(''))?.id], (shown) => {
+      for (const id of shown) {
+        const tab = tabs.value.find((one) => one.id === id)
+        if (tab) restoreSharedFile(tab)
+      }
+    })
+    // Tabs turned on: panes that each went their own way in one tab come together. The page on screen here stays, in a tab of its own.
+    watch(hasTabStrip, (on) => {
+      if (!on || !syncBase || useWorkspaceStore().storageId !== syncedWorkspaceId) return
+      const shown = tabs.value.find((tab) => tab.id === activeIdIn(''))
+      const base = shown && syncBase.get(shown.id)
+      const stored = shown && lsGet<PersistedTabList>(tabsListKey(useWorkspaceStore().storageId))?.tabs.find((tab) => tab.id === shown.id)
+      const isTheirs = !!shown && !!base && (!stored
+        || (!showsSame(stored as unknown as SavedTab, base, IDENTITY_FIELDS) && !showsSame(stored as unknown as SavedTab, toPlainTab(shown), IDENTITY_FIELDS)))
+      if (isTheirs) {
+        if (canDuplicateTab(shown.id)) duplicateTab(shown.id)
+        else openTab({ title: shown.title, route: shown.route })
+      }
+      syncTabs(useWorkspaceStore().storageId, true)
+    })
+    onSharedChange('tabs', () => {
+      if (!hasTabStrip()) return
+      // A save still waiting here goes along (its own timer finds nothing left to change).
+      syncTabs(useWorkspaceStore().storageId, false)
+    }, (key) => key === tabsListKey(useWorkspaceStore().storageId))
   }
 
   // ── Recording where the reader has been ───────────────────────────────────
@@ -1489,7 +1698,7 @@ export const useTabStore = defineStore('tabs', () => {
   // be added here too - the dev assertion in persistTabs shouts if one is forgotten.
   const _persistedSnapshot = computed(() =>
     tabs.value
-      .filter(isPersistedTab)
+      .filter((t) => sharesTabList || isPersistedTab(t))
       .map((t) => WATCHED_FIELDS.map((f) => t[f])),
   )
   // accessOrder is included so a recency change (which changes neither the snapshot
@@ -1652,7 +1861,7 @@ export const useTabStore = defineStore('tabs', () => {
       return target
     }
 
-    const tab: Tab = { id: String(++nextId), ...partial }
+    const tab: Tab = { id: newTabId(), ...partial }
     // A new tab opens in the window the reader is working in, unless the caller named one.
     if (!('windowKey' in partial) && focusedWindow.value !== '') tab.windowKey = focusedWindow.value
     if (tab.windowKey === '') delete tab.windowKey
@@ -1732,7 +1941,7 @@ export const useTabStore = defineStore('tabs', () => {
       releasePdfCloseState(tab.id)
       disposeClosedTab(tab.id)
     }
-    const home: Tab = { id: String(++nextId), title: t('stores.tabTitle.home'), route: '/' }
+    const home: Tab = { id: newTabId(), title: t('stores.tabTitle.home'), route: '/' }
     if (windowKey !== '') home.windowKey = windowKey
     tabs.value = [...tabs.value.filter((t) => !closing.includes(t)), home]
     activeTabId.value = home.id
@@ -1895,7 +2104,7 @@ export const useTabStore = defineStore('tabs', () => {
     // The app's last tab, closed on its own: its window stays and shows a home tab (closing
     // the window is what quits the app). One change of the list, so the window never empties.
     if (!withWindow && windowKey !== '' && tabs.value.filter((t) => !t.splitOf).length === 1) {
-      const home: Tab = { id: String(++nextId), title: t('stores.tabTitle.home'), route: '/', windowKey }
+      const home: Tab = { id: newTabId(), title: t('stores.tabTitle.home'), route: '/', windowKey }
       if (pane) disposeClosedTab(pane.id)
       tabs.value = [home]
       activeByWindow.value = { ...activeByWindow.value, [windowKey]: home.id }
@@ -2168,7 +2377,7 @@ export const useTabStore = defineStore('tabs', () => {
     }
     // A moved tab arrives on its own, never as part of a pair (and drops the old model's `pane`).
     const { pane: _oldPane, windowKey: _theirWindow, ...moved } = withoutTransientFields(entry) as Tab & { pane?: unknown }
-    const tab: Tab = { ...moved, id: String(++nextId) }
+    const tab: Tab = { ...moved, id: newTabId() }
     // Into the window the reader is working in (never a main window that was closed).
     if (focusedWindow.value !== '') tab.windowKey = focusedWindow.value
     seedState(tab.id)
@@ -2237,9 +2446,6 @@ export const useTabStore = defineStore('tabs', () => {
         switchTab(existing.id)
         return
       }
-      // One hidden by single tab mode gives way, or there would be two when tabs are turned on again.
-      const hidden = tabs.value.find((t) => t.route === route && !t.splitOf)
-      if (hidden) closeTab(hidden.id)
     }
 
     // Replacing an empty home tab is never worth a new tab — there is nothing to lose.
@@ -2260,6 +2466,7 @@ export const useTabStore = defineStore('tabs', () => {
     extraWindowKeys,
     tabsIn,
     reachableTabs,
+    keepsTabForLater,
     activeIdIn,
     focusWindow,
     moveTabToWindow,
@@ -2320,7 +2527,11 @@ export const useTabStore = defineStore('tabs', () => {
     consumeFreshSearch,
     getLastReadPos,
     setLastReadPos,
-    getTabViewState,
+    // The panes of a shared list have one stored record a tab: this pane's own place comes first.
+    getTabViewState: (tabId: string) => {
+      const own = sharesTabList ? peekTabViewState(tabId) : null
+      return own ? Promise.resolve(own) : getTabViewState(tabId)
+    },
     setTabViewState: setTabViewStateTracked,
     getBookViewState,
     setBookViewState: setBookViewStateTracked,

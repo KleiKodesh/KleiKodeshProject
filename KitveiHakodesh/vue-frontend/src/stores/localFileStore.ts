@@ -707,7 +707,9 @@ export const useLocalFileStore = defineStore('localFile', () => {
       if (!res) {
         stopHbProgressPoll(tabId)
         _converting.delete(tabId)
-        if (keepTabOpenOnFailure) {
+        if (tabStore.keepsTabForLater(tabId)) {
+          tabStore.updateTabWithoutHistory(tabId, { localFileConverting: false, localFileLoadingType: undefined })
+        } else if (keepTabOpenOnFailure) {
           tabStore.updateTab(tabId, { route: '/', title: t('stores.tabTitle.home'), localFileConverting: false, localFileLoadingType: undefined })
         } else {
           tabStore.closeTab(tabId)
