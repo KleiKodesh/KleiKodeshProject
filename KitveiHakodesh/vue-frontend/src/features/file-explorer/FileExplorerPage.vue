@@ -19,7 +19,7 @@ import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import LocalFileSearchResultsList from '@/features/local-file-search/LocalFileSearchResultsList.vue'
 import { useLocalFileSearch, type LocalFileSearchResult } from '@/features/local-file-search/useLocalFileSearch'
-import { explorerHoldsOther, explorerDelete, explorerNewFolder, explorerPaste, explorerRename, explorerTransfer, explorerUndo, explorerVerb, explorerWatch } from '@/webview-host/fileExplorerApi'
+import { explorerHoldsOther, explorerDelete, explorerEntries, explorerNewFolder, explorerPaste, explorerRename, explorerTransfer, explorerUndo, explorerVerb, explorerWatch } from '@/webview-host/fileExplorerApi'
 import FileExplorerAddressBar from './FileExplorerAddressBar.vue'
 import FileExplorerItems from './FileExplorerItems.vue'
 import FileExplorerToolbar, { type FileCommand } from './FileExplorerToolbar.vue'
@@ -41,7 +41,7 @@ const { fileExplorerLastPath, fileExplorerTreeWidth, fileExplorerTreeOpen, fileE
 const tabId = pane.activeTabId
 const hostWindow = useHostWindow()
 
-const { path, entries, otherFiles, loading, error, crumbs, canBack, canForward, canUp, start, open, back, forward, up, refresh } = useFileExplorer({
+const { path, entries, otherFiles, loading, error, crumbs, canBack, canForward, canUp, start, open, back, forward, up, refresh, apply } = useFileExplorer({
   savedPath: pane.activeTab.explorerPath ?? fileExplorerLastPath.value,
   onPath: (folder) => {
     fileExplorerLastPath.value = folder
@@ -68,14 +68,15 @@ watch(path, async (folder) => {
   for (let version = 0; here(); ) {
     try {
       const now = await explorerWatch(folder, version, signal)
-      if (here() && version && now !== version) {
+      // Only what changed; the whole folder when that is not known.
+      if (here() && version && now.version !== version && (now.isWhole || !apply(folder, now.names ?? []))) {
         const began = performance.now()
         await refresh()
         // A folder that keeps changing (a download into thousands of files) is not read without a rest.
         const took = performance.now() - began
         if (took > 50) await new Promise((done) => setTimeout(done, Math.min(5000, took * 5)))
       }
-      version = now
+      version = now.version
     } catch (err) {
       if (!here()) return
       console.error('[file explorer] watching failed', folder, err)
@@ -122,6 +123,12 @@ function rest(itemPath: string) {
 }
 
 // ── Commands ─────────────────────────────────────────────────────────────────
+/** After a command: these names of the open folder as they are now. */
+async function reread(folder: string, names: string[]) {
+  if (path.value !== folder) return
+  if (!apply(folder, await explorerEntries(folder, names)) && path.value === folder) await refresh()
+}
+const nameOf = (of: string) => of.slice(of.lastIndexOf('\\') + 1)
 const inFolder = computed(() => !!path.value && !error.value && !searching.value)
 const renaming = ref<string | null>(null)
 /** Asked first, for files not shown here: the delete, or the undo that deletes. */
@@ -143,8 +150,9 @@ async function askDelete(paths: string[], known: ExplorerItem[], forGood = false
 }
 async function remove(paths: string[], forGood: boolean) {
   try {
+    const folder = path.value
     await explorerDelete(paths, forGood)
-    await refresh()
+    await reread(folder, paths.filter((of) => samePath(parentOf(of), folder)).map(nameOf))
   } catch (err) { reportFailure(err) }
 }
 function confirmDelete() {
@@ -179,7 +187,8 @@ function run(command: FileCommand) {
 }
 async function rename(item: ExplorerItem, name: string) {
   try {
-    if (await explorerRename(item.path, name)) await refresh()
+    const folder = path.value
+    if (await explorerRename(item.path, name)) await reread(folder, [item.name, name])
   } catch (err) { reportFailure(err) }
 }
 function endRename() {
@@ -191,7 +200,7 @@ async function newFolder() {
   try {
     const made = await explorerNewFolder(folder, t('fileExplorer.newFolderName'))
     if (!made || path.value !== folder) return
-    await refresh()
+    await reread(folder, [nameOf(made)])
     const index = shown.value.findIndex((item) => samePath(item.path, made))
     if (index < 0) return
     selection.only(index)

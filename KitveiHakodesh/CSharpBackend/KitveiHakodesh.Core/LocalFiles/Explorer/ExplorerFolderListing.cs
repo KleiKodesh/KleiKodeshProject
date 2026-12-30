@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace KitveiHakodesh.Core.LocalFiles.Explorer;
@@ -14,6 +15,18 @@ public sealed class ExplorerEntry
     /// <summary>Last modified, Unix milliseconds.</summary>
     public long ModifiedMs { get; set; }
     public string TypeName { get; set; } = "";
+}
+
+/// <summary>What became of one name in a folder.</summary>
+public sealed class ExplorerChanged
+{
+    public string Name { get; set; } = "";
+    /// <summary>The item as it is now; null: it is not shown (gone, hidden, or <see cref="IsOther"/>).</summary>
+    public ExplorerEntry? Entry { get; set; }
+    /// <summary>A file the app cannot open: counted, not listed.</summary>
+    public bool IsOther { get; set; }
+    /// <summary>It came, went or was renamed; false: only what is in it changed.</summary>
+    public bool CameOrWent { get; set; }
 }
 
 public sealed class ExplorerListing
@@ -48,14 +61,9 @@ public static unsafe class ExplorerFolderListing
             }
             foreach (var entry in directory.EnumerateFileSystemInfos())
             {
-                if ((entry.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
-                if (entry is FileInfo file)
-                {
-                    if (!Opens(file)) { result.OtherFiles++; continue; }
-                    result.Entries.Add(new ExplorerEntry { Name = file.Name, Size = file.Length, ModifiedMs = Ms(file), TypeName = ShellFileInfo.TypeName(file.Extension, false) });
-                }
-                else if (!IsLeftOut(entry.FullName))
-                    result.Entries.Add(new ExplorerEntry { Name = entry.Name, IsFolder = true, ModifiedMs = Ms(entry), TypeName = ShellFileInfo.TypeName("", true) });
+                var shown = Shown(entry, out bool isOther);
+                if (shown != null) result.Entries.Add(shown);
+                else if (isOther) result.OtherFiles++;
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException) { result.Error = "noAccess"; }
@@ -65,6 +73,38 @@ public static unsafe class ExplorerFolderListing
         catch (NotSupportedException) { result.Error = "notFound"; }
         result.Entries.Sort((a, b) => a.IsFolder != b.IsFolder ? (a.IsFolder ? -1 : 1) : Compare(a.Name, b.Name));
         return result;
+    }
+
+    /// <summary>The entry as the page shows it, or null when it does not.</summary>
+    private static ExplorerEntry? Shown(FileSystemInfo entry, out bool isOther)
+    {
+        isOther = false;
+        if ((entry.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) return null;
+        if (entry is FileInfo file)
+        {
+            if (!Opens(file)) { isOther = true; return null; }
+            return new ExplorerEntry { Name = file.Name, Size = file.Length, ModifiedMs = Ms(file), TypeName = ShellFileInfo.TypeName(file.Extension, false) };
+        }
+        return IsLeftOut(entry.FullName) ? null : new ExplorerEntry { Name = entry.Name, IsFolder = true, ModifiedMs = Ms(entry), TypeName = ShellFileInfo.TypeName("", true) };
+    }
+
+    /// <summary>These names in the folder as they are now: only they are read.</summary>
+    public static List<ExplorerChanged> Now(string folder, IEnumerable<KeyValuePair<string, bool>> names)
+    {
+        var now = new List<ExplorerChanged>();
+        foreach (var (name, cameOrWent) in names.Select(n => (n.Key, n.Value)))
+        {
+            var changed = new ExplorerChanged { Name = name, CameOrWent = cameOrWent };
+            try
+            {
+                string path = Path.Combine(folder, name);
+                FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+                if (entry.Exists) { changed.Entry = Shown(entry, out bool isOther); changed.IsOther = isOther; }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // gone, or going, while it is read
+            now.Add(changed);
+        }
+        return now;
     }
 
     private static long Ms(FileSystemInfo entry) => new DateTimeOffset(entry.LastWriteTimeUtc).ToUnixTimeMilliseconds();

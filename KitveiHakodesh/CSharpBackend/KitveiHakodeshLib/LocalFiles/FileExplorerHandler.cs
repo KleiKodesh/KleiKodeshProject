@@ -44,7 +44,8 @@ namespace KitveiHakodeshLib.LocalFile
                         var answer = await ExplorerActions.Do(request).ConfigureAwait(false);
                         return new
                         {
-                            ok = answer.Ok, text = answer.Text, menuId = answer.MenuId, version = answer.Version,
+                            ok = answer.Ok, text = answer.Text, menuId = answer.MenuId, version = answer.Version, isWhole = answer.IsWhole,
+                            names = answer.Names.Select(n => new { name = n.Name, isOther = n.IsOther, cameOrWent = n.CameOrWent, entry = n.Entry == null ? null : Shape(n.Entry) }),
                             items = answer.Items.Select(i => new { id = i.Id, label = i.Label, verb = i.Verb, iconPng = i.IconPng, separator = i.Separator, disabled = i.Disabled, @checked = i.Checked, isDefault = i.IsDefault, hasSubmenu = i.HasSubmenu, submenuKey = i.SubmenuKey }),
                         };
                     });
@@ -57,9 +58,11 @@ namespace KitveiHakodeshLib.LocalFile
 
         private static int Number(JsonElement root, string name) => root.TryGetProperty(name, out var value) && value.TryGetInt32(out int number) ? number : 0;
 
+        private static object Shape(ExplorerEntry e) => new { name = e.Name, isFolder = e.IsFolder, size = e.Size, modifiedMs = e.ModifiedMs, typeName = e.TypeName };
+
         private static object Shape(ExplorerListing listing) => new
         {
-            entries = listing.Entries.Select(e => new { name = e.Name, isFolder = e.IsFolder, size = e.Size, modifiedMs = e.ModifiedMs, typeName = e.TypeName }),
+            entries = listing.Entries.Select(Shape),
             otherFiles = listing.OtherFiles,
             error = listing.Error,
         };

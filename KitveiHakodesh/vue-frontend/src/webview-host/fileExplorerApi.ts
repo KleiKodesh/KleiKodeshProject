@@ -64,7 +64,10 @@ export interface ShellMenuItem {
   submenuKey: number
 }
 
-interface Answer { ok: boolean; text?: string | null; menuId: number; version: number; items: ShellMenuItem[] }
+/** What became of one name in a folder: `entry` as it is now, none when it is not shown (gone, hidden, `isOther`: a file the app cannot open). */
+export interface ExplorerChanged { name: string; entry?: ExplorerEntry | null; isOther: boolean; /** It came, went or was renamed; else only what is in it changed. */ cameOrWent: boolean }
+
+interface Answer { ok: boolean; text?: string | null; menuId: number; version: number; items: ShellMenuItem[]; isWhole: boolean; names?: ExplorerChanged[] }
 interface Asked { kind: string; folder?: string; paths?: string[]; text?: string; menuId?: number; id?: number; flag?: boolean }
 
 const act = (asked: Asked, signal?: AbortSignal) => desktopOp<Answer>('explorerDo', { folder: '', paths: [], text: '', menuId: 0, id: 0, flag: false, ...asked }, signal, { background: asked.kind === 'watch' })
@@ -88,7 +91,9 @@ export const explorerUndo = async (redo: boolean, sure = false) => ((await act({
 /** A folder among these holds files the page does not show. */
 export const explorerHoldsOther = async (paths: string[]) => (await act({ kind: 'holdsOther', paths })).text as 'yes' | 'no' | 'unknown'
 /**
- * The folder's version: at once when it is not `known`, else after a change or 20 seconds. `signal` when the folder is left: a waiting
+ * The folder's version and the names that changed since `known` (`isWhole`: not known which, read it all): at once when it is not `known`, else after a change or 20 seconds. `signal` when the folder is left: a waiting
  * question holds one of the browser's few connections, and those of folders left behind held up every other request.
  */
-export const explorerWatch = async (folder: string, known: number, signal: AbortSignal) => (await act({ kind: 'watch', folder, id: known }, signal)).version
+export const explorerWatch = async (folder: string, known: number, signal: AbortSignal) => act({ kind: 'watch', folder, id: known }, signal)
+/** These names in the folder, as they are now. */
+export const explorerEntries = async (folder: string, names: string[]) => (await act({ kind: 'entries', folder, paths: names })).names ?? []

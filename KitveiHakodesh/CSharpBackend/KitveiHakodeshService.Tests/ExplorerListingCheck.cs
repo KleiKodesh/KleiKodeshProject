@@ -108,6 +108,17 @@ internal static class ExplorerListingCheck
             Check(Do("paste", elsewhere).Text == "nothing", "cut files are pasted once");
         }
         else Console.WriteLine("  SKIP paste (CI only)");
+        {
+            int from = Do("watch", dir).Version;
+            File.WriteAllText(In("came.pdf"), "xyz"); File.Move(In("u2.txt"), In("u2b.txt")); File.WriteAllText(In("song.mp3"), "x");
+            Thread.Sleep(700);
+            var told = Do("watch", dir, id: from);
+            ExplorerChanged? Named(string name) => told.Names.Find(n => n.Name == name);
+            Check(!told.IsWhole && told.Version != from && Named("came.pdf") is { Entry.Size: 3, CameOrWent: true } && Named("u2.txt") is { Entry: null, CameOrWent: true }
+                && Named("u2b.txt")?.Entry != null && Named("song.mp3") is { Entry: null, IsOther: true } && Named("u1.txt") == null, "only the names that changed are told, as they are now");
+            Check(Do("watch", dir, id: from - 1000).IsWhole, "a page that knows an older watch reads it all");
+            File.Move(In("u2b.txt"), In("u2.txt")); File.Delete(In("came.pdf")); File.Delete(In("song.mp3"));
+        }
         Do("newFolder", dir, "filled"); File.WriteAllText(In("filled", "x.mp3"), "x");
         Check(Do("undo", "").Text == "holdsOther" && Directory.Exists(In("filled")), "undo of a folder that since got a file not shown asks first");
         Check(Do("undo", "", flag: true).Ok && !Directory.Exists(In("filled")) && Do("redo", "").Ok && File.Exists(In("filled", "x.mp3")), "and does it when told; redo brings it back whole");

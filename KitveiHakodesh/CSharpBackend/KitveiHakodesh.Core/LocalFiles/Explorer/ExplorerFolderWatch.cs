@@ -6,20 +6,39 @@ using System.Threading.Tasks;
 
 namespace KitveiHakodesh.Core.LocalFiles.Explorer;
 
-/// <summary>Tells the page that the open folder changed. The page asks and the answer waits for a change; the watching goes on for a moment
+public sealed class ExplorerFolderChange
+{
+    public int Version;
+    /// <summary>What changed is not known: read the folder.</summary>
+    public bool IsWhole;
+    public List<ExplorerChanged> Names = new();
+}
+
+/// <summary>Tells the page that the open folder changed, and which names in it. The page asks and the answer waits for a change; the watching goes on for a moment
 /// between two questions, so nothing is missed. A folder nobody asks about is let go: while it is watched, Windows can neither rename or
 /// delete a folder above it nor eject its drive.</summary>
 public static class ExplorerFolderWatch
 {
+    /// <summary>More names than this at once: the folder is read whole.</summary>
+    private const int NamesKept = 200;
     private const int WaitMs = 20_000, SettleMs = 250, KeepMs = 3_000;
 
     private sealed class Watched
     {
         public FileSystemWatcher? Watcher;
         public int Version, Waiting;
+        /// <summary>For a page that knows an older version than this, which names changed is not known.</summary>
+        public int KnownSince;
+        public readonly Dictionary<string, (int Version, bool CameOrWent)> Names = new(StringComparer.OrdinalIgnoreCase);
         public DateTime Asked;
         public TaskCompletionSource<bool> Changed = New();
         public static TaskCompletionSource<bool> New() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Bump(string? name, bool cameOrWent)
+        {
+            Bump();
+            if (string.IsNullOrEmpty(name) || Names.Count >= NamesKept && !Names.ContainsKey(name!)) { Names.Clear(); KnownSince = Version; }
+            else Names[name!] = (Version, cameOrWent || Names.TryGetValue(name!, out var before) && before.CameOrWent);
+        }
         public void Bump() { Version = ++_lastVersion; Changed.TrySetResult(true); Changed = New(); }
     }
 
@@ -28,9 +47,9 @@ public static class ExplorerFolderWatch
 
     /// <summary>The folder's version: at once when it is not <paramref name="known"/> (0 = the first question), else after a change or 20 seconds.
     /// Never on the caller's thread: a network folder that is off can hold up its opening.</summary>
-    public static Task<int> Next(string folder, int known) => Task.Run(() => Wait(folder, known));
+    public static Task<ExplorerFolderChange> Next(string folder, int known) => Task.Run(() => Wait(folder, known));
 
-    private static async Task<int> Wait(string folder, int known)
+    private static async Task<ExplorerFolderChange> Wait(string folder, int known)
     {
         Watched? watched;
         lock (Folders) Folders.TryGetValue(folder, out watched);
@@ -48,7 +67,16 @@ public static class ExplorerFolderWatch
         try
         {
             if (!change.IsCompleted && await Task.WhenAny(change, Task.Delay(WaitMs)).ConfigureAwait(false) == change) await Task.Delay(SettleMs).ConfigureAwait(false);   // a copy of many files: once
-            lock (Folders) return watched.Version;
+            var answer = new ExplorerFolderChange();
+            var names = new List<KeyValuePair<string, bool>>();
+            lock (Folders)
+            {
+                answer.Version = watched.Version;
+                answer.IsWhole = known < watched.KnownSince;
+                if (!answer.IsWhole) foreach (var name in watched.Names) if (name.Value.Version > known) names.Add(new(name.Key, name.Value.CameOrWent));
+            }
+            answer.Names = ExplorerFolderListing.Now(folder, names);
+            return answer;
         }
         finally
         {
@@ -87,16 +115,16 @@ public static class ExplorerFolderWatch
     private static Watched Start(string folder)
     {
         var watched = new Watched();
-        void Bump() { lock (Folders) watched.Bump(); }
-        lock (Folders) watched.Version = ++_lastVersion;
+        void Bump(string? name, bool cameOrWent) { lock (Folders) watched.Bump(name, cameOrWent); }
+        lock (Folders) watched.Version = watched.KnownSince = ++_lastVersion;
         try
         {
             var watcher = new FileSystemWatcher(folder) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
-            watcher.Created += (_, _) => Bump();
-            watcher.Deleted += (_, _) => Bump();
-            watcher.Renamed += (_, _) => Bump();
-            watcher.Changed += (_, _) => Bump();
-            watcher.Error += (_, _) => Bump();
+            watcher.Created += (_, e) => Bump(e.Name, true);
+            watcher.Deleted += (_, e) => Bump(e.Name, true);
+            watcher.Renamed += (_, e) => { Bump(e.OldName, true); Bump(e.Name, true); };
+            watcher.Changed += (_, e) => Bump(e.Name, false);
+            watcher.Error += (_, _) => Bump(null, true);
             watcher.EnableRaisingEvents = true;
             watched.Watcher = watcher;
         }

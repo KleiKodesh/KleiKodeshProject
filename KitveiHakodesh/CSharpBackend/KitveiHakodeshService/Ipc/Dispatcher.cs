@@ -565,7 +565,7 @@ public sealed class Dispatcher(
                     var listing = await ExplorerOperations.List(MsgPack.De<ExplorerPathArgs>(req.Args).Path ?? "");
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerListResult
                     {
-                        Entries = listing.Entries.ConvertAll(e => new ExplorerEntryResult { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, TypeName = e.TypeName }),
+                        Entries = listing.Entries.ConvertAll(ExplorerEntryResult.Of),
                         OtherFiles = listing.OtherFiles,
                         Error = listing.Error,
                     }));
@@ -583,7 +583,8 @@ public sealed class Dispatcher(
                     var answer = await ExplorerActions.Do(new ExplorerAction { Kind = a.Kind ?? "", Folder = a.Folder ?? "", Paths = a.Paths ?? [], Text = a.Text ?? "", MenuId = a.MenuId, Id = a.Id, Flag = a.Flag });
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerDoResult
                     {
-                        Ok = answer.Ok, Text = answer.Text, MenuId = answer.MenuId, Version = answer.Version,
+                        Ok = answer.Ok, Text = answer.Text, MenuId = answer.MenuId, Version = answer.Version, IsWhole = answer.IsWhole,
+                        Names = answer.Names.ConvertAll(n => new ExplorerChangedResult { Name = n.Name, IsOther = n.IsOther, CameOrWent = n.CameOrWent, Entry = n.Entry == null ? null : ExplorerEntryResult.Of(n.Entry) }),
                         Items = answer.Items.ConvertAll(i => new ExplorerMenuItemResult { Id = i.Id, Label = i.Label, Verb = i.Verb, IconPng = i.IconPng, Separator = i.Separator, Disabled = i.Disabled, Checked = i.Checked, IsDefault = i.IsDefault, HasSubmenu = i.HasSubmenu, SubmenuKey = i.SubmenuKey }),
                     }));
                 }

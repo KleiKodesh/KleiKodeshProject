@@ -164,6 +164,7 @@ public sealed class ExplorerEntryResult
     public long Size { get; set; }
     public long ModifiedMs { get; set; }
     public string TypeName { get; set; } = "";
+    public static ExplorerEntryResult Of(global::KitveiHakodesh.Core.LocalFiles.Explorer.ExplorerEntry e) => new() { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, TypeName = e.TypeName };
 }
 
 /// <summary>Result of <c>explorerPlaces</c>: quick access folders and drives.</summary>
@@ -214,6 +215,18 @@ public sealed class ExplorerDoResult
     public int MenuId { get; set; }
     public int Version { get; set; }
     public List<ExplorerMenuItemResult> Items { get; set; } = [];
+    public bool IsWhole { get; set; }
+    public List<ExplorerChangedResult> Names { get; set; } = [];
+}
+
+/// <summary>What became of one name in a watched folder (Core ExplorerChanged).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerChangedResult
+{
+    public string Name { get; set; } = "";
+    public ExplorerEntryResult? Entry { get; set; }
+    public bool IsOther { get; set; }
+    public bool CameOrWent { get; set; }
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

@@ -10,7 +10,7 @@ namespace KitveiHakodesh.Core.LocalFiles.Explorer;
 
 public sealed class ExplorerAction
 {
-    /// <summary>menuOpen, menuSub, menuRun, verb, rename, newFolder, transfer, paste, delete, undo, redo, holdsOther, watch.</summary>
+    /// <summary>menuOpen, menuSub, menuRun, verb, rename, newFolder, transfer, paste, delete, undo, redo, holdsOther, watch, entries.</summary>
     public string Kind = "";
     public string Folder = "";
     /// <summary>The items chosen; none = the folder itself.</summary>
@@ -27,8 +27,10 @@ public sealed class ExplorerAnswer
     public bool Ok;
     public string? Text;
     public int MenuId;
-    /// <summary>watch: the folder's version.</summary>
+    /// <summary>watch: the folder's version, and whether all of it is to be read. watch, entries: the names that changed.</summary>
     public int Version;
+    public bool IsWhole;
+    public List<ExplorerChanged> Names = new();
     public List<ShellMenuItem> Items = new();
 }
 
@@ -112,7 +114,13 @@ public static class ExplorerActions
                 return new ExplorerAnswer { Ok = left.Length == 0, Text = left };
             }
             case "holdsOther": return new ExplorerAnswer { Ok = true, Text = await Task.Run(() => ExplorerFileOperations.HoldsOtherFiles(a.Paths, HoldsLimitMs)).ConfigureAwait(false) };
-            case "watch": return new ExplorerAnswer { Ok = true, Version = await ExplorerFolderWatch.Next(a.Folder, a.Id).ConfigureAwait(false) };
+            case "watch":
+            {
+                var change = await ExplorerFolderWatch.Next(a.Folder, a.Id).ConfigureAwait(false);
+                return new ExplorerAnswer { Ok = true, Version = change.Version, IsWhole = change.IsWhole, Names = change.Names };
+            }
+            // Paths: names in the folder.
+            case "entries": return new ExplorerAnswer { Ok = true, Names = await Task.Run(() => ExplorerFolderListing.Now(a.Folder, a.Paths.Select(name => new KeyValuePair<string, bool>(name, true)))).ConfigureAwait(false) };
             default: throw new ArgumentException("unknown file explorer action: " + a.Kind);
         }
     }

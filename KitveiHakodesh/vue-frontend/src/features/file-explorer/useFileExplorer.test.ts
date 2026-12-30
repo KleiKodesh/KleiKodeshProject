@@ -73,6 +73,27 @@ describe('useFileExplorer', () => {
     await alone.start()
     expect([alone.path.value, alone.canBack.value]).toEqual(['D:\\', false])
   })
+  it('only what changed is put into the list', async () => {
+    const e = explorer()
+    disk.folders['D:\\n'] = ['2', '10']
+    await e.open('D:\\n')
+    const kept = e.entries.value[1]
+    const now = (name: string, isFolder = true, size = 0) => ({ name, isFolder, size, modifiedMs: 1, typeName: 'File folder' })
+    const change = (name: string, entry: ReturnType<typeof now> | null, isOther = false, cameOrWent = true) => ({ name, entry, isOther, cameOrWent })
+    const names = () => e.entries.value.map((i) => i.name).join(',')
+    expect(e.apply('D:\\n', [change('3', now('3')), change('1.pdf', now('1.pdf', false)), change('2', null)])).toBe(true)
+    expect(names()).toBe('3,10,1.pdf')
+    expect(e.entries.value[1]).toBe(kept)
+    expect(e.apply('D:\\n', [change('1.pdf', null), change('4.pdf', now('4.pdf', false))]) && names()).toBe('3,10,4.pdf')
+    expect(e.apply('D:\\n', [change('4.pdf', now('4.pdf', false, 7), false, false)]) && e.entries.value[2]!.size).toBe(7)
+    const before = e.entries.value
+    expect(e.apply('D:\\n', [change('4.pdf', now('4.pdf', false, 7), false, false), change('x.tmp', null, true, false)])).toBe(true)
+    expect(e.entries.value).toBe(before)
+    expect(e.apply('D:\\n', [change('2', null)])).toBe(true)   // taken out above: told twice
+    // The count of the files not shown changed, or another folder: read again.
+    expect(e.apply('D:\\n', [change('x.mp3', null, true)])).toBe(false)
+    expect(e.apply('D:\\A', [])).toBe(false)
+  })
   it('back, forward and up', async () => {
     const e = explorer()
     await e.open('D:\\A'); await e.open('D:\\B')
