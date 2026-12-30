@@ -74,7 +74,7 @@ internal static class UserSpaceSearchCheck
     /// <summary>The folder search's scope: a searched folder inside a skipped one is listed, a skip inside it or equal to it holds.</summary>
     private static void CheckNestedScope()
     {
-        string outer = Path.Combine(AppContext.BaseDirectory, "scope-check-" + Guid.NewGuid().ToString("N"));
+        string outer = Path.Combine(Path.GetTempPath(), "scope-check-" + Guid.NewGuid().ToString("N"));
         string between = Path.Combine(outer, "x"), inner = Path.Combine(between, "i"), left = Path.Combine(inner, "no");
         try
         {

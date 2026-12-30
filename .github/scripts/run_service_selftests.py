@@ -29,6 +29,7 @@ SELFTESTS = [
     ('--otzaria-notes-selftest', [], 'otzaria notes selftest: PASS'),
     ('--found-libraries-selftest', [], 'found libraries selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
+    ('--userspace-selftest', [], 'USERSPACE: PASS'),
     ('--shared-data-selftest', [], 'ok   streams end with the service'),
     ('--line-phrase-selftest', ['KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json'], r'  PASS .*'),
     ('--semantic-catalog-parity', [], r'catalog parity: \d+ good, \d+ refused, 0 failures'),
