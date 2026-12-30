@@ -124,6 +124,8 @@ const KEYS = {
   SETTINGS_FILE_EXPLORER_LAST_PATH: 'fileExplorer.lastPath',
   SETTINGS_FILE_EXPLORER_TREE_WIDTH: 'fileExplorer.treeWidth',
   SETTINGS_FILE_EXPLORER_TREE_OPEN: 'fileExplorer.treeOpen',
+  SETTINGS_FILE_EXPLORER_VIEW: 'fileExplorer.view',
+  SETTINGS_FILE_EXPLORER_PREVIEW_OPEN: 'fileExplorer.previewOpen',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
@@ -176,6 +178,8 @@ import { logged } from '@/utils/errorLog'
  */
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
 export type KeepScreenOnUnit = 'minutes' | 'hours'
+/** The file explorer page's views, Explorer's own. */
+export type FileExplorerView = 'details' | 'list' | 'tiles' | 'medium' | 'large'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one
@@ -280,6 +284,7 @@ const DEFAULTS = {
   // The UserSpace page's own view, never linked to the catalog's. Cards by default, like the catalog and home.
   userSpaceView: 'cards' as BooksView,
   fileExplorerTreeWidth: 220,
+  fileExplorerView: 'details' as FileExplorerView,
   homeView: 'cards' as HomeView,
   // The Websites page's own view, never linked to home's.
   websitesView: 'cards' as HomeView,
@@ -607,6 +612,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const fileExplorerLastPath = ref('')
   const fileExplorerTreeWidth = ref(DEFAULTS.fileExplorerTreeWidth)
   const fileExplorerTreeOpen = ref(true)
+  const fileExplorerView = ref<FileExplorerView>(DEFAULTS.fileExplorerView)
+  const fileExplorerPreviewOpen = ref(false)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
   const websitesView = ref<HomeView>(DEFAULTS.websitesView)
@@ -917,6 +924,8 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH), fileExplorerLastPath)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH), fileExplorerTreeWidth)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN), fileExplorerTreeOpen)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_VIEW), fileExplorerView)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN), fileExplorerPreviewOpen)
     const storedHomeView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_HOME_VIEW))
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
     const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
@@ -1041,6 +1050,8 @@ export const useSettingsStore = defineStore('settings', () => {
   persistInWorkspace(fileExplorerLastPath, KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH)
   persistInWorkspace(fileExplorerTreeWidth, KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH)
   persistInWorkspace(fileExplorerTreeOpen, KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN)
+  persistInWorkspace(fileExplorerView, KEYS.SETTINGS_FILE_EXPLORER_VIEW)
+  persistInWorkspace(fileExplorerPreviewOpen, KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN)
   persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
   persistInWorkspace(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
@@ -1276,6 +1287,8 @@ export const useSettingsStore = defineStore('settings', () => {
     fileExplorerLastPath.value = ''
     fileExplorerTreeWidth.value = DEFAULTS.fileExplorerTreeWidth
     fileExplorerTreeOpen.value = true
+    fileExplorerView.value = DEFAULTS.fileExplorerView
+    fileExplorerPreviewOpen.value = false
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
     applyCSSVariables()
@@ -1340,6 +1353,8 @@ export const useSettingsStore = defineStore('settings', () => {
     fileExplorerLastPath,
     fileExplorerTreeWidth,
     fileExplorerTreeOpen,
+    fileExplorerView,
+    fileExplorerPreviewOpen,
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,

@@ -32,11 +32,30 @@ namespace KitveiHakodeshLib.LocalFile
                     int pixels = root.TryGetProperty("pixels", out var size) && size.TryGetInt32(out int asked) ? asked : 16;
                     Answer(id, async () => { var icon = await ExplorerOperations.Icon(path, isFolder, pixels).ConfigureAwait(false); return new { key = icon.Key, png = icon.Png }; });
                     return true;
+                case "explorerDo":
+                    var asked = new ExplorerAction
+                    {
+                        Kind = Text(root, "kind"), Folder = Text(root, "folder"), Text = Text(root, "text"), MenuId = Number(root, "menuId"), Id = Number(root, "id"),
+                        Flag = root.TryGetProperty("flag", out var flag) && flag.ValueKind == JsonValueKind.True,
+                        Paths = root.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Array ? paths.EnumerateArray().Select(p => p.GetString()).ToList() : new System.Collections.Generic.List<string>(),
+                    };
+                    Answer(id, async () =>
+                    {
+                        var answer = await ExplorerActions.Do(asked).ConfigureAwait(false);
+                        return new
+                        {
+                            ok = answer.Ok, text = answer.Text, menuId = answer.MenuId, version = answer.Version,
+                            items = answer.Items.Select(i => new { id = i.Id, label = i.Label, verb = i.Verb, iconPng = i.IconPng, separator = i.Separator, disabled = i.Disabled, @checked = i.Checked, isDefault = i.IsDefault, hasSubmenu = i.HasSubmenu, submenuKey = i.SubmenuKey }),
+                        };
+                    });
+                    return true;
                 default: return false;
             }
         }
 
         private static string Text(JsonElement root, string name) => root.TryGetProperty(name, out var value) ? value.GetString() ?? "" : "";
+
+        private static int Number(JsonElement root, string name) => root.TryGetProperty(name, out var value) && value.TryGetInt32(out int number) ? number : 0;
 
         private static object Shape(ExplorerListing listing) => new
         {

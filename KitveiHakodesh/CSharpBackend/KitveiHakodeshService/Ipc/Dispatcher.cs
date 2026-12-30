@@ -577,6 +577,16 @@ public sealed class Dispatcher(
                     }));
                 case "explorerNearest":
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerPathArgs { Path = await ExplorerOperations.Nearest(MsgPack.De<ExplorerPathArgs>(req.Args).Path ?? "") }));
+                case "explorerDo":
+                {
+                    var a = MsgPack.De<ExplorerDoArgs>(req.Args);
+                    var answer = await ExplorerActions.Do(new ExplorerAction { Kind = a.Kind ?? "", Folder = a.Folder ?? "", Paths = a.Paths ?? [], Text = a.Text ?? "", MenuId = a.MenuId, Id = a.Id, Flag = a.Flag });
+                    return RpcResponse.Ok(MsgPack.Ser(new ExplorerDoResult
+                    {
+                        Ok = answer.Ok, Text = answer.Text, MenuId = answer.MenuId, Version = answer.Version,
+                        Items = answer.Items.ConvertAll(i => new ExplorerMenuItemResult { Id = i.Id, Label = i.Label, Verb = i.Verb, IconPng = i.IconPng, Separator = i.Separator, Disabled = i.Disabled, Checked = i.Checked, IsDefault = i.IsDefault, HasSubmenu = i.HasSubmenu, SubmenuKey = i.SubmenuKey }),
+                    }));
+                }
                 case "explorerIcon":
                 {
                     var a = MsgPack.De<ExplorerIconArgs>(req.Args);

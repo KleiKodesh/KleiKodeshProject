@@ -9,7 +9,7 @@ import type { PaneNavigation } from './usePaneNavigation'
  */
 export async function openLocalFileInTab(
   pane: PaneNavigation,
-  file: { path: string; name: string; title?: string },
+  file: { path: string; name: string; title?: string; isOtzariaAddin?: boolean },
   openInNewTab = false,
 ): Promise<void> {
   const tabStore = useTabStore()
@@ -41,6 +41,6 @@ export async function openLocalFileInTab(
     localFileName: file.name,
     localFilePath: file.path,
     localFileVirtualUrl: restored.url,
-    isOtzariaAddin: false,
+    isOtzariaAddin: !!file.isOtzariaAddin,
   })
 }

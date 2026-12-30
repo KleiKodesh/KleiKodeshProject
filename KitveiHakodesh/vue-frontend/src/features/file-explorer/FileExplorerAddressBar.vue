@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import {
   IconArrowRight20Regular, IconArrowLeft20Regular, IconArrowUp20Regular, IconArrowClockwise20Regular,
   IconChevronLeft16Regular, IconDesktop20Regular,
@@ -18,8 +18,6 @@ const emit = defineEmits<{ back: []; forward: []; up: []; refresh: []; open: [st
 const editing = ref(false)
 const typed = ref('')
 const field = ref<HTMLInputElement | null>(null)
-// A narrow bar keeps the last steps, as Explorer does; the first of them gives way.
-const shownCrumbs = computed(() => props.crumbs)
 
 function edit() {
   typed.value = props.path
@@ -66,7 +64,7 @@ defineExpose({ edit })
           <IconDesktop20Regular /><span v-if="!crumbs.length">{{ $t('fileExplorer.thisPc') }}</span>
         </button>
         <div class="crumbs" @click.self="edit">
-          <template v-for="crumb in shownCrumbs" :key="crumb.path">
+          <template v-for="crumb in crumbs" :key="crumb.path">
             <IconChevronLeft16Regular class="separator" />
             <button class="crumb" :title="crumb.path" @click="emit('open', crumb.path)"><bdi>{{ crumb.name }}</bdi></button>
           </template>
@@ -81,16 +79,18 @@ defineExpose({ edit })
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 48px;
-  padding: 0 8px;
+  box-sizing: content-box;
+  height: var(--toolbar-horizontal-height);
+  padding: var(--toolbar-horizontal-padding);
   flex-shrink: 0;
+  background: var(--bg-toolbar);
 }
 .nav-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 32px;
+  width: var(--toolbar-button-size);
+  height: var(--toolbar-button-size);
   flex-shrink: 0;
   border-radius: 4px;
   color: var(--text-primary);
@@ -106,7 +106,7 @@ defineExpose({ edit })
   align-items: center;
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 24px;
   margin-inline-start: 6px;
   padding: 0 4px;
   border-radius: 4px;
@@ -126,7 +126,7 @@ defineExpose({ edit })
   outline: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: 12px;
 }
 .crumbs {
   display: flex;
@@ -141,10 +141,10 @@ defineExpose({ edit })
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 26px;
+  height: 22px;
   padding: 0 6px;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 12px;
   white-space: nowrap;
   color: var(--text-primary);
 }

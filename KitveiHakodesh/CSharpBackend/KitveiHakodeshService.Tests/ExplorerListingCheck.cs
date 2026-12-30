@@ -57,7 +57,27 @@ internal static class ExplorerListingCheck
 
         Check(ShellFileInfo.IsOurProgram("C:\\x\\\u05DB\u05EA\u05D1\u05D9 \u05D4\u05E7\u05D5\u05D3\u05E9.exe") && !ShellFileInfo.IsOurProgram("C:\\x\\Acrobat.exe"), "our own program is known");
 
-        Directory.Delete(dir, true);
+        // Doing: on this folder only.
+        ExplorerAnswer Do(string kind, string folder, string text = "", int id = 0, bool flag = false, params string[] paths) =>
+            ExplorerActions.Do(new ExplorerAction { Kind = kind, Folder = folder, Text = text, Id = id, Flag = flag, Paths = paths.ToList() }).GetAwaiter().GetResult();
+        string In(params string[] names) => Path.Combine(new[] { dir }.Concat(names).ToArray());
+        int version = Do("watch", dir).Version;
+        var waiting = Task.Run(() => Do("watch", dir, id: version).Version);
+        Check(Do("newFolder", dir, "new").Text == In("new") && Directory.Exists(In("new")), "new folder");
+        Check(waiting.GetAwaiter().GetResult() > version, "the page is told of the change");
+        Check(Do("newFolder", dir, "new").Text == In("new (2)"), "a taken name gets a number");
+        Check(Do("rename", dir, "c & d.pdf", paths: In("b.pdf")).Ok && File.Exists(In("c & d.pdf")) && !File.Exists(In("b.pdf")), "rename");
+        Check(Do("transfer", In("new"), flag: true, paths: In("a.pdf")).Ok && File.Exists(In("a.pdf")) && File.Exists(In("new", "a.pdf")), "copy into a folder");
+        Check(Do("transfer", In("new"), paths: In("c & d.pdf")).Ok && !File.Exists(In("c & d.pdf")) && File.Exists(In("new", "c & d.pdf")), "move into a folder");
+        Check(Do("holdsOther", dir, paths: In("new")).Text == "no", "a folder with nothing hidden from the page");
+        Directory.CreateDirectory(In("new", "deep")); File.WriteAllText(In("new", "deep", "x.mp3"), "x");
+        Check(Do("holdsOther", dir, paths: In("new")).Text == "yes", "a file the page does not show, deep inside");
+        var menu = Do("menuOpen", dir, paths: In("a.pdf"));
+        Check(menu.MenuId > 0 && menu.Items.Any(i => i.Verb == "copy"), "menu for the page");
+        Check(Do("verb", dir, "link", paths: In("a.pdf")).Ok && Directory.GetFiles(dir, "*.lnk").Length == 1, "a command by its name");
+        Check(Do("verb", dir, "no such", paths: In("a.pdf")).Text == "noCommand", "an unknown command says so");
+
+        for (int i = 0; i < 20 && Directory.Exists(dir); i++) try { Directory.Delete(dir, true); } catch (IOException) { Thread.Sleep(200); }
         Console.WriteLine(_failures == 0 ? "explorer listing selftest: PASS" : $"explorer listing selftest: {_failures} FAILED");
         return _failures;
     }

@@ -10,7 +10,19 @@ import { useFolderTree, type TreeRow } from './useFolderTree'
 
 /** Explorer's navigation pane: quick access, then This PC with the drives and their folders. The arrow unfolds, the name opens. */
 const props = defineProps<{ path: string }>()
-const emit = defineEmits<{ open: [string, boolean] }>()
+const emit = defineEmits<{ open: [string, boolean]; menu: [string, string, MouseEvent]; dropOn: [string, DragEvent] }>()
+const over = ref<string | null>(null)
+function dragOver(row: TreeRow, event: DragEvent) {
+  if (!row.path || !event.dataTransfer?.types.includes('application/x-explorer')) return
+  event.preventDefault()
+  over.value = row.key
+}
+function drop(row: TreeRow, event: DragEvent) {
+  over.value = null
+  if (!row.path) return
+  event.preventDefault()
+  emit('dropOn', row.path, event)
+}
 
 const { rows, toggle, start, above } = useFolderTree(toRef(props, 'path'), t('fileExplorer.thisPc'))
 onMounted(start)
@@ -35,7 +47,7 @@ watch(currentKey, () => {
 }, { flush: 'post' })
 
 // ── Sticky headers: the folders the top row is in, once their own rows have scrolled away (as TreeView does) ──
-const ROW_PX = 32
+const ROW_PX = 28
 const sticky = shallowRef<TreeRow[]>([])
 function stickyBelow(insetPx: number): TreeRow[] {
   const top = scroller.value?.readFirstVisible(insetPx), edge = scroller.value?.readFirstVisible(0)
@@ -64,11 +76,15 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
         v-for="row in sticky"
         :key="row.key"
         class="tree-row"
-        :class="{ current: row.key === currentKey }"
+        :class="{ current: row.key === currentKey, 'drop-target': over === row.key }"
         :style="{ paddingInlineStart: `${row.depth * 12 + 2}px` }"
         :title="row.path || row.name"
         @click="emit('open', row.path, wantsNewTab($event))"
         @auxclick.middle="emit('open', row.path, true)"
+        @contextmenu.prevent.stop="emit('menu', row.path, row.name, $event)"
+        @dragover="dragOver(row, $event)"
+        @dragleave="over = null"
+        @drop="drop(row, $event)"
         @mousedown.prevent
       >
         <span class="arrow" :class="{ hidden: !hasArrow(row), loading: row.loading }" @click.stop="hasArrow(row) && toggle(row.path)">
@@ -84,11 +100,15 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
       <div
         v-if="rows[index]"
         class="tree-row"
-        :class="{ current: rows[index]!.key === currentKey, 'last-quick': isLastQuick(index) }"
+        :class="{ current: rows[index]!.key === currentKey, 'drop-target': over === rows[index]!.key, 'last-quick': isLastQuick(index) }"
         :style="{ paddingInlineStart: `${rows[index]!.depth * 12 + 2}px` }"
         :title="rows[index]!.path || rows[index]!.name"
         @click="emit('open', rows[index]!.path, wantsNewTab($event))"
         @auxclick.middle="emit('open', rows[index]!.path, true)"
+        @contextmenu.prevent.stop="emit('menu', rows[index]!.path, rows[index]!.name, $event)"
+        @dragover="dragOver(rows[index]!, $event)"
+        @dragleave="over = null"
+        @drop="drop(rows[index]!, $event)"
         @mousedown.prevent
       >
         <span class="arrow" :class="{ hidden: !hasArrow(rows[index]!), loading: rows[index]!.loading }" @click.stop="hasArrow(rows[index]!) && toggle(rows[index]!.path)">
@@ -124,7 +144,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 28px;
   margin: 0 6px;
   padding-inline-end: 6px;
   border-radius: 4px;
@@ -138,6 +158,9 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
 }
 .tree-row.current {
   background: var(--active-bg);
+}
+.tree-row.drop-target {
+  background: var(--accent-bg);
 }
 .tree-row.last-quick {
   margin-bottom: 9px;

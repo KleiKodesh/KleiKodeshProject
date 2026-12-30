@@ -193,6 +193,44 @@ public sealed class ExplorerIconResult
     public string? Png { get; set; }
 }
 
+/// <summary>Args of <c>explorerDo</c> (Core ExplorerAction).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerDoArgs
+{
+    public string? Kind { get; set; }
+    public string? Folder { get; set; }
+    public List<string>? Paths { get; set; }
+    public string? Text { get; set; }
+    public int MenuId { get; set; }
+    public int Id { get; set; }
+    public bool Flag { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerDoResult
+{
+    public bool Ok { get; set; }
+    public string? Text { get; set; }
+    public int MenuId { get; set; }
+    public int Version { get; set; }
+    public List<ExplorerMenuItemResult> Items { get; set; } = [];
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerMenuItemResult
+{
+    public int Id { get; set; }
+    public string Label { get; set; } = "";
+    public string Verb { get; set; } = "";
+    public string? IconPng { get; set; }
+    public bool Separator { get; set; }
+    public bool Disabled { get; set; }
+    public bool Checked { get; set; }
+    public bool IsDefault { get; set; }
+    public bool HasSubmenu { get; set; }
+    public int SubmenuKey { get; set; }
+}
+
 /// <summary>Args for <c>deleteNotebookFile</c>: the notebook's .docx under the notebooks folder, to the Recycle Bin or for good.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DeleteNotebookFileArgs

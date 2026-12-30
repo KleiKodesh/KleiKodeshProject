@@ -264,6 +264,15 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellFileIcons.cs">
       <Link>Core\LocalFiles\Explorer\ShellFileIcons.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerActions.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerActions.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerFileOperations.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerFileOperations.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerFolderWatch.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerFolderWatch.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellStaThread.cs">
       <Link>Core\LocalFiles\Explorer\ShellStaThread.cs</Link>
     </Compile>
