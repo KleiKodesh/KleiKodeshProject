@@ -293,7 +293,7 @@ namespace OfficePaneChrome
                 Native.GetWindowRect(h, out var r);
                 var middle = new Native.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
                 Native.ScreenToClient(_bar, ref middle);
-                if (r.Right - r.Left >= s.Width / 2 && s.Contains(middle.X, middle.Y)) return h;
+                if (s.Contains(middle.X, middle.Y)) return h;          // not always as wide as the pane: docked at the top it is not
             }
             above = false;
             return IntPtr.Zero;
