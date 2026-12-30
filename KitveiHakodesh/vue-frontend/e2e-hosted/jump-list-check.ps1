@@ -32,7 +32,7 @@ $recents = 0..9 | ForEach-Object { $recentLink.GetMethod('For').Invoke($null, @(
 $jump.GetProperty('Enabled').SetValue($null, $true)
 $folder = Join-Path $env:APPDATA 'Microsoft\Windows\Recent\CustomDestinations'
 $started = (Get-Date).AddSeconds(-2)
-[void]$jump.GetMethod('Set').Invoke($null, @('Recent', (Items $recents), (Items @($workspace))))
+[void]$jump.GetMethod('Set').Invoke($null, @((Items $recents), (Items @($workspace))))
 
 $saved = Get-ChildItem $folder -Filter *.customDestinations-ms -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $started }
 $text = ''
@@ -42,6 +42,18 @@ foreach ($file in $saved) {
   $text += [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
 }
 if (-not $text.Contains($workspace)) { throw "the workspace is not in the saved jump list ($(@($saved).Count) files)" }
+# The heading follows Windows' display language: Hebrew for Hebrew, else English.
+$hebrew = -join [char[]](0x05E0,0x05E4,0x05EA,0x05D7,0x05D5,0x0020,0x05DC,0x05D0,0x05D7,0x05E8,0x05D5,0x05E0,0x05D4)
+function CheckHeading($culture, $heading) {
+  [Threading.Thread]::CurrentThread.CurrentUICulture = $culture
+  $got = $jump.GetProperty('Category', [Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+  if ($got -cne $heading) { throw "the heading in $culture is '$got'" }
+}
+$windows = [Threading.Thread]::CurrentThread.CurrentUICulture
+CheckHeading 'he-IL' $hebrew
+CheckHeading 'en-US' 'Recently opened'
+CheckHeading 'fr-FR' 'Recently opened'
+[Threading.Thread]::CurrentThread.CurrentUICulture = $windows
 $found = @($recents | Where-Object { $text.Contains($_) }).Count
 if ($found -ne 10) { throw "only $found of 10 history items are in the saved jump list" }
 "10 history items and the workspace task saved"

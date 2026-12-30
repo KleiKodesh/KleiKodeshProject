@@ -220,13 +220,13 @@ namespace KitveiHakodeshLib
         private static string JsonText(JsonElement e, string name) =>
             e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-        // { category, items: [{ id, title, description, iconKey }], workspaces: [the same] }; items most used first.
+        // { items: [{ id, title, description, iconKey }], workspaces: [the same] }; items most used first.
         // Replies { missingIcons: [iconKey] }: the keys with no saved .ico yet.
         private void HandleTaskbarJumpList(JsonElement root, string id)
         {
             var items = JumpListItems(root, "items", RecentLocationLink.For);
             var workspaces = JumpListItems(root, "workspaces", WorkspaceLink.For);
-            TaskbarJumpList.Set(JsonText(root, "category"), items, workspaces);
+            TaskbarJumpList.Set(items, workspaces);
             // A list of its own: TaskbarJumpList keeps the two it was given.
             var all = new System.Collections.Generic.List<TaskbarJumpList.Item>(items);
             all.AddRange(workspaces);
