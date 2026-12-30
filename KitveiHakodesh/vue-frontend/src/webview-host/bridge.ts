@@ -363,7 +363,7 @@ export async function writePdfTail(filePath: string, offset: number, tail: Uint8
           })
     return r?.ok ? null : r?.error || 'write failed'
   } catch (e) {
-    return String(e)
+    return e instanceof Error ? e.message : String(e) // the app's bridge throws the host's error: callers compare its text
   }
 }
 
@@ -379,7 +379,7 @@ export async function writePdfFile(filePath: string, bytes: Uint8Array, clearRea
         : await action<{ ok?: boolean; error?: string }>('writePdfFile', { filePath, bytes: bytesToBase64(bytes), clearReadOnly })
     return r?.ok ? null : r?.error || 'write failed'
   } catch (e) {
-    return String(e)
+    return e instanceof Error ? e.message : String(e) // the app's bridge throws the host's error: callers compare its text
   }
 }
 
