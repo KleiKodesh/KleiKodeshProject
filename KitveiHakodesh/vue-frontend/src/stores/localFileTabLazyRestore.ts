@@ -26,21 +26,28 @@ export function restoreLocalFileTabsLazily(): void {
   )
   if (awaitingRestore.size === 0) return
 
-  function restoreIfAwaiting(tabId: string) {
-    if (!awaitingRestore.delete(tabId)) return
-    void localFileStore.restoreTab(tabId)
+  // On screen: the active tab, and in a split tab its other pane too. The pane is a tab of
+  // its own (`splitOf`) that never becomes the active one by being visible.
+  function shownIds(): string[] {
+    const activeId = tabStore.activeTabId
+    const hostId = tabStore.tabs.find((t) => t.id === activeId)?.splitOf ?? activeId
+    return tabStore.tabs.filter((t) => t.id === hostId || t.splitOf === hostId).map((t) => t.id)
+  }
+
+  function restoreShown(ids: string[]) {
+    for (const id of ids) if (awaitingRestore.delete(id)) void localFileStore.restoreTab(id)
   }
 
   // The tabs on screen now, before any watcher exists: with `immediate: true` the
   // callback below would run inside `watch()` itself, before `stop` is assigned, and a
   // session whose only file tab is the active one (one PDF open) then threw on `stop()`.
-  restoreIfAwaiting(tabStore.activeTabId)
+  restoreShown(shownIds())
   if (awaitingRestore.size === 0) return
 
   const stop = watch(
-    () => tabStore.activeTabId,
-    (activeId) => {
-      restoreIfAwaiting(activeId)
+    () => shownIds().join(),
+    () => {
+      restoreShown(shownIds())
       if (awaitingRestore.size === 0) stop()
     },
   )
