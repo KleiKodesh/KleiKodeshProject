@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useEventListener } from '@vueuse/core'
-import { IconArrowClockwise20Regular, IconArrowUndo20Regular, IconClipboardPaste20Regular, IconFolderAdd20Regular, IconOpen20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowClockwise20Regular, IconArrowUndo20Regular, IconClipboardPaste20Regular, IconCopy20Regular, IconCut20Regular, IconDelete20Regular, IconFolderAdd20Regular, IconOpen20Regular, IconRename20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { openLocalFileInTab } from '@/composables/openLocalFileInTab'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -22,14 +22,17 @@ import { useLocalFileSearch, type LocalFileSearchResult } from '@/features/local
 import { explorerHoldsOther, explorerDelete, explorerNewFolder, explorerPaste, explorerRename, explorerTransfer, explorerUndo, explorerVerb, explorerWatch } from '@/webview-host/fileExplorerApi'
 import FileExplorerAddressBar from './FileExplorerAddressBar.vue'
 import FileExplorerItems from './FileExplorerItems.vue'
-import FileExplorerPreview from './FileExplorerPreview.vue'
 import FileExplorerToolbar, { type FileCommand } from './FileExplorerToolbar.vue'
 import FileExplorerTree from './FileExplorerTree.vue'
 import { crumbsOf, parentOf, samePath } from './explorerPaths'
 import { clearFileIcons } from './useFileIcons'
 import { useExplorerArrange, useExplorerSelection } from './useExplorerItems'
+import { startExplorerDrag, takeExplorerDrag } from './explorerDrag'
 import { reportFailure, THIS_PC, useExplorerMenu } from './useExplorerMenu'
 import { useFileExplorer, type ExplorerItem } from './useFileExplorer'
+
+// The document viewer comes with it: loaded only once a preview is shown.
+const FileExplorerPreview = defineAsyncComponent(() => import('./FileExplorerPreview.vue'))
 
 // Windows' File Explorer inside the app: its look and commands, the catalog's ways (one click opens, the page returns to where it was).
 const pane = usePaneNavigation()
@@ -65,7 +68,13 @@ watch(path, async (folder) => {
   for (let version = 0; here(); ) {
     try {
       const now = await explorerWatch(folder, version, signal)
-      if (here() && version && now !== version) await refresh()
+      if (here() && version && now !== version) {
+        const began = performance.now()
+        await refresh()
+        // A folder that keeps changing (a download into thousands of files) is not read without a rest.
+        const took = performance.now() - began
+        if (took > 50) await new Promise((done) => setTimeout(done, Math.min(5000, took * 5)))
+      }
       version = now
     } catch (err) {
       if (!here()) return
@@ -105,7 +114,9 @@ function startBox(add: boolean) {
   beforeBox = add ? selected.value : new Set()
   selection.box([], beforeBox)
 }
-function rest(index: number) {
+function rest(itemPath: string) {
+  const index = shown.value.findIndex((item) => item.path === itemPath)
+  if (index < 0) return
   // Several chosen by hand are not lost to a resting pointer.
   if (selected.value.size <= 1 && !renaming.value && !menu.value?.isOpen()) selection.only(index)
 }
@@ -113,7 +124,8 @@ function rest(index: number) {
 // ── Commands ─────────────────────────────────────────────────────────────────
 const inFolder = computed(() => !!path.value && !error.value && !searching.value)
 const renaming = ref<string | null>(null)
-const deleting = ref<{ paths: string[]; forGood: boolean } | null>(null)
+/** Asked first, for files not shown here: the delete, or the undo that deletes. */
+const deleting = shallowRef<(() => void) | null>(null)
 
 async function verb(name: string, folder: string, paths: string[]) {
   try {
@@ -125,7 +137,7 @@ async function askDelete(paths: string[], known: ExplorerItem[], forGood = false
   if (!paths.length) return
   try {
     // Files the page does not show would go with their folder: said first.
-    if (known.some((item) => item.isFolder) && (await explorerHoldsOther(paths)) !== 'no') { deleting.value = { paths, forGood }; return }
+    if (known.some((item) => item.isFolder) && (await explorerHoldsOther(paths)) !== 'no') { deleting.value = () => void remove(paths, forGood); return }
   } catch (err) { return reportFailure(err) }
   await remove(paths, forGood)
 }
@@ -138,19 +150,20 @@ async function remove(paths: string[], forGood: boolean) {
 function confirmDelete() {
   const what = deleting.value
   deleting.value = null
-  if (what) void remove(what.paths, what.forGood)
+  what?.()
   focusList()
 }
-async function paste() {
+async function paste(folder = path.value) {
   try {
-    if ((await explorerPaste(path.value)) === 'nothing') showToast(t('fileExplorer.nothingToPaste'))
+    if ((await explorerPaste(folder)) === 'nothing') showToast(t('fileExplorer.nothingToPaste'))
     else await refresh()
   } catch (err) { reportFailure(err) }
 }
 /** The last file command taken back, or done again: any window's, as in Explorer. */
-async function undo(redo = false) {
+async function undo(redo = false, sure = false) {
   try {
-    const left = await explorerUndo(redo)
+    const left = await explorerUndo(redo, sure)
+    if (left === 'holdsOther') { deleting.value = () => void undo(redo, true); return }
     if (left === 'nothing' || left === 'cannot') showToast(t(`fileExplorer.${left === 'cannot' ? 'cannotUndo' : redo ? 'nothingToRedo' : 'nothingToUndo'}`))
     else await refresh()
   } catch (err) { reportFailure(err) }
@@ -197,52 +210,68 @@ const chosenOrFolder = () => (selectedItems.value.length ? selectedItems.value.m
 const menu = ref<InstanceType<typeof ContextMenu> | null>(null)
 const { items: menuItems, load: loadMenu } = useExplorerMenu()
 
+async function showMenu(event: { clientX: number; clientY: number }) {
+  await menu.value?.showAtPosition(event.clientX, event.clientY)
+  return !!menu.value?.opensUp
+}
 async function itemMenu(index: number, event: MouseEvent) {
   const item = shown.value[index]
   if (!item) return
   if (!selected.value.has(item.path)) selection.only(index)
-  await menuOf(path.value, selectedItems.value, event)
+  await menuOf(selectedItems.value, event)
 }
-async function menuOf(folder: string, items: ExplorerItem[], event: { clientX: number; clientY: number; shiftKey?: boolean }) {
+async function menuOf(items: ExplorerItem[], event: { clientX: number; clientY: number; shiftKey?: boolean }) {
   const one = items.length === 1 ? items[0]! : null
   const paths = items.map((item) => item.path)
-  const own: ContextMenuItem[] = one
-    ? [
-        { label: t('fileExplorer.open'), icon: IconOpen20Regular, action: () => openItem(one) },
-        { label: t('fileExplorer.openNewTab'), action: () => openItem(one, true) },
-        { type: 'separator' },
-      ]
-    : []
+  const folder = parentOf(paths[0]!)
+  // A drive or a network share is not a thing in a folder: not cut, renamed or deleted.
+  const movable = !!folder
   const inList = !!one && shown.value.some((item) => item.path === one.path)
-  try {
-    const ready = await loadMenu(folder, paths, {
-      own,
-      extended: event.shiftKey,
-      // Opening a folder is the page's own; a file's Windows "open" is its default program.
-      hide: [...(one?.isFolder ? ['open'] : []), ...(inList ? [] : ['rename'])],
-      replace: {
-        open: { label: t('fileExplorer.openDefault') },
-        rename: { action: () => { renaming.value = paths[0]! } },
-        delete: { action: () => void askDelete(paths, items) },
-      },
-    })
-    if (ready) await menu.value?.showAtPosition(event.clientX, event.clientY)
-  } catch (err) { reportFailure(err) }
+  const own: ContextMenuItem[] = [
+    ...(one ? [
+      { label: t('fileExplorer.open'), icon: IconOpen20Regular, action: () => openItem(one) },
+      { label: t('fileExplorer.openNewTab'), action: () => openItem(one, true) },
+      { type: 'separator' as const },
+    ] : []),
+    { label: t('fileExplorer.cut'), icon: IconCut20Regular, disabled: !movable, action: () => void verb('cut', folder, paths) },
+    { label: t('fileExplorer.copy'), icon: IconCopy20Regular, action: () => void verb('copy', folder, paths) },
+    ...(one?.isFolder ? [{ label: t('fileExplorer.pasteInto'), icon: IconClipboardPaste20Regular, action: () => void paste(one.path) }] : []),
+    ...(inList ? [{ label: t('fileExplorer.rename'), icon: IconRename20Regular, disabled: !movable, action: () => { renaming.value = paths[0]! } }] : []),
+    { label: t('fileExplorer.delete'), icon: IconDelete20Regular, disabled: !movable, action: () => void askDelete(paths, items) },
+    { type: 'separator' },
+    { label: t('fileExplorer.copyPath'), action: () => void copyPaths(paths) },
+    { label: t('fileExplorer.properties'), action: () => void verb('properties', folder, paths) },
+  ]
+  await loadMenu(folder, paths, {
+    own,
+    extended: event.shiftKey,
+    // Opening a folder is the page's own; a file's Windows "open" is its default program.
+    hide: one?.isFolder ? ['open'] : [],
+    replace: { open: { label: t('fileExplorer.openDefault') } },
+    show: () => showMenu(event),
+  }).catch(reportFailure)
 }
 async function folderMenu(event: MouseEvent) {
   if (!inFolder.value) return
   selection.none()
-  try {
-    const ready = await loadMenu(path.value, [], {
-      extended: event.shiftKey,
-      own: [{ label: t('fileExplorer.refresh'), icon: IconArrowClockwise20Regular, action: reload }, { label: t('fileExplorer.paste'), icon: IconClipboardPaste20Regular, action: () => void paste() }, { label: t('fileExplorer.undo'), icon: IconArrowUndo20Regular, action: () => void undo() }, { type: 'separator' }],
-      replace: { newfolder: { action: () => void newFolder() } },
-    })
-    if (ready) await menu.value?.showAtPosition(event.clientX, event.clientY)
-  } catch (err) { reportFailure(err) }
+  const folder = path.value
+  await loadMenu(folder, [], {
+    extended: event.shiftKey,
+    own: [
+      { label: t('fileExplorer.refresh'), icon: IconArrowClockwise20Regular, action: reload },
+      { type: 'separator' },
+      { label: t('fileExplorer.paste'), icon: IconClipboardPaste20Regular, action: () => void paste() },
+      { label: t('fileExplorer.undo'), icon: IconArrowUndo20Regular, action: () => void undo() },
+      { type: 'separator' },
+      { label: t('fileExplorer.newFolderName'), icon: IconFolderAdd20Regular, action: () => void newFolder() },
+      { label: t('fileExplorer.properties'), action: () => void verb('properties', parentOf(folder), [folder]) },
+    ],
+    replace: { newfolder: { action: () => void newFolder() } },
+    show: () => showMenu(event),
+  }).catch(reportFailure)
 }
 function treeMenu(folder: string, name: string, event: MouseEvent) {
-  if (folder) void menuOf(parentOf(folder), [{ name, path: folder, isFolder: true, size: 0, modifiedMs: 0, typeName: '' }], event)
+  if (folder) void menuOf([{ name, path: folder, isFolder: true, size: 0, modifiedMs: 0, typeName: '' }], event)
 }
 
 // The "New" button: a folder, and what Windows' own "New" menu makes here.
@@ -258,17 +287,13 @@ async function loadNew(ready: (shown: boolean) => void) {
 }
 
 // ── Dragging: Explorer's rule - to the same drive moves, to another copies; Ctrl copies, Shift moves ──
-let dragged: string[] = []
 function dragItem(index: number, event: DragEvent) {
   const item = shown.value[index]!
   if (!selected.value.has(item.path)) selection.only(index)
-  dragged = selectedItems.value.map((other) => other.path)
-  event.dataTransfer?.setData('application/x-explorer', '1')
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copyMove'
+  startExplorerDrag(selectedItems.value.map((other) => other.path), event)
 }
 async function dropOn(folder: string, event: DragEvent) {
-  const paths = dragged
-  dragged = []
+  const paths = takeExplorerDrag()
   // Not into itself, nor into where it is.
   if (!paths.length || paths.some((from) => samePath(from, folder) || folder.toLowerCase().startsWith(from.toLowerCase() + '\\') || samePath(parentOf(from), folder))) return
   const driveOf = (of: string) => crumbsOf(of)[0]?.path.toLowerCase()
@@ -305,9 +330,10 @@ function move(to: number, event: KeyboardEvent) {
   else selection.only(index)
   list.value?.reveal(index)
 }
-const toolbar = ref<InstanceType<typeof FileExplorerToolbar> | null>(null)
 function onKeydown(event: KeyboardEvent) {
-  if ((event.target as Element).closest('input, textarea') || event.defaultPrevented) return
+  const target = event.target as Element
+  // The preview's text has its own copy; a button has its own Enter and Space.
+  if (event.defaultPrevented || target.closest('input, textarea, .preview') || (target.closest('button') && ['Enter', 'Space'].includes(event.code))) return
   if (keyAction(event)) { event.preventDefault(); event.stopPropagation() }
 }
 /** True when the key was the page's. Keys by their place, so a Hebrew keyboard works too. */
@@ -379,7 +405,6 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => (dragging.val
       @done="focusList"
     />
     <FileExplorerToolbar
-      ref="toolbar"
       v-model:query="query"
       :in-folder="inFolder"
       :selected-count="selected.size"
@@ -400,7 +425,7 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => (dragging.val
       @clear-types="types = []"
       @preview="fileExplorerPreviewOpen = !fileExplorerPreviewOpen"
       @tree="fileExplorerTreeOpen = !fileExplorerTreeOpen"
-      @undo="undo"
+      @undo="undo($event)"
       @select-all="selection.all()"
       @select-none="selection.none()"
       @invert="selection.invert()"
@@ -457,7 +482,7 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => (dragging.val
       </template>
       <span v-else>{{ $t('fileExplorer.items', { n: results.length }) }}</span>
     </div>
-    <ContextMenu ref="menu" :items="menuItems" />
+    <ContextMenu ref="menu" :items="menuItems" :grows="360" />
     <ConfirmDialog
       v-if="deleting"
       :title="$t('fileExplorer.deleteHidden.title')"

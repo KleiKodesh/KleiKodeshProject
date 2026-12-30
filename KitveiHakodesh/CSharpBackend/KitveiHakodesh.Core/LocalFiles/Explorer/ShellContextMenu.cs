@@ -37,7 +37,7 @@ public sealed unsafe class ShellContextMenu : IDisposable
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int SHParseDisplayName(char* name, nint bindContext, nint* pidl, uint attributesIn, uint* attributesOut);
     [DllImport("shell32.dll")] private static extern int SHBindToObject(nint parent, nint pidl, nint bindContext, Guid* iid, nint* result);
-    [DllImport("shell32.dll")] private static extern nint ILFindLastID(nint pidl);
+    [DllImport("shell32.dll")] private static extern int SHBindToParent(nint pidl, Guid* iid, nint* folder, nint* child);
     [DllImport("ole32.dll")] private static extern void CoTaskMemFree(nint pointer);
     [DllImport("user32.dll")] private static extern nint CreatePopupMenu();
     [DllImport("user32.dll")] private static extern int DestroyMenu(nint menu);
@@ -75,12 +75,12 @@ public sealed unsafe class ShellContextMenu : IDisposable
 
     // Vtable slots; 0-2 are IUnknown.
     private const int SlotQueryInterface = 0, SlotRelease = 2;
-    private const int SlotCreateViewObject = 8, SlotGetUIObjectOf = 10;                        // IShellFolder
+    private const int SlotParseDisplayName = 3, SlotCreateViewObject = 8, SlotGetUIObjectOf = 10;                        // IShellFolder
     private const int SlotQueryContextMenu = 3, SlotInvokeCommand = 4, SlotGetCommandString = 5; // IContextMenu
     private const int SlotHandleMenuMsg = 6, SlotHandleMenuMsg2 = 7;                             // IContextMenu2 / 3
 
     private const uint FirstId = 1, LastId = 0x7FFF;
-    private const uint CMF_CANRENAME = 0x10, CMF_EXTENDEDVERBS = 0x100;
+    private const uint CMF_CANRENAME = 0x10, CMF_DEFAULTONLY = 0x1, CMF_OPTIMIZEFORINVOKE = 0x800, CMF_EXTENDEDVERBS = 0x100;
     private const uint WM_INITMENUPOPUP = 0x0117;
 
     private static nint Vtbl(nint obj, int slot) => (*(nint**)obj)[slot];
@@ -98,23 +98,40 @@ public sealed unsafe class ShellContextMenu : IDisposable
 
     /// <summary>The menu of <paramref name="paths"/> (all in <paramref name="folder"/>), or, with none, of the folder's empty space.
     /// <paramref name="extended"/>: as with Shift held.</summary>
-    public static ShellContextMenu Open(string folder, IReadOnlyList<string> paths, bool extended)
+    public static ShellContextMenu Open(string folder, IReadOnlyList<string> paths, bool extended) => Open(folder, paths, extended ? CMF_EXTENDEDVERBS : 0);
+
+    /// <summary>To run <paramref name="verb"/>, not to be shown: without the lines of other programs, which take most of a menu's time. Sharing is one
+    /// of those lines, so for it only what is needed to run a command is read.</summary>
+    public static ShellContextMenu ForVerb(string folder, IReadOnlyList<string> paths, string verb) =>
+        Open(folder, paths, verb.StartsWith("Windows.", StringComparison.OrdinalIgnoreCase) ? CMF_OPTIMIZEFORINVOKE : CMF_DEFAULTONLY);
+
+    private static ShellContextMenu Open(string folder, IReadOnlyList<string> paths, uint flags)
     {
         var result = new ShellContextMenu(folder);
-        try { result.Load(paths, extended); return result; }
+        try { result.Load(paths, flags); return result; }
         catch { result.Dispose(); throw; }
     }
 
-    private void Load(IReadOnlyList<string> paths, bool extended)
+    private void Load(IReadOnlyList<string> paths, uint flags)
     {
         var pidls = new List<nint>();
         nint shellFolder = 0;
         try
         {
-            nint folderPidl = Parse(_folder);
-            pidls.Add(folderPidl);
+            // One item: its folder is asked of the item itself, which is right for a drive and a network share too.
             Guid iid = IID_IShellFolder;
-            Check(SHBindToObject(0, folderPidl, 0, &iid, &shellFolder), "SHBindToObject");
+            nint one = 0, only = 0;
+            if (paths.Count == 1)
+            {
+                pidls.Add(only = Parse(paths[0]));
+                Check(SHBindToParent(only, &iid, &shellFolder, &one), "SHBindToParent");
+            }
+            else
+            {
+                nint folderPidl = Parse(_folder);
+                pidls.Add(folderPidl);
+                Check(SHBindToObject(0, folderPidl, 0, &iid, &shellFolder), "SHBindToObject");
+            }
 
             iid = IID_IContextMenu;
             nint context = 0;
@@ -125,9 +142,8 @@ public sealed unsafe class ShellContextMenu : IDisposable
                 var children = new nint[paths.Count];
                 for (int i = 0; i < children.Length; i++)
                 {
-                    nint item = Parse(paths[i]);
-                    pidls.Add(item);
-                    children[i] = ILFindLastID(item);
+                    if (one != 0) { children[i] = one; break; }
+                    pidls.Add(children[i] = Child(shellFolder, paths[i]));
                 }
                 fixed (nint* list = children)
                     Check(((delegate* unmanaged[Stdcall]<nint, nint, uint, nint*, Guid*, uint*, nint*, int>)Vtbl(shellFolder, SlotGetUIObjectOf))
@@ -138,9 +154,8 @@ public sealed unsafe class ShellContextMenu : IDisposable
             if (_context3 == 0) _context2 = Query(IID_IContextMenu2);
 
             _menu = CreatePopupMenu();
-            uint flags = CMF_CANRENAME | (extended ? CMF_EXTENDEDVERBS : 0);
             Check(((delegate* unmanaged[Stdcall]<nint, nint, uint, uint, uint, uint, int>)Vtbl(_context, SlotQueryContextMenu))
-                (_context, _menu, 0, FirstId, LastId, flags), "QueryContextMenu");
+                (_context, _menu, 0, FirstId, LastId, flags | CMF_CANRENAME), "QueryContextMenu");
             Items = Read(_menu);
         }
         finally
@@ -148,6 +163,19 @@ public sealed unsafe class ShellContextMenu : IDisposable
             Release(shellFolder);
             foreach (nint pidl in pidls) CoTaskMemFree(pidl);
         }
+    }
+
+    /// <summary>The item by its name in its folder. By its whole path Windows would walk down from the desktop for every one: 6 ms each.</summary>
+    private nint Child(nint shellFolder, string path)
+    {
+        nint pidl = 0;
+        string name = path.EndsWith("\\", StringComparison.Ordinal) ? path : path.Substring(path.LastIndexOf('\\') + 1);   // a drive keeps its "C:\"
+        // The same name in another folder is another file.
+        if (name != path && !string.Equals(System.IO.Path.GetDirectoryName(path)?.TrimEnd('\\'), _folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException(path + " is not in " + _folder);
+        fixed (char* text = name)
+            Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, char*, uint*, nint*, uint*, int>)Vtbl(shellFolder, SlotParseDisplayName))(shellFolder, 0, 0, text, null, &pidl, null), "ParseDisplayName");
+        return pidl;
     }
 
     private static nint Parse(string path)

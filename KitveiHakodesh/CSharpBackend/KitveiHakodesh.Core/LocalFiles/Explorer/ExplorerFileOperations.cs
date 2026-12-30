@@ -18,6 +18,7 @@ public static unsafe class ExplorerFileOperations
     [DllImport("user32.dll")] private static extern int OpenClipboard(nint owner);
     [DllImport("user32.dll")] private static extern int CloseClipboard();
     [DllImport("user32.dll")] private static extern int EmptyClipboard();
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] private static extern nint GetClipboardData(uint format);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
     [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint memory);
@@ -47,17 +48,20 @@ public static unsafe class ExplorerFileOperations
         return item;
     }
 
-    /// <summary>One thing to do. No folder: delete it; no source: make a folder.</summary>
-    private sealed class Step { public string? Source; public byte[]? BinItem; public string? Folder; public string? Name; public bool Copy; }
+    private enum Act { Move, Copy, Rename, Delete, NewFolder }
+    /// <summary>One thing to do to <see cref="Source"/> (all but a new folder), into <see cref="Folder"/> (all but a delete).</summary>
+    private sealed class Step { public Act Act; public string? Source; public byte[]? BinItem; public string? Folder; public string? Name; }
+
+    /// <summary>The folder a file or folder is in. A drive or a network share is in none: it is never renamed, moved or deleted here.</summary>
+    private static string FolderOf(string path) => Path.GetDirectoryName(path) ?? throw new ArgumentException("a drive or a network share, not a file or folder: " + path);
 
     /// <summary>All the steps as one operation of Windows'. <paramref name="finished"/> false: the user stopped it, or Windows could not and said so itself.</summary>
     private static ExplorerOperationSink Run(IReadOnlyList<Step> steps, uint flags, nint owner, out bool finished)
     {
-        var asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var step in steps)
         {
-            if (step.Source != null) asked.Add(step.Source);
+            if (step.Source != null) FolderOf(step.Source);
             if (step.Folder == null) continue;
             string to = Path.Combine(step.Folder, step.Name ?? Path.GetFileName(step.Source!));
             // Only its letters' case changes: it is not in its own way.
@@ -66,14 +70,14 @@ public static unsafe class ExplorerFileOperations
         Guid clsid = new("3ad05575-8857-4850-9277-11b85bdb8e09"), iid = new("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8");
         nint operation = 0;
         Check(CoCreateInstance(&clsid, 0, 0x17, &iid, &operation));
-        var sink = new ExplorerOperationSink(asked, taken);
+        var sink = new ExplorerOperationSink(taken);
         try
         {
             Check(((delegate* unmanaged[Stdcall]<nint, uint, int>)Vtbl(operation, SetFlags))(operation, NoConfirmMakeFolder | flags));
             if (owner != 0) ((delegate* unmanaged[Stdcall]<nint, nint, int>)Vtbl(operation, SetOwner))(operation, owner);
             uint cookie;
             Check(((delegate* unmanaged[Stdcall]<nint, nint, uint*, int>)Vtbl(operation, Advise))(operation, sink.Pointer, &cookie));
-            foreach (var step in steps) Plan(operation, step);
+            foreach (var step in steps) Plan(operation, step, sink);
             int done = ((delegate* unmanaged[Stdcall]<nint, int>)Vtbl(operation, Perform))(operation);
             int aborted = 0;
             ((delegate* unmanaged[Stdcall]<nint, int*, int>)Vtbl(operation, AnyAborted))(operation, &aborted);
@@ -84,19 +88,20 @@ public static unsafe class ExplorerFileOperations
         return sink;
     }
 
-    private static void Plan(nint operation, Step step)
+    private static void Plan(nint operation, Step step, ExplorerOperationSink sink)
     {
         nint item = 0, into = 0;
         try
         {
             if (step.Source != null) item = step.BinItem != null ? Item(step.BinItem) : Item(step.Source);
+            sink.Ask(item);
             if (step.Folder != null) into = Item(step.Folder);
             fixed (char* name = step.Name)
             {
-                if (item == 0) Check(((delegate* unmanaged[Stdcall]<nint, nint, uint, char*, char*, nint, int>)Vtbl(operation, NewItem))(operation, into, 0x10 /* directory */, name, null, 0));
-                else if (into == 0) Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, int>)Vtbl(operation, DeleteItem))(operation, item, 0));
-                else if (!step.Copy && step.BinItem == null && SamePath(Path.GetDirectoryName(step.Source!), step.Folder)) Check(((delegate* unmanaged[Stdcall]<nint, nint, char*, nint, int>)Vtbl(operation, RenameItem))(operation, item, name, 0));
-                else Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, char*, nint, int>)Vtbl(operation, step.Copy ? CopyItem : MoveItem))(operation, item, into, name, 0));
+                if (step.Act == Act.NewFolder) Check(((delegate* unmanaged[Stdcall]<nint, nint, uint, char*, char*, nint, int>)Vtbl(operation, NewItem))(operation, into, 0x10 /* directory */, name, null, 0));
+                else if (step.Act == Act.Delete) Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, int>)Vtbl(operation, DeleteItem))(operation, item, 0));
+                else if (step.Act == Act.Rename) Check(((delegate* unmanaged[Stdcall]<nint, nint, char*, nint, int>)Vtbl(operation, RenameItem))(operation, item, name, 0));
+                else Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, char*, nint, int>)Vtbl(operation, step.Act == Act.Copy ? CopyItem : MoveItem))(operation, item, into, name, 0));
             }
         }
         finally { Release(item); Release(into); }
@@ -104,22 +109,25 @@ public static unsafe class ExplorerFileOperations
 
     private static bool SamePath(string? a, string? b) => string.Equals(a?.TrimEnd('\\'), b?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
+    private static IEnumerable<string> Sources(IReadOnlyList<Step> steps) { foreach (var step in steps) if (step.Source != null && step.Act != Act.Copy) yield return step.Source; }
+
     /// <summary>Does the steps and keeps them for undo.</summary>
     private static bool Do(IReadOnlyList<Step> steps, uint flags, nint owner)
     {
+        ExplorerFolderWatch.Release(Sources(steps));
         using var sink = Run(steps, flags, owner, out bool finished);
         ExplorerHistory.Done(sink);
         return finished;
     }
 
-    public static bool Rename(string path, string newName, nint owner) => Do(new[] { new Step { Source = path, Folder = Path.GetDirectoryName(path), Name = newName } }, AllowUndo, owner);
+    public static bool Rename(string path, string newName, nint owner) => Do(new[] { new Step { Act = Act.Rename, Source = path, Folder = FolderOf(path), Name = newName } }, AllowUndo, owner);
 
     /// <summary>Makes a folder named <paramref name="name"/>, or "name (2)"... when that is taken. Its path; null when it was not made.</summary>
     public static string? NewFolder(string folder, string name, nint owner)
     {
         string free = name;
         for (int i = 2; ExplorerOperationSink.Exists(Path.Combine(folder, free)); i++) free = name + " (" + i + ")";
-        return Do(new[] { new Step { Folder = folder, Name = free } }, AllowUndo, owner) ? Path.Combine(folder, free) : null;
+        return Do(new[] { new Step { Act = Act.NewFolder, Folder = folder, Name = free } }, AllowUndo, owner) ? Path.Combine(folder, free) : null;
     }
 
     /// <summary>Moves or copies into <paramref name="folder"/>. A copy beside its original gets a name of its own from Windows ("x - Copy").</summary>
@@ -129,10 +137,10 @@ public static unsafe class ExplorerFileOperations
         bool beside = false;
         foreach (string path in paths)
         {
-            bool here = SamePath(Path.GetDirectoryName(path), folder);
+            bool here = SamePath(FolderOf(path), folder);
             if (here && !copy) continue;
             beside |= here;
-            steps.Add(new Step { Source = path, Folder = folder, Copy = copy });
+            steps.Add(new Step { Act = copy ? Act.Copy : Act.Move, Source = path, Folder = folder });
         }
         return steps.Count == 0 || Do(steps, AllowUndo | (beside ? RenameOnCollision : 0), owner);
     }
@@ -141,7 +149,7 @@ public static unsafe class ExplorerFileOperations
     public static bool Delete(IReadOnlyList<string> paths, bool forGood, nint owner)
     {
         var steps = new List<Step>();
-        foreach (string path in paths) steps.Add(new Step { Source = path });
+        foreach (string path in paths) steps.Add(new Step { Act = Act.Delete, Source = path });
         return Do(steps, forGood ? 0 : AllowUndo | WarnIfNotRecycled, owner);
     }
 
@@ -151,8 +159,12 @@ public static unsafe class ExplorerFileOperations
         var steps = new List<Step>();
         foreach (var change in changes)
             steps.Add(change.From == null
-                ? new Step { Source = change.To }
-                : new Step { Source = change.To, BinItem = change.BinItem, Folder = Path.GetDirectoryName(change.From), Name = Path.GetFileName(change.From) });
+                ? new Step { Act = Act.Delete, Source = change.To }
+                : new Step
+                {
+                    Act = change.BinItem == null && SamePath(Path.GetDirectoryName(change.To), Path.GetDirectoryName(change.From)) ? Act.Rename : Act.Move,
+                    Source = change.To, BinItem = change.BinItem, Folder = Path.GetDirectoryName(change.From), Name = Path.GetFileName(change.From),
+                });
         var sink = Run(steps, AllowUndo | WarnIfNotRecycled, owner, out finished);
         // Out of the Recycle Bin: its opposite is to delete it again, not to move it to the bin's folder.
         foreach (var done in sink.Changes)
@@ -163,11 +175,12 @@ public static unsafe class ExplorerFileOperations
     /// <summary>Puts the clipboard's files into the folder: moved when they were cut. False with <paramref name="none"/>: there are no files on it.</summary>
     public static bool Paste(string folder, nint owner, out bool none)
     {
+        uint read = GetClipboardSequenceNumber();
         var (paths, cut) = ClipboardFiles();
         none = paths.Count == 0;
         if (none || !Transfer(paths, folder, !cut, owner)) return false;
-        // Cut files are pasted once.
-        if (cut && OpenClipboard(0) != 0) { EmptyClipboard(); CloseClipboard(); }
+        // Cut files are pasted once. Something copied while a long move went on stays.
+        if (cut && GetClipboardSequenceNumber() == read && OpenClipboard(0) != 0) { EmptyClipboard(); CloseClipboard(); }
         return true;
     }
 

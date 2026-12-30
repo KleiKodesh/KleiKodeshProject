@@ -55,6 +55,8 @@
   "failed": "הפעולה לא הצליחה",
   "undo": "ביטול",
   "redo": "ביצוע חוזר",
+  "pasteInto": "הדבקה בתוך התיקייה",
+  "noWindowsMenu": "שאר הפקודות של Windows אינן זמינות כרגע",
   "nothingToPaste": "אין קבצים להדבקה",
   "nothingToUndo": "אין מה לבטל",
   "nothingToRedo": "אין מה לבצע שוב",

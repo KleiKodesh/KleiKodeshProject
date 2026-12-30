@@ -55,6 +55,8 @@
   "failed": "That did not work",
   "undo": "Undo",
   "redo": "Redo",
+  "pasteInto": "Paste into this folder",
+  "noWindowsMenu": "Windows' other commands are not available right now",
   "nothingToPaste": "There are no files to paste",
   "nothingToUndo": "Nothing to undo",
   "nothingToRedo": "Nothing to redo",

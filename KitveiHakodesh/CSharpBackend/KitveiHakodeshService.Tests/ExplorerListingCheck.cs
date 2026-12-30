@@ -86,7 +86,7 @@ internal static class ExplorerListingCheck
             string before = Tree();
             act();
             string after = Tree();
-            string undo = Do("undo", "").Text!, atUndo = Tree(), redo = Do("redo", "").Text!, atRedo = Tree(), again = Do("undo", "").Text!, atEnd = Tree();
+            string undo = Do("undo", "", flag: true).Text!, atUndo = Tree(), redo = Do("redo", "", flag: true).Text!, atRedo = Tree(), again = Do("undo", "", flag: true).Text!, atEnd = Tree();
             bool ok = after != before && undo + redo + again == "" && atUndo == before && atRedo == after && atEnd == before;
             Check(ok, "undo, redo, undo: " + name);
             if (!ok) Console.WriteLine($"    [{undo}/{redo}/{again}]\n    before {before}\n    after  {after}\n    undo   {atUndo}\n    redo   {atRedo}\n    undo   {atEnd}");
@@ -108,6 +108,18 @@ internal static class ExplorerListingCheck
             Check(Do("paste", elsewhere).Text == "nothing", "cut files are pasted once");
         }
         else Console.WriteLine("  SKIP paste (CI only)");
+        Do("newFolder", dir, "filled"); File.WriteAllText(In("filled", "x.mp3"), "x");
+        Check(Do("undo", "").Text == "holdsOther" && Directory.Exists(In("filled")), "undo of a folder that since got a file not shown asks first");
+        Check(Do("undo", "", flag: true).Ok && !Directory.Exists(In("filled")) && Do("redo", "").Ok && File.Exists(In("filled", "x.mp3")), "and does it when told; redo brings it back whole");
+        bool Refused(Action act) { try { act(); return false; } catch (ArgumentException) { return true; } }
+        // A drive letter that does not exist: the refusal comes before Windows is asked anything.
+        Check(Refused(() => Do("rename", "", "x", paths: unused)), "a drive is not a file to rename");
+        File.WriteAllText(In("elsewhere", "u1.txt"), "another");
+        Check(Refused(() => Do("verb", elsewhere, "properties", paths: new[] { In("u1.txt"), In("u2.txt") })), "files of another folder are refused, not taken for this one's of the same name");
+        var held = Task.Run(() => Do("watch", In("elsewhere"), id: Do("watch", In("elsewhere")).Version));
+        Thread.Sleep(300);
+        Check(Do("rename", dir, "moved", paths: In("elsewhere")).Ok && Directory.Exists(In("moved")), "a folder the page watches can be renamed");
+        Do("undo", "");
         Do("rename", dir, "u3.txt", paths: In("u2.txt")); File.Delete(In("u3.txt"));
         Check(Do("undo", "").Text == "cannot", "undo of a file since deleted says so");
         Check(Do("transfer", dir, paths: In("u1.txt")).Ok && File.Exists(In("u1.txt")), "a move to where it is does nothing");

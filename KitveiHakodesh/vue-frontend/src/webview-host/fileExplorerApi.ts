@@ -31,8 +31,10 @@ export async function explorerList(path: string): Promise<ExplorerListing> {
   return { entries: r?.entries ?? [], otherFiles: r?.otherFiles ?? 0, error: r?.error ?? undefined }
 }
 
-export async function explorerPlaces(): Promise<ExplorerPlace[]> {
-  return (await desktopOp<{ places?: ExplorerPlace[] }>('explorerPlaces'))?.places ?? []
+/** The page and its tree ask at the same moment: one question. */
+let placesAsked: Promise<ExplorerPlace[]> | null = null
+export function explorerPlaces(): Promise<ExplorerPlace[]> {
+  return (placesAsked ??= desktopOp<{ places?: ExplorerPlace[] }>('explorerPlaces').then((r) => r?.places ?? []).finally(() => { placesAsked = null }))
 }
 
 /** The folder itself or its nearest parent that exists; '' = This PC. */
@@ -81,8 +83,8 @@ export const explorerTransfer = async (paths: string[], folder: string, copy: bo
 export const explorerDelete = async (paths: string[], forGood: boolean) => (await act({ kind: 'delete', paths, flag: forGood })).ok
 /** Puts the files on the clipboard into the folder; 'nothing' when there are none. */
 export const explorerPaste = async (folder: string) => (await act({ kind: 'paste', folder })).text === 'nothing' ? 'nothing' : 'done'
-/** Takes back the last file command (or an undo): '' when done. */
-export const explorerUndo = async (redo: boolean) => ((await act({ kind: redo ? 'redo' : 'undo' })).text ?? '') as '' | 'nothing' | 'cannot' | 'stopped'
+/** Takes back the last file command (or an undo): '' when done. 'holdsOther': not done, a folder it would delete holds files not shown; `sure` does it. */
+export const explorerUndo = async (redo: boolean, sure = false) => ((await act({ kind: redo ? 'redo' : 'undo', flag: sure })).text ?? '') as '' | 'nothing' | 'cannot' | 'stopped' | 'holdsOther'
 /** A folder among these holds files the page does not show. */
 export const explorerHoldsOther = async (paths: string[]) => (await act({ kind: 'holdsOther', paths })).text as 'yes' | 'no' | 'unknown'
 /**

@@ -2,6 +2,8 @@ import { computed, ref, shallowRef } from 'vue'
 import { explorerList, explorerNearest, explorerPlaces, type ExplorerEntry, type ExplorerListing } from '@/webview-host/fileExplorerApi'
 import { crumbsOf, joinPath, normalizePath, parentOf, samePath } from './explorerPaths'
 
+const SLOW_MS = 200
+
 /** A row of the page: an entry and where it is. */
 export type ExplorerItem = ExplorerEntry & { path: string }
 
@@ -40,9 +42,13 @@ export function useFileExplorer(o: {
   /** Reads `folder` and shows it. False when the user had moved on, or it could not be read. */
   async function show(folder: string): Promise<boolean> {
     const mine = ++asked
+    const another = !samePath(folder, path.value)
     path.value = folder
     loading.value = true
+    // A slow drive: the rows of the folder left do not stay under the new one's name.
+    const slow = another ? setTimeout(() => { if (mine === asked) entries.value = [] }, SLOW_MS) : undefined
     const listing = await read(folder)
+    clearTimeout(slow)
     if (mine !== asked) return false
     loading.value = false
     entries.value = listing.items

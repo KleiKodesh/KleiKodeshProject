@@ -18,7 +18,7 @@ public sealed class ExplorerAction
     /// <summary>The verb, or the new name.</summary>
     public string Text = "";
     public int MenuId, Id;
-    /// <summary>transfer: copy. menuOpen: with Shift. delete: for good.</summary>
+    /// <summary>transfer: copy. menuOpen: with Shift. delete: for good. undo, redo: also a folder holding files not shown.</summary>
     public bool Flag;
 }
 
@@ -37,13 +37,23 @@ public sealed class ExplorerAnswer
 public static class ExplorerActions
 {
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    /// <summary>What a menu's Copy put on the clipboard stays there after its thread ends.</summary>
+    [DllImport("ole32.dll")] private static extern int OleFlushClipboard();
 
     private const int MenuLimitMs = 15_000, HoldsLimitMs = 5_000, MenusKept = 6;
 
-    private sealed class OpenMenu { public int Id; public ShellStaThread Thread = null!; public ShellContextMenu Menu = null!; public int Running; }
+    private sealed class OpenMenu { public int Id; public ShellStaThread Thread = null!; public ShellContextMenu Menu = null!; public int Running; public readonly Dictionary<int, string> Verbs = new(); }
     private static readonly List<OpenMenu> Menus = new();
     private static int _lastId;
-    private static readonly ShellStaThread Files = new("explorer-files");
+
+    /// <summary>A file operation, on a thread of its own: a long copy, or a question left open, holds up no other.</summary>
+    private static async Task<T> OnFiles<T>(Func<T> work)
+    {
+        using var thread = new ShellStaThread("explorer-files");
+        return await thread.Run(work, Timeout.Infinite).ConfigureAwait(false);
+    }
+    /// <summary>Windows' own commands that make files; those of its "New" menu are named by their type (".txt").</summary>
+    private static bool ChangesFiles(string verb) => verb.StartsWith(".", StringComparison.Ordinal) || verb.ToLowerInvariant() is "link" or "pastelink" or "newlink";
 
     public static async Task<ExplorerAnswer> Do(ExplorerAction a)
     {
@@ -52,42 +62,53 @@ public static class ExplorerActions
         {
             case "menuOpen":
             {
-                var open = await Open(a.Folder, a.Paths, a.Flag).ConfigureAwait(false);
+                var open = await Open(() => ShellContextMenu.Open(a.Folder, a.Paths, a.Flag)).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = true, MenuId = open.Id, Items = open.Menu.Items };
             }
             case "menuSub":
             {
                 var open = Find(a.MenuId);
-                return open == null ? new ExplorerAnswer() : new ExplorerAnswer { Ok = true, Items = await open.Thread.Run(() => open.Menu.OpenSubmenu(a.Id), MenuLimitMs).ConfigureAwait(false) };
+                if (open == null) return new ExplorerAnswer();
+                try
+                {
+                    var items = await open.Thread.Run(() => open.Menu.OpenSubmenu(a.Id), MenuLimitMs).ConfigureAwait(false);
+                    lock (Menus) foreach (var item in items) open.Verbs[item.Id] = item.Verb;
+                    return new ExplorerAnswer { Ok = true, Items = items };
+                }
+                // Its thread is stuck in a program's code: the menu is lost with it.
+                catch (TimeoutException) { lock (Menus) Menus.Remove(open); throw; }
             }
             case "menuRun":
             {
                 var open = Find(a.MenuId);
                 if (open == null) return new ExplorerAnswer();
                 await Run(open, a.Id, owner).ConfigureAwait(false);
+                string verb;
+                lock (Menus) verb = open.Verbs.TryGetValue(a.Id, out var known) ? known : open.Menu.Items.FirstOrDefault(i => i.Id == a.Id)?.Verb ?? "";
+                if (ChangesFiles(verb)) ExplorerHistory.DoneElsewhere();
                 return new ExplorerAnswer { Ok = true };
             }
             // A toolbar button: the same command as in the menu, found by its language-free name.
             case "verb":
             {
-                var open = await Open(a.Folder, a.Paths, false).ConfigureAwait(false);
+                var open = await Open(() => ShellContextMenu.ForVerb(a.Folder, a.Paths, a.Text)).ConfigureAwait(false);
                 var item = open.Menu.Items.FirstOrDefault(i => string.Equals(i.Verb, a.Text, StringComparison.OrdinalIgnoreCase));
                 if (item == null || item.Disabled || item.Id == 0) return new ExplorerAnswer { Text = "noCommand" };
                 await Run(open, item.Id, owner).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = true };
             }
-            case "rename": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Rename(a.Paths[0], a.Text, owner), Timeout.Infinite).ConfigureAwait(false) };
+            case "rename": return new ExplorerAnswer { Ok = await OnFiles(() => ExplorerFileOperations.Rename(a.Paths[0], a.Text, owner)).ConfigureAwait(false) };
             case "newFolder":
             {
-                string? made = await Files.Run(() => ExplorerFileOperations.NewFolder(a.Folder, a.Text, owner), Timeout.Infinite).ConfigureAwait(false);
+                string? made = await OnFiles(() => ExplorerFileOperations.NewFolder(a.Folder, a.Text, owner)).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = made != null, Text = made };
             }
-            case "transfer": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Transfer(a.Paths, a.Folder, a.Flag, owner), Timeout.Infinite).ConfigureAwait(false) };
-            case "delete": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Delete(a.Paths, a.Flag, owner), Timeout.Infinite).ConfigureAwait(false) };
-            case "paste": return await Files.Run(() => { bool ok = ExplorerFileOperations.Paste(a.Folder, owner, out bool none); return new ExplorerAnswer { Ok = ok, Text = none ? "nothing" : null }; }, Timeout.Infinite).ConfigureAwait(false);
+            case "transfer": return new ExplorerAnswer { Ok = await OnFiles(() => ExplorerFileOperations.Transfer(a.Paths, a.Folder, a.Flag, owner)).ConfigureAwait(false) };
+            case "delete": return new ExplorerAnswer { Ok = await OnFiles(() => ExplorerFileOperations.Delete(a.Paths, a.Flag, owner)).ConfigureAwait(false) };
+            case "paste": return await OnFiles(() => { bool ok = ExplorerFileOperations.Paste(a.Folder, owner, out bool none); return new ExplorerAnswer { Ok = ok, Text = none ? "nothing" : null }; }).ConfigureAwait(false);
             case "undo" or "redo":
             {
-                string left = await Files.Run(() => ExplorerHistory.Back(a.Kind == "redo", owner), Timeout.Infinite).ConfigureAwait(false);
+                string left = await OnFiles(() => ExplorerHistory.Back(a.Kind == "redo", a.Flag, owner)).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = left.Length == 0, Text = left };
             }
             case "holdsOther": return new ExplorerAnswer { Ok = true, Text = await Task.Run(() => ExplorerFileOperations.HoldsOtherFiles(a.Paths, HoldsLimitMs)).ConfigureAwait(false) };
@@ -98,11 +119,11 @@ public static class ExplorerActions
 
     private static OpenMenu? Find(int id) { lock (Menus) return Menus.Find(m => m.Id == id); }
 
-    private static async Task<OpenMenu> Open(string folder, List<string> paths, bool extended)
+    private static async Task<OpenMenu> Open(Func<ShellContextMenu> read)
     {
         var thread = new ShellStaThread("explorer-menu");
         ShellContextMenu menu;
-        try { menu = await thread.Run(() => ShellContextMenu.Open(folder, paths, extended), MenuLimitMs).ConfigureAwait(false); }
+        try { menu = await thread.Run(read, MenuLimitMs).ConfigureAwait(false); }
         catch { thread.Dispose(); throw; }
         var open = new OpenMenu { Thread = thread, Menu = menu };
         lock (Menus)
@@ -115,7 +136,7 @@ public static class ExplorerActions
                 var old = Menus[i];
                 if (old.Running > 0) { i++; continue; }
                 Menus.RemoveAt(i);
-                _ = old.Thread.Run(() => { old.Menu.Dispose(); return 0; }, Timeout.Infinite);
+                _ = old.Thread.Run(() => { old.Menu.Dispose(); OleFlushClipboard(); return 0; }, Timeout.Infinite);
                 old.Thread.Dispose();
             }
         }

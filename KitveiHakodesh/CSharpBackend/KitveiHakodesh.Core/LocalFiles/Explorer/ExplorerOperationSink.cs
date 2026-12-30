@@ -43,17 +43,17 @@ internal sealed unsafe class ExplorerOperationSink : IDisposable
 
     private readonly Delegate[] _methods;   // held: Windows has only their addresses
     private readonly nint _object;
-    private readonly HashSet<string> _asked, _taken;
+    private readonly HashSet<string> _asked = new(StringComparer.OrdinalIgnoreCase), _taken;
 
     public List<ExplorerChange> Changes { get; } = new();
+    /// <summary>The items something was done to, by where they were.</summary>
+    public HashSet<string> Handled { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Something was done that cannot be taken back: a file replaced, a folder merged into another, a delete past the Recycle Bin.</summary>
     public bool HasLasting { get; private set; }
 
-    /// <param name="asked">The items the operation is for: what Windows tells of the files inside them is passed over.</param>
     /// <param name="taken">Where the results would go and something already is.</param>
-    public ExplorerOperationSink(HashSet<string> asked, HashSet<string> taken)
+    public ExplorerOperationSink(HashSet<string> taken)
     {
-        _asked = asked;
         _taken = taken;
         PreTransferFn preTransfer = (_, _, _, _, _) => 0;
         PlainFn plain = _ => 0;
@@ -85,6 +85,9 @@ internal sealed unsafe class ExplorerOperationSink : IDisposable
         return known ? 0 : unchecked((int)0x80004002);
     }
 
+    /// <summary>The operation is for this item: what Windows tells of the files inside it is passed over. By Windows' own spelling of its path.</summary>
+    public void Ask(nint item) { if (PathOf(item) is { } path) _asked.Add(path); }
+
     private bool IsAsked(nint item) => PathOf(item) is { } path && _asked.Contains(path);
 
     private int Moved(nint item, int hr, nint created)
@@ -102,6 +105,7 @@ internal sealed unsafe class ExplorerOperationSink : IDisposable
     private void Add(string? from, nint created)
     {
         if (created == 0 || PathOf(created) is not { } to) return;   // skipped by the user
+        if (from != null) Handled.Add(from);
         if (_taken.Contains(to)) HasLasting = true;
         else Changes.Add(new ExplorerChange { From = from, To = to });
     }
@@ -109,6 +113,7 @@ internal sealed unsafe class ExplorerOperationSink : IDisposable
     private int Deleted(nint item, int hr, nint created)
     {
         if (hr < 0 || PathOf(item) is not { } from || !_asked.Contains(from)) return 0;
+        Handled.Add(from);
         nint pidl = 0;
         if (created == 0 || PathOf(created) is not { } to || SHGetIDListFromObject(created, &pidl) < 0) { if (!Exists(from)) HasLasting = true; return 0; }
         var bin = new byte[ILGetSize(pidl)];

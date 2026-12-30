@@ -108,7 +108,7 @@ public sealed class Dispatcher(
 
         // A Windows service lives in session 0: no desktop, no user Word, no shell. The hosts do
         // those themselves; a request that still arrives here is answered, not left to hang.
-        if (Hosting.WindowsServiceMode.IsWindowsService && Hosting.WindowsServiceMode.IsDesktopOnlyOp(req.Op))
+        if ((Hosting.WindowsServiceMode.IsWindowsService && Hosting.WindowsServiceMode.IsDesktopOnlyOp(req.Op)) || Hosting.WindowsServiceMode.IsRefusedOutsideDev(req.Op))
             return RpcResponse.Err(Hosting.WindowsServiceMode.DesktopOnlyOpError(req.Op));
 
         // The calendar library (kleikodesh_calendar.dll): "calendar.<method>", arguments and answer

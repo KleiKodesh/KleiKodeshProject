@@ -108,8 +108,6 @@ function open(name: MenuName, event: MouseEvent) {
   if (name === 'new') emit('openNew', (ready) => ready && show())
   else show()
 }
-const searchField = ref<HTMLInputElement | null>(null)
-defineExpose({ focusSearch: () => searchField.value?.select() })
 </script>
 
 <template>
@@ -134,7 +132,7 @@ defineExpose({ focusSearch: () => searchField.value?.select() })
 
     <div class="search">
       <IconSearch20Regular class="search-icon" />
-      <input ref="searchField" v-model="query" type="text" class="search-field" :placeholder="$t('fileExplorer.search')" spellcheck="false" autocomplete="off" @keydown="emit('searchKeydown', $event)" />
+      <input v-model="query" type="text" class="search-field" :placeholder="$t('fileExplorer.search')" spellcheck="false" autocomplete="off" @keydown="emit('searchKeydown', $event)" />
       <button v-if="query" class="clear" :title="$t('fileExplorer.clearSearch')" @click="query = ''"><IconDismiss16Regular /></button>
     </div>
     <button v-if="!compact" class="tool" :class="{ on: previewOpen }" :title="$t('fileExplorer.preview')" @click="emit('preview')">

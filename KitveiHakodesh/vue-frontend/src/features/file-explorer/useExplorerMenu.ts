@@ -18,9 +18,16 @@ const nameOf = (item: ShellMenuItem) => `\u2068${uiLanguage === 'he' ? hebrewLab
 
 const picture = (png: string): Component => markRaw(() => h('img', { src: `data:image/png;base64,${png}`, width: 16, height: 16, alt: '' }))
 
+/** The programs look at every file chosen (measured: 100 files 0.8 s, 1,000 files 3.7 s), and hold up the next menu meanwhile: with more, the page's own lines only. */
+const ASK_PROGRAMS_UP_TO = 200
+
+/** Commands the page does itself, at once, instead of Windows' line for them. */
+const OWN = new Set(['cut', 'copy', 'paste', 'delete', 'rename', 'properties', 'copyaspath', 'undo', 'redo'])
+
 /**
- * Windows' own menu (every program's commands in it) as items of the app's menu. A submenu is asked for when it opens, and again
- * shortly after while its program is still filling it ("Send to").
+ * The menu of a right-click: the page's own lines at once, then Windows' menu (every program's commands in it) as items of the app's
+ * menu. Those programs take from a fifth of a second to seconds to give their lines; Windows 11 too shows its own first. A submenu is
+ * asked for when it opens, and again shortly after while its program is still filling it ("Send to").
  */
 export function useExplorerMenu() {
   const items = shallowRef<ContextMenuItem[]>([])
@@ -46,17 +53,36 @@ export function useExplorerMenu() {
     return lines
   }
 
-  /** Reads the menu of `paths` in `folder` into `items`; `own` lines come first. False: another menu was asked for meanwhile. */
-  async function load(folder: string, paths: string[], o: { own?: ContextMenuItem[]; replace?: Replacements; hide?: string[]; extended?: boolean } = {}): Promise<boolean> {
+  /**
+   * `own` goes into `items` now and `show` opens the menu; the rest of `paths`' menu in `folder` follows. `show` answers whether the menu
+   * opened upwards: then what follows goes above, so that no line moves under the pointer.
+   */
+  async function load(folder: string, paths: string[], o: { own: ContextMenuItem[]; replace?: Replacements; hide?: string[]; extended?: boolean; show: () => Promise<boolean> }): Promise<void> {
     const mine = ++asked
     const replace = o.replace ?? {}
-    const menu = await explorerMenu(folder || THIS_PC, paths, o.extended)
-    if (mine !== asked) return false
+    items.value = o.own
+    if (paths.length > ASK_PROGRAMS_UP_TO) { await o.show(); return }
+    const reading = explorerMenu(folder || THIS_PC, paths, o.extended)
+    reading.catch(() => {})
+    const up = await o.show()
+    if (mine !== asked) return
+    const place = (more: ContextMenuItem[]) => {
+      items.value = !more.length ? o.own : up ? [...more, { type: 'separator' }, ...o.own] : [...o.own, { type: 'separator' }, ...more]
+    }
+    place([{ label: t('fileExplorer.loading'), disabled: true, action: () => {} }])
+    let menu: Awaited<typeof reading>
+    try { menu = await reading } catch (err) {
+      console.error('[file explorer] reading the Windows menu failed', folder, err)
+      if (mine === asked) place([{ label: t('fileExplorer.noWindowsMenu'), disabled: true, action: () => {} }])
+      return
+    }
+    if (mine !== asked) return
     const contents = ref(new Map<number, ContextMenuLeafItem[]>())
     const build = () => {
-      const lines: ContextMenuItem[] = [...(o.own ?? [])]
+      const lines: ContextMenuItem[] = []
       for (const item of menu.items) {
-        if (o.hide?.includes(item.verb.toLowerCase())) continue
+        const verb = item.verb.toLowerCase()
+        if (OWN.has(verb) || o.hide?.includes(verb)) continue
         if (item.separator && (!lines.length || lines[lines.length - 1]!.type === 'separator')) continue
         if (!item.hasSubmenu) { lines.push(leaf(menu.menuId, item, replace)); continue }
         lines.push({
@@ -65,7 +91,8 @@ export function useExplorerMenu() {
           onOpen: () => void fill(item.submenuKey),
         })
       }
-      items.value = lines
+      while (lines[lines.length - 1]?.type === 'separator') lines.pop()
+      place(lines)
     }
     async function fill(key: number) {
       for (const wait of [0, 400, 1200]) {
@@ -83,7 +110,6 @@ export function useExplorerMenu() {
       }
     }
     build()
-    return true
   }
   /** What Windows' own "New" menu makes in the folder, without its folder line. */
   async function newFiles(folder: string): Promise<ContextMenuLeafItem[]> {

@@ -59,6 +59,10 @@ public static class WindowsServiceMode
 
     public static bool IsDesktopOnlyOp(string op) => DesktopOnlyOps.Contains(op);
 
+    /// <summary>The file explorer's ops change the user's files. In the app the host answers them, to its own page only; the service does for the dev
+    /// server alone, never for another caller of a copy that runs as the user.</summary>
+    public static bool IsRefusedOutsideDev(string op) => op.StartsWith("explorer", StringComparison.Ordinal) && Environment.GetEnvironmentVariable("KHS_DEV_SERVER") != "1";
+
     public static string DesktopOnlyOpError(string op) =>
         "'" + op + "' needs the user's desktop and is not available from the Windows service; the host application does it.";
 

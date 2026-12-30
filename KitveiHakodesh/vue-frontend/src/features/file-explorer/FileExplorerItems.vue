@@ -29,7 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   press: [number, MouseEvent]
   newTab: [number]
-  rest: [number]
+  rest: [string]
   menu: [number, MouseEvent]
   sort: [SortColumn]
   rename: [ExplorerItem, string]
@@ -64,10 +64,15 @@ watch(() => props.items, (next, previous) => {
 const REST_MS = 400
 let resting: ReturnType<typeof setTimeout> | undefined
 const stopResting = () => clearTimeout(resting)
-function startResting(index: number, event: MouseEvent) {
+let last = { x: -1, y: -1 }
+function startResting(path: string, event: MouseEvent) {
   stopResting()
+  // The rows moved under a pointer that did not.
+  const moved = event.screenX !== last.x || event.screenY !== last.y
+  last = { x: event.screenX, y: event.screenY }
+  if (!moved) return
   if (from || event.buttons || event.ctrlKey || event.shiftKey) return
-  resting = setTimeout(() => emit('rest', index), REST_MS)
+  resting = setTimeout(() => emit('rest', path), REST_MS)
 }
 onBeforeUnmount(stopResting)
 
@@ -150,6 +155,9 @@ onBeforeUnmount(() => { if (from) endBox() })
 
 // ── Renaming in place ──
 const field = ref<HTMLInputElement | null>(null)
+/** The name as typed: kept apart from the item, which is read again while its folder changes. */
+const typed = ref('')
+watch(() => props.renaming, (path) => { typed.value = props.items.find((item) => item.path === path)?.name ?? '' }, { flush: 'sync' })
 const setField = (el: unknown) => { field.value = el as HTMLInputElement | null }
 let ended = false
 watch(() => props.renaming, async (path) => {
@@ -165,7 +173,7 @@ watch(() => props.renaming, async (path) => {
 function endRename(item: ExplorerItem, keep: boolean) {
   if (ended) return
   ended = true
-  const name = field.value?.value.trim() ?? ''
+  const name = typed.value.trim()
   if (keep && name && name !== item.name) emit('rename', item, name)
   emit('renameEnd')
 }
@@ -224,7 +232,8 @@ defineExpose({
             @click="renaming === item.path || emit('press', line * columns + offset, $event)"
             @auxclick.middle="emit('newTab', line * columns + offset)"
             @contextmenu.prevent.stop="stopResting(); emit('menu', line * columns + offset, $event)"
-            @mouseenter="startResting(line * columns + offset, $event)"
+            @mouseenter="startResting(item.path, $event)"
+            @mousemove="last = { x: $event.screenX, y: $event.screenY }"
             @mouseleave="stopResting"
             @dragstart="stopResting(); emit('dragItem', line * columns + offset, $event)"
             @dragover="dragOver(item, $event)"
@@ -238,7 +247,7 @@ defineExpose({
                 :ref="setField"
                 class="rename"
                 dir="auto"
-                :value="item.name"
+                v-model="typed"
                 spellcheck="false"
                 @click.stop
                 @keydown.stop

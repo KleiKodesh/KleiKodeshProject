@@ -590,6 +590,7 @@ async function spawnKhsExe(): Promise<void> {
       ...(khsFtsIndexPath ? { FTS_INDEX_PATH: khsFtsIndexPath } : {}),
       KHS_PIPE_NAME: KHS_PIPE_NAME,
       KHS_OWNER_PID: String(process.pid),
+      KHS_DEV_SERVER: '1',
     },
   })
   khsProc.stdout?.on('data', (d: Buffer) => process.stdout.write(`[khs] ${d}`))
