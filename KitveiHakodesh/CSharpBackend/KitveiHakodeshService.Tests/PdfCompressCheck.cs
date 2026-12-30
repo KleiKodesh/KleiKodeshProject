@@ -139,6 +139,22 @@ internal static class PdfCompressCheck
         jobs.Confirm(id);
         Check(Backups().Length == 0, "kept: the backup is deleted");
 
+        path = Write(dir, "gone.pdf", new Made());
+        before = File.ReadAllBytes(path);
+        id = (await Compressed()).JobId!;
+        jobs.Commit(id);
+        File.Delete(path);
+        jobs.Undo(id);
+        Check(File.Exists(path) && before.AsSpan().SequenceEqual(File.ReadAllBytes(path)) && Temps(dir).Length == 0, "the file is gone: Undo brings the original back");
+
+        path = Write(dir, "read.pdf", new Made());
+        id = (await Compressed()).JobId!;
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))      // another program holds it
+            Check(Refuses(() => jobs.Commit(id)) && File.Exists(path) && Backups().Length == 0, "held by another program: refused, the original stays, no backup left");
+        jobs.Commit(id);
+        jobs.Confirm(id);
+        Check(Temps(dir).Length == 0 && Backups().Length == 0, "let go of: put in place");
+
         path = Write(dir, "small.pdf", new Made { Deflated = true, Pages = 0 });
         PdfCompressFrame? refused = null;
         await jobs.RunAsync(path, frame => { refused = frame; return Task.CompletedTask; }, CancellationToken.None);
@@ -150,7 +166,8 @@ internal static class PdfCompressCheck
         string temp = PdfCompressFiles.TempPathFor(Path.Combine(dir, "book.pdf"));
         File.WriteAllText(temp, "half a file");
         PdfCompressFiles.NoteTemp(temp);
-        PdfCompressFiles.DeleteLeftTemps();
+        _ = new PdfCompressJobs();      // a service starts
+        for (int i = 0; i < 100 && (File.Exists(temp) || Notes().Length > 0); i++) Thread.Sleep(50);
         Check(!File.Exists(temp) && Notes().Length == 0, "a file left by a service that was ended is deleted by the next");
     }
 

@@ -48,8 +48,15 @@ public sealed class PdfCompressJobs
     private static readonly TimeSpan AnswerWithin = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<string, Job> _jobs = new();
-    private readonly SemaphoreSlim _oneAtATime = new(1, 1);
-    private int _swept;
+    private readonly SemaphoreSlim _oneAtATime = new(0, 1);
+
+    /// <summary>First, before any file is taken: what a service that was ended left beside the user's files.</summary>
+    public PdfCompressJobs() => Task.Run(() =>
+    {
+        try { PdfCompressFiles.DeleteLeftTemps(); }
+        catch (Exception exception) { HandledErrorLog.Report("PDF compression: looking for files left behind", exception); }
+        finally { _oneAtATime.Release(); }
+    });
 
     public async Task RunAsync(string original, Func<PdfCompressFrame, Task> write, CancellationToken cancel)
     {
@@ -57,7 +64,6 @@ public sealed class PdfCompressJobs
             await write(new PdfCompressFrame { Phase = nameof(PdfCompressPhase.Waiting) }).ConfigureAwait(false);
         try
         {
-            if (Interlocked.Exchange(ref _swept, 1) == 0) PdfCompressFiles.DeleteLeftTemps();
             await RunOneAsync(original, write, cancel).ConfigureAwait(false);
         }
         finally { _oneAtATime.Release(); }

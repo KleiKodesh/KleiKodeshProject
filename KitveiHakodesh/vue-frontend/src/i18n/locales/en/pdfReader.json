@@ -322,6 +322,7 @@
   "compress": {
     "unsaved": "Save your changes before compressing.",
     "noPdfs": "No PDF files in this folder.",
+    "ocrRunning": "Wait until the text layer is added, then save and compress.",
     "folderFailed": "The folder could not be read.",
     "busy": "A compression is already running, or waiting for you to keep or undo it.",
     "running": "Compressing: {name}",
@@ -352,6 +353,7 @@
       "undone": "restored",
       "stopped": "stopped",
       "edited": "Not replaced: you edited the file meanwhile. Save it and compress again.",
+      "draft": "skipped: it has recovered edits. Open it, answer about them, and compress again.",
       "undoEdited": "Not restored: the file has unsaved edits",
       "keepFailed": "The backup of the original could not be deleted",
       "undoFailed": "Not restored: the file was changed since"

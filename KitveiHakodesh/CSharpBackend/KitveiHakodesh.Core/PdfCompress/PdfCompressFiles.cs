@@ -87,32 +87,65 @@ public static class PdfCompressFiles
     /// The original must be unchanged since <see cref="Prepare"/> (same length and write time).</summary>
     public static string Commit(string original, string temp, long expectedOriginalLength, DateTime expectedWriteUtc)
     {
-        var fi = new FileInfo(original);
-        if (!fi.Exists || fi.Length != expectedOriginalLength || fi.LastWriteTimeUtc != expectedWriteUtc)
-            throw new IOException($"'{original}' changed since it was compressed; nothing replaced.");
+        if (!IsAs(original, expectedOriginalLength, expectedWriteUtc)) throw Changed(original);
         if (!File.Exists(temp)) throw new FileNotFoundException("compressed file missing", temp);
         Directory.CreateDirectory(BackupDirectory);
-        string backup = Path.Combine(BackupDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + "-" + fi.Name);
-        File.Copy(original, backup);                       // backup first, original still in place
-        try { Swap(temp, original); }
+        string backup = Path.Combine(BackupDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6] + "-" + Path.GetFileName(original));
+        try
+        {
+            File.Copy(original, backup);                       // backup first, original still in place
+            SwapIfUnchanged(temp, original, expectedOriginalLength, expectedWriteUtc);
+        }
         catch
         {
-            File.Delete(backup); // original untouched: drop the copy, keep the temp for Discard
+            // the backup goes only where the file itself is there
+            if (!File.Exists(original) && File.Exists(backup)) File.Copy(backup, original);
+            if (File.Exists(backup)) File.Delete(backup);
             throw;
         }
-        Discard(temp);           // its note (the file itself was moved)
+        AfterSwap(() => Discard(temp));      // its note (the file itself was moved)
         return backup;
     }
 
-    /// <summary>Same volume: atomic. The viewer may still be reading the file (range requests): a sharing violation gets a few short
-    /// retries, then the error goes back whole.</summary>
-    private static void Swap(string from, string to)
+    private static bool IsAs(string path, long length, DateTime writeUtc)
     {
+        var file = new FileInfo(path);
+        return file.Exists && file.Length == length && file.LastWriteTimeUtc == writeUtc;
+    }
+
+    private static IOException Changed(string path) => new($"'{path}' changed since it was compressed; nothing replaced.");
+
+    /// <summary>Puts <paramref name="from"/> in the place of <paramref name="to"/>, on the same volume, when that is still as expected. The file replaced is
+    /// set aside under a name of its own, never dropped: a save that came at the last moment is seen in it and put back, and when Windows
+    /// fails half way (ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) it gets its name back. The viewer may still be reading the file (range requests): a sharing violation gets
+    /// a few short retries, then the error goes back whole.</summary>
+    private static void SwapIfUnchanged(string from, string to, long length, DateTime writeUtc)
+    {
+        string aside = TempPathFor(to);
         for (int attempt = 1; ; attempt++)
         {
-            try { File.Replace(from, to, null, ignoreMetadataErrors: true); return; }
-            catch (IOException) when (attempt < 5) { Thread.Sleep(300 * attempt); }
+            if (!IsAs(to, length, writeUtc)) throw Changed(to);
+            try { File.Replace(from, to, aside, ignoreMetadataErrors: true); break; }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (!File.Exists(to) && File.Exists(aside)) File.Move(aside, to);
+                if (attempt == 5 || exception is UnauthorizedAccessException) throw;
+                Thread.Sleep(300 * attempt);
+            }
         }
+        if (!IsAs(aside, length, writeUtc))
+        {
+            File.Replace(aside, to, from, ignoreMetadataErrors: true);
+            throw Changed(to);
+        }
+        AfterSwap(() => File.Delete(aside));
+    }
+
+    /// <summary>The files are in place: what is left to tidy up is reported when it fails, and undoes nothing.</summary>
+    private static void AfterSwap(Action tidy)
+    {
+        try { tidy(); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { HandledErrorLog.Report("PDF compression: tidying up", exception); }
     }
 
     /// <summary>The user confirmed the result: delete its backup.</summary>
@@ -123,21 +156,21 @@ public static class PdfCompressFiles
         if (File.Exists(backup)) File.Delete(backup);
     }
 
-    /// <summary>Undo: put the backup back in place of the compressed file, which must be as <see cref="Commit"/> left it.</summary>
+    /// <summary>Undo: put the backup back in place of the compressed file, which must be as <see cref="Commit"/> left it (or gone).</summary>
     public static void RestoreBackup(string backup, string original, long expectedLength, DateTime expectedWriteUtc)
     {
         if (!File.Exists(backup)) throw new FileNotFoundException("backup missing", backup);
-        var file = new FileInfo(original);
-        if (!file.Exists || file.Length != expectedLength || file.LastWriteTimeUtc != expectedWriteUtc)
-            throw new IOException($"'{original}' changed since it was compressed; the original stays in '{backup}'.");
+        bool isMissing = !File.Exists(original);
+        if (!isMissing && !IsAs(original, expectedLength, expectedWriteUtc)) throw Changed(original);
         string temp = TempPathFor(original);
+        NoteTemp(temp);
         try
         {
-            NoteTemp(temp);
             File.Copy(backup, temp);
-            Swap(temp, original);
+            if (isMissing) File.Move(temp, original);
+            else SwapIfUnchanged(temp, original, expectedLength, expectedWriteUtc);
         }
-        finally { Discard(temp); }
-        File.Delete(backup);
+        finally { AfterSwap(() => Discard(temp)); }
+        AfterSwap(() => File.Delete(backup));
     }
 }

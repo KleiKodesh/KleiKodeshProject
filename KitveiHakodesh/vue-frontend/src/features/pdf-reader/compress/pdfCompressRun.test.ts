@@ -3,6 +3,8 @@ import type { PdfCompressFrame } from './pdfCompressService'
 
 const service = vi.hoisted(() => ({ compressPdf: vi.fn(), commitCompress: vi.fn(), discardCompress: vi.fn(), confirmCompress: vi.fn(), undoCompress: vi.fn() }))
 vi.mock('./pdfCompressService', () => service)
+const drafts = vi.hoisted(() => ({ of: new Set<string>() }))
+vi.mock('../pdfDraft', () => ({ readPdfDrafts: async (path: string) => (drafts.of.has(path) ? [{}] : []) }))
 import { pdfCompressRun as run, registerCompressViewer, startCompressRun } from './pdfCompressRun'
 
 const frame = (over: Partial<PdfCompressFrame>): PdfCompressFrame => ({ phase: '', page: 0, pages: 0, done: false, originalBytes: 100, resultBytes: 0, savedPercent: 0, ...over })
@@ -11,8 +13,9 @@ const ended = () => vi.waitFor(() => expect(run.running.value).toBe(false))
 const states = () => run.rows.value.map((row) => `${row.state}:${row.note}`)
 
 let edited = false
+const holds: boolean[] = []
 const reload = vi.fn()
-registerCompressViewer({ path: () => 'C:\\Books\\A.pdf', hasUnsavedChanges: () => edited, reload })
+registerCompressViewer({ path: () => 'C:\\Books\\A.pdf', hasUnsavedChanges: () => edited, hold: (isHeld) => holds.push(isHeld), reload })
 
 beforeEach(async () => {
   edited = false
@@ -57,6 +60,27 @@ describe('compression run', () => {
     expect(run.kept.value).toHaveLength(1)
   })
 
+  it('edits made while it was put in place: the original comes back, and the viewer keeps them', async () => {
+    service.compressPdf.mockImplementation(async function* () { yield good() })
+    service.commitCompress.mockImplementation(async () => { edited = true })
+    startCompressRun(['C:\\Books\\A.pdf'], '')
+    await ended()
+    expect(service.undoCompress).toHaveBeenCalledWith('job')
+    expect(reload).not.toHaveBeenCalled()
+    expect(states()).toEqual(['skipped:edited'])
+    expect(run.kept.value).toHaveLength(0)
+  })
+
+  it('takes no input while Undo puts the original back', async () => {
+    service.compressPdf.mockImplementation(async function* () { yield good() })
+    startCompressRun(['C:\\Books\\A.pdf'], '')
+    await ended()
+    holds.length = 0
+    service.undoCompress.mockImplementation(async () => { expect(holds).toEqual([true]) })
+    await run.undo()
+    expect(holds).toEqual([true, false])
+  })
+
   it('Stop ends the file under way and the ones after it; a file already done stays and can be taken back', async () => {
     service.compressPdf.mockImplementation(async function* (path: string, signal: AbortSignal) {
       if (path === '1.pdf') { yield good('one'); return }
@@ -70,6 +94,15 @@ describe('compression run', () => {
     expect(states()).toEqual(['done:done', 'skipped:stopped', 'skipped:stopped'])
     expect(service.compressPdf).toHaveBeenCalledTimes(2)
     expect(run.kept.value.map((row) => row.jobId)).toEqual(['one'])
+  })
+
+  it('leaves a file whose edits from before a crash were not answered yet', async () => {
+    drafts.of.add('1.pdf')
+    startCompressRun(['1.pdf'], '')
+    await ended()
+    drafts.of.clear()
+    expect(states()).toEqual(['skipped:draft'])
+    expect(service.compressPdf).not.toHaveBeenCalled()
   })
 
   it('a file that fails does not end the folder', async () => {

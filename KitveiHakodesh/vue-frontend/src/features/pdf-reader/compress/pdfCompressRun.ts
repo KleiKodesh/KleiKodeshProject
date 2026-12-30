@@ -1,4 +1,5 @@
 import { computed, reactive, ref } from 'vue'
+import { readPdfDrafts } from '../pdfDraft'
 import { commitCompress, compressPdf, confirmCompress, discardCompress, undoCompress, type PdfCompressFrame } from './pdfCompressService'
 
 /**
@@ -23,7 +24,10 @@ export interface CompressRow {
 /** An open viewer of a file: asked before the file is replaced, told after. */
 export interface CompressViewer {
   path: () => string | null
+  /** Unsaved edits, or work under way that will be. */
   hasUnsavedChanges: () => boolean
+  /** No input for the moment the file changes place (Undo): what would be edited then is of the file that goes. */
+  hold: (isHeld: boolean) => void
   reload: () => void
 }
 
@@ -74,6 +78,8 @@ function leave(row: CompressRow, state: 'skipped' | 'failed', note: string, deta
 
 async function compressOne(row: CompressRow, signal: AbortSignal) {
   row.state = 'running'
+  // Edits kept after a crash fit only the file they were made in: they are answered first (usePdfDraft)
+  if ((await readPdfDrafts(row.path)).length) return leave(row, 'skipped', 'draft')
   let result: PdfCompressFrame | null = null
   for await (const said of compressPdf(row.path, signal)) {
     frame.value = said
@@ -97,6 +103,14 @@ async function compressOne(row: CompressRow, signal: AbortSignal) {
   try { await commitCompress(jobId) } catch (error) {
     await discardCompress(jobId).catch((e) => console.error('[pdfCompress] discard', e))
     throw error
+  }
+  // Edited in the moment it took: those edits belong to the original
+  if (isBeingEdited(row.path)) {
+    try { await undoCompress(jobId) } catch (error) {
+      row.jobId = jobId      // still in place: Undo stays offered
+      return refuse(Object.assign(row, { state: 'failed' as const }), 'undoFailed', error)
+    }
+    return leave(row, 'skipped', 'edited')
   }
   Object.assign(row, { state: 'done', note: 'done', jobId, resultBytes: result.resultBytes, savedPercent: result.savedPercent })
   reloadViewers(row.path)
@@ -166,6 +180,8 @@ async function undo() {
   try {
     for (const row of kept.value) {
       if (isBeingEdited(row.path)) { refused.value = row.note = 'undoEdited'; continue }
+      const held = viewersOf(row.path)
+      for (const viewer of held) viewer.hold(true)
       try {
         await undoCompress(row.jobId!)
         row.jobId = undefined
@@ -173,7 +189,7 @@ async function undo() {
         reloadViewers(row.path)
       } catch (error) {
         refuse(row, 'undoFailed', error)
-      }
+      } finally { for (const viewer of held) viewer.hold(false) }
     }
     if (!kept.value.length) close()
   } finally { settling.value = false }

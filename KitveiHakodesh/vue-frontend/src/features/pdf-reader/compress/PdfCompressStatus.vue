@@ -32,8 +32,9 @@ const outcome = computed(() => {
 })
 const heading = computed(() => single.value?.name ?? t('pdfReader.compress.filesDone', { done: totals.value.count, total: rows.value.length }))
 
+/** Set apart left to right: the number stays before its unit in a Hebrew line. */
 function size(bytes: number): string {
-  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `\u2066${bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`}\u2069`
 }
 </script>
 
@@ -64,8 +65,8 @@ function size(bytes: number): string {
             <tbody>
               <tr v-for="row in rows" :key="row.path" :class="row.state" :title="row.detail ? `${row.path}\n${row.detail}` : row.path">
                 <td class="name">{{ row.name }}</td>
-                <td>{{ row.originalBytes ? size(row.originalBytes) : '' }}</td>
-                <td>{{ row.state === 'done' ? size(row.resultBytes) : '' }}</td>
+                <td class="size">{{ row.originalBytes ? size(row.originalBytes) : '' }}</td>
+                <td class="size">{{ row.state === 'done' ? size(row.resultBytes) : '' }}</td>
                 <td>{{ row.note ? t(`pdfReader.compress.note.${row.note}`) : '' }}</td>
               </tr>
             </tbody>
@@ -99,6 +100,7 @@ function size(bytes: number): string {
 .details { max-height: 40vh; overflow: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 2px 4px; text-align: start; }
+td.size { white-space: nowrap; }
 td.name { max-width: 110px; font-weight: normal; }
 tr.failed { color: var(--status-danger); }
 .buttons { display: flex; gap: 6px; }

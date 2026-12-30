@@ -145,11 +145,13 @@ pdf.viewHistory.setSuspended(() => presentation.active.value)
 const showProperties = ref(false)
 // Lossless compression (compress/): the app's run, shown at the window's corner; this view only starts it, and shows the file anew once it was replaced.
 const appWindowKey = useAppWindowKey()
+const isHeldByCompress = ref(false)
 function compress(paths: string[]) {
   if (!startCompressRun(paths, appWindowKey)) showToast(t('pdfReader.compress.busy'))
 }
 function compressThisFile() {
   if (!props.filePath) return
+  if (ocrTextLayer.running.value) return showToast(t('pdfReader.compress.ocrRunning'))
   if (saving.dirty.value || organizerDirty.value) return showToast(t('pdfReader.compress.unsaved'))
   compress([props.filePath])
 }
@@ -167,7 +169,8 @@ async function compressFolder() {
 }
 onBeforeUnmount(registerCompressViewer({
   path: () => props.filePath ?? null,
-  hasUnsavedChanges: () => saving.dirty.value || organizerDirty.value,
+  hasUnsavedChanges: () => saving.dirty.value || organizerDirty.value || ocrTextLayer.running.value,
+  hold: (isHeld) => { isHeldByCompress.value = isHeld },
   reload: onOrganizerSaved,
 }))
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
@@ -1053,7 +1056,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
           @select="onThumbnailSelect"
         />
     </ReaderSideBar>
-    <div ref="bodyEl" class="pdf-reader-body" tabindex="-1">
+    <div ref="bodyEl" class="pdf-reader-body" tabindex="-1" :inert="isHeldByCompress">
       <PdfEditToolbar v-if="editBarVisible" ref="editBar" :editing="editing" :regions="regionTools" />
       <PdfEditDialogs :managers="pdf.editManagers" :scroller="pdf.viewer.value?.container ?? null" />
       <PdfNotesOverlay :notes="notes" :area="root" />
