@@ -28,7 +28,7 @@ vi.mock('@/composables/usePaneNavigation', () => ({ usePaneNavigation: () => ({ 
 vi.mock('@/composables/useOpenSearchResult', () => ({ useOpenSearchResult: () => ({ placeFor: () => 'here', openSearchResult: () => true }) }))
 vi.mock('@/composables/useTabText', () => ({ useTabText: () => undefined }))
 vi.mock('@/composables/useZoom', () => ({ useZoomHandler: () => {}, ZOOM_CONFIG: { DEFAULT: 1 } }))
-vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({}) }))
+vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ userSpaceIndexLocationAsked: true }) }))
 vi.mock('@/stores/workspaceStore', () => ({ useWorkspaceStore: () => ({ storageId: 's' }) }))
 vi.mock('@/stores/localFileStore', () => ({ useLocalFileStore: () => ({}) }))
 vi.mock('@/stores/bookSummaries', () => ({ summaryBook: (id: number) => ({ id, title: `book ${id}`, authors: '', parentPath: '' }) }))

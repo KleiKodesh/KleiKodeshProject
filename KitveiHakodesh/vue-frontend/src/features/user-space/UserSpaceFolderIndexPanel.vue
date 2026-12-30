@@ -6,12 +6,9 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
 import { logError } from '@/utils/errorLog'
-import { storeToRefs } from 'pinia'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceIndexes } from './useUserSpaceIndexes'
 import { isSameOrUnder } from './folderSearchScope'
 import { isSamePath } from './userSpaceIndexRules'
-import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
 import UserSpaceCatalogPicker from './UserSpaceCatalogPicker.vue'
 import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
 import FolderIndexLocationRow from './FolderIndexLocationRow.vue'
@@ -28,9 +25,6 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const { indexes: allIndexes, userIndexes: indexes, loaded, isIndexed, indexFolder, removeIndex, isBuilding: building } = useUserSpaceIndexes()
-const { userSpaceIndexLocationAsked } = storeToRefs(useSettingsStore())
-/** Before the first index: where are the indexes kept? (asked once; changeable below at any time) */
-const askLocation = computed(() => loaded.value && !indexes.value.length && !userSpaceIndexLocationAsked.value)
 
 const notice = ref<{ message: string; details?: string; severity: 'error' | 'warning' | 'info' } | null>(null)
 
@@ -99,10 +93,8 @@ function progressPercent(s: FolderIndexState): number {
 </script>
 
 <template>
-  <!-- data-loaded: the indexes were read (before that the place question cannot show yet); the live test waits on it -->
+  <!-- data-loaded: the indexes were read; the live test waits on it -->
   <div class="folder-index-panel" :data-loaded="loaded || undefined">
-    <FolderIndexLocationChoice v-if="askLocation" location="userSpace" class="fi-location-choice" @chosen="userSpaceIndexLocationAsked = true" />
-    <template v-else>
     <FolderIndexLocationRow location="userSpace" />
     <section class="fi-add">
       <div class="fi-add-title">{{ $t('userSpace.folderIndex.add') }}</div>
@@ -124,11 +116,10 @@ function progressPercent(s: FolderIndexState): number {
         />
       </div>
     </section>
-    </template>
 
     <MessageBanner v-if="notice" :message="notice.message" :details="notice.details" :severity="notice.severity" @dismiss="notice = null" />
 
-    <p v-if="!askLocation && !indexes.length && !otherRoots.length && !catalogRoots.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
+    <p v-if="!indexes.length && !otherRoots.length && !catalogRoots.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
 
     <div v-if="indexes.length || otherRoots.length || catalogRoots.length" class="fi-add-title">{{ $t('userSpace.folderIndex.indexedFolders') }}</div>
     <ul class="fi-list">
@@ -166,9 +157,8 @@ function progressPercent(s: FolderIndexState): number {
             {{ root.holder ? $t('userSpace.folderIndex.alreadyIndexed', { folder: root.holder }) : $t('userSpace.folderIndex.noIndex') }}
             <template v-if="root.offline"> · {{ $t('userSpace.folderIndex.notConnected') }}</template>
           </span>
-          <!-- the place question above comes before the first index -->
           <button
-            v-if="!root.holder && !root.offline && !askLocation"
+            v-if="!root.holder && !root.offline"
             type="button"
             class="bar-btn"
             :title="$t('userSpace.folderIndex.activate')"
@@ -208,9 +198,6 @@ function progressPercent(s: FolderIndexState): number {
   flex-direction: column;
   gap: 8px;
   padding: 4px 0;
-}
-.fi-location-choice {
-  margin-top: 16px;
 }
 .fi-add-title {
   font-size: 12px;

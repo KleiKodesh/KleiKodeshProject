@@ -43,6 +43,8 @@ import { useOptionsPanelBinding } from '@/features/full-text-search/useOptionsPa
 import { useZoomHandler, ZOOM_CONFIG } from '@/composables/useZoom'
 import { useLocalFileStore } from '@/stores/localFileStore'
 import UserSpaceFolderIndexPanel from './UserSpaceFolderIndexPanel.vue'
+import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
+import MessageBanner from '@/components/MessageBanner.vue'
 import { useUserSpaceIndexes } from './useUserSpaceIndexes'
 import { filterRootsOf } from './userSpaceIndexRules'
 import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
@@ -53,6 +55,7 @@ import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
  * folders are searched in the library's index (catalogFolderSearch.ts). A computer folder without a built index is
  * listed unchecked, and checked once its index is built; checked by the user before that, its files are read one by one.
  *
+ * The first visit with no index asks, as the HebrewBooks search does, whether to build one and where to keep it, and ends on that tab.
  * The options panel's third tab "index management" (UserSpaceFolderIndexPanel): folders with a full-text index.
  * A search of folders an index covers goes through the index (useFolderTextSearch); the indexes' status is
  * held while this page lives (useUserSpaceIndexes). PDF texts are extracted by the service itself.
@@ -97,7 +100,7 @@ const tabStore = useTabStore()
 const localFileStore = useLocalFileStore()
 const { t } = useI18n()
 // Held while the page lives: the indexes' status; their builds show as the library search's progress bar.
-const { indexes: folderIndexes, userIndexes, loaded: indexesLoaded, refresh: refreshIndexes, adoptIndexedFolders } = useUserSpaceIndexes()
+const { indexes: folderIndexes, userIndexes, loaded: indexesLoaded, refresh: refreshIndexes, adoptIndexedFolders, isIndexed, indexFolder } = useUserSpaceIndexes()
 const indexProgress = useFolderIndexProgress(userIndexes)
 /** The UserSpace computer folders, all listed in the index management tab. */
 const computerRoots = computed(() => ROOT.value.children.flatMap((n) => {
@@ -152,6 +155,33 @@ const optionsPanel = useOptionsPanelBinding({ maxWordDistance, requireOrdered, a
 /** A tab that comes back (tab switch, reload) is reading its saved search: the options card must not flash before the results return. */
 const restoring = ref(false)
 const showOptionsCard = computed(() => !searched.value && !isOptionsOpen.value && !restoring.value)
+
+// ── First visit with no index: the question the HebrewBooks search asks (build it? where to keep it?) ──
+const askSetup = computed(() => indexesLoaded.value && !restoring.value && !searched.value
+  && !userIndexes.value.length && !settings.userSpaceIndexLocationAsked)
+// Whoever has an index is past the question: removing the last one later does not bring it up.
+watch(() => indexesLoaded.value && userIndexes.value.length > 0, (has) => { if (has) settings.userSpaceIndexLocationAsked = true }, { immediate: true })
+/** The question was just answered: the page shows the index management tab. */
+const setupAnswered = ref(false)
+const setupError = ref<{ message: string; details: string } | null>(null)
+function endSetup() {
+  setupAnswered.value = true
+  settings.userSpaceIndexLocationAsked = true
+}
+/** The place was chosen: the UserSpace computer folders get their indexes (built in the background). */
+async function buildIndexes() {
+  endSetup()
+  await filterRead   // the folders were read
+  for (const { path, offline } of computerRoots.value) {
+    if (offline || isIndexed(path)) continue
+    try {
+      await indexFolder(path)
+    } catch (e) {
+      logError(`user-space search: index ${path}`, e)
+      setupError.value = { message: t('userSpace.folderIndex.addFailed', { folder: path }), details: e instanceof Error ? e.message : String(e) }
+    }
+  }
+}
 
 const searchBarRef = ref<InstanceType<typeof FullTextSearchBar> | null>(null)
 const filterPanelRef = ref<HTMLElement | null>(null)
@@ -920,7 +950,11 @@ onMounted(async () => {
 
 <template>
   <div class="us-search-page">
+  <FolderIndexLocationChoice v-if="askSetup" location="userSpace" :intro="$t('userSpace.folderIndex.askText')" @chosen="buildIndexes">
+    <button type="button" class="not-now" @click="endSetup">{{ $t('userSpace.folderIndex.notNow') }}</button>
+  </FolderIndexLocationChoice>
   <FullTextSearchLayout
+    v-else
     ref="layoutRef"
     :show-options-card="showOptionsCard"
     :is-options-open="isOptionsOpen"
@@ -935,8 +969,10 @@ onMounted(async () => {
     @bar-in-card="searchBarRef?.focus({ silent: true })"
     :instance-key="`us-${tabId}`"
     :options-extra-tab-label="$t('userSpace.folderIndex.tabIndexes')"
+    :card-starts-on-extra-tab="setupAnswered"
   >
     <template #options-extra>
+      <MessageBanner v-if="setupError" :message="setupError.message" :details="setupError.details" severity="error" @dismiss="setupError = null" />
       <UserSpaceFolderIndexPanel :computer-roots="computerRoots" />
     </template>
     <template #bar>
@@ -1044,6 +1080,20 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.not-now {
+  align-self: center;
+  padding: 6px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.not-now:hover {
+  background: var(--hover-bg);
+}
 .us-search-page {
   flex: 1;
   height: 100%;

@@ -44,6 +44,9 @@ ids; its row is the library search's own (snippet, TOC path, preview), marked wi
 is not ready the catalog folders are left out with a notice and the search goes on by itself once it is; a restored tab keeps the hits
 it had until then.
 
+The first visit with no index asks what the HebrewBooks search asks (`FolderIndexLocationChoice.vue`): build the index, and where to keep it. The answer
+indexes the computer folders already in the catalog; it, and "not now", end on the "index management" tab.
+
 "Index management" also adds catalog folders (the same picker) and lists them.
 
 ## Indexed folder search: kept results, and files that changed

@@ -66,6 +66,8 @@
       "moveFailed": "Some indexes could not be moved; they stay where they were",
       "changeFailed": "The index location could not be changed"
     },
+    "askText": "To search the text inside the files of your UserSpace folders, the app needs to build a search index. It runs in the background. Build the index now?",
+    "notNow": "Not now",
     "tabIndexes": "Index management",
     "indexedFolders": "UserSpace folders",
     "inLibraryIndex": "In the library index, no index of its own is needed",
