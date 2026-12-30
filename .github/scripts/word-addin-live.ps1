@@ -44,6 +44,12 @@ public static class Live {
     while (all.ElapsedMilliseconds < ms) { var one = Stopwatch.StartNew(); IntPtr r; SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 0, 20000, out r); worst = Math.Max(worst, (int)one.ElapsedMilliseconds); Thread.Sleep(50); }
     return worst;
   }
+  [ComImport, Guid("00000016-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IOleMessageFilter { [PreserveSig] int In(int t, IntPtr c, int k, IntPtr i); [PreserveSig] int Rejected(IntPtr c, int k, int r); [PreserveSig] int Pending(IntPtr c, int k, int p); }
+  class Waits : IOleMessageFilter { public int In(int t, IntPtr c, int k, IntPtr i) { return 0; } public int Rejected(IntPtr c, int k, int r) { return k < 60000 ? 200 : -1; } public int Pending(IntPtr c, int k, int p) { return 2; } }
+  [DllImport("ole32.dll")] static extern int CoRegisterMessageFilter(IOleMessageFilter n, out IOleMessageFilter o);
+  // a call Word refuses while it is busy is made again, for a minute
+  public static void WaitWhileBusy() { IOleMessageFilter o; CoRegisterMessageFilter(new Waits(), out o); }
 }
 '@
 $script:failed = 0; $script:shots = 0; $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -72,15 +78,47 @@ function Test-Ribbon($when) {
   Check ($before -ne $after) "ribbon works ${when}: Bold $before -> $after"; if ($before -ne $after) { Click-Ui 'Bold'; Start-Sleep -Milliseconds 400 }
 }
 
+# Word's first-run notice (privacy) lies over the window and refuses every call
+function Close-Notice {
+  $root = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  $close = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Close'
+  foreach ($b in $root.FindAll('Descendants', $close)) { $r = $b.Current.BoundingRectangle; if ($r.Y -gt 100 -and $r.Width -gt 60) { [Live]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep 2; Say 'a notice closed'; return } }
+}
+# The add-in's command by its ribbon id. By script: PowerShell cannot call the object's methods itself.
+function Run-Addin($id) { $said = & cscript //nologo $caller $id 2>&1 | Out-String; if ($said.Trim()) { throw "command ${id}: $($said.Trim())" } }
+# Opens a pane, goes back to the document and types on while the pane loads: every letter must be in the document
+function Test-Typing($when, $id, $seconds) {
+  Clear-Document; Run-Addin $id; Click-Document; Start-Sleep -Milliseconds 300
+  $sent = 0; $lost = $null; $watch = [Diagnostics.Stopwatch]::StartNew()
+  while ($watch.Elapsed.TotalSeconds -lt $seconds) {
+    [Live]::Type([string][char](97 + $sent % 26), 0); $sent++
+    if (-not $lost -and -not [Live]::InDocument()) { $lost = '; after {0:F1} s the keyboard went to {1}' -f $watch.Elapsed.TotalSeconds, [Live]::Focus() }
+    Start-Sleep -Milliseconds 150
+  }
+  Start-Sleep 1; $got = (Get-Text).Length; Shot ($when -replace '\W', '-'); Check ($got -eq $sent) "typing in the document, ${when}: $got of $sent letters$lost"
+}
+function Test-Answers($when) { $worst = [Live]::Stall($hwnd, 2000); Check ($worst -lt 1000 -and [Live]::IsWindowEnabled($hwnd)) "Word answers ${when}: longest wait $worst ms" }
+
 $word = New-Object -ComObject Word.Application
 $word.Visible = $true; $doc = $word.Documents.Add(); $word.Activate(); Start-Sleep 5
 $hwnd = [IntPtr]$word.ActiveWindow.Hwnd; $null = [Live]::ShowWindow($hwnd, 3); $null = [Live]::SetForegroundWindow($hwnd)
 $addin = $word.COMAddIns.Item('KleiKodesh'); Say "Word $($word.Version) $($word.Build); add-in connected: $($addin.Connect)"
-$kk = $addin.Object
 Shot 'start'
+$caller = Join-Path (Resolve-Path $Out) 'call.vbs'
+Set-Content $caller ('Set o = GetObject(, "Word.Application").COMAddIns("KleiKodesh").Object' + "`r`n" + 'Execute "o." & WScript.Arguments(0)') -Encoding ASCII
 try {
+  [Live]::WaitWhileBusy(); Close-Notice; Click-Document
   if ($env:PROBE) { Invoke-Expression $env:PROBE }
-  else { throw 'the checks are not written yet: give a probe' }
+  else {
+    Test-Ribbon 'before any pane'
+    Test-Typing 'Kitvei HaKodesh opened first' 'KitveiHakodesh' 25; Test-Ribbon 'with Kitvei HaKodesh open'
+    Test-Typing 'Kiwix opened first' 'Kiwix' 15; Test-Ribbon 'with Kiwix open'
+    foreach ($id in 'KitveiHakodesh', 'Kiwix', 'KitveiHakodesh') {
+      Test-Typing "back to $id" $id 4
+      Run-Addin 'TogglePaneFocus'; Start-Sleep 1; Check (-not [Live]::InDocument()) "the shortcut puts the keyboard in $id"
+      Test-Answers "with the keyboard in $id"; Test-Ribbon "with the keyboard in $id"
+    }
+  }
 } catch { $script:failed++; Say ('ERROR ' + ($_ | Out-String)) }
 finally {
   try { Shot 'end' } catch { }

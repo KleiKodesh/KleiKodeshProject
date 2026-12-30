@@ -754,13 +754,13 @@ namespace KitveiHakodeshLib
                 if (_webView.CoreWebView2 != null)
                     _webView.CoreWebView2.MemoryUsageTargetLevel =
                         CoreWebView2MemoryUsageTargetLevel.Normal;
-                // Its FIRST show after the page loaded (Word pane on a cold start) gets focus:
-                // FocusWebContent on NavigationCompleted skipped it while hidden. Only once, or
+                // Its FIRST show after the page loaded gets focus:
+                // FocusLoadedContent on NavigationCompleted skipped it while hidden. Only once, or
                 // every pane re-show would take the keyboard from the document.
                 if (!_focusedOnFirstShow && _webView.CoreWebView2 != null)
                 {
                     _focusedOnFirstShow = true;
-                    FocusWebContent();
+                    FocusLoadedContent();
                 }
                 return;
             }
