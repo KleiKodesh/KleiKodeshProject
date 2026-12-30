@@ -20,7 +20,7 @@ export function useFastDocViewPdfConversion(options: {
   filePath: string | null | undefined
   canConvert: boolean
   /** Saves the reading position before the tab moves to the PDF, so Back returns to it. */
-  savePosition: () => Promise<void>
+  savePosition: () => void
 }) {
   const { tabId, filePath, canConvert, savePosition } = options
   const { t } = useI18n()
@@ -86,7 +86,7 @@ export function useFastDocViewPdfConversion(options: {
     if (!filePath || !convertedPdf) return
     closeToast()
     let pdf: LocalFileOpenResult | null = convertedPdf
-    if (isMounted) await savePosition()
+    if (isMounted) savePosition()
     // Clicked from another tab: nothing watched the file meanwhile. Unchanged, this answers from the converted
     // copy; changed, it converts again.
     else pdf = await openLocalFile(filePath)
