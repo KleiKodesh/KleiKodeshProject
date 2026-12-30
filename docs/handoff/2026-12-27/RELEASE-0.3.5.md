@@ -38,11 +38,10 @@ reported at every stage. Whoever works updates this file at the end of each stag
      order stamp in the public API, and a reading of Kitvei HaKodesh's copies for bugs 16-22); 26; 11, 12, 28-31: the semantic library
      may be changed (`wip/issue-106` there). 25 (33 ms against 5) is
      NOT a slowdown and gets no work (user, 2026-12-31; the rule is in search-engine.md).
-   - State (2026-12-31, 02:15 Jerusalem). LANDED: item 1 and the C# resume by `IndexStamp` (engine `master` 7ccb028c, push-checks 52850242932 green on the same
-     tree); 11, 12, 28, 29, 31 on the semantic library's `main` b8fdcd6 (its ci.yml green). 30 left alone (needs a patched FAISS and all 12 packages
-     rebuilt; advised: skip). 26 (terms of a regex found by their number of letters, no format change) and the engine's pin to b8fdcd6: `wip/issue-106-regex`
-     b5004395; 582 engine tests pass here, generated index 1,007 -> 53 ms; push-checks and a speed run (`only=regex-line-long`) started. When green: land it,
-     then the Hebrew answer on #106 for 1, 11, 12, 26, 28-31 and the C# resume (a caller must send `indexStamp`, or every resume starts over).
+   - State (2026-12-31, 03:00 Jerusalem): ALL LANDED but 30, engine `master` 75acf807 (item 1, C# resume by `IndexStamp`, 26, the pin to the semantic library's `main`
+     b8fdcd6 with 11, 12, 28, 29, 31), answered in Hebrew. 26 on the full library: about 1.2 s -> 57 ms, 675 hits both (run 52855105986). push-checks on the branch:
+     11 of 12 green, lint red for formatting only (two test files and a benchmark), fixed before landing; the runs on `master` itself are to be looked at.
+     30 waits for the user (needs a patched FAISS and all 12 packages rebuilt; advised: skip). Not released, the Kitvei HaKodesh pin not moved.
    - Kitvei HaKodesh's copies: 16-20 no bug, 22 only with the developer variable `FTS_INDEX_PATH`. 21 in another form: `SnippetTexts` answers an empty list on
      an error, and the page keeps the rows without text (`FtsResultRows.cs`, `fullTextSearchSnippets.ts` `remember`). Read, not reproduced; the user is asked.
    - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
@@ -53,7 +52,10 @@ reported at every stage. Whoever works updates this file at the end of each stag
    with the two suggestions for their reports (pieces; search and loading apart). The pull request itself is not merged; they or the user close it.
 8. [Otzaria/otzaria#8560](https://github.com/Otzaria/otzaria/issues/8560), "search is slower than the old engine" (0.3.5, 7,319 user documents, 289-1,320 ms until all 100 results):
    cause not known. A measurement with user documents in one piece, in many, and during a merge: `wip/user-docs-speed`. It looks for what a person feels, not for the old engine's times.
-   Trial with 1,500 documents: run 52850509387, works. The full one is under way (branch `wip/user-docs-speed`): `search-speed-vs-otzaria.yml`, `user_docs=7300` (45-70 min estimated; tell the notebook session first).
+   MEASURED (run 52854182888, branch `wip/user-docs-speed`, not on master; 7,300 generated documents, all 100 results, warm): three words with prefixes and suffixes
+   313 ms without documents, 577 in 53 pieces, 380 in one piece; one word 155 / 212 / 178. Texts and snippets 6-11 ms: the time is the search. In 53 pieces the extra
+   time is in opening the lists (about 115 -> 195 ms) and the pass over two lines (two chunks of about 70 ms, 17 and 9 in one piece); the timing logs are in the artifact.
+   After opening, with the file cache empty: 1-2 s in 53 pieces. It fits the reported range but does not prove that cause. For the user to decide: make the engine cheaper per piece.
    To suggest to Otzaria: the number of index pieces, and separate times for search and for loading, in their reports. Nothing is posted there.
 
 ## Where the code is
