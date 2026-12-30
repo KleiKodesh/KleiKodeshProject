@@ -36,7 +36,8 @@ reported at every stage. Whoever works updates this file at the end of each stag
    - Kitvei HaKodesh has its own copies of the C# coordinator classes: whether it has bugs 16-22 is not checked.
    - The user's decisions (2026-12-31, "ok on all above"), IN WORK: item 1 as 7.6.2 (`wip/issue-106-rest`, with the C# resume gap below, by an
      order stamp in the public API, and a reading of Kitvei HaKodesh's copies for bugs 16-22); 26; 11, 12, 28-31: the semantic library
-     may be changed (`wip/issue-106` there). 25 is looked at too: it is the kind of search the slow-search report below is about.
+     may be changed (`wip/issue-106` there). 25 (33 ms against 5) is
+     NOT a slowdown and gets no work (user, 2026-12-31; the rule is in search-engine.md).
    - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
 
 6. [#108](https://github.com/Otzaria/SeforimSearchEngine/issues/108) (files an older version left): LANDED, engine `master` 6ff4dc32, the tree of push-checks 52814136385
@@ -44,7 +45,7 @@ reported at every stage. Whoever works updates this file at the end of each stag
 7. Pull request [#107](https://github.com/Otzaria/SeforimSearchEngine/pull/107) (Otzaria's team): not merged. The user decided: we build it simpler (`wip/pr-107-simple`: a
    writer flag "starts no merge", no second handle), land it, and explain it there in Hebrew.
 8. [Otzaria/otzaria#8560](https://github.com/Otzaria/otzaria/issues/8560), "search is slower than the old engine" (0.3.5, 7,319 user documents, 289-1,320 ms until all 100 results):
-   cause not known. A measurement with user documents in one piece, in many, and during a merge, beside the old engine: `wip/user-docs-speed`.
+   cause not known. A measurement with user documents in one piece, in many, and during a merge: `wip/user-docs-speed`. It looks for what a person feels, not for the old engine's times.
    To suggest to Otzaria: the number of index pieces, and separate times for search and for loading, in their reports. Nothing is posted there.
 
 ## Where the code is
