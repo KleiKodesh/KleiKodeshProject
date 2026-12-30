@@ -181,6 +181,8 @@ static int __fastcall HookAtEnd(void* client, long cp, BYTE* seg, long cpFirst) 
     int r = g_atEnd(client, cp, seg, cpFirst);
     BYTE* dod = g_runIn && seg ? *(BYTE**)(seg + 0xc) : NULL;
     if (!dod || *(DWORD*)(dod + 0x2a8) != 0x800) return r;
+    // Only where Word itself takes the end from the note: not in a table's cell (depth > 0, flags 200h / 400h), nor in client mode 10h.
+    if (*(long*)(seg + 0x10) > 0 || (*(DWORD*)(seg + 0x14) & 0x600) || (*(DWORD*)((BYTE*)client + 0xc) & 0x10)) return r;
     if (cpFirst > 0 && HiddenMarkBefore(dod, cpFirst)) return 1;            // drawn by the note before
     if (!r) return 0;
     void* plc = *(void**)(dod + 0x2f4);
@@ -188,7 +190,7 @@ static int __fastcall HookAtEnd(void* client, long cp, BYTE* seg, long cpFirst) 
     if (!plc) return r;
     g_caOfNote(ca, plc, cpFirst);
     long lim = ca[1];
-    if (lim <= cpFirst) return r;
+    if (lim <= cpFirst || cp < lim) return r;
     for (int k = 0; k < MAX_CHAIN && cp >= lim && HiddenMarkBefore(dod, lim); k++) {
         long next[2] = { -1, -1 };
         g_caOfNote(next, plc, lim);
