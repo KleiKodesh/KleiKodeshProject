@@ -249,6 +249,15 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\NativeFolderPicker.cs">
       <Link>Core\LocalFiles\NativeFolderPicker.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellStaThread.cs">
+      <Link>Core\LocalFiles\Explorer\ShellStaThread.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellBitmapPng.cs">
+      <Link>Core\LocalFiles\Explorer\ShellBitmapPng.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellContextMenu.cs">
+      <Link>Core\LocalFiles\Explorer\ShellContextMenu.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\NativeDialogDpiScope.cs">
       <Link>Core\LocalFiles\NativeDialogDpiScope.cs</Link>
     </Compile>
