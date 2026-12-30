@@ -707,13 +707,17 @@ impl<'a> P<'a> {
                 t_(text, size, color).weight(weight).align(self.start()).wrap().node()
             })
             .collect();
+        // The scroll bar (always on the right) lies in the page's margin, so the text keeps clear of it
+        // and stays in line with the title.
+        const BAR: f32 = 14.0;
+        let title = self.page_title(&format!("{}{}", self.tr("מה חדש בגרסה ", "What's new in version "), app.version), "", false);
         let body = Node::vbox(
             12.0,
-            [24.0, 8.0, 24.0, 0.0],
+            [24.0, 8.0, 24.0 - BAR, 0.0],
             Align::Stretch,
             vec![
-                self.page_title(&format!("{}{}", self.tr("מה חדש בגרסה ", "What's new in version "), app.version), "", false),
-                Node::scroll(0, Node::vbox(4.0, NONE, Align::Stretch, lines)).vstretch(1.0),
+                Node::vbox(0.0, [0.0, 0.0, BAR, 0.0], Align::Stretch, vec![title]),
+                Node::scroll(0, Node::vbox(4.0, [0.0, 0.0, BAR, 0.0], Align::Stretch, lines)).vstretch(1.0),
             ],
         )
         .vstretch(1.0);
