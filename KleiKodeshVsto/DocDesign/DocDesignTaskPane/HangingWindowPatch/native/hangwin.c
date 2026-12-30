@@ -122,7 +122,7 @@ typedef struct {
     BOOL apl9, kindFirst;                               // the only ApplyPapToLine has 9 arguments; LSFETCHRESULT as in Word 2024
     BOOL msi16;                                         // Word 2016 MSI: LserrFetchRun has one argument less; 32-bit: all __stdcall (HookApl16 ...)
 } BUILD;
-static const BUILD* g_build;                            // the row of this Word, NULL = 20625, 20729 or 2024
+static const BUILD* g_build;                            // the row of this Word, NULL = 365 (GEN) or 2024
 typedef BOOLEAN (*PFN_FUSE)(void);
 // CpFirstLineTemp, compiled into ApplyPapToLine: pcCp, plus the cp of a list entry { list*, cp, index }. A negative index counts from
 // the end; from list[gap] on the cps are shifted by the LONG behind it.
@@ -136,7 +136,6 @@ static LONG CpFirstInline(Q pc) {
 #ifdef _M_IX86
 typedef Q (__fastcall *PFN_OF)(Q); typedef LONG (__fastcall *PFN_CPOF)(Q);
 static PFN_FUSE g_fUseExt; static PFN_OF g_plspc, g_getExt, g_pdod; static PFN_CPOF g_cpFirstExt, g_cpFirstDep;
-static int g_new;                                       // 1 = the paraclient of 20729, 0 = of 20625
 static int g_pcLeft, g_pcDod, g_getPap;                 // paraclient: left indent, DOD*; vtable offset of the formatter's lspap getter
 static int g_2024;                                      // 1 = Word 2024; it keeps both paraclients and FUseParaClientExtraProp chooses
 static int g_pcLeftDep;                                 // Word 2024: left indent of the paraclient without extra properties
@@ -160,13 +159,13 @@ static Q DocOf(Q pc) {
     Q d = 0;
     if (g_build) { __try { d = *(Q*)(pc + g_build->pcDod); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
     if (g_2024) { __try { d = g_pdod(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
-    __try { d = !g_fUseExt() ? *(Q*)(pc + g_pcDod) : g_new ? g_pdod((Q)&pc) : *(Q*)(g_getExt(pc) + EXT_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; }
+    __try { d = !g_fUseExt() ? *(Q*)(pc + g_pcDod) : g_pdod ? g_pdod((Q)&pc) : *(Q*)(g_getExt(pc) + EXT_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; }
     return d;
 }
 static LONG ParaFirstCp(Q pc) {
     LONG cp = -1;
     if (g_2024 || g_build) { __try { cp = g_build && g_build->pcCp ? CpFirstInline(pc) : g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; } return cp; }
-    __try { cp = !g_fUseExt() ? g_cpFirstDep(pc) : g_cpFirstExt(g_new ? (Q)&pc : g_getExt(pc)); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
+    __try { cp = !g_fUseExt() ? g_cpFirstDep(pc) : g_cpFirstExt(g_getExt ? g_getExt(pc) : (Q)&pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
     return cp;
 }
 static Q PapOf(Q formatter) {                           // asked as FormatLineCore asks it
@@ -177,7 +176,6 @@ static Q PapOf(Q formatter) {                           // asked as FormatLineCo
 #else
 typedef Q (*PFN_OF)(Q); typedef LONG (*PFN_CPOF)(Q);
 static PFN_FUSE g_fUseExt; static PFN_OF g_plspc, g_getExt, g_pdod; static PFN_CPOF g_cpFirstExt, g_cpFirstDep;
-static int g_new;                                       // 1 = the paraclient of 20729, 0 = of 20625
 static int g_pcLeft, g_pcDod, g_getPap;                 // paraclient: left indent, DOD*; vtable offset of the formatter's lspap getter
 static int g_2024;                                      // 1 = Word 2024; it keeps both paraclients and FUseParaClientExtraProp chooses
 static int g_pcLeftDep;                                 // Word 2024: left indent of the paraclient without extra properties
@@ -201,13 +199,13 @@ static Q DocOf(Q pc) {
     Q d = 0;
     if (g_build) { __try { d = *(Q*)(pc + g_build->pcDod); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
     if (g_2024) { __try { d = g_pdod(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
-    __try { d = !g_fUseExt() ? *(Q*)(pc + g_pcDod) : g_new ? g_pdod((Q)&pc) : *(Q*)(g_getExt(pc) + EXT_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; }
+    __try { d = !g_fUseExt() ? *(Q*)(pc + g_pcDod) : g_pdod ? g_pdod((Q)&pc) : *(Q*)(g_getExt(pc) + EXT_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; }
     return d;
 }
 static LONG ParaFirstCp(Q pc) {
     LONG cp = -1;
     if (g_2024 || g_build) { __try { cp = g_build && g_build->pcCp ? CpFirstInline(pc) : g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; } return cp; }
-    __try { cp = !g_fUseExt() ? g_cpFirstDep(pc) : g_cpFirstExt(g_new ? (Q)&pc : g_getExt(pc)); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
+    __try { cp = !g_fUseExt() ? g_cpFirstDep(pc) : g_cpFirstExt(g_getExt ? g_getExt(pc) : (Q)&pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
     return cp;
 }
 static Q PapOf(Q formatter) {                           // asked as FormatLineCore asks it
@@ -501,9 +499,10 @@ __declspec(dllexport) DWORD WINAPI HangWinRemote(LPVOID p) { int a = (int)(INT_P
 
 // ---- install -------------------------------------------------------------------------------------------------------
 #ifdef _M_IX86
-// Signatures and what is read through them: checked against the 32-bit builds 16.0.20625 and 16.0.20729
-// (MsWordPatch\FINDINGS.md, case 6). One FLILS and one lspap layout for both; the paraclient differs, told by its flag byte.
-static const char kApl[] = "55 8b ec 83 ec ?? 8b 45 ?? 53 8b 5d ?? 56 57 89 55 ?? 8b f9 89 45 ?? e8 ?? ?? ?? ?? 8b f0 80 be ?? 00 00 00 00 0f 84";
+// Signatures and what is read through them: checked against the 32-bit builds 16.0.20625, 20729 and 20827
+// (MsWordPatch\FINDINGS.md, case 6). One FLILS and one lspap layout for all; the paraclient of 20625 differs, told by its flag byte.
+static const char kAplOld[] = "55 8b ec 83 ec ?? 8b 45 ?? 53 8b 5d ?? 56 57 89 55 ?? 8b f9 89 45 ?? e8 ?? ?? ?? ?? 8b f0 80 be d1 00 00 00 00 0f 84";
+static const char kAplNew[] = "55 8b ec 83 ec ?? 8b 45 ?? 53 8b 5d ?? 56 57 89 55 ?? 8b f9 89 45 ?? e8 ?? ?? ?? ?? 8b f0 80 be d5 00 00 00 00 0f 84";
 static const char kAplLeg[] = "55 8b ec 83 ec ?? 8b 45 18 53 8b 5d 08 56 57 ff 35 ?? ?? ?? ?? 89 45 ?? 8b f9 8b 45 1c";
 static const char kFpLeg[] = "55 8b ec 51 56 8b f1 89 55 fc 80 be ?? 00 00 00 00 75 10 8b 55 08 e8 ?? ?? ?? ?? 85 c0 0f 85 ?? ?? ?? ?? 53 57 "
     "c7 05 ?? ?? ?? ?? 00 00 00 00 e8 ?? ?? ?? ?? 8b 7d 10 8b 5d 0c 84 c0 75 03 89 5f 18 e8 ?? ?? ?? ??";   // ends with call FUseParaClientExtraProp
@@ -525,6 +524,49 @@ static const char kLeftOld[] = "8b 86 40 01 00 00", kLeftNew[] = "8b 86 84 01 00
 static const char kDodOld[] = "8b ce e8 ?? ?? ?? ?? 8b 88 b8 00 00 00 eb 06 8b 8e f0 01 00 00";
 static const char kDodNew[] = "8d 4d 0c 89 75 0c e8 ?? ?? ?? ?? eb 06 8b 86 34 02 00 00";
 static const char kGetPap[] = "83 c4 0c 8b 07 51 57 ff 50 ??";                                       // inside FormatLineCore
+
+static const char kPlspc[] = "8b cf 89 45 ?? e8 ?? ?? ?? ??";          // inside ApplyPapToLineLegacy: FLILS::Plsparaclient
+static const char kFuse[] = "84 c0 75 03 89 5f 18 e8 ?? ?? ?? ??";     // inside LserrFetchPapLegacy: FUseParaClientExtraProp
+// 20827
+static const char kApl32v20827[] = "55 8b ec 83 ec ?? 8b 45 18 53 56 57 8b 7d 08 8b f1 89 55 ?? 89 75 ?? 89 7d ?? 89 45 ?? e8 ?? ?? ?? ?? 8b d8 80 bb d5 00 00 00 00 0f 84";
+static const char kAplLeg32v20827[] = "55 8b ec 83 ec ?? 8b 45 18 53 56 57 ff 35 ?? ?? ?? ?? 8b 7d 08 8b f1 89 45 ?? 8b 45 1c 89 45 ?? 8b 45 20 89 55 ?? 89 75 ??";
+static const char kFp32v20827[] = "55 8b ec 51 51 53 56 8b f1 89 55 f8 57 8b 3d ?? ?? ?? ?? 80 be d5 00 00 00 00 75 07 68 5c 14 1c 1e ff d7 e8";
+static const char kFpLeg32v20827[] = "55 8b ec 51 51 57 8b f9 89 55 f8 80 bf d5 00 00 00 00 74 23 a0 ?? ?? ?? ?? c7 05 ?? ?? ?? ?? 00 00 00 00 56 8b 35 ?? ?? ?? ??";
+static const char kFr32v20827[] = "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 56 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 "
+    "e8 ?? ?? ?? ?? 8b 75 0c 84 c0 74 0d 8d 4d 0c 89 75 0c e8";
+static const char kFlc32v20827[] = "53 8b dc 51 51 83 e4 f8 83 c4 04 55 8b 6b 04 89 6c 24 04 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 "
+    "81 ec d0 03 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 ec 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 8d ?? ?? ff ff 8b 43 3c 8d 73 10";
+static const char kDod32v20827[] = "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 "
+    "8b f1 c7 06 ?? ?? ?? ?? ff 15 ?? ?? ?? ?? 84 c0 74 07 8b ce e8 ?? ?? ?? ?? 80 3d ?? ?? ?? ?? 00 74 07 83 8e 48 02 00 00 18";
+static const char kQuery32v20827[] = "55 8b ec 81 ec 80 00 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 f8 8b 45 14 53 8b 5d 10 56 57 8b 7d 18 8b f1 89 55 ?? 89 5d ?? 89 45 ??";
+static const char kPlspc32v20827[] = "8b ce 89 45 ?? e8 ?? ?? ?? ?? 8b d8 e8 ?? ?? ?? ?? 84 c0";
+static const char kCp32v20827[] = "8d 4d ?? 89 5d ?? e8 ?? ?? ?? ?? eb 07 8b cb e8 ?? ?? ?? ?? 33 c9 39 45 ??";
+static const char kLeft32v20827[] = "8b 83 84 01 00 00 89 45 ?? 89 45 ?? e8 ?? ?? ?? ?? 8b 83 88 01 00 00";
+static const char kDodOf32v20827[] = "8d 4d ?? 89 5d ?? e8 ?? ?? ?? ?? eb 06 8b 83 34 02 00 00";
+static const char kGetPap32v20827[] = "83 c4 0c 8b 01 52 51 ff 50 30", kFlag32v20827[] = "81 4f 20 80 00 00 00";
+
+// The generations of 365 (Install): what to look for, and where Word's helpers and offsets are read from.
+enum { IN_APLLEG, IN_FPLEG, IN_FLC };                    // the function a SPOT is in
+typedef struct { int in; const char* sig; } SPOT;
+typedef struct {
+    const char *apl, *aplLeg, *fp, *fpLeg, *fr, *flc, *dod, *query;
+    int len[7];                                          // of the first seven: how much a hook replaces (Hook32 / Hook64)
+    SPOT plspc; int plspcAt;                             // the call of FLILS::Plsparaclient
+    SPOT fuse; int fuseAt;                               // the call of FUseParaClientExtraProp
+    SPOT cp; int getExtAt, extAt, depAt;                 // the line's cp is compared with CpFirstLineTemp: its calls (getExtAt 0 = none)
+    SPOT left;                                           // the left indent is read (offset in the paraclient at byte 2)
+    SPOT pdod; int pdodAt, pcDod;                        // the paragraph's DOD* (pdodAt 0 = read from the extra properties at EXT_DOD)
+    SPOT getPap; int getPapAt;                           // the formatter's lspap getter: its offset in the vtable, one byte
+    SPOT flag;                                           // RESTR_FLAGS |= FIRSTLINE_BIT (NULL = not checked)
+} GEN;
+static const GEN kGen[] = {
+    { kAplNew, kAplLeg, kFpNew, kFpLeg, kFr, kFlc, kDod, kQuery, { 6, 6, 5, 5, 5, 6, 5 }, { IN_APLLEG, kPlspc }, 5, { IN_FPLEG, kFuse }, 7,                    // 20729
+      { IN_APLLEG, kCpNew }, 0, 6, 15, { IN_APLLEG, kLeftNew }, { IN_FPLEG, kDodNew }, 6, 0x234, { IN_FLC, kGetPap }, 9, { 0, NULL } },
+    { kAplOld, kAplLeg, kFpOld, kFpLeg, kFr, kFlc, kDod, kQuery, { 6, 6, 5, 5, 5, 6, 5 }, { IN_APLLEG, kPlspc }, 5, { IN_FPLEG, kFuse }, 7,                    // 20625
+      { IN_APLLEG, kCpOld }, 6, 13, 20, { IN_APLLEG, kLeftOld }, { IN_FPLEG, kDodOld }, 0, 0x1f0, { IN_FLC, kGetPap }, 9, { 0, NULL } },
+    { kApl32v20827, kAplLeg32v20827, kFp32v20827, kFpLeg32v20827, kFr32v20827, kFlc32v20827, kDod32v20827, kQuery32v20827, { 6, 6, 5, 5, 5, 5, 5 },          // 20827
+      { IN_APLLEG, kPlspc32v20827 }, 5, { IN_APLLEG, kPlspc32v20827 }, 12, { IN_APLLEG, kCp32v20827 }, 0, 6, 15, { IN_APLLEG, kLeft32v20827 },
+      { IN_APLLEG, kDodOf32v20827 }, 6, 0x234, { IN_FLC, kGetPap32v20827 }, 9, { IN_APLLEG, kFlag32v20827 } } };
 
 static BYTE* FindIn(BYTE* f, int size, const char* sig) {   // first match in the first `size` bytes of a function
     if (f) for (int i = 0; i < size; i++) if (Matches32(f + i, sig)) return f + i;
@@ -584,26 +626,33 @@ static BOOL Install2024(HMODULE w) {
     return ok;
 }
 
+static BYTE* Spot(BYTE* const* f, SPOT s) {
+    static const int size[] = { 0x400, 0x200, 0x1000 };
+    return s.sig ? FindIn(f[s.in], size[s.in], s.sig) : NULL;
+}
 static BOOL Install(void) {
     HMODULE w = GetModuleHandleW(L"wwlib.dll");
     if (!w) return FALSE;
-    BYTE* apl = FindUnique32(w, kApl); if (!apl) return Install2024(w);                              // not 365: Word 2024, or unknown
-    g_new = apl[32] == 0xd5; if (!g_new && apl[32] != 0xd1) return FALSE;
-    BYTE *aplLeg = FindUnique32(w, kAplLeg), *fpLeg = FindUnique32(w, kFpLeg), *fp = FindUnique32(w, g_new ? kFpNew : kFpOld);
-    BYTE *fr = FindUnique32(w, kFr), *flc = FindUnique32(w, kFlc), *dod = FindUnique32(w, kDod), *query = FindUnique32(w, kQuery);
-    if (!aplLeg || !fpLeg || !fp || !fr || !flc || !dod || !query || !FindUnique32(w, kCpMin)) return FALSE;
-    BYTE *cp = FindIn(aplLeg, 0x400, g_new ? kCpNew : kCpOld), *left = FindIn(aplLeg, 0x200, g_new ? kLeftNew : kLeftOld);
-    BYTE *pdod = FindIn(fpLeg, 0x200, g_new ? kDodNew : kDodOld), *getPap = FindIn(flc, 0x1000, kGetPap);
-    if (!cp || !left || !pdod || !getPap) return FALSE;
-    g_plspc = (PFN_OF)CallAt(apl + 23); g_fUseExt = (PFN_FUSE)CallAt(fpLeg + sizeof kFpLeg / 3 - 5); g_query = (PFN_QRY)query;
-    g_pcLeft = *(INT32*)(left + 2); g_getPap = getPap[9];
-    if (g_new) { g_cpFirstExt = (PFN_CPOF)CallAt(cp + 6); g_cpFirstDep = (PFN_CPOF)CallAt(cp + 15); g_pdod = (PFN_OF)CallAt(pdod + 6); g_pcDod = 0x234; }
-    else { g_getExt = (PFN_OF)CallAt(cp + 6); g_cpFirstExt = (PFN_CPOF)CallAt(cp + 13); g_cpFirstDep = (PFN_CPOF)CallAt(cp + 20); g_pcDod = 0x1f0; }
+    const GEN* g = kGen; BYTE *apl = NULL, *fp = NULL;
+    for (int i = 0; i < ARRAYSIZE(kGen) && !fp; i++) { g = &kGen[i]; apl = FindUnique32(w, g->apl); fp = apl ? FindUnique32(w, g->fp) : NULL; }
+    if (!fp) return Install2024(w);                                                                  // not 365: Word 2024, or unknown
+    BYTE *aplLeg = FindUnique32(w, g->aplLeg), *fpLeg = FindUnique32(w, g->fpLeg), *fr = FindUnique32(w, g->fr), *flc = FindUnique32(w, g->flc);
+    BYTE *dod = FindUnique32(w, g->dod), *query = FindUnique32(w, g->query);
+    if (!aplLeg || !fpLeg || !fr || !flc || !dod || !query || !FindUnique32(w, kCpMin)) return FALSE;
+    BYTE* const f[] = { aplLeg, fpLeg, flc };
+    BYTE *plspc = Spot(f, g->plspc), *fuse = Spot(f, g->fuse), *cp = Spot(f, g->cp), *left = Spot(f, g->left), *pdod = Spot(f, g->pdod);
+    BYTE* getPap = Spot(f, g->getPap);
+    if (!plspc || !fuse || !cp || !left || !pdod || !getPap || (g->flag.sig && !Spot(f, g->flag))) return FALSE;
+    g_plspc = (PFN_OF)CallAt(plspc + g->plspcAt); g_fUseExt = (PFN_FUSE)CallAt(fuse + g->fuseAt); g_query = (PFN_QRY)query;
+    g_getExt = g->getExtAt ? (PFN_OF)CallAt(cp + g->getExtAt) : NULL;
+    g_cpFirstExt = (PFN_CPOF)CallAt(cp + g->extAt); g_cpFirstDep = (PFN_CPOF)CallAt(cp + g->depAt);
+    g_pdod = g->pdodAt ? (PFN_OF)CallAt(pdod + g->pdodAt) : NULL; g_pcDod = g->pcDod;
+    g_pcLeft = *(INT32*)(left + 2); g_getPap = getPap[g->getPapAt];
     // until g_ready every hook only passes through, so a hook that cannot be set leaves Word as it was
-    BOOL ok = Hook32(apl, 6, -1, (void*)HookApl, (void**)&g_apl) && Hook32(aplLeg, 6, -1, (void*)HookAplLeg, (void**)&g_aplLeg)
-        && Hook32(fp, 5, -1, (void*)HookFp, (void**)&g_fp) && Hook32(fpLeg, 5, -1, (void*)HookFpLeg, (void**)&g_fpLeg)
-        && Hook32(fr, 5, -1, (void*)HookFr, (void**)&g_fr) && Hook32(flc, 6, -1, (void*)HookFlc, (void**)&g_flc)
-        && Hook32(dod, 5, -1, (void*)HookDod, (void**)&g_dod);
+    BOOL ok = Hook32(apl, g->len[0], -1, (void*)HookApl, (void**)&g_apl) && Hook32(aplLeg, g->len[1], -1, (void*)HookAplLeg, (void**)&g_aplLeg)
+        && Hook32(fp, g->len[2], -1, (void*)HookFp, (void**)&g_fp) && Hook32(fpLeg, g->len[3], -1, (void*)HookFpLeg, (void**)&g_fpLeg)
+        && Hook32(fr, g->len[4], -1, (void*)HookFr, (void**)&g_fr) && Hook32(flc, g->len[5], -1, (void*)HookFlc, (void**)&g_flc)
+        && Hook32(dod, g->len[6], -1, (void*)HookDod, (void**)&g_dod);
     if (ok) InterlockedExchange(&g_ready, 1);
     return ok;
 }
@@ -710,8 +759,8 @@ static const BUILD kBuilds[] = {
 #define HookInd HookInd32v2024
 #define HookFr2 HookFr32v2024
 #else
-// Signatures and what is read through them: checked against the 64-bit builds 16.0.20625.20174, .20254, .20262 and
-// 16.0.20729.20116. One FLILS and one lspap layout for all; the paraclient differs, told by its flag byte.
+// Signatures and what is read through them: checked against the 64-bit builds 16.0.20625.20174, .20254, .20262,
+// 16.0.20729.20116 and 16.0.20827.20000. One FLILS and one lspap layout for all; the paraclient of 20625 differs, told by its flag byte.
 static const char kAplOld[] = "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 40 48 8b b4 24 b0 00 00 00 45 8b e1 4d 8b f8 89 54 24 38 "
     "48 8b f9 e8 ?? ?? ?? ?? 48 8b d8 80 b8 11 01 00 00 00 0f 84";
 static const char kAplNew[] = "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 4c 8b 65 70 45 8b e9 4c 89 65 e8 4d 8b f0 89 55 d8 "
@@ -745,6 +794,42 @@ static const char kDodNew[] = "48 8d 4c 24 ?? 48 89 5c 24 ?? e8 ?? ?? ?? ?? eb 0
 // inside FormatLineCore: the formatter's lspap getter
 static const char kGetPapOld[] = "49 8b 06 48 8d 55 ?? 49 8b ce 48 8b 40 58 ff 15 ?? ?? ?? ?? 48 8b 45 ?? 0f 10 00";
 static const char kGetPapNew[] = "49 8b 45 00 48 8d 55 ?? 49 8b cd 48 8b 40 60 ff 15 ?? ?? ?? ?? 48 8b 45 ?? 0f 10 00";
+
+// 20827: ApplyPapToLine and ApplyPapToLineLegacy as 20729, but the first-line cp is asked as in 20625
+static const char kFp64v20827[] = "48 89 5c 24 10 48 89 6c 24 18 56 57 41 56 48 83 ec 30 80 b9 19 01 00 00 00 41 8b f9 4c 8b f2 48 8b d9 75 0b b9 5c 14 1c 1e";
+static const char kFpLeg64v20827[] = "40 53 55 56 57 41 56 41 57 48 83 ec 28 80 b9 19 01 00 00 00 41 8b f1 45 8b f0 4c 8b fa 48 8b d9 0f 84 ?? ?? ?? ?? "
+    "c7 05 ?? ?? ?? ?? 00 00 00 00";
+static const char kFr64v20827[] = "40 53 55 56 57 48 83 ec 68 49 8b f1 49 8b e8 48 8b da 48 8b f9 e8 ?? ?? ?? ?? 84 c0 0f 84 ?? ?? ?? ?? 48 89 5c 24 50 48 8d 4c 24 50";
+static const char kFlc64v20827[] = "48 8b c4 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 ?? fb ff ff 48 81 ec ?? 05 00 00 0f 29 70 a8 0f 29 78 98 44 0f 29 40 88 "
+    "44 0f 29 88 78 ff ff ff 44 0f 29 90 68 ff ff ff 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 ?? 03 00 00";
+static const char kDod64v20827[] = "40 53 55 56 57 41 56 48 83 ec 20 48 8b d9 48 8d 05 ?? ?? ?? ?? 48 89 01 ff 15 ?? ?? ?? ?? 33 ed 84 c0 74 08 48 8b cb e8 ?? ?? ?? ?? "
+    "40 38 2d ?? ?? ?? ?? 74 07 83 8b 0c 04 00 00 18";
+static const char kQuery64v20827[] = "48 8b c4 48 89 58 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 68 b9 48 81 ec f0 00 00 00 0f 29 70 b8 48 8b 05 ?? ?? ?? ?? "
+    "48 33 c4 48 89 45 ?? 48 8b 75 7f 45 8b e9 4c 8b 75 6f 44 8b fa 4c 8b 65 77 48 8b f9";
+static const char kDodOf64v20827[] = "48 8d 4d ?? 48 89 5d ?? e8 ?? ?? ?? ?? eb 07 48 8b 83 c0 02 00 00";
+
+// The generations of 365 (Install): what to look for, and where Word's helpers and offsets are read from.
+enum { IN_APLLEG, IN_FPLEG, IN_FLC };                    // the function a SPOT is in
+typedef struct { int in; const char* sig; } SPOT;
+typedef struct {
+    const char *apl, *aplLeg, *fp, *fpLeg, *fr, *flc, *dod, *query;
+    int len[7];                                          // of the first seven: how much a hook replaces (Hook32 / Hook64)
+    SPOT plspc; int plspcAt;                             // the call of FLILS::Plsparaclient
+    SPOT fuse; int fuseAt;                               // the call of FUseParaClientExtraProp
+    SPOT cp; int getExtAt, extAt, depAt;                 // the line's cp is compared with CpFirstLineTemp: its calls (getExtAt 0 = none)
+    SPOT left;                                           // the left indent is read (offset in the paraclient at byte 2)
+    SPOT pdod; int pdodAt, pcDod;                        // the paragraph's DOD* (pdodAt 0 = read from the extra properties at EXT_DOD)
+    SPOT getPap; int getPapAt;                           // the formatter's lspap getter: its offset in the vtable, one byte
+    SPOT flag;                                           // RESTR_FLAGS |= FIRSTLINE_BIT (NULL = not checked)
+} GEN;
+static const GEN kGen[] = {
+    { kAplNew, kAplLeg, kFpNew, kFpLeg, kFrNew, kFlc, kDod, kQuery, { 5, 5, 5, 5, 5, 5, 5 }, { IN_APLLEG, kPlspc }, 7, { IN_APLLEG, kPlspc }, 15,              // 20729
+      { IN_APLLEG, kCpNew }, 0, 8, 18, { IN_APLLEG, kLeftNew }, { IN_FPLEG, kDodNew }, 10, 0x2c0, { IN_FLC, kGetPapNew }, 14, { IN_APLLEG, kFlag } },
+    { kAplOld, kAplLeg, kFpOld, kFpLeg, kFrOld, kFlc, kDod, kQuery, { 5, 5, 5, 5, 5, 5, 5 }, { IN_APLLEG, kPlspc }, 7, { IN_APLLEG, kPlspc }, 15,              // 20625
+      { IN_APLLEG, kCpOld }, 7, 15, 22, { IN_APLLEG, kLeftOld }, { IN_FPLEG, kDodOld }, 0, 0x280, { IN_FLC, kGetPapOld }, 13, { IN_APLLEG, kFlag } },
+    { kAplNew, kAplLeg, kFp64v20827, kFpLeg64v20827, kFr64v20827, kFlc64v20827, kDod64v20827, kQuery64v20827, { 5, 5, 5, 5, 5, 5, 5 },                       // 20827
+      { IN_APLLEG, kPlspc }, 7, { IN_APLLEG, kPlspc }, 15, { IN_APLLEG, kCpOld }, 7, 15, 22, { IN_APLLEG, kLeftNew }, { IN_APLLEG, kDodOf64v20827 }, 8, 0x2c0,
+      { IN_FLC, kGetPapNew }, 14, { IN_APLLEG, kFlag } } };
 
 static BYTE* FindIn(BYTE* f, int size, const char* sig) {   // first match in the first `size` bytes of a function
     if (f) for (int i = 0; i < size; i++) if (Matches64(f + i, sig)) return f + i;
@@ -811,27 +896,33 @@ static BOOL Install2024(HMODULE w) {
     return ok;
 }
 
+static BYTE* Spot(BYTE* const* f, SPOT s) {
+    static const int size[] = { 0x400, 0x200, 0x1000 };
+    return s.sig ? FindIn(f[s.in], size[s.in], s.sig) : NULL;
+}
 static BOOL Install(void) {
     HMODULE w = GetModuleHandleW(L"wwlib.dll");
     if (!w) return FALSE;
-    BYTE* apl = FindUnique64(w, kAplOld);
-    if (!apl) { apl = FindUnique64(w, kAplNew); g_new = apl != NULL; }
-    if (!apl) return Install2024(w);                                                                 // not 365: Word 2024, or unknown
-    BYTE *aplLeg = FindUnique64(w, kAplLeg), *fpLeg = FindUnique64(w, kFpLeg), *fp = FindUnique64(w, g_new ? kFpNew : kFpOld);
-    BYTE *fr = FindUnique64(w, g_new ? kFrNew : kFrOld), *flc = FindUnique64(w, kFlc), *dod = FindUnique64(w, kDod), *query = FindUnique64(w, kQuery);
-    if (!aplLeg || !fpLeg || !fp || !fr || !flc || !dod || !query || !FindUnique64(w, kCpMin)) return FALSE;
-    BYTE *plspc = FindIn(aplLeg, 0x100, kPlspc), *cp = FindIn(aplLeg, 0x400, g_new ? kCpNew : kCpOld), *left = FindIn(aplLeg, 0x200, g_new ? kLeftNew : kLeftOld);
-    BYTE *pdod = FindIn(fpLeg, 0x200, g_new ? kDodNew : kDodOld);
-    if (!plspc || !cp || !left || !pdod || !FindIn(aplLeg, 0x400, kFlag) || !FindIn(flc, 0x1000, g_new ? kGetPapNew : kGetPapOld)) return FALSE;
-    g_plspc = (PFN_OF)CallAt(plspc + 7); g_fUseExt = (PFN_FUSE)CallAt(plspc + 15); g_query = (PFN_QRY)query;
-    g_pcLeft = *(INT32*)(left + 2); g_getPap = g_new ? 0x60 : 0x58;
-    if (g_new) { g_cpFirstExt = (PFN_CPOF)CallAt(cp + 8); g_cpFirstDep = (PFN_CPOF)CallAt(cp + 18); g_pdod = (PFN_OF)CallAt(pdod + 10); g_pcDod = 0x2c0; }
-    else { g_getExt = (PFN_OF)CallAt(cp + 7); g_cpFirstExt = (PFN_CPOF)CallAt(cp + 15); g_cpFirstDep = (PFN_CPOF)CallAt(cp + 22); g_pcDod = 0x280; }
+    const GEN* g = kGen; BYTE *apl = NULL, *fp = NULL;
+    for (int i = 0; i < ARRAYSIZE(kGen) && !fp; i++) { g = &kGen[i]; apl = FindUnique64(w, g->apl); fp = apl ? FindUnique64(w, g->fp) : NULL; }
+    if (!fp) return Install2024(w);                                                                  // not 365: Word 2024, or unknown
+    BYTE *aplLeg = FindUnique64(w, g->aplLeg), *fpLeg = FindUnique64(w, g->fpLeg), *fr = FindUnique64(w, g->fr), *flc = FindUnique64(w, g->flc);
+    BYTE *dod = FindUnique64(w, g->dod), *query = FindUnique64(w, g->query);
+    if (!aplLeg || !fpLeg || !fr || !flc || !dod || !query || !FindUnique64(w, kCpMin)) return FALSE;
+    BYTE* const f[] = { aplLeg, fpLeg, flc };
+    BYTE *plspc = Spot(f, g->plspc), *fuse = Spot(f, g->fuse), *cp = Spot(f, g->cp), *left = Spot(f, g->left), *pdod = Spot(f, g->pdod);
+    BYTE* getPap = Spot(f, g->getPap);
+    if (!plspc || !fuse || !cp || !left || !pdod || !getPap || (g->flag.sig && !Spot(f, g->flag))) return FALSE;
+    g_plspc = (PFN_OF)CallAt(plspc + g->plspcAt); g_fUseExt = (PFN_FUSE)CallAt(fuse + g->fuseAt); g_query = (PFN_QRY)query;
+    g_getExt = g->getExtAt ? (PFN_OF)CallAt(cp + g->getExtAt) : NULL;
+    g_cpFirstExt = (PFN_CPOF)CallAt(cp + g->extAt); g_cpFirstDep = (PFN_CPOF)CallAt(cp + g->depAt);
+    g_pdod = g->pdodAt ? (PFN_OF)CallAt(pdod + g->pdodAt) : NULL; g_pcDod = g->pcDod;
+    g_pcLeft = *(INT32*)(left + 2); g_getPap = getPap[g->getPapAt];
     // until g_ready every hook only passes through, so a hook that cannot be set leaves Word as it was
-    BOOL ok = Hook64(apl, 5, (void*)HookApl, (void**)&g_apl) && Hook64(aplLeg, 5, (void*)HookAplLeg, (void**)&g_aplLeg)
-        && Hook64(fp, 5, (void*)HookFp, (void**)&g_fp) && Hook64(fpLeg, 5, (void*)HookFpLeg, (void**)&g_fpLeg)
-        && Hook64(fr, 5, (void*)HookFr, (void**)&g_fr) && Hook64(flc, 5, (void*)HookFlc, (void**)&g_flc)
-        && Hook64(dod, 5, (void*)HookDod, (void**)&g_dod);
+    BOOL ok = Hook64(apl, g->len[0], (void*)HookApl, (void**)&g_apl) && Hook64(aplLeg, g->len[1], (void*)HookAplLeg, (void**)&g_aplLeg)
+        && Hook64(fp, g->len[2], (void*)HookFp, (void**)&g_fp) && Hook64(fpLeg, g->len[3], (void*)HookFpLeg, (void**)&g_fpLeg)
+        && Hook64(fr, g->len[4], (void*)HookFr, (void**)&g_fr) && Hook64(flc, g->len[5], (void*)HookFlc, (void**)&g_flc)
+        && Hook64(dod, g->len[6], (void*)HookDod, (void**)&g_dod);
     if (ok) InterlockedExchange(&g_ready, 1);
     return ok;
 }

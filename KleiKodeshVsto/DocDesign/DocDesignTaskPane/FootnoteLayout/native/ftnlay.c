@@ -1,12 +1,12 @@
 // ftnlay.c (in WordPatches32/64.dll) - footnote layout options for Word (15.0 = 2013, 16.0 MSI = 2016, 16.0.10417 = LTSC 2019,
-// 14334 = LTSC 2021, 17932 = LTSC 2024, 19127, 20326, 20625 and 20729; 64 and 32-bit).
+// 14334 = LTSC 2021, 17932 = LTSC 2024, 19127, 20326, 20625, 20729 and 20827; 64 and 32-bit).
 //   1. Gap between footnote columns (Word fixes it at 720 twips = 0.5").
 //   2. Run-in footnotes: the add-in hides each footnote's final paragraph mark; Word then draws the next
 //      footnote's text on the same line once both are in one layout segment. The hook (wwlib!GetCaFromCmnmseg)
 //      widens the first note's segment over the joined notes and empties their own segments (no duplicates).
 // Hooks wwlib!FserrGetFootnoteColumnInfo, the page-layout callback that returns the footnote columns as
 // n entries of {gapBefore, width} in layout units (twips * res / 1440; res = a field of fsclient, the next one if flags & 2,
-// read from the code: +0x140 / +0x144 in 64-bit 365).
+// read from the code: +0x140 / +0x144 in 64-bit 20729).
 // Every function is found by byte signatures that match exactly once in WWLIB (Native\hook32.h, Native\hook64.h); a part
 // that is not found stays off. See FINDINGS.md (MsWordPatch), cases 2 and 6.
 #include <windows.h>
@@ -84,18 +84,20 @@ static const char kResNear[] = "74 05 8b ?? ?? eb 03 8b ?? ??";
 typedef struct { int rows; const char* sig; int len; } COLNEAR;   // GetFootnoteColumnInfo with kResNear: which Word, the bytes the hook replaces
 static const ENDBUILD* g_end;            // this build, if AtSegmentEnd is hooked
 static BOOL g_runInOk;                   // run-in: every hook of this build is in place
-#ifdef _M_IX86   // 32-bit 16.0.20625 and 20729 (the same functions, by symbol name)
-static const char kColInfo32[] =
-    "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 46 08 80 b8 ?? 00 00 00 00 75 16 "
-    "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8";
-static const char kColInfo32v2024[] =   // Word 2024 (16.0.17932): the same arguments
-    "55 8b ec 51 8b 55 0c 8b 4d 10 56 8b 75 08 8b 42 0c 89 45 0c 8b 45 18 57 8b 7d 14 89 08 f7 46 0c 00 40 00 00 75 14 "
-    "ff 75 20 ff 75 1c 57 51 52 56 e8";
-static const char kRes32v2024[] = "8b be ?? ?? 00 00 eb 06 8b be ?? ?? 00 00";
-static const char kColInfo32v19127[] =   // 16.0.19127: the same arguments
-    "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 86 48 03 00 00 80 78 4a 00 75 16 "
-    "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8";
-static const char kRes32v19127[] = "8b 9e ?? ?? 00 00 eb 06 8b 9e ?? ?? 00 00";
+#ifdef _M_IX86   // 32-bit; 365 = 16.0.20625, 20729 and 20827 (the same functions, by symbol name)
+// res: "res = [client+e0h] if flags & 2, else [+dch]"; the two offsets are read from there
+static const struct { const char* sig; int len; const char* res; } kColInfo[] = {
+    // 16.0.20625 and 20729
+    { "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 46 08 80 b8 ?? 00 00 00 00 75 16 "
+    "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8", 7, "8b b6 ?? ?? 00 00 eb 06 8b b6 ?? ?? 00 00" },
+    // 16.0.20827
+    { "55 8b ec 8b 55 0c 8b 4d 10 53 8b 5d 1c 8b 42 0c 89 45 0c 8b 45 18 56 8b 75 08 89 08 8b 46 70 80 b8 ?? 00 00 00 00 75 14", 6, "8b b6 ?? ?? 00 00 eb 06 8b b6 ?? ?? 00 00" },
+    // Word 2024 (16.0.17932)
+    { "55 8b ec 51 8b 55 0c 8b 4d 10 56 8b 75 08 8b 42 0c 89 45 0c 8b 45 18 57 8b 7d 14 89 08 f7 46 0c 00 40 00 00 75 14 "
+    "ff 75 20 ff 75 1c 57 51 52 56 e8", 7, "8b be ?? ?? 00 00 eb 06 8b be ?? ?? 00 00" },
+    // 16.0.19127
+    { "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 86 48 03 00 00 80 78 4a 00 75 16 "
+    "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8", 7, "8b 9e ?? ?? 00 00 eb 06 8b 9e ?? ?? 00 00" } };
 static const char kColInfo32v14334[] =   // 16.0.14334 and 10417 (LTSC 2021, 2019): the same arguments
     "55 8b ec 51 8b 55 0c 53 8b 5d 18 56 8b 42 0c 8b 75 08 89 45 fc 8b 45 10 89 03 f7 46 70 00 40 00 00 75 16 ff 75 20 ff 75 "
     "1c ff 75 14 50 52 56 e8";
@@ -108,16 +110,23 @@ static const char kColInfo32v2013[] =
     "55 8b ec 51 53 57 ff 75 0c e8 ?? ?? ?? ?? 8b 40 0c 8b 5d 18 8b 7d 08 89 45 fc 8b 45 10 89 03 f7 47 58 00 80 00 00";
 static const COLNEAR kColNear[] = { { WORD_2021, kColInfo32v14334, 7 }, { WORD_2019, kColInfo32v10417, 7 },
     { WORD_2016, kColInfo32v2016, 7 }, { WORD_2013, kColInfo32v2013, 6 } };
-static const char kRes32[] = "8b b6 ?? ?? 00 00 eb 06 8b b6 ?? ?? 00 00";   // res = [client+e0h] if flags & 2, else [+dch]
-static const char kCa32[] =
+static const char* const kCa[] = {
+    // 16.0.20625 and 20729
     "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 81 ec dc 00 00 00 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 "
-    "64 a3 00 00 00 00 8b fa 89 4d e4 8b 75 08 33 db 89 5d e0 56 8b 46 0c 89 45 f0 e8 ?? ?? ?? ?? 8b 56 18 89 45 e8 f6 c2 20";
-static const char kXch32[] =
+    "64 a3 00 00 00 00 8b fa 89 4d e4 8b 75 08 33 db 89 5d e0 56 8b 46 0c 89 45 f0 e8 ?? ?? ?? ?? 8b 56 18 89 45 e8 f6 c2 20",
+    // 16.0.20827
+    "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 81 ec 10 01 00 00 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 "
+    "8b c2 89 45 f0 89 4d dc 8b 75 08" };
+static const char* const kXch[] = {
+    // 16.0.20625, 20729 and 20827
     "55 8b ec b8 ?? 45 00 00 e8 ?? ?? ?? ?? a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 0c 53 56 57 33 db 89 85 ?? ba ff ff "
-    "68 98 25 00 00 8d 85 60 da ff ff 88 9d ?? da ff ff 53 50 8b f2";
-static const char kNm32[] =
+    "68 98 25 00 00 8d 85 60 da ff ff 88 9d ?? da ff ff 53 50 8b f2" };
+static const char* const kNm[] = {
+    // 16.0.20625 and 20729
     "55 8b ec 56 ff 75 10 33 c0 8b f1 8b 4a 10 6a ff 50 50 6a ff 68 ff ff ff 7f 6a ff 50 ff 75 08 8b 42 08 52 0f b6 40 ?? 50 "
-    "e8 ?? ?? ?? ?? 8b d6 8b c8 e8 ?? ?? ?? ?? 5e 5d c2 0c 00";
+    "e8 ?? ?? ?? ?? 8b d6 8b c8 e8 ?? ?? ?? ?? 5e 5d c2 0c 00",
+    // 16.0.20827
+    "55 8b ec 8b 42 08 56 8b 72 10 57 80 78 4d 00 8b f9 74 2b 8b 4e 2c 85 c9 74 24 ff 75 10 33 c0 6a ff 50 50 6a ff 68 ff ff ff 7f" };
 static const ENDBUILD kEnd[] = {
     { WORD_NEW,   // Word 2024 (16.0.17932)
         "55 8b ec 83 ec 1c 53 56 8b 75 08 8b d9 57 89 55 fc bf 00 04 00 00 8b 56 14 85 d7 74 ?? ff b3 54 02 00 00", 6,
@@ -179,16 +188,17 @@ static const ENDBUILD kEnd[] = {
         "55 8b ec b8 68 44 00 00 e8 ?? ?? ?? ?? a1 ?? ?? ?? ?? 33 c5 89 45 fc 53 56 8b 75 08 57 8b 7d 14 8d 85 98 bb ff ff 50 33 "
         "db e8 ?? ?? ?? ?? 8d 85 1c db ff ff 50",
         0x2e4, 0x30e, 0x18, 0x200, 0, 0x58, 0x20, 0, 1, 0x1c, 0, 2013 } };
-#else   // 64-bit: 365 = 16.0.20625 and 20729 (by symbol name); v2024 = LTSC 2024, 16.0.17932 (by structure)
-static const char kColInfo64[] =
+#else   // 64-bit: 365 = 16.0.20625, 20729 and 20827 (by symbol name); v2024 = LTSC 2024, 16.0.17932 (by structure)
+static const char* const kColInfo[] = {
+    // 16.0.20625, 20729 and 20827
     "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 30 48 8b 42 10 45 33 ff 4c 8b b4 24 90 00 00 00 41 8b d9 "
-    "48 89 44 24 70 41 8b e8 48 8b f1 45 89 06";
-static const char kColInfo64v2024[] =
+    "48 89 44 24 70 41 8b e8 48 8b f1 45 89 06",
+    // Word 2024 (16.0.17932)
     "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 30 4c 8b b4 24 80 00 00 00 41 8b d9 "
-    "4c 8b 6a 10 41 8b e8 4c 8b bc 24 88 00 00 00 48 8b f9 45 89 06 f7 41 18 00 40 00 00";
-static const char kColInfo64v19127[] =   // 16.0.19127
+    "4c 8b 6a 10 41 8b e8 4c 8b bc 24 88 00 00 00 48 8b f9 45 89 06 f7 41 18 00 40 00 00",
+    // 16.0.19127
     "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 30 48 8b 42 10 45 33 e4 4c 8b bc 24 90 00 00 00 41 8b d9 "
-    "4c 8b b4 24 98 00 00 00 41 8b e8 48 89 44 24 70 48 8b f9 45 89 07";
+    "4c 8b b4 24 98 00 00 00 41 8b e8 48 89 44 24 70 48 8b f9 45 89 07" };
 static const char kColInfo64v14334[] =   // 16.0.14334 and 10417 (LTSC 2021, 2019): the same arguments
     "4c 8b dc 49 89 5b 08 49 89 6b 10 49 89 73 20 57 41 54 41 55 41 56 41 57 48 83 ec 30 4c 8b b4 24 80 00 00 00 41 8b d9 4c "
     "8b 7a 10 41 8b e8 48 8b f9 45 89 06 f7 81";
@@ -206,16 +216,24 @@ static const COLNEAR kColNear[] = { { WORD_2021, kColInfo64v14334, 7 }, { WORD_2
 // "test flags, 2; je / jne L; res = [client+x]" and at L "res = [client+y]; jmp": x and y are read from here.
 static const char kRes64[] = "40 f6 c5 02 ?? ?? 8b ?? ?? ?? 00 00 8b 0d";
 static const char kResOther64[] = "8b ?? ?? ?? 00 00 eb";
-static const char kCa64[] =
+static const char* const kCa[] = {
+    // 16.0.20625, 20729 and 20827
     "48 89 5c 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 70 ff ff ff 48 81 ec 90 01 00 00 49 8b d8 4c 8b fa 48 8b f9 "
-    "45 33 e4 45 8b ec 44 89 a5 e0 00 00 00 4d 8b 70 10 49 8b c8 e8";
-static const char kXch64[] =
+    "45 33 e4 45 8b ec 44 89 a5 e0 00 00 00 4d 8b 70 10 49 8b c8 e8" };
+static const char* const kXch[] = {
+    // 16.0.20625 and 20729
     "48 89 5c 24 18 55 56 57 41 56 41 57 48 8d ac 24 ?? ba ff ff b8 ?? 46 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? "
     "48 33 c4 48 89 85 ?? 45 00 00 45 8b f8 c6 85 ?? 1f 00 00 00 8b fa 48 c7 85 ?? 1f 00 00 00 00 00 00 48 8b d9 33 d2 "
-    "41 b8 28 26 00 00 48 8d 8d ?? 1f 00 00 4d 8b f1";
-static const char kNm64[] =
+    "41 b8 28 26 00 00 48 8d 8d ?? 1f 00 00 4d 8b f1",
+    // 16.0.20827
+    "48 89 5c 24 18 55 56 57 41 56 41 57 48 8d ac 24 ?? ba ff ff b8 ?? 46 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? "
+    "48 33 c4 48 89 85 ?? 45 00 00 48 8b d9 c6 85 ?? 1f 00 00 00 48 8d 8d ?? 1f 00 00 48 c7 85 ?? 1f 00 00 00 00 00 00 4d 8b f1 45 8b f8 8b fa" };
+static const char* const kNm[] = {
+    // 16.0.20625 and 20729
     "48 83 ec 68 4c 8b d2 44 8b d9 48 8b 52 10 49 8b 4a 20 8a 52 ?? e8 ?? ?? ?? ?? 4c 8b 8c 24 90 00 00 00 83 ca ff "
-    "4c 89 4c 24 58 33 c9";
+    "4c 89 4c 24 58 33 c9",
+    // 16.0.20827
+    "48 83 ec 68 48 8b 42 10 45 33 db 4c 8b 4a 20 44 8b d1 44 38 58 4d 75 4a 49 8b 49 48 48 8b 84 24 90 00 00 00 45 8b c8 48 89 44 24 58" };
 static const char kXch64v2024[] =   // Word 2024 and 16.0.19127
     "48 89 5c 24 18 55 56 57 41 56 41 57 48 8d ac 24 ?? ba ff ff b8 ?? 46 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? "
     "48 33 c4 48 89 85 ?? 45 00 00 45 8b f8 8b fa 48 8b d9 33 f6 33 d2 40 88 b5 ?? 1f 00 00 41 b8 28 26 00 00 "
@@ -450,6 +468,8 @@ __declspec(dllexport) DWORD WINAPI FtnLayRemote(LPVOID p) {
 #define MATCHES Matches64
 #define HOOK(at, len, hook, orig) Hook64(at, len, (void*)(hook), (void**)(orig))
 #endif
+#define FINDANY(ww, sigs) FindAny(ww, sigs, ARRAYSIZE(sigs))
+static BYTE* FindAny(HMODULE ww, const char* const* sig, int n) { BYTE* f = NULL; for (int i = 0; i < n && !f; i++) f = FIND(ww, sig[i]); return f; }
 static BYTE* Callee(BYTE* call) { return call + 5 + *(INT32*)(call + 1); }
 // Run-in in the builds of kEnd: every part is found, or nothing is hooked.
 static void InstallAtEnd(HMODULE ww, int rows) {
@@ -505,28 +525,24 @@ static void Install(void) {
     int rows = WordRows(ww); BOOL isNew = (rows & WORD_NEW) != 0;   // only what can fit this Word is looked for
     BYTE *f = NULL, *ca = NULL;
 #ifdef _M_IX86
-    const char* res = kRes32;
-    if (isNew) f = FindUnique32(ww, kColInfo32);
-    if (!f && isNew) { f = FindUnique32(ww, kColInfo32v2024); res = kRes32v2024; }
-    if (!f && isNew) { f = FindUnique32(ww, kColInfo32v19127); res = kRes32v19127; }
+    int v = -1;
+    while (isNew && !f && ++v < ARRAYSIZE(kColInfo)) f = FindUnique32(ww, kColInfo[v].sig);
     if (f) {
         int at = 0;
-        for (int i = 0x80; i < 0x140 && !at; i++) if (Matches32(f + i, res)) at = i;
+        for (int i = 0x80; i < 0x140 && !at; i++) if (Matches32(f + i, kColInfo[v].res)) at = i;
         if (at) {
             g_resV = *(int*)(f + at + 2); g_resU = *(int*)(f + at + 10);
-            Hook32(f, 7, -1, (void*)HookColInfo, (void**)&g_origColInfo);
+            Hook32(f, kColInfo[v].len, -1, (void*)HookColInfo, (void**)&g_origColInfo);
         }
     } else InstallColInfoNear(ww, rows);
-    if (isNew) ca = FindUnique32(ww, kCa32);
+    if (isNew) ca = FINDANY(ww, kCa);
     if (ca) {
-        g_xch = (PFNXCH)FindUnique32(ww, kXch32);
-        g_nm = (PFNNM)FindUnique32(ww, kNm32);
+        g_xch = (PFNXCH)FINDANY(ww, kXch);
+        g_nm = (PFNNM)FINDANY(ww, kNm);
         if (g_xch && g_nm) g_runInOk = Hook32(ca, 5, -1, (void*)HookCa, (void**)&g_origCa);
     }
 #else
-    if (isNew) f = FindUnique64(ww, kColInfo64);
-    if (!f && isNew) f = FindUnique64(ww, kColInfo64v2024);
-    if (!f && isNew) f = FindUnique64(ww, kColInfo64v19127);
+    if (isNew) f = FINDANY(ww, kColInfo);
     for (int i = 0x80; f && i < 0x140; i++) {
         BYTE* t = f + i;
         if (!Matches64(t, kRes64) || (t[4] != 0x74 && t[4] != 0x75) || !Matches64(t + 6 + (signed char)t[5], kResOther64)) continue;
@@ -536,10 +552,10 @@ static void Install(void) {
         break;
     }
     if (!f) InstallColInfoNear(ww, rows);
-    if (isNew) ca = FindUnique64(ww, kCa64);
+    if (isNew) ca = FINDANY(ww, kCa);
     if (ca) {
-        g_xch = (PFNXCH)FindUnique64(ww, kXch64);
-        g_nm = (PFNNM)FindUnique64(ww, kNm64);
+        g_xch = (PFNXCH)FINDANY(ww, kXch);
+        g_nm = (PFNNM)FINDANY(ww, kNm);
         if (g_xch && g_nm) g_runInOk = Hook64(ca, 5, (void*)HookCa, (void**)&g_origCa);
     }
 #endif

@@ -26,9 +26,12 @@ static const char kSig64[] =
 static const char kSig64v2024[] =
     "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 20 48 8b 4c 24 68 41 8b d8 48 8b 7c 24 60 48 8b f2 8b 44 24 50 89 01 "
     "c7 07 00 00 00 00 45 85 c9 0f 84 ?? ?? ?? ?? 0f b6 05";
-// Older builds, the same slot and arguments: which Word (WordRows), how many bytes the hook replaces. Word 2013: in compatibility mode 15
+// Other builds, the same slot and arguments: which Word (WordRows), how many bytes the hook replaces. Word 2013: in compatibility mode 15
 // kjust is always 4 here; Word's own code (cold, the target of the "jne" at coldAt) reads the real one from the paraclient, argument 1.
-static const struct { int rows; const char* sig; int len; const char* cold; int coldAt, pcKjust; } kOlder[] = {
+static const struct { int rows; const char* sig; int len; const char* cold; int coldAt, pcKjust; } kMore[] = {
+    // 16.0.20827: as 20625 and 20729, the "no extra properties" part moved out of line
+    { WORD_NEW, "40 53 55 56 57 48 83 ec 48 41 8b f9 41 8b f0 48 8b da 48 8b e9 e8 ?? ?? ?? ?? 84 c0 74 5e 48 8b cb e8 ?? ?? ?? ?? 48 8b c8 e8 "
+      "?? ?? ?? ?? 84 c0 44 8b cf 48 8b 84 24 a8 00 00 00 44 8b c6 48 89 44 24 38 48 8b d3", 5 },
     // 16.0.20326 (2021 retail)
     { WORD_NEW, "40 53 55 56 57 48 83 ec 48 48 8b e9 41 8b f9 48 8d 8a f0 02 00 00 41 8b f0 48 89 11 48 8b da e8 ?? ?? ?? ?? 84 c0 44 8b cf "
       "48 8b 84 24 a8 00 00 00 44 8b c6 48 89 44 24 38 48 8b d3", 5 },
@@ -56,10 +59,13 @@ static const char kSig32[] =
 static const char kSig32v2024[] =
     "55 8b ec 83 7d 14 00 8b 4d 24 8b 45 18 56 8b 75 20 89 01 c7 06 00 00 00 00 74 ?? 57 8b 7d 0c 8b cf e8 ?? ?? ?? ?? "
     "84 c0 8b 45 10 74 ?? 83 f8 05 77 ?? ff 24 85";
-// Older builds, the same slot and arguments: which Word (WordRows), how many bytes the hook replaces and where a call stands in them
+// Other builds, the same slot and arguments: which Word (WordRows), how many bytes the hook replaces and where a call stands in them
 // (-1 = none). 2016 MSI and 2013 differ only in the cold part (the target of the "jne" at coldAt). Word 2013: in compatibility mode 15 kjust is
 // always 4 here; Word's own code reads the real one from the paraclient, argument 1.
-static const struct { int rows; const char* sig; int len, callAt; const char* cold; int coldAt, pcKjust; } kOlder[] = {
+static const struct { int rows; const char* sig; int len, callAt; const char* cold; int coldAt, pcKjust; } kMore[] = {
+    // 16.0.20827: FUseParaClientExtraProp and the callback itself compiled in
+    { WORD_NEW, "55 8b ec a0 ?? ?? ?? ?? 84 c0 0f 88 ?? ?? ?? ?? 0f 95 c0 57 8b 7d 0c 84 c0 0f 84 ?? ?? ?? ?? 8b cf e8 ?? ?? ?? ?? 83 c0 10 8b c8 89 38 e8",
+      8, -1 },
     // 16.0.20326 (2021 retail)
     { WORD_NEW, "55 8b ec 83 e4 f8 51 56 8b 75 0c 8d 8e 5c 02 00 00 89 31 e8 ?? ?? ?? ?? ff 75 24 ff 75 20 ff 75 1c ff 75 18 ff 75 14 ff 75 10 "
       "84 c0 74 0b 56 ff 75 08 e8 ?? ?? ?? ?? eb 07 8b d6 e8 ?? ?? ?? ?? 5e 8b e5 5d c2 20 00", 6, -1 },
@@ -124,11 +130,11 @@ static BOOL Install(void) {
         if (f) return Hook64(f, 5, (void*)Hook, (void**)&g_orig);
 #endif
     }
-    for (int i = 0; i < (int)(sizeof kOlder / sizeof *kOlder); i++) {
-        if (!(rows & kOlder[i].rows) || (f = FIND(w, kOlder[i].sig)) == NULL) continue;
-        if (kOlder[i].cold) { BYTE* p = f + kOlder[i].coldAt; if (!MATCHES(p + 6 + *(INT32*)(p + 2), kOlder[i].cold)) continue; }
-        g_pcKjust = kOlder[i].pcKjust;
-        return HOOK_ROW(f, kOlder[i]);
+    for (int i = 0; i < (int)(sizeof kMore / sizeof *kMore); i++) {
+        if (!(rows & kMore[i].rows) || (f = FIND(w, kMore[i].sig)) == NULL) continue;
+        if (kMore[i].cold) { BYTE* p = f + kMore[i].coldAt; if (!MATCHES(p + 6 + *(INT32*)(p + 2), kMore[i].cold)) continue; }
+        g_pcKjust = kMore[i].pcKjust;
+        return HOOK_ROW(f, kMore[i]);
     }
     return FALSE;                                               // unknown build: nothing is written
 }
