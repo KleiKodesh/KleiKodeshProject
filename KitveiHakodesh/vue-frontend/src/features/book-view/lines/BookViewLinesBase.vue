@@ -13,7 +13,7 @@ import { WindowedScroller } from 'vue-windowed-scroller'
 import type { WindowedScrollerApi, WindowedScrollerRowKind } from 'vue-windowed-scroller'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { standsAsBlock } from './lineStandsAsBlock'
-import { altTocBreakSources, isAltTocLabelVisible, type AltTocLineLabels } from '../toc/altTocTextLabels'
+import { shownAltTocLabels as shownLabels, type AltTocLineLabels } from '../toc/altTocTextLabels'
 import type { BookViewLinesBaseProps } from './bookViewLinesProps'
 import BookViewTextOverlays from './BookViewTextOverlays.vue'
 import { paperSurface } from '@/components/pagedView/paperSurface'
@@ -80,25 +80,10 @@ function rowKind(index: number): WindowedScrollerRowKind {
   return content == null || standsAsBlock(content) ? 'block' : 'inline'
 }
 
-/**
- * This line's alt-TOC labels of one type (see toc/altTocTextLabels), joined, minus any
- * label the text already shows at the start of its line or the one before or after.
- * Break labels may come from a line or two below, climbing over the headings between.
- */
+/** This line's alt-TOC labels of one type, joined, minus what the text already shows (toc/altTocTextLabels). */
 function shownAltTocLabels(index: number, type: keyof AltTocLineLabels): string | undefined {
   void props.linesRevision
-  const map = props.altTocLabelMap
-  if (!map?.size) return undefined
-  const contentAt = (i: number) => (i >= 0 ? props.lines.contentAt(i) : null)
-  const sources = type === 'breaks' ? altTocBreakSources(index, contentAt) : [index]
-  const shown: string[] = []
-  for (const source of sources) {
-    const labels = map.get(source)?.[type]
-    if (!labels?.length) continue
-    const near = [source, source - 1, source + 1, index].map(contentAt)
-    for (const label of labels) if (!isAltTocLabelVisible(label, near) && !shown.includes(label)) shown.push(label)
-  }
-  return shown.length ? shown.join(' · ') : undefined
+  return shownLabels(props.altTocLabelMap, index, type, (i) => props.lines.contentAt(i))
 }
 
 /**
@@ -164,6 +149,7 @@ const interactions = useBookViewTextInteractions({
   ensureLines: (start, end) => props.ensureLines(start, end),
   readLines: (start, end) => props.readLines(start, end),
   renderedLineContent: (raw, lineIndex, lineId) => lineContent(raw, lineIndex, lineId),
+  seifLabel: (lineIndex, contentAt) => shownLabels(props.altTocLabelMap, lineIndex, 'seifim', contentAt),
   // The version overlay keeps the line ids and the count but replaces every line's text, so the count alone would not notice it.
   selectionKey: () => `${props.activeVersionId ?? 0}:${props.lines.length}`,
   activeVersionId: () => props.activeVersionId ?? null,
@@ -306,7 +292,7 @@ function rowHasText(index: number): boolean {
 
 const { isOffText: clickIsOffText, onMouseMove: onLineMouseMove } = useTextHitCursor(
   () => props.commentaryVisible,
-  row => row.classList.contains('line-inline'),
+  row => row.classList.contains('line-inline') || row.classList.contains('seif-label-inline'),
 )
 
 function onLineClick(index: number, event: MouseEvent) {
@@ -422,6 +408,15 @@ defineExpose({ editNote, deleteNote: interactions.deleteNoteFromList, pasteAllIn
           :data-alt-toc="shownAltTocLabels(index, 'breaks')"
           aria-hidden="true"
         />
+        <!-- The seif this line opens: real text, selected and copied (seifLabel.ts), outside the line's own text. In
+             running text a click on it is a click on its line. -->
+        <component
+          :is="kind === 'inline' ? 'span' : 'div'"
+          v-if="rowHasText(index) && shownAltTocLabels(index, 'seifim')"
+          class="seif-label"
+          :class="kind === 'inline' ? 'seif-label-inline' : 'reading-column-line'"
+          @click="kind === 'inline' && onLineClick(index, $event)"
+        ><b>{{ shownAltTocLabels(index, 'seifim') }}</b>{{ kind === 'inline' ? ' ' : '' }}</component>
         <!-- Never a placeholder: the scroller asked for these lines before mounting them. -->
         <!-- An inline row flows inside the scroller's paragraph, which carries the column look. -->
         <component
@@ -434,7 +429,7 @@ defineExpose({ editNote, deleteNote: interactions.deleteNoteFromList, pasteAllIn
             selected: props.commentaryVisible && !multiSelectLineIdSet && selectedLineId === lines.idAt(index),
             'toc-section': props.commentaryVisible && !multiSelectLineIdSet && isInActiveSection(index),
             'multi-selected': props.commentaryVisible && isMultiSelected(index),
-            'before-inline-label': kind === 'inline' && inlineAltTocLabel(index + 1) != null,
+            'before-inline-label': kind === 'inline' && (shownAltTocLabels(index + 1, 'seifim') ?? inlineAltTocLabel(index + 1)) != null,
           }"
           :data-alt-toc="kind === 'inline' ? inlineAltTocLabel(index) : shownAltTocLabels(index, 'inlines')"
           v-html="lineContent(lines.contentAt(index)!, index, lines.idAt(index))"
@@ -574,5 +569,25 @@ html[data-fixed-line-height='true'] .line :deep(.word-link-marker) {
   font-weight: 600;
   opacity: 0.35;
   padding-block-end: 2px;
+}
+/* A seif label looks like the labels above, as real text. */
+.seif-label > b {
+  font-size: 0.85rem;
+  font-weight: 600;
+  opacity: 0.35;
+}
+.seif-label:not(.seif-label-inline) {
+  text-align: start;
+  padding-block-end: 2px;
+}
+/* Inside running text: the gap after it is its own trailing space, as with the drawn labels. */
+.seif-label-inline {
+  word-spacing: 0.6em;
+}
+.seif-label-inline > b {
+  word-spacing: normal;
+}
+:deep(.windowed-scroller-paragraph > .windowed-scroller-row:first-child) > .seif-label-inline {
+  display: block;
 }
 </style>

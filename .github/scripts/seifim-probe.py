@@ -11,8 +11,3 @@ for row in db.execute(f"SELECT s.key, count(*), count(DISTINCT s.bookId) {SEIF} 
 print("books with a Seifim structure (leaves, first leaf):")
 for row in db.execute(f"SELECT b.title, count(*), min(t.text) {SEIF} WHERE s.key = 'Seifim' AND a.hasChildren = 0 GROUP BY b.id"):
     print("  ", *row, sep=" | ")
-print("Aruch HaShulchan, siman 362:")
-for row in db.execute(f"""SELECT b.title, s.key, p.text, t.text, substr(l.content, 1, 60) {SEIF}
-    JOIN alt_toc_entry pa ON pa.id = a.parentId JOIN tocText p ON p.id = pa.textId JOIN line l ON l.id = a.lineId
-    WHERE b.title LIKE 'ערוך השולחן%' AND p.text LIKE '%שסב%' ORDER BY a.id LIMIT 12"""):
-    print("  ", *row, sep=" | ")

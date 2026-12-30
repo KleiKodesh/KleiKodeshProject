@@ -18,6 +18,7 @@ import { copyOptionsInUse, withCopyOptions, type CopyOptions } from '@/composabl
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
 import { stripInlineNoteBodies } from './lineNotes'
 import { contentInAnnotationOffsetSpace } from './useBookViewLineRenderer'
+import { SEIF_LABEL_CLASS, seifLabelHtml, seifLabelsAsBlocks, withoutSeifLabels } from './seifLabel'
 import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
 import { buildLineLink, buildPassageLink, type LinkPassage } from '@/utils/appDeepLink'
 import {
@@ -62,6 +63,8 @@ interface CopyMenuOptions {
   /** A note by its id, for the endnotes of a copy with notes. */
   getNoteById?: (noteId: number) => Note | undefined
   getRenderedLineContent?: (raw: string, lineIndex: number, lineId: number) => string
+  /** The seif label shown before a line, for lines copied from the model; a drawn line's is in the selection itself. */
+  seifLabel?: (lineIndex: number, contentAt: (index: number) => string | null | undefined) => string | undefined
   /** The flags the screen renders with (per-book), so model lines copy the same way. */
   cleanTextFlags?: () => number
   /** The book is commentary: a short plain heading before the dash is a dibbur hamatchil too. */
@@ -227,6 +230,8 @@ function extractSelection(
   /** The whole book's lines when the copy is a select-all; null for a live selection. */
   wholeBook: readonly LineItem[] | null,
   renderLine?: (raw: string, lineIndex: number, lineId: number) => string,
+  /** The labels of a copy; without it (a search) the text comes without its seif labels. */
+  seifLabel?: CopyMenuOptions['seifLabel'],
 ): SelectionResult | null {
   if (wholeBook) {
     // Wrap each line as its own <div> block so the two copy concerns stay separable:
@@ -236,10 +241,11 @@ function extractSelection(
     // quotation) strip all tags anyway, so the wrappers don't affect them.
     const parts: string[] = []
     let firstLineIndex: number | null = null
+    const contents = new Map(seifLabel ? wholeBook.map((l) => [l.lineIndex, l.content]) : [])
     for (const l of wholeBook) {
       if (l.content == null) continue
       firstLineIndex ??= l.lineIndex
-      parts.push(`<div class="line">${stripInlineNoteBodies(renderLine ? renderLine(l.content, l.lineIndex, l.id) : l.content)}</div>`)
+      parts.push(`${seifLabelHtml(seifLabel?.(l.lineIndex, (i) => contents.get(i)))}<div class="line">${stripInlineNoteBodies(renderLine ? renderLine(l.content, l.lineIndex, l.id) : l.content)}</div>`)
     }
     return { joined: parts.join(''), firstLineIndex }
   }
@@ -253,10 +259,12 @@ function extractSelection(
   tmp.appendChild(fragment)
 
   let joined = oneCopyPerClonedLine(Array.from(tmp.querySelectorAll('.line')))
-    .map((el) => stripInlineNoteBodies(el.innerHTML))
+    // With the seif label selected beside it.
+    .map((el) => (el.previousElementSibling?.classList.contains(SEIF_LABEL_CLASS) ? el.previousElementSibling.outerHTML : '') + stripInlineNoteBodies(el.innerHTML))
     .join(' ')
   // Inside one line the clone holds no .line, nor the formatting around the selection.
   if (!joined) joined = stripInlineNoteBodies(serializeRangeBalanced(range, scrollerEl))
+  if (!seifLabel) joined = withoutSeifLabels(joined)
   if (!joined.trim()) return null
 
   const firstLineIndex = resolveFirstLineIndex(scrollerEl, range, lines)
@@ -282,6 +290,7 @@ function extractSelectionWithUnmountedLines(
   rowIndexRange: { firstRowIndex: number; lastRowIndex: number } | null,
   perLineHtml: boolean,
   renderLine?: (raw: string, lineIndex: number, lineId: number) => string,
+  seifLabel?: CopyMenuOptions['seifLabel'],
 ): SelectionResult | null {
   if (!scrollerEl || !rowIndexRange) return null
   const { firstRowIndex, lastRowIndex } = rowIndexRange
@@ -316,7 +325,8 @@ function extractSelectionWithUnmountedLines(
     const line = lines.at(rowIndex)
     if (!line || line.content == null) continue
     const lineHtml = renderLine ? renderLine(line.content, line.lineIndex, line.id) : line.content
-    htmlParts.push(perLineHtml ? lineHtml : `<div class="line">${lineHtml}</div>`)
+    const label = seifLabelHtml(seifLabel?.(line.lineIndex, (i) => lines.contentAt(i)))
+    htmlParts.push(label + (perLineHtml ? lineHtml : `<div class="line">${lineHtml}</div>`))
   }
   htmlParts.push(serializeRangeBalanced(lastRowRange, scrollerEl))
 
@@ -430,7 +440,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
 
     if (isSelectAll.value) {
       // Copy-all: gather every line from the model (virtualization-independent).
-      const result = extractSelection(scrollerEl.value, lines(), selectAllRows(), modelLineRenderer())
+      const result = extractSelection(scrollerEl.value, lines(), selectAllRows(), modelLineRenderer(), options.seifLabel)
       if (!result) return null
       joined = result.joined
       firstLineIndex = result.firstLineIndex
@@ -449,13 +459,14 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
         options.selectedRowIndexRange(),
         copyOptions.copyJoinLines,
         renderLine,
+        options.seifLabel,
       )
       if (stitched) {
         joined = stitched.joined
         firstLineIndex = stitched.firstLineIndex
       } else if (copyOptions.copyJoinLines) {
         // Collect the selected .line innerHTML (optionally via the note renderer).
-        const result = extractSelection(scrollerEl.value, lines(), null, renderLine)
+        const result = extractSelection(scrollerEl.value, lines(), null, renderLine, options.seifLabel)
         if (!result) return null
         joined = result.joined
         firstLineIndex = result.firstLineIndex
@@ -469,6 +480,8 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
         firstLineIndex = resolveFirstLineIndex(scrollerEl.value, range, lines())
       }
     }
+
+    joined = seifLabelsAsBlocks(joined)
 
     // ── Step 1: note markers ─────────────────────────────────────────────────
     let html: string
