@@ -196,7 +196,7 @@ export class SegmentSearchTree implements TreeSearcher {
    * A search compares a query word against the vocabulary once, then scores nodes by
    * id lookups instead of string compares.
    */
-  private sortedIds: Int32Array | null = null
+  private sortedIds: Float64Array | null = null
   private sortedPositions: Int32Array | null = null
   private parent: Int32Array | null = null
   private vocabText = ''
@@ -220,7 +220,8 @@ export class SegmentSearchTree implements TreeSearcher {
     for (let i = 0; i < nodes.length; i++) positions[i] = i
     // Ascending id; on a repeated id the later node sorts last and is the one found.
     positions.sort((a, b) => nodes[a]!.id - nodes[b]!.id || a - b)
-    const sortedIds = new Int32Array(nodes.length)
+    // Doubles, not int32: an additional library's TOC ids start at 2^40 (SeforimDbLibraryId.ToGlobalLarge).
+    const sortedIds = new Float64Array(nodes.length)
     for (let k = 0; k < nodes.length; k++) sortedIds[k] = nodes[positions[k]!]!.id
     this.sortedIds = sortedIds
     this.sortedPositions = positions
