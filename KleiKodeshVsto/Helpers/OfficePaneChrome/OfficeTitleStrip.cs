@@ -205,7 +205,11 @@ namespace OfficePaneChrome
             return true;
         }
 
-        /// <summary>The strip's background (its blank middle, right after Office painted it, before our control covers it) and an ink to match.</summary>
+        /// <summary>
+        /// The strip's background, right after Office painted it, before our control covers it, and an ink to match: its blank
+        /// middle; where a title window of Office's own lies over that (Microsoft 365), the strip's edges beside it, because
+        /// under that window stands an older colour that Office does not paint again (read #262626 where Black is #181818).
+        /// </summary>
         void SampleColours(Rectangle s)
         {
             var dc = Native.GetDC(_bar);
@@ -222,6 +226,7 @@ namespace OfficePaneChrome
                     counts.TryGetValue(c, out var n); counts[c] = ++n;
                     if (n > bestCount) { bestCount = n; best = c; }
                 }
+                if (OfficesTitle(s, out _) != IntPtr.Zero && EdgeColour(s, dc) is int edge && edge != -1) best = edge;
                 if (best != -1) Background = ColorTranslator.FromWin32(best);
             }
             finally { Native.ReleaseDC(_bar, dc); }
@@ -241,21 +246,27 @@ namespace OfficePaneChrome
         {
             if (!_healPending) return;                                      // once per build: GetPixel is costly on every paint
             _healPending = false;
-            var s = StripRect();
-            Native.GetWindowRect(_bar, out var b);
-            int rightGap = (b.Right - b.Left) - s.Right;
-            if (s.X < 2 || rightGap < 2) return;
-            int y = s.Y + s.Height / 2, l, r;
+            int edge;
             var dc = Native.GetDC(_bar);
-            try { l = (int)Native.GetPixel(dc, s.X / 2, y); r = (int)Native.GetPixel(dc, s.Right + rightGap / 2, y); }
+            try { edge = EdgeColour(StripRect(), dc); }
             finally { Native.ReleaseDC(_bar, dc); }
-            if (l == -1 || l != r) return;                                  // off screen, or the two sides disagree
-            var c = ColorTranslator.FromWin32(l);
+            if (edge == -1) return;
+            var c = ColorTranslator.FromWin32(edge);
             if (c.ToArgb() == Background.ToArgb()) return;
             SidePanes.Log("title strip colour healed #" + (Background.ToArgb() & 0xFFFFFF).ToString("X6") + " -> #" + (c.ToArgb() & 0xFFFFFF).ToString("X6"));
             Background = c;
             Ink = Fluent.IsDark(c) ? Color.FromArgb(0xF0, 0xF0, 0xF0) : Color.FromArgb(0x26, 0x26, 0x26);
             Repaint();                                                      // this pane only: never fed to the shared theme
+        }
+
+        /// <summary>The colour of the strip's frame edges beside the title area; -1: no edges, off screen, or the two sides disagree.</summary>
+        int EdgeColour(Rectangle s, IntPtr dc)
+        {
+            Native.GetWindowRect(_bar, out var b);
+            int rightGap = (b.Right - b.Left) - s.Right, y = s.Y + s.Height / 2;
+            if (s.X < 2 || rightGap < 2) return -1;
+            int l = (int)Native.GetPixel(dc, s.X / 2, y);
+            return l == (int)Native.GetPixel(dc, s.Right + rightGap / 2, y) ? l : -1;
         }
 
         void Place()
@@ -288,7 +299,7 @@ namespace OfficePaneChrome
             above = true;                                               // the walk goes from the front to the back
             for (var h = Native.GetWindow(_bar, 5 /*GW_CHILD*/); h != IntPtr.Zero; h = Native.GetWindow(h, 2 /*GW_HWNDNEXT*/))
             {
-                if (h == _control.Handle) { above = false; continue; }
+                if (_control != null && h == _control.Handle) { above = false; continue; }
                 if (h == _workPane || !IsWindowVisible(h)) continue;
                 Native.GetWindowRect(h, out var r);
                 var middle = new Native.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
@@ -450,10 +461,10 @@ namespace OfficePaneChrome
             public void Relayout()
             {
                 float s = _o.Scale; int w = ClientSize.Width, h = ClientSize.Height;
-                int box = Math.Min(h, (int)Math.Round(BoxDip * s)), step = (int)Math.Round(StepDip * s), margin = (int)Math.Round(MarginDip * s);
-                int top = h - box;
+                int box = (int)Math.Round(BoxDip * s), tall = Math.Min(h, box), step = (int)Math.Round(StepDip * s), margin = (int)Math.Round(MarginDip * s);
+                int top = h - tall;                                       // a low strip (365) makes the boxes lower, not narrower: the X keeps its place
                 bool rtl = _o.RightToLeft;
-                Rectangle At(int i) => rtl ? new Rectangle(i * step, top, box, box) : new Rectangle(w - box - i * step, top, box, box);
+                Rectangle At(int i) => rtl ? new Rectangle(i * step, top, box, tall) : new Rectangle(w - box - i * step, top, box, tall);
                 _close = At(0); _popOut = At(1); _hide = At(2);
                 var cur = _o.Current();
                 int want = Fluent.SelectorWidth(cur.Title, cur.Icon, s);
