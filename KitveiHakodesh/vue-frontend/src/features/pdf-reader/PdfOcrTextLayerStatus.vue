@@ -2,10 +2,11 @@
 /** A small floating line while the text layer is being added in the background: progress and Stop. */
 import { computed } from 'vue'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { statusStackOf } from '@/composables/statusStack'
 import type { PdfOcrTextLayer } from './usePdfOcrTextLayer'
 
 const props = defineProps<{ layer: PdfOcrTextLayer }>()
-const hostWindow = useHostWindow()
+const stack = statusStackOf(useHostWindow().document)
 /** Of everything to read, counting how far the current page is (so one page moves too); 99% at most until it is written into the document. */
 const percent = computed(() => {
   const { done, total, page } = props.layer.progress.value
@@ -16,8 +17,8 @@ const current = computed(() => Math.min(props.layer.progress.value.done + 1, pro
 </script>
 
 <template>
-  <Teleport :to="hostWindow.document.body">
-    <div v-if="layer.running.value" class="ocr-layer-status" role="status">
+  <Teleport :to="stack">
+    <div v-if="layer.running.value" class="status-box ocr-layer-status" role="status">
       <div class="status-text">
         <span>{{ $t('pdfViewer.ocr.layer.running') }} - {{ $t('pdfViewer.ocr.layer.progress', { done: current, total: layer.progress.value.total }) }} ({{ percent }}%)</span>
         <div class="status-bar"><div class="status-fill" :style="{ width: `${percent}%` }" /></div>
@@ -29,19 +30,10 @@ const current = computed(() => Math.min(props.layer.progress.value.done + 1, pro
 
 <style scoped>
 .ocr-layer-status {
-  position: fixed;
-  z-index: 9000;
-  bottom: 16px;
-  inset-inline-start: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 6px 8px 6px 12px;
-  font-size: 12px;
-  background: var(--bg-toolbar);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 .status-text {
   display: flex;

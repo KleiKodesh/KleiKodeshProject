@@ -128,7 +128,7 @@ const emit = defineEmits<{
   toggleToc: [toggleButton: HTMLElement]
   presentation: []
   properties: []
-  /** Lossless compression of this file / of the PDFs in a folder (compress/PdfCompressDialog). */
+  /** Lossless compression of this file / of the PDFs in a folder (compress/pdfCompressRun). */
   compress: []
   compressFolder: []
   /** Write the page numbers into the document (annotations, saved by the next Save). */

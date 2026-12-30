@@ -35,6 +35,8 @@ SELFTESTS = [
     ('--semantic-catalog-parity', [], r'catalog parity: \d+ good, \d+ refused, 0 failures'),
     ('--fastdocview-replace-undo-selftest', [], 'Replace All undo / redo selftest: all ok'),
     ('--fastdocview-save-as-undo-selftest', [], 'Save As undo selftest: all ok'),
+    # PDF compression in its helper process: stopped in each phase, a changed result refused, put in place and back
+    ('--pdf-compress-selftest', [], 'pdf compress selftest: PASS'),
     ('--notebook-set-aside-selftest', [], 'ALL PASSED'),
     ('--fastdocview-renumber-selftest', [], 'ALL PASSED'),
     ('--fastdocview-refusal-selftest', [], 'ALL PASSED'),
