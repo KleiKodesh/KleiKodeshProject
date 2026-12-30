@@ -26,6 +26,8 @@ const props = defineProps<{
   /** The search bar floats over the top of this panel (its own bar). */
   searchBarVisible: boolean
   minZoom?: number
+  /** The focus was in the text this one replaces: it goes on here. */
+  takesFocus?: boolean
 }>()
 const emit = defineEmits<{
   'toggle-search': []
@@ -107,7 +109,7 @@ function createBookmark() {
     :font-px="panel.commentaryFontPx.value"
     :clean-text-flags="cleanTextFlags"
     :current-toc-path="() => tocPathAt(single.topLineIndex.value)"
-    leaves-focus-on-open
+    :leaves-focus-on-open="!takesFocus"
     without-commentators-menu
     :lines="table.lines.value"
     :lines-revision="table.linesRevision.value"

@@ -149,6 +149,9 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'book.nextLine', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowDown'], label: L + 'nextLine', fixed: true },
   { id: 'book.previousLine', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+ArrowUp'], label: L + 'previousLine', fixed: true },
   { id: 'book.selectLine', group: 'bookView', scope: 'bookView', defaults: ['Enter'], label: L + 'selectLineAtCaret', fixed: true },
+  // The panel toolbar's up / down buttons (CommentaryHeaderNav), only while the focus is in that panel. Chromium's list leaves both keys free.
+  { id: 'book.nextCommentary', group: 'bookView', scope: 'bookView', defaults: ['Alt+ArrowDown'], label: L + 'nextCommentary' },
+  { id: 'book.previousCommentary', group: 'bookView', scope: 'bookView', defaults: ['Alt+ArrowUp'], label: L + 'previousCommentary' },
   { id: 'book.markers', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Shift+KeyU'], label: L + 'showHideCommentaryMarkers' },
   { id: 'book.cleanText', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+Shift+KeyD'], label: L + 'removeRestoreVowelsAndCantillation' },
   { id: 'book.bookmark', group: 'bookView', scope: 'bookView', defaults: ['Ctrl+KeyD'], label: L + 'createBookmark' },

@@ -480,6 +480,8 @@
     "selectLineAtCaret": "בחירת השורה שבה נמצא הסמן (כשהמפרשים פתוחים)",
     "nextSection": "קטע הבא",
     "previousSection": "קטע הקודם",
+    "nextCommentary": "מפרש הבא (כשהמיקוד בחלונית המפרשים)",
+    "previousCommentary": "מפרש קודם (כשהמיקוד בחלונית המפרשים)",
     "showHideCommentaryMarkers": "הצג / הסתר ציוני מפרשים",
     "createBookmark": "צור סימניה",
     "removeRestoreVowelsAndCantillation": "הסר / שחזר ניקוד וטעמים",

@@ -29,9 +29,22 @@ const activeIndex = computed(() => single.groups.value.findIndex((group) => grou
 /** The book has no commentary at all. */
 const hasNone = computed(() => single.loaded.value && !single.groups.value.length)
 
+// Another commentary is another text element. Focus inside the old one waits on the box around
+// them, so the panel's keys go on working, and the new text takes it when it opens.
+const textEl = ref<HTMLElement | null>(null)
+const focusWaits = ref(false)
+function holdFocus() {
+  const box = textEl.value
+  if (!box?.contains(box.ownerDocument.activeElement)) return
+  box.focus({ preventScroll: true })
+  focusWaits.value = true // after focus(): leaving the old text clears it (focusout)
+}
+
 function showAt(index: number) {
   const group = single.groups.value[index]
-  if (group) props.panel.pinExplicitly(group.bookId)
+  if (!group) return
+  if (group.bookId !== single.bookId.value) holdFocus()
+  props.panel.pinExplicitly(group.bookId)
 }
 
 defineExpose({
@@ -65,7 +78,7 @@ defineExpose({
       @toggle-search="emit('toggle-search')"
       @close="emit('close')"
     />
-    <div class="text">
+    <div ref="textEl" class="text" tabindex="-1" @focusout="focusWaits = false">
       <SingleCommentaryText
         v-if="single.ready.value && single.bookId.value != null"
         :key="single.bookId.value"
@@ -74,6 +87,7 @@ defineExpose({
         :search-active="searchActive"
         :search-bar-visible="searchBarVisible"
         :min-zoom="minZoom"
+        :takes-focus="focusWaits"
         @toggle-search="emit('toggle-search')"
         @open-book="(id, lineIndex) => emit('open-book', id, lineIndex)"
       />
@@ -97,6 +111,7 @@ defineExpose({
 }
 /* The lines view in the commentary's type: the reading column reads these names. */
 .text {
+  outline: none;
   flex: 1;
   min-height: 0;
   --text-font: var(--commentary-text-font);
