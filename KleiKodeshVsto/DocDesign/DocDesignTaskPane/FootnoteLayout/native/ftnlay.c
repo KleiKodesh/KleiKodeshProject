@@ -4,9 +4,10 @@
 //      footnote's text on the same line once both are in one layout segment. The hook (wwlib!GetCaFromCmnmseg)
 //      widens the first note's segment over the joined notes and empties their own segments (no duplicates).
 // Hooks wwlib!FserrGetFootnoteColumnInfo, the page-layout callback that returns the footnote columns as
-// n entries of {gapBefore, width} in layout units (twips * res / 1440; res = fsclient+0x140, +0x144 if flags & 2).
-// The function is found by a unique byte signature in WWLIB; on any other build nothing is patched.
-// See FINDINGS.md (MsWordPatch), case 2.
+// n entries of {gapBefore, width} in layout units (twips * res / 1440; res = a field of fsclient, the next one if flags & 2,
+// read from the code: +0x140 / +0x144 in 64-bit 365).
+// Every function is found by byte signatures that match exactly once in WWLIB (Native32\hook32.h, Native64\hook64.h); a part
+// that is not found stays off. See FINDINGS.md (MsWordPatch), cases 2 and 6.
 #include <windows.h>
 #ifdef _M_IX86
 #include "../../Native32/hook32.h"
@@ -14,54 +15,50 @@
 #pragma comment(linker, "/EXPORT:FtnLayRemote=_FtnLayRemote@4")
 #define WWCALL __fastcall      // 32-bit Word passes the first two arguments of its own functions in ecx, edx
 #define DOD_KIND 0x48
-#define RUNIN_ON (g_origCa || g_atEnd)
+// Word 2024 (16.0.17932): the DOD's kind and notes' PLC, the client's flags, the segment's DOD, table depth and flags
+#define DOD24_KIND 0x2a8
+#define DOD24_PLC 0x2f4
+#define CLIENT24_FLAGS 0xc
+#define SEG24_DOD 0xc
+#define SEG24_DEPTH 0x10
+#define SEG24_FLAGS 0x14
 #else
+#include "../../Native64/hook64.h"
 #define WWCALL
 #define DOD_KIND 0x90
-#define RUNIN_ON g_origCa
+#define DOD24_KIND 0x390
+#define DOD24_PLC 0x414
+#define CLIENT24_FLAGS 0x18
+#define SEG24_DOD 0x10
+#define SEG24_DEPTH 0x18
+#define SEG24_FLAGS 0x1c
 #endif
+#define RUNIN_ON (g_origCa || g_atEnd)
 
 typedef long (WINAPI *PFNCOLINFO)(void* client, void* nm, ULONG flags, long maxCols, ULONG* dir, int* cols, long* n);
 static PFNCOLINFO g_origColInfo;
 static int g_resU = 0x140, g_resV = 0x144;   // fsclient: resolution, without and with flags & 2
-#ifndef _M_IX86
-// WWLIB 16.0.20625: FserrGetFootnoteColumnInfo first 52 bytes (no rip-relative operands).
-static const BYTE kColInfoSig[52] = {
-    0x48,0x89,0x5c,0x24,0x10,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,
-    0x48,0x83,0xec,0x30,0x48,0x8b,0x42,0x10,0x45,0x33,0xff,0x4c,0x8b,0xb4,0x24,0x90,
-    0x00,0x00,0x00,0x41,0x8b,0xd9,0x48,0x89,0x44,0x24,0x70,0x41,0x8b,0xe8,0x48,0x8b,
-    0xf1,0x45,0x89,0x06 };
-#define COLINFO_PROLOGUE 16   // mov [rsp+10h],rbx; push rbp,rsi,rdi,r12,r13,r14,r15
 
 // --- run-in. wwlib!GetCaFromCmnmseg(CA* out, client, CMNM* seg) gives a layout segment's cp range:
-// out = {cpFirst +0, cpLim +4, DOD* +8}; footnote doc kind [DOD+0x90] = 0x800. A footnote whose previous footnote
+// out = {cpFirst +0, cpLim +4, DOD* +8}; footnote doc kind [DOD+DOD_KIND] = 0x800. A footnote whose previous footnote
 // ends in a hidden paragraph mark is already drawn on that footnote's line (Word walks past a hidden mark), so its
 // own segment is made empty (cpFirst = cpLim): no duplicate, no blank line.
-static const BYTE kCaSig[] = {
-    0x48,0x89,0x5c,0x24,0x08,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,
-    0x48,0x8d,0xac,0x24,0x70,0xff,0xff,0xff,0x48,0x81,0xec,0x90,0x01,0x00,0x00,0x49,
-    0x8b,0xd8,0x4c,0x8b,0xfa,0x48,0x8b,0xf9,0x45,0x33,0xe4,0x45,0x8b,0xec,0x44,0x89,
-    0xa5,0xe0,0x00,0x00,0x00,0x4d,0x8b,0x70,0x10,0x49,0x8b,0xc8 };
-#define CA_PROLOGUE 16   // mov [rsp+8],rbx; push rbp,rsi,rdi,r12,r13,r14,r15
-#endif
 typedef void* (WWCALL *PFNCA)(long* out, void* client, void* seg);
 static PFNCA g_origCa;
-#ifndef _M_IX86
 // XchSafeFetchPdodCp(DOD*, cp, int, CHP* out): fetches one cp with a local CPO (no global fetch state).
-static const BYTE kXchSig[] = {
-    0x48,0x89,0x5c,0x24,0x18,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x8d,0xac,0x24,
-    0x60,0xba,0xff,0xff,0xb8,0xa0,0x46,0x00,0x00,0xe8,0x92,0x93,0xd1,0xff,0x48,0x2b,0xe0 };
-#endif
 typedef unsigned short (WWCALL *PFNXCH)(void* dod, long cp, int f, void* chp);
 static PFNXCH g_xch;
-#ifndef _M_IX86
 // GetNm1(kind, DOD*, cp, int, fsnameclient** out): the layout name of a footnote segment (kind 3), as
 // FserrGetFootnoteSegment gets it.
-static const BYTE kNmSig[] = {
-    0x48,0x83,0xec,0x68,0x4c,0x8b,0xd2,0x44,0x8b,0xd9,0x48,0x8b,0x52,0x10,0x49,0x8b,
-    0x4a,0x20,0x8a,0x52,0x4c,0xe8,0x92,0xa1,0x00,0x00,0x4c,0x8b,0x8c,0x24,0x90,0x00,
-    0x00,0x00,0x83,0xca,0xff,0x4c,0x89,0x4c,0x24,0x58,0x33,0xc9 };
-#else   // 32-bit 16.0.20625 and 20729 (the same functions, by symbol name)
+typedef void (WWCALL *PFNNM)(int kind, void* dod, long cp, int f, void** out);
+static PFNNM g_nm;
+// Word 2024 LTSC (16.0.17932) has no GetCaFromCmnmseg. FserrGetFirstPara and FserrGetNextPara ask AtSegmentEnd(client, cp,
+// CMNM* seg, cpFirst of seg): nonzero = cp is at or past the segment's end, no paragraph there. For a footnote it takes the
+// end from CaOfNote(out {cpFirst, cpLim}, the notes' PLC = [DOD+DOD24_PLC], cp), read here from inside it (kCaOfNoteCall).
+typedef int (WWCALL *PFNATEND)(void* client, long cp, BYTE* seg, long cpFirst);
+typedef long* (WWCALL *PFNCANOTE)(long* out, void* plc, long cp);
+static PFNATEND g_atEnd; static PFNCANOTE g_caOfNote;
+#ifdef _M_IX86   // 32-bit 16.0.20625 and 20729 (the same functions, by symbol name)
 static const char kColInfo32[] =
     "55 8b ec 51 8b 55 0c 8b 4d 10 53 8b 5d 18 8b 42 0c 56 8b 75 08 89 0b 89 45 fc 8b 46 08 80 b8 ?? 00 00 00 00 75 16 "
     "ff 75 20 ff 75 1c ff 75 14 51 52 56 e8";
@@ -79,21 +76,45 @@ static const char kXch32[] =
 static const char kNm32[] =
     "55 8b ec 56 ff 75 10 33 c0 8b f1 8b 4a 10 6a ff 50 50 6a ff 68 ff ff ff 7f 6a ff 50 ff 75 08 8b 42 08 52 0f b6 40 ?? 50 "
     "e8 ?? ?? ?? ?? 8b d6 8b c8 e8 ?? ?? ?? ?? 5e 5d c2 0c 00";
-// Word 2024 LTSC (16.0.17932) has no GetCaFromCmnmseg. FserrGetFirstPara and FserrGetNextPara ask AtSegmentEnd(client, cp,
-// CMNM* seg, cpFirst of seg): nonzero = cp is at or past the segment's end, no paragraph there. For a footnote it takes the
-// end from CaOfNote(out {cpFirst, cpLim}, the notes' PLC = [DOD+2f4], cp), read here from inside it (kCaOfNoteCall).
+// Word 2024: AtSegmentEnd and what is read inside it
 static const char kAtEnd32v2024[] = "55 8b ec 83 ec 1c 53 56 8b 75 08 8b d9 57 89 55 fc bf 00 04 00 00 8b 56 14 85 d7 74 ?? ff b3 54 02 00 00";
 static const char kCaOfNoteCall[] = "8b 45 08 8d 4d ?? ff 75 0c 8b 90 f4 02 00 00 e8 ?? ?? ?? ?? 8b 48 04";
 static const char kKind32v2024[] = "8b 80 a8 02 00 00 3d 00 04 00 00 0f 87";   // the DOD's kind is at +2a8 there
 static const char kXch32v2024[] =
     "55 8b ec 83 e4 f8 b8 84 45 00 00 e8 ?? ?? ?? ?? a1 ?? ?? ?? ?? 33 c4 89 84 24 80 45 00 00 8b 45 0c 53 56 57 33 db "
     "89 44 24 0c 68 98 25 00 00 8d 84 24 f4 1f 00 00 88 9c 24 f0 1f 00 00 53 50 8b f2 8b f9";
-typedef int (__fastcall *PFNATEND)(void* client, long cp, BYTE* seg, long cpFirst);
-typedef long* (__fastcall *PFNCANOTE)(long* out, void* plc, long cp);
-static PFNATEND g_atEnd; static PFNCANOTE g_caOfNote;
+#else   // 64-bit: 365 = 16.0.20625 and 20729 (by symbol name); v2024 = LTSC 2024, 16.0.17932 (by structure)
+static const char kColInfo64[] =
+    "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 30 48 8b 42 10 45 33 ff 4c 8b b4 24 90 00 00 00 41 8b d9 "
+    "48 89 44 24 70 41 8b e8 48 8b f1 45 89 06";
+static const char kColInfo64v2024[] =
+    "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 20 57 41 54 41 55 41 56 41 57 48 83 ec 30 4c 8b b4 24 80 00 00 00 41 8b d9 "
+    "4c 8b 6a 10 41 8b e8 4c 8b bc 24 88 00 00 00 48 8b f9 45 89 06 f7 41 18 00 40 00 00";
+// "test flags, 2; je / jne L; res = [client+x]" and at L "res = [client+y]; jmp": x and y are read from here.
+static const char kRes64[] = "40 f6 c5 02 ?? ?? 8b ?? ?? ?? 00 00 8b 0d";
+static const char kResOther64[] = "8b ?? ?? ?? 00 00 eb";
+static const char kCa64[] =
+    "48 89 5c 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 70 ff ff ff 48 81 ec 90 01 00 00 49 8b d8 4c 8b fa 48 8b f9 "
+    "45 33 e4 45 8b ec 44 89 a5 e0 00 00 00 4d 8b 70 10 49 8b c8 e8";
+static const char kXch64[] =
+    "48 89 5c 24 18 55 56 57 41 56 41 57 48 8d ac 24 ?? ba ff ff b8 ?? 46 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? "
+    "48 33 c4 48 89 85 ?? 45 00 00 45 8b f8 c6 85 ?? 1f 00 00 00 8b fa 48 c7 85 ?? 1f 00 00 00 00 00 00 48 8b d9 33 d2 "
+    "41 b8 28 26 00 00 48 8d 8d ?? 1f 00 00 4d 8b f1";
+static const char kXch64v2024[] =
+    "48 89 5c 24 18 55 56 57 41 56 41 57 48 8d ac 24 ?? ba ff ff b8 ?? 46 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? "
+    "48 33 c4 48 89 85 ?? 45 00 00 45 8b f8 8b fa 48 8b d9 33 f6 33 d2 40 88 b5 ?? 1f 00 00 41 b8 28 26 00 00 "
+    "48 8d 8d ?? 1f 00 00 4d 8b f1";
+static const char kNm64[] =
+    "48 83 ec 68 4c 8b d2 44 8b d9 48 8b 52 10 49 8b 4a 20 8a 52 ?? e8 ?? ?? ?? ?? 4c 8b 8c 24 90 00 00 00 83 ca ff "
+    "4c 89 4c 24 58 33 c9";
+static const char kAtEnd64v2024[] =
+    "48 89 5c 24 08 48 89 74 24 10 55 57 41 54 41 56 41 57 48 8b ec 48 83 ec 50 49 8b d8 45 33 ff 45 8b 40 1c bf 00 04 00 00 "
+    "45 8b f1 44 8b e2 48 8b f1 44 85 c7 74 ?? 4c 8b 81";
+static const char kDepth64v2024[] = "44 39 7b 18 0f 8e";                              // table depth [seg+18] <= 0
+static const char kMode64v2024[] = "8b 51 18 f6 c2 10 74";                            // client mode 10h in [client+18]
+static const char kKind64v2024[] = "4c 8b 4b 10 41 8b 89 90 03 00 00 83 e9 01 0f 84";   // DOD = [seg+10], kind = [DOD+390]
+static const char kCaOfNoteCall64[] = "49 8b 91 14 04 00 00 48 8d 4d ?? 45 8b c6 e8 ?? ?? ?? ?? 8b 50 04";
 #endif
-typedef void (WWCALL *PFNNM)(int kind, void* dod, long cp, int f, void** out);
-static PFNNM g_nm;
 #define MAX_CHAIN 500
 #define CHP_VANISH_DWORD 0   // fVanish = CHP dword 0, bit 16 (live: hidden mark 40018000, plain 40008000)
 #define CHP_VANISH_BIT 16
@@ -124,10 +145,6 @@ static long WINAPI HookColInfo(void* client, void* nm, ULONG flags, long maxCols
 }
 
 static char g_log[MAX_PATH];
-#ifndef _M_IX86
-static BYTE* FindUnique(HMODULE m, const BYTE* sig, size_t len);
-static void* HookAt(BYTE* target, size_t prologue, void* hook);
-#endif
 
 // Nonzero if cp - 1 in the DOD is a hidden paragraph mark.
 static int HiddenMarkBefore(void* dod, long cp) {
@@ -175,17 +192,16 @@ static void* WWCALL HookCa(long* out, void* client, void* seg) {
     return r;
 }
 
-#ifdef _M_IX86
 // Word 2024: the same two rules as HookCa.
-static int __fastcall HookAtEnd(void* client, long cp, BYTE* seg, long cpFirst) {
+static int WWCALL HookAtEnd(void* client, long cp, BYTE* seg, long cpFirst) {
     int r = g_atEnd(client, cp, seg, cpFirst);
-    BYTE* dod = g_runIn && seg ? *(BYTE**)(seg + 0xc) : NULL;
-    if (!dod || *(DWORD*)(dod + 0x2a8) != 0x800) return r;
+    BYTE* dod = g_runIn && seg ? *(BYTE**)(seg + SEG24_DOD) : NULL;
+    if (!dod || *(DWORD*)(dod + DOD24_KIND) != 0x800) return r;
     // Only where Word itself takes the end from the note: not in a table's cell (depth > 0, flags 200h / 400h), nor in client mode 10h.
-    if (*(long*)(seg + 0x10) > 0 || (*(DWORD*)(seg + 0x14) & 0x600) || (*(DWORD*)((BYTE*)client + 0xc) & 0x10)) return r;
+    if (*(long*)(seg + SEG24_DEPTH) > 0 || (*(DWORD*)(seg + SEG24_FLAGS) & 0x600) || (*(DWORD*)((BYTE*)client + CLIENT24_FLAGS) & 0x10)) return r;
     if (cpFirst > 0 && HiddenMarkBefore(dod, cpFirst)) return 1;            // drawn by the note before
     if (!r) return 0;
-    void* plc = *(void**)(dod + 0x2f4);
+    void* plc = *(void**)(dod + DOD24_PLC);
     long ca[2] = { -1, -1 };
     if (!plc) return r;
     g_caOfNote(ca, plc, cpFirst);
@@ -200,7 +216,6 @@ static int __fastcall HookAtEnd(void* client, long cp, BYTE* seg, long cpFirst) 
     LogLine("at end: cp=%ld first=%ld end=%ld widened to %ld\r\n", cp, cpFirst, ca[1], lim);
     return cp >= lim;
 }
-#endif
 
 // Settings from the add-in. gapTwips < 0 = Word's own gap. Returns a bit mask of installed hooks (1 = columns, 2 = run-in).
 __declspec(dllexport) int WINAPI FtnLayConfigure(int gapTwips, int runIn) {
@@ -215,43 +230,6 @@ __declspec(dllexport) DWORD WINAPI FtnLayRemote(LPVOID p) {
     INT_PTR v = (INT_PTR)p;
     return (DWORD)FtnLayConfigure((int)(v & 0xFFFF) - 1, (int)((v >> 16) & 1));
 }
-
-#ifndef _M_IX86
-// Finds sig exactly once in the module's executable sections; NULL if missing or ambiguous.
-static BYTE* FindUnique(HMODULE m, const BYTE* sig, size_t len) {
-    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)m + ((IMAGE_DOS_HEADER*)m)->e_lfanew);
-    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
-    BYTE* found = NULL;
-    for (int s = 0; s < nt->FileHeader.NumberOfSections; s++, sec++) {
-        if (!(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        BYTE* p = (BYTE*)m + sec->VirtualAddress;
-        size_t size = sec->Misc.VirtualSize;
-        for (size_t i = 0; i + len <= size; i++) {
-            if (p[i] == sig[0] && memcmp(p + i, sig, len) == 0) { if (found) return NULL; found = p + i; }
-        }
-    }
-    return found;
-}
-
-// 14-byte jmp [rip] at target; trampoline = copied prologue + jmp back. Returns the trampoline.
-static void* HookAt(BYTE* target, size_t prologue, void* hook) {
-    BYTE* tr = (BYTE*)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!tr) return NULL;
-    memcpy(tr, target, prologue);
-    tr[prologue] = 0xFF; tr[prologue + 1] = 0x25; *(DWORD*)(tr + prologue + 2) = 0;
-    *(ULONG_PTR*)(tr + prologue + 6) = (ULONG_PTR)(target + prologue);
-    DWORD old;
-    VirtualProtect(tr, 64, PAGE_EXECUTE_READ, &old);
-    BYTE patch[32]; patch[0] = 0xFF; patch[1] = 0x25; *(DWORD*)(patch + 2) = 0;
-    *(ULONG_PTR*)(patch + 6) = (ULONG_PTR)hook;
-    for (size_t i = 14; i < prologue; i++) patch[i] = 0x90;
-    if (!VirtualProtect(target, prologue, PAGE_EXECUTE_READWRITE, &old)) return NULL;
-    memcpy(target, patch, prologue);
-    VirtualProtect(target, prologue, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), target, prologue);
-    return tr;
-}
-#endif
 
 static void Install(void) {
     HMODULE ww = GetModuleHandleW(L"wwlib.dll");
@@ -286,12 +264,37 @@ static void Install(void) {
         }
     }
 #else
-    BYTE* f = FindUnique(ww, kColInfoSig, sizeof kColInfoSig);
-    if (f) g_origColInfo = (PFNCOLINFO)HookAt(f, COLINFO_PROLOGUE, (void*)HookColInfo);
-    g_xch = (PFNXCH)FindUnique(ww, kXchSig, sizeof kXchSig);
-    g_nm = (PFNNM)FindUnique(ww, kNmSig, sizeof kNmSig);
-    BYTE* ca = g_xch && g_nm ? FindUnique(ww, kCaSig, sizeof kCaSig) : NULL;
-    if (ca) g_origCa = (PFNCA)HookAt(ca, CA_PROLOGUE, (void*)HookCa);
+    BYTE* f = FindUnique64(ww, kColInfo64);
+    if (!f) f = FindUnique64(ww, kColInfo64v2024);
+    for (int i = 0x80; f && i < 0x140; i++) {
+        BYTE* t = f + i;
+        if (!Matches64(t, kRes64) || (t[4] != 0x74 && t[4] != 0x75) || !Matches64(t + 6 + (signed char)t[5], kResOther64)) continue;
+        int next = *(int*)(t + 8), other = *(int*)(t + 6 + (signed char)t[5] + 2);
+        g_resV = t[4] == 0x74 ? next : other; g_resU = t[4] == 0x74 ? other : next;     // je: the next line is for flags & 2
+        Hook64(f, 5, (void*)HookColInfo, (void**)&g_origColInfo);
+        break;
+    }
+    BYTE* ca = FindUnique64(ww, kCa64);
+    if (ca) {
+        g_xch = (PFNXCH)FindUnique64(ww, kXch64);
+        g_nm = (PFNNM)FindUnique64(ww, kNm64);
+        if (g_xch && g_nm) Hook64(ca, 5, (void*)HookCa, (void**)&g_origCa);
+    }
+    BYTE* end = ca ? NULL : FindUnique64(ww, kAtEnd64v2024);
+    if (end) {
+        BYTE* call = NULL; BOOL depth = FALSE, mode = FALSE, kind = FALSE;
+        for (int i = 0; i < 0x300; i++) {
+            if (!call && Matches64(end + i, kCaOfNoteCall64)) call = end + i + 14;
+            depth |= Matches64(end + i, kDepth64v2024);
+            mode |= Matches64(end + i, kMode64v2024);
+            kind |= Matches64(end + i, kKind64v2024);
+        }
+        g_xch = (PFNXCH)FindUnique64(ww, kXch64v2024);
+        if (call && depth && mode && kind && g_xch) {
+            g_caOfNote = (PFNCANOTE)Rel64(call, 1);
+            Hook64(end, 5, (void*)HookAtEnd, (void**)&g_atEnd);
+        }
+    }
 #endif
 }
 
