@@ -33,3 +33,17 @@ jobs:
         run: node .github/scripts/pdf-compress/fetch-pdfs.mjs "$env:RUNNER_TEMP/pdfs"
       - name: Compress + check
         run: node .github/scripts/pdf-compress/bench.mjs "$env:RUNNER_TEMP/pdfs" "$PWD/cli/PdfCompressCli.exe" "$PWD/KitveiHakodesh/CSharpBackend/KitveiHakodesh.Core/PdfCompress" "$env:RUNNER_TEMP/compressed"
+      - name: The old check on the same files, once
+        if: always()
+        run: |
+          New-Item -ItemType Directory bench-node | Out-Null
+          Set-Location bench-node
+          npm init -y | Out-Null
+          $u = (Get-Content ../KitveiHakodesh/vue-frontend/package.json | ConvertFrom-Json).dependencies.'pdfjs-dist'
+          npm i --no-audit --no-fund "pdfjs-dist@$u"
+          Copy-Item ../.github/scripts/pdf-compress/old/verify-one.mjs .
+          Get-ChildItem "$env:RUNNER_TEMP/compressed" -Filter *.pdf | ForEach-Object {
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            $r = node verify-one.mjs "$env:RUNNER_TEMP/pdfs/$($_.Name)" $_.FullName "$PWD/node_modules/pdfjs-dist" (Resolve-Path ..).Path 2>$null
+            "OLD {0,8} ms  {1}  {2}" -f $t.ElapsedMilliseconds, $_.Name, $r
+          }
