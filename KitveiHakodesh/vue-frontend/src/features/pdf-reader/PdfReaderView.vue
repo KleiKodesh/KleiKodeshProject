@@ -95,6 +95,8 @@ const props = defineProps<{
   filePath?: string | null
   /** The file the in-document search reads when there is no `filePath` (a HebrewBooks edition's downloaded copy). */
   searchPath?: string | null
+  /** The file Save writes into: `filePath`, or a HebrewBooks book in the reader's own folder. None: Save asks where (Save As). */
+  savePath?: string | null
   /** Opens at the outline entry matching this breadcrumb path (a section, "A · B"), when given. */
   outlineTarget?: string | null
   /** Opens at this 1-based page (an indexed folder search's PDF hit), when given. */
@@ -540,7 +542,7 @@ async function stampPageNumbersInDocument() {
   }
 }
 const saving = usePdfSave(pdf, outlineEdit, notes, {
-  filePath: () => props.filePath ?? null,
+  filePath: () => props.savePath ?? null,
   fileName: () => props.fileName ?? null,
   url: () => props.url ?? null,
   onSavedAs: async (filePath, fileName) => {
@@ -621,7 +623,7 @@ if (props.tabId) {
       await draft.discardDraft()
       await openFromDisk()
     },
-    asksUser: () => !props.filePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
+    asksUser: () => !props.savePath || saving.readOnlyPrompt.isOpen.value || !!organizerWindow.value?.asksUser(),
     save: oneSaveAtATime(() => saving.dirty.value || organizerDirty.value, async () => {
       await organizerReopening?.catch(() => {})      // (its file is written already, and holds the marks still told of as unsaved)
       // The organizer's page changes first (they build on the open document, marks included), then what is left.
@@ -877,7 +879,7 @@ usePdfReaderShortcuts(root, container, pdf, {
   closeSearch: () => (searchVisible.value ? (closeSearch(), true) : false),
   presentation: () => void presentation.start(),
   print: () => void printDocument(),
-  save: () => void (saving.canSave.value ? saving.save() : props.filePath ? undefined : saving.saveAs()),
+  save: () => void (saving.canSave.value ? saving.save() : props.savePath ? undefined : saving.saveAs()),
   saveAs: () => void saving.saveAs(),
   setHandTool: (on) => { if (handTool.enabled.value !== on) handTool.toggle() },
   selectedText: contextMenu.selectedText,
@@ -1150,7 +1152,7 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       ref="organizerWindow"
       :document="pdf.pdfDocument.value"
       :file-name="fileName ?? null"
-      :file-path="filePath ?? null"
+      :file-path="savePath ?? null"
       :stage-edits="saving.withEditsStaged"
       @close="organizerOpen = false"
       @dirty="organizerDirty = $event"
