@@ -2315,6 +2315,23 @@ namespace KitveiHakodesh.Core.SeforimDb
             return list;
         }
 
+        /// <summary>Distinct titles of the categories starting with the text, the highest in the tree first,
+        /// at most limit, minus the excluded root categories and what is under them.</summary>
+        internal List<string> ReadCatalogCategoryTitles(string prefix, int limit, IReadOnlyCollection<int> excludedRootCategoryIds)
+        {
+            var list = new List<string>();
+            var excluded = excludedRootCategoryIds.ToList();
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.FindCatalogCategoryTitles(excluded.Count);
+            cmd.Parameters.AddWithValue("@query", prefix);
+            cmd.Parameters.AddWithValue("@limit", limit);
+            BindList(cmd, "h", excluded);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetString(0));
+            return list;
+        }
+
         /// <summary>Raw ids of the books whose title or an author contains <paramref name="query"/>, best
         /// first, minus books under the excluded root categories.</summary>
         internal List<int> ReadBibliographyBookIds(string query, IReadOnlyCollection<int> excludedRootCategoryIds)

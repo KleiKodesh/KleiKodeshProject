@@ -1717,6 +1717,12 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit, a.Prefix) }));
                 }
 
+                case "findCatalogCategoryTitles":
+                {
+                    var a = MsgPack.De<FindCatalogCategoryTitlesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogCategoryTitlesResult { Titles = seforim.Queries.FindCatalogCategoryTitles(a.Query, a.Limit) }));
+                }
+
                 case "resolveCatalogBook":
                 {
                     var a = MsgPack.De<ResolveCatalogBookArgs>(req.Args);

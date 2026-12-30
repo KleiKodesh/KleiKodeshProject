@@ -1318,6 +1318,20 @@ namespace KitveiHakodesh.Core.SeforimDb
             ORDER BY t.treeOrder
             LIMIT @limit";
 
+        /// <summary>The distinct titles of the categories that start with @query (substr, as above) and hold
+        /// a book somewhere below them, minus the hidden root categories (@h0..) and what is under them;
+        /// the highest in the tree first, at most @limit.</summary>
+        public static string FindCatalogCategoryTitles(int excludedCount) => $@"
+            SELECT c.title
+            FROM category c
+            WHERE substr(c.title, 1, length(@query)) = @query
+              AND EXISTS (SELECT 1 FROM category_closure cc JOIN book b ON b.categoryId = cc.descendantId
+                          WHERE cc.ancestorId = c.id){(excludedCount == 0 ? "" : $@"
+              AND c.id NOT IN (SELECT descendantId FROM category_closure WHERE ancestorId IN ({InPlaceholders("h", excludedCount)}))")}
+            GROUP BY c.title
+            ORDER BY MIN(c.level), MIN(c.id)
+            LIMIT @limit";
+
         /// <summary>The first book in stored tree order whose title is exactly @title.</summary>
         public static string FindCatalogBookIdByExactTitle(int excludedCount) => $@"
             SELECT b.id

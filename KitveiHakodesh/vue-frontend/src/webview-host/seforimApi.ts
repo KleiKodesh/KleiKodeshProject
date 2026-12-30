@@ -945,6 +945,11 @@ export async function findCatalogBooks(query: string, limit: number, prefix = fa
   return (await seforimOp<{ rows: { id: number; title: string }[] }>('findCatalogBooks', { query, limit, prefix })).rows
 }
 
+/** Category titles starting with `query` (exact, case-sensitive), each once, the highest in the tree first, at most `limit` (<= 200). Empty categories and the hidden shelf excluded. */
+export async function findCatalogCategoryTitles(query: string, limit: number): Promise<string[]> {
+  return (await seforimOp<{ titles: string[] }>('findCatalogCategoryTitles', { query, limit })).titles
+}
+
 /** One catalog book by id, or else by exact title (first in catalog tree order); null when missing or on the hidden shelf. */
 export async function resolveCatalogBook(bookId: number | null, title: string | null): Promise<BookSummary | null> {
   return (await seforimOp<{ book?: BookSummary | null }>('resolveCatalogBook', { bookId, title })).book ?? null
