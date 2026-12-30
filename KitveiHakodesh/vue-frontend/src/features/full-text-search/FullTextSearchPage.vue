@@ -89,6 +89,7 @@ const {
   hasSearched,
   executedQuery,
   searchError,
+  semanticBuild,
   unreadableRowCount,
   maxWordDistance,
   requireOrdered,
@@ -608,12 +609,13 @@ onBeforeUnmount(() => {
         :is-searching="isSearching"
         :has-searched="hasSearched"
         :search-error="searchError"
-        :db-not-found="indexingState.dbNotFound"
-        :index-build-failed="indexingState.buildFailed"
+        :indexing-state="indexingState"
+        :semantic-build="semanticBuild"
         :initial-scroll-index="initialScrollIndex"
         :initial-scroll-offset="initialScrollOffset"
         :zoom="zoom"
         @result-click="openResult"
+        @open-settings="paneNavigation.navigateToDestination('/settings')"
         @save-scroll="onSaveScroll"
       />
     </template>

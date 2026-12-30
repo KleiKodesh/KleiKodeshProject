@@ -37,6 +37,9 @@ public sealed class SemanticSearchResult
     public double SearchMs { get; set; }
     /// <summary>What the search went through (vectors, records, unmapped), for the console.</summary>
     public string? Diagnostics { get; set; }
+    /// <summary>Not ready because the chunk keys are built here: how far (0-100) and the time left; null = not known.</summary>
+    public double? BuildPercentage { get; set; }
+    public int? BuildEtaSeconds { get; set; }
 }
 
 /// <summary>A file of the pack is damaged or missing.</summary>
@@ -242,7 +245,14 @@ public sealed class SemanticSearcher : IDisposable
             try
             {
                 var lines = Lines(out string? notReady);
-                if (lines == null) return new SemanticSearchResult { Ready = false, Error = notReady ?? IndexBuilding };
+                if (lines == null)
+                {
+                    var (percentage, eta) = notReady == null ? _chunkKeys!.BuildProgress : default;
+                    return new SemanticSearchResult
+                    {
+                        Ready = false, Error = notReady ?? IndexBuilding, BuildPercentage = percentage, BuildEtaSeconds = eta,
+                    };
+                }
                 lineResult = lines.Searcher.Search(vector, new OtzariaLineSearch { K = k, Books = request.BookIds });
             }
             catch (Exception e) when (e is VectorSetException or OxvFormatException) { throw Damaged(Pack, e); }

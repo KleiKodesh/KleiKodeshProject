@@ -11,6 +11,7 @@
  * (matchedTermsOf, from the term id of each snippet mark). Titles, TOC paths and snippet
  * HTML are built per rendered row.
  */
+import type { SemanticBuildProgress } from './indexActivityText'
 import { t } from '@/i18n'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -332,6 +333,8 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
   const hasSearched = ref(false)
   const executedQuery = ref('')
   const searchError = ref<SearchFailReason | null>(null)
+  /** searchError 'indexNotReady' of a search by meaning: its build's progress; null = the full-text index is waited for. */
+  const semanticBuild = ref<SemanticBuildProgress | null>(null)
   /** Rows the last search could not decode (skipped, issue #13): the page shows a notice. 0 = none. */
   const unreadableRowCount = ref(0)
   // The in-flight stream — aborting it closes the connection, which is the service's
@@ -416,6 +419,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
       // Otzaria's chunk keys are built in the background the first time (and after a library update): the page says
       // the index is not ready yet and asks again until it is, as the full-text search does when its index is ready.
       while (!r.ready && r.error === 'indexBuilding' && !isSuperseded()) {
+        semanticBuild.value = { percentage: r.buildPercentage ?? null, etaSeconds: r.buildEtaSeconds ?? null }
         searchError.value = 'indexNotReady'
         isSearching.value = false // the results area shows the message while it waits
         await new Promise((resolve) => setTimeout(resolve, SEMANTIC_INDEX_RETRY_MS))
@@ -686,7 +690,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
    *  another search or a cancel came meanwhile. Cut short, it is still searching as the page sees it. */
   function goOn(why: Interruption, runId: number, run: () => Promise<void>): void {
     const state = runningState
-    const sayNotReady = () => { endRun(); runningState = state; searchError.value = 'indexNotReady' }
+    const sayNotReady = () => { endRun(); runningState = state; semanticBuild.value = null; searchError.value = 'indexNotReady' }
     goingOn = runId
     if (why === 'notReady') sayNotReady()
     whenFullTextSearchIndex(isIndexSearchable, () => runId === currentRunId, sayNotReady)
@@ -1022,6 +1026,7 @@ export function useFullTextSearch(isIndexing?: () => boolean, pinOwner?: string,
     hasSearched,
     executedQuery,
     searchError,
+    semanticBuild,
     unreadableRowCount,
     maxWordDistance: searchMaxWordDistance,
     requireOrdered: searchRequireOrdered,
