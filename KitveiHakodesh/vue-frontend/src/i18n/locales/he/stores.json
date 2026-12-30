@@ -21,7 +21,7 @@
   "bookNotDownloadable": "הספר המבוקש אינו זמין להורדה",
   "downloadFailedWith": "ההורדה נכשלה: {error}",
   "downloadFailed": "ההורדה נכשלה",
-  "downloadStalled": "ההורדה נתקעה: לא הגיע מידע במשך 30 שניות",
+  "downloadStalled": "ההורדה נתקעה: לא הגיע מידע במשך דקה",
   "downloadFailedTitle": "לא ניתן להוריד את הספר",
   "downloadRetry": "נסה שוב",
   "downloadClose": "סגירה",

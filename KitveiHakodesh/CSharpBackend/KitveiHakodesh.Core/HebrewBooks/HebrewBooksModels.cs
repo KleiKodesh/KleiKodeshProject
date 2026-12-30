@@ -75,7 +75,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// the tab quietly rather than reporting a failure.</summary>
         Cancelled,
 
-        /// <summary>The request never completed — offline, DNS, TLS, timeout.</summary>
+        /// <summary>The request never completed — offline, DNS, TLS, a connection that broke off.</summary>
         Network,
 
         /// <summary>Upstream answered, but not with success.</summary>
@@ -83,6 +83,9 @@ namespace KitveiHakodesh.Core.HebrewBooks
 
         /// <summary>Anything else, with the detail in <see cref="HebrewBookAcquireResult.Detail"/>.</summary>
         Unexpected,
+
+        /// <summary>The source was silent too long: no answer, or no new byte.</summary>
+        Stalled,
     }
 
     /// <summary>

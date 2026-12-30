@@ -990,6 +990,7 @@ public sealed class Dispatcher(
                     if (r.NotFound) return RpcResponse.Ok(MsgPack.Ser(new HbDownloadResult { NotFound = true, Detail = r.Detail }));
                     if (r.Error == "cancelled") return RpcResponse.Ok(MsgPack.Ser(new HbDownloadResult { Cancelled = true }));
                     if (r.Error == "network error") return RpcResponse.Ok(MsgPack.Ser(new HbDownloadResult { NoInternet = true, Detail = r.Detail }));
+                    if (r.Error == "stalled") return RpcResponse.Ok(MsgPack.Ser(new HbDownloadResult { Stalled = true, Detail = r.Detail }));
                     return RpcResponse.Ok(MsgPack.Ser(new HbDownloadResult { Error = r.Error ?? "download failed", Detail = r.Detail }));
                 }
 

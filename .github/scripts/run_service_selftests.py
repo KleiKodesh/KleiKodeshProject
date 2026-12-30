@@ -28,6 +28,7 @@ SELFTESTS = [
     ('--combined-search-selftest', [], 'COMBINED-SEARCH: PASS'),
     ('--otzaria-notes-selftest', [], 'otzaria notes selftest: PASS'),
     ('--found-libraries-selftest', [], 'found libraries selftest: PASS'),
+    ('--hebrewbooks-download-selftest', [], 'hebrewbooks download selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
     ('--shared-data-selftest', [], 'ok   streams end with the service'),
     ('--line-phrase-selftest', ['KitveiHakodesh/vue-frontend/src/utils/searchPhrase.cases.json'], r'  PASS .*'),
