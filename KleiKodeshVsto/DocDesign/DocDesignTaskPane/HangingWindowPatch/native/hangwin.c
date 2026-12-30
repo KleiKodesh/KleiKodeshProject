@@ -16,7 +16,8 @@
 // The marker is read in exact twips from Word's paragraph client (left indent, first-line indent).
 // All hooked functions are found by their bytes (Native32\hook32.h, Native64\hook64.h), and Word's own helpers and field
 // offsets are read from inside them. Word LTSC 2024 (16.0.17932) has a second set of bytes and offsets (names ending
-// 32v2024 / 64v2024, Install2024). On any other build nothing is patched (all or none).
+// 32v2024 / 64v2024, Install2024). Older builds are rows of a table (BUILD kBuilds, InstallBuild); Word 2013 works another way
+// (Install2013). On any other build nothing is patched (all or none).
 #include <windows.h>
 #include <tlhelp32.h>
 
@@ -104,7 +105,33 @@ static int Home(Q doc, LONG firstCp, int cap) { unsigned long long h = (unsigned
 // ParaClientOf: paraclient of a FLILS. LineCpMin: first cp of a FLILS. DocOf: DOD* of a paraclient. ParaFirstCp: the
 // paragraph's first-line cp, as ApplyPapToLine gets it (Am::FUseParaClientExtraProp ? extraprop : deprecated).
 // PapOf: the ILsFormatter's own lspap copy.
+// Older builds: one row each. They have a single paraclient, without extra properties.
+typedef struct { const char* sig; int len; } FN;        // a hooked function: its bytes, how many of them the hook replaces
+typedef struct {
+    int rows;                                           // which Word (WordRows, hook32.h / hook64.h)
+    FN apl, aplLeg, fp, ind, fr, flc, dod;              // no aplLeg: the only ApplyPapToLine has 8 arguments, as in Word 2024
+    const char *query, *plspc, *cpMin, *cpTemp;         // functions we call, or read an offset from
+    const char* leftOf;                                 // Word's "address of the left indent" (the paraclient keeps two sets), or NULL: pcLeft
+    const char *inApl, *inFlag, *inInd, *inFr, *inFlc;  // must stand inside apl (DOD*, indents; RESTR_FLAGS), ind (lspap), fr (kind), flc (getPap)
+    int cpMinOff, restrFlags, papFirst, pcDod, pcLeft, getPap;
+    // LTSC 2021, 2019 and 2016 MSI only. No fp: LserrFetchPap takes the indents from elsewhere, W goes in at ind alone, as in Word 2024.
+    const char* inCp;                                   // must stand inside apl, when inApl does not cover pcPlc and pcCp
+    int pcPlc, pcCp;                                    // no cpTemp: the first-line cp is read here (CpFirstInline)
+    int flPc;                                           // no plspc: the paraclient in the FLILS. That Word has one FLILS (vfli) and returns none
+    BOOL apl9, kindFirst;                               // the only ApplyPapToLine has 9 arguments; LSFETCHRESULT as in Word 2024
+    BOOL msi16;                                         // Word 2016 MSI: LserrFetchRun has one argument less; 32-bit: all __stdcall (HookApl16 ...)
+} BUILD;
+static const BUILD* g_build;                            // the row of this Word, NULL = 20625, 20729 or 2024
 typedef BOOLEAN (*PFN_FUSE)(void);
+// CpFirstLineTemp, compiled into ApplyPapToLine: pcCp, plus the cp of a list entry { list*, cp, index }. A negative index counts from
+// the end; from list[gap] on the cps are shifted by the LONG behind it.
+static LONG CpFirstInline(Q pc) {
+    LONG cp = *(LONG*)(pc + g_build->pcCp); BYTE* e = g_build->pcPlc ? *(BYTE**)(pc + g_build->pcPlc) : NULL;   // 2016: no list
+    if (!e) return cp;
+    BYTE *list = *(BYTE**)e, *gap = list + (sizeof(Q) == 8 ? 0x30 : 0x20); LONG i = *(LONG*)(e + sizeof(Q) + 4);
+    if (i < 0) i += *(LONG*)list;
+    return cp + *(LONG*)(e + sizeof(Q)) + ((ULONG)i >= *(ULONG*)gap ? *(LONG*)(gap + 4) : 0);
+}
 #ifdef _M_IX86
 typedef Q (__fastcall *PFN_OF)(Q); typedef LONG (__fastcall *PFN_CPOF)(Q);
 static PFN_FUSE g_fUseExt; static PFN_OF g_plspc, g_getExt, g_pdod; static PFN_CPOF g_cpFirstExt, g_cpFirstDep;
@@ -112,26 +139,32 @@ static int g_new;                                       // 1 = the paraclient of
 static int g_pcLeft, g_pcDod, g_getPap;                 // paraclient: left indent, DOD*; vtable offset of the formatter's lspap getter
 static int g_2024;                                      // 1 = Word 2024; it keeps both paraclients and FUseParaClientExtraProp chooses
 static int g_pcLeftDep;                                 // Word 2024: left indent of the paraclient without extra properties
-static int PcLeft(void) { return g_2024 && !g_fUseExt() ? g_pcLeftDep : g_pcLeft; }
+static PFN_OF g_leftOf;
+static int PcLeft(void) {
+    if (g_build) return g_leftOf ? (int)g_leftOf(0) : g_build->pcLeft;     // it only adds the offset to its argument
+    return g_2024 && !g_fUseExt() ? g_pcLeftDep : g_pcLeft;
+}
 #define PC_LEFT PcLeft()
 #define PC_FIRST (PcLeft() + 4)
-#define FLILS_CPMIN (g_2024 ? 0x3a0 : 0x1a4)
-#define RESTR_FLAGS (g_2024 ? 0x28 : 0x20)              // lslinerestr: the flags with FIRSTLINE_BIT
+#define FLILS_CPMIN (g_build ? g_build->cpMinOff : g_2024 ? 0x3a0 : 0x1a4)
+#define RESTR_FLAGS (g_build ? g_build->restrFlags : g_2024 ? 0x28 : 0x20)   // lslinerestr: the flags with FIRSTLINE_BIT
 #define EXT_DOD 0xb8                                    // 20625: DOD* in the paraclient's extra properties
-#define PAP_FIRST (g_2024 ? 0x18 : 0x1c)
-#define PAP_LEFT (g_2024 ? 0x1c : 0x20)
+#define PAP_FIRST (g_build ? g_build->papFirst : g_2024 ? 0x18 : 0x1c)
+#define PAP_LEFT (PAP_FIRST + 4)
 #define FR_CCH 4                                        // LSFETCHRESULT: text, cch
-static Q ParaClientOf(Q flils) { return g_plspc(flils); }
+#define FR_KIND 0x40                                    //   kind (older builds): 2 = text
+static Q ParaClientOf(Q flils) { return g_build && g_build->flPc ? *(Q*)(flils + g_build->flPc) : g_plspc(flils); }
 static LONG LineCpMin(Q flils) { return *(LONG*)(flils + FLILS_CPMIN); }
 static Q DocOf(Q pc) {
     Q d = 0;
+    if (g_build) { __try { d = *(Q*)(pc + g_build->pcDod); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
     if (g_2024) { __try { d = g_pdod(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
     __try { d = !g_fUseExt() ? *(Q*)(pc + g_pcDod) : g_new ? g_pdod((Q)&pc) : *(Q*)(g_getExt(pc) + EXT_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; }
     return d;
 }
 static LONG ParaFirstCp(Q pc) {
     LONG cp = -1;
-    if (g_2024) { __try { cp = g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; } return cp; }
+    if (g_2024 || g_build) { __try { cp = g_build && g_build->pcCp ? CpFirstInline(pc) : g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; } return cp; }
     __try { cp = !g_fUseExt() ? g_cpFirstDep(pc) : g_cpFirstExt(g_new ? (Q)&pc : g_getExt(pc)); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
     return cp;
 }
@@ -147,26 +180,32 @@ static int g_new;                                       // 1 = the paraclient of
 static int g_pcLeft, g_pcDod, g_getPap;                 // paraclient: left indent, DOD*; vtable offset of the formatter's lspap getter
 static int g_2024;                                      // 1 = Word 2024; it keeps both paraclients and FUseParaClientExtraProp chooses
 static int g_pcLeftDep;                                 // Word 2024: left indent of the paraclient without extra properties
-static int PcLeft(void) { return g_2024 && !g_fUseExt() ? g_pcLeftDep : g_pcLeft; }
+static PFN_OF g_leftOf;
+static int PcLeft(void) {
+    if (g_build) return g_leftOf ? (int)g_leftOf(0) : g_build->pcLeft;     // it only adds the offset to its argument
+    return g_2024 && !g_fUseExt() ? g_pcLeftDep : g_pcLeft;
+}
 #define PC_LEFT PcLeft()                                // paragraph left indent, twips
 #define PC_FIRST (PcLeft() + 4)                         // paragraph first-line indent, twips
-#define FLILS_CPMIN (g_2024 ? 0x40c : 0x1c4)
-#define RESTR_FLAGS (g_2024 ? 0x28 : 0x20)              // lslinerestr: the flags with FIRSTLINE_BIT
+#define FLILS_CPMIN (g_build ? g_build->cpMinOff : g_2024 ? 0x40c : 0x1c4)
+#define RESTR_FLAGS (g_build ? g_build->restrFlags : g_2024 ? 0x28 : 0x20)   // lslinerestr: the flags with FIRSTLINE_BIT
 #define EXT_DOD 0xf0                                    // 20625: DOD* in the paraclient's extra properties
-#define PAP_FIRST (g_2024 ? 0x1c : 0x20)                // lspap: first-line indent
-#define PAP_LEFT (g_2024 ? 0x20 : 0x24)                 //   left indent (page units)
+#define PAP_FIRST (g_build ? g_build->papFirst : g_2024 ? 0x1c : 0x20)   // lspap: first-line indent
+#define PAP_LEFT (PAP_FIRST + 4)                        //   left indent (page units)
 #define FR_CCH 8                                        // LSFETCHRESULT: text, cch
-static Q ParaClientOf(Q flils) { return g_plspc(flils); }
+#define FR_KIND 0x50                                    //   kind (older builds): 2 = text
+static Q ParaClientOf(Q flils) { return g_build && g_build->flPc ? *(Q*)(flils + g_build->flPc) : g_plspc(flils); }
 static LONG LineCpMin(Q flils) { return *(LONG*)(flils + FLILS_CPMIN); }
 static Q DocOf(Q pc) {
     Q d = 0;
+    if (g_build) { __try { d = *(Q*)(pc + g_build->pcDod); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
     if (g_2024) { __try { d = g_pdod(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; } return d; }
     __try { d = !g_fUseExt() ? *(Q*)(pc + g_pcDod) : g_new ? g_pdod((Q)&pc) : *(Q*)(g_getExt(pc) + EXT_DOD); } __except (EXCEPTION_EXECUTE_HANDLER) { d = 0; }
     return d;
 }
 static LONG ParaFirstCp(Q pc) {
     LONG cp = -1;
-    if (g_2024) { __try { cp = g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; } return cp; }
+    if (g_2024 || g_build) { __try { cp = g_build && g_build->pcCp ? CpFirstInline(pc) : g_cpFirstDep(pc); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; } return cp; }
     __try { cp = !g_fUseExt() ? g_cpFirstDep(pc) : g_cpFirstExt(g_new ? (Q)&pc : g_getExt(pc)); } __except (EXCEPTION_EXECUTE_HANDLER) { cp = -1; }
     return cp;
 }
@@ -214,6 +253,7 @@ __declspec(dllexport) int WINAPI HangWinDump(int unused) {
 #define LOGF(...) ((void)0)
 #endif
 static __declspec(thread) LONG t_firstCp = -1, t_spaceCp = -1;   // line 1 being built on this thread, its first space
+static __declspec(thread) Q t_flils;                    // and its FLILS
 
 static void AfterLine(Q flils, Q restr, LONG cp) {
     InterlockedIncrement(&g_calls);
@@ -235,7 +275,7 @@ static void AfterLine(Q flils, Q restr, LONG cp) {
     if (i < 0) i = Insert(doc, paraCp, k);
     if (i < 0) { ReleaseSRWLockExclusive(&g_lock); return; }
     if (g_para[i].k != k) { g_para[i].k = k; g_para[i].n = 0; }
-    if (cp == paraCp) { t_firstCp = cp; t_spaceCp = -1; g_para[i].n = 0; }
+    if (cp == paraCp) { t_firstCp = cp; t_spaceCp = -1; t_flils = flils; g_para[i].n = 0; }
     else flag = HangWinDecide(k, 0, cp, &g_para[i].firstCp, &g_para[i].n, g_para[i].cps);
     ReleaseSRWLockExclusive(&g_lock);
     LOGF("L doc=%llx para=%ld cp=%ld k=%d first=%d flag=%d\n", doc, paraCp, cp, k, (*flags & FIRSTLINE_BIT) != 0, flag);
@@ -303,16 +343,17 @@ static void AfterRun(LONG e, LONG cp, Q result) {
 static LONG __stdcall HookFr(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11) {
     LONG e = g_fr(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11); AfterRun(e, (LONG)a6, a11); return e;
 }
-// Word 2024: the kind comes first in LSFETCHRESULT (5 = text), then text and cch as above.
+// Word 2024: the kind comes first in LSFETCHRESULT (5 = text), then text and cch as above. Older builds: the kind is last.
 static LONG __stdcall HookFr32v2024(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10) {
     LONG e = g_fr2024(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
-    if (!e && a10 && *(LONG*)a10 == 5) AfterRun(e, (LONG)a6, a10 + 4);
+    if (g_build && !g_build->kindFirst) { if (!e && a10 && *(BYTE*)(a10 + FR_KIND) == 2) AfterRun(e, (LONG)a6, a10); }
+    else if (!e && a10 && *(LONG*)a10 == 5) AfterRun(e, (LONG)a6, a10 + 4);
     return e;
 }
 static void __fastcall HookApl32v2024(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8) {
     g_apl2024(a1, a2, a3, a4, a5, a6, a7, a8); AfterLine(a1, a3, (LONG)a4);
 }
-// Word 2024: LserrFetchPap itself writes the paragraph's stored indents into the paraclient, so W put there before it is
+// Word 2024 and older builds: LserrFetchPap itself writes the paragraph's stored indents into the paraclient, so W put there before it is
 // lost. Its last step hands them to this function, which writes them into the lspap: W goes in here, into both.
 static void __fastcall HookInd32v2024(Q pc, Q durCol, LONG left, LONG first, Q right, Q a6, Q pap) {
     if (pc && g_enabled && g_ready && HangWinWindowOf(left, first)) {
@@ -327,16 +368,17 @@ static void __fastcall HookInd32v2024(Q pc, Q durCol, LONG left, LONG first, Q r
 static LONG HookFr(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10) {
     LONG e = g_fr(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10); AfterRun(e, (LONG)a5, a10); return e;
 }
-// Word 2024: the kind comes first in LSFETCHRESULT (5 = text), then text and cch as above.
+// Word 2024: the kind comes first in LSFETCHRESULT (5 = text), then text and cch as above. Older builds: the kind is last.
 static LONG HookFr64v2024(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9) {
     LONG e = g_fr2024(a1, a2, a3, a4, a5, a6, a7, a8, a9);
-    if (!e && a9 && *(LONG*)a9 == 5) AfterRun(e, (LONG)a5, a9 + 8);
+    if (g_build && !g_build->kindFirst) { if (!e && a9 && *(BYTE*)(a9 + FR_KIND) == 2) AfterRun(e, (LONG)a5, a9); }
+    else if (!e && a9 && *(LONG*)a9 == 5) AfterRun(e, (LONG)a5, a9 + 8);
     return e;
 }
 static void HookApl64v2024(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8) {
     g_apl2024(a1, a2, a3, a4, a5, a6, a7, a8); AfterLine(a1, a3, (LONG)a4);
 }
-// Word 2024: LserrFetchPap itself writes the paragraph's stored indents into the paraclient, so W put there before it is
+// Word 2024 and older builds: LserrFetchPap itself writes the paragraph's stored indents into the paraclient, so W put there before it is
 // lost. Its last step hands them to this function, which writes them into the lspap: W goes in here, into both.
 static void HookInd64v2024(Q pc, Q durCol, LONG left, LONG first, Q right, Q a6, Q pap) {
     if (pc && g_enabled && g_ready && HangWinWindowOf(left, first)) {
@@ -405,11 +447,41 @@ static void AfterFormat(Q formatter, Q out) {
 }
 #ifdef _M_IX86
 static void __fastcall HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11, Q a12, Q a13, Q a14, Q a15, Q a16, Q a17, Q a18) {
-    g_flc(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18); AfterFormat(a16, a18);
+    g_flc(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18); if (g_build && g_build->flPc) AfterFormat(a17, (Q)&t_flils); else AfterFormat(a16, a18);
 }
 #else
 static void HookFlc(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11, Q a12, Q a13, Q a14, Q a15, Q a16) {
-    g_flc(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16); AfterFormat(a14, a16);
+    g_flc(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16); if (g_build && g_build->flPc) AfterFormat(a15, (Q)&t_flils); else AfterFormat(a14, a16);
+}
+#endif
+
+// Word 2016 MSI and Word 2013: 32-bit all __stdcall. LserrFetchRun: a5 (32-bit) / a4 (64-bit) = cp, last = LSFETCHRESULT*, the kind first: 5 = text
+// (2013: 0), then text and cch as above.
+#ifdef _M_IX86
+#define STD13 __stdcall
+typedef LONG (__stdcall *PFN_FR16)(Q,Q,Q,Q,Q,Q,Q,Q,Q); typedef void (__stdcall *PFN_APL16)(Q,Q,Q,Q,Q,Q,Q,Q);
+typedef void (__stdcall *PFN_IND16)(Q,Q,LONG,LONG,Q,Q,Q); typedef void (__stdcall *PFN_FLC16)(Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q);
+#else
+#define STD13
+typedef LONG (*PFN_FR16)(Q,Q,Q,Q,Q,Q,Q,Q);
+#endif
+typedef LONG (STD13 *PFN_QRY13)(Q, LONG, int, DWORD, void*, LONG*, void*);
+static PFN_QRY13 g_query13; static PFN_FR16 g_fr16;
+#ifdef _M_IX86
+static PFN_APL16 g_apl16; static PFN_IND16 g_ind16; static PFN_FLC16 g_flc16;
+static LONG __stdcall HookFr16(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9) {
+    LONG e = g_fr16(a1, a2, a3, a4, a5, a6, a7, a8, a9); if (!e && a9 && *(LONG*)a9 == 5) AfterRun(e, (LONG)a5, a9 + 4); return e;
+}
+static void __stdcall HookApl16(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8) { g_apl16(a1, a2, a3, a4, a5, a6, a7, a8); AfterLine(a1, a3, (LONG)a4); }
+static void __fastcall Ind16(Q pc, Q durCol, LONG left, LONG first, Q right, Q a6, Q pap) { g_ind16(pc, durCol, left, first, right, a6, pap); }
+static void __stdcall HookInd16(Q pc, Q durCol, LONG left, LONG first, Q right, Q a6, Q pap) { HookInd32v2024(pc, durCol, left, first, right, a6, pap); }
+static void __stdcall HookFlc16(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11, Q a12, Q a13, Q a14, Q a15, Q a16, Q a17, Q a18) {
+    g_flc16(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18); AfterFormat(a17, (Q)&t_flils);
+}
+static LONG __fastcall Query16(Q flils, LONG cp, int one, DWORD max, void* sub, LONG* depth, void* cell) { return g_query13(flils, cp, one, max, sub, depth, cell); }
+#else
+static LONG HookFr16(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8) {
+    LONG e = g_fr16(a1, a2, a3, a4, a5, a6, a7, a8); if (!e && a8 && *(LONG*)a8 == 5) AfterRun(e, (LONG)a4, a8 + 8); return e;
 }
 #endif
 
@@ -531,6 +603,108 @@ static BOOL Install(void) {
     if (ok) InterlockedExchange(&g_ready, 1);
     return ok;
 }
+
+// Older builds (MsWordPatch\FINDINGS.md, case 6).
+static const BUILD kBuilds[] = {
+    { WORD_NEW,   // 16.0.20326 (2021 retail): as 20625, without the extra properties
+        { "55 8b ec 83 e4 f8 83 ec 14 53 56 57 89 54 24 1c 8b f1 e8 ?? ?? ?? ?? 8b 1d ?? ?? ?? ?? 8b f8 80 7f 7d 00 0f 84", 6 },
+        { "55 8b ec 83 e4 f8 83 ec 34 53 56 57 ff 35 ?? ?? ?? ?? 89 54 24 34 8b f9 ff 15 ?? ?? ?? ?? 8b cf 89 44 24 28 e8", 6 },
+        { "55 8b ec 51 51 53 56 8b 35 ?? ?? ?? ?? 57 8b f9 89 55 fc 80 7f 7d 00 74 51 80 bf 89 01 00 00 00 75 51 e8", 5 },
+        { "55 8b ec 83 ec 28 53 56 8b 75 18 8b d9 57 52 89 5d f8 c7 46 20 00 00 00 00 e8 ?? ?? ?? ?? 8d b3 d0 01 00 00 8b 8b c0 01 00 00", 6 },
+        { "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 83 ec 10 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 8b 4d 0c 8b 45 08", 5 },
+        { "53 8b dc 83 ec 08 83 e4 f8 83 c4 04 55 8b 6b 04 89 6c 24 04 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 81 ec 08 03 00 00 "
+          "a1 ?? ?? ?? ?? 33 c5 89 45 ec 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 8d fc fe ff ff", 6 },
+        { "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 "
+          "8b f9 c7 07 ?? ?? ?? ?? 80 3d ?? ?? ?? ?? 00 74 07 83 8f 68 02 00 00 18", 5 },
+        "55 8b ec 83 e4 f8 83 ec 3c a1 ?? ?? ?? ?? 33 c4 89 44 24 38 8b 45 14 53 8b 5d 10 56 57 8b 7d 18 89 54 24 1c 89 4c 24 10",
+        "56 8b f1 b9 ?? ?? ?? ?? e8 ?? ?? ?? ?? 84 c0 75 16 f6 86 bc 01 00 00 01 75 0d 6a 66 68 ?? ?? ?? ?? ff 15 ?? ?? ?? ?? 8b 86 ac 01 00 00 5e c3",
+        "56 8b f1 b9 ?? ?? ?? ?? e8 ?? ?? ?? ?? 84 c0 75 14 f6 86 bc 01 00 00 01 75 0b 68 4f 23 11 23 ff 15 ?? ?? ?? ?? 8b 86 a4 01 00 00 5e c3",
+        "56 8b f1 8b 86 cc 01 00 00 85 c0 74 0e 50 e8 ?? ?? ?? ?? 03 86 04 02 00 00 5e c3 8b 86 04 02 00 00 5e c3",
+        "56 8b f1 b9 ?? ?? ?? ?? e8 ?? ?? ?? ?? 84 c0 ba e8 00 00 00 b9 90 01 00 00 0f 44 d1 8d 04 16 5e c3",
+        "8b 87 bc 01 00 00 89 44 24 10", "81 48 20 80 00 00 00", "89 46 1c e8 ?? ?? ?? ?? 89 46 18",
+        "8a 42 40 8b fa a5 a5 a5 a5 3c 05", "83 c4 0c 8b 01 52 51 ff 50 2c", 0x1a4, 0x20, 0x18, 0x1bc, 0, 0x2c },
+    { WORD_NEW,   // 16.0.19127 (2019 and 2016 retail): one ApplyPapToLine, as 2024
+        { "55 8b ec 83 e4 f8 83 ec 4c 53 56 57 ff 35 ?? ?? ?? ?? 89 54 24 40 8b d9 ff 15 ?? ?? ?? ?? 8b cb 89 44 24 34 e8", 6 }, { NULL, 0 },
+        { "55 8b ec 51 56 57 89 55 fc 8b f9 e8 ?? ?? ?? ?? 8b 35 ?? ?? ?? ?? 84 c0 74 49 80 7f 74 00 74 4c 80 bf 1a 01 00 00 00 75 4c", 6 },
+        { "55 8b ec 83 ec 10 53 56 57 8b f1 52 89 75 fc e8 ?? ?? ?? ?? 8b 8e 58 01 00 00 8b d0 8b 86 68 01 00 00 c1 e8 0f 24 01 89 55 f8", 6 },
+        { "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 83 ec 10 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 8b 7d 0c 8b 75 08", 5 },
+        { "53 8b dc 51 51 83 e4 f8 83 c4 04 55 8b 6b 04 89 6c 24 04 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 81 ec 98 02 00 00 "
+          "a1 ?? ?? ?? ?? 33 c5 89 45 ec 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 8d 50 ff ff ff", 5 },
+        { "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 "
+          "8b f9 c7 07 ?? ?? ?? ?? e8 ?? ?? ?? ?? e8 ?? ?? ?? ?? 57 8b c8 e8 ?? ?? ?? ?? 8d 8f 90 03 00 00", 5 },
+        "55 8b ec 83 e4 f8 83 ec 5c a1 ?? ?? ?? ?? 33 c4 89 44 24 58 53 8b 5d 10 8b c1 8b 4d 14 56 57 8b 7d 18 89 4c 24 24 8b c8",
+        "56 8b f1 f6 86 b4 03 00 00 01 75 0d 6a 66 68 ?? ?? ?? ?? ff 15 ?? ?? ?? ?? 8b 86 a4 03 00 00 5e c3",
+        "56 8b f1 f6 86 b4 03 00 00 01 75 0b 68 4f 23 11 23 ff 15 ?? ?? ?? ?? 8b 86 9c 03 00 00 5e c3",
+        "56 8b f1 57 8b be 64 01 00 00 85 ff 74 18 8b cf e8 ?? ?? ?? ?? 8b d0 8b cf e8 ?? ?? ?? ?? 03 86 9c 01 00 00", NULL,
+        "8b 87 54 01 00 00 89 44 24 24 8b 87 28 01 00 00 89 44 24 18 89 44 24 38 8b 87 2c 01 00 00", "81 c9 80 00 00 00 89 48 28",
+        "89 47 1c e8 ?? ?? ?? ?? 8b 4d fc 56 89 47 18", "8a 42 40 8b fa a5 a5 a5 a5 3c 05", "83 c4 0c 8b 01 52 51 ff 50 2c",
+        0x39c, 0x28, 0x18, 0x154, 0x128, 0x2c },
+    { WORD_2021,   // 16.0.14334 (LTSC 2021): one ApplyPapToLine with 9 arguments; the fetched run as 2024
+        { "55 8b ec 83 ec 50 53 56 57 ff 35 ?? ?? ?? ?? 89 55 d0 8b d9 ff 15 ?? ?? ?? ?? f6 83 c4 02 00 00 01 89 45 f8 75 0d 6a 66", 6 },
+        { NULL, 0 }, { NULL, 0 },
+        { "55 8b ec 83 ec 28 a1 ?? ?? ?? ?? 53 56 57 8b f9 89 55 fc 6a 08 05 66 01 00 00 89 7d f8 50 8d 9f f4 00 00 00 53 89 5d f0", 6 },
+        { "55 8b ec 83 e4 f8 83 ec 44 a1 ?? ?? ?? ?? 33 c4 89 44 24 40 8b 45 0c 33 c9 89 44 24 28 8b 45 14 89 44 24 20 8b 45 18 53", 6 },
+        { "53 8b dc 83 ec 08 83 e4 f8 83 c4 04 55 8b 6b 04 89 6c 24 04 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 81 ec 38 02 00 00 a1 "
+          "?? ?? ?? ?? 33 c5 89 45 ec 56 57 50 8d 45 f4 64 a3 00 00 00 00 8b f2 89 b5 8c fe ff ff", 6 },
+        { "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 51 53 56 57 a1 ?? ?? ?? ?? 33 c5 50 8d 45 f4 64 a3 00 00 00 00 8b f1 c7 06 ?? ?? "
+          "?? ?? e8 ?? ?? ?? ?? 56", 5 },
+        "53 8b dc 83 ec 08 83 e4 f8 83 c4 04 55 8b 6b 04 89 6c 24 04 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 81 ec c8 00 00 00 a1 "
+        "?? ?? ?? ?? 33 c5 89 45 ec 56 57 50 8d 45 f4 64 a3 00 00 00 00 8b f2 89 b5 34 ff ff ff 8b f9 89 bd 30 ff ff ff 8b 43 10",
+        "56 8b f1 f6 86 c4 02 00 00 01 75 0d 6a 66 68 49 25 65 23 ff 15 ?? ?? ?? ?? 8b 86 b4 02 00 00 5e c3",
+        "56 8b f1 f6 86 c4 02 00 00 01 0f 84 ?? ?? ?? ?? 8b 86 ac 02 00 00 5e c3", NULL, NULL,
+        "8b 46 74 89 45 e8 8b 46 70 89 45 e4 8b 46 44 89 45 f0 89 45 d4 8b 46 48 89 45 ec",
+        "0d 80 00 00 00 89 47 28",
+        "89 70 1c a1 ?? ?? ?? ?? 05 66 01 00 00 50 ff 75 f0 e8 ?? ?? ?? ?? 83 c4 0c 85 c0 0f 85 ?? ?? ?? ?? 8b 75 f8 f6 46 10 02 0f 85 ?? ?? "
+        "?? ?? 8b 8e f4 00 00 00 39 5d 0c 0f 85 ?? ?? ?? ?? 8b c3 8b 4d 18 6a 08 89 41 18",
+        "89 43 04 8b 44 24 10 c7 03 05 00 00 00",
+        "8b 01 8d 95 80 fe ff ff 52 51 c6 85 9b fe ff ff 00 c7 85 80 fe ff ff 00 00 00 00 ff 50 2c", 0x2ac, 0x28, 0x18, 0x70, 0x44, 0x2c,
+        "8b 7e 7c 85 ff 74 ?? 8b 4f 08 8b 17 85 c9 79 ?? 03 0a 3b 4a 20 72 ?? 8b 47 04 03 86 b0 00 00 00 8b 4a 24 03 c1", 0x7c, 0xb0, 0, TRUE, TRUE },
+    { WORD_2019,   // 16.0.10417 (LTSC 2019): one FLILS for all lines (vfli), no accessors
+        { "55 8b ec 83 ec 44 53 56 57 ff 35 ?? ?? ?? ?? 8b d9 89 55 cc 89 5d d4 ff 15 ?? ?? ?? ?? 8b b3 a8 00 00 00 89 45 dc 8b 8e 84 00 00 00", 6 },
+        { NULL, 0 }, { NULL, 0 },
+        { "55 8b ec 83 ec 0c 8b c1 89 45 fc 53 56 0f b6 40 0c 8b da d1 e8 83 e0 01 a1 ?? ?? ?? ?? 57 0f 85 ?? ?? ?? ?? 8b 88 c2 00 00 00", 6 },
+        { "55 8b ec 83 e4 f8 83 ec 44 a1 ?? ?? ?? ?? 33 c4 89 44 24 40 8b 45 08 53 8b 5d 2c 56 8b 75 24 57 89 44 24 28 33 ff 8b 45 0c", 6 },
+        { "53 8b dc 83 ec 08 83 e4 f8 83 c4 04 55 8b 6b 04 89 6c 24 04 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 53 81 ec e8 04 00 00 a1 "
+          "?? ?? ?? ?? 33 c5 89 45 ec 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 95 68 fc ff ff", 6 },
+        { "6a 08 b8 ?? ?? ?? ?? e8 ?? ?? ?? ?? 8b f1 c7 06 ?? ?? ?? ?? 83 65 fc 00 8b 8e 64 07 00 00 85 c9 0f 85 ?? ?? ?? ?? 8b be 58 07 00 00", 7 },
+        "55 8b ec 83 ec 48 83 65 f0 00 8b c1 53 8b 5d 18 56 57 8b 7d 14 89 45 f4 8b 80 a4 00 00 00 89 55 dc 83 27 00 89 45 f8 85 c0",
+        NULL, NULL, NULL, NULL,
+        "8b b3 a8 00 00 00 89 45 dc 8b 8e 84 00 00 00 85 c9 0f 85 ?? ?? ?? ?? 8b 86 98 00 00 00 8b 7d 0c 3b c7 8b 4e 7c 8b 5d 1c 0f 4f f8 8b "
+        "55 14 89 4d e4 8b 81 10 02 00 00 c1 e8 0f 25 01 ff ff ff 3b 53 14 8b 5d d4 89 45 f8 8b 46 78 89 45 f4 8b 46 40 89 45 f0 89 45 d0 8b "
+        "46 44 89 45 ec",
+        "81 48 18 80 00 00 00",
+        "89 48 1c 8b 45 fc 0f b6 40 0c d1 e8 83 e0 01 a1 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 80 c2 00 00 00 89 45 08 39 75 0c 0f 85 ?? ?? ?? ?? "
+        "8b c6 8b 4d 18 89 41 18",
+        "89 43 04 8b 44 24 1c c7 03 05 00 00 00",
+        "8b 01 8d 95 2c fc ff ff 52 51 ff 50 24 8b 85 2c fc ff ff", 0, 0x18, 0x18, 0x78, 0x40, 0x24,
+        NULL, 0x84, 0x98, 0xa8, FALSE, TRUE },
+    { WORD_2016,   // 16.0.5569 (2016 MSI): as 2019, one FLILS and no accessors
+        { "55 8b ec 83 ec 38 53 56 57 ff 35 ?? ?? ?? ?? e8 ?? ?? ?? ?? 8b 5d 08 8b 4d 14 89 45 e0 8b c1 8b 55 24 8b b3 a8 00 00 00", 6 },
+        { NULL, 0 }, { NULL, 0 },
+        { "55 8b ec 51 51 53 56 8b 75 08 57 8b 46 20 d1 e8 a8 01 a1 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 80 bc 00 00 00 8b 4d 0c ba a0 05 00 00", 5 },
+        { "55 8b ec 83 ec 44 a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 08 53 8b 5d 28 56 8b 75 20 57 8b 7d 0c 89 45 d0 8b 45 10 6a 2c 89 45 dc 8b 45 "
+          "14", 6 },
+        { "55 8b ec 81 ec 10 01 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 24 8b 55 08 8b 4d 0c 53 8b 5d 10 56 57 8d 75 18 89 45 80 8b 45 28 8d "
+          "7d b8 a5 89 85 68 ff ff ff", 9 },
+        { "56 57 8b f9 68 ?? ?? ?? ?? 6a 04 68 94 00 00 00 8d 87 94 00 00 00 c7 07 ?? ?? ?? ?? 50 e8", 9 },
+        "55 8b ec 83 ec 34 a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 08 53 8b 5d 20 56 8b 75 18 57 8b 7d 1c 53 57 56 ff 75 14 89 45 d8 ff 75 0c 89 75 "
+        "cc ff b0 a4 00 00 00",
+        NULL, NULL, NULL, NULL,
+        "8b b3 a8 00 00 00 89 75 d8 39 4e 4c 0f 4f 46 4c 33 c9 89 45 ec 8b 06 89 45 e4 8b 00 8b 80 78 01 00 00 c1 e8 0f 83 e0 01 89 45 dc 8b 46 "
+        "04 89 45 f0 8b 46 54 89 45 fc 8b 46 58 8b 7e 5c 89 45 f4",
+        "f6 83 40 01 00 00 10 8b 45 10 74 ?? 3b 0a 0f 85 ?? ?? ?? ??",
+        "8b 4d 20 89 41 24 8b 43 20 d1 e8 a8 01 a1 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 bc 00 00 00 8b 4d 14 68 a0 05 00 00 e8 ?? ?? ?? ?? 8b 4d "
+        "20 89 41 20",
+        "89 43 04 8b 45 d8 89 43 08 a5 c7 03 05 00 00 00",
+        "8b 01 8d 95 70 ff ff ff 52 51 ff 50 20 8b b5 70 ff ff ff",
+        0, 0x18, 0x20, 4, 0x54, 0x20,
+        NULL, 0, 0x4c, 0xa8, FALSE, TRUE, TRUE },
+};
+#define FIND FindUnique32
+#define HOOK(f, fn, hook, orig) Hook32(f, (fn).len, -1, (void*)hook, (void**)&orig)
+#define HookApl8 HookApl32v2024
+#define HookInd HookInd32v2024
+#define HookFr2 HookFr32v2024
 #else
 // Signatures and what is read through them: checked against the 64-bit builds 16.0.20625.20174, .20254, .20262 and
 // 16.0.20729.20116. One FLILS and one lspap layout for all; the paraclient differs, told by its flag byte.
@@ -657,10 +831,299 @@ static BOOL Install(void) {
     if (ok) InterlockedExchange(&g_ready, 1);
     return ok;
 }
+
+// Older builds (MsWordPatch\FINDINGS.md, case 6).
+static const BUILD kBuilds[] = {
+    { WORD_NEW,   // 16.0.20326 (2021 retail): as 20625, without the extra properties
+        { "89 54 24 10 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 38 45 8b f1 49 8b e8 48 8b d9 e8 ?? ?? ?? ?? 48 8b f8 80 b8 a1 00 00 00 00", 5 },
+        { "44 89 4c 24 20 89 54 24 10 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 78 48 8b f9 45 8b f1 8b 0d ?? ?? ?? ?? 49 8b f0", 5 },
+        { "40 53 55 56 57 41 56 48 83 ec 30 80 b9 a1 00 00 00 00 41 8b f9 48 8b ea 48 8b d9 0f 84 ?? ?? ?? ?? 80 bb fd 01 00 00 00", 5 },
+        { "44 89 4c 24 20 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 28 4c 8b bc 24 a0 00 00 00 45 8b e0 4c 8b f1 41 c7 47 24 00 00 00 00", 5 },
+        { "48 83 ec 68 44 8b 94 24 90 00 00 00 80 ba fd 01 00 00 00 0f 85 ?? ?? ?? ?? 41 0f 10 01 f3 0f 7f 44 24 50 48 8b 84 24 b0 00 00 00", 12 },
+        { "48 8b c4 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 38 fc ff ff 48 81 ec a8 04 00 00 0f 29 70 a8 0f 29 78 98 44 0f 29 40 88", 5 },
+        { "40 53 55 56 57 41 56 41 57 48 83 ec 28 48 8b d9 48 8d 05 ?? ?? ?? ?? 48 89 01 45 33 ff 44 38 3d ?? ?? ?? ?? 74 07 83 89 44 04 00 00 18", 5 },
+        "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 f0 48 8b 7d 70",
+        "40 53 48 83 ec 20 8a 05 ?? ?? ?? ?? 48 8b d9 84 c0 78 1d 0f 95 c0 84 c0 75 09 f6 83 f0 01 00 00 01 74 1c 48 8b 83 d0 01 00 00 48 83 c4 20 5b c3",
+        "40 53 48 83 ec 20 8a 05 ?? ?? ?? ?? 48 8b d9 84 c0 78 1c 0f 95 c0 84 c0 75 09 f6 83 f0 01 00 00 01 74 1b 8b 83 c4 01 00 00 48 83 c4 20 5b c3",
+        "40 53 48 83 ec 20 48 8b d9 48 8b 89 50 02 00 00 48 85 c9 74 11 e8 ?? ?? ?? ?? 03 83 8c 02 00 00",
+        "40 53 48 83 ec 20 8a 05 ?? ?? ?? ?? 48 8b d9 84 c0 78 1d 0f 95 c2 84 d2 48 8d 8b 3c 01 00 00 48 8d 83 04 02 00 00 48 0f 45 c1 48 83 c4 20 5b c3",
+        "4c 8b a7 40 02 00 00 48 8d 8b fc 00 00 00 4c 8b af 38 02 00 00", "0f ba 6d 20 07", "41 89 47 20 49 8b ce e8 ?? ?? ?? ?? 41 89 47 1c",
+        "80 78 50 05", "49 8b 04 24 48 8d 55 c0 49 8b cc 48 8b 40 58 ff 15 ?? ?? ?? ?? 48 8b 45 c0 0f 10 00", 0x1c4, 0x20, 0x1c, 0x238, 0, 0x58 },
+    { WORD_NEW,   // 16.0.19127 (2019 and 2016 retail): one ApplyPapToLine, as 2024
+        { "44 89 4c 24 20 89 54 24 10 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 78 4c 8b bc 24 f8 00 00 00 48 8b f9 8b 0d", 5 }, { NULL, 0 },
+        { "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 41 56 41 57 48 83 ec 50 0f b6 05 ?? ?? ?? ?? 41 8b f1 48 8b ac 24 90 00 00 00", 5 },
+        { "48 89 5c 24 18 56 57 41 55 41 56 41 57 48 83 ec 20 48 89 6c 24 50 45 8b e9 4c 89 64 24 58 45 8b f0 4c 8b f9 e8", 5 },
+        { "48 8b c4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 41 56 48 83 ec 60 49 8b e9 4d 8b f0 48 8b fa 48 8b d9 8b b4 24 90 00 00 00", 7 },
+        { "48 8b c4 55 53 56 57 41 54 41 55 41 56 41 57 48 8d a8 b8 fc ff ff 48 81 ec 28 04 00 00 0f 29 70 a8 48 8b 05", 5 },
+        { "40 53 48 83 ec 20 48 8b d9 48 8d 05 ?? ?? ?? ?? 48 89 01 e8 ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8b d3 48 8b c8 e8 ?? ?? ?? ?? 48 8d 8b 40 06 00 00", 6 },
+        "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 f0 48 8b 75 60",
+        "40 53 48 83 ec 20 f6 81 60 04 00 00 01 48 8b d9 75 10 ba 66 00 00 00 b9 ?? ?? ?? ?? ff 15 ?? ?? ?? ?? 48 8b 83 40 04 00 00 48 83 c4 20 5b c3",
+        "40 53 48 83 ec 20 f6 81 60 04 00 00 01 48 8b d9 75 0b b9 4f 23 11 23 ff 15 ?? ?? ?? ?? 8b 83 34 04 00 00 48 83 c4 20 5b c3",
+        "40 53 48 83 ec 20 48 8b d9 48 8b 89 d0 01 00 00 48 85 c9 74 11 e8 ?? ?? ?? ?? 03 83 0c 02 00 00", NULL,
+        "44 8b ad 88 01 00 00 3b c3 4c 8b a4 24 e8 00 00 00 8b cb 8b 9d d8 01 00 00 0f 4f c8 48 8b 85 c0 01 00 00 45 33 c0 44 8b b5 90 01 00 00 "
+        "41 b9 01 00 00 00 48 89 44 24 58 48 8b 85 b8 01 00 00 48 89 44 24 50 8b 85 8c 01 00 00", "0f ba e8 07 89 46 28",
+        "89 47 20 49 8b cf e8 ?? ?? ?? ?? 8b d3 89 47 1c", "8a 48 50 0f 11 00 0f 11 40 10 80 f9 05",
+        "49 8b 45 00 48 8d 55 f0 49 8b cd 48 8b 40 58 ff 15 ?? ?? ?? ?? 48 8b 45 f0 0f 10 00", 0x434, 0x28, 0x1c, 0x1b8, 0x188, 0x58 },
+    { WORD_2021,   // 16.0.14334 (LTSC 2021): one ApplyPapToLine with 9 arguments; the fetched run as 2024
+        { "44 89 4c 24 20 89 54 24 10 53 55 56 57 41 54 41 55 41 56 41 57 48 81 ec 88 00 00 00 48 8b f1 41 8b d9 8b 0d", 5 },
+        { NULL, 0 }, { NULL, 0 },
+        { "48 89 5c 24 10 44 89 44 24 18 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 30 48 8b 05 ?? ?? ?? ?? 33 f6 8b 9c 24 98 00 00 00", 5 },
+        { "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 f9 48 81 ec e0 00 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 f7 48 8b "
+          "b5 87 00 00 00", 5 },
+        { "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 28 fc ff ff 48 81 ec 08 05 00 00 0f 29 b4 24 f0 04 00 00 48 8b 05", 5 },
+        { "48 89 5c 24 08 57 48 83 ec 20 48 8b f9 48 8d 05 ?? ?? ?? ?? 48 89 01 e8 ?? ?? ?? ?? 48 8b d7 48 8b c8 e8 ?? ?? ?? ?? 48 8b 97 0a 08 "
+          "00 00", 5 },
+        "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 c0 48 81 ec 40 01 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 30 44 89 "
+        "4c 24 3c",
+        "40 53 48 83 ec 20 f6 81 18 03 00 00 01 48 8b d9 75 10 ba 66 00 00 00 b9 49 25 65 23 ff 15 ?? ?? ?? ?? 48 8b 83 f8 02 00 00",
+        "40 53 48 83 ec 20 f6 81 18 03 00 00 01 48 8b d9 0f 84 ?? ?? ?? ?? 8b 83 ec 02 00 00 48 83 c4 20 5b c3", NULL, NULL,
+        "48 8b 85 80 00 00 00 48 89 44 24 58 8b 45 44 89 84 24 f0 00 00 00 89 44 24 48 8b 45 48",
+        "0f ba e8 07 41 89 47 28",
+        "89 6f 20 48 8b 0d ?? ?? ?? ?? 49 8b 86 18 01 00 00 48 3b 81 76 01 00 00 0f 85 ?? ?? ?? ?? 41 f6 46 10 02 0f 85 ?? ?? ?? ?? 41 8b 8e "
+        "18 01 00 00 45 85 e4 0f 85 ?? ?? ?? ?? 44 8b e6 48 c7 c5 00 00 00 80 44 89 67 1c",
+        "48 89 46 08 8b 45 ab 89 46 10 c7 06 05 00 00 00",
+        "48 8b 06 48 8d 55 e0 48 8b ce 48 8b 40 58 ff 15 ?? ?? ?? ?? 48 8b 45 e0 0f 10 00", 0x2ec, 0x28, 0x1c, 0x80, 0x44, 0x58,
+        "4c 8b 85 98 00 00 00 49 89 45 00 4d 85 c0 74 ?? 41 8b 48 0c 49 8b 10 85 c9 79 ?? 03 0a 3b 4a 30 72 ?? 8b 42 34 41 8b 48 08 03 8d d0 "
+        "00 00 00 03 c8", 0x98, 0xd0, 0, TRUE, TRUE },
+    { WORD_2019,   // 16.0.10417 (LTSC 2019): one FLILS for all lines (vfli), no accessors
+        { "44 89 4c 24 20 89 54 24 10 53 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 78 48 8b f1 41 8b e9 8b 0d ?? ?? ?? ?? 4d 8b e8", 5 },
+        { NULL, 0 }, { NULL, 0 },
+        { "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 ec 20 0f b6 41 0c 41 ba 01 00 00 00 d1 e8", 5 },
+        { "40 55 53 56 57 41 54 41 56 41 57 48 8d 6c 24 f9 48 81 ec e0 00 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 f7 48 8b bd 87 00 00 00", 5 },
+        { "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 78 fa ff ff 48 81 ec c8 06 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 70 05 00 "
+          "00", 5 },
+        { "40 57 48 83 ec 30 48 c7 44 24 20 fe ff ff ff 48 89 5c 24 50 48 8b d9 48 8d 05 ?? ?? ?? ?? 48 89 01 48 81 c1 48 0b 00 00", 6 },
+        "48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8d 6c 24 f0 48 81 ec 10 01 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 00 48 8b "
+        "99 a8 00 00 00",
+        NULL, NULL, NULL, NULL,
+        "48 8b 9e b0 00 00 00 45 33 c9 48 89 44 24 60 4c 8b 93 a0 00 00 00 4d 85 d2 0f 85 ?? ?? ?? ?? 8b 83 b8 00 00 00 48 8b 94 24 f8 00 00 "
+        "00 3b c5 4c 8b bb 88 00 00 00 8b fd 48 8b ab 90 00 00 00 0f 4f f8 8b 43 40 8b 8c 24 e8 00 00 00 89 44 24 40 44 8b a5 c8 02 00 00 89 "
+        "44 24 48 8b 43 44 89 84 24 d0 00 00 00 8b 43 48",
+        "41 81 4d 18 80 00 00 00",
+        "41 89 71 20 41 0f b6 47 0c d1 e8 83 e0 01 84 c0 48 8b 05 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 d2 00 00 00 45 85 f6 0f 85 ?? ?? ?? ?? "
+        "44 8b f7 45 89 71 1c",
+        "48 89 47 08 8b 45 ab 89 47 10 c7 07 05 00 00 00",
+        "48 8b 07 48 8d 55 60 48 8b cf 48 8b 40 48 ff 15 ?? ?? ?? ?? 48 8b 45 60", 0, 0x18, 0x1c, 0x88, 0x40, 0x48,
+        NULL, 0xa0, 0xb8, 0xb0, FALSE, TRUE },
+    { WORD_2016,   // 16.0.5569 (2016 MSI): as 2019, one FLILS and no accessors
+        { "89 54 24 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 78 48 8b d9 45 8b e1 8b 0d ?? ?? ?? ?? 4d 8b f0 e8", 5 },
+        { NULL, 0 }, { NULL, 0 },
+        { "48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 ec 20 8b 41 28 45 8b f9 d1 e8 45 8b f0 a8 01 44 8b d2 "
+          "48 8b 05", 5 },
+        { "48 8b c4 55 53 56 57 41 56 41 57 48 8d 68 c8 48 81 ec 08 01 00 00 0f 29 70 b8 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 e0 41 0f 10 30 "
+          "48 8b 75 78 4c 8b fa", 5 },
+        { "55 53 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 08 ff ff ff 48 81 ec 38 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 e8 00 00 00 "
+          "48 8b 85 60 01 00 00 41 8b f8 4c 8b b5 b8 01 00 00", 6 },
+        { "48 89 5c 24 08 57 48 83 ec 20 48 8d 05 ?? ?? ?? ?? 48 8b f9 48 89 01 4c 8d 0d ?? ?? ?? ?? 48 81 c1 c8 00 00 00 ba c4 00 00 00 41 b8 "
+          "04 00 00 00 e8 ?? ?? ?? ?? 48 8d 8f 90 00 00 00", 5 },
+        "48 89 5c 24 18 55 56 57 41 54 41 55 41 56 41 57 48 83 ec 60 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 44 24 50 48 8b b4 24 c0 00 00 00 41 8b "
+        "c1 48 8b bc 24 d0 00 00 00 45 8b e0 4c 8b b4 24 c8 00 00 00 4c 8b f9 48 8b 89 a8 00 00 00",
+        NULL, NULL, NULL, NULL,
+        "48 8b bb b0 00 00 00 48 8b f0 8b 55 70 41 8b c4 41 b8 01 00 00 00 44 39 67 54 0f 4f 47 54 89 45 48 48 8b 07 48 89 45 d8 48 8b 08 48 8b "
+        "47 08 48 89 45 d0 8b 47 5c 44 8b a9 cc 01 00 00 33 c9 89 45 60 8b 47 60 44 8b 7f 64",
+        "84 8b 60 01 00 00 74 ?? 44 3b 20 0f 85 ?? ?? ?? ??",
+        "48 8b ac 24 80 00 00 00 89 45 2c 8b 46 28 d1 e8 a8 01 48 8b 05 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 cc 00 00 00 45 8b c4 41 8b cf e8 ?? "
+        "?? ?? ?? 89 45 28",
+        "48 89 46 08 8b 45 84 89 46 10 c7 06 05 00 00 00",
+        "48 8b 06 48 8d 55 d0 48 8b ce ff 50 40 48 8b 45 d0",
+        0, 0x18, 0x28, 8, 0x5c, 0x40,
+        NULL, 0, 0x54, 0xb0, FALSE, TRUE, TRUE },
+};
+#define FIND FindUnique64
+#define HOOK(f, fn, hook, orig) Hook64(f, (fn).len, (void*)hook, (void**)&orig)
+#define HookApl8 HookApl64v2024
+#define HookInd HookInd64v2024
+#define HookFr2 HookFr64v2024
 #endif
+
+static BOOL InstallBuild(HMODULE w, const BUILD* b) {
+    BYTE* apl = FIND(w, b->apl.sig); if (!apl) return FALSE;
+#define OPT(sig) ((sig) ? FIND(w, sig) : NULL)          // what a row leaves out is NULL; what it has must be found
+#define MISS(sig, p) ((sig) && !(p))
+    BYTE *aplLeg = OPT(b->aplLeg.sig), *fp = OPT(b->fp.sig), *ind = FIND(w, b->ind.sig), *fr = FIND(w, b->fr.sig);
+    BYTE *flc = FIND(w, b->flc.sig), *dod = FIND(w, b->dod.sig), *query = FIND(w, b->query), *plspc = OPT(b->plspc), *cpTemp = OPT(b->cpTemp);
+    BYTE* leftOf = OPT(b->leftOf);
+    if (MISS(b->aplLeg.sig, aplLeg) || MISS(b->fp.sig, fp) || !ind || !fr || !flc || !dod || !query || MISS(b->plspc, plspc) || MISS(b->cpTemp, cpTemp)
+        || MISS(b->leftOf, leftOf) || MISS(b->cpMin, OPT(b->cpMin)) || MISS(b->inCp, FindIn(apl, 0x400, b->inCp))
+        || !FindIn(apl, 0x400, b->inApl) || !FindIn(apl, 0x400, b->inFlag) || !FindIn(ind, 0x400, b->inInd) || !FindIn(fr, 0x200, b->inFr)
+        || !FindIn(flc, 0x1800, b->inFlc)) return FALSE;
+    g_query = (PFN_QRY)query; g_plspc = (PFN_OF)plspc; g_cpFirstDep = (PFN_CPOF)cpTemp; g_leftOf = (PFN_OF)leftOf; g_getPap = b->getPap; g_build = b;
+    // until g_ready every hook only passes through (as above)
+#ifdef _M_IX86
+    if (b->msi16) {
+        g_query13 = (PFN_QRY13)query; g_query = Query16; g_ind2024 = Ind16;
+        BOOL in = HOOK(apl, b->apl, HookApl16, g_apl16) && HOOK(ind, b->ind, HookInd16, g_ind16) && HOOK(fr, b->fr, HookFr16, g_fr16)
+            && HOOK(flc, b->flc, HookFlc16, g_flc16) && HOOK(dod, b->dod, HookDod, g_dod);
+        if (in) InterlockedExchange(&g_ready, 1);
+        return in;
+    }
+#endif
+    BOOL ok = (aplLeg ? HOOK(apl, b->apl, HookApl, g_apl) && HOOK(aplLeg, b->aplLeg, HookAplLeg, g_aplLeg)
+               : b->apl9 ? HOOK(apl, b->apl, HookAplLeg, g_aplLeg) : HOOK(apl, b->apl, HookApl8, g_apl2024))
+        && (!fp || HOOK(fp, b->fp, HookFp, g_fp)) && HOOK(ind, b->ind, HookInd, g_ind2024)
+        && (b->msi16 ? HOOK(fr, b->fr, HookFr16, g_fr16) : HOOK(fr, b->fr, HookFr2, g_fr2024))
+        && HOOK(flc, b->flc, HookFlc, g_flc) && HOOK(dod, b->dod, HookDod, g_dod);
+    if (ok) InterlockedExchange(&g_ready, 1);
+    return ok;
+}
+
+// ---- Word 2013 (15.0, retail and MSI) ------------------------------------------------------------------------------
+// Line Services is a DLL of its own there (msptls.dll) and lslinerestr has no "first line" bit: LS adds the first-line indent only at
+// lspap.cpFirst. One function sets the paragraph client and its lspap up for every line; behind it a line after the window gets
+// left + first as its left indent and no first-line indent, and W goes in. Word 2013 keeps one paragraph client and one FLILS (vfli).
+// FormatLineCore comes in two forms (by compatibility mode); the function that chooses is hooked.
+#ifdef _M_IX86
+// paragraph client: DOD* first; left, then first-line indent in twips; its lspap: cpFirst first; first-line, then left indent in LS units
+#define PC13_LEFT 0x44
+#define PC13_PAP 0x4c
+#define PC13_LSFIRST 0x74
+#define DEV13_UPI 0xbc                                  // the layout device: LS units per inch, across; then down
+typedef LONG (__stdcall *PFN_PREP13)(Q,Q,Q,LONG*,Q);     // (paraclient, CPOS*, lslinerestr*, cp*, out)
+typedef void (__stdcall *PFN_FLC13)(Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q);
+static const char kPrep13[] = "55 8b ec 53 8b 5d 18 56 8b 75 08 57 33 ff 89 3b 8b 1d ?? ?? ?? ?? 39 3d ?? ?? ?? ?? 75 33 ff 35 ?? ?? ?? ?? ff d3 "
+    "39 78 08";
+static const char kFr13[] = "55 8b ec 83 ec 34 a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 0c 53 8b 5d 30 56 57 6a 0a 59 89 45 d8 33 c0 8b 55 20 8b fb f3 "
+    "ab 8d 45 d0 50 8d 45 d4 50 8d 45 e8";
+static const char kFlc13[] = "55 8b ec 56 57 ff 75 08 e8 ?? ?? ?? ?? ff 75 48 8d 75 18 ff 75 44 ff 75 40 ff 75 3c ff 75 38 ff 75 34 ff 75 30 ff "
+    "75 2c";
+static const char kDod13[] = "56 57 68 ?? ?? ?? ?? 8b f9 6a 04 68 94 00 00 00 8d 87 94 00 00 00 50 c7 07 ?? ?? ?? ?? e8";
+static const char kQuery13[] = "55 8b ec 83 ec 30 a1 ?? ?? ?? ?? 33 c5 89 45 fc 8b 45 08 53 8b 5d 18 56 8b 75 20 57 8b 7d 1c 56 57 53 ff 75 14 89 "
+    "45 d8 ff 75 0c 89 7d d4 ff b0 b8 00 00 00";
+static const char kScale13[] = "a1 ?? ?? ?? ?? 33 c9 d1 e8 41 84 c1 a1 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 bc 00 00 00 8b 0f 68 a0 05 00 00 e8 ?? "
+    "?? ?? ?? 89 43 78 a1 ?? ?? ?? ?? 33 c9 d1 e8 41 84 c1 a1 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 bc 00 00 00 8b 4b 48 bf a0 05 00 00 57 e8 ?? ?? "
+    "?? ?? 89 43 74";   // inside prep: the twips to LS units
+static const char kVfli13[] = "56 68 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? e8";   // inside both forms of FormatLineCore: &vfli
+#else
+// paragraph client: DOD* first; left, then first-line indent in twips; its lspap: cpFirst first; first-line, then left indent in LS units
+#define PC13_LEFT 0x54
+#define PC13_PAP 0x60
+#define PC13_LSFIRST 0x90
+#define DEV13_UPI 0xcc                                  // the layout device: LS units per inch, across; then down
+typedef LONG (*PFN_PREP13)(Q,Q,Q,LONG*,Q);               // (paraclient, CPOS*, lslinerestr*, cp*, out)
+typedef void (*PFN_FLC13)(Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q,Q);
+static const char kPrep13[] = "48 8b c4 48 89 58 08 48 89 70 10 48 89 78 18 4c 89 60 20 55 48 8b ec 41 56 41 57 48 83 ec 30 4c 8b 7c 24 70 33 f6 "
+    "4d 8b f1 41 21 37 39 35 ?? ?? ?? ?? 4d 8b e0 48 8b fa 48 8b d9 75 42";
+static const char kFr13[] = "48 8b c4 55 48 8b ec 53 56 57 41 56 41 57 48 81 ec e8 00 00 00 0f 29 70 b8 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 b0 "
+    "41 0f 10 30 48 8b 75 48 48 8b 5d 38";
+static const char kFlc13[] = "48 8b c4 48 89 58 08 48 89 70 10 48 89 78 18 4c 89 70 20 55 48 8b ec 48 81 ec 90 00 00 00 41 8b f9 41 8b f0 4c 8b "
+    "f2 48 8b d9 e8 ?? ?? ?? ?? 44 8b cf 44 8b c6 49 8b d6 84 c0 0f 85";
+static const char kDod13[] = "48 89 5c 24 08 48 89 7c 24 10 55 48 8b ec 48 83 ec 20 48 8d 05 ?? ?? ?? ?? 48 8b f9 4c 8d 0d ?? ?? ?? ?? 48 89 01 "
+    "ba c4 00 00 00 41 b8 04 00 00 00 48 81 c1 c8 00 00 00";
+static const char kQuery13[] = "48 89 5c 24 18 55 48 8b ec 56 57 41 54 41 55 41 56 41 57 48 83 ec 60 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 44 24 50 "
+    "48 8b 75 30 48 8b 7d 40 4c 8b 75 38 41 8b c1 4c 8b f9 48 8b 89 c8 00 00 00";
+static const char kScale13[] = "8b 05 ?? ?? ?? ?? d1 e8 41 84 c5 48 8b 05 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 cc 00 00 00 41 8b 0e 41 bf a0 05 00 "
+    "00 45 8b c7 e8 ?? ?? ?? ?? 89 87 94 00 00 00 8b 05 ?? ?? ?? ?? d1 e8 41 84 c5 48 8b 05 ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? 8b 90 cc 00 00 00 8b 4f "
+    "58 45 8b c7 e8 ?? ?? ?? ?? 89 87 90 00 00 00";   // inside prep: the twips to LS units
+static const char kVfli13[] = "48 8d 0d ?? ?? ?? ?? 0f 85 ?? ?? ?? ?? e8";   // inside both forms of FormatLineCore: &vfli
+#endif
+static PFN_PREP13 g_prep13; static PFN_FLC13 g_flc13;
+static BYTE **g_dev13; static DWORD* g_down13; static Q g_vfli13;       // the layout device, bit 1 = measure down, vfli
+static __declspec(thread) Q t_pc13;                     // paragraph client of the line 1 being built
+
+static void AfterPrep13(Q pc, LONG cp) {
+    InterlockedIncrement(&g_calls);
+    if (!g_enabled || !g_ready) return;
+    __try {
+        LONG *left = (LONG*)(pc + PC13_LEFT), *first = left + 1, *lsFirst = (LONG*)(pc + PC13_LSFIRST), *lsLeft = lsFirst + 1;
+        int k = HangWinWindowOf(*left, *first), flag = 0; if (!k) return;
+        InterlockedIncrement(&g_window);
+        Q doc = *(Q*)pc; LONG paraCp = *(LONG*)(pc + PC13_PAP), w = 0;
+        if (!doc || paraCp < 0 || cp < paraCp) return;
+        AcquireSRWLockExclusive(&g_lock);
+        int i = Find(doc, paraCp);
+        if (i < 0) i = Insert(doc, paraCp, k);
+        if (i >= 0) {
+            if (g_para[i].k != k) { g_para[i].k = k; g_para[i].n = 0; }
+            if (cp == paraCp) { t_firstCp = cp; t_spaceCp = -1; t_pc13 = pc; g_para[i].n = 0; }
+            else flag = HangWinDecide(k, 0, cp, &g_para[i].firstCp, &g_para[i].n, g_para[i].cps);
+            w = g_para[i].w;
+        }
+        ReleaseSRWLockExclusive(&g_lock);
+        if (!*lsLeft && !*lsFirst) return;                              // a view without indents
+        if (w > 0 && w != -*first) {
+            LONG upi = *(LONG*)(*g_dev13 + DEV13_UPI + (*g_down13 & 2 ? 4 : 0));
+            *left = w + 2 * k; *first = -w; *lsLeft = MulDiv(*left, upi, 1440); *lsFirst = MulDiv(*first, upi, 1440);
+            InterlockedIncrement(&g_applied);
+        }
+        if (flag) { *lsLeft += *lsFirst; *lsFirst = 0; InterlockedIncrement(&g_flagged); }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+static LONG STD13 HookPrep13(Q pc, Q cpos, Q restr, LONG* cp, Q out) {
+    LONG e = g_prep13(pc, cpos, restr, cp, out); if (!e) AfterPrep13(pc, *cp); return e;
+}
+// As AfterFormat: line 1 is in vfli, measure W. The lines after it get it in AfterPrep13.
+static void AfterFormat13(void) {
+    if (t_spaceCp < 0 || !g_enabled || !g_ready) return;
+    LONG firstCp = t_firstCp, spaceCp = t_spaceCp; Q pc = t_pc13;
+    __try {
+        if (*(LONG*)g_vfli13 != firstCp || *(LONG*)(pc + PC13_PAP) != firstCp) return;
+        t_spaceCp = -2;                                                 // once per line 1
+        LONG k = HangWinWindowOf(*(LONG*)(pc + PC13_LEFT), *(LONG*)(pc + PC13_LEFT + 4)); if (!k) return;
+        static __declspec(thread) BYTE sub[16 * 0x100], cell[0x200];
+        LONG depth = 0, w = 0;
+        memset(cell, 0, sizeof cell);
+        if (g_query13(g_vfli13, spaceCp + 1, 1, 16, sub, &depth, cell) != 0) return;
+        if (depth == 1) {                                               // else the add-in's W stays (AfterFormat)
+            LONG u = *(LONG*)(cell + 8);
+            if (u < 5000) return;                                       // device-unit pass: page passes measure
+            w = (LONG)(u / PAGE_UNITS_PER_TWIP + 0.5) - 2 * k;
+            if (w <= 0 || w > 14400) return;
+            InterlockedIncrement(&g_measured);
+        }
+        AcquireSRWLockExclusive(&g_lock); int i = Find(*(Q*)pc, firstCp); if (i >= 0) g_para[i].w = w; ReleaseSRWLockExclusive(&g_lock);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+#ifdef _M_IX86
+static LONG __stdcall HookFr13(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11) {   // a5 = cp; LSFETCHRESULT: 0 = text
+    LONG e = g_fr(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11); if (!e && a11 && !*(LONG*)a11) AfterRun(e, (LONG)a5, a11 + 4); return e;
+}
+static void __stdcall HookFlc13(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11, Q a12, Q a13, Q a14, Q a15, Q a16, Q a17) {
+    g_flc13(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17); AfterFormat13();
+}
+static BOOL Install2013(HMODULE w) {
+    BYTE *prep = FIND(w, kPrep13), *fr = FIND(w, kFr13), *flc = FIND(w, kFlc13), *dod = FIND(w, kDod13), *query = FIND(w, kQuery13), *scale = FIND(w, kScale13);
+    if (!prep || !fr || !flc || !dod || !query || !scale || flc[0x46] != 0xe8 || flc[0xa9] != 0xe8) return FALSE;
+    BYTE *v = FindIn((BYTE*)CallAt(flc + 0x46), 0x400, kVfli13), *v2 = FindIn((BYTE*)CallAt(flc + 0xa9), 0x400, kVfli13);
+    if (!v || !v2 || *(Q*)(v + 2) != *(Q*)(v2 + 2)) return FALSE;
+    g_vfli13 = *(Q*)(v + 2); g_down13 = *(DWORD**)(scale + 1); g_dev13 = *(BYTE***)(scale + 13); g_query13 = (PFN_QRY13)query;
+    // until g_ready every hook only passes through (as above)
+    BOOL ok = Hook32(prep, 7, -1, (void*)HookPrep13, (void**)&g_prep13) && Hook32(fr, 6, -1, (void*)HookFr13, (void**)&g_fr)
+        && Hook32(flc, 5, -1, (void*)HookFlc13, (void**)&g_flc13) && Hook32(dod, 7, -1, (void*)HookDod, (void**)&g_dod);
+    if (ok) InterlockedExchange(&g_ready, 1);
+    return ok;
+}
+#else
+static LONG HookFr13(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8) {                                  // LSFETCHRESULT: 0 = text
+    LONG e = g_fr16(a1, a2, a3, a4, a5, a6, a7, a8); if (!e && a8 && !*(LONG*)a8) AfterRun(e, (LONG)a4, a8 + 8); return e;
+}
+static void HookFlc13(Q a1, Q a2, Q a3, Q a4, Q a5, Q a6, Q a7, Q a8, Q a9, Q a10, Q a11, Q a12, Q a13, Q a14, Q a15) {
+    g_flc13(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15); AfterFormat13();
+}
+static BOOL Install2013(HMODULE w) {
+    BYTE *prep = FIND(w, kPrep13), *fr = FIND(w, kFr13), *flc = FIND(w, kFlc13), *dod = FIND(w, kDod13), *query = FIND(w, kQuery13), *scale = FIND(w, kScale13);
+    if (!prep || !fr || !flc || !dod || !query || !scale || flc[0xb5] != 0xe8 || flc[0x14f] != 0xe8) return FALSE;
+    BYTE *v = FindIn((BYTE*)CallAt(flc + 0xb5), 0x400, kVfli13), *v2 = FindIn((BYTE*)CallAt(flc + 0x14f), 0x400, kVfli13);
+    if (!v || !v2 || Rel64(v, 3) != Rel64(v2, 3)) return FALSE;
+    g_vfli13 = (Q)Rel64(v, 3); g_down13 = (DWORD*)Rel64(scale, 2); g_dev13 = (BYTE**)Rel64(scale, 14); g_query13 = (PFN_QRY13)query;
+    // until g_ready every hook only passes through (as above)
+    BOOL ok = Hook64(prep, 7, (void*)HookPrep13, (void**)&g_prep13) && Hook64(fr, 7, (void*)HookFr13, (void**)&g_fr16)
+        && Hook64(flc, 7, (void*)HookFlc13, (void**)&g_flc13) && Hook64(dod, 5, (void*)HookDod, (void**)&g_dod);
+    if (ok) InterlockedExchange(&g_ready, 1);
+    return ok;
+}
+#endif
+
+static void InstallAny(void) {
+    HMODULE w = GetModuleHandleW(L"wwlib.dll");
+    if (!w) return;
+    int rows = WordRows(w);                                             // only what can fit this Word is looked for
+    if ((rows & WORD_NEW) && Install()) return;
+    for (int i = 0; i < (int)(sizeof kBuilds / sizeof *kBuilds); i++) if ((rows & kBuilds[i].rows) && InstallBuild(w, &kBuilds[i])) return;
+    if (rows & WORD_2013) Install2013(w);
+}
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
     (void)reserved;
-    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); Install(); }
+    if (reason == DLL_PROCESS_ATTACH) { DisableThreadLibraryCalls(h); InstallAny(); }
     return TRUE;
 }
