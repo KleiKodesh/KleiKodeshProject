@@ -31,11 +31,21 @@ reported at every stage. Whoever works updates this file at the end of each stag
    f567a929 (tantivy `main` b6f9d869), answered in Hebrew. The same tree was green in push-checks (52509264876); speed run 52508343103 against
    c9087ce3: same hits, no slowdown, first phrase search after opening 20 -> 21 ms. Not released, the Kitvei HaKodesh pin not moved.
    - The user accepted (2026-12-29): 5 ranks as without the scope, 7 lists user documents, 27 stays.
-   - Waits for the user: 1 ("most words" only inside one line, as 7.6.2?), 25 and 26 (speed), 11, 12, 28-31 (semantic library: may we change it?).
    - Known gap: a C# search begun before an update's repack ends and resumed after it can skip or repeat a hit. The full answer is the
      order stamp in `FtsStreamChunk`, sent back to `StreamSearch`: a public API change, to discuss.
    - Kitvei HaKodesh has its own copies of the C# coordinator classes: whether it has bugs 16-22 is not checked.
+   - The user's decisions (2026-12-31, "ok on all above"), IN WORK: item 1 as 7.6.2 (`wip/issue-106-rest`, with the C# resume gap below, by an
+     order stamp in the public API, and a reading of Kitvei HaKodesh's copies for bugs 16-22); 26; 11, 12, 28-31: the semantic library
+     may be changed (`wip/issue-106` there). 25 is looked at too: it is the kind of search the slow-search report below is about.
    - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
+
+6. [#108](https://github.com/Otzaria/SeforimSearchEngine/issues/108) (files an older version left): LANDED, engine `master` 6ff4dc32, the tree of push-checks 52814136385
+   (green); answered, left open until Otzaria confirms on a real 0.3.5 index (we only put such files there by hand).
+7. Pull request [#107](https://github.com/Otzaria/SeforimSearchEngine/pull/107) (Otzaria's team): not merged. The user decided: we build it simpler (`wip/pr-107-simple`: a
+   writer flag "starts no merge", no second handle), land it, and explain it there in Hebrew.
+8. [Otzaria/otzaria#8560](https://github.com/Otzaria/otzaria/issues/8560), "search is slower than the old engine" (0.3.5, 7,319 user documents, 289-1,320 ms until all 100 results):
+   cause not known. A measurement with user documents in one piece, in many, and during a merge, beside the old engine: `wip/user-docs-speed`.
+   To suggest to Otzaria: the number of index pieces, and separate times for search and for loading, in their reports. Nothing is posted there.
 
 ## Where the code is
 Stages 1-3 are on the masters. `wip/regex-cap`, `wip/notes`, `wip/regex-readers` (engine) and `wip/regex-cap` (tantivy) are finished with:
