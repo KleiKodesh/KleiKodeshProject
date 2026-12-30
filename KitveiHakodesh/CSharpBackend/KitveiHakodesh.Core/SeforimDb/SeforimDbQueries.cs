@@ -3955,6 +3955,17 @@ namespace KitveiHakodesh.Core.SeforimDb
                 return map;
             }
 
+            /// <summary>The TOC roots written differently than their book's title: (bookId, title, root).</summary>
+            internal List<(int BookId, string Title, string Root)> ReadCatalogIndexTocRootsUnlikeTitle()
+            {
+                var rows = new List<(int, string, string)>();
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = SeforimDbSqlStrings.CatalogIndexTocRootsUnlikeTitle;
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) rows.Add((r.GetInt32(0), r.GetString(1), r.GetString(2)));
+                return rows;
+            }
+
             /// <summary>One book's TOC rows (id, parentId, text, lineIndex - -1 when NULL).</summary>
             internal List<(int Id, int? ParentId, string Text, int LineIndex)> ReadCatalogIndexTocRowsForBook(int bookId)
             {

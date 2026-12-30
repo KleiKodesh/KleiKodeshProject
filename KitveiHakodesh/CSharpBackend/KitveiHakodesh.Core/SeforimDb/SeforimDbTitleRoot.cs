@@ -34,10 +34,14 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal static string? PathBesideTitle(string root, string? underRoot, string? rest, string bookTitle)
         {
             string added = AddedToTitle(bookTitle, root);
-            if (added == "" && underRoot != null && (IsSameName(underRoot, bookTitle) || IsSameName(underRoot, root))) underRoot = null;
+            if (added == "" && underRoot != null && IsNameAgain(underRoot, root, bookTitle)) underRoot = null;
             string path = string.Join(" ", new[] { added, underRoot, rest }.Where(part => !string.IsNullOrEmpty(part)));
             return path == "" ? null : path;
         }
+
+        /// <summary>The heading under a root that is left out is the book's name once more.</summary>
+        internal static bool IsNameAgain(string underRoot, string root, string bookTitle) =>
+            IsSameName(underRoot, bookTitle) || IsSameName(underRoot, root);
 
         /// <summary>The part of the root that the title does not say; "" when it adds nothing.</summary>
         internal static string AddedToTitle(string bookTitle, string root)

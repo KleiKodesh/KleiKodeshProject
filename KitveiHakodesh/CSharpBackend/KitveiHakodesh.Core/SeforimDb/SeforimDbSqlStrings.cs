@@ -1817,6 +1817,16 @@ namespace KitveiHakodesh.Core.SeforimDb
         internal const string CatalogIndexAltStructures =
             "SELECT id, bookId, title, heTitle FROM alt_toc_structure";
 
+        /// <summary>The TOC roots that are written differently than their book's title (by idx_toc_parent,
+        /// about 1,000 rows).</summary>
+        internal const string CatalogIndexTocRootsUnlikeTitle = @"
+            SELECT te.bookId, b.title, tt.text
+            FROM tocEntry te
+            JOIN tocText tt ON tt.id = te.textId
+            JOIN book b ON b.id = te.bookId
+            WHERE te.parentId IS NULL AND tt.text <> b.title
+            ORDER BY te.id";
+
         /// <summary>All TOC entries ordered by book, so the build materialises one book's tree
         /// at a time instead of all of them at once.</summary>
         internal const string CatalogIndexTocRowsAllBooks = @"
