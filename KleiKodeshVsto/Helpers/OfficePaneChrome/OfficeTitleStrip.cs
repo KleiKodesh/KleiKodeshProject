@@ -272,6 +272,8 @@ namespace OfficePaneChrome
             if (same) return;
             _control.Relayout();
             _control.Invalidate();
+            // At once: until it is painted a layered window shows what lies behind it, Office's own title, and a busy Word paints late.
+            _control.Update();
         }
 
         bool _coveredTold;
