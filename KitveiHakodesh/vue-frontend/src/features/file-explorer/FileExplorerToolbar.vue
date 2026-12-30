@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
-  IconAddCircle20Regular, IconArrowSort20Regular, IconAppsList20Regular, IconChevronDown12Regular, IconClipboardPaste20Regular, IconCopy20Regular,
+  IconAddCircle20Regular, IconArrowRedo20Regular, IconArrowSort20Regular, IconArrowUndo20Regular, IconAppsList20Regular, IconChevronDown12Regular, IconClipboardPaste20Regular, IconCopy20Regular,
   IconCut20Regular, IconDelete20Regular, IconDismiss16Regular, IconFilter20Regular, IconMoreHorizontal20Regular, IconPanelLeft20Regular,
   IconRename20Regular, IconSearch20Regular, IconShare20Regular,
 } from '@iconify-prerendered/vue-fluent'
@@ -38,6 +38,7 @@ const emit = defineEmits<{
   clearTypes: []
   preview: []
   tree: []
+  undo: [redo: boolean]
   selectAll: []
   selectNone: []
   invert: []
@@ -86,6 +87,9 @@ const moreItems = computed<ContextMenuItem[]>(() => [
     { type: 'submenu' as const, label: t('fileExplorer.filter'), icon: IconFilter20Regular, items: filterItems.value },
     { type: 'separator' as const },
   ]),
+  { label: t('fileExplorer.undo'), icon: IconArrowUndo20Regular, shortcut: 'Ctrl+Z', action: () => emit('undo', false) },
+  { label: t('fileExplorer.redo'), icon: IconArrowRedo20Regular, shortcut: 'Ctrl+Y', action: () => emit('undo', true) },
+  { type: 'separator' },
   { label: t('fileExplorer.selectAll'), shortcut: 'Ctrl+A', action: () => emit('selectAll') },
   { label: t('fileExplorer.selectNone'), action: () => emit('selectNone') },
   { label: t('fileExplorer.invert'), action: () => emit('invert') },

@@ -72,11 +72,17 @@ export const explorerMenu = (folder: string, paths: string[], extended = false) 
 export const explorerSubmenu = async (menuId: number, submenuKey: number) => (await act({ kind: 'menuSub', menuId, id: submenuKey })).items ?? []
 export const explorerRunMenu = (menuId: number, id: number) => act({ kind: 'menuRun', menuId, id })
 /** Runs a Windows command by its name; false when Windows does not offer it here. */
-export const explorerVerb = async (folder: string, paths: string[], verb: string, shift = false) => (await act({ kind: 'verb', folder, paths, text: verb, flag: shift })).ok
+export const explorerVerb = async (folder: string, paths: string[], verb: string) => (await act({ kind: 'verb', folder, paths, text: verb })).ok
 export const explorerRename = async (path: string, newName: string) => (await act({ kind: 'rename', paths: [path], text: newName })).ok
 /** The new folder's path; null when it was not made. */
 export const explorerNewFolder = async (folder: string, name: string) => (await act({ kind: 'newFolder', folder, text: name })).text ?? null
 export const explorerTransfer = async (paths: string[], folder: string, copy: boolean) => (await act({ kind: 'transfer', folder, paths, flag: copy })).ok
+/** To the Recycle Bin, or `forGood` after Windows' own question. */
+export const explorerDelete = async (paths: string[], forGood: boolean) => (await act({ kind: 'delete', paths, flag: forGood })).ok
+/** Puts the files on the clipboard into the folder; 'nothing' when there are none. */
+export const explorerPaste = async (folder: string) => (await act({ kind: 'paste', folder })).text === 'nothing' ? 'nothing' : 'done'
+/** Takes back the last file command (or an undo): '' when done. */
+export const explorerUndo = async (redo: boolean) => ((await act({ kind: redo ? 'redo' : 'undo' })).text ?? '') as '' | 'nothing' | 'cannot' | 'stopped'
 /** A folder among these holds files the page does not show. */
 export const explorerHoldsOther = async (paths: string[]) => (await act({ kind: 'holdsOther', paths })).text as 'yes' | 'no' | 'unknown'
 /**

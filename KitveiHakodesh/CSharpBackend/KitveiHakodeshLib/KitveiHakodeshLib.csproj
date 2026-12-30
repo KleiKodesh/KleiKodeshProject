@@ -270,6 +270,12 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerFileOperations.cs">
       <Link>Core\LocalFiles\Explorer\ExplorerFileOperations.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerHistory.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerHistory.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerOperationSink.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerOperationSink.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerFolderWatch.cs">
       <Link>Core\LocalFiles\Explorer\ExplorerFolderWatch.cs</Link>
     </Compile>

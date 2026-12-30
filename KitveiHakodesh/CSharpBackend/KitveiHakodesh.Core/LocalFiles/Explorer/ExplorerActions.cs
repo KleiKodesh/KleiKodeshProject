@@ -10,7 +10,7 @@ namespace KitveiHakodesh.Core.LocalFiles.Explorer;
 
 public sealed class ExplorerAction
 {
-    /// <summary>menuOpen, menuSub, menuRun, verb, rename, newFolder, transfer, holdsOther, watch.</summary>
+    /// <summary>menuOpen, menuSub, menuRun, verb, rename, newFolder, transfer, paste, delete, undo, redo, holdsOther, watch.</summary>
     public string Kind = "";
     public string Folder = "";
     /// <summary>The items chosen; none = the folder itself.</summary>
@@ -18,7 +18,7 @@ public sealed class ExplorerAction
     /// <summary>The verb, or the new name.</summary>
     public string Text = "";
     public int MenuId, Id;
-    /// <summary>transfer: copy. menuOpen, verb: with Shift.</summary>
+    /// <summary>transfer: copy. menuOpen: with Shift. delete: for good.</summary>
     public bool Flag;
 }
 
@@ -73,7 +73,7 @@ public static class ExplorerActions
                 var open = await Open(a.Folder, a.Paths, false).ConfigureAwait(false);
                 var item = open.Menu.Items.FirstOrDefault(i => string.Equals(i.Verb, a.Text, StringComparison.OrdinalIgnoreCase));
                 if (item == null || item.Disabled || item.Id == 0) return new ExplorerAnswer { Text = "noCommand" };
-                await Run(open, item.Id, owner, a.Flag).ConfigureAwait(false);
+                await Run(open, item.Id, owner).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = true };
             }
             case "rename": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Rename(a.Paths[0], a.Text, owner), Timeout.Infinite).ConfigureAwait(false) };
@@ -83,6 +83,13 @@ public static class ExplorerActions
                 return new ExplorerAnswer { Ok = made != null, Text = made };
             }
             case "transfer": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Transfer(a.Paths, a.Folder, a.Flag, owner), Timeout.Infinite).ConfigureAwait(false) };
+            case "delete": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Delete(a.Paths, a.Flag, owner), Timeout.Infinite).ConfigureAwait(false) };
+            case "paste": return await Files.Run(() => { bool ok = ExplorerFileOperations.Paste(a.Folder, owner, out bool none); return new ExplorerAnswer { Ok = ok, Text = none ? "nothing" : null }; }, Timeout.Infinite).ConfigureAwait(false);
+            case "undo" or "redo":
+            {
+                string left = await Files.Run(() => ExplorerHistory.Back(a.Kind == "redo", owner), Timeout.Infinite).ConfigureAwait(false);
+                return new ExplorerAnswer { Ok = left.Length == 0, Text = left };
+            }
             case "holdsOther": return new ExplorerAnswer { Ok = true, Text = await Task.Run(() => ExplorerFileOperations.HoldsOtherFiles(a.Paths, HoldsLimitMs)).ConfigureAwait(false) };
             case "watch": return new ExplorerAnswer { Ok = true, Version = await ExplorerFolderWatch.Next(a.Folder, a.Id).ConfigureAwait(false) };
             default: throw new ArgumentException("unknown file explorer action: " + a.Kind);
@@ -115,10 +122,10 @@ public static class ExplorerActions
         return open;
     }
 
-    private static async Task Run(OpenMenu open, int id, nint owner, bool shift = false)
+    private static async Task Run(OpenMenu open, int id, nint owner)
     {
         lock (Menus) open.Running++;
-        try { await open.Thread.Run(() => { open.Menu.Invoke(id, owner, shift); return 0; }, Timeout.Infinite).ConfigureAwait(false); }
+        try { await open.Thread.Run(() => { open.Menu.Invoke(id, owner); return 0; }, Timeout.Infinite).ConfigureAwait(false); }
         finally { lock (Menus) open.Running--; }
     }
 }

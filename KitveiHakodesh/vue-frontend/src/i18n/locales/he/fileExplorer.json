@@ -53,6 +53,12 @@
   "noPreview": "אין תצוגה מקדימה לקובץ הזה",
   "choosePreview": "בחרו קובץ כדי לראות אותו כאן",
   "failed": "הפעולה לא הצליחה",
+  "undo": "ביטול",
+  "redo": "ביצוע חוזר",
+  "nothingToPaste": "אין קבצים להדבקה",
+  "nothingToUndo": "אין מה לבטל",
+  "nothingToRedo": "אין מה לבצע שוב",
+  "cannotUndo": "אי אפשר לבטל את הפעולה הזאת",
   "notOffered": "Windows אינו מציע את הפעולה הזאת כאן",
   "deleteHidden": {
     "title": "למחוק גם קבצים שאינם מוצגים?",

@@ -53,6 +53,12 @@
   "noPreview": "No preview for this file",
   "choosePreview": "Select a file to see it here",
   "failed": "That did not work",
+  "undo": "Undo",
+  "redo": "Redo",
+  "nothingToPaste": "There are no files to paste",
+  "nothingToUndo": "Nothing to undo",
+  "nothingToRedo": "Nothing to redo",
+  "cannotUndo": "This cannot be undone",
   "notOffered": "Windows does not offer this here",
   "deleteHidden": {
     "title": "Delete files not shown here too?",

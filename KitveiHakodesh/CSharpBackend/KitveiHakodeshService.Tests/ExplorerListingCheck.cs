@@ -79,6 +79,39 @@ internal static class ExplorerListingCheck
         Check(Do("verb", dir, "link", paths: In("a.pdf")).Ok && Directory.GetFiles(dir, "*.lnk").Length == 1, "a command by its name");
         Check(Do("verb", dir, "no such", paths: In("a.pdf")).Text == "noCommand", "an unknown command says so");
 
+        // Undo and redo, of files made here. What goes to the Recycle Bin comes back out of it.
+        string Tree() => string.Join("|", Directory.GetFileSystemEntries(dir, "*", SearchOption.AllDirectories).Select(p => p.Substring(dir.Length + 1)).OrderBy(p => p, StringComparer.Ordinal));
+        void Undone(string name, Action act)
+        {
+            string before = Tree();
+            act();
+            string after = Tree();
+            string undo = Do("undo", "").Text!, atUndo = Tree(), redo = Do("redo", "").Text!, atRedo = Tree(), again = Do("undo", "").Text!, atEnd = Tree();
+            bool ok = after != before && undo + redo + again == "" && atUndo == before && atRedo == after && atEnd == before;
+            Check(ok, "undo, redo, undo: " + name);
+            if (!ok) Console.WriteLine($"    [{undo}/{redo}/{again}]\n    before {before}\n    after  {after}\n    undo   {atUndo}\n    redo   {atRedo}\n    undo   {atEnd}");
+        }
+        string elsewhere = Directory.CreateDirectory(In("elsewhere")).FullName;
+        foreach (string name in new[] { "u1.txt", "u2.txt" }) File.WriteAllText(In(name), name);
+        Undone("rename", () => Do("rename", dir, "U1.TXT", paths: In("u1.txt")));
+        Undone("move of a folder and a file", () => Do("transfer", elsewhere, paths: new[] { In("new"), In("u1.txt") }));
+        Undone("copy of a folder and a file", () => Do("transfer", elsewhere, flag: true, paths: new[] { In("new"), In("u1.txt") }));
+        Undone("copy beside the original", () => Do("transfer", dir, flag: true, paths: In("u1.txt")));
+        Undone("new folder", () => Do("newFolder", dir, "made"));
+        Undone("delete of a folder and a file", () => Do("delete", dir, paths: new[] { In("new"), In("u1.txt") }));
+        Check(File.ReadAllText(In("u1.txt")) == "u1.txt", "what came back is the same file");
+        // The clipboard is the user's: not on their computer.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+        {
+            Undone("copy and paste", () => { Do("verb", dir, "copy", paths: In("u1.txt")); Do("paste", elsewhere); });
+            Undone("cut and paste", () => { Do("verb", dir, "cut", paths: In("u1.txt")); Do("paste", elsewhere); });
+            Check(Do("paste", elsewhere).Text == "nothing", "cut files are pasted once");
+        }
+        else Console.WriteLine("  SKIP paste (CI only)");
+        Do("rename", dir, "u3.txt", paths: In("u2.txt")); File.Delete(In("u3.txt"));
+        Check(Do("undo", "").Text == "cannot", "undo of a file since deleted says so");
+        Check(Do("transfer", dir, paths: In("u1.txt")).Ok && File.Exists(In("u1.txt")), "a move to where it is does nothing");
+
         for (int i = 0; i < 20 && Directory.Exists(dir); i++) try { Directory.Delete(dir, true); } catch (IOException) { Thread.Sleep(200); }
         Console.WriteLine(_failures == 0 ? "explorer listing selftest: PASS" : $"explorer listing selftest: {_failures} FAILED");
         return _failures;

@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useEventListener } from '@vueuse/core'
-import { IconArrowClockwise20Regular, IconFolderAdd20Regular, IconOpen20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconArrowClockwise20Regular, IconArrowUndo20Regular, IconClipboardPaste20Regular, IconFolderAdd20Regular, IconOpen20Regular } from '@iconify-prerendered/vue-fluent'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { openLocalFileInTab } from '@/composables/openLocalFileInTab'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
@@ -19,7 +19,7 @@ import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import LocalFileSearchResultsList from '@/features/local-file-search/LocalFileSearchResultsList.vue'
 import { useLocalFileSearch, type LocalFileSearchResult } from '@/features/local-file-search/useLocalFileSearch'
-import { explorerHoldsOther, explorerNewFolder, explorerRename, explorerTransfer, explorerVerb, explorerWatch } from '@/webview-host/fileExplorerApi'
+import { explorerHoldsOther, explorerDelete, explorerNewFolder, explorerPaste, explorerRename, explorerTransfer, explorerUndo, explorerVerb, explorerWatch } from '@/webview-host/fileExplorerApi'
 import FileExplorerAddressBar from './FileExplorerAddressBar.vue'
 import FileExplorerItems from './FileExplorerItems.vue'
 import FileExplorerPreview from './FileExplorerPreview.vue'
@@ -113,35 +113,55 @@ function rest(index: number) {
 // ── Commands ─────────────────────────────────────────────────────────────────
 const inFolder = computed(() => !!path.value && !error.value && !searching.value)
 const renaming = ref<string | null>(null)
-const deleting = ref<{ folder: string; paths: string[]; forGood: boolean } | null>(null)
+const deleting = ref<{ paths: string[]; forGood: boolean } | null>(null)
 
-async function verb(name: string, folder: string, paths: string[], shift = false) {
+async function verb(name: string, folder: string, paths: string[]) {
   try {
-    if (!(await explorerVerb(folder || THIS_PC, paths, name, shift))) showToast(t('fileExplorer.notOffered'))
+    if (!(await explorerVerb(folder || THIS_PC, paths, name))) showToast(t('fileExplorer.notOffered'))
   } catch (err) { reportFailure(err) }
 }
 /** To the Recycle Bin, or `forGood` (Shift+Delete), which Windows itself asks about. */
-async function askDelete(folder: string, paths: string[], known: ExplorerItem[], forGood = false) {
+async function askDelete(paths: string[], known: ExplorerItem[], forGood = false) {
   if (!paths.length) return
   try {
     // Files the page does not show would go with their folder: said first.
-    if (known.some((item) => item.isFolder) && (await explorerHoldsOther(paths)) !== 'no') { deleting.value = { folder, paths, forGood }; return }
+    if (known.some((item) => item.isFolder) && (await explorerHoldsOther(paths)) !== 'no') { deleting.value = { paths, forGood }; return }
   } catch (err) { return reportFailure(err) }
-  await verb('delete', folder, paths, forGood)
+  await remove(paths, forGood)
+}
+async function remove(paths: string[], forGood: boolean) {
+  try {
+    await explorerDelete(paths, forGood)
+    await refresh()
+  } catch (err) { reportFailure(err) }
 }
 function confirmDelete() {
   const what = deleting.value
   deleting.value = null
-  if (what) void verb('delete', what.folder, what.paths, what.forGood)
+  if (what) void remove(what.paths, what.forGood)
   focusList()
+}
+async function paste() {
+  try {
+    if ((await explorerPaste(path.value)) === 'nothing') showToast(t('fileExplorer.nothingToPaste'))
+    else await refresh()
+  } catch (err) { reportFailure(err) }
+}
+/** The last file command taken back, or done again: any window's, as in Explorer. */
+async function undo(redo = false) {
+  try {
+    const left = await explorerUndo(redo)
+    if (left === 'nothing' || left === 'cannot') showToast(t(`fileExplorer.${left === 'cannot' ? 'cannotUndo' : redo ? 'nothingToRedo' : 'nothingToUndo'}`))
+    else await refresh()
+  } catch (err) { reportFailure(err) }
 }
 function run(command: FileCommand) {
   if (!inFolder.value) return
   const paths = selectedItems.value.map((item) => item.path)
-  if (command === 'paste') void verb('paste', path.value, [])
+  if (command === 'paste') void paste()
   else if (!paths.length) return
   else if (command === 'rename') renaming.value = paths.length === 1 ? paths[0]! : null
-  else if (command === 'delete') void askDelete(path.value, paths, selectedItems.value)
+  else if (command === 'delete') void askDelete(paths, selectedItems.value)
   else void verb(command === 'share' ? 'Windows.ModernShare' : command, path.value, paths)
 }
 async function rename(item: ExplorerItem, name: string) {
@@ -203,7 +223,7 @@ async function menuOf(folder: string, items: ExplorerItem[], event: { clientX: n
       replace: {
         open: { label: t('fileExplorer.openDefault') },
         rename: { action: () => { renaming.value = paths[0]! } },
-        delete: { action: () => void askDelete(folder, paths, items) },
+        delete: { action: () => void askDelete(paths, items) },
       },
     })
     if (ready) await menu.value?.showAtPosition(event.clientX, event.clientY)
@@ -215,7 +235,7 @@ async function folderMenu(event: MouseEvent) {
   try {
     const ready = await loadMenu(path.value, [], {
       extended: event.shiftKey,
-      own: [{ label: t('fileExplorer.refresh'), icon: IconArrowClockwise20Regular, action: reload }, { type: 'separator' }],
+      own: [{ label: t('fileExplorer.refresh'), icon: IconArrowClockwise20Regular, action: reload }, { label: t('fileExplorer.paste'), icon: IconClipboardPaste20Regular, action: () => void paste() }, { label: t('fileExplorer.undo'), icon: IconArrowUndo20Regular, action: () => void undo() }, { type: 'separator' }],
       replace: { newfolder: { action: () => void newFolder() } },
     })
     if (ready) await menu.value?.showAtPosition(event.clientX, event.clientY)
@@ -301,6 +321,7 @@ function keyAction(event: KeyboardEvent): boolean {
     return true
   }
   if (code === 'F5') { reload(); return true }
+  if (event.ctrlKey && (code === 'KeyZ' || (code === 'KeyY' && !event.shiftKey))) { void undo(code === 'KeyY' || event.shiftKey); return true }
   if (searching.value) return false
   if (event.ctrlKey) {
     const commands: Record<string, () => void> = { KeyA: selection.all, KeyC: () => run('copy'), KeyX: () => run('cut'), KeyV: () => run('paste') }
@@ -317,7 +338,7 @@ function keyAction(event: KeyboardEvent): boolean {
   if (steps[code] !== undefined) { if (shown.value.length) move(steps[code]!, event); return true }
   if (code === 'Enter' && at >= 0) openItem(shown.value[at]!)
   else if (code === 'F2') run('rename')
-  else if (code === 'Delete' && event.shiftKey) { if (inFolder.value) void askDelete(path.value, selectedItems.value.map((item) => item.path), selectedItems.value, true) }
+  else if (code === 'Delete' && event.shiftKey) { if (inFolder.value) void askDelete(selectedItems.value.map((item) => item.path), selectedItems.value, true) }
   else if (code === 'Delete') run('delete')
   else if (code === 'Backspace' && canBack.value) void back()
   else if (code === 'Escape' && selected.value.size) selection.none()
@@ -379,6 +400,7 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => (dragging.val
       @clear-types="types = []"
       @preview="fileExplorerPreviewOpen = !fileExplorerPreviewOpen"
       @tree="fileExplorerTreeOpen = !fileExplorerTreeOpen"
+      @undo="undo"
       @select-all="selection.all()"
       @select-none="selection.none()"
       @invert="selection.invert()"
