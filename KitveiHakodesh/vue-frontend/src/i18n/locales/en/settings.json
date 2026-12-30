@@ -272,6 +272,13 @@
     "catalogConfirm": "This deletes the book title and table of contents search index and rebuilds it from the library. Other app data is not affected.",
     "catalogDone": "The catalog search index was reset. Rebuilding now runs in the background.",
     "filesConfirm": "This deletes the file search index and rebuilds it from scratch. Rebuilding may take a few minutes.",
+    "userSpaceIndex": "Reset UserSpace content search index",
+    "userSpaceIndexConfirm": "This deletes the index for searching inside your UserSpace files and rebuilds it from scratch. The files themselves are not affected. Rebuilding may take a long time.",
+    "hebrewBooksIndex": "Reset HebrewBooks content search index",
+    "hebrewBooksIndexConfirm": "This deletes the index for searching inside HebrewBooks books and rebuilds it from scratch. The books themselves are not affected. Rebuilding may take a long time.",
+    "folderIndexDesc": "Deletes and rebuilds from scratch; may take a long time",
+    "folderIndexDone": "The index was reset. Rebuilding now runs in the background.",
+    "indexFailed": "Resetting the index failed",
     "filesDone": "The file search index was reset. Rebuilding now runs in the background.",
     "allConfirm": "This deletes all app data and reloads the app. This cannot be undone.\nYour notes, the libraries you added, the search indexes and their folders are kept unless ticked below.",
     "alsoNotes": "Also delete my highlights, notes and bookmarks",
@@ -282,13 +289,6 @@
     "searchIndexDesc": "Deletes and rebuilds the search index",
     "catalogDesc": "Rebuilds the title and contents index",
     "filesDesc": "Rebuilds from scratch; may take minutes",
-    "userSpaceIndex": "Reset UserSpace content search index",
-    "userSpaceIndexConfirm": "This deletes the index for searching inside your UserSpace files and rebuilds it from scratch. The files themselves are not affected. Rebuilding may take a long time.",
-    "hebrewBooksIndex": "Reset HebrewBooks content search index",
-    "hebrewBooksIndexConfirm": "This deletes the index for searching inside HebrewBooks books and rebuilds it from scratch. The books themselves are not affected. Rebuilding may take a long time.",
-    "folderIndexDesc": "Deletes and rebuilds from scratch; may take a long time",
-    "folderIndexDone": "The index was reset. Rebuilding now runs in the background.",
-    "indexFailed": "Resetting the index failed",
     "allDesc": "Deletes all app data; notes and indexes kept. Cannot be undone"
   },
   "themeName": {
@@ -679,6 +679,8 @@
     "fonts": "Fonts",
     "layout": "Text layout",
     "mainLibrary": "Main library",
+    "hebrewBooksIndex": "HebrewBooks content search index",
+    "userSpaceIndex": "UserSpace content search index",
     "indexes": "Reset indexes"
   },
   "shortcutsEdit": {
@@ -688,8 +690,6 @@
     "resetAll": "Reset all shortcuts",
     "resetAllConfirm": "Put every keyboard shortcut back to its default?",
     "pressKeys": "Press the new keys…",
-    "hebrewBooksIndex": "HebrewBooks content search index",
-    "userSpaceIndex": "UserSpace content search index",
     "captureHint": "Press the new keys, then Enter or Save. Esc cancels.",
     "fixed": "Built in, can't be changed",
     "problem": {

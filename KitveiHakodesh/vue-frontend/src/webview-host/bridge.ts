@@ -617,6 +617,13 @@ async function applyAppResetChoices(choices: AppResetChoices): Promise<void> {
       )
     }
   }
+  if (choices.defaultIndexFolder) {
+    for (const location of ['userSpace', 'hebrewBooks'] as const) {
+      // No timeout: a move to another drive takes long, and the service restart below would cut it off for good
+      const moved = await folderIndexSetLocation(location, '').catch(logged('bridge: folderIndexSetLocation', null))
+      if (moved?.moveError) console.error(`[bridge] reset: moving the ${location} indexes:`, moved.moveError)
+    }
+  }
   // Last: it restarts the service too (the index moves to the default folder at its start).
   if (choices.defaultIndexFolder) {
     await withTimeout(serviceCall('setFtsIndexFolder', { path: '' }).catch(logged('bridge: setFtsIndexFolder')), RESET_STEP_TIMEOUT_MS)
@@ -627,13 +634,6 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
   // The catalog TOC index is reset the same way in both modes now that the hosted app has its
   // own handler for it. It used to be an unguarded serviceCall sitting above this branch, on
   // the claim that "serviceCall reaches the service in both modes" — it does not: serviceClient
-  if (choices.defaultIndexFolder) {
-    for (const location of ['userSpace', 'hebrewBooks'] as const) {
-      // No timeout: a move to another drive takes long, and the service restart below would cut it off for good
-      const moved = await folderIndexSetLocation(location, '').catch(logged('bridge: folderIndexSetLocation', null))
-      if (moved?.moveError) console.error(`[bridge] reset: moving the ${location} indexes:`, moved.moveError)
-    }
-  }
   // discovers the service through the DEV SERVER's /khs-endpoint route, which does not exist in
   // the hosted app. Discovery then retries the full 82 attempts before giving up (backoff caps
   // at 1s, so ~77s), and postRpc re-enters discovery on each of its own 6 attempts — minutes,
@@ -1104,6 +1104,11 @@ export async function folderIndexSetLocation(location: FolderIndexLocationKind, 
   return serviceCall('userSpaceFolderIndexSetLocation', { location, folder })
 }
 
+/** Deletes the place's indexes and builds them again in the background; '' or what went wrong, one line per index. */
+export async function folderIndexReset(location: FolderIndexLocationKind): Promise<string> {
+  return serviceCall('userSpaceFolderIndexReset', { location })
+}
+
 export async function folderIndexStatus(): Promise<FolderIndexStatus> {
   return serviceCall<FolderIndexStatus>('userSpaceFolderIndexStatus', {})
 }
@@ -1114,11 +1119,6 @@ export async function folderIndexUnsearchableFiles(folder: string): Promise<{ no
 }
 
 /** Status snapshots while any index is queued or building; ends on its own. Abort `signal` to stop listening. */
-/** Deletes the place's indexes and builds them again in the background; '' or what went wrong, one line per index. */
-export async function folderIndexReset(location: FolderIndexLocationKind): Promise<string> {
-  return serviceCall('userSpaceFolderIndexReset', { location })
-}
-
 export function folderIndexStatusStream(signal?: AbortSignal): AsyncGenerator<FolderIndexStatus, void, void> {
   return serviceStream<FolderIndexStatus>('userSpaceFolderIndexStatusStream', {}, signal)
 }
