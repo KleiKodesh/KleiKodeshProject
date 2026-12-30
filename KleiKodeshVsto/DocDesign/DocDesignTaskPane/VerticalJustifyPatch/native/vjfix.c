@@ -39,6 +39,9 @@ static const DWORD kQsdSite = 0x35b;                                    // "call
 #else
 #include <intrin.h>
 #include "../../Native32/hook32.h"
+#pragma comment(linker, "/EXPORT:VjFixConfigure=_VjFixConfigure@4")
+#pragma comment(linker, "/EXPORT:VjFixSuppress=_VjFixSuppress@4")
+#pragma comment(linker, "/EXPORT:VjFixRemote=_VjFixRemote@4")
 // 16.0.20625, 16.0.20729 and 16.0.17932 (LTSC 2024). E(ctx, wdir, info, ..) and K(ctx, list, shift, rect*) are __fastcall.
 static const char* const kE32[] = {
     "55 8b ec 83 ec 50 8b 45 14 53 56 57 33 ff 89 55 ?? 89 38 8b f1 8b 45 10 6a 1e 5a 8b 8e ?? ?? ?? ?? 89 38 8d 45 ?? 50 6a 14",

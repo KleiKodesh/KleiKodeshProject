@@ -25,6 +25,9 @@ static volatile LONG g_enabled = 1, g_ready;           // g_ready: every hook is
 static volatile LONG g_calls, g_flagged, g_window, g_measured, g_applied;
 #ifdef _M_IX86
 #include "../../Native32/hook32.h"
+#pragma comment(linker, "/EXPORT:HangWinConfigure=_HangWinConfigure@4")
+#pragma comment(linker, "/EXPORT:HangWinCount=_HangWinCount@4")
+#pragma comment(linker, "/EXPORT:HangWinRemote=_HangWinRemote@4")
 // 32-bit Word: __fastcall (ecx, edx, rest on the stack), LserrFetchRun __stdcall. Stack arguments are 4 bytes each.
 typedef void (__fastcall *PFN_APL)(Q,Q,Q,Q,Q,Q,Q);
 typedef void (__fastcall *PFN_APLLEG)(Q,Q,Q,Q,Q,Q,Q,Q,Q);
