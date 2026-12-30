@@ -16,6 +16,7 @@ import { cleanHebrewText } from '@/utils/hebrewTextCleaning'
 import { copyOptionsSubmenu } from '@/components/copyOptionsSubmenu'
 import { copyOptionsInUse, withCopyOptions, type CopyOptions } from '@/composables/copyOptions'
 import { cleanTextFlagsFor } from '@/utils/hebrewTextProcessing'
+import { stripInlineNoteBodies } from './lineNotes'
 import { contentInAnnotationOffsetSpace } from './useBookViewLineRenderer'
 import { appendToLastLine, escapeHtml, flattenToInlineHtml, htmlToInlineText, noteTextHtml, serializeRangeBalanced } from '@/utils/htmlText'
 import { buildLineLink, buildPassageLink, type LinkPassage } from '@/utils/appDeepLink'
@@ -238,7 +239,7 @@ function extractSelection(
     for (const l of wholeBook) {
       if (l.content == null) continue
       firstLineIndex ??= l.lineIndex
-      parts.push(`<div class="line">${renderLine ? renderLine(l.content, l.lineIndex, l.id) : l.content}</div>`)
+      parts.push(`<div class="line">${stripInlineNoteBodies(renderLine ? renderLine(l.content, l.lineIndex, l.id) : l.content)}</div>`)
     }
     return { joined: parts.join(''), firstLineIndex }
   }
@@ -252,10 +253,10 @@ function extractSelection(
   tmp.appendChild(fragment)
 
   let joined = oneCopyPerClonedLine(Array.from(tmp.querySelectorAll('.line')))
-    .map((el) => el.innerHTML)
+    .map((el) => stripInlineNoteBodies(el.innerHTML))
     .join(' ')
   // Inside one line the clone holds no .line, nor the formatting around the selection.
-  if (!joined) joined = serializeRangeBalanced(range, scrollerEl)
+  if (!joined) joined = stripInlineNoteBodies(serializeRangeBalanced(range, scrollerEl))
   if (!joined.trim()) return null
 
   const firstLineIndex = resolveFirstLineIndex(scrollerEl, range, lines)
@@ -319,7 +320,7 @@ function extractSelectionWithUnmountedLines(
   }
   htmlParts.push(serializeRangeBalanced(lastRowRange, scrollerEl))
 
-  const joined = htmlParts.filter((part) => part.trim()).join(perLineHtml ? ' ' : '')
+  const joined = htmlParts.map(stripInlineNoteBodies).filter((part) => part.trim()).join(perLineHtml ? ' ' : '')
   if (!joined.trim()) return null
 
   return { joined, firstLineIndex: lines.at(firstRowIndex)?.lineIndex ?? null }
@@ -462,7 +463,7 @@ export function useBookViewLineCopyMenu(options: CopyMenuOptions): { items: Cont
         // Use the raw browser selection HTML directly (per-line blocks preserved).
         // Not a bare cloneContents: a selection wholly inside one <b> or heading clones
         // without it (see serializeRangeBalanced).
-        joined = serializeRangeBalanced(rangeInOneCopy(range), scrollerEl.value)
+        joined = stripInlineNoteBodies(serializeRangeBalanced(rangeInOneCopy(range), scrollerEl.value))
         if (!joined.trim()) return null
         // Resolve firstLineIndex from the selection anchor (virtualization-safe).
         firstLineIndex = resolveFirstLineIndex(scrollerEl.value, range, lines())

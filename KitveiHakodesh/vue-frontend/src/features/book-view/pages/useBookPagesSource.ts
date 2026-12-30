@@ -67,6 +67,8 @@ export function useBookPagesSource(input: BookPagesSourceInput) {
   /** On the Pages view, on each thumbnail drawing and on the print pages: the page text's size, font and rules. */
   const pageScope = computed(() => ({
     'data-book-pages': '',
+    // paper has no hover: a note stored in the line is printed in it (inlineNoteBodies.css)
+    'data-notes-in-text': '',
     'data-teamim': input.bookHasTeamim() ? 'true' : 'false',
     'data-two-columns': textLayout.value.twoColumns ? 'true' : 'false',
     'data-center-last': textLayout.value.centerLastLine ? 'true' : 'false',

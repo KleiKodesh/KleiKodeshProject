@@ -313,7 +313,7 @@ async function openSource(): Promise<PagedDocumentSource> {
 const layoutKey = computed(() => `${bookId}|${props.activeVersionId ?? 0}|${cleanTextFlags.value}|${settingsStore.censorCacheKey}|${fontPx.value}|${props.bookHasTeamim ? 1 : 0}|${isParagraphView.value ? 'p' : 'l'}|${textLayoutKey.value}`)
 /** The text layout's part of the layout key: what changes where lines and pages break (a centred last line does not). */
 /** Bump when the pages' text rules change (spacing, kept paragraphs, levelling): page indexes saved under older rules are not used. */
-const PAGES_TEXT_RULES_VERSION = 7
+const PAGES_TEXT_RULES_VERSION = 8
 const textLayoutKey = computed(() => {
   const layout = textLayout.value
   const columns = !layout.twoColumns ? 1 : layout.headingsSpan ? 'h2' : 2
