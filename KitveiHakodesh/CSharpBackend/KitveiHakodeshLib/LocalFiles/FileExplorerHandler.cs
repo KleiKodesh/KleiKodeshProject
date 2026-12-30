@@ -33,7 +33,7 @@ namespace KitveiHakodeshLib.LocalFile
                     Answer(id, async () => { var icon = await ExplorerOperations.Icon(path, isFolder, pixels).ConfigureAwait(false); return new { key = icon.Key, png = icon.Png }; });
                     return true;
                 case "explorerDo":
-                    var asked = new ExplorerAction
+                    var request = new ExplorerAction
                     {
                         Kind = Text(root, "kind"), Folder = Text(root, "folder"), Text = Text(root, "text"), MenuId = Number(root, "menuId"), Id = Number(root, "id"),
                         Flag = root.TryGetProperty("flag", out var flag) && flag.ValueKind == JsonValueKind.True,
@@ -41,7 +41,7 @@ namespace KitveiHakodeshLib.LocalFile
                     };
                     Answer(id, async () =>
                     {
-                        var answer = await ExplorerActions.Do(asked).ConfigureAwait(false);
+                        var answer = await ExplorerActions.Do(request).ConfigureAwait(false);
                         return new
                         {
                             ok = answer.Ok, text = answer.Text, menuId = answer.MenuId, version = answer.Version,
