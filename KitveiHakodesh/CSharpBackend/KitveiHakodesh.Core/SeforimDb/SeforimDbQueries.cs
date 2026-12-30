@@ -956,7 +956,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(2), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(3));
+                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(4));
                     if (path != null) result.Paths.Add(new TocEntryPathRow { TocEntryId = r.GetInt64(0), Path = path });
                 }
             }
@@ -986,7 +986,7 @@ namespace KitveiHakodesh.Core.SeforimDb
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(4));
+                    string? path = SeforimDbTitleRoot.PathBesideTitle(r.GetString(4), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(2) ? null : r.GetString(2), r.GetString(5));
                     if (path != null) list.Add(new EnclosingTocPathRow { GroupKey = r.GetInt32(0), BookId = r.GetInt32(1), TocPath = path });
                 }
             }
