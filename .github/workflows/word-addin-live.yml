@@ -38,9 +38,11 @@ jobs:
           New-Item -ItemType Directory setup | Out-Null
           if ($env:SETUP_RUN) { gh run download $env:SETUP_RUN --pattern 'test-release-*' --dir setup } else { gh release download --pattern 'KleiKodeshSetup-*.exe' --dir setup }
           if ($LASTEXITCODE) { throw 'no setup' }
-          choco install vstor2010 -y --no-progress | Select-Object -Last 2
           $word.WaitForExit()
           if ($word.ExitCode) { throw "Word: exit $($word.ExitCode)" }
+          # after Word: Windows runs one installation at a time (error 1618)
+          choco install vstor2010 -y --no-progress | Select-Object -Last 2
+          if ($LASTEXITCODE) { throw 'no VSTO runtime' }
           $setup = Get-ChildItem setup -Recurse -Filter 'KleiKodeshSetup-*.exe' | Select-Object -First 1
           $p = Start-Process $setup.FullName -ArgumentList '--silent', '--lang', 'en' -Wait -PassThru
           "$($setup.Name): exit $($p.ExitCode)"
