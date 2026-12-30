@@ -1,7 +1,7 @@
 import themesData from './themes.json'
 import { onNextHostFrame } from '@/composables/detachedWindow/hostWindow'
 import type { ThemePreset, Theme, ThemeColors } from './themeTypes'
-import { lighten, darken, hexToRgb, hexToRgbObj, mixHex } from './themeColorUtils'
+import { lighten, darken, contrastRatio, hexToRgb, hexToRgbObj, mixHex } from './themeColorUtils'
 
 export type { ThemePreset, Theme, ThemeColors } from './themeTypes'
 
@@ -80,14 +80,55 @@ export function tintTheme(theme: Theme, tint: number): Theme {
   return { ...theme, ui: tintColors(theme.ui), reading: tintColors(theme.reading) }
 }
 
+/** Text brightness in dark themes, in percent: 100 = the theme as designed,
+ *  0 = as dim as stays readable (TEXT_MIN_CONTRAST). */
+export const TEXT_BRIGHTNESS_MIN = 0
+export const TEXT_BRIGHTNESS_MAX = 100
+export const TEXT_BRIGHTNESS_DEFAULT = 100
+/** WCAG AA's minimum contrast for normal text. */
+export const TEXT_MIN_CONTRAST = 4.5
+
+/** The dimmest `text` may get: mixed toward the background until just above the minimum contrast
+ *  on every surface. Text the theme itself draws at or under that minimum stays as it is. */
+function dimmestText(text: string, c: ThemeColors): string {
+  const surfaces = [c.bgPrimary, c.bgSecondary, ...(c.bgTertiary ? [c.bgTertiary] : [])]
+  const readable = (hex: string) => surfaces.every((bg) => contrastRatio(hex, bg) >= TEXT_MIN_CONTRAST)
+  if (!readable(text)) return text
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2
+    if (readable(mixHex(text, c.bgPrimary, mid))) lo = mid
+    else hi = mid
+  }
+  return mixHex(text, c.bgPrimary, lo)
+}
+
+/** A dark theme with its text less bright, for eyes that light text on a dark background hurts.
+ *  Light themes are returned as they are. */
+export function dimThemeText(theme: Theme, brightness: number): Theme {
+  if (!theme.isDark || brightness === TEXT_BRIGHTNESS_DEFAULT) return theme
+  const dim = (text: string, c: ThemeColors) => mixHex(dimmestText(text, c), text, brightness / 100)
+  const dimColors = (c: ThemeColors): ThemeColors => ({
+    ...c,
+    textPrimary: dim(c.textPrimary, c),
+    textSecondary: dim(c.textSecondary, c),
+  })
+  return { ...theme, ui: dimColors(theme.ui), reading: dimColors(theme.reading) }
+}
+
 export const isDarkTheme = (): boolean => document.documentElement.classList.contains('dark')
 
 // ── Apply theme to DOM ───────────────────────────────────────────────────────
 
-export function applyTheme(preset: ThemePreset, backgroundTint = BACKGROUND_TINT_DEFAULT) {
+export function applyTheme(
+  preset: ThemePreset,
+  backgroundTint = BACKGROUND_TINT_DEFAULT,
+  textBrightness = TEXT_BRIGHTNESS_DEFAULT,
+) {
   const base = getTheme(preset)
   if (!base) return
-  const theme = tintTheme(base, backgroundTint)
+  const theme = dimThemeText(tintTheme(base, backgroundTint), textBrightness)
 
   const { ui, reading, isDark } = theme
   const s = document.documentElement.style
