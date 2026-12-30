@@ -96,6 +96,8 @@ import IconPdfThumbnails from '@/features/pdf-reader/icons/IconPdfThumbnails.vue
 import type { PagedFit, PagedScrollMode, PagedSpreadMode } from '@fast-doc-view-paged'
 import { useFastDocViewPictures } from './useFastDocViewPictures'
 import { isSavedForFile } from './fastDocViewFileKey'
+import { registerPositionCapture } from '@/webview-host/persistenceFlush'
+import { peekTabViewState, type TabState } from '@/stores/tabStatePersistence'
 import { FAST_DOC_VIEW_MAX_NOTES_PER_REQUEST, useFastDocViewNotes, type FastDocViewIndexedNote } from './useFastDocViewNotes'
 import { logged } from '@/utils/errorLog'
 import ReadAloudPanel from '@/components/readAloud/ReadAloudPanel.vue'
@@ -350,21 +352,38 @@ watch(() => `${settingsStore.censorCacheKey}|${settingsStore.cleanTextFlags}`, (
   initialPagedAnchor.value = null
 }, { flush: 'pre' })
 /** The pages' exact reading position is the tab's (its block is the continuous view's too: that view opens there). */
-const savePagedPosition = useDebounceFn((anchor: { block: number; offset: number; delta: number }) => {
-  if (!pagesView.value) return                                    // switched back meanwhile: the continuous view saves its own
+let unsavedAnchor: { block: number; offset: number; delta: number } | null = null
+const savePagedPositionSoon = useDebounceFn(() => savePagedPosition(), 400)
+function onPagedPosition(anchor: { block: number; offset: number; delta: number }) {
+  unsavedAnchor = anchor
+  void savePagedPositionSoon()
+}
+/** Also as the tab leaves the page (registerPositionCapture): synchronous, inside the navigation, and nothing is left to save after it. */
+function savePagedPosition() {
+  const anchor = unsavedAnchor
+  unsavedAnchor = null
+  if (!anchor || !pagesView.value) return                         // switched back meanwhile: the continuous view saves its own
   initialIndex.value = anchor.block
   firstVisibleIndex.value = anchor.block                          // the TOC's current heading follows the pages too
-  void patchTabState({ fastDocViewBlockIndex: anchor.block, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: anchor, fastDocViewFile: filePath ?? undefined })
-}, 400)
+  const place = { fastDocViewBlockIndex: anchor.block, fastDocViewBlockOffset: 0, fastDocViewPagedAnchor: anchor, fastDocViewFile: filePath ?? undefined }
+  const existing = peekTabViewState(tabId) ?? storedState
+  if (existing) void tabStore.setTabViewState(tabId, { ...existing, ...place })
+  else void patchTabState(place)
+}
+onScopeDispose(registerPositionCapture(savePagedPosition, tabId))
 
 /**
  * Tab view state writes, one at a time: each reads the stored state and writes it back with its
  * fields, so two interleaved writers (position, zoom, notes layout) would drop each other's.
  */
 let tabStateWrites: Promise<void> = Promise.resolve()
+/** The tab's stored state as read when the page opened; null until then. */
+let storedState: TabState | null = null
 function patchTabState(patch: Record<string, unknown>): Promise<void> {
   tabStateWrites = tabStateWrites.then(async () => {
-    const existing = (await tabStore.getTabViewState(tabId)) ?? {}
+    const stored = await tabStore.getTabViewState(tabId)
+    // the newest write of this session, if any: savePagedPosition may have saved while the stored state was read
+    const existing = peekTabViewState(tabId) ?? stored ?? {}
     tabStore.setTabViewState(tabId, { ...existing, ...patch })
   }).catch(logged('FastDocViewPage: patchTabState'))
   return tabStateWrites
@@ -870,8 +889,19 @@ onMounted(async () => {
     tabStore.updateTabWithoutHistory(tabId, { fastDocViewInitialHit: undefined })
     void patchTabState(hitState)
   }
+  // A return to this file (Back, a recents row): its place there, though the tab's saved state may be another file's by now.
+  const place = paneNavigation.activeTab.openFilePlace
+  if (place) tabStore.updateTabWithoutHistory(tabId, { openFilePlace: undefined })
   const stored = await tabStore.getTabViewState(tabId)
-  const saved = hitState ? { ...stored, ...hitState } : stored
+  storedState = stored ?? {}
+  const placeState = !hitState && place?.documentBlock != null ? {
+    fastDocViewFile: filePath ?? undefined, fastDocViewPositionFile: undefined,
+    fastDocViewToc: isSavedForFile(stored?.fastDocViewFile ?? stored?.fastDocViewPositionFile, filePath) ? stored?.fastDocViewToc : undefined,
+    fastDocViewBlockIndex: place.documentBlock, fastDocViewBlockOffset: place.documentBlockOffset,
+    fastDocViewPagedAnchor: place.documentPagedAnchor && { ...place.documentPagedAnchor },   // a plain copy: the tab's is reactive, which IndexedDB cannot store
+  } : undefined
+  if (placeState) void patchTabState(placeState)
+  const saved = hitState || placeState ? { ...stored, ...(hitState ?? placeState) } : stored
   if (saved?.fastDocViewZoom != null) zoom.value = saved.fastDocViewZoom
   // the Pages view's fit: the reader's choice; a tab that had its own zoom before fits existed keeps it
   if (saved?.fastDocViewPagesFit) pagesFit.value = saved.fastDocViewPagesFit === 'manual' ? null : saved.fastDocViewPagesFit === 'actual' ? 'auto' : saved.fastDocViewPagesFit   // 'actual' (100 %) is no longer offered: a tab that had it fits like 'auto'
@@ -2750,7 +2780,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :dir="isRightToLeft ? 'rtl' : 'ltr'"
           @click="onContentClick"
           @select-all="isPagedSelectAll = $event"
-          @position="savePagedPosition"
+          @position="onPagedPosition"
           @reader-move="editor?.readerMoved()"
           @page-info="pagedPage = $event.page; pagedPageCount = $event.total; pagedLaidOut = $event.laidOut"
         />

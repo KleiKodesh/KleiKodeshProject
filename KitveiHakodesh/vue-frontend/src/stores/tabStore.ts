@@ -5,6 +5,7 @@ import { lsGet, lsSet } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-host/sharedData'
 import { useCoalescedWrite } from '@/composables/useCoalescedWrite'
 import { capturePositionsForTab } from '@/webview-host/persistenceFlush'
+import { isSavedForFile } from '@/features/fast-doc-view/fastDocViewFileKey'
 import { tabsListKey } from './workspaceStore'
 import { mergeTabLists, showsSame, type SavedTab } from './mergeTabLists'
 import { hasTabStrip, opensPagesInPlace, showsTabStrip } from '@/webview-host/tabMode'
@@ -133,6 +134,8 @@ export interface Tab {
   openTocLineIndex?: number
   /** Pixels into `openTocLineIndex`: set when returning to an exact place (Back, recents). */
   openTocLineOffsetPx?: number
+  /** A file (/fast-doc-view, /html-view) opens at this place: a return to it (Back, a recents row). Its page takes it once and clears it. */
+  openFilePlace?: LocationPosition
   // Bumped to force a book-view remount when navigating within the SAME book.
   // BookView reads openTocEntryId/openTocLineIndex once at setup, and AppPageView's
   // pageKey is tabId:bookId — unchanged for the same book — so a same-book jump
@@ -312,6 +315,7 @@ const POSITION_FIELDS = [
   'openTocEntryId',
   'openTocLineIndex',
   'openTocLineOffsetPx',
+  'openFilePlace',
   'flashOpenLine',
   'openPassage',
   'searchHighlightLineIndex',
@@ -1373,9 +1377,21 @@ export const useTabStore = defineStore('tabs', () => {
     }
     const tabState = peekTabViewState(tab.id)
     if (!tabState) return undefined
+    // One saved place per tab, of the file it names: it may still be (or a late save makes it again) the file just left.
+    const isOfThisFile = (savedFile: string | undefined) =>
+      savedFile != null && isSavedForFile(savedFile, tab.localFilePath ?? null)
     if (tab.route === '/html-view') {
-      return tabState.htmlViewScrollTop != null
+      return tabState.htmlViewScrollTop != null && isOfThisFile(tabState.htmlViewFile)
         ? { htmlViewScrollTop: tabState.htmlViewScrollTop }
+        : undefined
+    }
+    if (tab.route === '/fast-doc-view') {
+      return tabState.fastDocViewBlockIndex != null && isOfThisFile(tabState.fastDocViewFile)
+        ? {
+            documentBlock: tabState.fastDocViewBlockIndex,
+            documentBlockOffset: tabState.fastDocViewBlockOffset,
+            documentPagedAnchor: tabState.fastDocViewPagedAnchor,
+          }
         : undefined
     }
     if (tab.route === '/search') {
@@ -1479,6 +1495,7 @@ export const useTabStore = defineStore('tabs', () => {
   function showLocationWithoutRecording(tab: Tab, location: NavLocation) {
     const patch = tabPatchForLocation(location)
     applyLocationPosition(patch, location)
+    dropPlaceOfShownFile(tab, patch)
     rememberLeftPage(tab)
     dropDraftOfOtherSearch(tab, patch)
     // Same rule as applyTabPatch: the outgoing document's pending jump must not
@@ -1872,6 +1889,9 @@ export const useTabStore = defineStore('tabs', () => {
    *    tabId alone and so does NOT remount for /search → /search; it watches
    *    `searchRestore` instead. The nonce here is what makes returning to the SAME
    *    row twice register as two navigations rather than an unchanged object.
+   *  - a file (document, HTML / TXT): the place itself, taken by its page as it opens. No
+   *    nonce: a row of the file already shown leaves the reader where they are
+   *    (dropPlaceOfShownFile).
    */
   function applyLocationPosition(patch: Partial<Omit<Tab, 'id'>>, location: NavLocation) {
     const index = location.position?.scrollIndex
@@ -1889,6 +1909,16 @@ export const useTabStore = defineStore('tabs', () => {
         nonce: nextNavNonce(),
       }
     }
+    const position = location.position
+    if (position && ((location.route === '/fast-doc-view' && position.documentBlock != null) ||
+        (location.route === '/html-view' && position.htmlViewScrollTop != null))) {
+      patch.openFilePlace = position
+    }
+  }
+
+  /** The tab shows this very file already: its page does not open again, so nothing would take the place. */
+  function dropPlaceOfShownFile(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
+    if (patch.openFilePlace && !changesIdentity(tab, patch)) delete patch.openFilePlace
   }
 
   /**
@@ -2222,6 +2252,7 @@ export const useTabStore = defineStore('tabs', () => {
       dropDraftOfOtherSearch(tab, patch)
     }
 
+    dropPlaceOfShownFile(tab, patch)
     // Identity changed, so the outgoing document's position state is stale by
     // definition (see IDENTITY_FIELDS / POSITION_FIELDS). Clear it before the merge
     // rather than asking every caller to — a merge preserves what a patch omits, and

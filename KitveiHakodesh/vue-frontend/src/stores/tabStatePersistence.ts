@@ -38,6 +38,7 @@ export interface TabState {
   userSpaceSearchFilter?: { files: string[]; folders: string[]; included?: string[]; picked?: string; ownScope?: boolean }
   searchPerWord?: import('@/features/full-text-search/queryWordSyntax').PerWord // per-tab per-word option choices
   htmlViewScrollTop?: number      // scroll position (px) for /html-view tabs (HTML and TXT files)
+  htmlViewFile?: string           // the file htmlViewScrollTop was saved for; another file starts at its top
   fastDocViewZoom?: number        // per-tab zoom level for /fast-doc-view tabs (the document text, as the book view's lines)
   fastDocViewNotesZoom?: number   // per-tab zoom of the notes pane (as a book-view commentary panel's own zoom)
   fastDocViewBlockIndex?: number  // first visible block of a /fast-doc-view tab (position restore)

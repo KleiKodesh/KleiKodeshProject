@@ -806,13 +806,15 @@ export const useLocalFileStore = defineStore('localFile', () => {
 
     if (localFilePath) {
       const ext = localFilePath.substring(localFilePath.lastIndexOf('.')).toLowerCase()
+      // Resume where the reader stopped, as a book's row does.
+      const openFilePlace = tabStore.locationPatch(entry.id)?.openFilePlace
       if (opensInFastDocView(localFilePath)) {
-        placeTab({ route: '/fast-doc-view', title, localFileName: entry.localFileName ?? title, localFilePath })
+        placeTab({ route: '/fast-doc-view', title, localFileName: entry.localFileName ?? title, localFilePath, openFilePlace })
         return
       }
       const isHtmlLike = ext === '.htm' || ext === '.html'
       const fileRoute: import('@/stores/tabStore').TabRoute = isHtmlLike ? '/html-view' : '/pdf-view'
-      const tabId = placeTab({ route: fileRoute, title, localFileName: entry.localFileName ?? title, localFilePath, localFileVirtualUrl: undefined, localFileConverting: false })
+      const tabId = placeTab({ route: fileRoute, title, localFileName: entry.localFileName ?? title, localFilePath, openFilePlace, localFileVirtualUrl: undefined, localFileConverting: false })
       const res = await openLocalFile(localFilePath)
       // Supersede guard + no history frame — same reasons as in restoreTab: a late
       // result must not overwrite a newer pick's document, and this patch completes
