@@ -40,7 +40,7 @@ reported at every stage. Whoever works updates this file at the end of each stag
      NOT a slowdown and gets no work (user, 2026-12-31; the rule is in search-engine.md).
    - State (2026-12-31, 03:00 Jerusalem): ALL LANDED but 30, engine `master` 75acf807 (item 1, C# resume by `IndexStamp`, 26, the pin to the semantic library's `main`
      b8fdcd6 with 11, 12, 28, 29, 31), answered in Hebrew. 26 on the full library: about 1.2 s -> 57 ms, 675 hits both (run 52855105986). push-checks on the branch:
-     11 of 12 green, lint red for formatting only (two test files and a benchmark), fixed before landing; the runs on `master` itself are to be looked at.
+     11 of 12 green, lint red for formatting only (two test files and a benchmark), fixed before landing; on `master` 75acf807 push-checks and native-windows-dll-per-commit are green (52858189568, 52858189571).
      30 waits for the user (needs a patched FAISS and all 12 packages rebuilt; advised: skip). Not released, the Kitvei HaKodesh pin not moved.
    - Kitvei HaKodesh's copies: 16-20 no bug, 22 only with the developer variable `FTS_INDEX_PATH`. 21 in another form: `SnippetTexts` answers an empty list on
      an error, and the page keeps the rows without text (`FtsResultRows.cs`, `fullTextSearchSnippets.ts` `remember`). Read, not reproduced; the user is asked.
