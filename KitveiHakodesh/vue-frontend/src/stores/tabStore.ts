@@ -2374,6 +2374,34 @@ export const useTabStore = defineStore('tabs', () => {
     if (inRecents && isRecentsWorthy(tab) && !isUnlistedSite(tab)) recentLocations.value = recordVisit(recentLocations.value, location)
   }
 
+  /**
+   * The book a tab shows turned out to be a file: the tab goes on as that file's tab, in the SAME history frame (Back
+   * leaves it in one step, never returning to the book that would send it here again), and its recents row takes the
+   * book's place, with the pin and score when the file has no row of its own yet.
+   */
+  function turnBookIntoFile(tabId: string, file: Omit<Tab, 'id'>) {
+    const tab = tabs.value.find((t) => t.id === tabId)
+    if (!tab) return
+    const { bookId } = tab
+    for (const field of POSITION_FIELDS) delete tab[field]
+    delete tab.bookId
+    Object.assign(tab, file)
+    const location = locationFromTab(tab, nextRecentStamp())
+    // The frame is merged into, and a location leaves out what is empty: what the book's frame held is cleared by name.
+    updateCurrentLocation(tabId, {
+      bookId: undefined, tocPath: undefined, position: undefined,
+      localFileHbBookId: undefined, localFileHbBookTitle: undefined, isOtzariaAddin: undefined, ...location,
+    })
+    const isBookRow = (l: RecentLocation) => l.route === '/book-view' && l.bookId === bookId
+    const hasFileRow = recentLocations.value.some((l) => locationKey(l) === locationKey(location))
+    const rows = hasFileRow
+      ? recentLocations.value.filter((l) => !isBookRow(l))
+      : recentLocations.value.map((l) => isBookRow(l)
+        ? { ...location, score: l.score, scoredAt: l.scoredAt, lastVisitedAt: l.lastVisitedAt, ...(l.pinned ? { pinned: true } : {}) }
+        : l)
+    recentLocations.value = recordVisit(rows, location)
+  }
+
   // ── Moving a tab to another desktop window (webview-host/tabMove.ts) ─────────
   // A moved tab arrives exactly like a tab restored after a restart: the entry it
   // carries is what persistTabs would write for it, and nothing transient travels.
@@ -2548,6 +2576,7 @@ export const useTabStore = defineStore('tabs', () => {
     tabOrStandIn,
     updateTabWithoutHistory,
     stampPlaceholderFile,
+    turnBookIntoFile,
     openNewHomeTab,
     navigateToDestination,
     consumeFreshSearch,

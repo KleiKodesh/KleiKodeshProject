@@ -15,6 +15,7 @@
 //
 // Usage: dotnet run -c Release [-- --db <seforim.db>] [--books 300] [--entries 3] [--rebuild]
 using System.Diagnostics;
+using KitveiHakodesh.Core.SeforimDb;
 using KitveiHakodeshService.Tests;
 using Microsoft.Data.Sqlite;
 
@@ -36,6 +37,7 @@ bool treeOrderSelfTest = false;
 bool expanderSelfTest = false;
 string? treeOrderDump = null;
 string? exhaustiveOut = null;
+string? exhKinds = null;
 string? goldenDir = null, goldenTag = null, goldenCold = null, goldenExplain = null;
 int exhLevels = 2, exhEvery = 1, exhShard = 0, exhShards = 1;
 // Chronology rules (Core SeforimDbChronology): pure, no database needed.
@@ -147,11 +149,13 @@ for (int i = 0; i < args.Length; i++)
         case "--fastdocview-save-as-undo-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunSaveAsUndoSelftest();
         case "--fastdocview-refusal-selftest": return KitveiHakodeshService.Tests.FastDocViewRefusalCheck.Run();
         case "--fastdocview-stop-selftest": return KitveiHakodeshService.Tests.FastDocViewStopCheck.Run();
+        case "--nakdan-word-selftest": return KitveiHakodeshService.Tests.NakdanWordOptionsCheck.Run();
         case "--fastdocview-renumber-selftest": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.RunRenumberSelftest();
         case "--fastdocview-notebook-start": return KitveiHakodeshService.Tests.FastDocViewNotebookStartCheck.Run(args[++i]);
         case "--fastdocview-cancel-open": cancelOpenFile = args[++i]; break;
         case "--fastdocview-picture-rpc": while (i + 1 < args.Length && !args[i + 1].StartsWith("--")) pictureRpcFiles.Add(args[++i]); break;
         case "--exh-levels": exhLevels = int.Parse(args[++i]); break;
+        case "--exh-kinds": exhKinds = args[++i]; break;
         case "--exh-every": exhEvery = int.Parse(args[++i]); break;
         case "--exh-shard": { var p = args[++i].Split('/'); exhShard = int.Parse(p[0]); exhShards = int.Parse(p[1]); break; }
     }
@@ -204,7 +208,7 @@ if (ktivSimQueries.Count > 0)
 if (treeOrderDump is not null)
     return TreeOrderCheck.Dump(dbPath, treeOrderDump);
 if (exhaustiveOut is not null)
-    return ExhaustiveRecall.Run(dbPath, indexPath, exhaustiveOut, exhLevels, exhEvery, exhShard, exhShards);
+    return ExhaustiveRecall.Run(dbPath, indexPath, exhaustiveOut, exhLevels, exhEvery, exhShard, exhShards, exhKinds);
 
 if (goldenDir is not null && goldenExplain is not null)
     return KitveiHakodeshService.Tests.GoldenExplain.Run(dbPath, goldenDir, goldenTag!, goldenExplain);
@@ -582,25 +586,31 @@ var literalRows = new CatalogLiteralRows(id => bookById.GetValueOrDefault(id)?.P
 
 // Legacy-stripped rows — the frozen oracle's rule, used ONLY by --compare.
 var strippedRowsByBook = new Dictionary<int, List<ManualCatalogPipeline.TocRow>>(rowsByBook.Count);
-// Service-stripped rows — the CURRENT service rule (fuzzy title variant incl. ASCII
-// apostrophe, no force list), used for corpus generation / expected paths.
+// Service-stripped rows — the CURRENT service rule (what a root adds to the title), used for corpus generation / expected paths.
 var serviceStrippedByBook = new Dictionary<int, List<ManualCatalogPipeline.TocRow>>(rowsByBook.Count);
 
 static List<ManualCatalogPipeline.TocRow> ServiceStripTitleRoots(
-    List<ManualCatalogPipeline.TocRow> rows, string bookTitle)
+    List<ManualCatalogPipeline.TocRow> rows, string bookTitle, bool alternative = false)
 {
     if (string.IsNullOrEmpty(bookTitle) || rows.Count == 0) return rows;
-    var rootIds = new HashSet<int>();
-    foreach (var r in rows)
-        if (r.ParentId is null && CatalogTocTextRules.IsTitleVariant(bookTitle, r.Text))
-            rootIds.Add(r.Id);
-    if (rootIds.Count == 0) return rows;
+    // Id of a root -> what it adds to the title ("" = left out). An alternative TOC keeps its headings.
+    var roots = rows.Where(r => r.ParentId is null).ToList();
+    var addedByRoot = roots.ToDictionary(r => r.Id, r => !alternative ? SeforimDbTitleRoot.AddedToTitle(bookTitle, r.Text)
+        : roots.Count == 1 && r.Text == bookTitle ? "" : r.Text);
+    if (!alternative)
+    {
+        var rootText = roots.Where(r => addedByRoot[r.Id] == "").ToDictionary(r => r.Id, r => r.Text);
+        foreach (var r in rows)
+            if (r.ParentId is { } pid && rootText.TryGetValue(pid, out var root) && SeforimDbTitleRoot.IsNameAgain(r.Text, root, bookTitle)) addedByRoot[r.Id] = "";
+    }
     var result = new List<ManualCatalogPipeline.TocRow>(rows.Count);
     foreach (var r in rows)
     {
-        if (rootIds.Contains(r.Id)) continue;
-        result.Add(r.ParentId is { } pid && rootIds.Contains(pid)
-            ? new ManualCatalogPipeline.TocRow { Id = r.Id, ParentId = null, BookId = r.BookId, LineId = r.LineId, LineIndex = r.LineIndex, Text = r.Text }
+        string text = addedByRoot.GetValueOrDefault(r.Id, r.Text);
+        if (text == "" && addedByRoot.ContainsKey(r.Id)) continue;
+        bool parentLeftOut = r.ParentId is { } pid && addedByRoot.GetValueOrDefault(pid) == "";
+        result.Add(parentLeftOut || text != r.Text
+            ? new ManualCatalogPipeline.TocRow { Id = r.Id, ParentId = parentLeftOut ? null : r.ParentId, BookId = r.BookId, LineId = r.LineId, LineIndex = r.LineIndex, Text = text }
             : r);
     }
     return result;
@@ -925,7 +935,7 @@ foreach (var book in chosenBooks)
     {
         if (!altStructureBook.TryGetValue(structureId, out int bookId)) continue;
         if (!bookById.TryGetValue(bookId, out var book)) continue;
-        var rows = ServiceStripTitleRoots(altRowsByStructure[structureId], book.Title);
+        var rows = ServiceStripTitleRoots(altRowsByStructure[structureId], book.Title, alternative: true);
         if (rows.Count == 0) continue;
         var byId = rows.ToDictionary(r => r.Id);
         var row = rows[rows.Count - 1];

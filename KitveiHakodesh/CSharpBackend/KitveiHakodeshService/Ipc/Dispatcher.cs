@@ -1425,7 +1425,7 @@ public sealed class Dispatcher(
                 case "nakdanWordOptions":
                 {
                     var nakdanArgs = MsgPack.De<NakdanWordOptionsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset), ct)));
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset, nakdanArgs.Length), ct)));
                 }
 
                 // ── Seforim DB — catalog ───────────────────────────────────────
@@ -1751,6 +1751,12 @@ public sealed class Dispatcher(
                 {
                     var a = MsgPack.De<FindCatalogBooksArgs>(req.Args);
                     return RpcResponse.Ok(MsgPack.Ser(new CatalogBooksResult { Rows = seforim.Queries.FindCatalogBooks(a.Query, a.Limit, a.Prefix) }));
+                }
+
+                case "findCatalogCategoryTitles":
+                {
+                    var a = MsgPack.De<FindCatalogCategoryTitlesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new CatalogCategoryTitlesResult { Titles = seforim.Queries.FindCatalogCategoryTitles(a.Query, a.Limit) }));
                 }
 
                 case "resolveCatalogBook":

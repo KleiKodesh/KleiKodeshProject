@@ -1,6 +1,7 @@
 // A bookmark's or a note's exact point on the Pages view: the lines view's rules (useBookViewLinesBookmarkPoint - letters
 // counted, never raw characters; a note's offsets without nikud and teamim), on page lines. A line cut by a page edge is
 // drawn twice (each copy clipped to its part): the point is taken in the copy where it is SHOWN.
+import { textRootOfRow } from '../lines/seifLabel'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { caretAt, positionAtLetterCount, positionAtStrippedOffset } from '../lines/useBookViewLinesBookmarkPoint'
 import { countLetters, rowOf, selectionPointInRow, snippetOf, SNIPPET_LENGTH, textBefore, type BookViewLinesBookmarkPoint } from '../lines/bookmarkPoint'
@@ -122,7 +123,7 @@ export function usePagesBookmarkPoint(host: PagesBookmarkPointHost) {
       const caret = caretAt(container.ownerDocument, box.left + box.width / 2, Math.max(box.top, view.top) + 4)
       const row = caret ? rowOf(caret.node, container) : null
       if (!caret || !row) continue
-      const rowText = row.textContent ?? ''
+      const rowText = textRootOfRow(row).textContent ?? ''
       let wordStart = textBefore(row, caret.node, caret.offset).length
       while (wordStart > 0 && !/\s/.test(rowText[wordStart - 1]!)) wordStart--
       return {

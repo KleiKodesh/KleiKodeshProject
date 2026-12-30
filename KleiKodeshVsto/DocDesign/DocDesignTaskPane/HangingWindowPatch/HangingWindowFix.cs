@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace DocDesignTaskPane.HangingWindowPatch
 {
     /// <summary>
-    /// Clean "window" (עיצוב חלון): loads native\hangwin.dll, which hooks Word's per-line "first line?" decision
+    /// Clean "window" (עיצוב חלון): loads the hangwin patch (native\hangwin.c), which hooks Word's per-line "first line?" decision
     /// (WWLIB!ApplyPapToLine / ApplyPapToLineLegacy) in memory. A window paragraph is stored as a plain hanging
     /// indent (first -W, left W + 2k twips; k = window lines); the hook makes every line after the window full width.
     /// No text is added. Research: MsWordPatch\FINDINGS.md (case 4).
@@ -14,7 +14,6 @@ namespace DocDesignTaskPane.HangingWindowPatch
     /// </summary>
     public static class HangingWindowFix
     {
-        public const string DllName = "hangwin.dll";
         public const int ModeHack = 0, ModeClean = 1;
 
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -42,7 +41,7 @@ namespace DocDesignTaskPane.HangingWindowPatch
                 if (!_loaded)
                 {
                     if (!on) { IsActive = false; return; }
-                    HangWinConfigure = NativeDll.Load<HangWinConfigureFn>(DllName, "HangWinConfigure");
+                    HangWinConfigure = NativeDll.Load<HangWinConfigureFn>("HangWinConfigure");
                     if (HangWinConfigure == null) return;
                     _loaded = true;
                 }

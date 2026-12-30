@@ -8,7 +8,7 @@ const keptVersions = vi.hoisted(() => vi.fn(async (_path: string, _told?: string
 const openShared = vi.hoisted(() => vi.fn())
 const reveal = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewKeptVersions: keptVersions }))
-vi.mock('@/webview-host/bridge', () => ({ revealFileInFolder: reveal }))
+vi.mock('@/webview-host/bridge', () => ({ hasNativeChromeTabs: true, revealFileInFolder: reveal }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: true }) }))
 vi.mock('@/composables/detachedWindow/hostWindow', () => ({ useHostWindow: () => window, activeHostWindow: () => active.window }))
 vi.mock('@/i18n', () => ({ t: (key: string, named?: { count?: number }) => (named?.count ?? 1) > 1 ? `${key} ${named!.count}` : key }))

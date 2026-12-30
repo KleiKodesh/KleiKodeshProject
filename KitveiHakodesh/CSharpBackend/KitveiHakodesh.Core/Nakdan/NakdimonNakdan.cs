@@ -48,38 +48,37 @@ namespace KitveiHakodesh.Core.Nakdan
         }
 
         /// <summary>
-        /// Up to <paramref name="max"/> vowelings of the word at <paramref name="offset"/> in
-        /// <paramref name="context"/> (which may carry nikud), most likely first. The model scores
-        /// each letter's marks on their own, so a combination is not always a real word.
+        /// Up to <paramref name="max"/> vowelings of the word of <paramref name="length"/> characters at
+        /// <paramref name="offset"/> in <paramref name="context"/> (which may carry nikud), most likely first.
+        /// Each option takes the place of exactly those characters: the caller alone says where the word ends
+        /// (an acronym's quote mark is inside it, a comma after it is not). The model scores each letter's
+        /// marks on their own, so a combination is not always a real word.
         /// </summary>
-        public static List<string> WordOptions(string context, int offset, int max = 10)
+        public static List<string> WordOptions(string context, int offset, int length, int max = 10)
         {
             var result = new List<string>();
-            if (string.IsNullOrEmpty(context) || offset < 0 || offset >= context.Length)
+            if (string.IsNullOrEmpty(context) || offset < 0 || length <= 0 || offset > context.Length - length)
                 return result;
 
             // Undotted copy of the context, and where the word sits in it.
             var plain = new StringBuilder(context.Length);
-            int plainOffset = -1;
+            int wordStart = 0, wordEnd = 0;
             for (int i = 0; i < context.Length; i++)
             {
-                if (i == offset) plainOffset = plain.Length;
+                if (i == offset) wordStart = plain.Length;
                 if (!IsMark(context[i]))
                     plain.Append(context[i]);
+                if (i == offset + length - 1) wordEnd = plain.Length;
             }
             string text = plain.ToString();
-            if (plainOffset < 0 || plainOffset >= text.Length)
-                return result;
-
-            int wordStart = plainOffset, wordEnd = plainOffset;
-            while (wordStart > 0 && !char.IsWhiteSpace(text[wordStart - 1])) wordStart--;
-            while (wordEnd < text.Length && !char.IsWhiteSpace(text[wordEnd])) wordEnd++;
+            if (wordEnd == wordStart || wordEnd - wordStart > NakdimonModel.RowLength - 2)
+                return result;      // longer than the model reads at once: no option could hold the whole word
 
             // Run only the row(s) around the word: a window of the context, the word in the middle.
             int windowStart = Math.Max(0, wordStart - (NakdimonModel.RowLength - 2 - (wordEnd - wordStart)) / 2);
             while (windowStart > 0 && windowStart < wordStart && !char.IsWhiteSpace(text[windowStart - 1])) windowStart++;
             int windowEnd = Math.Min(text.Length, windowStart + NakdimonModel.RowLength - 2);
-            if (windowEnd < wordEnd) { windowStart = wordStart; windowEnd = Math.Min(wordEnd, wordStart + NakdimonModel.RowLength - 2); }
+            if (windowEnd < wordEnd) { windowStart = wordStart; windowEnd = wordEnd; }
             string window = text.Substring(windowStart, windowEnd - windowStart);
 
             var ids = new int[NakdimonModel.RowLength];
@@ -89,7 +88,7 @@ namespace KitveiHakodesh.Core.Nakdan
 
             // Beam over the letters: each letter's best few mark sets, kept as the most likely words.
             var beam = new List<KeyValuePair<double, string>> { new KeyValuePair<double, string>(0, string.Empty) };
-            for (int i = wordStart; i < wordEnd && i < windowEnd; i++)
+            for (int i = wordStart; i < wordEnd; i++)
             {
                 char c = text[i];
                 List<KeyValuePair<double, string>> choices = LetterChoices(c, scores, i - windowStart);

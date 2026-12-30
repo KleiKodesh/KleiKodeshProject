@@ -35,6 +35,8 @@ The section components are independent — each imports the stores it needs dire
 
 **ToggleGroup.vue** — mutually exclusive toggle buttons for enum-style settings.
 
+**ThemeTextBrightnessSlider.vue** — how bright the text of dark themes is; shown only while a dark theme is on.
+
 **ThemePicker.vue** — theme preset selector with color swatches grouped by family × light/dark.
 
 **FontDisplaySettings.vue** — font and size controls for main text or commentary.

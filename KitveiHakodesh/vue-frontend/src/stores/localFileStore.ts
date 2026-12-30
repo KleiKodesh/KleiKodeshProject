@@ -747,6 +747,23 @@ export const useLocalFileStore = defineStore('localFile', () => {
   }
 
   /**
+   * A library book that is a file of the user's (BookInfo.sourceFilePath) opens in the file's own viewer. A type the
+   * app has no viewer for (EPUB, Markdown, .text, .wbk, .xhtml) goes to FastDocView: its page says so, and its toolbar offers the default program.
+   */
+  function showBookFile(tabId: string, filePath: string, title: string) {
+    const ext = filePath.substring(filePath.lastIndexOf('.')).toLowerCase()
+    const route = ext === '.pdf' ? '/pdf-view' : ext === '.htm' || ext === '.html' ? '/html-view' : '/fast-doc-view'
+    // Nothing of a document the tab showed before the book stays on it (the catalog's own patch leaves its file fields).
+    releaseTabFile(tabId)
+    tabStore.turnBookIntoFile(tabId, {
+      ...NO_FILE, isOtzariaAddin: false,
+      pdfInitialOutlineTarget: undefined, pdfInitialPage: undefined, pdfInitialSearch: undefined, fastDocViewInitialHit: undefined,
+      route, title, localFilePath: filePath, localFileName: filePath.substring(filePath.search(/[^\\/]*$/)),
+    })
+    void restoreTab(tabId, true)
+  }
+
+  /**
    * Opens a document from the recently opened history.
    * Re-registers the virtual host for PDF/HTML files (the previous session's URL is gone),
    * re-downloads HebrewBooks PDFs if needed, and navigates the active tab
@@ -808,7 +825,8 @@ export const useLocalFileStore = defineStore('localFile', () => {
       const ext = localFilePath.substring(localFilePath.lastIndexOf('.')).toLowerCase()
       // Resume where the reader stopped, as a book's row does.
       const openFilePlace = tabStore.locationPatch(entry.id)?.openFilePlace
-      if (opensInFastDocView(localFilePath)) {
+      // A type with no viewer was left on FastDocView's page, which says so (showBookFile).
+      if (route === '/fast-doc-view' || opensInFastDocView(localFilePath)) {
         placeTab({ route: '/fast-doc-view', title, localFileName: entry.localFileName ?? title, localFilePath, openFilePlace })
         return
       }
@@ -855,6 +873,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
     releaseTabFile,
     openHbBook,
     restoreTab,
+    showBookFile,
     openFromHistory,
   }
 })

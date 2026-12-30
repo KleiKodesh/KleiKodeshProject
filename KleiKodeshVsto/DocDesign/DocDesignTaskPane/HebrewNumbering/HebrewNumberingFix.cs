@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace DocDesignTaskPane.HebrewNumbering
 {
     /// <summary>
-    /// Loads native\hebnum.dll into Word's process and passes it the user's Hebrew numbering settings.
+    /// Loads the hebnum patch (native\hebnum.c) into Word's process and passes it the user's Hebrew numbering settings.
     /// The DLL patches Office's number-to-text function (MSO!MsoCchFormatLongNfc) in memory only, so Word's
     /// Hebrew formats (\* hebrew1, \* hebrew2, Hebrew footnote and page numbers) keep working past 392
     /// and follow the chosen style. Nothing on disk or in the documents changes; it runs on Word's own
@@ -14,8 +14,6 @@ namespace DocDesignTaskPane.HebrewNumbering
     /// </summary>
     public static class HebrewNumberingFix
     {
-        public const string DllName = "hebnum.dll";
-
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
         delegate int HebnumConfigureFn(int enabled, int marks, int footnoteMarksNone, int taboo, int thousands, int alphabetic);
         static HebnumConfigureFn HebnumConfigure;
@@ -32,7 +30,7 @@ namespace DocDesignTaskPane.HebrewNumbering
             {
                 if (!_loaded)
                 {
-                    HebnumConfigure = NativeDll.Load<HebnumConfigureFn>(DllName, "HebnumConfigure");
+                    HebnumConfigure = NativeDll.Load<HebnumConfigureFn>("HebnumConfigure");
                     if (HebnumConfigure == null) return;
                     _loaded = true;
                 }
