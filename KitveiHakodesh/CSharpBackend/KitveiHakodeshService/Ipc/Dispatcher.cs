@@ -2239,6 +2239,13 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.RemoveFolderAsync(a.Folder ?? "")));
                 }
 
+                // Deletes a place's indexes and builds them again from nothing ("" or what went wrong, one line per index).
+                case "userSpaceFolderIndexReset":
+                {
+                    var a = MsgPack.De<UserSpaceFolderIndexFolderArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(await userSpaceFolderIndexes.ResetLocationAsync(a.Location ?? "")));
+                }
+
                 // Pauses or resumes a folder's index (kept across restarts): a pause stops its pass and PDF reading, a resume goes on.
                 case "userSpaceFolderIndexSetPaused":
                 {

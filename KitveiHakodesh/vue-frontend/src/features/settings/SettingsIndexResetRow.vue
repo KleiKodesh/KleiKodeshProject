@@ -8,6 +8,8 @@ import { ref } from 'vue'
 import { IconChevronLeft20Regular } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import { showToast } from '@/composables/useToast'
+import { logError } from '@/utils/errorLog'
+import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
   label: string
@@ -17,11 +19,18 @@ const props = defineProps<{
   action: () => Promise<void> | void
 }>()
 
+const { t } = useI18n()
 const confirming = ref(false)
 
 async function run() {
   confirming.value = false
-  await props.action()
+  try {
+    await props.action()
+  } catch (e) {
+    logError(`settings: ${props.label}`, e)
+    showToast(t('settings.reset.indexFailed'), { variant: 'error' })
+    return
+  }
   showToast(props.successMessage, { variant: 'success' })
 }
 </script>

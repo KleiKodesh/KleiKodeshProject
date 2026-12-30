@@ -3,6 +3,7 @@ import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { ref, computed, reactive } from 'vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import SettingsIndexResetRow from './SettingsIndexResetRow.vue'
+import SettingsFolderIndexResetRows from './SettingsFolderIndexResetRows.vue'
 import LoadingAnimation from '@/components/LoadingAnimation.vue'
 import { useSettings } from './useSettingsPage'
 import { resetting, resetEverything } from './appResetState'
@@ -62,12 +63,14 @@ function confirmResetSettings() {
 const resetChoices = reactive<AppResetChoices>({
   deleteNotes: false,
   removeLibraries: false,
+  deleteIndexes: false,
   defaultIndexFolder: false,
 })
 
 function confirmResetAll() {
   resetChoices.deleteNotes = false
   resetChoices.removeLibraries = false
+  resetChoices.deleteIndexes = false
   resetChoices.defaultIndexFolder = false
   confirmAction({
     label: RESET_ALL_LABEL.value,
@@ -129,6 +132,7 @@ const hostWindow = useHostWindow()
         :success-message="$t('settings.reset.filesDone')"
         :action="resetDocumentLocatorIndex"
       />
+      <SettingsFolderIndexResetRows />
     </div>
   </div>
 
@@ -143,6 +147,7 @@ const hostWindow = useHostWindow()
     <div v-if="pendingConfirm.withResetChoices" class="reset-choices">
       <label><input v-model="resetChoices.deleteNotes" type="checkbox" /> {{ $t('settings.reset.alsoNotes') }}</label>
       <label><input v-model="resetChoices.removeLibraries" type="checkbox" /> {{ $t('settings.reset.alsoLibraries') }}</label>
+      <label><input v-model="resetChoices.deleteIndexes" type="checkbox" /> {{ $t('settings.reset.alsoIndexes') }}</label>
       <label><input v-model="resetChoices.defaultIndexFolder" type="checkbox" /> {{ $t('settings.reset.alsoIndexFolder') }}</label>
     </div>
   </ConfirmDialog>

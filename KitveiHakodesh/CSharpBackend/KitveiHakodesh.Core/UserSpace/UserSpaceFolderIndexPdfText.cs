@@ -45,7 +45,17 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
 
     private readonly BlockingCollection<(UserSpaceFolderIndexEntry Entry, string Path)> _queue = new();
     /// <summary>Paths queued or being extracted (a pass may report a waiting PDF again).</summary>
-    private readonly ConcurrentDictionary<string, byte> _queued = new(StringComparer.OrdinalIgnoreCase);
+    // by index too: a reset or moved index is a new entry, and its PDFs must not count as queued because the old entry's still are
+    private readonly ConcurrentDictionary<(UserSpaceFolderIndexEntry Entry, string Path), byte> _queued = new(QueuedComparer.Instance);
+
+    private sealed class QueuedComparer : IEqualityComparer<(UserSpaceFolderIndexEntry Entry, string Path)>
+    {
+        public static readonly QueuedComparer Instance = new();
+        public bool Equals((UserSpaceFolderIndexEntry Entry, string Path) a, (UserSpaceFolderIndexEntry Entry, string Path) b) =>
+            ReferenceEquals(a.Entry, b.Entry) && string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode((UserSpaceFolderIndexEntry Entry, string Path) key) =>
+            HashCode.Combine(key.Entry, StringComparer.OrdinalIgnoreCase.GetHashCode(key.Path));
+    }
     /// <summary>PDFs of each index queued or being extracted: the last one done merges the index.</summary>
     private readonly ConcurrentDictionary<UserSpaceFolderIndexEntry, int> _pendingPerEntry = new();
     /// <summary>Indexes whose pass runs now (it holds their write gate): their batches wait instead of blocking this thread on the gate.</summary>
@@ -113,7 +123,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
     {
         if (entry.IsRemoved || Volatile.Read(ref _disposed) == 1) return false;
         StartThread();
-        if (!_queued.TryAdd(path, 0)) return true;
+        if (!_queued.TryAdd((entry, path), 0)) return true;
         _pendingPerEntry.AddOrUpdate(entry, 1, (_, n) => n + 1);
         try { _queue.Add((entry, path)); }
         catch (InvalidOperationException) { return false; }   // shutting down
@@ -265,7 +275,7 @@ internal sealed class UserSpaceFolderIndexPdfText : IDisposable
             Interlocked.Increment(ref _finishing);   // still busy through the merge below
             try
             {
-                if (!ReferenceEquals(read.Path, PassEndMarker)) _queued.TryRemove(read.Path, out _);
+                if (!ReferenceEquals(read.Path, PassEndMarker)) _queued.TryRemove((read.Entry, read.Path), out _);
                 if (_pendingPerEntry.AddOrUpdate(entry, 0, (_, n) => n - 1) <= 0)
                 {
                     _pendingPerEntry.TryRemove(entry, out _);

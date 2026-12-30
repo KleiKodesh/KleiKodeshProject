@@ -591,7 +591,9 @@ export interface AppResetChoices {
   deleteNotes: boolean
   /** Remove the added libraries from the list (their files stay on disk). */
   removeLibraries: boolean
-  /** Put the full-text index back in its default folder beside the app. */
+  /** Delete every search index (library, catalog, files, UserSpace, HebrewBooks) and build it again. */
+  deleteIndexes: boolean
+  /** Put the search indexes back in their default folder beside the app. */
   defaultIndexFolder: boolean
 }
 
@@ -625,12 +627,26 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
   // The catalog TOC index is reset the same way in both modes now that the hosted app has its
   // own handler for it. It used to be an unguarded serviceCall sitting above this branch, on
   // the claim that "serviceCall reaches the service in both modes" — it does not: serviceClient
+  if (choices.defaultIndexFolder) {
+    for (const location of ['userSpace', 'hebrewBooks'] as const) {
+      // No timeout: a move to another drive takes long, and the service restart below would cut it off for good
+      const moved = await folderIndexSetLocation(location, '').catch(logged('bridge: folderIndexSetLocation', null))
+      if (moved?.moveError) console.error(`[bridge] reset: moving the ${location} indexes:`, moved.moveError)
+    }
+  }
   // discovers the service through the DEV SERVER's /khs-endpoint route, which does not exist in
   // the hosted app. Discovery then retries the full 82 attempts before giving up (backoff caps
   // at 1s, so ~77s), and postRpc re-enters discovery on each of its own 6 attempts — minutes,
   // not seconds. As the first awaited step here, that one line stalled the entire reset and
   // then failed, with nothing shown — the "reset does nothing" report.
-  await withTimeout(resetCatalogTocIndex(), RESET_STEP_TIMEOUT_MS)
+  if (choices.deleteIndexes) {
+    await withTimeout(resetCatalogTocIndex(), RESET_STEP_TIMEOUT_MS)
+    for (const location of ['userSpace', 'hebrewBooks'] as const) {
+      // No timeout: it returns once the old indexes are deleted, which the service restart below must not cut off
+      const error = await folderIndexReset(location).catch(logged('bridge: folderIndexReset', null))
+      if (error) console.error(`[bridge] reset: the ${location} indexes:`, error)
+    }
+  }
 
   if (typeof window.__webviewAction !== 'function') {
     // Dev: the C# host doesn't exist, so reset the indexes through the service, then reload.
@@ -638,8 +654,10 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
     // and the whole kitvei-hakodesh.* localStorage namespace before calling this. A raw
     // localStorage.clear() used to sit here, which both duplicated that work and reached
     // outside the app's namespace.
-    await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
-    await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
+    if (choices.deleteIndexes) {
+      await serviceCall('ftsResetIndex').catch(logged('bridge: serviceCall'))
+      await serviceCall('resetDocumentLocatorIndex').catch(logged('bridge: serviceCall'))
+    }
     // The excluded folders live in a file beside the file index, which no index wipe touches.
     // Before clearSeforimDbPath: that call restarts the service.
     await setExcludedFolders([]).catch(logged('bridge: setExcludedFolders'))
@@ -678,8 +696,10 @@ export async function resetHostApp(choices: AppResetChoices): Promise<void> {
   // can observe a half-wiped state. Do not add a fourth step here assuming a shared queue.
   // The service owns every index and data setting in both runtimes; only the host-side
   // window and theme settings are still the WebView2 host's to reset.
-  await withTimeout(serviceCall('ftsResetIndex'), RESET_STEP_TIMEOUT_MS)
-  await withTimeout(serviceCall('resetDocumentLocatorIndex'), RESET_STEP_TIMEOUT_MS)
+  if (choices.deleteIndexes) {
+    await withTimeout(serviceCall('ftsResetIndex'), RESET_STEP_TIMEOUT_MS)
+    await withTimeout(serviceCall('resetDocumentLocatorIndex'), RESET_STEP_TIMEOUT_MS)
+  }
   // The excluded folders live in a file beside the file index, which no index wipe touches.
   // Before clearSeforimDbPath: that call restarts the service.
   await withTimeout(setExcludedFolders([]), RESET_STEP_TIMEOUT_MS)
@@ -1094,6 +1114,11 @@ export async function folderIndexUnsearchableFiles(folder: string): Promise<{ no
 }
 
 /** Status snapshots while any index is queued or building; ends on its own. Abort `signal` to stop listening. */
+/** Deletes the place's indexes and builds them again in the background; '' or what went wrong, one line per index. */
+export async function folderIndexReset(location: FolderIndexLocationKind): Promise<string> {
+  return serviceCall('userSpaceFolderIndexReset', { location })
+}
+
 export function folderIndexStatusStream(signal?: AbortSignal): AsyncGenerator<FolderIndexStatus, void, void> {
   return serviceStream<FolderIndexStatus>('userSpaceFolderIndexStatusStream', {}, signal)
 }
