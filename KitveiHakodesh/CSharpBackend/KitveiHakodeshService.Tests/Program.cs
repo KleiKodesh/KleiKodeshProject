@@ -240,6 +240,9 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
         ("ש״ע", "שולחן ערוך"),
         ("ש''ע", "שולחן ערוך"),
         ("קיצור ש''ע ילקוט יוסף", "קיצור שולחן ערוך ילקוט יוסף"),   // an unquoted key stays literal at index time (yalkut yosef is not yalkut shimoni)
+        ("תהלים ע\"ז", "תהלים עז"),                 // indexed as written; a query finds the tractate too (below)
+        ("מגדל עז", "מגדל עז"),                      // unquoted: the word itself
+        ("פרק ע\"ז", "פרק עז"),                     // after a counter word: 77
         ("שלחן", "שולחן"),
         ("פירוש שו\"ע אבן העזר", "פירוש שולחן ערוך אבן העזר"),
         ("הלכות שו\"ע החדשות", "הלכות שולחן ערוך החדשות"),
@@ -258,6 +261,10 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
         else Fail($"analyzer: \"{input}\" → \"{actual}\", expected \"{expected}\"");
     }
     Console.WriteLine($"analyzer spec table: {ok}/{cases.Length} OK");
+
+    foreach (string typed in new[] { "ע\"ז", "ע״ז", "עז" })
+        if (!CatalogTocTextRules.TokenizeQuery(typed).Single().Alternatives.Any(a => a.SequenceEqual(new[] { "עבודה", "זרה" })))
+            Fail($"query: \"{typed}\" does not find Avodah Zarah");
 }
 
 // ── 2. Rebuild trigger: the DB stamp detects real changes, ignores false ones ────
