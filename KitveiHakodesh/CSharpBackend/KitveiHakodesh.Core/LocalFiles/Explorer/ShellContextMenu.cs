@@ -248,8 +248,9 @@ public sealed unsafe class ShellContextMenu : IDisposable
         return clean.ToString().Trim();
     }
 
-    /// <summary>Runs a command. It may show a window of its own and return only when that closes.</summary>
-    public void Invoke(int id, nint ownerWindow)
+    /// <summary>Runs a command. It may show a window of its own and return only when that closes. <paramref name="shift"/>: as with Shift
+    /// held - "delete" then deletes for good, after Windows' own question.</summary>
+    public void Invoke(int id, nint ownerWindow, bool shift = false)
     {
         if (id < FirstId || id > LastId) throw new ArgumentOutOfRangeException(nameof(id));
         fixed (char* directory = _folder)
@@ -257,7 +258,7 @@ public sealed unsafe class ShellContextMenu : IDisposable
             var info = new InvokeInfo
             {
                 Size = (uint)sizeof(InvokeInfo),
-                Mask = 0x4000,   // CMIC_MASK_UNICODE
+                Mask = 0x4000u | (shift ? 0x10000000u : 0),   // CMIC_MASK_UNICODE, CMIC_MASK_SHIFT_DOWN
                 Hwnd = ownerWindow,
                 Verb = (nint)(id - FirstId),
                 VerbW = (nint)(id - FirstId),

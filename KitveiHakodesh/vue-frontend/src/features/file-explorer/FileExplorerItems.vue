@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import { IconChevronDown16Regular, IconChevronUp16Regular } from '@iconify-prerendered/vue-fluent'
+import { useEventListener } from '@vueuse/core'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import type { FileExplorerView } from '@/stores/settingsStore'
 import FileExplorerIcon from './FileExplorerIcon.vue'
@@ -32,6 +34,8 @@ const emit = defineEmits<{
   sort: [SortColumn]
   rename: [ExplorerItem, string]
   renameEnd: []
+  boxStart: [boolean]
+  box: [number[]]
   dragItem: [number, DragEvent]
   dropOn: [string, DragEvent]
 }>()
@@ -62,10 +66,87 @@ let resting: ReturnType<typeof setTimeout> | undefined
 const stopResting = () => clearTimeout(resting)
 function startResting(index: number, event: MouseEvent) {
   stopResting()
-  if (event.buttons || event.ctrlKey || event.shiftKey) return
+  if (from || event.buttons || event.ctrlKey || event.shiftKey) return
   resting = setTimeout(() => emit('rest', index), REST_MS)
 }
 onBeforeUnmount(stopResting)
+
+// ── A box dragged from an empty place (in details also from the other columns) selects what it covers, as in Explorer ──
+const DRAG_PX = 4
+type Place = { line: number; column: number }
+let from: { place: Place; x: number; y: number; scrollTop: number; add: boolean } | null = null
+let pointer = { x: 0, y: 0 }
+let scrolling: number | undefined
+const boxStyle = ref<Record<string, string> | null>(null)
+const hostWindow = useHostWindow()
+
+/** The line and column under a point: beyond the last ones when it is past them. */
+function placeAt(x: number, y: number): Place {
+  let line = lines.value
+  for (const el of box.value!.querySelectorAll<HTMLElement>('.line')) {
+    if (y < el.getBoundingClientRect().bottom) { line = Number(el.dataset.line); break }
+  }
+  if (props.view === 'details') return { line, column: 0 }
+  const area = box.value!.getBoundingClientRect()
+  const rtl = hostWindow.getComputedStyle(box.value!).direction === 'rtl'
+  return { line, column: Math.floor(((rtl ? area.right - x : x - area.left) - 12) / CELLS[props.view].width) }
+}
+function startBox(event: PointerEvent) {
+  const target = event.target as Element
+  if (event.button !== 0 || event.pointerType === 'touch' || target.closest('.name, .header, input') || !target.closest('.rows')) return
+  if (props.view !== 'details' && target.closest('[data-explorer-item]')) return
+  const viewport = scroller.value?.scrollerElement
+  // The scrollbar is not an empty place.
+  if (!viewport?.contains(target)) return
+  from = { place: placeAt(event.clientX, event.clientY), x: event.clientX, y: event.clientY, scrollTop: viewport.scrollTop, add: event.ctrlKey }
+}
+function drawBox() {
+  const viewport = scroller.value?.scrollerElement
+  if (!from || !viewport) return
+  const area = viewport.getBoundingClientRect()
+  const startY = from.y - (viewport.scrollTop - from.scrollTop)
+  const top = Math.max(area.top, Math.min(startY, pointer.y)), bottom = Math.min(area.bottom, Math.max(startY, pointer.y))
+  const left = Math.max(area.left, Math.min(from.x, pointer.x)), right = Math.min(area.right, Math.max(from.x, pointer.x))
+  boxStyle.value = { top: `${top}px`, left: `${left}px`, width: `${right - left}px`, height: `${Math.max(0, bottom - top)}px` }
+  const to = placeAt(pointer.x, Math.max(area.top, Math.min(area.bottom - 1, pointer.y)))
+  const covered: number[] = []
+  const firstColumn = Math.max(0, Math.min(from.place.column, to.column)), lastColumn = Math.min(columns.value - 1, Math.max(from.place.column, to.column))
+  for (let line = Math.min(from.place.line, to.line); line <= Math.min(lines.value - 1, Math.max(from.place.line, to.line)); line++)
+    for (let column = firstColumn; column <= lastColumn; column++) if (line * columns.value + column < props.items.length) covered.push(line * columns.value + column)
+  emit('box', covered)
+}
+/** Past the top or bottom edge the list scrolls on, the box with it. */
+function scrollOn() {
+  const viewport = scroller.value?.scrollerElement
+  if (!from || !boxStyle.value || !viewport) { scrolling = undefined; return }
+  const area = viewport.getBoundingClientRect()
+  const past = pointer.y < area.top ? pointer.y - area.top : pointer.y > area.bottom ? pointer.y - area.bottom : 0
+  if (past) { viewport.scrollTop += Math.max(-40, Math.min(40, past / 2)); drawBox() }
+  scrolling = hostWindow.requestAnimationFrame(scrollOn)
+}
+useEventListener(hostWindow, 'pointermove', (event: PointerEvent) => {
+  if (!from) return
+  if (!event.buttons) return endBox()
+  pointer = { x: event.clientX, y: event.clientY }
+  if (!boxStyle.value) {
+    if (Math.abs(event.clientX - from.x) < DRAG_PX && Math.abs(event.clientY - from.y) < DRAG_PX) return
+    stopResting()
+    emit('boxStart', from.add)
+    scrolling = hostWindow.requestAnimationFrame(scrollOn)
+  }
+  drawBox()
+})
+function endBox() {
+  const drew = !!boxStyle.value
+  from = null
+  boxStyle.value = null
+  if (scrolling !== undefined) hostWindow.cancelAnimationFrame(scrolling)
+  scrolling = undefined
+  // The click that follows the release is the box's end, not a press on an item.
+  if (drew) hostWindow.addEventListener('click', (event) => event.stopPropagation(), { capture: true, once: true, signal: AbortSignal.timeout(50) })
+}
+useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => { if (from) endBox() })
+onBeforeUnmount(() => { if (from) endBox() })
 
 // ── Renaming in place ──
 const field = ref<HTMLInputElement | null>(null)
@@ -88,6 +169,8 @@ function endRename(item: ExplorerItem, keep: boolean) {
   if (keep && name && name !== item.name) emit('rename', item, name)
   emit('renameEnd')
 }
+
+const canDrag = (item: ExplorerItem) => props.renaming !== item.path && !!item.modifiedMs
 
 // ── Dropping on a folder ──
 const over = ref<string | null>(null)
@@ -118,7 +201,8 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="box" class="items" :class="view">
+  <div ref="box" class="items" :class="view" @pointerdown="startBox">
+    <div v-if="boxStyle" class="select-box" :style="boxStyle" />
     <div v-if="view === 'details'" class="columns header">
       <button v-for="column in SORT_COLUMNS" :key="column" class="heading" :class="column" @click="emit('sort', column)">
         <span>{{ $t(`fileExplorer.${column}`) }}</span>
@@ -127,7 +211,7 @@ defineExpose({
     </div>
     <WindowedScroller v-if="width" ref="scroller" :key="`${listKey}|${view}|${columns}`" :count="lines" class="rows">
       <template #row="{ index: line }">
-        <div class="line">
+        <div class="line" :data-line="line">
           <div
             v-for="(item, offset) in lineItems(line)"
             :key="item.path"
@@ -136,7 +220,7 @@ defineExpose({
             :style="view === 'details' ? undefined : { width: `${CELLS[view].width}px` }"
             :title="item.name"
             data-explorer-item
-            :draggable="renaming !== item.path && !!item.modifiedMs"
+            :draggable="view !== 'details' && canDrag(item)"
             @click="renaming === item.path || emit('press', line * columns + offset, $event)"
             @auxclick.middle="emit('newTab', line * columns + offset)"
             @contextmenu.prevent.stop="stopResting(); emit('menu', line * columns + offset, $event)"
@@ -147,7 +231,7 @@ defineExpose({
             @dragleave="over = null"
             @drop="drop(item, $event)"
           >
-            <span class="name">
+            <span class="name" :draggable="view === 'details' && canDrag(item)">
               <FileExplorerIcon :path="item.path" :is-folder="item.isFolder" :size="icon" />
               <input
                 v-if="renaming === item.path"
@@ -217,6 +301,13 @@ defineExpose({
 }
 .heading:hover {
   background: var(--hover-bg);
+}
+.select-box {
+  position: fixed;
+  z-index: 2;
+  pointer-events: none;
+  border: 1px solid var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
 }
 .line {
   display: flex;

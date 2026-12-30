@@ -55,17 +55,20 @@ const { selected, selectedItems, active } = selection
 watch(path, () => { types.value = []; selection.none(); renaming.value = null; query.value = '' })
 
 // ── The folder is watched: a change made anywhere shows here ─────────────────
-let gone = false
-onBeforeUnmount(() => { gone = true })
+let watching = new AbortController()
+onBeforeUnmount(() => watching.abort())
 watch(path, async (folder) => {
+  watching.abort()
+  const { signal } = (watching = new AbortController())
   if (!folder) return
-  const here = () => !gone && path.value === folder
+  const here = () => !signal.aborted
   for (let version = 0; here(); ) {
     try {
-      const now = await explorerWatch(folder, version)
+      const now = await explorerWatch(folder, version, signal)
       if (here() && version && now !== version) await refresh()
       version = now
     } catch (err) {
+      if (!here()) return
       console.error('[file explorer] watching failed', folder, err)
       await new Promise((done) => setTimeout(done, 5000))
     }
@@ -95,6 +98,13 @@ function press(index: number, event: MouseEvent) {
   selection.only(index)
   openItem(shown.value[index]!)
 }
+// A box dragged over the items: Ctrl adds to what was chosen before it.
+let beforeBox: ReadonlySet<string> = new Set()
+function startBox(add: boolean) {
+  focusList()
+  beforeBox = add ? selected.value : new Set()
+  selection.box([], beforeBox)
+}
 function rest(index: number) {
   // Several chosen by hand are not lost to a resting pointer.
   if (selected.value.size <= 1 && !renaming.value && !menu.value?.isOpen()) selection.only(index)
@@ -103,25 +113,26 @@ function rest(index: number) {
 // ── Commands ─────────────────────────────────────────────────────────────────
 const inFolder = computed(() => !!path.value && !error.value && !searching.value)
 const renaming = ref<string | null>(null)
-const deleting = ref<{ folder: string; paths: string[] } | null>(null)
+const deleting = ref<{ folder: string; paths: string[]; forGood: boolean } | null>(null)
 
-async function verb(name: string, folder: string, paths: string[]) {
+async function verb(name: string, folder: string, paths: string[], shift = false) {
   try {
-    if (!(await explorerVerb(folder || THIS_PC, paths, name))) showToast(t('fileExplorer.notOffered'))
+    if (!(await explorerVerb(folder || THIS_PC, paths, name, shift))) showToast(t('fileExplorer.notOffered'))
   } catch (err) { reportFailure(err) }
 }
-async function askDelete(folder: string, paths: string[], known: ExplorerItem[]) {
+/** To the Recycle Bin, or `forGood` (Shift+Delete), which Windows itself asks about. */
+async function askDelete(folder: string, paths: string[], known: ExplorerItem[], forGood = false) {
   if (!paths.length) return
   try {
     // Files the page does not show would go with their folder: said first.
-    if (known.some((item) => item.isFolder) && (await explorerHoldsOther(paths)) !== 'no') { deleting.value = { folder, paths }; return }
+    if (known.some((item) => item.isFolder) && (await explorerHoldsOther(paths)) !== 'no') { deleting.value = { folder, paths, forGood }; return }
   } catch (err) { return reportFailure(err) }
-  await verb('delete', folder, paths)
+  await verb('delete', folder, paths, forGood)
 }
 function confirmDelete() {
   const what = deleting.value
   deleting.value = null
-  if (what) void verb('delete', what.folder, what.paths)
+  if (what) void verb('delete', what.folder, what.paths, what.forGood)
   focusList()
 }
 function run(command: FileCommand) {
@@ -306,7 +317,8 @@ function keyAction(event: KeyboardEvent): boolean {
   if (steps[code] !== undefined) { if (shown.value.length) move(steps[code]!, event); return true }
   if (code === 'Enter' && at >= 0) openItem(shown.value[at]!)
   else if (code === 'F2') run('rename')
-  else if (code === 'Delete' && !event.shiftKey) run('delete')
+  else if (code === 'Delete' && event.shiftKey) { if (inFolder.value) void askDelete(path.value, selectedItems.value.map((item) => item.path), selectedItems.value, true) }
+  else if (code === 'Delete') run('delete')
   else if (code === 'Backspace' && canBack.value) void back()
   else if (code === 'Escape' && selected.value.size) selection.none()
   else return false
@@ -407,6 +419,8 @@ useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => (dragging.val
           @sort="sort"
           @rename="rename"
           @rename-end="endRename"
+          @box-start="startBox"
+          @box="selection.box($event, beforeBox)"
           @drag-item="dragItem"
           @drop-on="dropOn"
         />

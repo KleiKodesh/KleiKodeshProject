@@ -18,7 +18,7 @@ public sealed class ExplorerAction
     /// <summary>The verb, or the new name.</summary>
     public string Text = "";
     public int MenuId, Id;
-    /// <summary>transfer: copy. menuOpen: with Shift.</summary>
+    /// <summary>transfer: copy. menuOpen, verb: with Shift.</summary>
     public bool Flag;
 }
 
@@ -73,7 +73,7 @@ public static class ExplorerActions
                 var open = await Open(a.Folder, a.Paths, false).ConfigureAwait(false);
                 var item = open.Menu.Items.FirstOrDefault(i => string.Equals(i.Verb, a.Text, StringComparison.OrdinalIgnoreCase));
                 if (item == null || item.Disabled || item.Id == 0) return new ExplorerAnswer { Text = "noCommand" };
-                await Run(open, item.Id, owner).ConfigureAwait(false);
+                await Run(open, item.Id, owner, a.Flag).ConfigureAwait(false);
                 return new ExplorerAnswer { Ok = true };
             }
             case "rename": return new ExplorerAnswer { Ok = await Files.Run(() => ExplorerFileOperations.Rename(a.Paths[0], a.Text, owner), Timeout.Infinite).ConfigureAwait(false) };
@@ -115,10 +115,10 @@ public static class ExplorerActions
         return open;
     }
 
-    private static async Task Run(OpenMenu open, int id, nint owner)
+    private static async Task Run(OpenMenu open, int id, nint owner, bool shift = false)
     {
         lock (Menus) open.Running++;
-        try { await open.Thread.Run(() => { open.Menu.Invoke(id, owner); return 0; }, Timeout.Infinite).ConfigureAwait(false); }
+        try { await open.Thread.Run(() => { open.Menu.Invoke(id, owner, shift); return 0; }, Timeout.Infinite).ConfigureAwait(false); }
         finally { lock (Menus) open.Running--; }
     }
 }

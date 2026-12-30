@@ -74,6 +74,12 @@ export function useExplorerSelection(items: Ref<ExplorerItem[]>) {
     selected.value = new Set()
     activePath.value = anchor = null
   }
+  /** The items a dragged box covers, with those chosen before it when Ctrl is held. */
+  function box(indexes: number[], before: ReadonlySet<string>) {
+    const paths = indexes.map((index) => items.value[index]?.path).filter((path): path is string => path !== undefined)
+    selected.value = new Set([...before, ...paths])
+    if (paths.length) activePath.value = anchor = paths[paths.length - 1]!
+  }
   const all = () => { selected.value = new Set(items.value.map((item) => item.path)) }
   const invert = () => { selected.value = new Set(items.value.filter((item) => !selected.value.has(item.path)).map((item) => item.path)) }
 
@@ -88,5 +94,5 @@ export function useExplorerSelection(items: Ref<ExplorerItem[]>) {
   }, { flush: 'sync' })
 
   const selectedItems = computed(() => (selected.value.size ? items.value.filter((item) => selected.value.has(item.path)) : []))
-  return { selected, selectedItems, active, only, toggle, rangeTo, none, all, invert }
+  return { selected, selectedItems, active, only, toggle, rangeTo, none, box, all, invert }
 }

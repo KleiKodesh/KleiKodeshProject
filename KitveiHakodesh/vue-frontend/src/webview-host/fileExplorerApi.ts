@@ -65,19 +65,22 @@ export interface ShellMenuItem {
 interface Answer { ok: boolean; text?: string | null; menuId: number; version: number; items: ShellMenuItem[] }
 interface Asked { kind: string; folder?: string; paths?: string[]; text?: string; menuId?: number; id?: number; flag?: boolean }
 
-const act = (asked: Asked) => desktopOp<Answer>('explorerDo', { folder: '', paths: [], text: '', menuId: 0, id: 0, flag: false, ...asked })
+const act = (asked: Asked, signal?: AbortSignal) => desktopOp<Answer>('explorerDo', { folder: '', paths: [], text: '', menuId: 0, id: 0, flag: false, ...asked }, signal, { background: asked.kind === 'watch' })
 
 /** The Windows menu of the items (all in `folder`), or, with none, of the folder's empty space. */
 export const explorerMenu = (folder: string, paths: string[], extended = false) => act({ kind: 'menuOpen', folder, paths, flag: extended })
 export const explorerSubmenu = async (menuId: number, submenuKey: number) => (await act({ kind: 'menuSub', menuId, id: submenuKey })).items ?? []
 export const explorerRunMenu = (menuId: number, id: number) => act({ kind: 'menuRun', menuId, id })
 /** Runs a Windows command by its name; false when Windows does not offer it here. */
-export const explorerVerb = async (folder: string, paths: string[], verb: string) => (await act({ kind: 'verb', folder, paths, text: verb })).ok
+export const explorerVerb = async (folder: string, paths: string[], verb: string, shift = false) => (await act({ kind: 'verb', folder, paths, text: verb, flag: shift })).ok
 export const explorerRename = async (path: string, newName: string) => (await act({ kind: 'rename', paths: [path], text: newName })).ok
 /** The new folder's path; null when it was not made. */
 export const explorerNewFolder = async (folder: string, name: string) => (await act({ kind: 'newFolder', folder, text: name })).text ?? null
 export const explorerTransfer = async (paths: string[], folder: string, copy: boolean) => (await act({ kind: 'transfer', folder, paths, flag: copy })).ok
 /** A folder among these holds files the page does not show. */
 export const explorerHoldsOther = async (paths: string[]) => (await act({ kind: 'holdsOther', paths })).text as 'yes' | 'no' | 'unknown'
-/** The folder's version: at once when it is not `known`, else after a change or 20 seconds. */
-export const explorerWatch = async (folder: string, known: number) => (await act({ kind: 'watch', folder, id: known })).version
+/**
+ * The folder's version: at once when it is not `known`, else after a change or 20 seconds. `signal` when the folder is left: a waiting
+ * question holds one of the browser's few connections, and those of folders left behind held up every other request.
+ */
+export const explorerWatch = async (folder: string, known: number, signal: AbortSignal) => (await act({ kind: 'watch', folder, id: known }, signal)).version

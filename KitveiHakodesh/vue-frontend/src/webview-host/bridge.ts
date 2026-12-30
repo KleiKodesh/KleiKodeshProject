@@ -9,7 +9,7 @@
 import { openServiceSetupFailure, type OpenServiceSetupResult } from './openServiceSetupResult'
 import { hasHostBridge, emitWebviewEvent } from './seforimDb'
 import { opensInFastDocView } from '@/utils/fastDocViewFiles'
-import { serviceCall, serviceCallVoid, serviceStream } from './serviceClient'
+import { serviceCall, serviceCallVoid, serviceStream, type ServiceCallOptions } from './serviceClient'
 import { ServiceUnavailableError, isPersistentReason } from './serviceAvailability'
 import { showToast } from '@/composables/useToast'
 import { hostDiagLog } from './hostDiagLog'
@@ -72,8 +72,8 @@ function action<T>(name: string, args?: object): Promise<T> {
  * dev browser the KitveiHakodesh service (running as the user) does. Same op name and args on
  * both sides, so callers never branch on the mode.
  */
-export function desktopOp<T>(name: string, args: object = {}): Promise<T> {
-  return typeof window.__webviewAction === 'function' ? action<T>(name, args) : serviceCall<T>(name, args)
+export function desktopOp<T>(name: string, args: object = {}, signal?: AbortSignal, options?: ServiceCallOptions): Promise<T> {
+  return typeof window.__webviewAction === 'function' ? action<T>(name, args) : serviceCall<T>(name, args, signal, options)
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────

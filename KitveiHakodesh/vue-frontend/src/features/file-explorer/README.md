@@ -11,9 +11,9 @@ Design: `docs/superpowers/specs/2026-12-30-file-explorer-page-design.md` (repo r
 
 **FileExplorerItems.vue** - Explorer's views (details, list, tiles, icons), all on one `WindowedScroller` whose row is a line of items; renaming in place, dragging. **useExplorerItems.ts** - sorting, narrowing to file types, and the selection (by path, so it holds when the folder is read again). One click opens; Ctrl / Shift select; the pointer resting on an item selects it, but not over several chosen by hand (our choice).
 
-**FileExplorerToolbar.vue** - the command bar with the file search; what does not fit goes into "...". **FileExplorerAddressBar.vue** - the top row. **FileExplorerPreview.vue** - the preview pane.
+**FileExplorerToolbar.vue** - the command bar with the file search; what does not fit goes into "...". **FileExplorerAddressBar.vue** - the top row. **FileExplorerPreview.vue** - the preview pane: a PDF's first page, or a document's pages (**FileExplorerDocument.vue**: FastDocView's Pages view, fitted to the pane's width, to look at only).
 
-**useExplorerMenu.ts** - Windows' own menu (Core `ShellContextMenu`) as items of the app's menu. Open, rename, delete and new folder are the page's; the rest run in Windows. Before a delete of a folder that holds files the page does not show, it asks (our addition). Not here yet: undo, Shift+Delete, a selection rectangle, dragging to other programs.
+**useExplorerMenu.ts** - Windows' own menu (Core `ShellContextMenu`) as items of the app's menu. Open, rename, delete and new folder are the page's; the rest run in Windows. Before a delete of a folder that holds files the page does not show, it asks (our addition). Not here yet: undo, dragging to other programs.
 
 **FileExplorerTree.vue**, **useFolderTree.ts** - quick access and the drives as one flat list of rows on `WindowedScroller`; a folder is read when it unfolds.
 

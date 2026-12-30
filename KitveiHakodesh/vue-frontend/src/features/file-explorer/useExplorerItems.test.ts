@@ -27,6 +27,11 @@ it('one, ctrl, shift, all, invert', () => {
   s.invert(); expect(names(s.selectedItems.value)).toBe('a,b')
   s.all(); expect(s.selected.value.size).toBe(4)
 })
+it('a box selects what it covers, over what was chosen before', () => {
+  const s = useExplorerSelection(list())
+  s.box([1, 2, 9], new Set(['D:\\dir'])); expect(names(s.selectedItems.value)).toBe('dir,a,b')
+  s.box([3], new Set()); expect(names(s.selectedItems.value)).toBe('c')
+})
 it('holds when the folder is read again; what is gone or filtered out is not selected', () => {
   const items = list(), s = useExplorerSelection(items)
   s.only(1); s.rangeTo(2)
