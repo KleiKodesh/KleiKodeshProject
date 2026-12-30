@@ -1389,7 +1389,7 @@ public sealed class Dispatcher(
                 case "nakdanWordOptions":
                 {
                     var nakdanArgs = MsgPack.De<NakdanWordOptionsArgs>(req.Args);
-                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset), ct)));
+                    return RpcResponse.Ok(MsgPack.Ser(await Task.Run(() => global::KitveiHakodesh.Core.Nakdan.NakdimonNakdan.WordOptions(nakdanArgs.Context ?? "", nakdanArgs.Offset, nakdanArgs.Length), ct)));
                 }
 
                 // ── Seforim DB — catalog ───────────────────────────────────────

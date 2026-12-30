@@ -45,6 +45,8 @@ SELFTESTS = [
     ('--fastdocview-renumber-selftest', [], 'ALL PASSED'),
     ('--fastdocview-refusal-selftest', [], 'ALL PASSED'),
     ('--fastdocview-stop-selftest', [], 'ALL PASSED'),
+    # The vowelings offered for one word hold that word alone (the Nakdan pane puts them in its place)
+    ('--nakdan-word-selftest', [], 'nakdan word selftest: PASS'),
 ]
 
 
