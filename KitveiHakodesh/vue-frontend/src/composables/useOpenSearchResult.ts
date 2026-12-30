@@ -33,7 +33,9 @@ export function useOpenSearchResult() {
     { targetTabId = paneNavigation.openTargetTabId, opened }: { targetTabId?: string; opened?: (tabId: string) => void } = {},
   ): boolean {
     if (place === 'tab') {
-      opened?.(paneNavigation.openTab(destination).id)
+      // Opened on its own line: `opened?.(...)` without a callback never evaluates its argument.
+      const { id } = paneNavigation.openTab(destination)
+      opened?.(id)
       return true
     }
     // Nothing of the document shown there before stays on the tab. The nonce shows another hit in the same document too.

@@ -95,6 +95,14 @@
       <Link>x86\ftnlay.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Native32\x86\hangwin.dll">
+      <Link>x86\hangwin.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Native32\x86\vjfix.dll">
+      <Link>x86\vjfix.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <None Include="Native32\hook32.h" />
     <None Include="Native32\build32.cmd" />
     <Compile Include="Helpers\RangePageData.cs" />

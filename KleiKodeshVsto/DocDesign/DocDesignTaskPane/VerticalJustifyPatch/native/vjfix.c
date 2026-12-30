@@ -9,11 +9,13 @@
 // Section direction: B (justify info builder, kBSig) calls FsQuerySectionDetails(ctx, nm, out); out+4 = fswdir
 // (4 = RTL). B runs just before E for the same subpage, on the same thread.
 //
-// Patching: the 5 "call K" sites in E and the "call FsQuerySectionDetails" site in B are redirected (rel32) to thunks in
+// 64-bit patching: the 5 "call K" sites in E and the "call FsQuerySectionDetails" site in B are redirected (rel32) to thunks in
 // a block allocated within 2 GB of MSPTS70. Everything is found by unique byte signatures and verified first; on any
 // other build nothing is changed. Office files on disk are never touched.
+// 32-bit: K is called by E only, so FsQuerySectionDetails, E and K are hooked whole (Native32\hook32.h).
 #include <windows.h>
 
+#ifndef _M_IX86
 static const BYTE kESig[] = {   // E prologue (mspts70+0x4861c on 16.0 build traced 2026-12-10)
     0x4c,0x89,0x4c,0x24,0x20,0x89,0x54,0x24,0x10,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,
     0x48,0x8d,0x6c,0x24,0xf1,0x48,0x81,0xec,0x98,0x00,0x00,0x00,0x4c,0x8b,0x7d,0x7f,0x45,0x33,0xed,0x48,0x8b,
@@ -34,7 +36,28 @@ static const BYTE kQsdSig[] = { // FsQuerySectionDetails export (mspts70+0x68f70
 static const DWORD kKSites[] = { 0x223, 0x284, 0x2c4, 0x300, 0x374 };  // "call K" offsets in E
 static const DWORD kQsdSite = 0x35b;                                    // "call FsQuerySectionDetails" offset in B
 
+#else
+#include <intrin.h>
+#include "../../Native32/hook32.h"
+#pragma comment(linker, "/EXPORT:VjFixConfigure=_VjFixConfigure@4")
+#pragma comment(linker, "/EXPORT:VjFixSuppress=_VjFixSuppress@4")
+#pragma comment(linker, "/EXPORT:VjFixRemote=_VjFixRemote@4")
+// 16.0.20625, 16.0.20729 and 16.0.17932 (LTSC 2024). E(ctx, wdir, info, ..) and K(ctx, list, shift, rect*) are __fastcall.
+static const char* const kE32[] = {
+    "55 8b ec 83 ec 50 8b 45 14 53 56 57 33 ff 89 55 ?? 89 38 8b f1 8b 45 10 6a 1e 5a 8b 8e ?? ?? ?? ?? 89 38 8d 45 ?? 50 6a 14",
+    "55 8b ec 83 ec 4c 8b 45 14 53 33 db 89 55 ?? 56 89 18 8b 45 10 57 6a 1e 5a 8b f9 89 18 8d 45 ?? 89 5d ?? 50 6a 14",
+    "55 8b ec 83 ec 54 8b 45 14 53 8b 5d 10 56 57 8b f1 89 55 ?? 33 c9 6a 1e 89 08 8d 45 ?? 5a 50 89 4d ?? 89 0b" };
+static const char kK32[] = "55 8b ec 53 8b da 56 57 8b f9 8b 0b 39 4b 04 75 ?? 6a 1e 5a e8";
+static const char kQsd32[] = "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 56 57 a1";
+typedef int (__stdcall *PFNQSD)(void* ctx, void* nm, int* out);
+typedef int (__fastcall *PFNE)(void* ctx, int wdir, const int* info, void* a4, void* a5, void* a6);
+typedef int (__fastcall *PFNK)(void* ctx, void* list, int shift, int* rect);
+static PFNE g_e; static PFNK g_k; static BYTE *g_lo, *g_hi;   // g_lo..g_hi = MSPTS70
+static __declspec(thread) const int* t_info;                  // E's info while it runs on this thread
+#endif
+#ifndef _M_IX86
 typedef int (*PFNQSD)(void* ctx, void* nm, int* out);
+#endif
 static PFNQSD g_qsd;
 static __declspec(thread) int t_wdir;          // fswdir of the section B last queried on this thread
 static volatile LONG g_on = 1;                 // 0 = pass through (for A/B tests)
@@ -57,11 +80,28 @@ static int __cdecl FixBand(int* rect, const int* sect, int shift) {
     return shift;
 }
 
+#ifdef _M_IX86
+static int __stdcall HookQsd(void* ctx, void* nm, int* out) {
+    BYTE* from = (BYTE*)_ReturnAddress();
+    int r = g_qsd(ctx, nm, out);
+    if (from >= g_lo && from < g_hi) t_wdir = (r == 0 && out) ? out[1] : 0;   // B is the only caller inside MSPTS70
+    return r;
+}
+static int __fastcall HookE(void* ctx, int wdir, const int* info, void* a4, void* a5, void* a6) {
+    const int* before = t_info; t_info = info;
+    int r = g_e(ctx, wdir, info, a4, a5, a6);
+    t_info = before; return r;
+}
+static int __fastcall HookK(void* ctx, void* list, int shift, int* rect) {
+    return g_k(ctx, list, t_info ? FixBand(rect, t_info, shift) : shift, rect);
+}
+#else
 static int __cdecl QsdWrap(void* ctx, void* nm, int* out) {
     int r = g_qsd(ctx, nm, out);
     t_wdir = (r == 0 && out) ? out[1] : 0;
     return r;
 }
+#endif
 
 // on: 0 = off, 1 = fix, -1 = only read. Returns: bit 0 = installed; bit 1 = the on/off switch; bit 2 = suppress;
 // high word = bands mirrored so far.
@@ -76,6 +116,20 @@ __declspec(dllexport) int WINAPI VjFixSuppress(int on) {
 }
 __declspec(dllexport) DWORD WINAPI VjFixRemote(LPVOID p) { return (DWORD)VjFixConfigure((int)(INT_PTR)p); }
 
+#ifdef _M_IX86
+static void Install(void) {
+    HMODULE m = GetModuleHandleW(L"mspts70.dll");   // no LoadLibrary under the loader lock: inert if not loaded yet
+    if (!m) return;
+    BYTE* e = NULL; for (int i = 0; i < 3 && !e; i++) e = FindUnique32(m, kE32[i]);
+    BYTE* k = FindUnique32(m, kK32);
+    BYTE* qsd = (BYTE*)GetProcAddress(m, "?FsQuerySectionDetails@PTLS7@@YGJPAUfscontext@1@PBUfssection@1@PAUfssectiondetails@1@@Z");
+    if (!e || !k || !qsd || !Matches32(qsd, kQsd32)) return;
+    g_lo = (BYTE*)m; g_hi = g_lo + ((IMAGE_NT_HEADERS*)(g_lo + ((IMAGE_DOS_HEADER*)m)->e_lfanew))->OptionalHeader.SizeOfImage;
+    // K last: without it the other two only pass through
+    g_installed = Hook32(qsd, 5, -1, (void*)HookQsd, (void**)&g_qsd) && Hook32(e, 6, -1, (void*)HookE, (void**)&g_e)
+        && Hook32(k, 6, -1, (void*)HookK, (void**)&g_k);
+}
+#else
 static BYTE* FindUnique(HMODULE m, const BYTE* sig, size_t len) {
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)m + ((IMAGE_DOS_HEADER*)m)->e_lfanew);
     IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
@@ -152,6 +206,7 @@ static void Install(void) {
     for (int i = 0; i < 5; i++) PatchCall(e + kKSites[i], kThunk);
     g_installed = 1;
 }
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {
     (void)reserved;
