@@ -83,7 +83,7 @@ internal static class PdfCompressCheck
                     {
                         isDone |= frame.Done;
                         if (frame.Phase != phase) return Task.CompletedTask;
-                        if (phase == "Compressing" && !isGone) Check(Helpers() == 1, "the helper runs, and is seen");
+                        if (phase == "Compressing" && !isGone) { int seen = Helpers(); Check(seen == 1, $"the helper runs, and is seen ({seen})"); }
                         watch.Start();
                         if (isGone) throw new IOException("the page is gone");
                         stop.Cancel();
@@ -94,7 +94,8 @@ internal static class PdfCompressCheck
                 string how = $"{(isGone ? "the page goes away" : "Stop")} while {phase.ToLowerInvariant()}";
                 Check(isStopped && !isDone, $"{how}: ended before the result, {watch.ElapsedMilliseconds} ms");
                 Check(Temps(dir).Length == 0 && Notes().Length == 0, $"{how}: no temporary file");
-                Check(Helpers() == 0, $"{how}: the helper is gone");
+                int left = Helpers();
+                Check(left == 0, $"{how}: the helper is gone ({left} left)");
                 Check(before.AsSpan().SequenceEqual(File.ReadAllBytes(path)), $"{how}: the original is byte for byte as it was");
             }
     }
@@ -182,12 +183,12 @@ internal static class PdfCompressCheck
     private static string[] Notes() => Directory.Exists(PdfCompressFiles.BackupDirectory) ? Directory.GetFiles(PdfCompressFiles.BackupDirectory, "*.temp") : [];
     private static string[] Backups() => Directory.GetFiles(PdfCompressFiles.BackupDirectory, "*.pdf");
 
-    /// <summary>The compression helpers this process started that still run (other selftests run beside this one, as the same program).</summary>
+    /// <summary>The compression helpers this process started that still run (other selftests run beside this one, as the same program; the one that asks names the argument too).</summary>
     private static int Helpers()
     {
         var ask = new ProcessStartInfo("powershell.exe") { RedirectStandardOutput = true, UseShellExecute = false };
         foreach (string part in new[] { "-NoProfile", "-NonInteractive", "-Command",
-            $"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={Environment.ProcessId}' | Where-Object CommandLine -like '*{PdfCompressHelper.Argument}*').Count" })
+            $"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={Environment.ProcessId}' | Where-Object {{ $_.Name -ne 'powershell.exe' -and $_.CommandLine -like '*{PdfCompressHelper.Argument}*' }}).Count" })
             ask.ArgumentList.Add(part);
         using Process asked = Process.Start(ask)!;
         string said = asked.StandardOutput.ReadToEnd();
