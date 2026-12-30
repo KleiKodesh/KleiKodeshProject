@@ -23,8 +23,7 @@ namespace KitveiHakodeshLib.Service
         /// <summary>
         /// One request, many replies (the streaming ops, e.g. <c>ftsSearchStream</c>). Returns the
         /// connection as a stream of length-prefixed frames - every frame is
-        /// <c>[int32 little-endian length][response envelope bytes]</c>, exactly what the service's
-        /// HTTP <c>/rpc-stream</c> route also emits. Disposing the stream is the cancel signal.
+        /// <c>[int32 little-endian length][response envelope bytes]</c>. Disposing the stream is the cancel signal.
         /// </summary>
         /// <exception cref="KitveiHakodeshServiceUnavailableException">The service is not running.</exception>
         Task<Stream> OpenStreamAsync(byte[] requestEnvelope, CancellationToken cancellationToken);
