@@ -62,6 +62,15 @@ async function run() {
   color: var(--text-primary);
   transition: background-color 100ms ease;
 }
+/* One line, chevron at the far edge: officeControls.css stacks every settings row in a column
+   (the doubled class outweighs it). */
+.index-reset-row.setting-row-item {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 16px;
+  min-height: 60px;
+}
 .index-reset-row:hover {
   background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
