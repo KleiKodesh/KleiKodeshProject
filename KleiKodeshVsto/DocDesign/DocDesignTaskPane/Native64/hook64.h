@@ -77,12 +77,14 @@ static BOOL Hook64(BYTE* target, int len, void* hook, void** orig) {
     BOOL busy = TRUE;
     for (int tries = 0; busy && tries < 20; tries++) {
         if (tries) Sleep(1);
-        HANDLE th[256]; int n = 0; busy = FALSE; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+        HANDLE th[1024]; int n = 0; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-        if (snap != INVALID_HANDLE_VALUE) {
+        busy = snap == INVALID_HANDLE_VALUE;                      // not every thread paused = not written
+        if (!busy) {
             THREADENTRY32 te; te.dwSize = sizeof te;
-            for (BOOL ok = Thread32First(snap, &te); ok && n < 256; ok = Thread32Next(snap, &te)) {
+            for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
                 if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+                if (n == 1024) { busy = TRUE; break; }
                 HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
                 if (!h) continue;
                 if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
