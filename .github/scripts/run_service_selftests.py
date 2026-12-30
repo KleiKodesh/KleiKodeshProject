@@ -30,6 +30,7 @@ SELFTESTS = [
     ('--combined-search-selftest', [], 'COMBINED-SEARCH: PASS'),
     ('--otzaria-notes-selftest', [], 'otzaria notes selftest: PASS'),
     ('--found-libraries-selftest', [], 'found libraries selftest: PASS'),
+    ('--personal-books-selftest', [], 'personal books selftest: PASS'),
     ('--hebrewbooks-download-selftest', [], 'hebrewbooks download selftest: PASS'),
     ('--userdb-carryover-selftest', [], 'userdb carry-over selftest: PASS'),
     ('--userspace-selftest', [], 'USERSPACE: PASS'),

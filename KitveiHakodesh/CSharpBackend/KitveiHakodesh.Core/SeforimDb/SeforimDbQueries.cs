@@ -28,6 +28,16 @@ namespace KitveiHakodesh.Core.SeforimDb
     {
         // ── Book + lines ──────────────────────────────────────────────────────────
 
+        /// <summary>The file of a book with no text in the library, or null (see GetBookSourceFile).</summary>
+        private string? ReadBookSourceFile(int bookId)
+        {
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = SeforimDbSqlStrings.GetBookSourceFile;
+            cmd.Parameters.AddWithValue("@bookId", bookId);
+            return cmd.ExecuteScalar() as string;
+        }
+
         /// <summary>One book's own rows: its metadata row, its category chain, and the raw protection
         /// level and banner text (SeforimDbBookInfo.cs turns those into the answer). The level /
         /// banner are read only when the caller says those tables exist (SeforimDbSchema).</summary>

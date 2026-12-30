@@ -42,6 +42,15 @@ namespace KitveiHakodesh.Core.SeforimDb
             FROM book
             WHERE id = @id";
 
+        /// <summary>The file of a book the library holds no text of. A 'link'/'url' book is a web address,
+        /// not a file (Otzaria's Book.isFileBacked). One row by key and one probe of the line index.</summary>
+        internal const string GetBookSourceFile = @"
+            SELECT filePath
+            FROM book
+            WHERE id = @bookId AND trim(COALESCE(filePath, '')) <> ''
+              AND lower(COALESCE(fileType, 'txt')) NOT IN ('link', 'url')
+              AND NOT EXISTS (SELECT 1 FROM line WHERE bookId = @bookId)";
+
         // ── Lines ─────────────────────────────────────────────────────────────────
 
         /// <summary>The summed character count of a book's lines [@fromIndex, @toIndex): one stretch's

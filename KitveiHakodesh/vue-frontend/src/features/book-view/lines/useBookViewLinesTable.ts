@@ -93,6 +93,8 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   const categoryPath = ref<string[]>([])
   const protection = ref<BookProtection | null>(null)
   const publisherBanner = ref<string | null>(null)
+  /** The book is a file of the user's, with no text in the library (see BookInfo.sourceFilePath). */
+  const sourceFilePath = ref<string | null>(null)
   const isCommentary = ref(false)
 
   // Alternate versions: an OVERLAY over the same line ids (only the text changes), so
@@ -283,6 +285,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
     categoryPath.value = book?.categoryPath ?? []
     protection.value = book?.protection ?? null
     publisherBanner.value = book?.publisherBanner ?? null
+    sourceFilePath.value = book?.sourceFilePath ?? null
     hasCommentaries.value = !!(
       book?.hasTargumConnection ||
       book?.hasReferenceConnection ||
@@ -538,7 +541,7 @@ export function useLines(bookId: () => number | undefined, options: UseLinesOpti
   return {
     lineDecorations,
     lines, linesRevision, open, ensureLines, ensureLineIds, readLines,
-    hasCommentaries, hasRelatedBooks, hasTeamim, isCommentary, title, categoryPath, protection, publisherBanner,
+    hasCommentaries, hasRelatedBooks, hasTeamim, isCommentary, title, categoryPath, protection, publisherBanner, sourceFilePath,
     hasVersions, versions, versionReadFailures, activeVersionId, setVersion, loadVersions, loadHebrewBooksEditions,
     hebrewBooksEditions,
     hebrewBooksTalmudPdfPath,
