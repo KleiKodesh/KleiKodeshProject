@@ -65,8 +65,9 @@ namespace OfficePaneChrome
                 g.DrawImage(icon, new Rectangle(Next(iconSize), line - iconSize / 2, iconSize, iconSize));
             }
             var f = TitleFontAt((float)Math.Round(14.5 * scale));
+            int room = (rtl ? x - r.Left : r.Right - x) - pad - chev - gap;
+            if (room > 0)                                                   // too narrow for any of it: icon and chevron only
             {
-                int room = Math.Max(0, (rtl ? x - r.Left : r.Right - x) - pad - chev - gap);
                 int tw = Math.Min(room, TextRenderer.MeasureText(title ?? "", f).Width);
                 int th = Px(24, scale);
                 TextRenderer.DrawText(g, title ?? "", f, new Rectangle(Next(tw), line - th / 2, tw, th), ink,

@@ -468,10 +468,11 @@ namespace OfficePaneChrome
                 Rectangle At(int i) => rtl ? new Rectangle(i * step, top, box, tall) : new Rectangle(w - box - i * step, top, box, tall);
                 _close = At(0); _popOut = At(1); _hide = At(2);
                 var cur = _o.Current();
+                // As wide as what it shows; on a narrow pane it gives way to one button's width, kept free beside hide to drag the pane by.
                 int want = Fluent.SelectorWidth(cur.Title, cur.Icon, s);
                 _selector = rtl
-                    ? Rectangle.FromLTRB(Math.Max(_hide.Right + margin, w - margin - want), top, w - margin, h)
-                    : Rectangle.FromLTRB(margin, top, Math.Min(_hide.Left - margin, margin + want), h);
+                    ? Rectangle.FromLTRB(Math.Max(_hide.Right + box, w - margin - want), top, w - margin, h)
+                    : Rectangle.FromLTRB(margin, top, Math.Min(_hide.Left - box, margin + want), h);
                 if (_selector.Width < box) _selector = Rectangle.Empty;
             }
 
