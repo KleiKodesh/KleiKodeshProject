@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -201,6 +201,8 @@ pub struct App {
     pub progress_title: String,
     pub step_text: String,
     pub apps_to_close: String,
+    /// The engine asks whether to end a Word that has no window.
+    pub hidden_word: bool,
     pub notes: Vec<(LineKind, String)>,
     pub has_notes: bool,
     pub whats_new_back: Page,
@@ -234,7 +236,7 @@ pub struct App {
     /// Dragging a scroll thumb: (view id, mouse y, offset) at the press.
     drag: Option<(usize, f32, f32)>,
     ctx: std::rc::Rc<Context>,
-    answer: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
+    answer: Option<mpsc::Sender<bool>>,
     shot: Option<(PathBuf, usize, Option<PathBuf>)>,
 }
 
@@ -663,7 +665,7 @@ fn app_act(app: &mut App, a: Act) {
         }
         Act::WhatsNewBack => app.set_page(app.whats_new_back),
         Act::CloseApps(ok) => {
-            if let Some(tx) = app.answer.lock().unwrap().take() {
+            if let Some(tx) = app.answer.take() {
                 let _ = tx.send(ok);
             }
         }
@@ -745,6 +747,7 @@ fn start_engine(app: &mut App, action: Action) {
     app.last_run = Some((action, from_manage));
     app.confirm_uninstall = false;
     app.apps_to_close.clear();
+    app.hidden_word = false;
     app.progress = 0.0;
     app.bar = 0.0;
     app.step_text.clear();
@@ -752,7 +755,7 @@ fn start_engine(app: &mut App, action: Action) {
     app.set_page(Page::Progress);
     taskbar::indeterminate(app.handle());
 
-    let reporter = UiReporter { hwnd: app.handle(), english, answer: app.answer.clone() };
+    let reporter = UiReporter { hwnd: app.handle(), english };
     let (layout, payload) = (ctx.layout.clone(), ctx.payload.clone());
     std::thread::spawn(move || {
         let result = install::run(&layout, payload.as_deref(), &request, &reporter);
@@ -853,10 +856,30 @@ type Job = Box<dyn FnOnce(&mut App) + Send>;
 struct UiReporter {
     hwnd: isize,
     english: bool,
-    answer: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
 }
 
 impl UiReporter {
+    /// Shows a question on the progress page (`show` sets or clears it) and waits for the answer.
+    fn ask(&self, show: impl Fn(&mut App, bool) + Clone + Send + 'static) -> bool {
+        let (tx, rx) = mpsc::channel();
+        let hide = show.clone();
+        self.post(move |app| {
+            // No button has the focus: an Enter meant for an earlier question must not answer this one.
+            app.focus = None;
+            show(app, true);
+            app.answer = Some(tx);
+            taskbar::flash_until_seen(app.handle());
+            app.invalidate();
+        });
+        let ok = rx.recv().unwrap_or(false);
+        self.post(move |app| {
+            hide(app, false);
+            app.focus = None;
+            app.invalidate();
+        });
+        ok
+    }
+
     /// Runs `f` on the window's thread.
     fn post(&self, f: impl FnOnce(&mut App) + Send + 'static) {
         let job: Box<Job> = Box::new(Box::new(f));
@@ -889,19 +912,13 @@ impl install::Reporter for UiReporter {
     }
 
     fn confirm_close(&self, apps: &[RunningApp]) -> bool {
-        let (tx, rx) = mpsc::channel();
-        *self.answer.lock().unwrap() = Some(tx);
-        let names: Vec<&str> = apps.iter().map(|a| a.name().get(self.english)).collect();
-        let joined = names.join(", ");
-        self.post(move |app| {
-            app.apps_to_close = joined;
-            app.invalidate();
-        });
-        let ok = rx.recv().unwrap_or(false);
-        self.post(|app| {
-            app.apps_to_close.clear();
-            app.invalidate();
-        });
+        let names = apps.iter().map(|a| a.name().get(self.english)).collect::<Vec<_>>().join(", ");
+        self.ask(move |app, on| app.apps_to_close = if on { names.clone() } else { String::new() })
+    }
+
+    fn confirm_end_hidden_word(&self) -> bool {
+        let ok = self.ask(|app, on| app.hidden_word = on);
+        crate::log::line(if ok { "the user agreed to end the hidden Word" } else { "the user did not agree to end the hidden Word" });
         ok
     }
 }
@@ -947,6 +964,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
     app.progress_title = progress_title(Action::Apply, false).get(english).into();
     app.step_text = Text::new("מעתיק קבצים", "Copying files").get(english).into();
     app.apps_to_close = if scene == "progress-close" { RunningApp::Word.name().get(english).into() } else { String::new() };
+    app.hidden_word = scene == "progress-hidden-word";
     let failed = scene == "done-failed";
     app.failed = failed;
     app.webview2_old = scene == "done-webview2";
@@ -968,7 +986,7 @@ fn shot_scene(app: &mut App, scene: &str, english: bool, dark: bool) {
         "options" => Page::Options,
         "addin-options" => Page::AddinOptions,
         "whats-new" => Page::WhatsNew,
-        "progress" | "progress-close" => Page::Progress,
+        "progress" | "progress-close" | "progress-hidden-word" => Page::Progress,
         "done" | "done-failed" | "done-webview2" => Page::Done,
         "manage" | "manage-remove" | "manage-old-windows" => Page::Manage,
         _ => Page::Welcome,
@@ -1369,6 +1387,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             progress_title: String::new(),
             step_text: String::new(),
             apps_to_close: String::new(),
+            hidden_word: false,
             notes: Vec::new(),
             has_notes: crate::release_notes::any(),
             whats_new_back: Page::Welcome,
@@ -1394,7 +1413,7 @@ pub fn run(mut ctx: Context, english: bool) -> Result<(), String> {
             frame: Frame::default(),
             drag: None,
             ctx: std::rc::Rc::new(ctx),
-            answer: Arc::default(),
+            answer: None,
             shot: shot.map(|d| (d, 0, None)),
         };
         app.show_saved_addin();
