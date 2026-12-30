@@ -4,6 +4,7 @@ import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scrolle
 import { IconChevronDown16Regular, IconChevronLeft16Regular, IconDesktop20Regular } from '@iconify-prerendered/vue-fluent'
 import { t } from '@/i18n'
 import { wantsNewTab } from '@/composables/useOpenInNewTab'
+import CopiedIcon from './CopiedIcon.vue'
 import FileExplorerIcon from './FileExplorerIcon.vue'
 import { samePath } from './explorerPaths'
 import { useFolderTree, type TreeRow } from './useFolderTree'
@@ -88,7 +89,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
         @mousedown.prevent
       >
         <span class="arrow" :class="{ hidden: !hasArrow(row), loading: row.loading }" @click.stop="hasArrow(row) && toggle(row.path)">
-          <IconChevronDown16Regular v-if="row.expanded" /><IconChevronLeft16Regular v-else />
+          <CopiedIcon v-if="hasArrow(row)" :icon="row.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
         </span>
         <IconDesktop20Regular v-if="row.kind === 'pc'" class="pc-icon" />
         <FileExplorerIcon v-else :path="row.path" is-folder />
@@ -112,7 +113,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
         @mousedown.prevent
       >
         <span class="arrow" :class="{ hidden: !hasArrow(rows[index]!), loading: rows[index]!.loading }" @click.stop="hasArrow(rows[index]!) && toggle(rows[index]!.path)">
-          <IconChevronDown16Regular v-if="rows[index]!.expanded" /><IconChevronLeft16Regular v-else />
+          <CopiedIcon v-if="hasArrow(rows[index]!)" :icon="rows[index]!.expanded ? IconChevronDown16Regular : IconChevronLeft16Regular" />
         </span>
         <IconDesktop20Regular v-if="rows[index]!.kind === 'pc'" class="pc-icon" />
         <FileExplorerIcon v-else :path="rows[index]!.path" is-folder />

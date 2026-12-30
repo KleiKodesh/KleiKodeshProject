@@ -5,7 +5,7 @@ vi.mock('@/webview-host/fileExplorerApi', () => ({
   explorerList: async (path: string) => {
     if (disk.hold.has(path)) await new Promise<void>((done) => (disk.held[path] = done))
     const names = disk.folders[path]
-    if (!names) return { entries: [], otherFiles: 0, error: 'noAccess' }
+    if (!names) return { entries: [], otherFiles: 0, error: /gone|^Z:/.test(path) ? 'notFound' : 'noAccess' }
     return { entries: names.map((name) => ({ name, isFolder: true, size: 0, modifiedMs: 1, typeName: 'File folder' })), otherFiles: 3 }
   },
   explorerPlaces: async () => [{ path: 'C:\\Users', name: 'Users', kind: 'quick' }, { path: 'D:\\', name: 'Data (D:)', kind: 'drive' }],
@@ -61,6 +61,17 @@ describe('useFileExplorer', () => {
     await e.open('D:\\B')
     await starting
     expect(e.path.value).toBe('D:\\B')
+  })
+  it('so it does when the saved one is gone, and back does not lead to the missing one', async () => {
+    disk.nearest = 'D:\\'
+    const e = explorer('D:\\gone')
+    const starting = e.start()
+    await e.open('D:\\B')
+    await starting
+    expect(e.path.value).toBe('D:\\B')
+    const alone = explorer('D:\\gone')
+    await alone.start()
+    expect([alone.path.value, alone.canBack.value]).toEqual(['D:\\', false])
   })
   it('back, forward and up', async () => {
     const e = explorer()

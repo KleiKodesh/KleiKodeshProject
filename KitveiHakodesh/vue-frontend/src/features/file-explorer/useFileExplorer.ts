@@ -70,9 +70,16 @@ export function useFileExplorer(o: {
 
   /** The saved folder, or the nearest one above it that still exists. */
   async function start(): Promise<void> {
+    const opening = open(o.savedPath)
     const mine = asked
-    const nearest = o.savedPath ? await explorerNearest(o.savedPath).catch(() => '') : ''
-    if (mine === asked) await open(nearest)
+    await opening
+    if (mine !== asked) return
+    if (error.value !== 'notFound' && error.value !== 'unavailable') return
+    const nearest = await explorerNearest(o.savedPath).catch(() => '')
+    if (mine !== asked) return
+    history.value = []
+    at.value = -1
+    await open(nearest)
   }
 
   async function step(by: number): Promise<void> {
