@@ -11,9 +11,13 @@ namespace OfficePaneChrome
     ///
     ///   - Office's strip is set to clip its children, so Office's own painting (it repaints the strip on
     ///     activation, clicks and focus changes, without telling anyone) can never cover ours.
+    ///   - Microsoft 365 shows the title in a window of its own inside the strip (NetUINativeHWNDHost), there before
+    ///     ours and drawn by DirectComposition, above everything the ordinary windows paint. Where such a window lies
+    ///     over the title, ours becomes a layered window (a layer of its own) and is kept in front (measured in every
+    ///     Word: MsWordPatch FINDINGS.md, case 7); where there is none, nothing is changed.
     ///   - Nothing is read from Office's pixels: positions come from the strip's size, its DPI and Office's UI
-    ///     direction (<see cref="RightToLeftUi"/>), with Office's own button metrics (32 dip boxes flush to the
-    ///     strip bottom, 5 dip from the edge, 40 dip apart). Only the background colour is sampled once per strip.
+    ///     direction (<see cref="RightToLeftUi"/>), with Office's own button metrics (32 dip boxes, the X's flush to the
+    ///     pane's edge). Only the background colour is sampled once per strip.
     ///   - Our empty areas let the mouse through to Office's strip, so dragging the title still moves / undocks.
     ///
     /// Office destroys the strip window on hide and builds a new one on show (and on width changes): the control
@@ -37,9 +41,9 @@ namespace OfficePaneChrome
         public float Scale { get; private set; } = 1f;
         public IntPtr OwnerWindow => _bar == IntPtr.Zero ? IntPtr.Zero : Native.GetAncestor(_bar, Native.GA_ROOT);
 
-        // Office's task-pane title metrics, in dip (measured at 150%: 48 px boxes flush to a 55 px strip's bottom,
-        // X box 7.5 px from the edge, its options arrow 60 px further).
-        const int BoxDip = 32, EdgeDip = 5, StepDip = 40, MarginDip = 6;
+        // Office's task-pane title metrics (measured in Word 2016 to 365, at 100, 150 and 175%, in English and Hebrew): the
+        // X's centre is 16 dip from the pane's edge, and 16 dip + 7 px below the strip's top (2024 retail: 0-2 px lower).
+        const int BoxDip = 32, StepDip = 40, MarginDip = 6, FramePx = 7;
 
         readonly Control _content;
         readonly Native.SubclassProc _proc;
@@ -114,7 +118,10 @@ namespace OfficePaneChrome
         void OnContentLayout(object s, LayoutEventArgs e) => Attach();
         void OnContentPaint(object s, PaintEventArgs e) => Attach();
 
-        /// <summary>Puts our title bar into the pane's current strip, if it isn't there already. Cheap when it is.</summary>
+        /// <summary>
+        /// Puts our title bar into the pane's current strip, if it isn't there already; if it is, only sees that it fits (cheap):
+        /// Office sizes the strip before the pane inside it, so the strip's own size message still finds the pane's old width.
+        /// </summary>
         public void Attach()
         {
             if (_failed || _disposed || _content.IsDisposed || !_content.IsHandleCreated || !_content.Visible) return;
@@ -134,6 +141,7 @@ namespace OfficePaneChrome
                 // unpainted strip would give every pane a wrong colour.
                 if ((_control == null || _control.IsDisposed) && OfficeThemeWatcher.KnowsPainted) Build();
                 else if (_control == null) Native.InvalidateRect(_bar, IntPtr.Zero, false);
+                else Place();
             }
             catch (Exception ex) { Fail(ex.Message); }
         }
@@ -149,8 +157,9 @@ namespace OfficePaneChrome
             else SampleColours(StripRect());
             _control = new TitleBar(this, _bar);
             _healPending = true;
-            _placed = Rectangle.Empty;
+            _placed = Rectangle.Empty; _covered = false;
             Place();
+            if (_control == null) return;                                   // it failed, and said so
             SidePanes.Log("title strip built in " + watch.ElapsedMilliseconds + " ms, colour #" + (Background.ToArgb() & 0xFFFFFF).ToString("X6"));
         }
 
@@ -196,9 +205,14 @@ namespace OfficePaneChrome
             return true;
         }
 
-        /// <summary>The strip's background (its blank middle, right after Office painted it, before our control covers it) and an ink to match.</summary>
+        /// <summary>
+        /// The strip's background, right after Office painted it, before our control covers it, and an ink to match: its blank
+        /// middle; where a title window of Office's own lies over that (Microsoft 365), the strip's edges beside it, because
+        /// under that window stands an older colour that Office does not paint again (read #262626 where Black is #181818).
+        /// </summary>
         void SampleColours(Rectangle s)
         {
+            bool real;
             var dc = Native.GetDC(_bar);
             try
             {
@@ -213,12 +227,19 @@ namespace OfficePaneChrome
                     counts.TryGetValue(c, out var n); counts[c] = ++n;
                     if (n > bestCount) { bestCount = n; best = c; }
                 }
+                real = best != -1;
+                if (OfficesTitle(s, out _) != IntPtr.Zero)
+                {
+                    int edge = EdgeColour(s, dc);
+                    real = edge != -1;                                      // no edges to read: the old colour serves this pane only, until Heal
+                    if (real) best = edge;
+                }
                 if (best != -1) Background = ColorTranslator.FromWin32(best);
             }
             finally { Native.ReleaseDC(_bar, dc); }
             Ink = Fluent.IsDark(Background) ? Color.FromArgb(0xF0, 0xF0, 0xF0) : Color.FromArgb(0x26, 0x26, 0x26);
             // The colour Office really painted for this theme: every pane takes it (OfficeThemeWatcher).
-            if (OfficeThemeWatcher.Painted(Background) && _content.IsHandleCreated)
+            if (real && OfficeThemeWatcher.Painted(Background) && _content.IsHandleCreated)
                 _content.BeginInvoke((Action)OfficeThemeWatcher.Refresh);
         }
 
@@ -230,18 +251,14 @@ namespace OfficePaneChrome
 
         void Heal()
         {
-            if (!_healPending) return;                                      // once per build: GetPixel is costly on every paint
-            _healPending = false;
-            var s = StripRect();
-            Native.GetWindowRect(_bar, out var b);
-            int rightGap = (b.Right - b.Left) - s.Right;
-            if (s.X < 2 || rightGap < 2) return;
-            int y = s.Y + s.Height / 2, l, r;
+            if (!_healPending || _control == null) return;                  // once per build: GetPixel is costly on every paint
+            int edge;
             var dc = Native.GetDC(_bar);
-            try { l = (int)Native.GetPixel(dc, s.X / 2, y); r = (int)Native.GetPixel(dc, s.Right + rightGap / 2, y); }
+            try { edge = EdgeColour(StripRect(), dc); }
             finally { Native.ReleaseDC(_bar, dc); }
-            if (l == -1 || l != r) return;                                  // off screen, or the two sides disagree
-            var c = ColorTranslator.FromWin32(l);
+            if (edge == -1) return;                                         // the next paint looks again
+            _healPending = false;
+            var c = ColorTranslator.FromWin32(edge);
             if (c.ToArgb() == Background.ToArgb()) return;
             SidePanes.Log("title strip colour healed #" + (Background.ToArgb() & 0xFFFFFF).ToString("X6") + " -> #" + (c.ToArgb() & 0xFFFFFF).ToString("X6"));
             Background = c;
@@ -249,15 +266,63 @@ namespace OfficePaneChrome
             Repaint();                                                      // this pane only: never fed to the shared theme
         }
 
+        /// <summary>The colour of the strip's frame edges beside the title area; -1: no edges, off screen, or the two sides disagree.</summary>
+        int EdgeColour(Rectangle s, IntPtr dc)
+        {
+            Native.GetWindowRect(_bar, out var b);
+            int rightGap = (b.Right - b.Left) - s.Right, y = s.Y + s.Height / 2;
+            if (s.X < 2 || rightGap < 2) return -1;
+            int l = (int)Native.GetPixel(dc, s.X / 2, y);
+            return l == (int)Native.GetPixel(dc, s.Right + rightGap / 2, y) ? l : -1;
+        }
+
         void Place()
         {
-            if (_control == null || _control.IsDisposed || _bar == IntPtr.Zero) return;
+            if (_control == null || _control.IsDisposed || !_control.IsHandleCreated || _bar == IntPtr.Zero) return;
             var s = StripRect();
-            if (s == _placed) return;                                   // Office sends many moves; only a real change matters
-            _placed = s;
-            Native.SetWindowPos(_control.Handle, IntPtr.Zero, s.X, s.Y, s.Width, s.Height, 0x0004 | 0x0010 /*NOZORDER|NOACTIVATE*/);
+            float scale = Math.Max(1, Native.GetDpiForWindow(_bar)) / 96f;   // the screen's scale may change while the pane is open
+            var title = OfficesTitle(s, out bool above);
+            if (title != IntPtr.Zero && !_control.Layered)
+            {
+                if (!_control.GiveLayer(out int error)) { Fail("no layer of its own over Office's title window (error " + error + ")"); return; }
+                SidePanes.Log("title strip over Office's own title window (" + Native.ClassName(title) + "): in front, on a layer of its own");
+            }
+            if (!above) _covered = false;
+            if (s == _placed && scale == Scale && (!above || _covered)) return;   // Office sends many moves; only a real change matters
+            _placed = s; Scale = scale;
+            Native.SetWindowPos(_control.Handle, IntPtr.Zero /*HWND_TOP*/, s.X, s.Y, s.Width, s.Height, 0x0010u | (above ? 0u : 0x0004u) /*NOACTIVATE, NOZORDER*/);
             _control.Relayout();
             _control.Invalidate();
+            if (!above) return;
+            OfficesTitle(s, out bool still);
+            if (still && !_covered) SidePanes.Log("title strip is covered: " + Native.ClassName(title) + " stays in front of it");
+            _covered = still;
+        }
+
+        bool _covered;                                                  // moving to the front did not help: not tried again until something changes
+
+        bool IsOurs(IntPtr h) => _control != null && _control.IsHandleCreated && h == _control.Handle;
+
+        /// <summary>
+        /// Office's own window over the title area (Microsoft 365), found by where it lies, not by its class; zero in the Words
+        /// that paint the title on the strip itself. <paramref name="above"/>: it is in front of ours.
+        /// </summary>
+        IntPtr OfficesTitle(Rectangle s, out bool above)
+        {
+            above = true;                                               // the walk goes from the front to the back
+            for (var h = Native.GetWindow(_bar, 5 /*GW_CHILD*/); h != IntPtr.Zero; h = Native.GetWindow(h, 2 /*GW_HWNDNEXT*/))
+            {
+                if (IsOurs(h)) { above = false; continue; }
+                // Its own visible bit: the frame around it may still be hidden while Office builds the pane.
+                if (h == _workPane || (Native.GetWindowLongPtr(h, -16 /*GWL_STYLE*/).ToInt64() & 0x10000000 /*WS_VISIBLE*/) == 0) continue;
+                Native.GetWindowRect(h, out var r);
+                if (r.Right <= r.Left || r.Bottom <= r.Top) continue;
+                var middle = new Native.POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
+                Native.ScreenToClient(_bar, ref middle);
+                if (s.Contains(middle.X, middle.Y)) return h;          // not always as wide as the pane: docked at the top it is not
+            }
+            above = false;
+            return IntPtr.Zero;
         }
 
         IntPtr BarProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
@@ -278,8 +343,14 @@ namespace OfficePaneChrome
             try   // never into Office's own window proc
             {
                 if (msg == Native.WM_PAINT && _control == null && !_failed && !_disposed && _bar != IntPtr.Zero) Build();   // Office just painted: safe to sample
-                else if (msg == Native.WM_PAINT && _control != null && !_disposed && _bar != IntPtr.Zero) Heal();
+                else if (msg == Native.WM_PAINT && _control != null && !_disposed && _bar != IntPtr.Zero)
+                {
+                    Place();                                            // Office moves its title window from strip to strip, and tells the strip nothing
+                    Heal();
+                }
                 else if (msg == Native.WM_SIZE || msg == 0x0047 /*WM_WINDOWPOSCHANGED*/) Place();
+                else if (msg == 0x0210 /*WM_PARENTNOTIFY*/ && ((long)wParam & 0xFFFF) == 1 /*WM_CREATE*/ && _control != null && !IsOurs(lParam) && Native.GetParent(lParam) == _bar && _content.IsHandleCreated)
+                    _content.BeginInvoke((Action)Attach);               // Office made a window in the strip: is it its title?
             }
             catch (Exception ex) { Fail(ex.Message); }
             return result;
@@ -366,27 +437,22 @@ namespace OfficePaneChrome
                 }
             }
 
-            protected override void Dispose(bool disposing) { if (disposing) { _tip.Dispose(); Region?.Dispose(); } base.Dispose(disposing); }
+            [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
 
-            // Rounded top corners (8 dip, as Windows 11's): if Office ever rounds its pane, ours stays inside the curve;
-            // if not, the cut corners show Office's strip, the same colour as ours - and its mouse goes to Office.
-            protected override void OnSizeChanged(EventArgs e)
+            public bool Layered { get; private set; }
+
+            /// <summary>Makes this a layered window, fully opaque: Windows then lays it over what lies behind it, composed windows too.</summary>
+            public bool GiveLayer(out int error)
             {
-                base.OnSizeChanged(e);
-                int w = ClientSize.Width, h = ClientSize.Height, d = (int)Math.Round(16 * _o.Scale);
-                if (w <= d || h <= d) return;
-                using (var path = new System.Drawing.Drawing2D.GraphicsPath())
-                {
-                    path.AddArc(0, 0, d, d, 180, 90);
-                    path.AddArc(w - d, 0, d, d, 270, 90);
-                    path.AddLine(w, d / 2, w, h);
-                    path.AddLine(w, h, 0, h);
-                    path.CloseFigure();
-                    var old = Region;
-                    Region = new Region(path);
-                    old?.Dispose();
-                }
+                Native.SetWindowLongPtr(Handle, -20 /*GWL_EXSTYLE*/, (IntPtr)(Native.GetWindowLongPtr(Handle, -20).ToInt64() | 0x00080000 /*WS_EX_LAYERED*/));
+                Layered = SetLayeredWindowAttributes(Handle, 0, 255, 2 /*LWA_ALPHA*/);   // refused if the style was not taken
+                error = Layered ? 0 : System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                return Layered;
             }
+
+            protected override void OnHandleDestroyed(EventArgs e) { Layered = false; base.OnHandleDestroyed(e); }
+
+            protected override void Dispose(bool disposing) { if (disposing) _tip.Dispose(); base.Dispose(disposing); }
 
             public Rectangle Part(int part) => part == 1 ? _popOut : part == 2 ? _selector : part == 3 ? _hide : part == 4 ? _close : Rectangle.Empty;
 
@@ -396,10 +462,10 @@ namespace OfficePaneChrome
             public void Relayout()
             {
                 float s = _o.Scale; int w = ClientSize.Width, h = ClientSize.Height;
-                int box = Math.Min(h, (int)Math.Round(BoxDip * s)), edge = (int)Math.Round(EdgeDip * s), step = (int)Math.Round(StepDip * s), margin = (int)Math.Round(MarginDip * s);
-                int top = h - box;
+                int box = (int)Math.Round(BoxDip * s), tall = Math.Min(h, box), step = (int)Math.Round(StepDip * s), margin = (int)Math.Round(MarginDip * s);
+                int top = h - tall;                                       // a low strip (365) makes the boxes lower, not narrower: the X keeps its place
                 bool rtl = _o.RightToLeft;
-                Rectangle At(int i) => rtl ? new Rectangle(edge + i * step, top, box, box) : new Rectangle(w - edge - box - i * step, top, box, box);
+                Rectangle At(int i) => rtl ? new Rectangle(i * step, top, box, tall) : new Rectangle(w - box - i * step, top, box, tall);
                 _close = At(0); _popOut = At(1); _hide = At(2);
                 var cur = _o.Current();
                 int want = Fluent.SelectorWidth(cur.Title, cur.Icon, s);
@@ -418,7 +484,8 @@ namespace OfficePaneChrome
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics; var back = _o.Background; var ink = _o.Ink; float s = _o.Scale;
-                using (var b = new SolidBrush(back)) g.FillRectangle(b, ClientRectangle);                int line = (int)Math.Round(ClientSize.Height / 2f + 3);       // the glyph centre line of Office's title
+                using (var b = new SolidBrush(back)) g.FillRectangle(b, ClientRectangle);
+                int line = FramePx + (int)Math.Round(BoxDip / 2 * s) - Top;       // the centre line of Office's X
                 void Button(int part, Rectangle r, char glyph, float px)
                 {
                     if (r.IsEmpty) return;
