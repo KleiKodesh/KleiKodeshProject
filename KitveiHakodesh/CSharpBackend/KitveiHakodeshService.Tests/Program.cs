@@ -125,6 +125,8 @@ for (int i = 0; i < args.Length; i++)
         case "--library-pages-vs-api": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.PagesVsApi();
         case "--library-hash-real": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.HashReal(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--bookprotection-selftest": return KitveiHakodeshService.Tests.BookProtectionCheck.Run() == 0 ? 0 : 1;
+        case KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.Argument: return KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.RunHelper();
+        case "--pdf-compress-selftest": return await KitveiHakodeshService.Tests.PdfCompressCheck.RunAsync() == 0 ? 0 : 1;
         case "--pdfjournal-selftest": return KitveiHakodeshService.Tests.PdfSaveJournalCheck.Run() == 0 ? 0 : 1;
         case "--notebook-set-aside-selftest": return KitveiHakodeshService.Tests.NotebookSetAsideCheck.Run() == 0 ? 0 : 1;
         case "--localhtml-selftest": return KitveiHakodeshService.Tests.LocalHtmlPagesCheck.Run() == 0 ? 0 : 1;

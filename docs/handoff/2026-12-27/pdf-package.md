@@ -51,9 +51,7 @@ C# of this branch: compiled on Linux before the last master merge, and the organ
      after an appended save (usePdfSave `heldBefore`), and a signed range is not looked at.
    - The list of 13 (read on 412b21916). Done: 1 organizer's changes lost at a viewer save; 2 open note box / typed text not unsaved; 3 other
      open inputs (on -2); 4 OCR thrown away at a save; 5 Ctrl+S and Save As during a save; 10 failed blur (on -2); 13 "done" told over a failure. Left:
-   - 6: compress: "put the originals back" / "keep" that fails for a file is only logged: PdfCompressDialog.vue:34, usePdfCompress.ts:131,139.
    - 7: PdfReaderView.vue "Saving bookmarks failed": only logged.
-   - 8: PdfReaderView.vue `compressFolder`: an error reading the folder is only logged.
    - 9: usePdfOutlineEdit.ts:274, PdfReaderToc.vue:208: contents from page headers fails: only logged, the group vanishes.
    - 11: organizerFiles.ts:33,62,81: any error of the picker is taken for Cancel (the browser allows it only seconds after a click).
    - 12: PdfOrganizerView.vue `run`: `if (busy) return` drops a file picked to insert while a save began.

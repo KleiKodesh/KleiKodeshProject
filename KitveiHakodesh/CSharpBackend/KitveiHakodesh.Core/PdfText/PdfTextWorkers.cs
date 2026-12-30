@@ -48,7 +48,7 @@ public sealed partial class PdfTextWorkers : IDisposable
     public PdfTextWorkers()
     {
         int helpers = UserSpaceFolderIndexReaders.Count;
-        Parallelism = HostRunsWorkers && helpers >= 2 && Command() is not null ? helpers : 1;
+        Parallelism = HostRunsWorkers && helpers >= 2 && HelperCommand(WorkerArgument) is not null ? helpers : 1;
         _idleTimer = new Timer(_ => EndIdle(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
@@ -96,7 +96,7 @@ public sealed partial class PdfTextWorkers : IDisposable
             if (_disposed) throw new OperationCanceledException();
             if (_idle.Count > 0) return _idle.Pop();
         }
-        try { return Worker.Start(Command()!); }
+        try { return Worker.Start(HelperCommand(WorkerArgument)!); }
         catch (Exception exception)
         {
             _broken = true;
@@ -144,7 +144,7 @@ public sealed partial class PdfTextWorkers : IDisposable
     }
 
     /// <summary>This program again, as a helper: its own exe, or "dotnet app.dll" when run through dotnet.</summary>
-    private static ProcessStartInfo? Command()
+    internal static ProcessStartInfo? HelperCommand(string argument)
     {
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) return null;
@@ -160,7 +160,7 @@ public sealed partial class PdfTextWorkers : IDisposable
             if (dll is null) return null;
             start.ArgumentList.Add(dll);
         }
-        start.ArgumentList.Add(WorkerArgument);
+        start.ArgumentList.Add(argument);
         return start;
     }
 
@@ -222,14 +222,14 @@ public sealed partial class PdfTextWorkers : IDisposable
     }
 
     /// <summary>UTF-16 as is (a lone surrogate PDFium returns survives, which UTF-8 would not); -1 = null.</summary>
-    private static void WriteText(BinaryWriter writer, string? text)
+    internal static void WriteText(BinaryWriter writer, string? text)
     {
         if (text is null) { writer.Write(-1); return; }
         writer.Write(text.Length);
         writer.Write(MemoryMarshal.AsBytes(text.AsSpan()));
     }
 
-    private static string? ReadText(BinaryReader reader)
+    internal static string? ReadText(BinaryReader reader)
     {
         int length = reader.ReadInt32();
         if (length < 0) return null;

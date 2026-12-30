@@ -1,14 +1,12 @@
 // CI benchmark for lossless PDF compression: compress every PDF in <pdfDir> with the CLI,
-// verify each result with pdf.js (pixels, text, outline, links, annotations, image samples),
+// which also checks each result with PDFium as the app does (PdfCompressVerifier),
 // print a table. Exit 1 if any verification failed or the CLI crashed.
-// node bench.mjs <pdfDir> <cliExe> <dllDir> <outDir> <pdfjsDir> <repoRoot>
+// node bench.mjs <pdfDir> <cliExe> <dllDir> <outDir>
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const [pdfDir, cli, dllDir, outDir, pdfjsDir, repo] = process.argv.slice(2)
-const here = path.dirname(fileURLToPath(import.meta.url))
+const [pdfDir, cli, dllDir, outDir] = process.argv.slice(2)
 
 fs.mkdirSync(outDir, { recursive: true })
 const rows = []
@@ -16,20 +14,15 @@ let bad = 0, totIn = 0, totOut = 0
 const kb = (n) => (n / 1024).toFixed(0).padStart(8)
 for (const name of fs.readdirSync(pdfDir).filter((f) => f.toLowerCase().endsWith('.pdf')).sort()) {
   const src = path.join(pdfDir, name), dst = path.join(outDir, name)
-  const t0 = Date.now()
   const p = spawnSync(cli, [dllDir, src, dst], { encoding: 'utf8', maxBuffer: 1 << 26 })
-  const tCompress = Date.now() - t0
   let r
   try { r = JSON.parse(p.stdout.trim().split('\n').pop()) } catch { r = { status: 'Crashed', error: `exit ${p.status} ${p.stderr} ${p.stdout}` } }
-  let verify = '-', tVerify = 0
+  const tCompress = r.elapsedMs ?? 0
+  let verify = '-'
+  const tVerify = r.checkMs ?? 0
   if (r.status === 'Compressed') {
-    const t1 = Date.now()
-    const vp = spawnSync(process.execPath, [path.join(here, 'verify-one.mjs'), src, dst, pdfjsDir, repo], { encoding: 'utf8', maxBuffer: 1 << 26 })
-    let v
-    try { v = JSON.parse(vp.stdout.trim().split('\n').pop()) } catch { v = null }
-    if (!v) { verify = `CRASH exit=${vp.status} signal=${vp.signal} ${(vp.stderr ?? '').split('\n').slice(-3).join(' | ')}`; bad++ }
-    else { verify = v.ok ? `PASS (${v.pages}p, x${(v.maxScale ?? 0).toFixed(1)})` : `FAIL p${v.page ?? '?'}: ${v.reason}`; if (!v.ok) bad++ }
-    tVerify = Date.now() - t1
+    verify = r.difference ? `FAIL ${r.difference}` : 'PASS'
+    if (r.difference) bad++
   } else if (r.status === 'Failed' || r.status === 'Crashed') bad++
   if (r.status === 'Compressed' && verify.startsWith('PASS') && r.savedPercent >= 5) { totIn += r.originalBytes; totOut += r.resultBytes }
   else { totIn += r.originalBytes ?? 0; totOut += r.originalBytes ?? 0 }

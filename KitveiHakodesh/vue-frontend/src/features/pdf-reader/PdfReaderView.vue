@@ -57,7 +57,8 @@ import { usePdfOutline, type PdfOutlineNode } from './usePdfOutline'
 import { usePdfOutlineEdit } from './usePdfOutlineEdit'
 import { usePdfReaderOcr } from './usePdfReaderOcr'
 import { pdfOcrSourceOf } from './pdfOcrService'
-import PdfCompressDialog from './compress/PdfCompressDialog.vue'
+import { useAppWindowKey } from '@/composables/appWindow'
+import { registerCompressViewer, startCompressRun } from './compress/pdfCompressRun'
 import { listFolderPdfs } from './compress/pdfCompressService'
 import { pickFolder } from '@/webview-host/bridge'
 import PdfReaderOcrBar from './PdfReaderOcrBar.vue'
@@ -142,12 +143,15 @@ const bodyEl = ref<HTMLDivElement | null>(null)
 const presentation = usePdfPresentation(bodyEl, pdf)
 pdf.viewHistory.setSuspended(() => presentation.active.value)
 const showProperties = ref(false)
-// Lossless compression (compress/): the files to compress while the dialog is open.
-const compressPaths = ref<string[] | null>(null)
+// Lossless compression (compress/): the app's run, shown at the window's corner; this view only starts it, and shows the file anew once it was replaced.
+const appWindowKey = useAppWindowKey()
+function compress(paths: string[]) {
+  if (!startCompressRun(paths, appWindowKey)) showToast(t('pdfReader.compress.busy'))
+}
 function compressThisFile() {
   if (!props.filePath) return
-  if (saving.canSave.value) return showToast(t('pdfReader.compress.unsaved'))
-  compressPaths.value = [props.filePath]
+  if (saving.dirty.value || organizerDirty.value) return showToast(t('pdfReader.compress.unsaved'))
+  compress([props.filePath])
 }
 async function compressFolder() {
   try {
@@ -155,17 +159,17 @@ async function compressFolder() {
     if (!folder) return
     const files = await listFolderPdfs(folder)
     if (!files.length) return showToast(t('pdfReader.compress.noPdfs'))
-    compressPaths.value = files
+    compress(files)
   } catch (e) {
     console.error('[pdfCompress] folder:', e)
+    showToast(t('pdfReader.compress.folderFailed'), { variant: 'error' })
   }
 }
-// The dialog closed: when this tab's own file was replaced, show it from disk (fresh URL).
-function onCompressClosed(changed: boolean) {
-  const own = !!props.filePath && !!compressPaths.value?.some((p) => p.toLowerCase() === props.filePath!.toLowerCase())
-  compressPaths.value = null
-  if (changed && own) onOrganizerSaved()
-}
+onBeforeUnmount(registerCompressViewer({
+  path: () => props.filePath ?? null,
+  hasUnsavedChanges: () => saving.dirty.value || organizerDirty.value,
+  reload: onOrganizerSaved,
+}))
 // OCR: drag a box over the pages to read its text (script / force choices in the shared pdfOcrStore).
 // OCR runs in the service: it reads the file itself while the view shows it unchanged, else the document's bytes.
 const ocrSourceOf = pdfOcrSourceOf(() => props.filePath ?? null, () => saving.dirty.value || organizerDirty.value)
@@ -1126,7 +1130,6 @@ function toggleSideMode(mode: PdfSideMode, closeAnyMode = false) {
       :file-path="filePath ?? null"
       @close="showProperties = false"
     />
-    <PdfCompressDialog v-if="compressPaths" :paths="compressPaths" @close="onCompressClosed" />
     <ConfirmDialog
       v-if="draft.offer.value"
       :title="t('pdfReader.draft.title')"

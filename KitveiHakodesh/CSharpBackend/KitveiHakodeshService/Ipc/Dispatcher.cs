@@ -82,7 +82,7 @@ public sealed class Dispatcher(
         "ping" or "getHttpPort" or "registerOwner" or "releaseOwner" or "stopIfUnowned"
         or "getSeforimDbPath" or "getFtsIndexFolder" or "getUpdateStatus"
         or "ftsIndexingStatus" or "catalogTocStatus" or "localFileIndexStatus" or "hbDownloadProgress"
-        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "pdfCompressStatus" or "localFileConversionProgress";
+        or "indexBuildReasons" or "seforimLibraryDownloadStatus" or "localFileConversionProgress";
 
     /// <param name="clientGone">Completes when the asking client closes its connection (or the token cancels); null when not known.</param>
     public async Task<byte[]> DispatchAsync(byte[] request, CancellationToken ct, Func<CancellationToken, Task>? clientGone = null)
@@ -609,60 +609,26 @@ public sealed class Dispatcher(
                         : new OkOrErrorResult { Error = writeError }));
                 }
 
-                // Lossless PDF compression (PDF viewer "Compress", and its folder batch). Core does
-                // the work (PdfCompressJobs); the page polls status, verifies both files with pdf.js,
-                // then commits (original -> backup beside the app) or discards. Errors go back whole.
-                case "pdfCompressStart":
-                {
-                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
-                    if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
-                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult { Error = error }));
-                    var job = pdfCompress.Start(full);
-                    return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult { JobId = job.Id }));
-                }
-                case "pdfCompressStatus":
-                {
-                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
-                    try
-                    {
-                        var j = pdfCompress.Get(a.JobId);
-                        var r = j.Result;
-                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult
-                        {
-                            JobId = j.Id, Done = j.Done, Status = r?.Status.ToString(), OriginalBytes = r?.OriginalBytes ?? j.OriginalLength,
-                            ResultBytes = r?.ResultBytes ?? 0, SavedPercent = r?.SavedPercent ?? 0, ImagesReencoded = r?.ImagesReencoded ?? 0,
-                            DuplicatesMerged = r?.DuplicatesMerged ?? 0, ElapsedMs = r?.ElapsedMs ?? 0, BackupPath = j.Backup,
-                            Error = j.Error ?? (r?.Status == global::KitveiHakodesh.Core.PdfCompress.PdfCompressStatus.Failed ? r.Error : null),
-                        }));
-                    }
-                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressStatusResult { Error = ex.ToString() }), req.Op, ex); }
-                }
-                case "pdfCompressRead":
-                {
-                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
-                    try { return RpcResponse.Ok(MsgPack.Ser(new PdfCompressBytesResult { Bytes = pdfCompress.Read(a.JobId ?? "", a.Result) })); }
-                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressBytesResult { Error = ex.ToString() }), req.Op, ex); }
-                }
+                // Lossless PDF compression (PDF viewer "Compress", and its folder batch): what happens to a checked result
+                // of pdfCompressStream (Core PdfCompressJobs). Errors go back whole.
                 case "pdfCompressCommit":
                 case "pdfCompressDiscard":
                 case "pdfCompressConfirm":
                 case "pdfCompressUndo":
                 {
-                    var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                    string id = MsgPack.De<PdfCompressArgs>(req.Args).JobId ?? "";
                     try
                     {
-                        string id = a.JobId ?? "";
-                        string? backup = null;
                         switch (req.Op)
                         {
-                            case "pdfCompressCommit": backup = pdfCompress.Commit(id); break;
+                            case "pdfCompressCommit": pdfCompress.Commit(id); break;
                             case "pdfCompressDiscard": pdfCompress.Discard(id); break;
                             case "pdfCompressConfirm": pdfCompress.Confirm(id); break;
                             default: pdfCompress.Undo(id); break;
                         }
-                        return RpcResponse.Ok(MsgPack.Ser(new PdfCompressStatusResult { JobId = id, Done = true, BackupPath = backup }));
+                        return RpcResponse.Ok(MsgPack.Ser(new OkOrErrorResult { Ok = true }));
                     }
-                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new PdfCompressStatusResult { Error = ex.ToString() }), req.Op, ex); }
+                    catch (Exception ex) { return RpcResponse.OkWithFailure(MsgPack.Ser(new OkOrErrorResult { Error = ex.ToString() }), req.Op, ex); }
                 }
                 case "pdfCompressListFolder":
                 {
@@ -2481,6 +2447,19 @@ public sealed class Dispatcher(
                 var a = MsgPack.De<global::KitveiHakodesh.Core.Ocr.PdfOcrPagesArgs>(req.Args);
                 await global::KitveiHakodesh.Core.Ocr.PdfOcr.HeadersAsync(a.Source ?? new(), a.Pages ?? [],
                     line => writeFrame(RpcResponse.Ok(MsgPack.Ser(line))), ct);
+                return true;
+            }
+
+            // Lossless compression of one PDF, compressed and checked in a helper process (Core PdfCompressJobs): progress frames, then one
+            // with Done. The page closing the stream is its Stop: the helper is ended and its file deleted.
+            case "pdfCompressStream":
+            {
+                IdleMemoryTrimmer.Touch();
+                var a = MsgPack.De<PdfCompressArgs>(req.Args);
+                if (!localFileGrants.TryValidateForShellOpen(a.Path, out string full, out string error))
+                    await writeFrame(RpcResponse.Ok(MsgPack.Ser(new global::KitveiHakodesh.Core.PdfCompress.PdfCompressFrame { Done = true, Status = "Failed", Error = error })));
+                else
+                    await pdfCompress.RunAsync(full, frame => writeFrame(RpcResponse.Ok(MsgPack.Ser(frame))), ct);
                 return true;
             }
 
