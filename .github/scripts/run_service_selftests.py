@@ -22,6 +22,8 @@ SELFTESTS = [
     ('--fts-scope-selftest', [], 'fts-scope selftest: PASS'),
     # The companion's map of the lines that have a word-link mark (issue #403): same marks as the lookup by link, rebuilt for a changed or another library
     ('--word-link-map-selftest', [], 'word-link map selftest: PASS'),
+    # A TOC path beside the book's title leaves out a root that only repeats the title, written the same or a little differently
+    ('--title-root-selftest', ['KitveiHakodesh/vue-frontend/src/features/book-view/toc/titleRoot.cases.json'], 'title root selftest: PASS'),
     ('--notesbook-selftest', [], 'notes-book selftest: PASS'),
     # Synthetic files: packs, user notes shared with Otzaria, library-switch merge, semantic catalog parity with the engine's Dart reader, the notebook's service side
     ('--semantic-pack-selftest', [], 'SEMANTIC-PACK: PASS'),

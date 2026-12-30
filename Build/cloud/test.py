@@ -238,7 +238,7 @@ def changed():
     if sun: asked.append(zmanim)
     if sun or touches(k + 'calendar-rs/'): asked.append(calendar)
     if fdv: asked.append(docs)
-    if fdv or touches(k + 'CSharpBackend/', k + 'vue-frontend/src/utils/searchPhrase.cases.json', '.github/scripts/run_service_selftests.py'): asked.append(service)
+    if fdv or touches(k + 'CSharpBackend/', k + 'vue-frontend/src/utils/searchPhrase.cases.json', k + 'vue-frontend/src/features/book-view/toc/titleRoot.cases.json', '.github/scripts/run_service_selftests.py'): asked.append(service)
     print(f'{len(files)} files changed since {since[:9]}: ' + (' + '.join('ui (theirs)' if one is None else one.__name__ for one in asked) or 'nothing here tests them'), flush=True)
     for one in asked: ui_changed() if one is None else one([])
     if touches('KleiKodeshVsto/', 'Build/installer-rs/', k + 'WinSnap', k + 'CSharpBackend/KitveiHakodeshDesktopApp', k + 'CSharpBackend/KitveiHakodeshLib'):

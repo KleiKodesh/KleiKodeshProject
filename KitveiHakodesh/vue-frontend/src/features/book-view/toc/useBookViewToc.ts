@@ -92,11 +92,10 @@ function findEntryAtLine(sorted: TocEntry[], lineIndex: number): TocEntry | null
 function stripBookTitleRoot(
   entries: TocEntry[],
   bookTitle: string | undefined,
-  bookId: number | undefined,
 ): TocEntry[] {
   if (!bookTitle) return entries
   // In place: the rows were just fetched for this tab and nobody else holds them yet.
-  return stripTocTitleRoots(entries, bookTitle, { singleRootOnly: true, bookId, inPlace: true })
+  return stripTocTitleRoots(entries, bookTitle, { singleRootOnly: true, inPlace: true })
 }
 
 export function useToc(bookId: () => number | undefined, bookTitle?: () => string | undefined) {
@@ -154,7 +153,7 @@ export function useToc(bookId: () => number | undefined, bookTitle?: () => strin
         if (inFlight) {
           entries = await inFlight
         } else {
-          const fetchAndProcess = getAllTocEntries(id).then((rows) => markRaw(stripBookTitleRoot(rows, title, id)))
+          const fetchAndProcess = getAllTocEntries(id).then((rows) => markRaw(stripBookTitleRoot(rows, title)))
           openTabToc.pending = fetchAndProcess
           entries = await fetchAndProcess
         }

@@ -155,7 +155,7 @@ export function createLinkedCommentaryBook(
 
     void Promise.all([getAllTocEntries(bookId), getBookById(bookId)])
       .then(async ([rows, info]) => {
-        const entries = markRaw(stripTocTitleRoots(rows, info?.title ?? title, { singleRootOnly: true, bookId, inPlace: true }))
+        const entries = markRaw(stripTocTitleRoots(rows, info?.title ?? title, { singleRootOnly: true, inPlace: true }))
         totalLines.value = info?.totalLines ?? 0
         tocEntries.value = entries
         tocSearchTree.value = new SearchableTree(entries)
