@@ -685,6 +685,8 @@ defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value
 .item-label {
   flex: 1;
   min-width: 0;
+  /* Room for g, p, y: the row's line height of 1 cut their tails off (overflow is hidden). The row's height is fixed. */
+  line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
 }
