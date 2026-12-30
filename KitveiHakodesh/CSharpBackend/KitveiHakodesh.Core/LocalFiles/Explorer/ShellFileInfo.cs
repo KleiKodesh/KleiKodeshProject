@@ -1,5 +1,7 @@
 #nullable enable
+using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace KitveiHakodesh.Core.LocalFiles.Explorer;
@@ -8,6 +10,8 @@ namespace KitveiHakodesh.Core.LocalFiles.Explorer;
 internal static unsafe class ShellFileInfo
 {
     [DllImport("shell32.dll")] private static extern nint SHGetFileInfoW(char* path, uint attributes, Info* info, uint size, uint flags);
+
+    [DllImport("shlwapi.dll")] private static extern int AssocQueryStringW(uint flags, int what, char* extension, char* verb, char* answer, uint* size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Info { public nint Icon; public int IconIndex; public uint Attributes; public fixed char DisplayName[260]; public fixed char TypeName[80]; }
@@ -23,6 +27,21 @@ internal static unsafe class ShellFileInfo
         fixed (char* name = isFolder ? "folder" : "file" + key)
             return SHGetFileInfoW(name, isFolder ? FolderAttribute : FileAttribute, &info, (uint)sizeof(Info), WantType | ByAttributes) == 0 ? "" : new string(info.TypeName);
     });
+
+    /// <summary>The desktop app's file name (KitveiHakodeshDesktopApp's AssemblyName).</summary>
+    private const string OurProgram = "\u05DB\u05EA\u05D1\u05D9 \u05D4\u05E7\u05D5\u05D3\u05E9.exe";
+
+    internal static bool IsOurProgram(string executable) => string.Equals(Path.GetFileName(executable), OurProgram, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>This app is the default program of the file type: Windows' icon for it is then the app's logo.</summary>
+    public static bool OpensInOurApp(string extension)
+    {
+        if (extension.Length == 0) return false;
+        uint size = 1024;
+        char* answer = stackalloc char[(int)size];
+        fixed (char* type = extension)
+            return AssocQueryStringW(0, 2 /* ASSOCSTR_EXECUTABLE */, type, null, answer, &size) == 0 && IsOurProgram(new string(answer));
+    }
 
     /// <summary>The name Explorer shows ("Local Disk (C:)"); empty when there is none.</summary>
     public static string DisplayName(string path)

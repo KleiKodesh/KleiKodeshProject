@@ -44,7 +44,8 @@ internal static class ExplorerListingCheck
         Check(places.Any(p => p.Kind == "quick" && Directory.Exists(p.Path)), "quick access folders");
 
         (string Key, string? Png) Icon(string path, bool folder, int size) => ExplorerOperations.Icon(path, folder, size).GetAwaiter().GetResult();
-        foreach (int size in new[] { 16, 48 })
+        if (ShellFileInfo.OpensInOurApp(".pdf")) Check(Icon(Path.Combine(dir, "a.pdf"), false, 16).Png == null, "pdf opens in this app: the page's own icon");
+        else foreach (int size in new[] { 16, 48 })
         {
             var png = Convert.FromBase64String(Icon(Path.Combine(dir, "a.pdf"), false, size).Png ?? "");
             Check(png.Length > 24 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G' && png[19] == size, $"a pdf's icon at {size}");
@@ -53,6 +54,8 @@ internal static class ExplorerListingCheck
         Check(Icon(Path.Combine(dir, "folder2"), true, 16) is { Key: "folder", Png: not null }, "an ordinary folder");
         Check(Icon(Path.GetPathRoot(Environment.SystemDirectory)!, true, 16) is { Png: not null } drive && drive.Key.StartsWith("own:"), "a drive has its own icon");
         Check(Icon(Path.Combine(dir, "gone.pdf"), false, 16).Png == null, "a missing file: none, no error");
+
+        Check(ShellFileInfo.IsOurProgram("C:\\x\\\u05DB\u05EA\u05D1\u05D9 \u05D4\u05E7\u05D5\u05D3\u05E9.exe") && !ShellFileInfo.IsOurProgram("C:\\x\\Acrobat.exe"), "our own program is known");
 
         Directory.Delete(dir, true);
         Console.WriteLine(_failures == 0 ? "explorer listing selftest: PASS" : $"explorer listing selftest: {_failures} FAILED");

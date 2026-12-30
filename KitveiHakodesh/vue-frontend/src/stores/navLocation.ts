@@ -143,6 +143,7 @@ const NON_DOCUMENT_ROUTES = new Set<TabRoute>([
   '/websites',
   '/file-search',
   '/user-space',
+  '/file-explorer',
   '/user-space-search',
   '/notebooks',
   '/hebrewbooks-search',

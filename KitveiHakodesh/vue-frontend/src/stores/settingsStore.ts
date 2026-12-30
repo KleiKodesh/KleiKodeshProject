@@ -121,6 +121,9 @@ const KEYS = {
   SETTINGS_BOOKS_VIEW: 'books.view',
   SETTINGS_CATALOG_ROOT_ORDER: 'books.rootOrder',
   SETTINGS_USER_SPACE_VIEW: 'userSpace.view',
+  SETTINGS_FILE_EXPLORER_LAST_PATH: 'fileExplorer.lastPath',
+  SETTINGS_FILE_EXPLORER_TREE_WIDTH: 'fileExplorer.treeWidth',
+  SETTINGS_FILE_EXPLORER_TREE_OPEN: 'fileExplorer.treeOpen',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
@@ -276,6 +279,7 @@ const DEFAULTS = {
   catalogRootOrder: [] as number[],
   // The UserSpace page's own view, never linked to the catalog's. Cards by default, like the catalog and home.
   userSpaceView: 'cards' as BooksView,
+  fileExplorerTreeWidth: 220,
   homeView: 'cards' as HomeView,
   // The Websites page's own view, never linked to home's.
   websitesView: 'cards' as HomeView,
@@ -599,6 +603,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const booksView = ref<BooksView>(DEFAULTS.booksView)
   const catalogRootOrder = ref<number[]>([...DEFAULTS.catalogRootOrder])
   const userSpaceView = ref<BooksView>(DEFAULTS.userSpaceView)
+  // The file explorer page: the last folder ('' = This PC), and its side tree.
+  const fileExplorerLastPath = ref('')
+  const fileExplorerTreeWidth = ref(DEFAULTS.fileExplorerTreeWidth)
+  const fileExplorerTreeOpen = ref(true)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
   const websitesView = ref<HomeView>(DEFAULTS.websitesView)
@@ -906,6 +914,9 @@ export const useSettingsStore = defineStore('settings', () => {
     if (storedBooksView != null) booksView.value = storedBooksView
     const storedUserSpaceView = normalizeBooksView(lsGet<string>(workspaceDisplayKey(KEYS.SETTINGS_USER_SPACE_VIEW)))
     if (storedUserSpaceView != null) userSpaceView.value = storedUserSpaceView
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH), fileExplorerLastPath)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH), fileExplorerTreeWidth)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN), fileExplorerTreeOpen)
     const storedHomeView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_HOME_VIEW))
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
     const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
@@ -1027,6 +1038,9 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(catalogRootOrder, KEYS.SETTINGS_CATALOG_ROOT_ORDER)
   persistInWorkspace(booksView, KEYS.SETTINGS_BOOKS_VIEW)
   persistInWorkspace(userSpaceView, KEYS.SETTINGS_USER_SPACE_VIEW)
+  persistInWorkspace(fileExplorerLastPath, KEYS.SETTINGS_FILE_EXPLORER_LAST_PATH)
+  persistInWorkspace(fileExplorerTreeWidth, KEYS.SETTINGS_FILE_EXPLORER_TREE_WIDTH)
+  persistInWorkspace(fileExplorerTreeOpen, KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN)
   persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
   persistInWorkspace(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
@@ -1259,6 +1273,9 @@ export const useSettingsStore = defineStore('settings', () => {
     booksView.value = DEFAULTS.booksView
     catalogRootOrder.value = [...DEFAULTS.catalogRootOrder]
     userSpaceView.value = DEFAULTS.userSpaceView
+    fileExplorerLastPath.value = ''
+    fileExplorerTreeWidth.value = DEFAULTS.fileExplorerTreeWidth
+    fileExplorerTreeOpen.value = true
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
     applyCSSVariables()
@@ -1320,6 +1337,9 @@ export const useSettingsStore = defineStore('settings', () => {
     booksView,
     catalogRootOrder,
     userSpaceView,
+    fileExplorerLastPath,
+    fileExplorerTreeWidth,
+    fileExplorerTreeOpen,
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,

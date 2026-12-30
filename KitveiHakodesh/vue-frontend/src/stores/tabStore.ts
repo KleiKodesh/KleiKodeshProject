@@ -87,6 +87,7 @@ export type TabRoute =
   | '/file-search'
   | '/widget'
   | '/user-space'
+  | '/file-explorer'
   | '/user-space-search'
   | '/notebooks'
   | '/hebrewbooks-search'
@@ -209,6 +210,8 @@ export interface Tab {
   // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
   // (useUserSpace.pathKeys).
   userSpaceBrowsePath?: string[]
+  // The folder the file explorer page (route '/file-explorer') stands in; '' = This PC.
+  explorerPath?: string
   // And the root pills its search was narrowed to (userSpaceRootKey).
   userSpaceRootKeys?: string[]
   // The User Space search page (or the HebrewBooks search page, the same model) was opened fresh and has not searched since: a reload shows it blank, not with the tab's stored search. Persisted; cleared by a search, Back/Forward and a recent entry.
@@ -392,6 +395,7 @@ const WATCHED_FIELDS = [
   'notebooksSearchQuery',
   'documentCommentaryPanels',
   'userSpaceBrowsePath',
+  'explorerPath',
   'userSpaceRootKeys',
   'userSpaceSearchBlank',
   'tocPath',
@@ -1102,6 +1106,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/websites',
     '/file-search',
     '/user-space',
+    '/file-explorer',
     '/user-space-search',
     '/notebooks',
     '/hebrewbooks-search',
@@ -1116,6 +1121,7 @@ export const useTabStore = defineStore('tabs', () => {
     '/websites': t('stores.tabTitle.websites'),
     '/file-search': t('stores.tabTitle.fileSearch'),
     '/user-space': t('stores.tabTitle.userSpace'),
+    '/file-explorer': t('stores.tabTitle.fileExplorer'),
     '/user-space-search': t('stores.tabTitle.userSpaceSearch'),
     '/notebooks': t('stores.tabTitle.notebooks'),
     '/hebrewbooks-search': t('stores.tabTitle.hebrewBooksSearch'),

@@ -16,6 +16,8 @@ const NAV_SIDE_PANEL_ROUTES: Partial<Record<string, TabRoute>> = {
   'חיפוש תוכן בקבצים אישיים': '/user-space-search',
   'חיפוש בספרי היברו-בוקס': '/hebrewbooks-search',
   'אזור אישי': '/user-space',
+  // The file explorer page: dev only until it is complete; else this stays an action (the dialog).
+  ...(import.meta.env.DEV ? { 'פתח קובץ': '/file-explorer' } : {}),
   'מחברות': '/notebooks',
   'אתרים ותוספים': '/websites',
   הגדרות: '/settings',

@@ -38,6 +38,8 @@ export function useAppNavigation() {
     'חיפוש תוכן בקבצים אישיים': '/user-space-search',
     'חיפוש בספרי היברו-בוקס': '/hebrewbooks-search',
     'אזור אישי': '/user-space',
+    // The file explorer page: dev only until it is complete; else the Windows dialog (below).
+    ...(import.meta.env.DEV ? { 'פתח קובץ': '/file-explorer' as const } : {}),
     'מחברות': '/notebooks',
   }
 
@@ -122,6 +124,10 @@ export function useAppNavigation() {
    * how every other tile treats the modifier.
    */
   function openFolderPicker(folderPath: string, newTab = false): Promise<void> {
+    if (import.meta.env.DEV) {
+      pane.openOrUpdateActiveTab({ route: '/file-explorer', title: t('stores.tabTitle.fileExplorer'), explorerPath: folderPath }, newTab)
+      return Promise.resolve()
+    }
     return handleFilePicker(newTab, folderPath)
   }
 

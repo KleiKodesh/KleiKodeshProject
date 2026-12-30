@@ -1,0 +1,21 @@
+{
+  "back": "Back",
+  "forward": "Forward",
+  "up": "Up one folder",
+  "refresh": "Refresh",
+  "thisPc": "This PC",
+  "address": "Address",
+  "name": "Name",
+  "modified": "Date modified",
+  "type": "Type",
+  "size": "Size",
+  "kb": "{n} KB",
+  "items": "{n} items",
+  "otherFiles": "{n} other files not shown",
+  "empty": "No folders here, and no files the app can open",
+  "error": {
+    "notFound": "The folder was not found",
+    "noAccess": "You don't have permission to open this folder",
+    "unavailable": "The drive is not available right now"
+  }
+}

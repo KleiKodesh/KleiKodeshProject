@@ -26,7 +26,8 @@ public static class ExplorerOperations
 
     public static Task<List<ExplorerPlace>> ListPlaces() => Places.Run(ExplorerPlaces.List, DiskLimitMs);
 
-    /// <summary>The icon as base64 PNG, null when Windows gives none or does not answer in time.</summary>
+    /// <summary>The icon as base64 PNG. Null when Windows gives none or does not answer in time, and for a file type this app is the
+    /// default program of: every such file would show the app's logo, so the page keeps its own icon for the type.</summary>
     public static async Task<(string Key, string? Png)> Icon(string path, bool isFolder, int pixels)
     {
         pixels = Math.Max(16, Math.Min(256, pixels));
@@ -34,7 +35,7 @@ public static class ExplorerOperations
         {
             return await Icons.Run(() =>
             {
-                var png = ShellFileIcons.Png(path, pixels);
+                var png = !isFolder && ShellFileInfo.OpensInOurApp(System.IO.Path.GetExtension(path)) ? null : ShellFileIcons.Png(path, pixels);
                 return (ShellFileIcons.KeyOf(path, isFolder), png == null ? null : Convert.ToBase64String(png));
             }, IconLimitMs).ConfigureAwait(false);
         }

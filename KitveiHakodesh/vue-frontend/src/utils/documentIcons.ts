@@ -197,6 +197,8 @@ export function iconKeyForRoute(route: string, isOtzariaAddin = false): Document
       return 'fileSearch'
     case '/user-space':
       return 'userSpace'
+    case '/file-explorer':
+      return 'folder'
     case '/user-space-search':
       return 'userSpaceSearch'
     case '/notebooks':
