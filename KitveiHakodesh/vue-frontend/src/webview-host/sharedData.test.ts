@@ -41,7 +41,7 @@ beforeEach(() => { disk.ls.clear(); disk.db.clear(); bus.listeners.length = 0; (
 
 describe('two pages keep each other\'s changes', () => {
   it('keyboard shortcuts', async () => {
-    const load = async () => ({ store: (await import('@/shortcuts/shortcutsStore')).useShortcutsStore(), all: (await import('@/shortcuts/shortcutRegistry')).ACTIVE_SHORTCUTS })
+    const load = async () => ({ store: (await import('@/shortcuts/shortcutsStore')).useShortcutsStore(), all: (await import('@/shortcuts/shortcutRegistry')).activeShortcuts() })
     const word = await page(load)
     const app = await page(load)
     const [a, b] = word.all.filter((d) => !d.fixed && d.defaults.length).map((d) => d.id)

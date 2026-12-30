@@ -50,6 +50,8 @@ export function useCaptionArea(windowKey: string): ComputedRef<CaptionArea> {
   start()
   const { pixelRatio } = useDevicePixelRatio({ window: useHostWindow() })
   return computed(() => {
+    // Word's pane and the dev browser have no title bar, so no corner to leave free.
+    if (!hasNativeChromeTabs) return { ...FALLBACK, windowKey, width: 0 }
     const area = areas.get(windowKey)
     if (!area) return { ...FALLBACK, windowKey }
     const ratio = pixelRatio.value || 1

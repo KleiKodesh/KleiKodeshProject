@@ -6,6 +6,7 @@ import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-
 import { useCoalescedWrite } from '@/composables/useCoalescedWrite'
 import { capturePositionsForTab } from '@/webview-host/persistenceFlush'
 import { tabsListKey } from './workspaceStore'
+import { hasTabStrip, opensPagesInPlace, showsTabStrip } from '@/webview-host/tabMode'
 import { useWorkspaceStore } from './workspaceStore'
 import {
   getTabViewState,
@@ -56,13 +57,11 @@ import {
 } from './navHistory'
 import { useBookViewStore, type UnsavedFile } from './bookViewStore'
 import {
-  navigatesDestinationsInPlace,
   hasNativeChromeTabs,
   isVstoEnvironment,
 } from '@/webview-host/bridge'
 import { useFrequentFoldersStore } from '@/stores/frequentFoldersStore'
 import { parentFolder } from '@/utils/filePath'
-import { isWindowFullscreen } from '@/utils/isWindowFullscreen'
 import {
   dropUncheckedCommentaryForTab,
   pruneUncheckedCommentary,
@@ -475,15 +474,33 @@ export const useTabStore = defineStore('tabs', () => {
     return tabs.value.find((t) => t.id === tabId)?.windowKey ?? ''
   }
 
-  /** The window's tabs in strip order. A split tab's second pane is not one of them (it belongs to its host). */
-  function tabsIn(windowKey: string): Tab[] {
+  /** Every tab kept for the window, the ones single tab mode hides too. */
+  function allTabsIn(windowKey: string): Tab[] {
     return tabs.value.filter((t) => (t.windowKey ?? '') === windowKey && !t.splitOf)
+  }
+
+  /**
+   * The window's tabs in strip order. A split tab's second pane is not one of them (it belongs to its host).
+   * In single tab mode only the tab on screen: the others wait in `tabs` until tabs are turned on again.
+   */
+  function tabsIn(windowKey: string): Tab[] {
+    const all = allTabsIn(windowKey)
+    if (hasTabStrip()) return all
+    const shown = activeIdIn(windowKey)
+    return all.filter((t) => t.id === shown)
+  }
+
+  /** The tabs, second panes included, the reader can get to now (see tabsIn). Look here for an open tab to go back to. */
+  function reachableTabs(): Tab[] {
+    if (hasTabStrip()) return tabs.value
+    const shown = activeIdIn('')
+    return tabs.value.filter((t) => t.id === shown || t.splitOf === shown)
   }
 
   function activeIdIn(windowKey: string): string {
     const id = activeByWindow.value[windowKey]
     if (id && tabs.value.some((t) => t.id === id && (t.windowKey ?? '') === windowKey && !t.splitOf)) return id
-    return tabsIn(windowKey)[0]?.id ?? ''
+    return allTabsIn(windowKey)[0]?.id ?? ''
   }
 
   const activeTabId = computed<string>({
@@ -586,7 +603,7 @@ export const useTabStore = defineStore('tabs', () => {
    * fullscreen) openTab would replace the tab being read.
    */
   function openTabAt(entry: Tab, position: LocationPosition | undefined, windowKey: string, index: number, keepPin = false, split?: SplitPaneSnapshot) {
-    if (!hasNativeChromeTabs || isWindowFullscreen(windowKey)) return
+    if (!showsTabStrip(windowKey)) return
     const { id: _id, pinned, windowKey: _window, ...fields } = entry
     const patch: Omit<Tab, 'id'> = { ...fields, windowKey }
     if (keepPin && pinned) patch.pinned = true
@@ -863,7 +880,8 @@ export const useTabStore = defineStore('tabs', () => {
   // After `goneTabId` left `windowKey`: an emptied extra window closes; an emptied main
   // window gets a home tab; otherwise a window whose active tab left picks its neighbour.
   function leaveWindowIfEmpty(windowKey: string, goneTabId: string, neighbourIndex = -1) {
-    const left = tabsIn(windowKey)
+    // Single tab mode: the shown tab closed, so a home tab takes its place, never one of the hidden tabs.
+    const left = !hasTabStrip() && activeByWindow.value[windowKey] === goneTabId ? [] : tabsIn(windowKey)
     const next = { ...activeByWindow.value }
     if (left.length === 0) {
       if (windowKey !== '' || mainWindowClosed) {
@@ -971,19 +989,10 @@ export const useTabStore = defineStore('tabs', () => {
     // the same localFilePath itself.
     if (saved) saved.tabs = saved.tabs.map((t) => ((t.route as string) === '/txt-view' ? { ...t, route: '/fast-doc-view' as const } : t))
     if (saved && saved.tabs.length > 0) {
-      // Single-tab hosts (VSTO task pane, dev browser) paint no tab list, so restoring
-      // a multi-tab session there would bring back tabs the reader cannot see or reach.
-      // Keep the one they left off in. A session saved on the desktop app and later
-      // opened in the task pane hits exactly this.
-      // The tab keeps its second pane (split view) there too.
-      const restored =
-        hasNativeChromeTabs
-          ? saved.tabs
-          : saved.tabs.filter((t) => t.id === saved.activeTabId || t.splitOf === saved.activeTabId)
-
+      // Single tab mode shows the tab left off in; the others come back too, hidden (tabsIn), for when tabs are turned on.
       // `pane` was the in-app split view's field. Split view is gone (windows side by side
       // replaced it), so those tabs simply come back as ordinary tabs.
-      tabs.value = (restored.length > 0 ? restored : saved.tabs.filter((t) => !t.splitOf).slice(0, 1)).map((t) => {
+      tabs.value = saved.tabs.map((t) => {
         const { pane: _oldPane, ...tab } = t as Tab & { pane?: unknown }
         return tab
       })
@@ -1114,6 +1123,10 @@ export const useTabStore = defineStore('tabs', () => {
       const id = activeIdIn(key)
       if (id) persistable.push({ id, title: t('stores.tabTitle.home'), route: '/', windowKey: key })
     }
+    // Single tab mode on an unsaved page with tabs hidden behind it: it starts again on a home tab, not on one of those.
+    const shownId = activeIdIn('')
+    if (!hasTabStrip() && persistable.some((t) => !t.splitOf) && !persistable.some((t) => t.id === shownId))
+      persistable.push({ id: shownId, title: t('stores.tabTitle.home'), route: '/' })
     lsSet<PersistedTabList>(tabsListKey(wsId), {
       tabs: persistable.map(withoutTransientFields).map((t) => {
         if (import.meta.env.DEV) assertWatched(t)
@@ -1486,7 +1499,8 @@ export const useTabStore = defineStore('tabs', () => {
   // the whole recents list.
   let pendingTabsWorkspaceId = ''
   const tabsWrite = useCoalescedWrite(() => persistTabs(pendingTabsWorkspaceId))
-  watch([_persistedSnapshot, activeByWindow, accessOrder], () => {
+  // The tab mode too: what is saved for the shown tab depends on it (persistTabs).
+  watch([_persistedSnapshot, activeByWindow, accessOrder, hasTabStrip], () => {
     const wsId = useWorkspaceStore().storageId
     // A write still pending for the previous workspace goes out as-is first.
     if (pendingTabsWorkspaceId !== wsId) tabsWrite.flush()
@@ -1571,7 +1585,7 @@ export const useTabStore = defineStore('tabs', () => {
   /** The tabs ordered most-recently-active first. Unvisited tabs keep their strip order behind the visited ones. */
   function mruTabs(): Tab[] {
     const order = accessOrder.value
-    return tabs.value
+    return reachableTabs()
       .filter((t) => !t.splitOf)
       .map((t, i) => ({ t, i }))
       .sort((a, b) => {
@@ -1619,9 +1633,9 @@ export const useTabStore = defineStore('tabs', () => {
   /**
    * Opens a tab and focuses it.
    *
-   * Hosts without a native tab strip (VSTO task pane, dev browser) are single-tab by
-   * construction: they paint no tab list, so a second tab would be a document with no
-   * way back to it. Full screen hides the native strip too, so it behaves the same.
+   * Single tab mode (Word's pane, dev browser) paints no tab list, so a second tab
+   * would be a document with no way back to it. The desktop app's full screen hides
+   * the strip too, so it behaves the same.
    * There, this navigates the current tab instead of adding one. The
    * nonce mirrors openBookTarget's in-place path — AppPageView keys on tabId:bookId,
    * so re-opening the same book would otherwise not remount.
@@ -1631,7 +1645,7 @@ export const useTabStore = defineStore('tabs', () => {
    * restore both land in one tab as a result.
    */
   function openTab(partial: Omit<Tab, 'id'>) {
-    if (!hasNativeChromeTabs || isWindowFullscreen(partial.windowKey ?? focusedWindow.value)) {
+    if (!showsTabStrip(partial.windowKey ?? focusedWindow.value)) {
       // In a split tab: the pane the reader is in, not always the first one.
       const target = tabs.value.find((t) => t.id === keyTabOf(activeTabId.value)) ?? activeTab.value
       applyTabPatch(target, { ...partial, navNonce: nextNavNonce() })
@@ -2006,7 +2020,7 @@ export const useTabStore = defineStore('tabs', () => {
     const changesPage = patch.route !== undefined && patch.route !== tab.route
     if (changesPage) {
       rememberLeftPage(tab)
-      if (navigatesDestinationsInPlace && !restoringLocation) patch = returnToLeftPage(tab, patch)
+      if (opensPagesInPlace() && !restoringLocation) patch = returnToLeftPage(tab, patch)
       dropDraftOfOtherSearch(tab, patch)
     }
 
@@ -2023,7 +2037,7 @@ export const useTabStore = defineStore('tabs', () => {
     // Entering a search page by a fresh navigation (nav menu, home tile, address bar) shows it
     // blank; Back/Forward and tab switches never come through here, so they restore the last search.
     // Not where pages open in place (returnToLeftPage).
-    if (!navigatesDestinationsInPlace && !restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
+    if (!opensPagesInPlace() && !restoringLocation && patch.route !== undefined && patch.route !== tab.route && !patch.searchQuery
         && (patch.route === '/search' || patch.route === '/user-space-search' || patch.route === '/hebrewbooks-search')) {
       freshSearchTabs.add(tab.id)
       // The old query would keep the page out of its blank (options card) state.
@@ -2040,7 +2054,7 @@ export const useTabStore = defineStore('tabs', () => {
     if ((patch.route !== undefined && patch.route !== tab.route) || (patch.localFilePath !== undefined && patch.localFilePath !== tab.localFilePath)) {
       delete tab.documentCommentaryPanels
     }
-    if (changesPage && !navigatesDestinationsInPlace) {
+    if (changesPage && !opensPagesInPlace()) {
       if (patch.route === '/books') delete tab.catalogBrowseCategoryId
       if (patch.route === '/notebooks') delete tab.notebooksBrowseCategoryId
       if (patch.route === '/user-space') {
@@ -2195,8 +2209,8 @@ export const useTabStore = defineStore('tabs', () => {
   // Every other destination may be opened any number of times: each tab may hold
   // its own מילון or לוח שנה.
   //
-  // Under VSTO (and dev, which mirrors it) every destination navigates in place instead:
-  // the task pane shows a single tab, so there is nowhere for a new one to go. That
+  // In single tab mode (Word's pane, dev) every destination navigates in place instead:
+  // the pane shows a single tab, so there is nowhere for a new one to go. That
   // overrides openInNewTab — it is the only way the single-tab pane can honour it.
 
   // Routes that may exist in at most one tab per pane. Opening one while it is
@@ -2216,19 +2230,22 @@ export const useTabStore = defineStore('tabs', () => {
     // two tabs may each hold their own מילון, exactly as a browser lets you open
     // two dictionary tabs.
     if (SINGLE_TAB_ROUTES.includes(route)) {
-      const existing = tabs.value.find((t) => t.route === route)
+      const existing = reachableTabs().find((t) => t.route === route)
       // Already the active tab: switching would be a no-op, but falling through
       // would open a second copy, so stop here either way.
       if (existing) {
         switchTab(existing.id)
         return
       }
+      // One hidden by single tab mode gives way, or there would be two when tabs are turned on again.
+      const hidden = tabs.value.find((t) => t.route === route && !t.splitOf)
+      if (hidden) closeTab(hidden.id)
     }
 
     // Replacing an empty home tab is never worth a new tab — there is nothing to lose.
     const onHome = activeTab.value.route === '/'
 
-    if (openInNewTab && !onHome && !navigatesDestinationsInPlace) {
+    if (openInNewTab && !onHome && !opensPagesInPlace()) {
       openTab(patch)
       return
     }
@@ -2242,6 +2259,7 @@ export const useTabStore = defineStore('tabs', () => {
     focusedWindow,
     extraWindowKeys,
     tabsIn,
+    reachableTabs,
     activeIdIn,
     focusWindow,
     moveTabToWindow,

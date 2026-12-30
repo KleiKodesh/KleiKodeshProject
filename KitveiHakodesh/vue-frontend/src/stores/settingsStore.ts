@@ -86,6 +86,7 @@ const KEYS = {
 
   // App shell / chrome
   SETTINGS_APP_ZOOM: 'app.zoom',
+  SETTINGS_TABS_ENABLED: 'app.tabsEnabled',
   SETTINGS_NEW_TAB_PAGE: 'app.newTabPage',
   SETTINGS_SHOW_CLOCK: 'app.showClock',
   SETTINGS_DATE_BAR_PINNED: 'app.dateBarPinned',
@@ -144,6 +145,7 @@ const KEYS = {
   SETTINGS_FILE_SEARCH_SORT_ORDER: 'fileSearch.sortOrder',
   SETTINGS_ERROR_REPORT_EMAIL: 'errorReport.senderEmail',
 } as const
+import { tabsEnabled } from '@/webview-host/tabMode'
 import { getHbLocalFolderFromRegistry, setHbLocalFolderInRegistry, hasAppZoom, hasNativeChromeTabs, setPageZoom, isVstoEnvironment } from '@/webview-host/bridge'
 import { wordLinkTargetsForOpenBook } from '@/features/book-view/lines/bookWordLinkTargets'
 import { normalizeCopyFlags } from '@/features/book-view/copyFlagExclusivity'
@@ -263,6 +265,8 @@ const DEFAULTS = {
   dictionaryZoom: 100,
   /** Dictionary source pills the user picked; empty = all sources. */
   dictionarySourceFilter: [] as string[],
+  // Word's pane and the dev browser: one tab until the reader turns tabs on (tabMode.ts).
+  tabsEnabled: false,
   newTabPage: 'homepage' as NewTabPage,
   booksView: 'cards' as BooksView,
   /** The catalog's top shelves (category ids) as the user dragged them; empty = the library's own order. */
@@ -456,6 +460,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const appZoom = ref(DEFAULTS.appZoom)
   const dictionaryZoom = ref(DEFAULTS.dictionaryZoom)
   const dictionarySourceFilter = ref<string[]>([...DEFAULTS.dictionarySourceFilter])
+  tabsEnabled.value = DEFAULTS.tabsEnabled
   const newTabPage = ref<NewTabPage>(DEFAULTS.newTabPage)
   const pdfPageFilters = ref(DEFAULTS.pdfPageFilters)
   /** The theme's colours on HTML pages (the html view's colour mask): its own setting, apart from the PDF's. */
@@ -781,6 +786,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_APP_ZOOM, appZoom)
     loadSetting(KEYS.SETTINGS_DICTIONARY_ZOOM, dictionaryZoom)
     loadSetting(KEYS.SETTINGS_DICTIONARY_SOURCE_FILTER, dictionarySourceFilter)
+    loadSetting(KEYS.SETTINGS_TABS_ENABLED, tabsEnabled)
     const storedNewTabPage = normalizeNewTabPage(lsGet<LegacyNewTabPage>(KEYS.SETTINGS_NEW_TAB_PAGE))
     if (storedNewTabPage != null) newTabPage.value = storedNewTabPage
     loadSetting(KEYS.SETTINGS_PDF_FILTERS, pdfPageFilters)
@@ -919,6 +925,7 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(appZoom, KEYS.SETTINGS_APP_ZOOM, applyCSSVariables)
   persistSetting(dictionaryZoom, KEYS.SETTINGS_DICTIONARY_ZOOM)
   persistSetting(dictionarySourceFilter, KEYS.SETTINGS_DICTIONARY_SOURCE_FILTER)
+  persistSetting(tabsEnabled, KEYS.SETTINGS_TABS_ENABLED)
   persistSetting(newTabPage, KEYS.SETTINGS_NEW_TAB_PAGE, undefined, normalizeNewTabPage)
   persistSetting(pdfPageFilters, KEYS.SETTINGS_PDF_FILTERS)
   persistSetting(htmlPageFilters, KEYS.SETTINGS_HTML_FILTERS)
@@ -1143,6 +1150,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appZoom.value = DEFAULTS.appZoom
     dictionaryZoom.value = DEFAULTS.dictionaryZoom
     dictionarySourceFilter.value = [...DEFAULTS.dictionarySourceFilter]
+    tabsEnabled.value = DEFAULTS.tabsEnabled
     newTabPage.value = DEFAULTS.newTabPage
     pdfPageFilters.value = DEFAULTS.pdfPageFilters
     htmlPageFilters.value = DEFAULTS.htmlPageFilters
@@ -1240,7 +1248,7 @@ export const useSettingsStore = defineStore('settings', () => {
     divineNameMode, elokimMode, otherNamesSelected, censorOptions, censorCacheKey,
     cleanTextFlags, cleanTextOptions, hiddenWordLinkMarkerBookIds, headerFont, textFont, teamimTextFont, fontSize, fontWeight, headerFontWeight, linePadding, fixedLineHeight,
     commentaryHeaderFont, commentaryTextFont, commentaryFontSize, commentaryFontWeight, commentaryHeaderFontWeight, commentaryLinePadding, wordLinkTooltipFontSize,
-    appZoom, dictionaryZoom, dictionarySourceFilter, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, bookPaper, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
+    appZoom, dictionaryZoom, dictionarySourceFilter, tabsEnabled, newTabPage, pdfPageFilters, htmlPageFilters, pdfPaperColor, bookPaper, pageNumberPlace, pageNumberHebrew, pagesNumberPlace, resumeLastRead, editionsOpenMode, relatedSplitView,
     showClock,
     dateBarPinned,
     toolbarVisible, toolbarPosition, pdfToolbarPosition,

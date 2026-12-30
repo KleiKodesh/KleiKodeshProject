@@ -4,7 +4,8 @@ import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useTabStore } from '@/stores/tabStore'
 import { useUserEditionsStore, type ScanKey } from '@/stores/userEditionsStore'
 import { useSettingsStore, type EditionsOpenMode } from '@/stores/settingsStore'
-import { isVstoEnvironment, pickLocalFilePath } from '@/webview-host/bridge'
+import { pickLocalFilePath } from '@/webview-host/bridge'
+import { hasTabStrip } from '@/webview-host/tabMode'
 import { useBookEditionOpen, userItemAsEdition, type EditionOpenPlace } from './useBookEditionOpen'
 import type { HebrewBooksEdition, UserEdition } from '@/webview-host/queries.types'
 import { useI18n } from 'vue-i18n'
@@ -19,7 +20,7 @@ import { useI18n } from 'vue-i18n'
  * `onPicked` runs when something was picked (the host closes its list).
  *
  * Where it opens (settings editionsOpenMode): in the text's place in this tab (the tab moves to the PDF view,
- * which has its own commentary panels), beside the book, or in a tab of its own (not in the Word pane).
+ * which has its own commentary panels), beside the book, or in a tab of its own (not in single tab mode).
  * `other` (Ctrl+click) opens it in a new tab this once - or, when that is the choice already, in the text's place.
  */
 export function useBookEditionsChoices(
@@ -37,8 +38,8 @@ export function useBookEditionsChoices(
 
   function whereToOpen(other: boolean): EditionOpenPlace {
     let where: EditionsOpenMode = settings.editionsOpenMode
-    if (where === 'tab' && isVstoEnvironment) where = 'split'
-    if (other && !isVstoEnvironment) where = where === 'tab' ? 'switch' : 'tab'
+    if (where === 'tab' && !hasTabStrip()) where = 'split'
+    if (other && hasTabStrip()) where = where === 'tab' ? 'switch' : 'tab'
     return where === 'switch' ? 'here' : where === 'tab' ? 'tab' : 'beside'
   }
 
@@ -118,9 +119,9 @@ export function useBookEditionsChoices(
     return scans.find((scan) => scan.key === last) ?? scans[0] ?? null
   })
 
-  /** Ctrl (or Cmd) held: open the other way this once. Not in the Word pane. */
+  /** Ctrl (or Cmd) held: open the other way this once. Not in single tab mode. */
   function isOther(event: MouseEvent): boolean {
-    return !isVstoEnvironment && (event.ctrlKey || event.metaKey)
+    return hasTabStrip() && (event.ctrlKey || event.metaKey)
   }
 
   /** Drops an item from the list (the file itself is never touched). */

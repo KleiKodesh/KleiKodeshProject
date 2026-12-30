@@ -20,6 +20,7 @@
  * view's keys (PDF.js's own set).
  */
 import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { canSwitchTabMode, hasTabStrip } from '@/webview-host/tabMode'
 import type { Combo } from './shortcutCombo'
 
 /**
@@ -40,9 +41,9 @@ export interface ShortcutDef {
   /** Full i18n key of the row's text. */
   label: string
   fixed?: boolean
-  /** False where the action does not exist in this host. Such a row is neither listed, matched
-   *  nor counted in conflicts. Constant per host. */
-  available?: boolean
+  /** False where the action does not exist now (this host, or single tab mode). Such a row is neither
+   *  listed, matched nor counted in conflicts. */
+  available?: () => boolean
 }
 
 const L = 'settings.shortcutsList.'
@@ -63,37 +64,41 @@ export const SHORTCUT_GROUPS: ReadonlyArray<{ id: ShortcutGroup; label: string }
 ]
 
 const native = hasNativeChromeTabs
+/** The rows that close tabs where there are tabs, and pages of the one tab where there are not. */
+const closeGroup = (): ShortcutGroup => (hasTabStrip() ? 'tabs' : 'navigation')
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
   // ── Tabs ── With a native strip Ctrl+W / Ctrl+Shift+W close tabs and Alt+W/X remove pages from the
   // tab's history; without one there is one tab by construction, so all of them remove pages.
   // Ctrl+Shift+W closes all tabs and leaves the window open; the page gets the key (browser-keys-check.yml, WebView2 158).
   // Without a strip (Word's pane) neither it nor Ctrl+F4 is a default: not tested there, and both are Word's own keys.
-  { id: 'tabs.new', group: 'tabs', scope: 'pane', defaults: ['Ctrl+KeyT'], label: L + 'newTab', available: native },
-  { id: 'windows.new', group: 'tabs', scope: 'pane', defaults: ['Ctrl+KeyN'], label: L + 'newWindow', available: native },
+  { id: 'tabs.new', group: 'tabs', scope: 'pane', defaults: ['Ctrl+KeyT'], label: L + 'newTab', available: hasTabStrip },
+  { id: 'windows.new', group: 'tabs', scope: 'pane', defaults: ['Ctrl+KeyN'], label: L + 'newWindow', available: () => native },
+  // Tabs / single tab, in Word's pane and the dev browser. No browser has the action; Chromium's list leaves the key free.
+  { id: 'tabs.mode', get group() { return closeGroup() }, scope: 'pane', defaults: ['Ctrl+Shift+KeyE'], label: L + 'toggleTabMode', available: () => canSwitchTabMode },
   // Browser keys: Ctrl+Shift+T reopens a closed tab, Ctrl+Shift+A lists the tabs (Chrome's tab search).
-  { id: 'tabs.reopenClosed', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'reopenClosedTab', available: native },
-  { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyA'], label: L + 'openTabList', available: native },
+  { id: 'tabs.reopenClosed', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyT'], label: L + 'reopenClosedTab', available: hasTabStrip },
+  { id: 'tabs.list', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+KeyA'], label: L + 'openTabList', available: hasTabStrip },
   // Ctrl+1..8 that tab, Ctrl+9 the last, as in browsers (the app's pages are on Alt+1..9).
-  { id: 'tabs.goTo', group: 'tabs', scope: 'app', defaults: ['Ctrl+Digit1', 'Ctrl+Digit9'], label: L + 'goToTabN', fixed: true, available: native },
-  { id: 'tabs.next', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageDown'], label: L + 'nextTab', available: native },
-  { id: 'tabs.previous', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageUp'], label: L + 'previousTab', available: native },
+  { id: 'tabs.goTo', group: 'tabs', scope: 'app', defaults: ['Ctrl+Digit1', 'Ctrl+Digit9'], label: L + 'goToTabN', fixed: true, available: hasTabStrip },
+  { id: 'tabs.next', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageDown'], label: L + 'nextTab', available: hasTabStrip },
+  { id: 'tabs.previous', group: 'tabs', scope: 'pane', defaults: ['Ctrl+PageUp'], label: L + 'previousTab', available: hasTabStrip },
   // Chromium's IDC_MOVE_TAB_NEXT / PREVIOUS: one place, no wrapping.
-  { id: 'tabs.moveNext', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+PageDown'], label: L + 'moveTabNext', available: native },
-  { id: 'tabs.movePrevious', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+PageUp'], label: L + 'moveTabPrevious', available: native },
-  { id: 'tabs.cycle', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'nextTab', fixed: true, available: native },
-  { id: 'tabs.cycleBack', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'previousTab', fixed: true, available: native },
-  { id: 'tabs.close', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: native ? ['Ctrl+KeyW', 'Ctrl+F4'] : ['Ctrl+KeyW'], label: L + (native ? 'closeTab' : 'closeCurrentPage') },
-  { id: 'tabs.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: native ? ['Ctrl+Shift+KeyW', 'Ctrl+Shift+KeyX'] : ['Ctrl+Shift+KeyX'], label: L + (native ? 'closeAllTabs' : 'closeAllPages') },
-  { id: 'pages.close', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Alt+KeyW'], label: L + 'closeCurrentPage' },
-  { id: 'pages.closeAll', group: native ? 'tabs' : 'navigation', scope: 'pane', defaults: ['Alt+KeyX'], label: L + 'closeAllPages' },
+  { id: 'tabs.moveNext', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+PageDown'], label: L + 'moveTabNext', available: hasTabStrip },
+  { id: 'tabs.movePrevious', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+PageUp'], label: L + 'moveTabPrevious', available: hasTabStrip },
+  { id: 'tabs.cycle', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'nextTab', fixed: true, available: hasTabStrip },
+  { id: 'tabs.cycleBack', group: 'tabs', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'previousTab', fixed: true, available: hasTabStrip },
+  { id: 'tabs.close', get group() { return closeGroup() }, scope: 'pane', defaults: native ? ['Ctrl+KeyW', 'Ctrl+F4'] : ['Ctrl+KeyW'], get label() { return L + (hasTabStrip() ? 'closeTab' : 'closeCurrentPage') } },
+  { id: 'tabs.closeAll', get group() { return closeGroup() }, scope: 'pane', defaults: native ? ['Ctrl+Shift+KeyW', 'Ctrl+Shift+KeyX'] : ['Ctrl+Shift+KeyX'], get label() { return L + (hasTabStrip() ? 'closeAllTabs' : 'closeAllPages') } },
+  { id: 'pages.close', get group() { return closeGroup() }, scope: 'pane', defaults: ['Alt+KeyW'], label: L + 'closeCurrentPage' },
+  { id: 'pages.closeAll', get group() { return closeGroup() }, scope: 'pane', defaults: ['Alt+KeyX'], label: L + 'closeAllPages' },
 
   // ── Navigation ── RTL: back is the RIGHT arrow, matching the title-bar buttons.
   { id: 'nav.addressBar', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyL', 'Ctrl+KeyE'], label: L + 'focusTheSearchBar' },
   { id: 'nav.back', group: 'navigation', scope: 'pane', defaults: ['Alt+ArrowRight'], label: L + 'goBackInHistory' },
   { id: 'nav.forward', group: 'navigation', scope: 'pane', defaults: ['Alt+ArrowLeft'], label: L + 'goForwardInHistory' },
-  { id: 'nav.historyBack', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'goBackInHistory', fixed: true, available: !native },
-  { id: 'nav.historyForward', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'goForwardInHistory', fixed: true, available: !native },
+  { id: 'nav.historyBack', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'goBackInHistory', fixed: true, available: () => !hasTabStrip() },
+  { id: 'nav.historyForward', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'goForwardInHistory', fixed: true, available: () => !hasTabStrip() },
   { id: 'nav.home', group: 'navigation', scope: 'pane', defaults: ['Alt+Home'], label: L + 'goToHomePage' },
   { id: 'nav.mainMenu', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyM'], label: L + 'openMainMenu' },
   { id: 'nav.sidebar', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+KeyM'], label: L + 'showHideSidebar' },
@@ -300,9 +305,13 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'view.caretBrowsing', group: 'view', scope: 'app', defaults: ['F7'], label: L + 'caretBrowsingForNavigationAndSelection', fixed: true },
 ]
 
-export const ACTIVE_SHORTCUTS: readonly ShortcutDef[] = SHORTCUTS.filter((d) => d.available !== false)
+export const isActiveShortcut = (def: ShortcutDef): boolean => def.available?.() ?? true
 
-export const SHORTCUTS_BY_ID: ReadonlyMap<string, ShortcutDef> = new Map(ACTIVE_SHORTCUTS.map((d) => [d.id, d]))
+/** The rows that exist now: it changes when the reader turns tabs on or off. */
+export const activeShortcuts = (): readonly ShortcutDef[] => SHORTCUTS.filter(isActiveShortcut)
+
+/** Every row, the ones that do not exist now too (isActiveShortcut). */
+export const SHORTCUTS_BY_ID: ReadonlyMap<string, ShortcutDef> = new Map(SHORTCUTS.map((d) => [d.id, d]))
 
 /** True when a combination in scope `a` and the same one in scope `b` would collide. */
 export function scopesOverlap(a: ShortcutScope, b: ShortcutScope): boolean {

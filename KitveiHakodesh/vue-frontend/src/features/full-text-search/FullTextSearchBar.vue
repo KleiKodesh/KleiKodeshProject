@@ -19,7 +19,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import RecentSearchesDropdown from '@/components/common/RecentSearchesDropdown.vue'
 import { useDropdownClose } from '@/composables/useDropdownClose'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { hasNativeChromeTabs } from '@/webview-host/bridge'
+import { hasTabStrip } from '@/webview-host/tabMode'
 import { useRecentSearches } from '@/composables/useRecentSearches'
 import { atPartAtCaret, useAtBookSuggestions } from './useAtBookSuggestions'
 import type { FullTextSearchSortOrder } from './fullTextSearchTypes'
@@ -290,9 +290,9 @@ defineExpose({ focus: recents.focus, filterBtnRef, optionsBtnRef })
         <IconArrowMaximizeVertical20Regular v-if="settingsStore.searchHeadersOnly" />
         <IconArrowMinimizeVertical20Regular v-else />
       </button>
-      <!-- Where a plain click on a result opens (Ctrl/middle-click: the other); only the desktop app has tabs. -->
+      <!-- Where a plain click on a result opens (Ctrl/middle-click: the other); only where there are tabs. -->
       <button
-        v-if="hasNativeChromeTabs"
+        v-if="hasTabStrip()"
         class="bar-btn"
         type="button"
         :title="settingsStore.searchOpenInNewTab ? $t('fullTextSearch.bar.opensNewTab') : $t('fullTextSearch.bar.opensCurrentTab')"

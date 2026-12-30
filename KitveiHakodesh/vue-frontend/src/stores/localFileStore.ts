@@ -75,7 +75,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
    * the current tab is home" rule navigateToDestination uses.
    */
   function targetPaneHasOnlyHomeTab(): boolean {
-    const paneTabs = tabStore.tabs.filter((t) => !t.splitOf)
+    const paneTabs = tabStore.reachableTabs().filter((t) => !t.splitOf)
     if (paneTabs.length !== 1 || paneTabs[0]!.route !== '/') return false
     // In-place navigation patches the ACTIVE tab — only claim the home tab
     // when that is what it will hit, otherwise the file would land on nothing.
@@ -156,7 +156,7 @@ export const useLocalFileStore = defineStore('localFile', () => {
   function openPdfAtPage(filePath: string, page: number | undefined) {
     // Windows paths: letter case does not matter.
     const wanted = filePath.toLowerCase()
-    const shown = tabStore.tabs.filter((tab) => tab.route === '/pdf-view' && tab.localFilePath?.toLowerCase() === wanted)
+    const shown = tabStore.reachableTabs().filter((tab) => tab.route === '/pdf-view' && tab.localFilePath?.toLowerCase() === wanted)
     const open = shown.find((tab) => tab.id === tabStore.keyTabOf(tabStore.activeTabId)) ?? shown[0]
     if (open) {
       if (page) tabStore.updateTabWithoutHistory(open.id, { pdfInitialPage: page })

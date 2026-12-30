@@ -17,7 +17,7 @@ import { lsGet, lsSet } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
 import { t } from '@/i18n'
 import { comboFromEvent, comboText, isFunctionKey, isWellFormedCombo, makeCombo, parseCombo, type Combo } from './shortcutCombo'
-import { ACTIVE_SHORTCUTS, SHORTCUTS_BY_ID, scopesOverlap, type ShortcutDef, type ShortcutScope } from './shortcutRegistry'
+import { activeShortcuts, isActiveShortcut, SHORTCUTS_BY_ID, scopesOverlap, type ShortcutDef, type ShortcutScope } from './shortcutRegistry'
 
 const STORAGE_KEY = 'shortcuts.bindings'
 
@@ -42,9 +42,9 @@ function sanitize(raw: unknown): Overrides {
 
 /** Every Ctrl combination some row has by default. While no row holds one any more (the user
  *  moved it), the app still swallows it: unbound, Ctrl+G/E/H/L/J/N... would reach the browser. */
-const DEFAULT_CTRL_COMBOS: ReadonlySet<Combo> = new Set(
-  ACTIVE_SHORTCUTS.flatMap((d) => d.defaults).filter((c) => parseCombo(c).ctrl),
-)
+const defaultCtrlCombos = computed<ReadonlySet<Combo>>(() => new Set(
+  activeShortcuts().flatMap((d) => d.defaults).filter((c) => parseCombo(c).ctrl),
+))
 
 export interface ShortcutConflict { def: ShortcutDef; combo: Combo }
 
@@ -70,7 +70,7 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
     const own = overrides.value[id]
     if (own) return own
     const def = SHORTCUTS_BY_ID.get(id)
-    if (!def) return []
+    if (!def || !isActiveShortcut(def)) return []
     // A default added in a later version never takes a key the user gave to another row before it.
     return def.fixed ? def.defaults : def.defaults.filter((combo) => !isTakenByUser(def, combo))
   }
@@ -79,14 +79,14 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
   function isTakenByUser(def: ShortcutDef, combo: Combo): boolean {
     return Object.entries(overrides.value).some(([id, combos]) => {
       const other = SHORTCUTS_BY_ID.get(id)!
-      return id !== def.id && combos.includes(combo) && !other.defaults.includes(combo) && scopesOverlap(def.scope, other.scope)
+      return id !== def.id && isActiveShortcut(other) && combos.includes(combo) && !other.defaults.includes(combo) && scopesOverlap(def.scope, other.scope)
     })
   }
 
   /** combination → ids (several when they live in views never active together). */
   const index = computed(() => {
     const map = new Map<Combo, string[]>()
-    for (const def of ACTIVE_SHORTCUTS) {
+    for (const def of activeShortcuts()) {
       for (const combo of combosFor(def.id)) {
         const ids = map.get(combo)
         if (ids) ids.push(def.id)
@@ -128,7 +128,7 @@ export const useShortcutsStore = defineStore('shortcuts', () => {
   /** A Ctrl key some row owns by default that no row holds now: swallow it, don't let the browser have it. */
   function isOrphanedDefault(e: KeyboardEvent): boolean {
     const combo = comboFromEvent(e)
-    return combo != null && DEFAULT_CTRL_COMBOS.has(combo) && !index.value.has(combo)
+    return combo != null && defaultCtrlCombos.value.has(combo) && !index.value.has(combo)
   }
 
   function isOverridden(id: string): boolean {
