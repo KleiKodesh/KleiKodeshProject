@@ -21,7 +21,7 @@
   "bookNotDownloadable": "The requested book is not available for download",
   "downloadFailedWith": "Download failed: {error}",
   "downloadFailed": "Download failed",
-  "downloadStalled": "The download stalled: nothing arrived for 30 seconds",
+  "downloadStalled": "The download stalled: nothing arrived for a minute",
   "downloadFailedTitle": "The book could not be downloaded",
   "downloadRetry": "Try again",
   "downloadClose": "Close",

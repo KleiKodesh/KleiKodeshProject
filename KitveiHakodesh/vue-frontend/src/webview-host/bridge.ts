@@ -1672,9 +1672,9 @@ export function sendTaskbarJumpListIcons(icons: { key: string; pngs: string[] }[
 
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */
 export type HbPdfFetchResult =
-  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; error?: undefined }
-  | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; error?: undefined }
-  | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; error?: string }
+  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; stalled?: undefined; error?: undefined }
+  | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; stalled?: undefined; error?: undefined }
+  | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; stalled?: boolean; error?: string }
 
 /**
  * Fetches a HebrewBooks PDF (local folder, then cache, then download) and resolves to a URL
@@ -1693,6 +1693,7 @@ export async function fetchHbPdfUrl(
       path?: string
       notFound?: boolean
       noInternet?: boolean
+      stalled?: boolean
       cancelled?: boolean
       error?: string
       detail?: string
@@ -1705,7 +1706,7 @@ export async function fetchHbPdfUrl(
 ${r?.detail || r?.error || JSON.stringify(r)}`)
     // Anything else carries the service's reason (HTTP status, disk error with the folder,
     // invalid id) so the caller can show it instead of failing silently.
-    return { notFound: !!r?.notFound, noInternet: !!r?.noInternet, error: r?.error || undefined }
+    return { notFound: !!r?.notFound, noInternet: !!r?.noInternet, stalled: !!r?.stalled, error: r?.error || undefined }
   } catch (e) {
     console.error(`[hb-download] book ${bookId} threw:`, e)
     const noInternet = !navigator.onLine
@@ -1738,13 +1739,15 @@ export function triggerHbDownload(
       emitWebviewEvent({ event: 'hbPdfReady', url: result.url, path: result.path, bookId, bookTitle, tabId })
     } else if (result.cancelled) {
       // The tab was already reset, nothing to show.
-      emitWebviewEvent({ event: 'hbPdfCancelled', tabId, cancelled: true })
+      emitWebviewEvent({ event: 'hbPdfCancelled', tabId, bookId, cancelled: true })
     } else {
       emitWebviewEvent({
         event: 'hbPdfCancelled',
         tabId,
+        bookId,
         notFound: result.notFound,
         noInternet: result.noInternet,
+        stalled: result.stalled,
         error: result.error,
       })
     }

@@ -443,6 +443,8 @@ public sealed class HbDownloadResult
     public string Path { get; set; } = "";
     public bool NotFound { get; set; }
     public bool NoInternet { get; set; }
+    /// <summary>No source sent anything for too long.</summary>
+    public bool Stalled { get; set; }
     public bool Redownload { get; set; }
     /// <summary>The download was aborted by the user (ביטול) — the caller closes the tab quietly,
     /// no error banner.</summary>

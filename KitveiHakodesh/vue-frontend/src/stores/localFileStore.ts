@@ -29,8 +29,6 @@ function stripFileExtension(fileName: string): string {
   return lastDot > 0 ? fileName.substring(0, lastDot) : fileName
 }
 
-/** A HebrewBooks download that receives no new byte for this long is a hang (aborted, the reason shown). */
-const HB_STALL_MS = 30_000
 /** How long the service may stay idle (not running, no scan yet) before the Talmud scans' download is asked again. */
 const TALMUD_IDLE_RESTART_MS = 5000
 /** Talmud download starts asked at most: a start finding another run busy is a no-op, so it is asked again once that run ends. */
@@ -123,23 +121,12 @@ export const useLocalFileStore = defineStore('localFile', () => {
   function startHbProgressPoll(tabId: string, bookId: string) {
     stopHbProgressPoll(tabId)
     const fmtMb = (b: number) => (b / (1024 * 1024)).toFixed(1)
-    // A hang: no new byte for HB_STALL_MS (also a download that never starts). Only the time since the last
-    // byte counts, never the whole download's length, so a big book on a slow line is not a hang.
-    let lastReceived = -1
-    let lastChangeAt = Date.now()
+    // Only shown, never judged here: the service gives up a silent source and tries the next one itself.
     const timer = setInterval(async () => {
       // Stop if the tab is no longer downloading (finished / cancelled / navigated away).
       if (!_converting.has(tabId)) { stopHbProgressPoll(tabId); return }
       const p = await getHbDownloadProgress(bookId)
       if (!_converting.has(tabId)) return
-      const received = p?.active ? p.received : -1
-      if (received !== lastReceived) { lastReceived = received; lastChangeAt = Date.now() }
-      else if (Date.now() - lastChangeAt > HB_STALL_MS) {
-        // Abort it in the service (its own "cancelled" answer is then ignored) and say why on the PDF page.
-        cancelHbDownloadInService(bookId)
-        failHbDownload(tabId, t('stores.downloadStalled'))
-        return
-      }
       if (!p || !p.active) return // not started yet, or briefly between poll and completion
       const text = p.total > 0
         ? `${fmtMb(p.received)} / ${fmtMb(p.total)} MB · ${Math.floor((p.received / p.total) * 100)}%`
@@ -276,12 +263,15 @@ export const useLocalFileStore = defineStore('localFile', () => {
       )
     }
     if (msg.event === 'hbPdfCancelled') {
+      // The tab moved on to another book (or away): this late answer is not about what it shows now.
+      if (tabStore.tabs.find((x) => x.id === msg.tabId)?.localFileHbBookId !== msg.bookId) return
       cancelHbDownload(
         msg.tabId as string,
         !!(msg.notFound as boolean),
         !!(msg.noInternet as boolean),
         !!(msg.cancelled as boolean),
         msg.error as string | undefined,
+        !!(msg.stalled as boolean),
       )
     }
   })
@@ -502,14 +492,15 @@ export const useLocalFileStore = defineStore('localFile', () => {
     noInternet = false,
     cancelled = false,
     error?: string,
+    stalled = false,
   ) {
     stopHbProgressPoll(tabId)
     _converting.delete(tabId)
-    // The user pressed ביטול (or the hang check aborted it, and already said so). Either already set the tab,
-    // so the abort's own event must not change it again.
+    // The user pressed ביטול, which already set the tab: the abort's own event must not change it again.
     if (cancelled) return
     failHbDownload(tabId,
       noInternet ? t('stores.noInternet')
+        : stalled ? t('stores.downloadStalled')
         : notFound ? t('stores.bookNotDownloadable')
           : error ? t('stores.downloadFailedWith', { error }) : t('stores.downloadFailed'))
   }
