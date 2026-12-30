@@ -108,8 +108,7 @@ export interface BookState {
  */
 
 /**
- * Resolved per call, never cached — switching workspaces must change which keys we address.
- * The STORAGE id: the workspace within this window (windowScope.ts).
+ * The STORAGE id: the workspace the page loaded with, within this window (windowScope.ts).
  */
 function workspaceId(): string {
   return useWorkspaceStore().storageId
@@ -163,6 +162,7 @@ export function getTabViewState(tabId: string): Promise<TabState | null> {
 
 export function setTabViewState(tabId: string, state: TabState): Promise<void> {
   tabStateCache.set(KEYS.tab(workspaceId(), tabId), state)
+  if (useWorkspaceStore().isLoadedDeleted()) return Promise.resolve()
   return idbTabsSet(KEYS.tab(workspaceId(), tabId), state)
 }
 
@@ -197,6 +197,7 @@ export function getBookViewState(tabId: string, bookId: number): Promise<BookSta
 export function setBookViewState(tabId: string, bookId: number, state: BookState): Promise<void> {
   const wsId = workspaceId()
   bookStateCache.set(bookCacheKey(wsId, tabId, bookId), state)
+  if (useWorkspaceStore().isLoadedDeleted()) return Promise.resolve()
   pendingBookStateSave = idbTabsSet(KEYS.book(wsId, tabId, bookId), state)
   return pendingBookStateSave
 }

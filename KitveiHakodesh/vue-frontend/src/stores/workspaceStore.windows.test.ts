@@ -77,7 +77,8 @@ describe('workspace storage per desktop window', () => {
     seedTwoWorkspacesInTwoWindows()
     const second = await storeForWindow('1')
     await second.switchWorkspace('ws2')
-    expect(second.storageId).toBe('ws2@1')
+    // until it reloads, what it saves is still the workspace it loaded with
+    expect([second.activeId, second.storageId]).toEqual(['ws2', 'default@1'])
     expect(JSON.parse(localStorage.getItem(LS + 'workspaces.list')!).activeId).toBe('default')
     // and it comes back on that window's next start
     expect((await storeForWindow('1')).storageId).toBe('ws2@1')

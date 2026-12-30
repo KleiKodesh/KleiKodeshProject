@@ -1630,6 +1630,14 @@ export async function swapWindowLayout(next: string | null): Promise<string> {
   return (await action<{ current?: string }>('swapWindowLayout', { next })).current ?? ''
 }
 
+/**
+ * The desktop app, started into another workspace than it was closed in: its waiting windows become those of `next`
+ * (null: none saved, one window stays), and the layout it was closed with is returned (AppViewer.SwapStartupLayout).
+ */
+export async function swapStartupLayout(next: string | null): Promise<string> {
+  return (await action<{ current?: string }>('swapStartupLayout', { next })).current ?? ''
+}
+
 /** The desktop app brings this app window to the front (AppViewer.RaiseAppWindow); nothing elsewhere. */
 export async function raiseAppWindow(windowKey: string): Promise<void> {
   if (window.__khsPageHost) await action('raiseAppWindow', { windowKey })

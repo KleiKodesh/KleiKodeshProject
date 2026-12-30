@@ -196,6 +196,7 @@ namespace KitveiHakodeshLib
                         case "captureTabPreview": HandleCaptureTabPreview(root, id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "swapWindowLayout": HandleSwapWindowLayout(root, id); break;
+                        case "swapStartupLayout": HandleSwapStartupLayout(root, id); break;
                         case "raiseAppWindow": HandleRaiseAppWindow(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
                         // The home page history and the workspaces, for the taskbar jump list (desktop app only; a no-op elsewhere).
@@ -496,6 +497,7 @@ namespace KitveiHakodeshLib
         {
             _bridge.Reply(id, new { });
             _appReady = true;
+            _pageStarting = false;
             _localFile.RecoverUnfinishedSaves();
             _pageReady.TrySetResult(true);
             // Only the start is hidden: a later reload (a workspace switch) must open the app's windows.
@@ -504,7 +506,7 @@ namespace KitveiHakodeshLib
                 StartHidden = false;
                 _ = RegisterHostFactsAsync();
             }
-            // The page has applied the launch files at boot; a reload must not open them again.
+            // The page has applied the launch files and workspace at boot; a reload must not open them again.
             if (_startupEventsScriptId != null)
             {
                 _webView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_startupEventsScriptId);

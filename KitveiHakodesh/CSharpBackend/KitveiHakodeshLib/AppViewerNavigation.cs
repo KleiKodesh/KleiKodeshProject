@@ -127,6 +127,7 @@ namespace KitveiHakodeshLib
                         // for good (their origins could never be freed). Not on the first load: a file the app was
                         // started with is registered just before it (StartupOpenEvent).
                         if (_firstNavigationSettled) _localFile?.ForgetServedFolders();
+                        _pageStarting = true;
                         PageNavigationStarting?.Invoke(this, EventArgs.Empty);
                     }
                     return;

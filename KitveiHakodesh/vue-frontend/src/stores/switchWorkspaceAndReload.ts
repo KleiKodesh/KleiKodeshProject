@@ -1,5 +1,5 @@
 import { lsGet, lsSet } from '@/utils/persistence'
-import { swapWindowLayout } from '@/webview-host/bridge'
+import { swapStartupLayout, swapWindowLayout } from '@/webview-host/bridge'
 import { logged } from '@/utils/errorLog'
 import { useWorkspaceStore, windowLayoutKey } from './workspaceStore'
 import { windowScopedId } from './windowScope'
@@ -28,6 +28,23 @@ export async function switchWorkspaceAndReload(id: string): Promise<void> {
   // The whole page, on purpose (not this window): every window's tabs belong to the workspace, and the
   // page host closes and reopens its windows across a reload (PageReloading).
   window.location.reload()
+}
+
+/**
+ * The app was started with a workspace to open (the taskbar menu, while it was closed): the page starts in it,
+ * so the one the app was closed in never opens. Before the other stores load, whose data belongs to a workspace.
+ */
+export async function startInLaunchWorkspace(): Promise<void> {
+  const id = window.__khsStartWorkspace
+  const store = useWorkspaceStore()
+  if (!id || id === store.activeId || !store.existsInSharedList(id)) return
+  if (window.__khsPageHost) {
+    // The windows waiting on screen are those the app was closed with: they are kept for that workspace.
+    const layout = await swapStartupLayout(lsGet<string>(windowLayoutKey(windowScopedId(id)))).catch(logged('startInLaunchWorkspace: window layout', ''))
+    if (layout) lsSet<string>(windowLayoutKey(store.storageId), layout)
+  }
+  await store.switchWorkspace(id)
+  store.init()
 }
 
 /** The active workspace was deleted and the store moved to another one: reloads the page into that. */
