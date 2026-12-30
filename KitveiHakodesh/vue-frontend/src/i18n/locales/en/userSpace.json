@@ -17,6 +17,7 @@
     "addThis": "Add: {title}",
     "addWholeCatalog": "Add the whole catalog"
   },
+  "folderSearchLibraryNotReady": "Folders from the book catalog are searched only once the library index is ready.",
   "folderNotSupported": "For now, only folders covered by file search can be added, so search can reach them.",
   "folderReason": {
     "notFound": "The folder was not found.",
@@ -29,9 +30,10 @@
   "wholeCatalog": "Book catalog",
   "searchNotIndexed": "Searching the content of personal files is not available yet.",
   "folderSearchSortArrival": "Arrival order",
+  "folderSearchSortFolders": "UserSpace folder order",
   "folderSearchSortBestMatch": "Best match",
-  "folderSearchFilter": "Filter files",
-  "folderSearchHint": "Enter searches the files in the checked folders; the folder button lets you choose any folder.",
+  "folderSearchFilter": "Filter books and files",
+  "folderSearchHint": "Enter searches the books and files in the checked folders; the folder button lets you choose any folder.",
   "folderSearchNoIndexed": "No indexed folders yet, and only those are searched. Turn on an index for a folder in UserSpace or in the \"Index management\" tab.",
   "folderSearchFound": "{n} results found",
   "folderSearchFilesSearched": "{n} files searched",
@@ -66,6 +68,7 @@
     },
     "tabIndexes": "Index management",
     "indexedFolders": "UserSpace folders",
+    "inLibraryIndex": "In the library index, no index of its own is needed",
     "noIndex": "no index yet",
     "add": "Add a folder to the index",
     "browse": "Pick a folder on the computer",

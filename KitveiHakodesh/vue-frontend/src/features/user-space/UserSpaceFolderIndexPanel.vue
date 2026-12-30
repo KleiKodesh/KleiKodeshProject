@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconDelete20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDelete20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular, IconLibrary20Regular } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
@@ -12,6 +12,8 @@ import { useUserSpaceIndexes } from './useUserSpaceIndexes'
 import { isSameOrUnder } from './folderSearchScope'
 import { isSamePath } from './userSpaceIndexRules'
 import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
+import UserSpaceCatalogPicker from './UserSpaceCatalogPicker.vue'
+import { useUserSpaceStore, userSpaceRootKey } from '@/stores/userSpaceStore'
 import FolderIndexLocationRow from './FolderIndexLocationRow.vue'
 
 /**
@@ -64,6 +66,16 @@ async function browse() {
   if (folder) await addFolder(folder)
 }
 
+// ── Catalog folders: searched in the library's own index, so adding one to UserSpace is all it takes ──
+const store = useUserSpaceStore()
+const catalogBtn = ref<HTMLElement | null>(null)
+const isPicking = ref(false)
+const catalogRoots = computed(() => store.roots.filter((root) => root.kind !== 'computer').map((root) => ({ key: userSpaceRootKey(root), title: root.title })))
+function addFromCatalog(add: () => boolean) {
+  isPicking.value = false
+  notice.value = add() ? null : { message: t('userSpace.alreadyAdded'), severity: 'info' }
+}
+
 const removing = ref<string | null>(null)
 async function confirmRemove() {
   const folder = removing.value
@@ -99,15 +111,26 @@ function progressPercent(s: FolderIndexState): number {
           <IconFolderAdd20Regular />
           {{ $t('userSpace.folderIndex.browse') }}
         </button>
+        <button ref="catalogBtn" type="button" class="fi-chip fi-browse" @click="isPicking = !isPicking">
+          <IconLibrary20Regular />
+          {{ $t('userSpace.addCatalogFolder') }}
+        </button>
+        <UserSpaceCatalogPicker
+          v-if="isPicking"
+          :anchor="catalogBtn"
+          @pick="(folder) => addFromCatalog(() => store.addCatalogCategory(folder.id, folder.title))"
+          @pick-all="addFromCatalog(() => store.addWholeCatalog($t('userSpace.wholeCatalog')))"
+          @cancel="isPicking = false"
+        />
       </div>
     </section>
     </template>
 
     <MessageBanner v-if="notice" :message="notice.message" :details="notice.details" :severity="notice.severity" @dismiss="notice = null" />
 
-    <p v-if="!askLocation && !indexes.length && !otherRoots.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
+    <p v-if="!askLocation && !indexes.length && !otherRoots.length && !catalogRoots.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
 
-    <div v-if="indexes.length || otherRoots.length" class="fi-add-title">{{ $t('userSpace.folderIndex.indexedFolders') }}</div>
+    <div v-if="indexes.length || otherRoots.length || catalogRoots.length" class="fi-add-title">{{ $t('userSpace.folderIndex.indexedFolders') }}</div>
     <ul class="fi-list">
       <li v-for="s in indexes" :key="s.folder" class="fi-item">
         <div class="fi-head">
@@ -154,6 +177,13 @@ function progressPercent(s: FolderIndexState): number {
             <IconFolderAdd20Regular />
           </button>
         </div>
+      </li>
+      <li v-for="root in catalogRoots" :key="root.key" class="fi-item">
+        <div class="fi-head">
+          <IconLibrary20Regular class="fi-icon" />
+          <span class="fi-folder" :title="root.title">{{ root.title }}</span>
+        </div>
+        <div class="fi-sub"><span class="fi-status">{{ $t('userSpace.folderIndex.inLibraryIndex') }}</span></div>
       </li>
     </ul>
     <ConfirmDialog

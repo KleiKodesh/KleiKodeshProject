@@ -17,6 +17,7 @@
     "addThis": "הוסף את: {title}",
     "addWholeCatalog": "הוסף את כל הקטלוג"
   },
+  "folderSearchLibraryNotReady": "התיקיות מקטלוג הספרים ייכללו בחיפוש רק כשאינדקס המאגר יהיה מוכן.",
   "folderNotSupported": "בשלב זה אפשר להוסיף רק תיקיות שחיפוש הקבצים מכסה, כדי שהחיפוש יגיע אליהן.",
   "folderReason": {
     "notFound": "התיקייה לא נמצאה.",
@@ -29,9 +30,10 @@
   "wholeCatalog": "קטלוג הספרים",
   "searchNotIndexed": "חיפוש תוכן בקבצים אישיים עדיין לא זמין.",
   "folderSearchSortArrival": "סדר ההגעה",
+  "folderSearchSortFolders": "סדר התיקיות באזור האישי",
   "folderSearchSortBestMatch": "ההתאמה הטובה ביותר",
-  "folderSearchFilter": "סינון קבצים",
-  "folderSearchHint": "Enter מחפש בקבצים שבתיקיות המסומנות; כפתור התיקייה מאפשר לבחור כל תיקייה.",
+  "folderSearchFilter": "סינון ספרים וקבצים",
+  "folderSearchHint": "Enter מחפש בספרים ובקבצים שבתיקיות המסומנות; כפתור התיקייה מאפשר לבחור כל תיקייה.",
   "folderSearchNoIndexed": "אין עדיין תיקיות עם אינדקס, והחיפוש עובר רק עליהן. אפשר להפעיל אינדקס לתיקייה באזור האישי או בלשונית \"ניהול אינדקסים\".",
   "folderSearchFound": "נמצאו {n} תוצאות",
   "folderSearchFilesSearched": "נבדקו {n} קבצים",
@@ -66,6 +68,7 @@
     },
     "tabIndexes": "ניהול אינדקסים",
     "indexedFolders": "התיקיות באזור האישי",
+    "inLibraryIndex": "נמצאת באינדקס המאגר, ואין צורך לבנות לה אינדקס",
     "noIndex": "אין עדיין אינדקס",
     "add": "הוספת תיקייה לאינדקס",
     "browse": "בחירת תיקייה מהמחשב",

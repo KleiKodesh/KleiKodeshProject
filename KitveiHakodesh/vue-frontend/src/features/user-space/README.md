@@ -21,13 +21,30 @@ Computer roots are limited to folders file search covers (`checkUserSpaceFolder`
 The catalog (the roots) is the list; an index is something a folder in it can have (`useUserSpaceIndexes.ts`, rules in
 `userSpaceIndexRules.ts`). Indexing a folder in "index management" adds it to the catalog; a folder indexed before that joins it when
 either page opens. Adding a folder to the catalog does not index it: a passing banner offers to, and its row has an index button beside
-remove. "Index management" lists every computer folder of the catalog, indexed or not. So does the content search's filter (catalog
-categories have no files and are not listed): a folder without a built index starts unchecked, and is checked once its index is built
+remove. "Index management" lists every computer folder of the catalog, indexed or not. The content search's filter
+lists the catalog folders too, in UserSpace's order: a computer folder without a built index starts unchecked, and is checked once its index is built
 (user, 2026-12-30), unless the user unchecked it. Checked before that, its files are read one by one. The folder button searches any folder once. After a search the filter is the same tree, whole: rows show their hits
 (`folderFilterTree.ts`), none is hidden (user, 2026-12-28). Removing a folder from the catalog deletes its index, unless another catalog folder inside it
 uses it; removing only the index leaves the folder in the catalog. The HebrewBooks folder's own index is left out
 (`isHebrewBooks`) unless the user adds that folder. An indexed folder file search does not cover (a network drive) joins the catalog too:
 it can be browsed, but the catalog's name search does not reach it.
+
+## The text search: folder by folder, in UserSpace's order
+
+Each folder's results stand by themselves, in the order of the folders (user, 2026-12-30): `folderSearchSteps.ts` makes the
+steps, `useFolderTextSearch.runSteps` runs them. A computer folder goes through its index, or file by file (the
+service is asked once for all indexed folders, since it keeps only four searches open, and the page divides the hits: `chunkByStep`); a catalog folder through the
+library's own index, looking only in its books (`catalogFolderSearch.ts`, `ftsSearchStream`), so it needs no index of its own. "Best
+match" sorts inside each folder: the scores of the two engines cannot be compared. A folder's results show once: one inside
+another stands in the outer folder's place, unless it has an index and the outer one has none (then it is a row of its own).
+
+In the scope, the filter and the kept results a catalog book is a path, `catalog:\<category ids>\b<book id>` (`catalogPaths.ts`), so
+every rule for files holds for books. Catalog paths never reach the service's disk search. A catalog hit is held as its line and book
+ids; its row is the library search's own (snippet, TOC path, preview), marked with the search's saved matcher. While the library index
+is not ready the catalog folders are left out with a notice and the search goes on by itself once it is; a restored tab keeps the hits
+it had until then.
+
+"Index management" also adds catalog folders (the same picker) and lists them.
 
 ## Indexed folder search: kept results, and files that changed
 
