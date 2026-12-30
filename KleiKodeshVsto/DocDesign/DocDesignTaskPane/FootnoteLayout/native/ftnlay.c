@@ -14,9 +14,11 @@
 #pragma comment(linker, "/EXPORT:FtnLayRemote=_FtnLayRemote@4")
 #define WWCALL __fastcall      // 32-bit Word passes the first two arguments of its own functions in ecx, edx
 #define DOD_KIND 0x48
+#define RUNIN_ON (g_origCa || g_atEnd)
 #else
 #define WWCALL
 #define DOD_KIND 0x90
+#define RUNIN_ON g_origCa
 #endif
 
 typedef long (WINAPI *PFNCOLINFO)(void* client, void* nm, ULONG flags, long maxCols, ULONG* dir, int* cols, long* n);
@@ -77,6 +79,18 @@ static const char kXch32[] =
 static const char kNm32[] =
     "55 8b ec 56 ff 75 10 33 c0 8b f1 8b 4a 10 6a ff 50 50 6a ff 68 ff ff ff 7f 6a ff 50 ff 75 08 8b 42 08 52 0f b6 40 ?? 50 "
     "e8 ?? ?? ?? ?? 8b d6 8b c8 e8 ?? ?? ?? ?? 5e 5d c2 0c 00";
+// Word 2024 LTSC (16.0.17932) has no GetCaFromCmnmseg. FserrGetFirstPara and FserrGetNextPara ask AtSegmentEnd(client, cp,
+// CMNM* seg, cpFirst of seg): nonzero = cp is at or past the segment's end, no paragraph there. For a footnote it takes the
+// end from CaOfNote(out {cpFirst, cpLim}, the notes' PLC = [DOD+2f4], cp), read here from inside it (kCaOfNoteCall).
+static const char kAtEnd32v2024[] = "55 8b ec 83 ec 1c 53 56 8b 75 08 8b d9 57 89 55 fc bf 00 04 00 00 8b 56 14 85 d7 74 ?? ff b3 54 02 00 00";
+static const char kCaOfNoteCall[] = "8b 45 08 8d 4d ?? ff 75 0c 8b 90 f4 02 00 00 e8 ?? ?? ?? ?? 8b 48 04";
+static const char kKind32v2024[] = "8b 80 a8 02 00 00 3d 00 04 00 00 0f 87";   // the DOD's kind is at +2a8 there
+static const char kXch32v2024[] =
+    "55 8b ec 83 e4 f8 b8 84 45 00 00 e8 ?? ?? ?? ?? a1 ?? ?? ?? ?? 33 c4 89 84 24 80 45 00 00 8b 45 0c 53 56 57 33 db "
+    "89 44 24 0c 68 98 25 00 00 8d 84 24 f4 1f 00 00 88 9c 24 f0 1f 00 00 53 50 8b f2 8b f9";
+typedef int (__fastcall *PFNATEND)(void* client, long cp, BYTE* seg, long cpFirst);
+typedef long* (__fastcall *PFNCANOTE)(long* out, void* plc, long cp);
+static PFNATEND g_atEnd; static PFNCANOTE g_caOfNote;
 #endif
 typedef void (WWCALL *PFNNM)(int kind, void* dod, long cp, int f, void** out);
 static PFNNM g_nm;
@@ -161,13 +175,37 @@ static void* WWCALL HookCa(long* out, void* client, void* seg) {
     return r;
 }
 
+#ifdef _M_IX86
+// Word 2024: the same two rules as HookCa.
+static int __fastcall HookAtEnd(void* client, long cp, BYTE* seg, long cpFirst) {
+    int r = g_atEnd(client, cp, seg, cpFirst);
+    BYTE* dod = g_runIn && seg ? *(BYTE**)(seg + 0xc) : NULL;
+    if (!dod || *(DWORD*)(dod + 0x2a8) != 0x800) return r;
+    if (cpFirst > 0 && HiddenMarkBefore(dod, cpFirst)) return 1;            // drawn by the note before
+    if (!r) return 0;
+    void* plc = *(void**)(dod + 0x2f4);
+    long ca[2] = { -1, -1 };
+    if (!plc) return r;
+    g_caOfNote(ca, plc, cpFirst);
+    long lim = ca[1];
+    if (lim <= cpFirst) return r;
+    for (int k = 0; k < MAX_CHAIN && cp >= lim && HiddenMarkBefore(dod, lim); k++) {
+        long next[2] = { -1, -1 };
+        g_caOfNote(next, plc, lim);
+        if (next[0] != lim || next[1] <= lim) break;
+        lim = next[1];
+    }
+    LogLine("at end: cp=%ld first=%ld end=%ld widened to %ld\r\n", cp, cpFirst, ca[1], lim);
+    return cp >= lim;
+}
+#endif
 
 // Settings from the add-in. gapTwips < 0 = Word's own gap. Returns a bit mask of installed hooks (1 = columns, 2 = run-in).
 __declspec(dllexport) int WINAPI FtnLayConfigure(int gapTwips, int runIn) {
     InterlockedExchange(&g_gapTwips, gapTwips < 0 ? 720 : gapTwips);
     InterlockedExchange(&g_gapOn, gapTwips >= 0);
     InterlockedExchange(&g_runIn, runIn ? 1 : 0);
-    return (g_origColInfo ? 1 : 0) | (g_origCa ? 2 : 0);
+    return (g_origColInfo ? 1 : 0) | (RUNIN_ON ? 2 : 0);
 }
 
 // Test entry for CreateRemoteThread (one argument): low 16 bits = gapTwips + 1 (0 = Word's gap), bit 16 = run-in,
@@ -232,6 +270,19 @@ static void Install(void) {
     g_nm = (PFNNM)FindUnique32(ww, kNm32);
     BYTE* ca = g_xch && g_nm ? FindUnique32(ww, kCa32) : NULL;
     if (ca) Hook32(ca, 5, -1, (void*)HookCa, (void**)&g_origCa);
+    BYTE* end = ca ? NULL : FindUnique32(ww, kAtEnd32v2024);
+    if (end) {
+        BYTE *call = NULL, *kind = NULL;
+        for (int i = 0; i < 0x300; i++) {
+            if (!call && Matches32(end + i, kCaOfNoteCall)) call = end + i + 15;
+            if (!kind && Matches32(end + i, kKind32v2024)) kind = end + i;
+        }
+        g_xch = (PFNXCH)FindUnique32(ww, kXch32v2024);
+        if (call && kind && g_xch) {
+            g_caOfNote = (PFNCANOTE)(call + 5 + *(INT32*)(call + 1));
+            Hook32(end, 6, -1, (void*)HookAtEnd, (void**)&g_atEnd);
+        }
+    }
 #else
     BYTE* f = FindUnique(ww, kColInfoSig, sizeof kColInfoSig);
     if (f) g_origColInfo = (PFNCOLINFO)HookAt(f, COLINFO_PROLOGUE, (void*)HookColInfo);
