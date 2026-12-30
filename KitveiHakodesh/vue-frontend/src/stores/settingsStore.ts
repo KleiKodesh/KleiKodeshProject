@@ -106,6 +106,8 @@ const KEYS = {
   SETTINGS_KEEP_SCREEN_ON_MODE: 'app.keepScreenOn.mode',
   SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES: 'app.keepScreenOn.idleMinutes',
   SETTINGS_KEEP_SCREEN_ON_LAST_MODE: 'app.keepScreenOn.lastMode',
+  SETTINGS_KEEP_SCREEN_ON_FOR_AMOUNT: 'app.keepScreenOn.forAmount',
+  SETTINGS_KEEP_SCREEN_ON_FOR_UNIT: 'app.keepScreenOn.forUnit',
 
   // Book-view chrome. These are reader preferences like any other, so they live here
   // and get wiped by reset() — bookViewStore owned them until the settings reset left
@@ -170,6 +172,7 @@ import { logged } from '@/utils/errorLog'
  * the whole app while it is visible. The idle limit is a separate setting.
  */
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
+export type KeepScreenOnUnit = 'minutes' | 'hours'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one
@@ -383,6 +386,8 @@ const DEFAULTS = {
   keepScreenOnMode: 'reading' as KeepScreenOnMode,
   // Let the screen sleep after this many minutes with no scroll, key or click; 0 = never.
   keepScreenOnIdleMinutes: 10,
+  keepScreenOnForAmount: 30,
+  keepScreenOnForUnit: 'minutes' as KeepScreenOnUnit,
 }
 
 /**
@@ -568,8 +573,21 @@ export const useSettingsStore = defineStore('settings', () => {
   const keepScreenOnIdleMinutes = ref(DEFAULTS.keepScreenOnIdleMinutes)
   // The mode F4 turns back on after turning it off. Never 'off'.
   const keepScreenOnLastMode = ref<KeepScreenOnMode>(DEFAULTS.keepScreenOnMode)
-  /** F4: off <-> the last mode that was on. */
+  /**
+   * "Right now": held on until this time (ms), over the mode and the idle limit. Infinity = until stopped,
+   * null = not in use. Never saved, so closing the app ends it.
+   */
+  const keepScreenOnUntil = ref<number | null>(null)
+  // The last length of time chosen for it.
+  const keepScreenOnForAmount = ref(DEFAULTS.keepScreenOnForAmount)
+  const keepScreenOnForUnit = ref<KeepScreenOnUnit>(DEFAULTS.keepScreenOnForUnit)
+  /** F4: off <-> the last mode that was on. While held on "right now", F4 always means off. */
   function toggleKeepScreenOn(): boolean {
+    if (keepScreenOnUntil.value !== null) {
+      keepScreenOnUntil.value = null
+      keepScreenOnMode.value = 'off'
+      return false
+    }
     if (keepScreenOnMode.value === 'off') keepScreenOnMode.value = keepScreenOnLastMode.value
     else keepScreenOnMode.value = 'off'
     return keepScreenOnMode.value !== 'off'
@@ -879,6 +897,8 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE, keepScreenOnLastMode)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_MODE, keepScreenOnMode)
     loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES, keepScreenOnIdleMinutes)
+    loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_AMOUNT, keepScreenOnForAmount)
+    loadSetting(KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_UNIT, keepScreenOnForUnit)
     loadSetting(KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER, fileSearchSortOrder)
     loadSetting(KEYS.SETTINGS_ERROR_REPORT_EMAIL, errorReportSenderEmail)
     loadSetting(KEYS.SETTINGS_CATALOG_ROOT_ORDER, catalogRootOrder)
@@ -1000,6 +1020,8 @@ export const useSettingsStore = defineStore('settings', () => {
   persistSetting(keepScreenOnMode, KEYS.SETTINGS_KEEP_SCREEN_ON_MODE)
   persistSetting(keepScreenOnIdleMinutes, KEYS.SETTINGS_KEEP_SCREEN_ON_IDLE_MINUTES)
   persistSetting(keepScreenOnLastMode, KEYS.SETTINGS_KEEP_SCREEN_ON_LAST_MODE)
+  persistSetting(keepScreenOnForAmount, KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_AMOUNT)
+  persistSetting(keepScreenOnForUnit, KEYS.SETTINGS_KEEP_SCREEN_ON_FOR_UNIT)
   persistSetting(fileSearchSortOrder, KEYS.SETTINGS_FILE_SEARCH_SORT_ORDER)
   persistSetting(errorReportSenderEmail, KEYS.SETTINGS_ERROR_REPORT_EMAIL)
   persistSetting(catalogRootOrder, KEYS.SETTINGS_CATALOG_ROOT_ORDER)
@@ -1226,6 +1248,9 @@ export const useSettingsStore = defineStore('settings', () => {
     keepScreenOnMode.value = DEFAULTS.keepScreenOnMode
     keepScreenOnIdleMinutes.value = DEFAULTS.keepScreenOnIdleMinutes
     keepScreenOnLastMode.value = DEFAULTS.keepScreenOnMode
+    keepScreenOnUntil.value = null
+    keepScreenOnForAmount.value = DEFAULTS.keepScreenOnForAmount
+    keepScreenOnForUnit.value = DEFAULTS.keepScreenOnForUnit
     // Both of these have a persist watcher and a stored key, so leaving them out left the
     // key deleted while the ref kept the old value — memory and disk disagreeing until the
     // next reload.
@@ -1286,6 +1311,9 @@ export const useSettingsStore = defineStore('settings', () => {
     selectionToolbarEnabled,
     keepScreenOnMode,
     keepScreenOnIdleMinutes,
+    keepScreenOnUntil,
+    keepScreenOnForAmount,
+    keepScreenOnForUnit,
     toggleKeepScreenOn,
     fileSearchSortOrder,
     errorReportSenderEmail,

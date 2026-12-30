@@ -32,7 +32,7 @@ const CHECK_INTERVAL_MS = 30_000
  */
 export function useKeepScreenOn() {
   const settings = useSettingsStore()
-  const { keepScreenOnMode, keepScreenOnIdleMinutes } = storeToRefs(settings)
+  const { keepScreenOnMode, keepScreenOnIdleMinutes, keepScreenOnUntil } = storeToRefs(settings)
   const tabStore = useTabStore()
   const bookViewStore = useBookViewStore()
 
@@ -102,7 +102,14 @@ export function useKeepScreenOn() {
     resync()
   }))
 
+  /** The "for N minutes" time is up: the usual mode takes over (up to one check interval late). */
+  function checkUntil() {
+    if (keepScreenOnUntil.value !== null && Date.now() >= keepScreenOnUntil.value) keepScreenOnUntil.value = null
+  }
+
   const wanted = computed(() => {
+    // "Right now" goes over the mode and the idle limit.
+    if (keepScreenOnUntil.value !== null) return true
     if (isIdle.value) return false
     switch (keepScreenOnMode.value) {
       case 'always': return true
@@ -155,6 +162,7 @@ export function useKeepScreenOn() {
   watch(keepScreenOnIdleMinutes, checkIdle)
   useIntervalFn(() => {
     checkIdle()
+    checkUntil()
     resync()
   }, CHECK_INTERVAL_MS)
 }

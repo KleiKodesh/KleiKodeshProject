@@ -575,6 +575,15 @@
     "minutes": "{n} min",
     "question": "Force the screen to stay on",
     "offHint": "Windows decides, as usual",
+    "nowTitle": "Keep on right now",
+    "nowUntilStopped": "Until I turn it off",
+    "nowFor": "For",
+    "unitMinutes": "minutes",
+    "unitHours": "hours",
+    "nowOnUntil": "On until {time}",
+    "nowOn": "On until you turn it off",
+    "nowStop": "Stop",
+    "nowAmount": "Length of time",
     "note": "The screen won't dim or lock while the app is in use. It returns to normal when you minimize or close the app."
   },
   "about": {
