@@ -143,6 +143,8 @@ namespace KitveiHakodeshLib
                                     ? KitveiHakodeshLib.Pdf.WordToPdfConverter.StageOf(progressPath.GetString()) : 0,
                             });
                             break;
+                        case "explorerList": case "explorerPlaces": case "explorerNearest": case "explorerIcon":
+                            _fileExplorer.TryHandle(action, root, id); break;
                         case "openInDefaultApp": _localFile.HandleOpenInDefaultApp(root, id); break;
                         case "revealInFolder": _localFile.HandleRevealInFolder(root, id); break;
                         case "deleteNotebookFile": _localFile.HandleDeleteNotebookFile(root, id); break;

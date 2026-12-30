@@ -143,6 +143,56 @@ public sealed class OpenInDefaultAppArgs
     public string? FilePath { get; set; }
 }
 
+/// <summary>Args of <c>explorerList</c> / <c>explorerNearest</c>, and the latter's result ("" = This PC).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerPathArgs { public string? Path { get; set; } }
+
+/// <summary>Result of <c>explorerList</c> (Core ExplorerListing).</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerListResult
+{
+    public List<ExplorerEntryResult> Entries { get; set; } = [];
+    public int OtherFiles { get; set; }
+    public string? Error { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerEntryResult
+{
+    public string Name { get; set; } = "";
+    public bool IsFolder { get; set; }
+    public long Size { get; set; }
+    public long ModifiedMs { get; set; }
+    public string TypeName { get; set; } = "";
+}
+
+/// <summary>Result of <c>explorerPlaces</c>: quick access folders and drives.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerPlacesResult { public List<ExplorerPlaceResult> Places { get; set; } = []; }
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerPlaceResult
+{
+    public string Path { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = "";
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerIconArgs
+{
+    public string? Path { get; set; }
+    public bool IsFolder { get; set; }
+    public int Pixels { get; set; }
+}
+
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class ExplorerIconResult
+{
+    public string Key { get; set; } = "";
+    public string? Png { get; set; }
+}
+
 /// <summary>Args for <c>deleteNotebookFile</c>: the notebook's .docx under the notebooks folder, to the Recycle Bin or for good.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class DeleteNotebookFileArgs

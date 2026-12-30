@@ -5,6 +5,7 @@ using KitveiHakodesh.Core.Settings;
 using KitveiHakodesh.Core.SeforimLibraryDownload;
 using KitveiHakodesh.Core.HebrewBooks;
 using KitveiHakodesh.Core.LocalFiles;
+using KitveiHakodesh.Core.LocalFiles.Explorer;
 using KitveiHakodesh.Core.WordDocuments;
 using KitveiHakodesh.Core.FastDocView;
 using KitveiHakodeshService.Dictionary;
@@ -556,6 +557,31 @@ public sealed class Dispatcher(
                             Folders = locator.GetExcludedFolders(), Error = ex.Message,
                         }), req.Op, ex);
                     }
+                }
+
+                // The file explorer page (dev only: the app answers these itself, as the user) - Core ExplorerOperations.
+                case "explorerList":
+                {
+                    var listing = await ExplorerOperations.List(MsgPack.De<ExplorerPathArgs>(req.Args).Path ?? "");
+                    return RpcResponse.Ok(MsgPack.Ser(new ExplorerListResult
+                    {
+                        Entries = listing.Entries.ConvertAll(e => new ExplorerEntryResult { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, TypeName = e.TypeName }),
+                        OtherFiles = listing.OtherFiles,
+                        Error = listing.Error,
+                    }));
+                }
+                case "explorerPlaces":
+                    return RpcResponse.Ok(MsgPack.Ser(new ExplorerPlacesResult
+                    {
+                        Places = (await ExplorerOperations.ListPlaces()).ConvertAll(p => new ExplorerPlaceResult { Path = p.Path, Name = p.Name, Kind = p.Kind }),
+                    }));
+                case "explorerNearest":
+                    return RpcResponse.Ok(MsgPack.Ser(new ExplorerPathArgs { Path = await ExplorerOperations.Nearest(MsgPack.De<ExplorerPathArgs>(req.Args).Path ?? "") }));
+                case "explorerIcon":
+                {
+                    var a = MsgPack.De<ExplorerIconArgs>(req.Args);
+                    var (key, png) = await ExplorerOperations.Icon(a.Path ?? "", a.IsFolder, a.Pixels);
+                    return RpcResponse.Ok(MsgPack.Ser(new ExplorerIconResult { Key = key, Png = png }));
                 }
 
                 // Hand a local file off to the OS's registered default program (shell-execute) —

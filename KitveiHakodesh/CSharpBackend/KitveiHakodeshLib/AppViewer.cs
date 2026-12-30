@@ -181,6 +181,7 @@ namespace KitveiHakodeshLib
         // Installs, repairs or starts the service when it is not there (see the launcher).
         private KitveiHakodeshLib.Service.KitveiHakodeshServiceLauncher _serviceLauncher;
         private LocalFileHandler _localFile;
+        private FileExplorerHandler _fileExplorer;
         private HebrewBooksHandler _hb;
         private KitveiHakodeshLib.WebSites.WebSitesFrameHeaderStripper _webSites;
         private string _dbInjectionScriptId;
@@ -1153,6 +1154,7 @@ namespace KitveiHakodeshLib
             });
 
             _localFile = new LocalFileHandler(_bridge, _webView);
+            _fileExplorer = new FileExplorerHandler(_bridge);
             _hb = new HebrewBooksHandler(_bridge, _webView, this);
             await InjectStartupOpenEventsAsync();
 

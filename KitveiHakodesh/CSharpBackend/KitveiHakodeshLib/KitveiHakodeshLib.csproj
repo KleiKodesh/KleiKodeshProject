@@ -249,6 +249,21 @@
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\NativeFolderPicker.cs">
       <Link>Core\LocalFiles\NativeFolderPicker.cs</Link>
     </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerOperations.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerOperations.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerFolderListing.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerFolderListing.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ExplorerPlaces.cs">
+      <Link>Core\LocalFiles\Explorer\ExplorerPlaces.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellFileInfo.cs">
+      <Link>Core\LocalFiles\Explorer\ShellFileInfo.cs</Link>
+    </Compile>
+    <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellFileIcons.cs">
+      <Link>Core\LocalFiles\Explorer\ShellFileIcons.cs</Link>
+    </Compile>
     <Compile Include="..\KitveiHakodesh.Core\LocalFiles\Explorer\ShellStaThread.cs">
       <Link>Core\LocalFiles\Explorer\ShellStaThread.cs</Link>
     </Compile>
@@ -308,6 +323,7 @@
     <Compile Include="Service\ServiceLaunchLog.cs" />
     <Compile Include="HebrewBooks\HebrewBooksHandler.cs" />
     <Compile Include="HostText.cs" />
+    <Compile Include="LocalFiles\FileExplorerHandler.cs" />
     <Compile Include="Pdf\LocalFileHandler.cs" />
     <Compile Include="Pdf\PdfFilePrinter.cs" />
     <Compile Include="Pdf\PdfViewerReady.cs" />

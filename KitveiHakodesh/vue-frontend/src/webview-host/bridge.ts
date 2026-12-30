@@ -72,7 +72,7 @@ function action<T>(name: string, args?: object): Promise<T> {
  * dev browser the KitveiHakodesh service (running as the user) does. Same op name and args on
  * both sides, so callers never branch on the mode.
  */
-function desktopOp<T>(name: string, args: object = {}): Promise<T> {
+export function desktopOp<T>(name: string, args: object = {}): Promise<T> {
   return typeof window.__webviewAction === 'function' ? action<T>(name, args) : serviceCall<T>(name, args)
 }
 

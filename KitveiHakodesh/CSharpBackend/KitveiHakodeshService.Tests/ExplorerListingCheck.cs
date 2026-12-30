@@ -1,0 +1,61 @@
+using KitveiHakodesh.Core.LocalFiles.Explorer;
+
+namespace KitveiHakodeshService.Tests;
+
+/// <summary>What the file explorer page is told: folders, places, icons (--explorer-listing-selftest), on files of its own.</summary>
+internal static class ExplorerListingCheck
+{
+    private static int _failures;
+    private static void Check(bool ok, string name)
+    {
+        Console.WriteLine((ok ? "  PASS " : "  FAIL ") + name);
+        if (!ok) _failures++;
+    }
+
+    public static int Run()
+    {
+        _failures = 0;
+        string dir = Path.Combine(AppContext.BaseDirectory, "explorer-listing-check");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        const string Hebrew = "\u05E1\u05E4\u05E8 & \u05E2\u05D5\u05D3.docx";
+        foreach (string name in new[] { "folder10", "folder2" }) Directory.CreateDirectory(Path.Combine(dir, name));
+        foreach (string name in new[] { Hebrew, "a.pdf", "b.pdf", "x.exe", "y.xml", "hidden.pdf" }) File.WriteAllText(Path.Combine(dir, name), "x");
+        File.SetAttributes(Path.Combine(dir, "hidden.pdf"), FileAttributes.Hidden);
+
+        var listing = ExplorerFolderListing.List(dir);
+        Check(listing.Entries.Select(e => e.Name).SequenceEqual(new[] { "folder2", "folder10", "a.pdf", "b.pdf", Hebrew }), "folders first, natural order, exact names, hidden left out");
+        Check(listing.OtherFiles == 2, "two unsupported files are counted, not listed");
+        Check(listing.Entries.All(e => e.TypeName.Length > 0 && e.ModifiedMs > 0) && listing.Entries[2].Size == 1, "type, date and size");
+
+        Check(ExplorerFolderListing.IsLeftOut(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "Windows left out");
+        Check(ExplorerFolderListing.IsLeftOut(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + "\\"), "Program Files left out");
+        Check(ExplorerFolderListing.IsLeftOut(Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))!), "AppData left out");
+        Check(!ExplorerFolderListing.IsLeftOut(Path.Combine(dir, "Windows")), "a user's folder named Windows is shown");
+
+        string unused = Enumerable.Range('D', 23).Select(c => (char)c + @":\").First(d => !Directory.Exists(d));
+        Check(ExplorerFolderListing.List(Path.Combine(dir, "gone")).Error == "notFound", "missing folder");
+        Check(ExplorerFolderListing.List(unused + "x").Error == "unavailable", "missing drive");
+        Check(ExplorerFolderListing.List("").Error == "notFound", "no path");
+        Check(ExplorerFolderListing.NearestExisting(Path.Combine(dir, "x", "y")) == dir, "nearest parent");
+        Check(ExplorerFolderListing.NearestExisting(unused + "x") == "", "no drive: This PC");
+
+        var places = ExplorerOperations.ListPlaces().GetAwaiter().GetResult();
+        Check(places.Any(p => p.Kind == "drive" && p.Name.Length > 0), "drives");
+        Check(places.Any(p => p.Kind == "quick" && Directory.Exists(p.Path)), "quick access folders");
+
+        (string Key, string? Png) Icon(string path, bool folder, int size) => ExplorerOperations.Icon(path, folder, size).GetAwaiter().GetResult();
+        foreach (int size in new[] { 16, 48 })
+        {
+            var png = Convert.FromBase64String(Icon(Path.Combine(dir, "a.pdf"), false, size).Png ?? "");
+            Check(png.Length > 24 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G' && png[19] == size, $"a pdf's icon at {size}");
+        }
+        Check(Icon(Path.Combine(dir, "a.pdf"), false, 16).Key == Icon(Path.Combine(dir, "b.pdf"), false, 16).Key, "one key per file type");
+        Check(Icon(Path.Combine(dir, "folder2"), true, 16) is { Key: "folder", Png: not null }, "an ordinary folder");
+        Check(Icon(Path.GetPathRoot(Environment.SystemDirectory)!, true, 16) is { Png: not null } drive && drive.Key.StartsWith("own:"), "a drive has its own icon");
+        Check(Icon(Path.Combine(dir, "gone.pdf"), false, 16).Png == null, "a missing file: none, no error");
+
+        Directory.Delete(dir, true);
+        Console.WriteLine(_failures == 0 ? "explorer listing selftest: PASS" : $"explorer listing selftest: {_failures} FAILED");
+        return _failures;
+    }
+}

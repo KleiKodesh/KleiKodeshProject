@@ -54,6 +54,7 @@ public static class WindowsServiceMode
     {
         "pickLocalFile", "pickLocalPdf", "pickDatabaseFile", "pickFolder", "pickSeforimDbPath",
         "exportToWord", "pasteIntoWord", "openInDefaultApp", "revealInFolder", "deleteNotebookFile", "convertFileToDocx",
+        "explorerList", "explorerPlaces", "explorerNearest", "explorerIcon",
     };
 
     public static bool IsDesktopOnlyOp(string op) => DesktopOnlyOps.Contains(op);
