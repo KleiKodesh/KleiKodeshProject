@@ -38,6 +38,12 @@ reported at every stage. Whoever works updates this file at the end of each stag
      order stamp in the public API, and a reading of Kitvei HaKodesh's copies for bugs 16-22); 26; 11, 12, 28-31: the semantic library
      may be changed (`wip/issue-106` there). 25 (33 ms against 5) is
      NOT a slowdown and gets no work (user, 2026-12-31; the rule is in search-engine.md).
+   - State (2026-12-31, 01:30 Jerusalem), nothing of this landed yet: engine `wip/issue-106-rest` (item 1, the C# resume by `IndexStamp`, AND #107 merged in),
+     push-checks 52850242932; its 577 engine tests pass here, Dart and C# only there. Semantic library `wip/issue-106` b8fdcd6 (11, 12, 28, 29, 31): its tests pass
+     here, ci.yml started; then its `main`, then the engine's pin. 30 left alone (the message needs a patched FAISS and all 12 packages rebuilt; advised: skip).
+     26: `wip/issue-106-regex`, an agent reads where the time goes.
+   - Kitvei HaKodesh's copies: 16-20 no bug, 22 only with the developer variable `FTS_INDEX_PATH`. 21 in another form: `SnippetTexts` answers an empty list on
+     an error, and the page keeps the rows without text (`FtsResultRows.cs`, `fullTextSearchSnippets.ts` `remember`). Read, not reproduced; the user is asked.
    - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
 
 6. [#108](https://github.com/Otzaria/SeforimSearchEngine/issues/108) (files an older version left): LANDED, engine `master` 6ff4dc32, the tree of push-checks 52814136385
@@ -46,6 +52,7 @@ reported at every stage. Whoever works updates this file at the end of each stag
    writer flag "starts no merge", no second handle), land it, and explain it there in Hebrew.
 8. [Otzaria/otzaria#8560](https://github.com/Otzaria/otzaria/issues/8560), "search is slower than the old engine" (0.3.5, 7,319 user documents, 289-1,320 ms until all 100 results):
    cause not known. A measurement with user documents in one piece, in many, and during a merge: `wip/user-docs-speed`. It looks for what a person feels, not for the old engine's times.
+   Trial with 1,500 documents: run 52850509387; when it works, the full one: `search-speed-vs-otzaria.yml`, `user_docs=7300` (45-70 min estimated; tell the notebook session first).
    To suggest to Otzaria: the number of index pieces, and separate times for search and for loading, in their reports. Nothing is posted there.
 
 ## Where the code is
