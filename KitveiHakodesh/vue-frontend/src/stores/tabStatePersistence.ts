@@ -38,6 +38,7 @@ export interface TabState {
   userSpaceSearchFilter?: { files: string[]; folders: string[]; included?: string[]; picked?: string; ownScope?: boolean }
   searchPerWord?: import('@/features/full-text-search/queryWordSyntax').PerWord // per-tab per-word option choices
   htmlViewScrollTop?: number      // scroll position (px) for /html-view tabs (HTML and TXT files)
+  htmlViewFile?: string           // the file htmlViewScrollTop was saved for; another file starts at its top
   fastDocViewZoom?: number        // per-tab zoom level for /fast-doc-view tabs (the document text, as the book view's lines)
   fastDocViewNotesZoom?: number   // per-tab zoom of the notes pane (as a book-view commentary panel's own zoom)
   fastDocViewBlockIndex?: number  // first visible block of a /fast-doc-view tab (position restore)
@@ -108,8 +109,7 @@ export interface BookState {
  */
 
 /**
- * Resolved per call, never cached — switching workspaces must change which keys we address.
- * The STORAGE id: the workspace within this window (windowScope.ts).
+ * The STORAGE id: the workspace the page loaded with, within this window (windowScope.ts).
  */
 function workspaceId(): string {
   return useWorkspaceStore().storageId
@@ -163,6 +163,7 @@ export function getTabViewState(tabId: string): Promise<TabState | null> {
 
 export function setTabViewState(tabId: string, state: TabState): Promise<void> {
   tabStateCache.set(KEYS.tab(workspaceId(), tabId), state)
+  if (useWorkspaceStore().isLoadedDeleted()) return Promise.resolve()
   return idbTabsSet(KEYS.tab(workspaceId(), tabId), state)
 }
 
@@ -197,6 +198,7 @@ export function getBookViewState(tabId: string, bookId: number): Promise<BookSta
 export function setBookViewState(tabId: string, bookId: number, state: BookState): Promise<void> {
   const wsId = workspaceId()
   bookStateCache.set(bookCacheKey(wsId, tabId, bookId), state)
+  if (useWorkspaceStore().isLoadedDeleted()) return Promise.resolve()
   pendingBookStateSave = idbTabsSet(KEYS.book(wsId, tabId, bookId), state)
   return pendingBookStateSave
 }

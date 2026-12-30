@@ -670,7 +670,8 @@ namespace KitveiHakodesh.Core.SeforimDb
             WHERE lt.lineId IN ({InPlaceholders("p", count)})
             ORDER BY lt.lineId, lt.tocEntryId";
 
-        /// <summary>Full TOC path (root→leaf, ' '-joined, book-title root stripped) per TOC entry id.</summary>
+        /// <summary>Per TOC entry id: the path under its root (root→leaf, ' '-joined; null for a root), the
+        /// root's text and the book's title. SeforimDbTitleRoot says whether the root is shown.</summary>
         public static string GetTocPathsForTocEntries(int count) => $@"
             WITH RECURSIVE ancestors(entryId, bookId, id, parentId, text, depth) AS (
               SELECT te.id, te.bookId, te.id, te.parentId, tt.text, 0
@@ -690,17 +691,20 @@ namespace KitveiHakodesh.Core.SeforimDb
               FROM ancestors a
               JOIN book b ON b.id = a.bookId
             )
-            SELECT entryId, group_concat(text, ' ') AS path
+            SELECT entryId,
+                   group_concat(CASE WHEN depth < maxDepth THEN text END, ' ') AS pathUnderRoot,
+                   MAX(CASE WHEN depth = maxDepth THEN text END) AS rootText,
+                   MAX(bookTitle) AS bookTitle
             FROM (
-              SELECT entryId, text
+              SELECT entryId, text, depth, maxDepth, bookTitle
               FROM ordered
-              WHERE NOT (depth = maxDepth AND text = bookTitle)
               ORDER BY entryId, depth DESC
             )
             GROUP BY entryId";
 
         /// <summary>Deepest common-ancestor TOC path covering both endpoints of each (groupKey, first, last)
-        /// range. Bind interleaved triples: (@g0,@f0,@l0),(@g1,@f1,@l1)…</summary>
+        /// range: the path under the root, the root's text and the book's title, as in GetTocPathsForTocEntries.
+        /// Bind interleaved triples: (@g0,@f0,@l0),(@g1,@f1,@l1)…</summary>
         public static string GetEnclosingTocPathForLineRanges(int groupCount)
         {
             var values = new System.Text.StringBuilder();
@@ -747,10 +751,12 @@ namespace KitveiHakodesh.Core.SeforimDb
                      b.title AS bookTitle
               FROM pathAncestors pa JOIN book b ON b.id = pa.bookId
             )
-            SELECT groupKey, MAX(bookId) AS bookId, group_concat(text, ' ') AS tocPath
+            SELECT groupKey, MAX(bookId) AS bookId,
+                   group_concat(CASE WHEN depth < maxDepth THEN text END, ' ') AS pathUnderRoot,
+                   MAX(CASE WHEN depth = maxDepth THEN text END) AS rootText,
+                   MAX(bookTitle) AS bookTitle
             FROM (
-              SELECT groupKey, bookId, text FROM ordered
-              WHERE NOT (depth = maxDepth AND text = bookTitle)
+              SELECT groupKey, bookId, text, depth, maxDepth, bookTitle FROM ordered
               ORDER BY groupKey, depth DESC
             )
             GROUP BY groupKey";

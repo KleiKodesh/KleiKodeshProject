@@ -3,6 +3,7 @@
  *   #388 Ctrl+W on the last tab leaves the app open with a home tab.
  *   #389 the home page's search box holds the focus (caret ready to type).
  *   #467 the taskbar menu holds the workspaces beside all ten recent items (jump-list-check.ps1).
+ *        A workspace picked there while the app is closed opens at once, with its own tabs and windows.
  *   #462 each workspace keeps its own windows: how many, where, how big, maximized or snapped (window-place.ps1).
  */
 import { spawnSync } from 'node:child_process'
@@ -45,6 +46,9 @@ function appWindows(hostPid, set = null) {
   if (r.status !== 0) throw new Error(`${r.stdout ?? ''}${r.stderr ?? ''}${r.error ?? ''}`.trim())
   return JSON.parse(r.stdout)
 }
+
+const placeText = (w) => w.maximized ? `maximized (free ${w.left},${w.top} ${w.width}x${w.height})` : w.seen
+const layoutText = (windows) => windows.map(placeText).sort().join(' + ')
 
 export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir }) {
   await check('#388 Ctrl+W on every tab leaves the app open with a home tab', async () => {
@@ -92,8 +96,7 @@ export async function runIssueChecks({ page, check, waitFor, hostAlive, hostDir 
  */
 export async function runIssueWindowChecks({ page, check, waitFor, hostPid, appRoot, snapLeft }) {
   await check('#462 each workspace keeps its own windows and their layout', async () => {
-    const text = (w) => w.maximized ? `maximized (free ${w.left},${w.top} ${w.width}x${w.height})` : w.seen
-    const layout = (windows) => windows.map(text).sort().join(' + ')
+    const text = placeText, layout = layoutText
     const logFile = path.join(appRoot, 'logs', 'pdf-open.log')
     const story = () => fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split(/\r?\n/).filter((l) => /page window|popup|contentReady|appReady/.test(l)).slice(-30).join(' | ') : ''
     const drawn = (count) => waitFor(`${count} window(s) drawn`, async () =>
@@ -145,4 +148,62 @@ export async function runIssueWindowChecks({ page, check, waitFor, hostPid, appR
     same('the first workspace again', await switchTo(first, 3), a)
     return `first: ${a} (snapped: ${snapped.seen}); second: ${b}`
   }, 300_000)
+}
+
+/**
+ * The taskbar menu's workspaces with the app closed (#467), after runIssueWindowChecks: `page` shows its first workspace (three
+ * windows). `restart(argument, run)` closes the app as the reader does, starts it with the argument and runs `run(page, hostPid)`.
+ */
+export async function runWorkspaceLaunchChecks({ page, hostPid, check, waitFor, restart }) {
+  const state = (p) => p.evaluate(() => {
+    const t = window.__khTest
+    return t && { workspace: t.workspaceStore.activeId, tabs: t.tabStore.tabs.map((tab) => tab.route).sort().join(), windows: t.allHostWindows().length - 1, load: performance.getEntriesByType('navigation')[0].type }
+  })
+  const settled = async (p, pid, workspace, count) => {
+    let last
+    await waitFor(`workspace ${workspace} in ${count} window(s)`, async () => {
+      last = { ...await state(p), screen: appWindows(pid).length }
+      return last.workspace === workspace && last.windows === count && last.screen === count
+    }, 40_000).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(last)}`) })
+    await new Promise((r) => setTimeout(r, 2500)) // a snap settles, and a second load would show
+    return { ...await state(p), layout: layoutText(appWindows(pid)) }
+  }
+  const want = (what, now, wanted) => {
+    for (const key of Object.keys(wanted)) if (now[key] !== wanted[key]) throw new Error(`${what}: ${key} is ${now[key]}, expected ${wanted[key]}; ${JSON.stringify(now)}`)
+  }
+  const link = (id) => 'kitveihakodeshapp://workspace/' + encodeURIComponent(id)
+  let first, second, layoutOfFirst, one, two
+
+  await check('#467 a tab opened as the workspace changes stays in its own workspace', async () => {
+    ;[first, second] = await page.evaluate(() => { const s = window.__khTest.workspaceStore; return [s.activeId, s.workspaces.find((w) => w.id !== s.activeId).id] })
+    layoutOfFirst = layoutText(appWindows(hostPid))
+    await page.evaluate((id) => { setTimeout(() => {
+      void window.__khTest.workspaceStore.switchWorkspace(id)
+      window.__khTest.tabStore.openTab({ route: '/settings', title: 'settings' })
+      location.reload()
+    }, 0) }, second)
+    two = await settled(page, hostPid, second, 1)
+    if (two.tabs.includes('/settings')) throw new Error(`the first workspace's tabs are in the second: ${two.tabs}`)
+    const [window1] = appWindows(hostPid)
+    two.layout = layoutText(appWindows(hostPid, { handle: window1.handle, place: '180,110,740,530', maximized: true }))
+    return `second: ${two.tabs}, ${two.layout}`
+  }, 90_000)
+  if (!two?.layout) return
+
+  await restart(link(first), (p, pid) => check('#467 closed in the second workspace, started into the first: one load, its own tabs and windows', async () => {
+    one = await settled(p, pid, first, 3)
+    want('the first workspace', one, { load: 'navigate', layout: layoutOfFirst })
+    if (!one.tabs.includes('/settings')) throw new Error(`its settings tab is gone: ${one.tabs}`)
+    return `${one.tabs}, ${one.layout}`
+  }, 90_000))
+  await restart(link(second), (p, pid) => check('#467 closed in the first workspace, started into the second: one load, its own tabs and window', async () => {
+    const now = await settled(p, pid, second, 1)
+    want('the second workspace', now, { load: 'navigate', tabs: two.tabs, layout: two.layout })
+    return `${now.tabs}, ${now.layout}`
+  }, 90_000))
+  await restart(null, (p, pid) => check('#467 the next plain start opens the workspace the app was closed in', async () => {
+    const now = await settled(p, pid, second, 1)
+    want('the second workspace', now, { load: 'navigate', tabs: two.tabs, layout: two.layout })
+    return `${now.tabs}, ${now.layout}`
+  }, 90_000))
 }

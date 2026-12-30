@@ -69,6 +69,9 @@ namespace KitveiHakodeshLib
         public static string OpenFileTitle => T("פתח קובץ", "Open file");
         public static string Documents => T("מסמכים", "Documents");
         public static string SaveBookTitle => T("שמור ספר", "Save book");
+        /// <summary>The suggested name of a problem report's log file, before the date.</summary>
+        public static string LogFileName => T("לוג", "log");
+        public static string TextFiles => T("קובץ טקסט", "Text file");
         public static string SaveFileTitle => T("שמירת קובץ", "Save file");
 
         // ── Local files ──

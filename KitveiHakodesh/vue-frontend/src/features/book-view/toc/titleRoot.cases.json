@@ -1,0 +1,20 @@
+[
+  { "title": "חידושי הרמב\"ן על שבת", "root": "חידושי רמב\"ן על שבת", "repeats": true },
+  { "title": "בראשית", "root": "בראשית", "repeats": true },
+  { "title": "שו״ת", "root": "שו״ת", "repeats": true },
+  { "title": "שו״ת משנה הלכות חלק ב", "root": "שו\"ת משנה הלכות חלק ב", "repeats": true },
+  { "title": "רבינו סעדיה גאון על נחמיה", "root": "ר' סעדיה גאון על נחמיה", "repeats": true },
+  { "title": "רב סעדיה גאון על נחמיה", "root": "ר' סעדיה גאון על נחמיה", "repeats": true },
+  { "title": "חידושי הר״ן על מגילה", "root": "ר\"ן מגילה", "repeats": true },
+  { "title": "אקדמות מילין", "root": "אַקְדָּמוּת מִלִּין", "repeats": true },
+  { "title": "חברותא על נדה", "root": "חברותא על נידה", "repeats": true },
+  { "title": "עמוד העבודה", "root": "ספר עמוד העבודה", "repeats": true },
+  { "title": "חמדת ימים ג", "root": "ספר חמדת ימים - חלק ג", "repeats": true },
+  { "title": "מגדל־עז או תמת ישרים", "root": "מגדל עז או תמת ישרים", "repeats": true },
+  { "title": "אמרי בינה על שולחן ערוך אורח חיים", "root": "אמרי בינה אורח חיים", "repeats": true },
+  { "title": "ראש יוסף על חולין", "root": "ראש יוסף על חולין חלק א", "repeats": false },
+  { "title": "דברי צבי", "root": "דברי צבי על או\"ח", "repeats": false },
+  { "title": "תורת אליקום", "root": "בית אליקום", "repeats": false },
+  { "title": "בראשית", "root": "פרק א", "repeats": false },
+  { "title": "ספר החינוך", "root": "ספר", "repeats": false }
+]

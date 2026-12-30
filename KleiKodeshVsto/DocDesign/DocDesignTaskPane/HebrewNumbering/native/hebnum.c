@@ -5,14 +5,35 @@
 // No threads are started: the hook runs on whatever Word thread asks for a number.
 // See FINDINGS.md (MsWordPatch) for how the function, its 392 limit and the callers were found.
 #include <windows.h>
-#include <tlhelp32.h>
+#ifdef _M_IX86
+#include "../../Native32/hook32.h"
+#pragma comment(linker, "/EXPORT:HebnumFormat=_HebnumFormat@20")
+#pragma comment(linker, "/EXPORT:HebnumConfigure=_HebnumConfigure@24")
+#else
+#include "../../Native64/hook64.h"
+#endif
 
 typedef int (WINAPI *PFN)(long, wchar_t*, int, int, WORD, int);
 static PFN g_orig;                         // trampoline to the original function
-static const BYTE kPrologue[15] = {        // 16.0.20625: mov [rsp+20h],rbx; push rbp; push rsi; push rdi; sub rsp,240h
-    0x48,0x89,0x5c,0x24,0x20, 0x55, 0x56, 0x57, 0x48,0x81,0xec,0x40,0x02,0x00,0x00 };
-// Bytes before WWLIB!CchXchFootnote's call to CchLongToRgxchNfc (unique in WWLIB 16.0.20625): footnote/endnote marks.
+#ifndef _M_IX86
+// MsoCchFormatLongNfc in 16.0.20625 and 20729, and in 16.0.17932 (Word 2024); the first 5 bytes are whole instructions in both.
+static const char* const kFormat64[] = {
+    "48 89 5c 24 20 55 56 57 48 81 ec 40 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 02 00 00 41 8b f1 41 8b d8 "
+    "48 8b fa 8b e9 45 85 c9 0f 8e",
+    "40 53 55 56 57 41 56 48 81 ec 70 04 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 60 04 00 00 41 8b f1 41 8b d8 "
+    "48 8b fa 8b e9 45 33 f6 45 85 c9 0f 8e" };
+// MsoNfcFirstLast, the same in all three
+static const char kFirstLast64[] =
+    "48 89 5c 24 08 55 56 57 41 56 41 57 48 83 ec 20 83 cb ff 45 8b f9 89 5c 24 58 8b fb 89 5c 24 60 49 8b f0 4c 8b f2 8b e9 e8";
+// Bytes before WWLIB!CchXchFootnote's call to CchLongToRgxchNfc (unique in WWLIB 16.0.17932, 20625 and 20729): footnote/endnote marks.
 static const BYTE kFootnoteSite[12] = { 0x44,0x8b,0xcd,0x0f,0x48,0xce,0x66,0x89,0x44,0x24,0x20,0xe8 };
+#define ORD_FORMAT 12096
+#define ORD_FIRSTLAST 42491
+#else   // 32-bit: other export ordinals, the same in 16.0.17932 (Word 2024), 20625 and 20729
+static const BYTE kFootnoteSite[14] = { 0x8b,0xc6,0x99,0x33,0xc2,0x2b,0xc2,0x8b,0x55,0x08,0x51,0x8b,0xc8,0xe8 };
+#define ORD_FORMAT 3981
+#define ORD_FIRSTLAST 33424
+#endif
 
 // ---- settings (written by the add-in through HebnumConfigure) ----
 enum { MARKS_NONE = 0, MARKS_UNICODE = 1, MARKS_ASCII = 2 };
@@ -136,7 +157,7 @@ static __declspec(noinline) BOOL IsFootnoteCaller(void) {
     USHORT got = RtlCaptureStackBackTrace(0, 5, frames, NULL);
     for (USHORT i = 0; i < got; i++) {
         const BYTE* ret = (const BYTE*)frames[i];
-        __try { if (memcmp(ret - 16, kFootnoteSite, sizeof kFootnoteSite) == 0) return TRUE; }
+        __try { if (memcmp(ret - 4 - sizeof kFootnoteSite, kFootnoteSite, sizeof kFootnoteSite) == 0) return TRUE; }
         __except (EXCEPTION_EXECUTE_HANDLER) { }
     }
     return FALSE;
@@ -168,8 +189,6 @@ __declspec(dllexport) int WINAPI HebnumConfigure(int enabled, int marks, int foo
 // "start at" above 392 (WWLIB!NValidateNfcNStartAt -> OurNfcFirstLast, which caps last at 0x7FFF itself).
 typedef void (WINAPI *PFN_FL)(int, int*, int*, DWORD);
 static PFN_FL g_origFL;
-static const BYTE kPrologueFL[16] = {      // 16.0.20625: mov [rsp+8],rbx; push rbp,rsi,rdi,r14,r15; sub rsp,20h
-    0x48,0x89,0x5c,0x24,0x08, 0x55, 0x56, 0x57, 0x41,0x56, 0x41,0x57, 0x48,0x83,0xec,0x20 };
 #define HEBREW_LAST 32767                  // Word's own list maximum
 #define ALPHA_WORD_LAST 999                // Word-style hebrew2 = one tav per 22: 999 is 46 letters; 5787 (264) overflows
                                            // Word's list buffer and shows nothing
@@ -181,63 +200,25 @@ static void WINAPI HookFL(int nfc, int* first, int* last, DWORD flags) {
     if (*last < lim) *last = lim;
 }
 
-// Other threads of Word are paused while the jump is written, so none runs half-written bytes.
-static int SuspendOthers(HANDLE* th, int max) {
-    int n = 0; DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
-    THREADENTRY32 te; te.dwSize = sizeof te;
-    for (BOOL ok = Thread32First(snap, &te); ok && n < max; ok = Thread32Next(snap, &te)) {
-        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
-        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
-        if (!h) continue;
-        if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
-        th[n++] = h;
-    }
-    CloseHandle(snap);
-    return n;
-}
-static BOOL AnyInside(HANDLE* th, int n, BYTE* p, int len) {
-    for (int i = 0; i < n; i++) {
-        CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
-        if (GetThreadContext(th[i], &c) && c.Rip > (DWORD64)p && c.Rip < (DWORD64)(p + len)) return TRUE;
-    }
-    return FALSE;
-}
-static void ResumeAll(HANDLE* th, int n) { for (int i = 0; i < n; i++) { ResumeThread(th[i]); CloseHandle(th[i]); } }
-
-// Inline hook: verify the exact prologue (len >= 14, position independent), copy it to a trampoline that jumps back,
-// then write `jmp [rip]` to the hook. Returns the trampoline, or NULL (unknown build: nothing changed).
-static void* InlineHook(BYTE* target, const BYTE* prologue, int len, void* hook) {
-    if (!target || memcmp(target, prologue, len) != 0) return NULL;
-    BYTE* tr = (BYTE*)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!tr) return NULL;
-    memcpy(tr, target, len);
-    tr[len] = 0xFF; tr[len + 1] = 0x25; *(DWORD*)(tr + len + 2) = 0;     // jmp [rip+0]
-    *(ULONG_PTR*)(tr + len + 6) = (ULONG_PTR)(target + len);
-    DWORD old;
-    VirtualProtect(tr, 64, PAGE_EXECUTE_READ, &old);
-    BYTE patch[16]; patch[0] = 0xFF; patch[1] = 0x25; *(DWORD*)(patch + 2) = 0;
-    *(ULONG_PTR*)(patch + 6) = (ULONG_PTR)hook;
-    for (int i = 14; i < len; i++) patch[i] = 0x90;
-    if (!VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old)) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }
-    HANDLE th[256]; int nth = SuspendOthers(th, 256);
-    BOOL busy = AnyInside(th, nth, target, len);
-    if (!busy) memcpy(target, patch, len);
-    ResumeAll(th, nth);
-    VirtualProtect(target, len, old, &old);
-    if (busy) { VirtualFree(tr, 0, MEM_RELEASE); return NULL; }   // a thread was mid-prologue: leave Word as is
-    FlushInstructionCache(GetCurrentProcess(), target, len);
-    return tr;
-}
-
 static BOOL Install(void) {
     HMODULE mso = GetModuleHandleW(L"mso.dll");
     if (!mso) return FALSE;
-    g_orig = (PFN)InlineHook((BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(12096)), kPrologue, sizeof kPrologue, (void*)Hook);
-    if (!g_orig) return FALSE;                                // the range hook only makes sense with the formatter
-    g_origFL = (PFN_FL)InlineHook((BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(42491)), kPrologueFL, sizeof kPrologueFL, (void*)HookFL);
+#ifdef _M_IX86
+    BYTE* f = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(ORD_FORMAT));      // MsoCchFormatLongNfc@24
+    if (!f || !Matches32(f, "55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00 50 81 ec")) return FALSE;
+    if (!Hook32(f, 5, -1, (void*)Hook, (void**)&g_orig)) return FALSE;
+    BYTE* r = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(ORD_FIRSTLAST));   // MsoNfcFirstLast@16
+    if (r && Matches32(r, "55 8b ec 51 51 8b 4d 08 56 83 ce ff 57 8b fe 89 75 fc 89 7d f8 e8"))
+        Hook32(r, 5, -1, (void*)HookFL, (void**)&g_origFL);
     return TRUE;
+#else
+    BYTE* f = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(ORD_FORMAT));      // MsoCchFormatLongNfc
+    if (!Matches64(f, kFormat64[0]) && !Matches64(f, kFormat64[1])) return FALSE;
+    if (!Hook64(f, 5, (void*)Hook, (void**)&g_orig)) return FALSE;            // the range hook only makes sense with the formatter
+    BYTE* r = (BYTE*)GetProcAddress(mso, MAKEINTRESOURCEA(ORD_FIRSTLAST));   // MsoNfcFirstLast
+    if (Matches64(r, kFirstLast64)) Hook64(r, 5, (void*)HookFL, (void**)&g_origFL);
+    return TRUE;
+#endif
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved) {

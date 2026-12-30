@@ -12,7 +12,7 @@ namespace KitveiHakodesh.Core.SeforimDb
     /// no mark). With the map only the lines that have a mark are looked up: בראשית 111 -> 3 ms cold,
     /// 45 windows over the library 25 -> 9 ms on average, same rows (issue #403,
     /// .github/scripts/word-link-marks-companion-probe.py). To be removed when the library's own
-    /// link_anchor has the line (proposed to Otzaria/SeforimLibrary).
+    /// link_anchor has the line (https://github.com/Otzaria/SeforimLibrary/issues/342).
     ///
     /// Built in the BACKGROUND (one low-priority thread, about 2 s, once per library file) after the
     /// first window that found no map of this library; until it is written the marks are looked up by

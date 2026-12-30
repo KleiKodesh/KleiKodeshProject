@@ -203,7 +203,16 @@
   },
   "reportProblem": {
     "group": "Problems with the app",
-    "label": "Found a problem or have a suggestion?"
+    "label": "Found a problem or have a suggestion?",
+    "githubBug": "Report a bug on GitHub",
+    "githubSuggestion": "Make a suggestion on GitHub",
+    "email": "Report by email",
+    "createLog": "Create a log file to attach",
+    "logHint": "A file to attach to the report. Personal details, such as names of books and files, are hidden in it. It is published with the report, so look it over before sending",
+    "logSaved": "Log file saved. Attach it to the report: {path}",
+    "logFailed": "The log file could not be created",
+    "mailSubject": "Problem or suggestion - Klei Kodesh",
+    "mailBody": "What happened, or what do you suggest?\n\n\nWhat did you do before that, in order?\n\n\nVersion: {version}\n\nYou can attach a screenshot and the log file.\nPlease note: the text of this email is published on GitHub for everyone to see, without your address. The log file is published too; other files are not."
   },
   "updates": {
     "loading": "Loading...",
@@ -480,6 +489,8 @@
     "selectLineAtCaret": "Select the line at the text cursor (commentary open)",
     "nextSection": "Next section",
     "previousSection": "Previous section",
+    "nextCommentary": "Next commentary (from inside the commentary panel)",
+    "previousCommentary": "Previous commentary (from inside the commentary panel)",
     "showHideCommentaryMarkers": "Show / hide commentary markers",
     "createBookmark": "Create bookmark",
     "removeRestoreVowelsAndCantillation": "Remove / restore vowels and cantillation",

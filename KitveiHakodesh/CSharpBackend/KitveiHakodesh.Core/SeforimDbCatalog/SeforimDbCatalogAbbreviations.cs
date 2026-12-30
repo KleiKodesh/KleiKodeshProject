@@ -180,6 +180,8 @@ internal static class SeforimDbCatalogAbbreviations
         ["ספורנו"] = new[] { new[] { "ספורנו" } },
         ["ספר הזכות"] = new[] { new[] { "ספר", "הזכות" } },
         ["עהש"] = new[] { new[] { "ערוך", "השולחן" } },
+        // the letters first (77: Tehillim 77): rows are indexed and ranked by them, the tractate is found as well
+        ["עז"] = new[] { new[] { "עז" }, new[] { "עבודה", "זרה" } },
         ["עח"] = new[] { new[] { "עץ", "חיים" } },
         ["עי"] = new[] { new[] { "עין", "יעקב" } },
         ["עץ יוסף"] = new[] { new[] { "עץ", "יוסף" } },

@@ -147,6 +147,7 @@ namespace KitveiHakodeshLib
                         case "revealInFolder": _localFile.HandleRevealInFolder(root, id); break;
                         case "deleteNotebookFile": _localFile.HandleDeleteNotebookFile(root, id); break;
                         case "openUrlInSystemBrowser": HandleOpenUrlInSystemBrowser(root, id); break;
+                        case "saveProblemLog": HandleSaveProblemLog(root, id); break;
                         // A website's iframe gained / lost focus: app shortcuts are taken from it meanwhile (AppViewerSiteShortcuts.cs).
                         case "siteFrameMemory": await HandleSiteFrameMemory(id); break;
                         case "siteFrameFocus":
@@ -196,6 +197,7 @@ namespace KitveiHakodeshLib
                         case "captureTabPreview": HandleCaptureTabPreview(root, id); break;
                         case "tabDrag": HandleTabDrag(root, id); break;
                         case "swapWindowLayout": HandleSwapWindowLayout(root, id); break;
+                        case "swapStartupLayout": HandleSwapStartupLayout(root, id); break;
                         case "raiseAppWindow": HandleRaiseAppWindow(root, id); break;
                         case "stripLayout": HandleStripLayout(root, id); break;
                         // The home page history and the workspaces, for the taskbar jump list (desktop app only; a no-op elsewhere).
@@ -466,6 +468,33 @@ namespace KitveiHakodeshLib
             _bridge.Reply(id, new { });
         }
 
+        /// <summary>"Create log file": one text file of the recent logs, where the user chooses (ProblemLogFile).
+        /// Replies { filePath } | { cancelled } | { error }.</summary>
+        private void HandleSaveProblemLog(JsonElement root, string id)
+        {
+            string appVersion = root.TryGetProperty("appVersion", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            // After this message returns: a dialog opened inside WebView2's own event would block it.
+            BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    string path;
+                    using (var dlg = new SaveFileDialog())
+                    {
+                        dlg.Title = HostText.SaveFileTitle;
+                        dlg.Filter = HostText.TextFiles + " (*.txt)|*.txt";
+                        dlg.DefaultExt = "txt";
+                        dlg.FileName = KitveiHakodeshLib.Common.ProblemLogFile.SuggestedName;
+                        if (dlg.ShowDialog(this) != DialogResult.OK) { _bridge.Reply(id, new { cancelled = true }); return; }
+                        path = dlg.FileName;
+                    }
+                    await Task.Run(() => System.IO.File.WriteAllText(path, KitveiHakodeshLib.Common.ProblemLogFile.Build(appVersion), System.Text.Encoding.UTF8));
+                    _bridge.Reply(id, new { filePath = path });
+                }
+                catch (Exception ex) { _bridge.ReplyError(id, ex); }
+            }));
+        }
+
         /// <summary>
         /// Opens a web address in the user's default browser. Only absolute http/https URLs are
         /// accepted - anything else (file:, javascript:, a bare path) is refused rather than
@@ -496,6 +525,7 @@ namespace KitveiHakodeshLib
         {
             _bridge.Reply(id, new { });
             _appReady = true;
+            _pageStarting = false;
             _localFile.RecoverUnfinishedSaves();
             _pageReady.TrySetResult(true);
             // Only the start is hidden: a later reload (a workspace switch) must open the app's windows.
@@ -504,7 +534,7 @@ namespace KitveiHakodeshLib
                 StartHidden = false;
                 _ = RegisterHostFactsAsync();
             }
-            // The page has applied the launch files at boot; a reload must not open them again.
+            // The page has applied the launch files and workspace at boot; a reload must not open them again.
             if (_startupEventsScriptId != null)
             {
                 _webView.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_startupEventsScriptId);

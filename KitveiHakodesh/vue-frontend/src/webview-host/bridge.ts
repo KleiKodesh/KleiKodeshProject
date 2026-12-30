@@ -484,6 +484,16 @@ export async function openUrlInSystemBrowser(url: string): Promise<boolean> {
 }
 
 /**
+ * "Create log file" (settings, report a problem): the host asks where to save, then writes one text file with
+ * the versions and the recent logs, the page's console errors among them. Null when the user cancelled.
+ */
+export async function saveProblemLog(appVersion?: string): Promise<string | null> {
+  if (typeof window.__webviewAction !== 'function') throw new Error('The logs are saved by the desktop app; the dev browser has no host')
+  const res = await action<{ filePath?: string; cancelled?: boolean }>('saveProblemLog', { appVersion })
+  return res.filePath ?? null
+}
+
+/**
  * A served PDF result from the service (`triggerHbDownload` / `restoreHbPdf`): the URL the
  * viewer can load. Dev loads it through the same-origin `/khs-file` proxy by capability
  * handle; the hosted page has no HTTP host, so the C# host serves the file's PATH from a
@@ -1630,6 +1640,14 @@ export async function swapWindowLayout(next: string | null): Promise<string> {
   return (await action<{ current?: string }>('swapWindowLayout', { next })).current ?? ''
 }
 
+/**
+ * The desktop app, started into another workspace than it was closed in: its waiting windows become those of `next`
+ * (null: none saved, one window stays), and the layout it was closed with is returned (AppViewer.SwapStartupLayout).
+ */
+export async function swapStartupLayout(next: string | null): Promise<string> {
+  return (await action<{ current?: string }>('swapStartupLayout', { next })).current ?? ''
+}
+
 /** The desktop app brings this app window to the front (AppViewer.RaiseAppWindow); nothing elsewhere. */
 export async function raiseAppWindow(windowKey: string): Promise<void> {
   if (window.__khsPageHost) await action('raiseAppWindow', { windowKey })
@@ -1697,9 +1715,9 @@ export function sendTaskbarJumpListIcons(icons: { key: string; pngs: string[] }[
 
 /** How fetching a HebrewBooks PDF ended - `url` when it can be shown, else the reason. */
 export type HbPdfFetchResult =
-  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; error?: undefined }
-  | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; error?: undefined }
-  | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; error?: string }
+  | { url: string; /** The PDF on disk (the service's copy), when it has one. */ path?: string; cancelled?: undefined; notFound?: undefined; noInternet?: undefined; stalled?: undefined; error?: undefined }
+  | { url?: undefined; cancelled: true; notFound?: undefined; noInternet?: undefined; stalled?: undefined; error?: undefined }
+  | { url?: undefined; cancelled?: undefined; notFound: boolean; noInternet: boolean; stalled?: boolean; error?: string }
 
 /**
  * Fetches a HebrewBooks PDF (local folder, then cache, then download) and resolves to a URL
@@ -1718,6 +1736,7 @@ export async function fetchHbPdfUrl(
       path?: string
       notFound?: boolean
       noInternet?: boolean
+      stalled?: boolean
       cancelled?: boolean
       error?: string
       detail?: string
@@ -1730,7 +1749,7 @@ export async function fetchHbPdfUrl(
 ${r?.detail || r?.error || JSON.stringify(r)}`)
     // Anything else carries the service's reason (HTTP status, disk error with the folder,
     // invalid id) so the caller can show it instead of failing silently.
-    return { notFound: !!r?.notFound, noInternet: !!r?.noInternet, error: r?.error || undefined }
+    return { notFound: !!r?.notFound, noInternet: !!r?.noInternet, stalled: !!r?.stalled, error: r?.error || undefined }
   } catch (e) {
     console.error(`[hb-download] book ${bookId} threw:`, e)
     const noInternet = !navigator.onLine
@@ -1763,13 +1782,15 @@ export function triggerHbDownload(
       emitWebviewEvent({ event: 'hbPdfReady', url: result.url, path: result.path, bookId, bookTitle, tabId })
     } else if (result.cancelled) {
       // The tab was already reset, nothing to show.
-      emitWebviewEvent({ event: 'hbPdfCancelled', tabId, cancelled: true })
+      emitWebviewEvent({ event: 'hbPdfCancelled', tabId, bookId, cancelled: true })
     } else {
       emitWebviewEvent({
         event: 'hbPdfCancelled',
         tabId,
+        bookId,
         notFound: result.notFound,
         noInternet: result.noInternet,
+        stalled: result.stalled,
         error: result.error,
       })
     }

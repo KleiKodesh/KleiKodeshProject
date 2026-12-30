@@ -109,10 +109,12 @@ for (int i = 0; i < args.Length; i++)
         case "--shared-data-selftest": return KitveiHakodeshService.Tests.SharedDataChangesCheck.Run() == 0 ? 0 : 1;
         case "--userdb-carryover-selftest": return KitveiHakodeshService.Tests.UserDbCarryOverCheck.Run() == 0 ? 0 : 1;
         case "--found-libraries-selftest": return KitveiHakodeshService.Tests.FoundLibrariesCheck.Run() == 0 ? 0 : 1;
+        case "--hebrewbooks-download-selftest": return await KitveiHakodeshService.Tests.HebrewBooksDownloadCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-notes-selftest": return KitveiHakodeshService.Tests.OtzariaNotesCheck.Run() == 0 ? 0 : 1;
         case "--personal-books-selftest": return KitveiHakodeshService.Tests.PersonalBooksMergeCheck.Run() == 0 ? 0 : 1;
         case "--notesbook-selftest": return KitveiHakodeshService.Tests.NotesBookCheck.Run() == 0 ? 0 : 1;
         case "--word-link-map-selftest": return KitveiHakodeshService.Tests.WordLinkLineMapCheck.Run() == 0 ? 0 : 1;
+        case "--title-root-selftest": return (args.Length > i + 2 ? KitveiHakodeshService.Tests.TitleRootCheck.ScanLibrary(args[i + 2]) : KitveiHakodeshService.Tests.TitleRootCheck.Run(args[i + 1])) == 0 ? 0 : 1;
         case "--fts-scope-selftest": return KitveiHakodeshService.Tests.FtsSelectionScopeCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-index-selftest": return KitveiHakodeshService.Tests.OtzariaSharedIndexCheck.Run() == 0 ? 0 : 1;
         case "--otzaria-index-real-db": return KitveiHakodeshService.Tests.OtzariaSharedIndexCheck.RunRealDb(args[i + 1], args[i + 2], args.Length > i + 3 ? long.Parse(args[i + 3]) : 400000) == 0 ? 0 : 1;
@@ -125,6 +127,8 @@ for (int i = 0; i < args.Length; i++)
         case "--library-pages-vs-api": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.PagesVsApi();
         case "--library-hash-real": return KitveiHakodeshService.Tests.SeforimLibraryDownloadCheck.HashReal(args[++i], args[++i]) == 0 ? 0 : 1;
         case "--bookprotection-selftest": return KitveiHakodeshService.Tests.BookProtectionCheck.Run() == 0 ? 0 : 1;
+        case KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.Argument: return KitveiHakodesh.Core.PdfCompress.PdfCompressHelper.RunHelper();
+        case "--pdf-compress-selftest": return await KitveiHakodeshService.Tests.PdfCompressCheck.RunAsync() == 0 ? 0 : 1;
         case "--pdfjournal-selftest": return KitveiHakodeshService.Tests.PdfSaveJournalCheck.Run() == 0 ? 0 : 1;
         case "--notebook-set-aside-selftest": return KitveiHakodeshService.Tests.NotebookSetAsideCheck.Run() == 0 ? 0 : 1;
         case "--localhtml-selftest": return KitveiHakodeshService.Tests.LocalHtmlPagesCheck.Run() == 0 ? 0 : 1;
@@ -237,6 +241,9 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
         ("ש״ע", "שולחן ערוך"),
         ("ש''ע", "שולחן ערוך"),
         ("קיצור ש''ע ילקוט יוסף", "קיצור שולחן ערוך ילקוט יוסף"),   // an unquoted key stays literal at index time (yalkut yosef is not yalkut shimoni)
+        ("תהלים ע\"ז", "תהלים עז"),                 // indexed as written; a query finds the tractate too (below)
+        ("מגדל עז", "מגדל עז"),                      // unquoted: the word itself
+        ("פרק ע\"ז", "פרק עז"),                     // after a counter word: 77
         ("שלחן", "שולחן"),
         ("פירוש שו\"ע אבן העזר", "פירוש שולחן ערוך אבן העזר"),
         ("הלכות שו\"ע החדשות", "הלכות שולחן ערוך החדשות"),
@@ -255,6 +262,10 @@ static string Describe(CatalogTocTextRules.QueryToken t) =>
         else Fail($"analyzer: \"{input}\" → \"{actual}\", expected \"{expected}\"");
     }
     Console.WriteLine($"analyzer spec table: {ok}/{cases.Length} OK");
+
+    foreach (string typed in new[] { "ע\"ז", "ע״ז", "עז" })
+        if (!CatalogTocTextRules.TokenizeQuery(typed).Single().Alternatives.Any(a => a.SequenceEqual(new[] { "עבודה", "זרה" })))
+            Fail($"query: \"{typed}\" does not find Avodah Zarah");
 }
 
 // ── 2. Rebuild trigger: the DB stamp detects real changes, ignores false ones ────

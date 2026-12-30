@@ -5,6 +5,7 @@ import { lsGet, lsSet } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange, withSharedLock } from '@/webview-host/sharedData'
 import { useCoalescedWrite } from '@/composables/useCoalescedWrite'
 import { capturePositionsForTab } from '@/webview-host/persistenceFlush'
+import { isSavedForFile } from '@/features/fast-doc-view/fastDocViewFileKey'
 import { tabsListKey } from './workspaceStore'
 import { mergeTabLists, showsSame, type SavedTab } from './mergeTabLists'
 import { hasTabStrip, opensPagesInPlace, showsTabStrip } from '@/webview-host/tabMode'
@@ -133,6 +134,8 @@ export interface Tab {
   openTocLineIndex?: number
   /** Pixels into `openTocLineIndex`: set when returning to an exact place (Back, recents). */
   openTocLineOffsetPx?: number
+  /** A file (/fast-doc-view, /html-view) opens at this place: a return to it (Back, a recents row). Its page takes it once and clears it. */
+  openFilePlace?: LocationPosition
   // Bumped to force a book-view remount when navigating within the SAME book.
   // BookView reads openTocEntryId/openTocLineIndex once at setup, and AppPageView's
   // pageKey is tabId:bookId — unchanged for the same book — so a same-book jump
@@ -312,6 +315,7 @@ const POSITION_FIELDS = [
   'openTocEntryId',
   'openTocLineIndex',
   'openTocLineOffsetPx',
+  'openFilePlace',
   'flashOpenLine',
   'openPassage',
   'searchHighlightLineIndex',
@@ -1066,7 +1070,7 @@ export const useTabStore = defineStore('tabs', () => {
     // are locations, not tabs, so there is nothing to reconcile against the live
     // list — only the stamp counter has to resume above the highest one loaded.
     // Keyed by the workspace, not the window: the Word pane and the desktop app share one list.
-    void loadRecentLocations(wsStore.activeId).then((saved) => {
+    void loadRecentLocations(wsStore.loadedId).then((saved) => {
       recentLocations.value = saved
       recentSyncBaseMap = recentSyncBase(saved)
       recentStampTick = saved.reduce((max, l) => Math.max(max, l.recentStamp ?? 0), 0)
@@ -1119,10 +1123,10 @@ export const useTabStore = defineStore('tabs', () => {
 
   // ── Tab list persistence ──────────────────────────────────────────────────
 
-  // The workspace id is bound when the write is SCHEDULED, not when it runs: a
-  // workspace switch reassigns activeId and reloads, and a write landing in between
-  // must still go to the workspace these tabs belong to.
-  function persistTabs(wsId: string) {
+  // `storageId` is the workspace the page loaded with, so a write between a workspace
+  // switch and the reload still goes to the workspace these tabs belong to.
+  function persistTabs() {
+    const wsId = useWorkspaceStore().storageId
     // A workspace deleted while its write was pending must not come back as an orphan key.
     // Checked against the shared list, so a workspace another window deleted stays deleted.
     // Workspace ids never contain '@' (windowScope.ts), so the part before it is the workspace.
@@ -1373,9 +1377,21 @@ export const useTabStore = defineStore('tabs', () => {
     }
     const tabState = peekTabViewState(tab.id)
     if (!tabState) return undefined
+    // One saved place per tab, of the file it names: it may still be (or a late save makes it again) the file just left.
+    const isOfThisFile = (savedFile: string | undefined) =>
+      savedFile != null && isSavedForFile(savedFile, tab.localFilePath ?? null)
     if (tab.route === '/html-view') {
-      return tabState.htmlViewScrollTop != null
+      return tabState.htmlViewScrollTop != null && isOfThisFile(tabState.htmlViewFile)
         ? { htmlViewScrollTop: tabState.htmlViewScrollTop }
+        : undefined
+    }
+    if (tab.route === '/fast-doc-view') {
+      return tabState.fastDocViewBlockIndex != null && isOfThisFile(tabState.fastDocViewFile)
+        ? {
+            documentBlock: tabState.fastDocViewBlockIndex,
+            documentBlockOffset: tabState.fastDocViewBlockOffset,
+            documentPagedAnchor: tabState.fastDocViewPagedAnchor,
+          }
         : undefined
     }
     if (tab.route === '/search') {
@@ -1479,6 +1495,7 @@ export const useTabStore = defineStore('tabs', () => {
   function showLocationWithoutRecording(tab: Tab, location: NavLocation) {
     const patch = tabPatchForLocation(location)
     applyLocationPosition(patch, location)
+    dropPlaceOfShownFile(tab, patch)
     rememberLeftPage(tab)
     dropDraftOfOtherSearch(tab, patch)
     // Same rule as applyTabPatch: the outgoing document's pending jump must not
@@ -1706,28 +1723,23 @@ export const useTabStore = defineStore('tabs', () => {
   // Both writes are coalesced (trailing ~300ms, flushed on hide/unload): a scroll moves
   // the breadcrumb on every tick, and each move used to rewrite the whole tab list and
   // the whole recents list.
-  let pendingTabsWorkspaceId = ''
-  const tabsWrite = useCoalescedWrite(() => persistTabs(pendingTabsWorkspaceId))
+  const tabsWrite = useCoalescedWrite(persistTabs)
   // The tab mode too: what is saved for the shown tab depends on it (persistTabs).
-  watch([_persistedSnapshot, activeByWindow, accessOrder, hasTabStrip], () => {
-    const wsId = useWorkspaceStore().storageId
-    // A write still pending for the previous workspace goes out as-is first.
-    if (pendingTabsWorkspaceId !== wsId) tabsWrite.flush()
-    pendingTabsWorkspaceId = wsId
-    tabsWrite.schedule()
-  })
+  watch([_persistedSnapshot, activeByWindow, accessOrder, hasTabStrip], () => tabsWrite.schedule())
 
   // Locations are plain data, so the list persists whole. Deep watch: positions are
   // folded into existing entries in place by captureCurrentPosition.
   // The list is shared with the Word pane (another page on the same profile), which writes it
   // too: every save merges into what is stored (mergeRecentLocations) instead of replacing it,
   // and takes the merged list back, so a visit in either place lands on top in both.
-  let pendingRecentsWorkspaceId = ''
   const recentsSignature = (list: RecentLocation[]) =>
     list.map((l) => `${locationKey(l)}|${l.lastVisitedAt}|${l.pinned ? 1 : 0}`).join('\n')
   // One page at a time: the list is read, merged and saved in steps.
-  const syncRecents = (wsId: string, write: boolean) => withSharedLock('recents', () => syncRecentsLocked(wsId, write))
-  async function syncRecentsLocked(wsId: string, write: boolean): Promise<void> {
+  const syncRecents = (write: boolean) => withSharedLock('recents', () => syncRecentsLocked(write))
+  async function syncRecentsLocked(write: boolean): Promise<void> {
+    // The workspace's id, not this window's: every window and the Word pane share one list.
+    const wsId = useWorkspaceStore().loadedId
+    if (useWorkspaceStore().isLoadedDeleted()) return
     const before = recentLocations.value
     const stored = await loadRecentLocations(wsId)
     const merged = mergeRecentLocations(before, stored, recentSyncBaseMap)
@@ -1739,7 +1751,7 @@ export const useTabStore = defineStore('tabs', () => {
     // The base is what this page holds from now on: the merged list when it takes it, else
     // its own (then the stored list already has this page's changes, and the next merge adds
     // only what this page does after this point).
-    const take = wsId === useWorkspaceStore().activeId && recentLocations.value === before
+    const take = recentLocations.value === before
       && recentsSignature(merged) !== recentsSignature(before)
     recentSyncBaseMap = recentSyncBase(take ? merged : before)
     // A change made meanwhile is left alone: its own save merges again.
@@ -1748,16 +1760,10 @@ export const useTabStore = defineStore('tabs', () => {
     recentStampTick = Math.max(recentStampTick, merged.reduce((max, l) => Math.max(max, l.recentStamp ?? 0), 0))
   }
   // The put's promise is handed back so a host flush can wait for it to land.
-  const recentsWrite = useCoalescedWrite(() => syncRecents(pendingRecentsWorkspaceId, true))
+  const recentsWrite = useCoalescedWrite(() => syncRecents(true))
   watch(
     recentLocations,
-    () => {
-      // The workspace's id, not this window's: every window and the Word pane share one list.
-      const wsId = useWorkspaceStore().activeId
-      if (pendingRecentsWorkspaceId !== wsId) recentsWrite.flush()
-      pendingRecentsWorkspaceId = wsId
-      recentsWrite.schedule()
-    },
+    () => recentsWrite.schedule(),
     { deep: true },
   )
 
@@ -1765,7 +1771,7 @@ export const useTabStore = defineStore('tabs', () => {
   async function reloadSharedRecents(): Promise<void> {
     const flushed = recentsWrite.flush()
     if (flushed) await flushed
-    else await syncRecents(useWorkspaceStore().activeId, false)
+    else await syncRecents(false)
   }
   onSharedChange('recents', reloadSharedRecents)
 
@@ -1883,6 +1889,9 @@ export const useTabStore = defineStore('tabs', () => {
    *    tabId alone and so does NOT remount for /search → /search; it watches
    *    `searchRestore` instead. The nonce here is what makes returning to the SAME
    *    row twice register as two navigations rather than an unchanged object.
+   *  - a file (document, HTML / TXT): the place itself, taken by its page as it opens. No
+   *    nonce: a row of the file already shown leaves the reader where they are
+   *    (dropPlaceOfShownFile).
    */
   function applyLocationPosition(patch: Partial<Omit<Tab, 'id'>>, location: NavLocation) {
     const index = location.position?.scrollIndex
@@ -1900,6 +1909,16 @@ export const useTabStore = defineStore('tabs', () => {
         nonce: nextNavNonce(),
       }
     }
+    const position = location.position
+    if (position && ((location.route === '/fast-doc-view' && position.documentBlock != null) ||
+        (location.route === '/html-view' && position.htmlViewScrollTop != null))) {
+      patch.openFilePlace = position
+    }
+  }
+
+  /** The tab shows this very file already: its page does not open again, so nothing would take the place. */
+  function dropPlaceOfShownFile(tab: Tab, patch: Partial<Omit<Tab, 'id'>>) {
+    if (patch.openFilePlace && !changesIdentity(tab, patch)) delete patch.openFilePlace
   }
 
   /**
@@ -2233,6 +2252,7 @@ export const useTabStore = defineStore('tabs', () => {
       dropDraftOfOtherSearch(tab, patch)
     }
 
+    dropPlaceOfShownFile(tab, patch)
     // Identity changed, so the outgoing document's position state is stale by
     // definition (see IDENTITY_FIELDS / POSITION_FIELDS). Clear it before the merge
     // rather than asking every caller to — a merge preserves what a patch omits, and

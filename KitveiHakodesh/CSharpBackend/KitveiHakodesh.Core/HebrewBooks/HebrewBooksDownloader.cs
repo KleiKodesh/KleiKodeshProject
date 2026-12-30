@@ -35,8 +35,15 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// tell us whether this is a PDF.</summary>
         private const int PdfSignatureLength = 5;
 
+        /// <summary>A source that sends nothing for this long (no answer yet, or no new byte) is
+        /// given up and the next one is tried. The same limit as the library's download
+        /// (SeforimLibraryResumableFileDownload). Only silence counts, never the whole download's
+        /// length, so a big book on a slow line is not a hang.</summary>
+        private static readonly TimeSpan DefaultStallTimeout = TimeSpan.FromSeconds(60);
+
         private readonly HttpClient _http;
         private readonly string _cacheDirectory;
+        private readonly TimeSpan _stallTimeout;
 
         /// <summary>The official handler, then the hb-mirror.json fallbacks.</summary>
         private readonly HebrewBooksDownloadSources _sources = HebrewBooksDownloadSources.Load();
@@ -65,8 +72,10 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// per app, not one per download.</param>
         /// <param name="cacheDirectory">Where downloads go when the user has set no folder of
         /// their own. Defaults to an "hb-cache" folder in the first writable app root.</param>
-        public HebrewBooksDownloader(HttpClient http, string? cacheDirectory = null)
+        /// <param name="stallTimeout">How long a source may stay silent; only tests shorten it.</param>
+        public HebrewBooksDownloader(HttpClient http, string? cacheDirectory = null, TimeSpan? stallTimeout = null)
         {
+            _stallTimeout = stallTimeout ?? DefaultStallTimeout;
             _http = http ?? throw new ArgumentNullException(nameof(http));
             _cacheDirectory = cacheDirectory ?? AppFileLocator.ResolveWritablePath("hb-cache");
         }
@@ -179,13 +188,14 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 {
                     HebrewBookAcquireResult attempt;
                     using (request)
+                    using (var stall = CancellationTokenSource.CreateLinkedTokenSource(downloadToken))
                     {
-                        // A source that cannot be reached at all (refused, DNS, TLS, timeout) is
-                        // that source failing, not the download: the next one must still be tried —
-                        // a network that blocks hebrewbooks.org outright is the case mirrors exist for.
+                        // A source that cannot be reached at all (refused, DNS, TLS), goes silent or
+                        // breaks off is that source failing, not the download: the next one must still be
+                        // tried — a network that blocks hebrewbooks.org outright is the case mirrors exist for.
                         try
                         {
-                            attempt = await TryDownloadFromAsync(request, bookId, partPath, downloadToken).ConfigureAwait(false);
+                            attempt = await TryDownloadFromAsync(request, bookId, partPath, stall).ConfigureAwait(false);
                         }
                         catch (HttpRequestException ex)
                         {
@@ -193,8 +203,9 @@ namespace KitveiHakodesh.Core.HebrewBooks
                         }
                         catch (OperationCanceledException ex) when (!cancellation.IsCancellationRequested)
                         {
-                            // Neither the user nor the host cancelled — HttpClient's own timeout.
-                            attempt = HebrewBookAcquireResult.Failed(HebrewBookAcquireFailure.Network, "Timeout: " + ex);
+                            // Neither the user nor the host cancelled — the source went silent.
+                            attempt = HebrewBookAcquireResult.Failed(HebrewBookAcquireFailure.Stalled,
+                                $"Nothing arrived for {_stallTimeout.TotalSeconds} s: {ex}");
                         }
                     }
 
@@ -225,11 +236,6 @@ namespace KitveiHakodesh.Core.HebrewBooks
                 when (cancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 return HebrewBookAcquireResult.Failed(HebrewBookAcquireFailure.Cancelled);
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                // Neither the user nor the host cancelled — HttpClient's own timeout.
-                return HebrewBookAcquireResult.Failed(HebrewBookAcquireFailure.Network, "Timeout: " + ex);
             }
             catch (OperationCanceledException)
             {
@@ -264,9 +270,13 @@ namespace KitveiHakodesh.Core.HebrewBooks
         /// Success, or returns why this source did not yield a PDF. The .part is overwritten by
         /// each attempt, so a failed source leaves nothing the next one could mistake for its own.
         /// </summary>
+        /// <param name="stall">Cancelled by the user, or by itself once the source is silent for
+        /// <see cref="_stallTimeout"/>; every wait for the source starts that time again.</param>
         private async Task<HebrewBookAcquireResult> TryDownloadFromAsync(
-            HttpRequestMessage request, string bookId, string partPath, CancellationToken downloadToken)
+            HttpRequestMessage request, string bookId, string partPath, CancellationTokenSource stall)
         {
+            CancellationToken downloadToken = stall.Token;
+            stall.CancelAfter(_stallTimeout);
             string url = request.RequestUri?.ToString() ?? "";
             using var response = await _http
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, downloadToken)
@@ -280,6 +290,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
                     notFound.HttpStatusCode = 404;
                     return notFound;
                 }
+                stall.CancelAfter(_stallTimeout); // it did answer: its reason is reported, not a silence
                 var failed = HebrewBookAcquireResult.Failed(
                     HebrewBookAcquireFailure.HttpStatus,
                     await DescribeFailedResponseAsync(_http, url, response, downloadToken).ConfigureAwait(false));
@@ -293,7 +304,11 @@ namespace KitveiHakodesh.Core.HebrewBooks
             using var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
 
             byte[] signature = new byte[PdfSignatureLength];
-            int signatureLength = await ReadFullyAsync(body, signature, downloadToken).ConfigureAwait(false);
+            int signatureLength = 0;
+            int head;
+            while (signatureLength < signature.Length
+                && (head = await ReadFromSourceAsync(body, signature, signatureLength, stall).ConfigureAwait(false)) > 0)
+                signatureLength += head;
             if (!IsPdfSignature(signature, signatureLength))
             {
                 var notPdf = HebrewBookAcquireResult.Failed(HebrewBookAcquireFailure.NotFoundUpstream,
@@ -317,7 +332,7 @@ namespace KitveiHakodesh.Core.HebrewBooks
 
                 byte[] buffer = new byte[CopyBufferBytes];
                 int read;
-                while ((read = await body.ReadAsync(buffer, 0, buffer.Length, downloadToken).ConfigureAwait(false)) > 0)
+                while ((read = await ReadFromSourceAsync(body, buffer, 0, stall).ConfigureAwait(false)) > 0)
                 {
                     await file.WriteAsync(buffer, 0, read, downloadToken).ConfigureAwait(false);
                     received += read;
@@ -326,6 +341,26 @@ namespace KitveiHakodesh.Core.HebrewBooks
             }
 
             return HebrewBookAcquireResult.Success(partPath);
+        }
+
+        /// <summary>One read of a source's body into <paramref name="buffer"/> from <paramref name="offset"/>,
+        /// with the silence limit started again. The limit is off once it returns, so a slow disk is never
+        /// taken for a silent source; a connection that breaks is the source's failure, never the disk's.</summary>
+        private async Task<int> ReadFromSourceAsync(Stream body, byte[] buffer, int offset, CancellationTokenSource stall)
+        {
+            stall.CancelAfter(_stallTimeout);
+            try
+            {
+                return await body.ReadAsync(buffer, offset, buffer.Length - offset, stall.Token).ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                throw new HttpRequestException("The connection broke off: " + ex.Message, ex);
+            }
+            finally
+            {
+                stall.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
         }
 
         /// <summary>Whether the book's PDF is already on disk - in the user's folder or the app
@@ -404,11 +439,13 @@ namespace KitveiHakodesh.Core.HebrewBooks
             foreach (var header in response.Content.Headers)
                 text.Append($"  {header.Key}: {string.Join(", ", header.Value)}\n");
 
+            using var bodyTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            bodyTimeout.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
                 using var body = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
                 byte[] buffer = new byte[4096];
-                int length = await ReadFullyAsync(body, buffer, ct).ConfigureAwait(false);
+                int length = await ReadFullyAsync(body, buffer, bodyTimeout.Token).ConfigureAwait(false);
                 string html = System.Text.Encoding.UTF8.GetString(buffer, 0, length);
                 string plain = System.Text.RegularExpressions.Regex.Replace(html, "<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>|<[^>]+>", " ");
                 plain = System.Text.RegularExpressions.Regex.Replace(WebUtility.HtmlDecode(plain), "\\s+", " ").Trim();
@@ -418,6 +455,10 @@ namespace KitveiHakodesh.Core.HebrewBooks
             catch (Exception ex) when (ex is IOException || ex is HttpRequestException)
             {
                 text.Append($"Body unreadable: {ex.GetType().Name}: {ex.Message}");
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                text.Append("Body unreadable: timed out");
             }
 
             // Cloudflare never says why it challenged; the site owner sees that by CF-RAY. Its
