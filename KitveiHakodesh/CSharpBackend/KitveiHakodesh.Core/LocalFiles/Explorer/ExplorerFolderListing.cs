@@ -87,7 +87,8 @@ public static unsafe class ExplorerFolderListing
         }
     }
 
-    /// <summary>A folder of Windows or of programs, never of the user's documents. By its place, not by its name.</summary>
+    /// <summary>A folder of Windows, of programs, or for pictures, music, videos and the like (user, 2026-12-30: the page is for documents).
+    /// By its place, not by its name: a user's own folder called "Music" is shown.</summary>
     public static bool IsLeftOut(string fullPath) => LeftOut.Value.Contains(fullPath.TrimEnd('\\', '/'));
 
     private static HashSet<string> FindLeftOut()
@@ -101,6 +102,15 @@ public static unsafe class ExplorerFolderListing
         Add(Environment.GetEnvironmentVariable("ProgramW6432"));   // a 32-bit Word is told the x86 folder for both
         Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
         Add(Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+        // The media folders wherever the user moved them (OneDrive too), and the ones Windows keeps in every profile.
+        foreach (var media in new[]
+        {
+            Environment.SpecialFolder.MyPictures, Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.Favorites,
+            Environment.SpecialFolder.CommonPictures, Environment.SpecialFolder.CommonMusic, Environment.SpecialFolder.CommonVideos,
+        }) Add(Environment.GetFolderPath(media));
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (profile.Length > 0)
+            foreach (string name in new[] { "Pictures", "Music", "Videos", "Saved Games", "3D Objects", "Contacts", "Searches", "Links" }) Add(Path.Combine(profile, name));
         string? drive = Path.GetPathRoot(windows);
         if (!string.IsNullOrEmpty(drive)) foreach (string name in new[] { "Recovery", "PerfLogs", "Windows.old", "$WINDOWS.~BT", "$Windows.~WS" }) Add(Path.Combine(drive, name));
         return folders;

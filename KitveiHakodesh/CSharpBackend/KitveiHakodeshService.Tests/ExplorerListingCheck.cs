@@ -30,6 +30,8 @@ internal static class ExplorerListingCheck
         Check(ExplorerFolderListing.IsLeftOut(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "Windows left out");
         Check(ExplorerFolderListing.IsLeftOut(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + "\\"), "Program Files left out");
         Check(ExplorerFolderListing.IsLeftOut(Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))!), "AppData left out");
+        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        Check((pictures.Length == 0 || ExplorerFolderListing.IsLeftOut(pictures)) && !ExplorerFolderListing.IsLeftOut(documents) && !ExplorerFolderListing.IsLeftOut(Path.Combine(dir, "Music")), "Pictures left out; Documents and a user's own Music folder shown");
         Check(!ExplorerFolderListing.IsLeftOut(Path.Combine(dir, "Windows")), "a user's folder named Windows is shown");
 
         string unused = Enumerable.Range('D', 23).Select(c => (char)c + @":\").First(d => !Directory.Exists(d));

@@ -80,6 +80,8 @@ Moving around works as in the catalog: opening, path, keyboard, going back to wh
   (user, 2026-12-30): the same search (`useLocalFileSearch.ts`) and results list (`LocalFileSearchResultsList.vue`) as the file search page,
   with the same scope as that page. Clearing it returns to the folder.
 - **Refresh:** the open folder is watched; an outside change updates only the affected rows and keeps the selection.
+- **Toolbar** (user, 2026-12-30): New, Cut, Copy, Paste, Rename, Share, Delete, Sort, View, Filter, "...", search and Preview in one row, the
+  size of the app's other toolbars. The tree has sticky headers. A file type this app is the default program of shows the app's icon for the type.
 - **Resume:** last path is saved for the tab, and app-wide for a new visit. If it is gone, the nearest existing parent opens, else
   This PC. An unavailable network drive must not hold up the page.
 
@@ -88,7 +90,8 @@ Moving around works as in the catalog: opening, path, keyboard, going back to wh
 - Files: `LocalFileOpenRules.IsSupported`, the one existing list. An `.xml` is told apart by reading its content.
 - Folders left out: hidden or system attribute; Windows, Program Files (both), ProgramData, AppData, Recovery and
   similar, resolved from the system's known folders and not by a name found anywhere on disk. A folder is never left out by
-  guessing from its contents. Typing a left-out path in the address bar still opens it **(our call)**.
+  guessing from its contents. Pictures, Music, Videos, Saved Games and the like are left out too, in the tree and in the lists: the page is
+  for documents (user, 2026-12-30). Typing a left-out path in the address bar still opens it **(our call)**.
 - **Files not shown:** the status line says how many other files the folder holds. Deleting or moving a folder takes them too, so
   before a delete the app warns that the folder holds files not shown here. The check walks the folder, stops at the first such file,
   and can be cancelled. This warning is our own addition: Explorer has none, because it hides nothing by type.
