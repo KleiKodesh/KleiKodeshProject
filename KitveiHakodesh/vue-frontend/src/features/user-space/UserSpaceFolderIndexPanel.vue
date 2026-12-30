@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconDelete20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular, IconLibrary20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDelete20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular, IconLibrary20Regular, IconPause20Regular, IconPlay20Regular } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
@@ -27,7 +27,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
-const { indexes: allIndexes, userIndexes: indexes, loaded, isIndexed, indexFolder, removeIndex, isBuilding: building } = useUserSpaceIndexes()
+const { indexes: allIndexes, userIndexes: indexes, loaded, isIndexed, indexFolder, removeIndex, setPaused, isBuilding: building } = useUserSpaceIndexes()
 const { userSpaceIndexLocationAsked } = storeToRefs(useSettingsStore())
 /** Before the first index: where are the indexes kept? (asked once; changeable below at any time) */
 const askLocation = computed(() => loaded.value && !indexes.value.length && !userSpaceIndexLocationAsked.value)
@@ -74,6 +74,24 @@ const catalogRoots = computed(() => store.roots.filter((root) => root.kind !== '
 function addFromCatalog(add: () => boolean) {
   isPicking.value = false
   notice.value = add() ? null : { message: t('userSpace.alreadyAdded'), severity: 'info' }
+}
+
+/** Building or still reading PDF texts: the work a pause stops. */
+const hasWork = (s: FolderIndexState) => building(s) || s.pdfsWaitingForText > 0
+/** The folder whose pause or resume is on its way. */
+const pausing = ref<string | null>(null)
+async function togglePaused(s: FolderIndexState) {
+  notice.value = null
+  pausing.value = s.folder
+  const paused = !s.paused
+  try {
+    await setPaused(s.folder, paused)
+  } catch (e) {
+    logError(`folder indexes: ${paused ? 'pause' : 'resume'} ${s.folder}`, e)
+    notice.value = { message: t(paused ? 'userSpace.folderIndex.pauseFailed' : 'userSpace.folderIndex.resumeFailed', { folder: s.folder }), details: errorText(e), severity: 'error' }
+  } finally {
+    pausing.value = null
+  }
 }
 
 const removing = ref<string | null>(null)
@@ -139,17 +157,29 @@ function progressPercent(s: FolderIndexState): number {
         </div>
         <div class="fi-sub">
           <span class="fi-status">
-            <template v-if="building(s)">{{ s.filesToCheck < 0 ? $t('userSpace.folderIndex.listing') : `${s.filesChecked} / ${s.filesToCheck}` }}</template>
-            <template v-else>{{ $t('userSpace.folderIndex.filesCount', { n: s.filesIndexed }) }}</template>
+            <template v-if="s.paused">{{ $t('userSpace.folderIndex.paused') }} · </template>
+            <template v-if="building(s) && !s.paused">{{ s.filesToCheck < 0 ? $t('userSpace.folderIndex.listing') : `${s.filesChecked} / ${s.filesToCheck}` }}</template>
+            <template v-else>{{ $t('userSpace.folderIndex.filesCount', { n: s.documents }) }}</template>
             <template v-if="s.connected === false"> · {{ $t('userSpace.folderIndex.notConnected') }}</template>
             <template v-if="s.pdfsWaitingForText"> · {{ $t('userSpace.folderIndex.pdfsWaiting', { n: s.pdfsWaitingForText }) }}</template>
             <span v-if="s.filesFailed + s.pdfsFailed" class="fi-failed"> · {{ $t('userSpace.folderIndex.failed', { n: s.filesFailed + s.pdfsFailed }) }}</span>
           </span>
+          <button
+            v-if="s.paused || hasWork(s)"
+            type="button"
+            class="bar-btn"
+            :title="s.paused ? $t('userSpace.folderIndex.resume') : $t('userSpace.folderIndex.pause')"
+            :disabled="pausing === s.folder"
+            @click="togglePaused(s)"
+          >
+            <IconPlay20Regular v-if="s.paused" class="fi-resume" />
+            <IconPause20Regular v-else />
+          </button>
           <button type="button" class="bar-btn" :title="$t('userSpace.folderIndex.remove')" @click="removing = s.folder">
             <IconDelete20Regular />
           </button>
         </div>
-        <div v-if="building(s)" class="fi-progress" :class="{ indeterminate: s.filesToCheck <= 0 }">
+        <div v-if="building(s) && !s.paused" class="fi-progress" :class="{ indeterminate: s.filesToCheck <= 0 }">
           <div class="fi-progress-fill" :style="{ width: `${progressPercent(s)}%` }" />
         </div>
         <MessageBanner v-if="s.error" :message="$t('userSpace.folderIndex.error')" :details="s.error" severity="error" :dismissible="false" />
@@ -321,6 +351,9 @@ function progressPercent(s: FolderIndexState): number {
 @keyframes fi-slide {
   from { margin-inline-start: -30%; }
   to { margin-inline-start: 100%; }
+}
+[dir='rtl'] .fi-resume {
+  transform: scaleX(-1);
 }
 .fi-failed {
   color: var(--status-danger);
