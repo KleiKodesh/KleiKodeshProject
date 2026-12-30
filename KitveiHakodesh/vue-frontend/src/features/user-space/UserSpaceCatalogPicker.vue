@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * The user space's add-from-catalog dropdown: the catalog in a small list (MiniCatalog, the
- * same one a commentary panel's book tab shows), folders only. The footer adds the open
- * folder, or at the top the whole catalog. A user-space root is a folder, never a book.
+ * same one a commentary panel's book tab shows), folders only. The footer adds the
+ * picked folder (greyed out until one is), or the whole catalog. A user-space root is a folder, never a book.
  */
 import { computed, ref } from 'vue'
 import { useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
@@ -20,7 +20,8 @@ const emit = defineEmits<{ pick: [CategoryNode]; pickAll: []; cancel: [] }>()
 const hostWindow = useHostWindow()
 const popupRef = ref<HTMLElement | null>(null)
 const catalog = ref<{ path: CategoryNode[] } | null>(null)
-const current = computed(() => catalog.value?.path.at(-1) ?? null)
+// The path starts with the catalog's own root, which is not a folder to add.
+const current = computed(() => catalog.value?.path.slice(1).at(-1) ?? null)
 
 useDropdownClose(popupRef, () => emit('cancel'), {
   toggleButton: computed(() => props.anchor),
@@ -47,7 +48,7 @@ const place = computed(() => {
     top: `${top}px`,
     right: `${winW - right}px`,
     maxWidth: `${right - MARGIN}px`,
-    height: `${Math.min(480, windowSize.height.value - top - MARGIN)}px`,
+    maxHeight: `${Math.min(480, windowSize.height.value - top - MARGIN)}px`,
   }
 })
 
@@ -61,10 +62,10 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
     <div ref="popupRef" class="catalog-picker" dir="rtl" :style="place">
       <MiniCatalog ref="catalog" folder-picker />
       <div class="picker-footer">
-        <button v-if="current" class="add-btn c-pointer hover-bg" @click="emit('pick', current)">
-          {{ $t('userSpace.picker.addThis', { title: current.title }) }}
+        <button class="add-btn c-pointer hover-bg" :disabled="!current" @click="current && emit('pick', current)">
+          {{ $t('userSpace.picker.addThis', { title: current?.title ?? '' }) }}
         </button>
-        <button v-else class="add-btn c-pointer hover-bg" @click="emit('pickAll')">
+        <button class="add-btn c-pointer hover-bg" @click="emit('pickAll')">
           {{ $t('userSpace.picker.addWholeCatalog') }}
         </button>
       </div>
@@ -88,13 +89,35 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   border-radius: 8px;
   box-shadow: 0 4px 16px rgb(0 0 0 / 24%);
 }
+/* As tall as its rows, up to the popup's max height; then the tree scrolls. Flex all the way
+   down, since a percentage height has nothing to resolve against here. */
+.catalog-picker :deep(.mini-catalog) {
+  flex: 0 1 auto;
+  height: auto;
+}
+.catalog-picker :deep(.books-content) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.catalog-picker :deep(.scroller) {
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 0;
+}
 .picker-footer {
   display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 4px;
+  /* A long folder name is cut short; it does not widen the popup. */
+  contain: inline-size;
   padding: 4px;
   border-top: 1px solid var(--border-color);
 }
 .add-btn {
-  flex: 1;
+  flex: none;
   min-width: 0;
   padding: 4px 8px;
   border: 1px solid var(--border-color);
@@ -105,5 +128,9 @@ useEventListener(hostWindow, 'keydown', (e: KeyboardEvent) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.add-btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
 }
 </style>

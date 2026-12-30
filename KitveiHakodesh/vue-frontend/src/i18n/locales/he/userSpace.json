@@ -14,7 +14,7 @@
   "alreadyAdded": "התיקייה כבר נמצאת באזור האישי",
   "folderReadError": "לא ניתן לקרוא את התיקייה: {error}",
   "picker": {
-    "addThis": "הוסף את \"{title}\"",
+    "addThis": "הוסף את: {title}",
     "addWholeCatalog": "הוסף את כל הקטלוג"
   },
   "folderNotSupported": "בשלב זה אפשר להוסיף רק תיקיות שחיפוש הקבצים מכסה, כדי שהחיפוש יגיע אליהן.",

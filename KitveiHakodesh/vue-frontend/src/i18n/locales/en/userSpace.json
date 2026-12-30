@@ -14,7 +14,7 @@
   "alreadyAdded": "This folder is already in UserSpace",
   "folderReadError": "Cannot read this folder: {error}",
   "picker": {
-    "addThis": "Add \"{title}\"",
+    "addThis": "Add: {title}",
     "addWholeCatalog": "Add the whole catalog"
   },
   "folderNotSupported": "For now, only folders covered by file search can be added, so search can reach them.",
