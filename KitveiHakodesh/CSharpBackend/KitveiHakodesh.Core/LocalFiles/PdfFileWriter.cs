@@ -74,8 +74,7 @@ public static class PdfFileWriter
         if (string.Equals(fullSource, path, StringComparison.OrdinalIgnoreCase))
             return hasTail ? PdfIncrementalSaveWriter.WriteTail(path, offset, tail, anchor, expectedLength) : null;
         bool exists = File.Exists(path);
-        // Ends in .pdf: PdfIncrementalSaveWriter writes only into .pdf files.
-        string temp = TempBeside(path!) + ".pdf";
+        string temp = TempBeside(path!);
         bool deleteTemp = true;
         try
         {
@@ -114,18 +113,17 @@ public static class PdfFileWriter
         return null;
     }
 
-    /// <summary>A hidden temp name BESIDE the target (same folder: the swap is a rename on one volume).</summary>
+    /// <summary>A temp name BESIDE the target (same folder: the swap is a rename on one volume). As Word's save
+    /// (~WRD0000.tmp, watched 2026-12-30, Word 16.0.20625): ends in .tmp, never looks like a PDF, and is not hidden.</summary>
     private static string TempBeside(string path) =>
-        Path.Combine(Path.GetDirectoryName(path)!, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".saving");
+        Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
 
     /// <summary>Swap the complete, flushed temp file in over (or as) the target.</summary>
     private static string? SwapIn(string temp, string path, bool exists, ref bool deleteTemp)
     {
-        try { File.SetAttributes(temp, FileAttributes.Hidden); } catch { /* cosmetic only */ }
         if (!exists)
         {
             File.Move(temp, path);
-            File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.Hidden);
             return null;
         }
         try
@@ -159,7 +157,7 @@ public static class PdfFileWriter
         catch (Exception ex) { return ex.Message; }
     }
 
-    /// <summary>After a failed in-place write: give the complete temp copy a visible name next to
+    /// <summary>After a failed in-place write: give the complete temp copy a clear .pdf name next to
     /// the target and return the note that tells the user where it is.</summary>
     private static string KeepRecoverableCopy(string temp, string path)
     {
@@ -169,7 +167,6 @@ public static class PdfFileWriter
                 + DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ").pdf";
             string kept = Path.Combine(Path.GetDirectoryName(path)!, name);
             File.Move(temp, kept);
-            try { File.SetAttributes(kept, File.GetAttributes(kept) & ~FileAttributes.Hidden); } catch { /* cosmetic only */ }
             return " - the new version is kept at: " + kept;
         }
         catch
