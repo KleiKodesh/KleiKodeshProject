@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { IconDelete20Regular, IconFolder20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular } from '@iconify-prerendered/vue-fluent'
+import { IconDelete20Regular, IconFolderAdd20Regular, IconFolderSearch20Regular } from '@iconify-prerendered/vue-fluent'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MessageBanner from '@/components/MessageBanner.vue'
 import { pickFolder, type FolderIndexState } from '@/webview-host/bridge'
@@ -9,32 +9,44 @@ import { logError } from '@/utils/errorLog'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useUserSpaceIndexes } from './useUserSpaceIndexes'
+import { isSameOrUnder } from './folderSearchScope'
+import { isSamePath } from './userSpaceIndexRules'
 import FolderIndexLocationChoice from './FolderIndexLocationChoice.vue'
 import FolderIndexLocationRow from './FolderIndexLocationRow.vue'
 
 /**
- * The user-space search page's "quick search / index management" tab: the folders with a full-text index (Core
- * UserSpaceFolderIndexes; the HebrewBooks folder's is on its own page). Adding one puts the folder in the catalog too. Add one - a UserSpace computer root or any folder picked on the computer - see each one's live
+ * The user-space search page's "quick search / index management" tab: every UserSpace computer folder, with a full-text index (Core
+ * UserSpaceFolderIndexes; the HebrewBooks folder's is on its own page) or without one yet (a button builds it). Adding one puts the folder in the catalog too. Add any folder picked on the computer, see each one's live
  * build (the status stream: files, documents, failures, PDFs waiting for their text), and remove one.
  */
 const props = defineProps<{
-  /** The UserSpace computer roots, offered as one-click adds. */
-  computerRoots: string[]
+  /** The UserSpace computer folders; `offline`: the drive is not connected. */
+  computerRoots: { path: string; offline: boolean }[]
 }>()
 
 const { t } = useI18n()
-const { userIndexes: indexes, loaded, isIndexed, indexFolder, removeIndex, isBuilding: building } = useUserSpaceIndexes()
+const { indexes: allIndexes, userIndexes: indexes, loaded, isIndexed, indexFolder, removeIndex, isBuilding: building } = useUserSpaceIndexes()
 const { userSpaceIndexLocationAsked } = storeToRefs(useSettingsStore())
 /** Before the first index: where are the indexes kept? (asked once; changeable below at any time) */
 const askLocation = computed(() => loaded.value && !indexes.value.length && !userSpaceIndexLocationAsked.value)
 
 const notice = ref<{ message: string; details?: string; severity: 'error' | 'warning' | 'info' } | null>(null)
 
-/** Roots not already inside an indexed folder. */
-const offeredRoots = computed(() => props.computerRoots.filter((root) => !isIndexed(root)))
+/** The UserSpace folders without an index entry of their own; `holder`: the indexed folder around it, whose index serves it. */
+const otherRoots = computed(() => !loaded.value ? [] : props.computerRoots
+  .filter((root) => !indexes.value.some((i) => isSamePath(i.folder, root.path)))
+  .map((root) => ({ ...root, holder: isIndexed(root.path) ? holderOf(root.path) : '' })))
 
 function errorText(e: unknown): string {
   return e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e)
+}
+
+/** The innermost indexed folder that is `folder` or around it; '' = none. */
+function holderOf(folder: string): string {
+  return allIndexes.value
+    .map((i) => i.folder)
+    .filter((f) => isSameOrUnder(folder, f))
+    .reduce((a, b) => (b.length > a.length ? b : a), '')
 }
 
 async function addFolder(folder: string) {
@@ -83,26 +95,19 @@ function progressPercent(s: FolderIndexState): number {
     <section class="fi-add">
       <div class="fi-add-title">{{ $t('userSpace.folderIndex.add') }}</div>
       <div class="fi-add-row">
-        <button
-          v-for="root in offeredRoots"
-          :key="root"
-          type="button"
-          class="fi-chip"
-          :title="root"
-          @click="addFolder(root)"
-        ><IconFolder20Regular class="fi-icon" /><span class="fi-chip-text" :title="root"><bdi dir="ltr">{{ root }}</bdi></span></button>
         <button type="button" class="fi-chip fi-browse" @click="browse">
           <IconFolderAdd20Regular />
           {{ $t('userSpace.folderIndex.browse') }}
         </button>
       </div>
     </section>
+    </template>
 
     <MessageBanner v-if="notice" :message="notice.message" :details="notice.details" :severity="notice.severity" @dismiss="notice = null" />
 
-    <p v-if="!indexes.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
+    <p v-if="!askLocation && !indexes.length && !otherRoots.length" class="fi-empty">{{ $t('userSpace.folderIndex.empty') }}</p>
 
-    <div v-if="indexes.length" class="fi-add-title">{{ $t('userSpace.folderIndex.indexedFolders') }}</div>
+    <div v-if="indexes.length || otherRoots.length" class="fi-add-title">{{ $t('userSpace.folderIndex.indexedFolders') }}</div>
     <ul class="fi-list">
       <li v-for="s in indexes" :key="s.folder" class="fi-item">
         <div class="fi-head">
@@ -128,9 +133,29 @@ function progressPercent(s: FolderIndexState): number {
         <MessageBanner v-if="s.pdfFailures" :message="$t('userSpace.folderIndex.pdfsFailedDetails', { n: s.pdfsFailed })" :details="s.pdfFailures" severity="warning" :dismissible="false" />
         <MessageBanner v-if="s.fmSidecarProblem" :message="$t('userSpace.folderIndex.sidecarProblem')" :details="s.fmSidecarProblem" severity="warning" :dismissible="false" />
       </li>
+      <li v-for="root in otherRoots" :key="root.path" class="fi-item">
+        <div class="fi-head">
+          <IconFolderSearch20Regular class="fi-icon" />
+          <span class="fi-folder" :title="root.path"><bdi dir="ltr">{{ root.path }}</bdi></span>
+        </div>
+        <div class="fi-sub">
+          <span class="fi-status" :class="{ 'fi-wrap': root.holder }">
+            {{ root.holder ? $t('userSpace.folderIndex.alreadyIndexed', { folder: root.holder }) : $t('userSpace.folderIndex.noIndex') }}
+            <template v-if="root.offline"> · {{ $t('userSpace.folderIndex.notConnected') }}</template>
+          </span>
+          <!-- the place question above comes before the first index -->
+          <button
+            v-if="!root.holder && !root.offline && !askLocation"
+            type="button"
+            class="bar-btn"
+            :title="$t('userSpace.folderIndex.activate')"
+            @click="addFolder(root.path)"
+          >
+            <IconFolderAdd20Regular />
+          </button>
+        </div>
+      </li>
     </ul>
-
-    </template>
     <ConfirmDialog
       v-if="removing"
       :title="$t('userSpace.folderIndex.removeConfirm', { folder: removing })"
@@ -186,17 +211,6 @@ function progressPercent(s: FolderIndexState): number {
 .fi-chip:hover {
   background: var(--hover-bg);
 }
-.fi-chip-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* RTL box: a long path is cut at its start ("…/Parent/Folder"), so the folder's own name stays visible;
-     the <bdi dir="ltr"> keeps the path itself reading left to right. */
-  direction: rtl;
-  text-align: start;
-  white-space: nowrap;
-}
 .fi-browse svg,
 .fi-icon {
   flex-shrink: 0;
@@ -234,6 +248,8 @@ function progressPercent(s: FolderIndexState): number {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* RTL box: a long path is cut at its start ("…/Parent/Folder"), so the folder's own name stays visible;
+     the <bdi dir="ltr"> keeps the path itself reading left to right. */
   direction: rtl;
   text-align: start;
   font-size: 13px;
@@ -252,6 +268,10 @@ function progressPercent(s: FolderIndexState): number {
   font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+.fi-wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .fi-progress {
   height: 2px;

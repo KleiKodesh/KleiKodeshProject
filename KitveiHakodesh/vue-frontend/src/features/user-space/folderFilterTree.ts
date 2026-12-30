@@ -48,6 +48,7 @@ export function treeFoldersAbove(roots: readonly CategoryNode[], path: string, p
     if (norm(p) === target) return []
     if (node.files?.some((f) => norm(f.path) === target)) return [node]
     for (const child of node.children) {
+      if (roots.includes(child)) continue   // a top row of its own
       const below = walk(child)
       if (below) return [node, ...below]
     }
