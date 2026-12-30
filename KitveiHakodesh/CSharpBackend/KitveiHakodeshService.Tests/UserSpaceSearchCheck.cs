@@ -71,9 +71,28 @@ internal static class UserSpaceSearchCheck
         Same("\u05D1\u05D1*", $"{Bava}. {Kamma} {Bava}", "0,3 9,3", "a pattern: each word it matches");
     }
 
+    /// <summary>The folder search's scope: a searched folder inside a skipped one is listed, a skip inside it or equal to it holds.</summary>
+    private static void CheckNestedScope()
+    {
+        string outer = Path.Combine(AppContext.BaseDirectory, "scope-check-" + Guid.NewGuid().ToString("N"));
+        string between = Path.Combine(outer, "x"), inner = Path.Combine(between, "i"), left = Path.Combine(inner, "no");
+        try
+        {
+            Directory.CreateDirectory(left);
+            foreach (string folder in new[] { outer, between, inner, left }) File.WriteAllText(Path.Combine(folder, "a.txt"), "a");
+            string[] Listed(string[] folders, string[] skipped, List<UserSpaceFolderTextSearchScope>? searched = null) =>
+                UserSpaceFolderTextSearch.ListFiles(folders, skipped, CancellationToken.None, searched).Select(f => Path.GetDirectoryName(f)!).Order().ToArray();
+            Check(Listed([outer, inner], [between, left]).SequenceEqual(new[] { outer, inner }.Order()), "a searched folder inside a skipped one is listed");
+            Check(Listed([outer, inner], [inner]).SequenceEqual(new[] { outer, between }.Order()), "a searched folder that is skipped itself is not");
+            Check(Listed([inner], [], [new() { Folders = [outer, inner], Skipped = [between] }]).Length == 0, "nor one searched before inside a skipped one");
+        }
+        finally { try { Directory.Delete(outer, recursive: true); } catch (DirectoryNotFoundException) { } }
+    }
+
     public static int Run()
     {
         _failures = 0;
+        CheckNestedScope();
         Console.WriteLine("== LocalFileIndex folder filter");
         FolderFilter();
         Console.WriteLine("== UserSpaceFolderCheck");

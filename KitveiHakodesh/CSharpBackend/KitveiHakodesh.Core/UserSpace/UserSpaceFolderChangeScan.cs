@@ -83,7 +83,7 @@ public static class UserSpaceFolderChangeScan
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fullFolders = folders.Where(f => !string.IsNullOrWhiteSpace(f) && Path.IsPathRooted(f)).Select(f => Path.GetFullPath(f).TrimEnd('\\', '/')).ToList();
         var fullSkipped = skipped.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')).ToList();
-        bool InScope(string path) => fullFolders.Any(f => UserSpaceFolderTextSearch.IsSameOrUnder(path, f)) && !fullSkipped.Any(s => UserSpaceFolderTextSearch.IsSameOrUnder(path, s));
+        bool InScope(string path) => UserSpaceFolderTextSearch.IsInScope(path, fullFolders, fullSkipped);
         bool Searchable(string name) => isScannedFile(name) && !name.StartsWith("~$", StringComparison.Ordinal);
 
         var timeScanDrives = new List<string>();
