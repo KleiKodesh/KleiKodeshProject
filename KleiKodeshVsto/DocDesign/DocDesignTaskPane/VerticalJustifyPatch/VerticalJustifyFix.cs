@@ -13,7 +13,7 @@ namespace DocDesignTaskPane.VerticalJustifyPatch
     /// mirrors the column bands for RTL sections; left-to-right sections are untouched. Nothing on disk or in documents
     /// changes. Used by the "align columns" clean mode (setting "VjMode": 0 = hack, the old space-after
     /// method; 1 = clean, the default, Word's own vertical Justified with this patch). Research: MsWordPatch\FINDINGS.md, case 5.
-    /// 64-bit Word only; the DLL finds its code by exact bytes and stays inactive on any other build.
+    /// The DLL (one for 64-bit Word, one for 32-bit) finds its code by exact bytes and stays inactive on any other build.
     /// </summary>
     public static class VerticalJustifyFix
     {
@@ -22,11 +22,10 @@ namespace DocDesignTaskPane.VerticalJustifyPatch
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr LoadLibrary(string path);
 
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int VjFixConfigure(int on);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        delegate int SwitchFn(int on);
 
-        [DllImport(DllName, CallingConvention = CallingConvention.Winapi)]
-        static extern int VjFixSuppress(int on);
+        static SwitchFn VjFixConfigure, VjFixSuppress;
 
         /// <summary>While on, vertical "Justified" adds no space (lays out like "Top"), without touching the document's page
         /// setup: the first page-setup change in a Word process can wait ~50s on an offline printer. Returns false when the
@@ -34,7 +33,7 @@ namespace DocDesignTaskPane.VerticalJustifyPatch
         public static bool Suppress(bool on)
         {
             try { return IsActive && (VjFixSuppress(on ? 1 : 0) & 1) != 0; }
-            catch { return false; }   // an older vjfix.dll without the export
+            catch { return false; }
         }
 
         public const int ModeHack = 0, ModeClean = 1;
@@ -61,13 +60,13 @@ namespace DocDesignTaskPane.VerticalJustifyPatch
         {
             try
             {
-                if (IsActive || !Environment.Is64BitProcess) return;
+                if (IsActive) return;
                 // The hook installs when vjfix.dll loads, so Word's layout engine must be loaded first (same file Word uses).
                 string office = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
                 if (LoadLibrary(Path.Combine(office, "mspts70.dll")) == IntPtr.Zero) return;
-                // CodeBase, not Location: VSTO shadow-copies add-in assemblies to a folder without the DLL
-                string dir = Path.GetDirectoryName(new Uri(typeof(VerticalJustifyFix).Assembly.CodeBase).LocalPath);
-                if (LoadLibrary(Path.Combine(dir, DllName)) == IntPtr.Zero) return;
+                VjFixConfigure = NativeDll.Load<SwitchFn>(DllName, "VjFixConfigure");
+                VjFixSuppress = NativeDll.Load<SwitchFn>(DllName, "VjFixSuppress");
+                if (VjFixConfigure == null || VjFixSuppress == null) return;
                 IsActive = (VjFixConfigure(Enabled ? 1 : 0) & 1) != 0;
             }
             catch { IsActive = false; }   // must never break Word's startup
