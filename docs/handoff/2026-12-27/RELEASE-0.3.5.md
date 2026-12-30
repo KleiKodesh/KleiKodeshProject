@@ -38,21 +38,22 @@ reported at every stage. Whoever works updates this file at the end of each stag
      order stamp in the public API, and a reading of Kitvei HaKodesh's copies for bugs 16-22); 26; 11, 12, 28-31: the semantic library
      may be changed (`wip/issue-106` there). 25 (33 ms against 5) is
      NOT a slowdown and gets no work (user, 2026-12-31; the rule is in search-engine.md).
-   - State (2026-12-31, 01:30 Jerusalem), nothing of this landed yet: engine `wip/issue-106-rest` (item 1, the C# resume by `IndexStamp`, AND #107 merged in),
-     push-checks 52850242932; its 577 engine tests pass here, Dart and C# only there. Semantic library `wip/issue-106` b8fdcd6 (11, 12, 28, 29, 31): its tests pass
-     here, ci.yml started; then its `main`, then the engine's pin. 30 left alone (the message needs a patched FAISS and all 12 packages rebuilt; advised: skip).
-     26: `wip/issue-106-regex`, an agent reads where the time goes.
+   - State (2026-12-31, 02:15 Jerusalem). LANDED: item 1 and the C# resume by `IndexStamp` (engine `master` 7ccb028c, push-checks 52850242932 green on the same
+     tree); 11, 12, 28, 29, 31 on the semantic library's `main` b8fdcd6 (its ci.yml green). 30 left alone (needs a patched FAISS and all 12 packages
+     rebuilt; advised: skip). 26 (terms of a regex found by their number of letters, no format change) and the engine's pin to b8fdcd6: `wip/issue-106-regex`
+     b5004395; 582 engine tests pass here, generated index 1,007 -> 53 ms; push-checks and a speed run (`only=regex-line-long`) started. When green: land it,
+     then the Hebrew answer on #106 for 1, 11, 12, 26, 28-31 and the C# resume (a caller must send `indexStamp`, or every resume starts over).
    - Kitvei HaKodesh's copies: 16-20 no bug, 22 only with the developer variable `FTS_INDEX_PATH`. 21 in another form: `SnippetTexts` answers an empty list on
      an error, and the page keeps the rows without text (`FtsResultRows.cs`, `fullTextSearchSnippets.ts` `remember`). Read, not reproduced; the user is asked.
    - `wip/issue-106`, `-engine`, `-hosts` (engine) and `wip/issue-106` (tantivy) are finished with; deleting them from the cloud does nothing.
 
 6. [#108](https://github.com/Otzaria/SeforimSearchEngine/issues/108) (files an older version left): LANDED, engine `master` 6ff4dc32, the tree of push-checks 52814136385
    (green); answered, left open until Otzaria confirms on a real 0.3.5 index (we only put such files there by hand).
-7. Pull request [#107](https://github.com/Otzaria/SeforimSearchEngine/pull/107) (Otzaria's team): not merged. The user decided: we build it simpler (`wip/pr-107-simple`: a
-   writer flag "starts no merge", no second handle), land it, and explain it there in Hebrew.
+7. Pull request [#107](https://github.com/Otzaria/SeforimSearchEngine/pull/107) (Otzaria's team): DONE our way, engine `master` 8b85a3c2 (`SE_WRITER_NO_MERGE`), answered there
+   with the two suggestions for their reports (pieces; search and loading apart). The pull request itself is not merged; they or the user close it.
 8. [Otzaria/otzaria#8560](https://github.com/Otzaria/otzaria/issues/8560), "search is slower than the old engine" (0.3.5, 7,319 user documents, 289-1,320 ms until all 100 results):
    cause not known. A measurement with user documents in one piece, in many, and during a merge: `wip/user-docs-speed`. It looks for what a person feels, not for the old engine's times.
-   Trial with 1,500 documents: run 52850509387; when it works, the full one: `search-speed-vs-otzaria.yml`, `user_docs=7300` (45-70 min estimated; tell the notebook session first).
+   Trial with 1,500 documents: run 52850509387, works. The full one is under way (branch `wip/user-docs-speed`): `search-speed-vs-otzaria.yml`, `user_docs=7300` (45-70 min estimated; tell the notebook session first).
    To suggest to Otzaria: the number of index pieces, and separate times for search and for loading, in their reports. Nothing is posted there.
 
 ## Where the code is
