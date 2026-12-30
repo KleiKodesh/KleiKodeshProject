@@ -1,7 +1,8 @@
 import { h, markRaw, ref, shallowRef, type Component } from 'vue'
 import type { ContextMenuItem, ContextMenuLeafItem } from '@/components/ContextMenu.vue'
 import { explorerMenu, explorerRunMenu, explorerSubmenu, type ShellMenuItem } from '@/webview-host/fileExplorerApi'
-import { t } from '@/i18n'
+import { t, uiLanguage } from '@/i18n'
+import { hebrewLabel } from './windowsMenuHebrew'
 import { showToast } from '@/composables/useToast'
 
 /** The folder of the drives, for Windows' menu of a drive. */
@@ -11,6 +12,9 @@ export function reportFailure(err: unknown) {
   console.error('[file explorer]', err)
   showToast(t('fileExplorer.failed'), { variant: 'error', duration: 6000 })
 }
+
+/** A line's name: in Hebrew when the app is and the line is known. It keeps its own direction: "Configure presets..." has its dots at its end in a right-to-left menu. */
+const nameOf = (item: ShellMenuItem) => `\u2068${uiLanguage === 'he' ? hebrewLabel(item) : item.label}\u2069`
 
 const picture = (png: string): Component => markRaw(() => h('img', { src: `data:image/png;base64,${png}`, width: 16, height: 16, alt: '' }))
 
@@ -26,7 +30,7 @@ export function useExplorerMenu() {
     if (item.separator) return { type: 'separator' }
     const instead = replace[item.verb.toLowerCase()]
     const action = instead?.action ?? (() => void explorerRunMenu(menuId, item.id).catch(reportFailure))
-    const label = instead?.label ?? item.label
+    const label = instead?.label ?? nameOf(item)
     if (item.checked) return { type: 'checkbox', label, checked: true, disabled: item.disabled, onChange: action }
     return { label, disabled: item.disabled, icon: item.iconPng ? picture(item.iconPng) : undefined, action }
   }
@@ -37,7 +41,7 @@ export function useExplorerMenu() {
     for (const item of await explorerSubmenu(menuId, key)) {
       if (!item.hasSubmenu) { lines.push(leaf(menuId, item, replace)); continue }
       const deeper = await inside(menuId, item.submenuKey, replace)
-      if (deeper.length) lines.push({ type: 'heading', label: item.label }, ...deeper)
+      if (deeper.length) lines.push({ type: 'heading', label: nameOf(item) }, ...deeper)
     }
     return lines
   }
@@ -56,7 +60,7 @@ export function useExplorerMenu() {
         if (item.separator && (!lines.length || lines[lines.length - 1]!.type === 'separator')) continue
         if (!item.hasSubmenu) { lines.push(leaf(menu.menuId, item, replace)); continue }
         lines.push({
-          type: 'submenu', label: item.label, disabled: item.disabled, icon: item.iconPng ? picture(item.iconPng) : undefined,
+          type: 'submenu', label: nameOf(item), disabled: item.disabled, icon: item.iconPng ? picture(item.iconPng) : undefined,
           items: contents.value.get(item.submenuKey) ?? [{ label: t('fileExplorer.loading'), disabled: true, action: () => {} }],
           onOpen: () => void fill(item.submenuKey),
         })
