@@ -21,8 +21,8 @@ namespace OfficePaneChrome
     ///
     /// Office destroys the strip window on hide and builds a new one on show (and on width changes): the control
     /// goes with it. Our own content's Layout / SizeChanged / Paint events call <see cref="Attach"/>, which puts a
-    /// new one into the new strip: no timers, no waiting for Office's paint. Only an exception leaves the pane
-    /// stock until its next show (<see cref="Reattach"/>).
+    /// new one into the new strip: no timers, no waiting for Office's paint. Only an exception, or Windows
+    /// refusing our window a layer of its own, leaves the pane with Office's title until its next show (<see cref="Reattach"/>).
     /// </summary>
     public sealed class OfficeTitleStrip : IDisposable
     {
@@ -233,6 +233,9 @@ namespace OfficePaneChrome
             if (edge == -1) return;                                         // the next paint looks again
             _healPending = false;
             var c = ColorTranslator.FromWin32(edge);
+            // This theme's colour could not be read when the bar was built: now it is, for every pane.
+            if (!OfficeThemeWatcher.KnowsPainted && OfficeThemeWatcher.Painted(c) && _content.IsHandleCreated)
+                _content.BeginInvoke((Action)OfficeThemeWatcher.Refresh);
             if (c.ToArgb() == Background.ToArgb()) return;
             SidePanes.Log("title strip colour healed #" + (Background.ToArgb() & 0xFFFFFF).ToString("X6") + " -> #" + (c.ToArgb() & 0xFFFFFF).ToString("X6"));
             Background = c;
@@ -415,11 +418,13 @@ namespace OfficePaneChrome
                 Rectangle At(int i) => rtl ? new Rectangle(i * step, top, box, tall) : new Rectangle(w - box - i * step, top, box, tall);
                 _close = At(0); _popOut = At(1); _hide = At(2);
                 var cur = _o.Current();
-                // As wide as what it shows; on a narrow pane it gives way to one button's width, kept free beside hide to drag the pane by.
-                int want = Fluent.SelectorWidth(cur.Title, cur.Icon, s);
+                // As wide as what it shows. On a narrow pane it shrinks, down to its icon, to keep one button's width free beside hide to
+                // drag the pane by; the menu has no other way in, so only then does that space shrink too.
+                int space = (rtl ? w - _hide.Right : _hide.Left) - margin;
+                int want = Math.Min(Fluent.SelectorFit(cur.Title, cur.Icon, s, space - box), space - margin);
                 _selector = rtl
-                    ? Rectangle.FromLTRB(Math.Max(_hide.Right + box, w - margin - want), top, w - margin, h)
-                    : Rectangle.FromLTRB(margin, top, Math.Min(_hide.Left - box, margin + want), h);
+                    ? new Rectangle(w - margin - want, top, want, tall)
+                    : new Rectangle(margin, top, want, tall);
                 if (_selector.Width < box) _selector = Rectangle.Empty;
             }
 
