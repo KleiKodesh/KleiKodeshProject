@@ -44,11 +44,13 @@ type Pane = ReturnType<typeof useAppShellPane>
  */
 export function useAppTitleBarShortcuts(options: {
   pane: Pane
-  /** Ctrl+H toggles this. Shared ref from `useUiChromeVisibility`. */
+  /** Shift+F9 toggles this. Shared ref from `useUiChromeVisibility`. */
   titleBarVisible: Ref<boolean>
   /** Ctrl+L / Ctrl+E. Owned by the component because the
    *  address bar's visibility drives its template. */
   toggleAddressBar: () => void
+  /** Ctrl+H. The history beside the address bar. */
+  toggleHistory: () => void
   /** Ctrl+M. Owned by the component for the same reason. */
   toggleNavDropdown: () => void
   /** F8. Owned by the component, which holds the picker's open state. */
@@ -124,7 +126,7 @@ export function useAppTitleBarShortcuts(options: {
 
   const PANE_IDS = [
     'go.settings', 'nav.workspaces', 'nav.back', 'nav.forward', 'pages.close', 'pages.closeAll',
-    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.mode', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'tabs.moveNext', 'tabs.movePrevious', 'windows.new', 'view.toolbar', 'nav.addressBar', 'nav.home',
+    'tabs.close', 'tabs.closeAll', 'tabs.new', 'tabs.mode', 'tabs.list', 'tabs.reopenClosed', 'tabs.next', 'tabs.previous', 'tabs.moveNext', 'tabs.movePrevious', 'windows.new', 'view.toolbar', 'nav.addressBar', 'nav.history', 'nav.home',
     'view.appBar', 'view.splitView', 'view.theme', 'nav.mainMenu', 'nav.sidebar', ...Object.keys(QUICK_NAV),
   ] as const
   const BOOK_IDS = ['book.commentaryBottom', 'book.commentaryRight', 'book.commentaryLeft', 'book.toc', 'book.searchPanel', 'book.markers', 'book.findNext', 'book.findPrevious'] as const
@@ -184,6 +186,8 @@ export function useAppTitleBarShortcuts(options: {
       ?? (isBookViewActive.value ? shortcuts.which(e, BOOK_IDS) : null)
       ?? (isFastDocViewActive.value ? shortcuts.which(e, DOC_IDS) : null)
     if (!id) {
+      // The history moved to another key: Ctrl+H still never opens the browser's own history page.
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && e.code === 'KeyH') return true
       // A reader key while its reader is not the active page: swallowed, as it always was.
       const hit = shortcuts.capturing ? [] : shortcuts.idsFor(e)
       return hit.some((h) => READER_IDS.includes(h))
@@ -278,6 +282,9 @@ export function useAppTitleBarShortcuts(options: {
         // The reader is in the split's second pane: its own bar takes the key (AppTitleBar splitPane).
         if (keyTabId.value !== pane.activeTabId.value) return false
         options.toggleAddressBar()
+        return true
+      case 'nav.history':
+        if (!e.repeat) options.toggleHistory()
         return true
       case 'nav.home':
         // Alt+Home: list navigation takes Home without looking at Alt (as nav.back above).

@@ -333,16 +333,26 @@ public static class OfficeThemeWatcher
         return KitveiHakodesh.Core.Settings.AppSettingsRegistry.WindowsIsDark() ? OfficeThemeCode.Black : OfficeThemeCode.Colorful;
     }
 
+    // No value in the registry: the user never chose a theme. Word 2024 (build 17932) then shows "Use system setting"; Word
+    // 2016 and 2019 (builds up to 10,xxx) have no such choice and show Colorful. The line between is Word 2021's (14,332).
+    private static readonly OfficeThemeCode NeverChosen = WordBuild() >= 14000 ? OfficeThemeCode.System : OfficeThemeCode.Colorful;
+
+    private static int WordBuild()
+    {
+        try { using (var word = System.Diagnostics.Process.GetCurrentProcess()) return word.MainModule.FileVersionInfo.FileBuildPart; }
+        catch (Exception) { return 0; }
+    }
+
     private static OfficeThemeCode ReadSavedThemeCode()
     {
         string version = GetOfficeVersionKey();
-        if (version == null) return OfficeThemeCode.Colorful;
+        if (version == null) return NeverChosen;
 
         using (var key = Registry.CurrentUser.OpenSubKey(
             @"Software\Microsoft\Office\" + version + @"\Common"))
         {
             object value = key?.GetValue("UI Theme");
-            return value is int ? (OfficeThemeCode)value : OfficeThemeCode.Colorful;
+            return value is int ? (OfficeThemeCode)value : NeverChosen;
         }
     }
 

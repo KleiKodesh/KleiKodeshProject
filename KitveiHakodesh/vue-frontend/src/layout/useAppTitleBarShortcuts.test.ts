@@ -14,7 +14,7 @@ it("Ctrl+E is the address bar's, but the document's in its edited text, in the P
   const scope = effectScope()
   scope.run(() => useAppTitleBarShortcuts({
     pane: { activeTabId: ref(tabs.tabs[0]!.id), activeTab: ref(tabs.tabs[0]) } as never,
-    titleBarVisible: ref(true), toggleAddressBar, toggleNavDropdown: vi.fn(), toggleWorkspaces: vi.fn(), toggleSplit: vi.fn(),
+    titleBarVisible: ref(true), toggleAddressBar, toggleHistory: vi.fn(), toggleNavDropdown: vi.fn(), toggleWorkspaces: vi.fn(), toggleSplit: vi.fn(),
   }))
   // the two views' own elements (FastDocViewPage.vue, PagedViewHost.vue), in the page's
   const press = (view: string, isEdited: boolean) => {

@@ -36,6 +36,7 @@ import {
   mergeRecentLocations,
   recentSyncBase,
 } from './recentLocations'
+import { addVisit, patchLatestVisit } from './visitHistory'
 import {
   isHistoryWorthy,
   isRecentsWorthy,
@@ -1434,6 +1435,7 @@ export const useTabStore = defineStore('tabs', () => {
     if (isHistoryWorthy(tab)) pushLocation(tab.id, location)
     if (isRecentsWorthy(tab) && !isUnlistedSite(tab)) {
       recentLocations.value = recordVisit(recentLocations.value, location)
+      addVisit(location)
     }
     trackFolderVisit(tab)
   }
@@ -1548,6 +1550,8 @@ export const useTabStore = defineStore('tabs', () => {
     if (!target) return
 
     showLocationWithoutRecording(tab, target)
+    // Back and Forward are visits in Chrome's history too (history_tab_helper.cc DidFinishNavigation has no exception for them).
+    if (isRecentsWorthy(tab) && !isUnlistedSite(tab)) addVisit(target)
   }
 
   /**
@@ -1591,6 +1595,11 @@ export const useTabStore = defineStore('tabs', () => {
     recentLocations.value = recentLocations.value.filter((l) => l.id !== id)
   }
 
+  /** Documents deleted from the history leave recents too, as Chrome's address bar forgets them; a pinned one stays. */
+  function forgetDeletedVisits(keys: ReadonlySet<string>) {
+    recentLocations.value = recentLocations.value.filter((l) => l.pinned || !keys.has(l.route === '/web-view' && l.webUrl ? `web:${l.webUrl}` : locationKey(l)))
+  }
+
   /** Pins / unpins a recents entry (home page card). */
   function toggleLocationPin(id: string) {
     const loc = recentLocations.value.find((l) => l.id === id)
@@ -1606,10 +1615,12 @@ export const useTabStore = defineStore('tabs', () => {
     if (idx === -1) return
     const loc = recentLocations.value[idx]!
     recentLocations.value[idx] = { ...loc, categoryPath, ...(loc.title ? {} : { title }) }
+    patchLatestVisit(loc, (visit) => ({ categoryPath, title: visit.title || title }))
   }
 
   /** A better title for a recents entry (an HTML page's own <title>), without a new visit. */
   function renameLocation(tab: Tab, title: string) {
+    patchLatestVisit(locationFromTab(tab, 0), () => ({ title }))
     const docKey = locationKey(tab)
     const idx = recentLocations.value.findIndex((l) => locationKey(l) === docKey)
     if (idx !== -1) recentLocations.value[idx] = { ...recentLocations.value[idx]!, title }
@@ -2371,7 +2382,10 @@ export const useTabStore = defineStore('tabs', () => {
     Object.assign(tab, patch)
     const location = locationFromTab(tab, nextRecentStamp(), capturePosition(tab))
     updateCurrentLocation(tabId, location)
-    if (inRecents && isRecentsWorthy(tab) && !isUnlistedSite(tab)) recentLocations.value = recordVisit(recentLocations.value, location)
+    if (inRecents && isRecentsWorthy(tab) && !isUnlistedSite(tab)) {
+      recentLocations.value = recordVisit(recentLocations.value, location)
+      addVisit(location)
+    }
   }
 
   /**
@@ -2558,6 +2572,7 @@ export const useTabStore = defineStore('tabs', () => {
     recentLocations,
     locationPatch,
     forgetLocation,
+    forgetDeletedVisits,
     toggleLocationPin,
     recordBookDetails,
     renameLocation,

@@ -124,6 +124,8 @@ const CATALOG_ROOT_ORDER_KEY = 'books.rootOrder'
 export function sealForDbSwitch(): void {
   STALE_DATABASES.forEach(sealDatabase)
   STALE_LS_PREFIXES.forEach(sealLocalStorageKeys)
+  // Pruned, not dropped (clearStaleBookData); no visit of the old library may come after that.
+  sealDatabase('app-visit-history')
 }
 
 /**
@@ -137,7 +139,8 @@ export async function clearStaleBookData(reloadFollows = true): Promise<void> {
   scheduleDbSwitchCleanup()
   // Imported lazily so a switch never forces the lazy-loaded store to initialise
   // earlier than it otherwise would.
-  const { pruneStoredLibraryLocations } = await import('@/stores/recentLocations')
+  const { pruneStoredLibraryLocations, isLibraryDependent } = await import('@/stores/recentLocations')
+  const { pruneLibraryVisits } = await import('@/stores/visitHistory')
   // The live list first: its next write (at the latest, the flush on unload) must not
   // bring the old library's entries back. Absent on the boot recovery path.
   if (reloadFollows) {
@@ -153,6 +156,7 @@ export async function clearStaleBookData(reloadFollows = true): Promise<void> {
     // Recents (address bar dropdown + home page cards): pruned, not dropped — keeps the
     // reader's local files, HebrewBooks and sites, pins included.
     pruneStoredLibraryLocations(),
+    pruneLibraryVisits(isLibraryDependent),
     ...STALE_DATABASES.map((name) => dropDatabase(name)),
   ])
   // lsKeys returns app-namespace keys unprefixed, so they are removed with lsDelete

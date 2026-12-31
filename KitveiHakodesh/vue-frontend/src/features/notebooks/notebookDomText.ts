@@ -826,11 +826,14 @@ function takeOwnLine(paragraph: HTMLElement): void {
   paragraph.removeAttribute(LINE_OF_RUN_ATTRIBUTE)
 }
 
-/** The browser types beside an element that holds nothing, not in it (its caret has no place there): the text goes into the run that stood ready for it, the caret with it. */
+/**
+ * The browser types beside an element that holds nothing, not in it (its caret has no place there): the text goes into the run that stood ready for it, the caret with it. Not a run that holds a
+ * picture alone: a letter put into that is not shown, and the caret behind it is read as before it once the row is drawn again.
+ */
 function moveIntoReadyRun(paragraph: HTMLElement): void {
   const text = [...paragraph.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && (node as Text).data !== '')
   const run = text.length === 1 ? [...paragraph.children].find((one) => one.matches('span[style]:not([class])')) : undefined
-  if (!run || run.textContent || paragraph.textContent !== [...paragraph.querySelectorAll(LABEL)].map((one) => one.textContent).join('') + (text[0] as Text).data) return
+  if (!run || run.textContent || holdsThing(run) || run.querySelector('img, svg, math, br') || paragraph.textContent !== [...paragraph.querySelectorAll(LABEL)].map((one) => one.textContent).join('') + (text[0] as Text).data) return
   const selection = paragraph.ownerDocument.defaultView?.getSelection(), at = selection?.focusNode === text[0] ? selection!.focusOffset : null
   let inner: Element = run
   while (inner.firstElementChild) inner = inner.firstElementChild

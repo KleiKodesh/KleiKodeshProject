@@ -304,6 +304,17 @@ describe('a page or column break (one character of the text, as the service coun
     const [first] = splitDrawnParagraph(draw('<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'), 0)!
     expect(typed(first)).toBe('<p style="line-height: 0; font-size: 11pt;"><span style="line-height:1.2;font-size: 20pt;">x</span></p>')
   })
+  it.each(['before', 'behind'] as const)('a letter typed %s a run that holds a picture or another thing without text: that run stands not ready, the letter stays where it is typed', (side) => {
+    for (const thing of ['<img class="word-picture" data-place="">', '<img>', '<fdv-place></fdv-place>', '<br>']) {
+      const root = draw(`<p><span style="font-size:11pt;">${thing}</span></p>`), paragraph = root.querySelector('p')!
+      if (side === 'before') paragraph.prepend('x')
+      else paragraph.append('x')
+      const typed = root.innerHTML
+      takeOwnLineOfTyped(root)
+      expect(root.innerHTML).toBe(typed)
+      expect(root.querySelector('span')!.textContent).toBe('')
+    }
+  })
   it('an empty half joined with text again has no line of its own any more: its runs carry it, as in the file', () => {
     const html = '<p style="line-height:0;font-size:11pt"><span style="line-height:1.2;font-size:20pt">ab</span></p>'
     for (const offset of [0, 1, 2]) {

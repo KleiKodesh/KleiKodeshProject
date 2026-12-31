@@ -2,7 +2,7 @@
  * RULE (user, 2026-12-28): the browsers' keys first. A new or changed shortcut takes the key browsers use for that
  * action, and a browser key is not given another meaning; Chromium's list is chrome/browser/ui/accelerator_table.cc.
  * In the text of an edited document Word's keys win. What WebView2 does with a key is tested, never assumed
- * (browser-keys-check.yml). Differences kept on purpose: Alt+Left / Right are swapped (right to left), Ctrl+H / J / K / U
+ * (browser-keys-check.yml). Differences kept on purpose: Alt+Left / Right are swapped (right to left), Ctrl+J / K / U
  * and F1 open browser pages the app mostly has not, and Ctrl+Shift+W closes all tabs but never the window.
  *
  * Every keyboard shortcut of the app, in one list: id, where it acts, default combination(s),
@@ -99,6 +99,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'nav.forward', group: 'navigation', scope: 'pane', defaults: ['Alt+ArrowLeft'], label: L + 'goForwardInHistory' },
   { id: 'nav.historyBack', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Tab'], label: L + 'goBackInHistory', fixed: true, available: () => !hasTabStrip() },
   { id: 'nav.historyForward', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+Tab'], label: L + 'goForwardInHistory', fixed: true, available: () => !hasTabStrip() },
+  // Chromium's IDC_SHOW_HISTORY. In a notebook's text the key is Replace (doc.replace), as in Word.
+  { id: 'nav.history', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyH'], label: L + 'openHistory' },
   { id: 'nav.home', group: 'navigation', scope: 'pane', defaults: ['Alt+Home'], label: L + 'goToHomePage' },
   { id: 'nav.mainMenu', group: 'navigation', scope: 'pane', defaults: ['Ctrl+KeyM'], label: L + 'openMainMenu' },
   { id: 'nav.sidebar', group: 'navigation', scope: 'pane', defaults: ['Ctrl+Shift+KeyM'], label: L + 'showHideSidebar' },
@@ -191,7 +193,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'doc.format.subscript', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Equal'], label: L + 'subscript' },
   { id: 'doc.format.superscript', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+Shift+Equal'], label: L + 'superscript' },
   { id: 'doc.format.fontDialog', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyD'], label: L + 'fontDialog' },
-  // Find / replace in the notebook (useVsCodeFind): over the reader's Ctrl+F, and over the app bar's Ctrl+H while editing.
+  // Find / replace in the notebook (useVsCodeFind): over the reader's Ctrl+F, and over the history's Ctrl+H while editing.
   { id: 'doc.find', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyF'], label: L + 'findInNotebook' },
   { id: 'doc.replace', group: 'textEditing', scope: 'docEditing', defaults: ['Ctrl+KeyH'], label: L + 'replaceInNotebook' },
   // VS Code's find keys. All but F3 / Ctrl+G / Ctrl+F3 only while the find bar shows: then Shift+F3 is "previous" (else Word's change case), Ctrl+Shift+1 "replace" (else the dictionary)
@@ -298,7 +300,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'view.zoomIn', group: 'view', scope: 'pane', defaults: ['Ctrl+Equal'], label: L + 'zoomIn', fixed: true },
   { id: 'view.zoomOut', group: 'view', scope: 'pane', defaults: ['Ctrl+Minus'], label: L + 'zoomOut', fixed: true },
   { id: 'view.zoomReset', group: 'view', scope: 'pane', defaults: ['Ctrl+Digit0'], label: L + 'resetZoom', fixed: true },
-  { id: 'view.appBar', group: 'view', scope: 'pane', defaults: ['Ctrl+KeyH'], label: L + 'showHideAppBar' },
+  // Beside reading mode's F9 (all bars); Chromium's list leaves the key free. Not Ctrl+Alt: that is AltGr, which types.
+  { id: 'view.appBar', group: 'view', scope: 'pane', defaults: ['Shift+F9'], label: L + 'showHideAppBar' },
   { id: 'view.splitView', group: 'view', scope: 'pane', defaults: ['Ctrl+Backslash'], label: L + 'toggleSplitView' },
   { id: 'view.scrollbars', group: 'view', scope: 'app', defaults: ['Ctrl+Shift+KeyH'], label: L + 'showHideScrollbars' },
   { id: 'view.readingMode', group: 'view', scope: 'app', defaults: ['F9'], label: L + 'readingModeHideShowAllBarsAndScrollbars' },

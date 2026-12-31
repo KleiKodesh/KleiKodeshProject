@@ -196,4 +196,50 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       return isEditedThere ? 'both edited' : 'one read, one edited'
     })
   }, 170_000)
+  await check('file changed: read in a window of its own, edited in a tab with an edit not saved, the file\'s version taken: letters kept or told', async () => {
+    const file = path.join(root, 'file-changed-unsaved-two.docx')
+    write(file, WAS)
+    const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
+    const rowsOf = (where) => where.evaluate(() => [...document.querySelectorAll('[data-index] .fast-doc-view-block-text, .paged-page:not([data-retiring]) .paged-block[data-block]')].filter((one) => one.offsetParent !== null).map((one) => one.textContent.replace(/\u200b/g, '').trim()))
+    const reads = await open()
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), false)      // (read in the Pages view it does not follow letters till they are saved: NOTES.md, open)
+    await page.waitForTimeout(700)
+    await page.evaluate((id) => { window.__khTest.tabStore.moveTabToWindow(id, null) }, reads)
+    await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('unsaved-two') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
+      await open()
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)
+      await isDrawn()
+      await page.evaluate(() => {
+        window.__fastDocViewTest.setPagesView(false)
+        window.__told = []
+      })
+      const isEditedThere = await other.evaluate(() => !!document.querySelector('[contenteditable="true"] [data-fast-doc-view-text-root]'))
+      // (a window behind another draws nothing)
+      const both = async (texts, what) => { await other.bringToFront(); await inBoth(texts, what); await page.bringToFront() }
+      const inBoth = (texts, what) => waitFor(what, async () => JSON.stringify(await rowsOf(page)) === JSON.stringify(texts) && JSON.stringify(await rowsOf(other)) === JSON.stringify(texts), 20_000)
+        .catch(async (error) => { throw new Error(`${error.message}: edited ${JSON.stringify(await rowsOf(page))}, read ${JSON.stringify(await rowsOf(other))}`) })
+      await both(WAS, 'the text in both')
+      await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('x')
+      await page.waitForTimeout(700)
+      write(file, ['new', ...WAS])
+      await page.waitForTimeout(400)
+      const asked = page.waitForEvent('dialog', { timeout: 20_000 }), saving = page.keyboard.press('Control+s')
+      await asked      // (the other window's connection answers it, no: two answers end the run, windows-of-app.mjs)
+      await saving
+      await both(['new', ...WAS], 'the file\'s version in both')
+      for (const key of ['Q', 'R']) await page.keyboard.press(key)
+      await page.waitForTimeout(1500)
+      const seen = await rowsOf(page), wanted = ['new', ...WAS].map((one) => one === 'delta two' ? 'delQRta two' : one)
+      // (told in the window that has the focus: here, with no real windows, each one says it has)
+      const told = await page.evaluate(() => window.__khTest.allHostWindows().map((one) => one.document.querySelector('.toast-text')?.textContent.trim() ?? null))
+      const has = JSON.stringify(seen) === JSON.stringify(wanted), isTold = told.includes(NOT_WRITTEN)
+      if (!has && !(isTold && JSON.stringify(seen) === JSON.stringify(['new', ...WAS]))) throw new Error(`the letters are not there and nothing says so: ${JSON.stringify(seen)}, told ${JSON.stringify(told)}`)
+      return has ? 'kept' : 'told'
+    })
+  }, 170_000)
 }

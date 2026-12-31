@@ -54,9 +54,15 @@ const SCENARIOS = {
   // a table's cells selected by keys (LibreOffice's own answers) and mouse, both views and a second window
   'cell-selection': { rig: '--cell-selection', minutes: 15 },
   // keys pressed while an edit waits act on what the keys before them left: the same text, looks and caret slowly, held back and 0-30 ms apart, both views
-  'keys-in-turn': { rig: '--keys-in-turn', minutes: 25 },
+  // (SETS: keys-in-turn = both)
+  'keys-in-turn-1': { rig: '--keys-in-turn-1', minutes: 15 },
+  'keys-in-turn-2': { rig: '--keys-in-turn-2', minutes: 15 },
   // another program writes the open file while the caret stands in it: typing goes on in the same paragraph, or in none and it is told
   'file-changed': { rig: '--file-changed', minutes: 8 },
+  // everything selected, then a key that moves the caret, and letters at once or later: at the right end of the document
+  'select-all': { rig: '--select-all', minutes: 8 },
+  // a paragraph that holds only a picture: letters typed beside it, one after the other, stand in their order
+  'beside-picture': { rig: '--beside-picture', minutes: 8 },
   // timing: Enter held for two seconds at the top of 50,000 paragraphs, one window and two
   'held-enter': { before: 'monaco-held-enter.mjs $monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', rig: '--held-enter --monaco "$env:RUNNER_TEMP/monaco-held-enter.json"', minutes: 15 },
   // timing: Replace All, undo and redo on the 123,000-paragraph sample, key press to changed text (replace_cases: which)
@@ -71,6 +77,7 @@ const WHOLE = ['notebook', 'file-editing', 'page-edge']
 const halves = (place) => [`command-speed-${place}-1`, `command-speed-${place}-2`]
 const SETS = {
   notebook: Object.keys(PARTS).map((part) => `notebook-${part}`),
+  'keys-in-turn': ['keys-in-turn-1', 'keys-in-turn-2'],
   'command-speed': COMMAND_SPEED.flatMap(halves),
   ...Object.fromEntries(COMMAND_SPEED.map((place) => [`command-speed-${place}`, halves(place)])),
 }

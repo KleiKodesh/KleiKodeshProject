@@ -473,6 +473,7 @@
     "moveTabNext": "Move the tab one place forward",
     "moveTabPrevious": "Move the tab one place back",
     "openTabList": "Open tab list",
+    "openHistory": "Open history",
     "toggleTabMode": "Turn tabs on / off",
     "goToTabN": "Go to tab 1-8 / last tab",
     "reopenClosedTab": "Reopen closed tab",
