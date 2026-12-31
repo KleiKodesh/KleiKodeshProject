@@ -20,6 +20,18 @@ public sealed class RpcRequest
     public byte[]? Args { get; set; }
 }
 
+/// <summary>Args for the <c>foldersWithoutFiles</c> op: a folder and names of subfolders in it.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FoldersWithoutFilesArgs
+{
+    public string? Folder { get; set; }
+    public List<string>? Names { get; set; }
+}
+
+/// <summary>Those of them that surely hold no file the app opens.</summary>
+[MessagePack.MessagePackObject(keyAsPropertyName: true)]
+public sealed class FoldersWithoutFilesResult { public List<string> Names { get; set; } = []; }
+
 /// <summary>Args for the <c>locateDocuments</c> op.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class LocateDocumentsArgs
@@ -31,6 +43,10 @@ public sealed class LocateDocumentsArgs
     public int Offset { get; set; }
     /// <summary>Row order: null / "relevance", "fileName", "fullPath", "date", "fileType".</summary>
     public string? Sort { get; set; }
+    /// <summary>Only files with these extensions (".pdf"); none = all.</summary>
+    public List<string>? Types { get; set; }
+    /// <summary>Only files anywhere under this folder; none = all.</summary>
+    public string? Folder { get; set; }
 }
 
 /// <summary>Args for <c>convertFileToDocx</c>: the file, and the .docx to write.</summary>
@@ -152,7 +168,6 @@ public sealed class ExplorerPathArgs { public string? Path { get; set; } }
 public sealed class ExplorerListResult
 {
     public List<ExplorerEntryResult> Entries { get; set; } = [];
-    public int OtherFiles { get; set; }
     public string? Error { get; set; }
 }
 
@@ -163,11 +178,12 @@ public sealed class ExplorerEntryResult
     public bool IsFolder { get; set; }
     public long Size { get; set; }
     public long ModifiedMs { get; set; }
+    public long CreatedMs { get; set; }
     public string TypeName { get; set; } = "";
-    public static ExplorerEntryResult Of(global::KitveiHakodesh.Core.LocalFiles.Explorer.ExplorerEntry e) => new() { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, TypeName = e.TypeName };
+    public static ExplorerEntryResult Of(global::KitveiHakodesh.Core.LocalFiles.Explorer.ExplorerEntry e) => new() { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, CreatedMs = e.CreatedMs, TypeName = e.TypeName };
 }
 
-/// <summary>Result of <c>explorerPlaces</c>: the drives.</summary>
+/// <summary>Result of <c>explorerPlaces</c>: the user's own folders and the drives.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ExplorerPlacesResult { public List<ExplorerPlaceResult> Places { get; set; } = []; }
 
@@ -176,6 +192,7 @@ public sealed class ExplorerPlaceResult
 {
     public string Path { get; set; } = "";
     public string Name { get; set; } = "";
+    public string Kind { get; set; } = "";
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
@@ -201,7 +218,6 @@ public sealed class ExplorerDoArgs
     public string? Folder { get; set; }
     public List<string>? Paths { get; set; }
     public string? Text { get; set; }
-    public int MenuId { get; set; }
     public int Id { get; set; }
     public bool Flag { get; set; }
 }
@@ -211,9 +227,7 @@ public sealed class ExplorerDoResult
 {
     public bool Ok { get; set; }
     public string? Text { get; set; }
-    public int MenuId { get; set; }
     public int Version { get; set; }
-    public List<ExplorerMenuItemResult> Items { get; set; } = [];
     public bool IsWhole { get; set; }
     public List<ExplorerChangedResult> Names { get; set; } = [];
 }
@@ -226,21 +240,6 @@ public sealed class ExplorerChangedResult
     public ExplorerEntryResult? Entry { get; set; }
     public bool IsOther { get; set; }
     public bool CameOrWent { get; set; }
-}
-
-[MessagePack.MessagePackObject(keyAsPropertyName: true)]
-public sealed class ExplorerMenuItemResult
-{
-    public int Id { get; set; }
-    public string Label { get; set; } = "";
-    public string Verb { get; set; } = "";
-    public string? IconPng { get; set; }
-    public bool Separator { get; set; }
-    public bool Disabled { get; set; }
-    public bool Checked { get; set; }
-    public bool IsDefault { get; set; }
-    public bool HasSubmenu { get; set; }
-    public int SubmenuKey { get; set; }
 }
 
 /// <summary>Args for <c>deleteNotebookFile</c>: the notebook's .docx under the notebooks folder, to the Recycle Bin or for good.</summary>

@@ -60,6 +60,10 @@ const INDEX_STATUS_POLL_MS = 1000
 export function useLocalFileSearch(
   searchQuery: ReturnType<typeof ref<string>>,
   sortOrder: ReturnType<typeof ref<LocalFileSearchSortOrder>>,
+  /** Only files with these extensions; undefined = all. */
+  types?: () => string[] | undefined,
+  /** Only files under this folder; undefined = all. */
+  folder?: () => string | undefined,
 ) {
   // Shallow: up to every file on the disk as row slots; filled windows bump rowsVersion.
   const rawResults = shallowRef<(LocalFileSearchResult | undefined)[]>([])
@@ -138,6 +142,8 @@ export function useLocalFileSearch(
   // The query and sort of the shown list, for its further windows.
   let shownQuery = ''
   let shownSort: LocalFileSearchSortOrder = 'relevance'
+  let shownTypes: string[] | undefined
+  let shownFolder: string | undefined
   /** Bumps when a window fills rows of the same list (the array stays the same object). */
   const rowsVersion = ref(0)
   const loadingWindows = new Set<number>()
@@ -172,7 +178,7 @@ export function useLocalFileSearch(
     loadingWindows.add(start)
     const thisGeneration = generation
     const items = rawResults.value
-    void fileSystemSearch(shownQuery, WINDOW_ROWS, start, shownSort).then((response) => {
+    void fileSystemSearch(shownQuery, WINDOW_ROWS, start, shownSort, shownTypes, shownFolder).then((response) => {
       if (thisGeneration !== generation || items !== rawResults.value) return
       if (response.error) {
         // Visible, and the window may be asked again when the row is drawn next.
@@ -216,8 +222,10 @@ export function useLocalFileSearch(
     startIndexStatusPolling(thisGeneration)
 
     const sort = sortOrder.value ?? 'relevance'
+    const onlyTypes = types?.()
+    const inFolder = folder?.()
     try {
-      const response = await fileSystemSearch(normalizedQuery, WINDOW_ROWS, 0, sort)
+      const response = await fileSystemSearch(normalizedQuery, WINDOW_ROWS, 0, sort, onlyTypes, inFolder)
       if (thisGeneration !== generation) return
 
       if (response.error) {
@@ -230,6 +238,8 @@ export function useLocalFileSearch(
       reportSearchIndexStatus('localFiles', { kind: 'ready' })
       shownQuery = normalizedQuery
       shownSort = sort
+      shownTypes = onlyTypes
+      shownFolder = inFolder
       show(response.total ?? 0, response.results ?? [])
     } catch (error) {
       if (thisGeneration !== generation) return
@@ -247,7 +257,7 @@ export function useLocalFileSearch(
 
   watch(debouncedQuery, (rawQuery) => runSearch(rawQuery ?? ''), { immediate: true })
   // The service orders the rows (the page holds only the windows it drew): a new order is a new search.
-  watch(sortOrder, () => runSearch(debouncedQuery.value ?? ''))
+  watch([sortOrder, () => types?.(), () => folder?.()], () => runSearch(debouncedQuery.value ?? ''))
 
   /** Every match's row, `undefined` until its window loads (loadRow). */
   const results = computed<(LocalFileSearchResult | undefined)[]>(() => rawResults.value)

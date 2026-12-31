@@ -566,26 +566,24 @@ public sealed class Dispatcher(
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerListResult
                     {
                         Entries = listing.Entries.ConvertAll(ExplorerEntryResult.Of),
-                        OtherFiles = listing.OtherFiles,
                         Error = listing.Error,
                     }));
                 }
                 case "explorerPlaces":
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerPlacesResult
                     {
-                        Places = (await ExplorerOperations.ListPlaces()).ConvertAll(p => new ExplorerPlaceResult { Path = p.Path, Name = p.Name }),
+                        Places = (await ExplorerOperations.ListPlaces()).ConvertAll(p => new ExplorerPlaceResult { Path = p.Path, Name = p.Name, Kind = p.Kind }),
                     }));
                 case "explorerNearest":
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerPathArgs { Path = await ExplorerOperations.Nearest(MsgPack.De<ExplorerPathArgs>(req.Args).Path ?? "") }));
                 case "explorerDo":
                 {
                     var a = MsgPack.De<ExplorerDoArgs>(req.Args);
-                    var answer = await ExplorerActions.Do(new ExplorerAction { Kind = a.Kind ?? "", Folder = a.Folder ?? "", Paths = a.Paths ?? [], Text = a.Text ?? "", MenuId = a.MenuId, Id = a.Id, Flag = a.Flag });
+                    var answer = await ExplorerActions.Do(new ExplorerAction { Kind = a.Kind ?? "", Folder = a.Folder ?? "", Paths = a.Paths ?? [], Text = a.Text ?? "", Id = a.Id, Flag = a.Flag });
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerDoResult
                     {
-                        Ok = answer.Ok, Text = answer.Text, MenuId = answer.MenuId, Version = answer.Version, IsWhole = answer.IsWhole,
+                        Ok = answer.Ok, Text = answer.Text, Version = answer.Version, IsWhole = answer.IsWhole,
                         Names = answer.Names.ConvertAll(n => new ExplorerChangedResult { Name = n.Name, IsOther = n.IsOther, CameOrWent = n.CameOrWent, Entry = n.Entry == null ? null : ExplorerEntryResult.Of(n.Entry) }),
-                        Items = answer.Items.ConvertAll(i => new ExplorerMenuItemResult { Id = i.Id, Label = i.Label, Verb = i.Verb, IconPng = i.IconPng, Separator = i.Separator, Disabled = i.Disabled, Checked = i.Checked, IsDefault = i.IsDefault, HasSubmenu = i.HasSubmenu, SubmenuKey = i.SubmenuKey }),
                     }));
                 }
                 case "explorerIcon":
@@ -941,9 +939,15 @@ public sealed class Dispatcher(
                     var args = MsgPack.De<LocateDocumentsArgs>(req.Args);
                     // Max > 0: that many; 0 (not given): 200; below 0: every match (the file-search page lists them all, windowed).
                     int max = args.Max > 0 ? args.Max : args.Max < 0 ? int.MaxValue : 200;
-                    var result = await locator.LocateAsync(args.Query ?? "", args.Offset, max, args.Sort, ct);
+                    var result = await locator.LocateAsync(args.Query ?? "", args.Offset, max, args.Sort, ct, args.Types, args.Folder);
                     return RpcResponse.Ok(
                         MsgPack.Ser(result));
+                }
+
+                case "foldersWithoutFiles":
+                {
+                    var args = MsgPack.De<FoldersWithoutFilesArgs>(req.Args);
+                    return RpcResponse.Ok(MsgPack.Ser(new FoldersWithoutFilesResult { Names = await locator.FoldersWithoutFilesAsync(args.Folder ?? "", args.Names ?? [], ct) }));
                 }
 
                 case "locateDocumentsWarmup":

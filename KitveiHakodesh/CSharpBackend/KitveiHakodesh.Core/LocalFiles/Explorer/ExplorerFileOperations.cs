@@ -184,6 +184,13 @@ public static unsafe class ExplorerFileOperations
         return true;
     }
 
+    /// <summary>The files on the clipboard, when a paste would move them.</summary>
+    public static List<string> CutPaths()
+    {
+        var (paths, cut) = ClipboardFiles();
+        return cut ? paths : new List<string>();
+    }
+
     private static (List<string> Paths, bool Cut) ClipboardFiles()
     {
         var paths = new List<string>();

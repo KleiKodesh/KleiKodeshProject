@@ -5,10 +5,10 @@ vi.mock('@/webview-host/fileExplorerApi', () => ({
   explorerList: async (path: string) => {
     if (disk.hold.has(path)) await new Promise<void>((done) => (disk.held[path] = done))
     const names = disk.folders[path]
-    if (!names) return { entries: [], otherFiles: 0, error: /gone|^Z:/.test(path) ? 'notFound' : 'noAccess' }
-    return { entries: names.map((name) => ({ name, isFolder: true, size: 0, modifiedMs: 1, typeName: 'File folder' })), otherFiles: 3 }
+    if (!names) return { entries: [], error: /gone|^Z:/.test(path) ? 'notFound' : 'noAccess' }
+    return { entries: names.map((name) => ({ name, isFolder: true, size: 0, modifiedMs: 1, typeName: 'File folder' })) }
   },
-  explorerPlaces: async () => [{ path: 'D:\\', name: 'Data (D:)' }],
+  explorerPlaces: async () => [{ path: 'C:\\Docs', name: 'Docs', kind: 'folder' }, { path: 'D:\\', name: 'Data (D:)', kind: 'drive' }],
   explorerNearest: async (path: string) => disk.nearest ?? path,
 }))
 import { useFileExplorer } from './useFileExplorer'
@@ -39,7 +39,6 @@ describe('useFileExplorer', () => {
     const e = explorer('D:\\A')
     await e.start()
     expect(e.path.value).toBe('D:\\A')
-    expect(e.otherFiles.value).toBe(3)
   })
   it('a deleted saved path opens the nearest parent', async () => {
     disk.nearest = 'D:\\'
@@ -90,8 +89,10 @@ describe('useFileExplorer', () => {
     expect(e.apply('D:\\n', [change('4.pdf', now('4.pdf', false, 7), false, false), change('x.tmp', null, true, false)])).toBe(true)
     expect(e.entries.value).toBe(before)
     expect(e.apply('D:\\n', [change('2', null)])).toBe(true)   // taken out above: told twice
-    // The count of the files not shown changed, or another folder: read again.
-    expect(e.apply('D:\\n', [change('x.mp3', null, true)])).toBe(false)
+    const same = e.entries.value
+    expect(e.apply('D:\\n', [change('x.mp3', null, true), change('~$a.docx', null)])).toBe(true)
+    expect(e.entries.value).toBe(same)
+    // Another folder: read again.
     expect(e.apply('D:\\A', [])).toBe(false)
   })
   it('back, forward and up', async () => {

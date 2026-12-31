@@ -1,13 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
-const app = vi.hoisted(() => ({ frequent: [] as object[] }))
+const app = vi.hoisted(() => ({ frequent: [] as object[], own: [] as object[] }))
 const disk = vi.hoisted(() => ({ asked: [] as string[], folders: {} as Record<string, string[]> }))
 vi.mock('@/webview-host/fileExplorerApi', () => ({
-  explorerPlaces: async () => [{ path: 'C:\\', name: 'C' }, { path: 'D:\\', name: 'D' }],
+  explorerPlaces: async () => [...app.own, { path: 'C:\\', name: 'C', kind: 'drive' }, { path: 'D:\\', name: 'D', kind: 'drive' }],
   explorerList: async (path: string) => {
     disk.asked.push(path)
     const names = disk.folders[path]
-    return names ? { entries: [...names.map((name) => ({ name, isFolder: true })), { name: 'a.pdf', isFolder: false }], otherFiles: 0 } : { entries: [], otherFiles: 0, error: 'noAccess' }
+    return names ? { entries: [...names.map((name) => ({ name, isFolder: true })), { name: 'a.pdf', isFolder: false }] } : { entries: [], error: 'noAccess' }
   },
 }))
 vi.mock('@/stores/frequentFoldersStore', async () => ({
@@ -20,7 +20,7 @@ import { useFolderTree } from './useFolderTree'
 
 const settle = async () => { await nextTick(); await new Promise((done) => setTimeout(done)) }
 const shown = (tree: ReturnType<typeof useFolderTree>) => tree.rows.value.map((r) => '.'.repeat(r.depth) + r.name)
-beforeEach(() => { app.frequent = [{ path: 'D:\\Books', name: 'Books' }]; disk.asked = []; disk.folders = { 'D:\\': ['Books', 'Other'], 'D:\\Books': ['Gemara', 'Halacha'], 'D:\\Books\\Gemara': [] } })
+beforeEach(() => { app.own = []; app.frequent = [{ path: 'D:\\Books', name: 'Books' }]; disk.asked = []; disk.folders = { 'D:\\': ['Books', 'Other'], 'D:\\Books': ['Gemara', 'Halacha'], 'D:\\Books\\Gemara': [] } })
 
 it('nothing is read until a folder unfolds; files are not in the tree', async () => {
   const tree = useFolderTree(ref(''), 'PC')
@@ -73,4 +73,11 @@ it('at the top the six folders used most and every pinned one, without the catal
   frequentFoldersRevision.value++
   await settle()
   expect(shown(tree)).toEqual([...'123456', 'PC', '.C', '.D'])
+})
+it("the reader's own folders come first, and once", async () => {
+  app.own = [{ path: 'C:\\Desk', name: 'Desk', kind: 'folder' }, { path: 'd:\\books', name: 'Books', kind: 'folder' }]
+  app.frequent = [{ path: 'D:\\Books', name: 'Books' }, { path: 'D:\\Other', name: 'Other' }]
+  const tree = useFolderTree(ref(''), 'PC')
+  await tree.start()
+  expect(shown(tree)).toEqual(['Desk', 'Books', 'Other', 'PC', '.C', '.D'])
 })

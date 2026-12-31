@@ -210,7 +210,7 @@ export interface Tab {
   // The same for the UserSpace page (route '/user-space'): one step key per folder on the path
   // (useUserSpace.pathKeys).
   userSpaceBrowsePath?: string[]
-  // The folder the file explorer page (route '/file-explorer') stands in; '' = This PC.
+  // The folder the open-file page (route '/file-explorer') stands in; '' = This PC.
   explorerPath?: string
   // And the root pills its search was narrowed to (userSpaceRootKey).
   userSpaceRootKeys?: string[]

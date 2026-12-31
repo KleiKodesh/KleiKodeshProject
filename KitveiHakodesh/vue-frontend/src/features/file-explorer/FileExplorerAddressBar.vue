@@ -1,26 +1,35 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import {
   IconArrowRight20Regular, IconArrowLeft20Regular, IconArrowUp20Regular, IconArrowClockwise20Regular,
-  IconChevronLeft16Regular, IconDesktop20Regular,
+  IconChevronDown12Regular, IconChevronLeft16Regular, IconDesktop20Regular,
 } from '@iconify-prerendered/vue-fluent'
+import { QUICK_ACCESS } from './explorerPaths'
+import { explorerKey } from './explorerKeys'
+import ContextMenu, { type ContextMenuItem } from '@/components/ContextMenu.vue'
+import { t } from '@/i18n'
 
-/** Explorer's top row: back, forward, up, refresh, and the address: steps to press, or a field to type a path in. */
+/** Windows' top row: back, forward, the places been in, up, and the address: steps to press, or a field to type a path in, with refresh at its end. */
 const props = defineProps<{
   path: string
   crumbs: { name: string; path: string }[]
   canBack: boolean
   canForward: boolean
   canUp: boolean
+  /** The folders been in, and which of them is open. */
+  history: string[]
+  at: number
+  /** The dialog's frame: the menu keeps inside it. */
+  within?: HTMLElement | null
 }>()
-const emit = defineEmits<{ back: []; forward: []; up: []; refresh: []; open: [string]; done: [] }>()
+const emit = defineEmits<{ back: []; forward: []; up: []; goTo: [number]; refresh: []; open: [string]; done: [] }>()
 
 const editing = ref(false)
 const typed = ref('')
 const field = ref<HTMLInputElement | null>(null)
 
 function edit() {
-  typed.value = props.path
+  typed.value = props.path === QUICK_ACCESS ? '' : props.path
   editing.value = true
   void nextTick(() => field.value?.select())
 }
@@ -35,14 +44,22 @@ function go() {
   if (target.trim()) emit('open', target)
 }
 defineExpose({ edit })
+
+const nameOf = (path: string) => (path === QUICK_ACCESS ? t('fileExplorer.quickAccess') : path ? path.replace(/\\$/, '').split('\\').pop()! : t('fileExplorer.thisPc'))
+const menu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const places = computed<ContextMenuItem[]>(() => props.history.map((path, index) => ({ type: 'checkbox' as const, label: `\u2068${nameOf(path)}\u2069`, title: path, checked: index === props.at, onChange: () => { menu.value?.hide(); emit('goTo', index) } })).reverse())
+function showPlaces(event: MouseEvent) {
+  const button = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  void menu.value?.showAtPosition(button.left, button.bottom + 2, button.right)
+}
 </script>
 
 <template>
   <div class="address-row">
     <button class="nav-btn" :disabled="!canBack" :title="$t('fileExplorer.back')" @click="emit('back')"><IconArrowRight20Regular class="dir-icon" /></button>
     <button class="nav-btn" :disabled="!canForward" :title="$t('fileExplorer.forward')" @click="emit('forward')"><IconArrowLeft20Regular class="dir-icon" /></button>
+    <button class="nav-btn places" :disabled="history.length < 2" :title="$t('fileExplorer.dialog.recentPlaces')" @click="showPlaces"><IconChevronDown12Regular /></button>
     <button class="nav-btn" :disabled="!canUp" :title="$t('fileExplorer.up')" @click="emit('up')"><IconArrowUp20Regular /></button>
-    <button class="nav-btn" :title="$t('fileExplorer.refresh')" @click="emit('refresh')"><IconArrowClockwise20Regular /></button>
 
     <div class="address" :class="{ editing }" @click.self="edit">
       <input
@@ -56,7 +73,7 @@ defineExpose({ edit })
         :aria-label="$t('fileExplorer.address')"
         @keydown.enter.prevent.stop="go"
         @keydown.esc.prevent.stop="leave"
-        @keydown.stop
+        @keydown="explorerKey($event) || $event.stopPropagation()"
         @blur="leave"
       />
       <template v-else>
@@ -69,8 +86,10 @@ defineExpose({ edit })
             <button class="crumb" :title="crumb.path" @click="emit('open', crumb.path)"><bdi>{{ crumb.name }}</bdi></button>
           </template>
         </div>
+        <button class="in-address" :title="$t('fileExplorer.refresh')" @click="emit('refresh')"><IconArrowClockwise20Regular /></button>
       </template>
     </div>
+    <ContextMenu :within="within" ref="menu" :items="places" />
   </div>
 </template>
 
@@ -107,6 +126,8 @@ defineExpose({ edit })
   flex: 1;
   min-width: 0;
   height: 24px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
   margin-inline-start: 6px;
   padding: 0 4px;
   border-radius: 4px;
@@ -115,7 +136,27 @@ defineExpose({ edit })
 }
 .address.editing {
   background: var(--input-bg-focus);
-  box-shadow: inset 0 -2px 0 var(--accent-color);
+  box-shadow: inset 0 -2px 0 var(--item-selected-border);
+}
+.nav-btn.places {
+  width: 18px;
+}
+.in-address {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  color: var(--text-secondary);
+}
+.in-address svg {
+  width: 16px;
+  height: 16px;
+}
+.in-address:hover {
+  background: var(--hover-bg);
 }
 .address-field {
   flex: 1;
@@ -141,8 +182,8 @@ defineExpose({ edit })
   align-items: center;
   gap: 6px;
   min-width: 0;
-  height: 22px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 4px;
   border-radius: 4px;
   font-size: 12px;
   white-space: nowrap;

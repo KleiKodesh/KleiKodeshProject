@@ -3,7 +3,7 @@ using KitveiHakodesh.Core.LocalFiles.Explorer;
 
 namespace KitveiHakodeshService.Tests;
 
-/// <summary>The real Windows context menu read and run (--shell-menu-selftest; --shell-menu-print PATH prints one), on files of its own.</summary>
+/// <summary>Commands of the real Windows context menu found and run (--shell-menu-selftest), on files of its own.</summary>
 internal static class ShellContextMenuCheck
 {
     [DllImport("user32.dll")] private static extern int OpenClipboard(nint owner);
@@ -24,42 +24,33 @@ internal static class ShellContextMenuCheck
         string dir = Path.Combine(AppContext.BaseDirectory, "shell-menu-check");
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         string sub = Directory.CreateDirectory(Path.Combine(dir, "sub")).FullName;
-        string hebrew = Path.Combine(dir, "\u05E1\u05E4\u05E8 & \u05E2\u05D5\u05D3.pdf"), second = Path.Combine(dir, "b.docx");
-        File.WriteAllText(hebrew, "x"); File.WriteAllText(second, "x");
+        string hebrew = Path.Combine(dir, "\u05E1\u05E4\u05E8 & \u05E2\u05D5\u05D3.pdf");
+        File.WriteAllText(hebrew, "x");
         using var sta = new ShellStaThread("shell-menu-check");
         T On<T>(Func<T> work) => sta.Run(work, 30_000).GetAwaiter().GetResult();
         try
         {
-            Check(ShellContextMenu.CleanLabel("&Copy\tCtrl+C") == "Copy" && ShellContextMenu.CleanLabel("A && B") == "A & B", "label: keys removed, a real & kept");
-
-            var file = On(() => ShellContextMenu.Open(dir, new[] { hebrew }, false));
-            foreach (string verb in new[] { "copy", "cut", "delete", "rename", "properties" }) Check(file.Items.Any(i => i.Verb == verb), "file: " + verb);
-            Check(file.Items.All(i => i.Separator || i.Label.Length > 0), "no blank labels");
-            Check(file.Items.Any(i => i.HasSubmenu), "file: a submenu exists");
-            Check(On(() => file.Items.Where(i => i.HasSubmenu).ToList().Any(i => file.OpenSubmenu(i.SubmenuKey).Count > 1)), "a submenu is filled when opened");
-
-            var two = On(() => ShellContextMenu.Open(dir, new[] { hebrew, second }, false));
-            Check(two.Items.Any(i => i.Verb == "copy"), "two files: copy");
-            var folder = On(() => ShellContextMenu.Open(dir, new[] { sub }, false));
-            Check(folder.Items.Any(i => i.Verb == "copy"), "folder: copy");
-            var empty = On(() => ShellContextMenu.Open(dir, Array.Empty<string>(), false));
-            Check(empty.Items.Any(i => i.HasSubmenu), "empty space: a submenu exists");
+            ShellContextMenu For(string verb, string path) => On(() => ShellContextMenu.ForVerb(dir, path, verb));
+            foreach (string verb in new[] { "copy", "cut", "properties" })
+                foreach (var (name, path) in new[] { ("a file", hebrew), ("a folder", sub) })
+                    using (var menu = For(verb, path)) Check(menu.Command != 0, name + ": " + verb);
+            using (var none = For("no such", hebrew)) Check(none.Command == 0, "an unknown command is not found");
 
             // "Create shortcut" shows that a command really runs, on the very file.
-            int link = file.Items.First(i => i.Verb == "link").Id;
-            On(() => { file.Invoke(link, 0); return 0; });
+            var link = For("link", hebrew);
+            On(() => { link.Invoke(0); return 0; });
             for (int i = 0; i < 50 && Directory.GetFiles(dir, "*.lnk").Length == 0; i++) Thread.Sleep(100);
             Check(Directory.GetFiles(dir, "*.lnk").Length == 1, "create shortcut ran");
 
             // The clipboard belongs to whoever sits at the computer: only on the CI machine.
             if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
             {
-                int copy = file.Items.First(i => i.Verb == "copy").Id;
-                Check(On(() => { file.Invoke(copy, 0); return ClipboardFiles(); }).SequenceEqual(new[] { hebrew }), "copy puts the exact path on the clipboard");
+                var copy = For("copy", hebrew);
+                Check(On(() => { copy.Invoke(0); return ClipboardFiles(); }).SequenceEqual(new[] { hebrew }), "copy puts the exact path on the clipboard");
             }
             else Console.WriteLine("  SKIP copy to the clipboard (CI only)");
 
-            On(() => { file.Dispose(); two.Dispose(); folder.Dispose(); empty.Dispose(); return 0; });
+            On(() => { link.Dispose(); return 0; });
             bool timedOut = false;
             try { sta.Run(() => { Thread.Sleep(5000); return 0; }, 300).GetAwaiter().GetResult(); } catch (TimeoutException) { timedOut = true; }
             Check(timedOut, "stuck work times out");
@@ -88,25 +79,5 @@ internal static class ShellContextMenuCheck
         }
         finally { CloseClipboard(); }
         return files;
-    }
-
-    /// <summary>Prints the menu of a file or folder, submenus included, and how long it took.</summary>
-    public static int Print(string path)
-    {
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
-        using var sta = new ShellStaThread("shell-menu-print");
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        sta.Run(() =>
-        {
-            using var menu = ShellContextMenu.Open(Path.GetDirectoryName(path)!, new[] { path }, false);
-            Console.WriteLine($"{path}: {menu.Items.Count} lines, {clock.ElapsedMilliseconds} ms");
-            foreach (var item in menu.Items)
-            {
-                Console.WriteLine(item.Separator ? "  ---" : $"  {item.Label} [{item.Verb}]{(item.IconPng != null ? " icon" : "")}{(item.Disabled ? " disabled" : "")}");
-                if (item.HasSubmenu) foreach (var inner in menu.OpenSubmenu(item.SubmenuKey)) Console.WriteLine(inner.Separator ? "      ---" : $"      {inner.Label} [{inner.Verb}]{(inner.IconPng != null ? " icon" : "")}");
-            }
-            return 0;
-        }, 60_000).GetAwaiter().GetResult();
-        return 0;
     }
 }

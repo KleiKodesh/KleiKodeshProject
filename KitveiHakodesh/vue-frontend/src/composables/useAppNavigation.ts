@@ -1,3 +1,7 @@
+import { openFileRequest } from '@/features/file-explorer/openFileDialog'
+import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { useOpenFilePage } from '@/features/file-explorer/openFilePage'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { pickLocalFile, pickDbPath, getDbPathInfo } from '@/webview-host/bridge'
 import { onDbPathChanged } from '@/webview-host/seforimDb'
@@ -26,6 +30,9 @@ const WIDGET_LABELS: Partial<Record<string, WidgetId>> = {
  */
 export function useAppNavigation() {
   const pane = usePaneNavigation()
+  const hostWindow = useHostWindow()
+  const settings = useSettingsStore()
+  const showOpenFilePage = useOpenFilePage()
   const libraryDownload = useSeforimLibraryDownload()
   const widgets = useWidgetWindowStore()
 
@@ -38,8 +45,6 @@ export function useAppNavigation() {
     'חיפוש תוכן בקבצים אישיים': '/user-space-search',
     'חיפוש בספרי היברו-בוקס': '/hebrewbooks-search',
     'אזור אישי': '/user-space',
-    // The file explorer page: dev only until it is complete; else the Windows dialog (below).
-    ...(import.meta.env.DEV ? { 'פתח קובץ': '/file-explorer' as const } : {}),
     'מחברות': '/notebooks',
   }
 
@@ -51,6 +56,12 @@ export function useAppNavigation() {
    * would.
    */
   async function handleFilePicker(newTab: boolean, initialDir = ''): Promise<void> {
+    // The app's own dialog: dev only until the user says otherwise; else the Windows one.
+    if (import.meta.env.DEV) {
+      if (settings.fileExplorerAsPage) showOpenFilePage(pane, initialDir || undefined, newTab)
+      else openFileRequest.value = { pane, newTab, folder: initialDir, hostWindow }
+      return
+    }
     const result = await pickLocalFile(newTab, initialDir)
     if (!result) return
     // Navigation is driven by push events in BOTH modes (pane-aware in localFileStore, so
@@ -124,10 +135,6 @@ export function useAppNavigation() {
    * how every other tile treats the modifier.
    */
   function openFolderPicker(folderPath: string, newTab = false): Promise<void> {
-    if (import.meta.env.DEV) {
-      pane.openOrUpdateActiveTab({ route: '/file-explorer', title: t('stores.tabTitle.fileExplorer'), explorerPath: folderPath }, newTab)
-      return Promise.resolve()
-    }
     return handleFilePicker(newTab, folderPath)
   }
 

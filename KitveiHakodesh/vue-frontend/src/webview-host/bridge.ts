@@ -1398,6 +1398,10 @@ export function fileSystemSearch(
   max = 200,
   offset = 0,
   sort?: string,
+  /** Only files with these extensions ('.pdf'); none = all. */
+  types?: string[],
+  /** Only files anywhere under this folder; none = all. */
+  folder?: string,
 ): Promise<{
   results?: FileSystemSearchHit[]
   total?: number
@@ -1407,7 +1411,7 @@ export function fileSystemSearch(
   return serviceCall<{
     results: FileSystemSearchHit[]
     total: number
-  }>('locateDocuments', { query, max, offset, sort }).catch((err) => ({
+  }>('locateDocuments', { query, max, offset, sort, types, folder }).catch((err) => ({
     error: err instanceof Error ? err.message : 'Search error',
   }))
 }

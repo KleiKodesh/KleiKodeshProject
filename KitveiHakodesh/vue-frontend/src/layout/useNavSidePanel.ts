@@ -16,7 +16,7 @@ const NAV_SIDE_PANEL_ROUTES: Partial<Record<string, TabRoute>> = {
   'חיפוש תוכן בקבצים אישיים': '/user-space-search',
   'חיפוש בספרי היברו-בוקס': '/hebrewbooks-search',
   'אזור אישי': '/user-space',
-  // The file explorer page: dev only until it is complete; else this stays an action (the dialog).
+  // Dev only, as the app's own open-file dialog; and only when the reader has it as a page (tryShow).
   ...(import.meta.env.DEV ? { 'פתח קובץ': '/file-explorer' } : {}),
   'מחברות': '/notebooks',
   'אתרים ותוספים': '/websites',
@@ -24,6 +24,8 @@ const NAV_SIDE_PANEL_ROUTES: Partial<Record<string, TabRoute>> = {
 }
 
 const DEFAULT_ROUTE: TabRoute = '/books'
+/** The page the panel showed before the open-file page: it comes back when that turns into a dialog. */
+let routeBeforeFiles: TabRoute = DEFAULT_ROUTE
 
 /** Is `route` one of the navigation pages (the ones the side panel can show). */
 export function isNavPageRoute(route: string): boolean {
@@ -52,6 +54,7 @@ export function useNavSidePanel() {
   // A stored route that is no longer a panel page (renamed, removed) falls back to the default.
   const route = computed<TabRoute>(() => {
     const stored = settings.navSidePanelRoute as TabRoute
+    if (stored === '/file-explorer' && !settings.fileExplorerAsPage) return routeBeforeFiles
     return Object.values(NAV_SIDE_PANEL_ROUTES).includes(stored) ? stored : DEFAULT_ROUTE
   })
 
@@ -66,7 +69,8 @@ export function useNavSidePanel() {
   /** Shows `label` in the panel if the panel is open and the label is a page. Returns whether it did. */
   function tryShow(label: string): boolean {
     const target = routeOf(label)
-    if (!isOpen.value || !target) return false
+    if (!isOpen.value || !target || (target === '/file-explorer' && !settings.fileExplorerAsPage)) return false
+    if (target === '/file-explorer' && route.value !== target) routeBeforeFiles = route.value
     settings.navSidePanelRoute = target
     return true
   }

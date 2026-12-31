@@ -32,4 +32,8 @@ watch(() => props.icon, draw)
 .copied-icon {
   display: inline-flex;
 }
+/* The app gives every svg its own grey: here the type's colour holds (a PDF is red). */
+.copied-icon :deep(svg) {
+  color: inherit;
+}
 </style>

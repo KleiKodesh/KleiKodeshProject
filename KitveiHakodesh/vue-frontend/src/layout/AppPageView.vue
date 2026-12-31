@@ -39,6 +39,7 @@ const pageKey = computed(() => {
   // search hit in the same file (the nonce).
   // A PDF tab given another document in place (an edition picked again into a split tab's second
   // pane) carries a nonce: the reader starts over on the new file.
+  if (r === '/file-explorer') return activeTabId.value
   if (r === '/pdf-view') return `${activeTabId.value}:${activeTab.value.navNonce ?? ''}`
   if (r === '/fast-doc-view') return `${activeTabId.value}:${activeTab.value.localFilePath ?? ''}:${activeTab.value.navNonce ?? ''}`
   return undefined

@@ -21,9 +21,6 @@ public static class ExplorerHistory
         if (sink.Changes.Count > 0 || sink.HasLasting) Done(sink.HasLasting ? new() : sink.Changes);
     }
 
-    /// <summary>A command of Windows' own menu changed files, without telling what.</summary>
-    public static void DoneElsewhere() => Done(new List<ExplorerChange>());
-
     private static void Done(List<ExplorerChange> changes) { lock (Undo) { Redo.Clear(); Push(Undo, changes); } }
 
     private static void Push(List<List<ExplorerChange>> to, List<ExplorerChange> changes)

@@ -120,7 +120,7 @@ export function peekFrequentFolders(): FrequentFolderEntry[] | null {
   return _cache
 }
 
-/** Bumped when another page (Word pane / desktop app) changed the list: a view showing it asks for it again. */
+/** Bumped when another page (Word pane / desktop app), or a folder pinned in the file dialog, changed the list: a view showing it asks for it again. */
 export const frequentFoldersRevision = ref(0)
 
 let changes = 0
@@ -256,6 +256,25 @@ export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
   }
 
   /**
+   * Pins a folder that may not be in the list yet, or takes its pin away (one never opened from then leaves the list). False: there
+   * are as many pins as the list takes (MAX_PINNED). Views showing the list are told.
+   */
+  async function setFolderPin(folderPath: string, pinned: boolean): Promise<boolean> {
+    const list = await ensureLoaded()
+    const now = Date.now()
+    const isIt = (e: FrequentFolderEntry) => e.path.toLowerCase() === folderPath.toLowerCase()
+    if (pinned && !list.some((e) => isIt(e) && e.pinned) && pinBudgetExhausted(list, MAX_PINNED)) return false
+    change((stored) => {
+      if (stored.some(isIt)) return capList(stored.map((e) => (isIt(e) ? { ...e, pinned } : e)), now)
+      if (!pinned) return stored
+      const entry: FileSystemFolderEntry = { path: folderPath, name: folderDisplayName(folderPath), score: 0, scoredAt: now, lastVisitedAt: now, pinned: true }
+      return capList([entry, ...stored], now, folderPath)
+    })
+    frequentFoldersRevision.value++
+    return true
+  }
+
+  /**
    * Removes a folder and persists. Returns the updated list (most popular
    * first), or an empty list if the cache has not loaded yet.
    *
@@ -269,5 +288,5 @@ export const useFrequentFoldersStore = defineStore('frequentFolders', () => {
     return sortByPopularity(_cache, now)
   }
 
-  return { getList, trackFolderVisit, trackCatalogCategoryVisit, togglePin, removeEntry }
+  return { getList, trackFolderVisit, trackCatalogCategoryVisit, togglePin, setFolderPin, removeEntry }
 })

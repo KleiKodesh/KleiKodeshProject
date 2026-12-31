@@ -1,54 +1,99 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { WindowedScroller, type WindowedScrollerApi } from 'vue-windowed-scroller'
 import { IconChevronDown16Regular, IconChevronUp16Regular } from '@iconify-prerendered/vue-fluent'
-import { useEventListener } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
-import type { FileExplorerView } from '@/stores/settingsStore'
+import { useSettingsStore, type FileExplorerView } from '@/stores/settingsStore'
+import { t } from '@/i18n'
+import { formatHebrewDay } from '@/utils/hebrewDateTime'
+import { layOutColumns, moveEdge, type SideWidths } from './columnWidths'
+import { explorerKey } from './explorerKeys'
+import { sizeParts } from './fileTypes'
 import FileExplorerIcon from './FileExplorerIcon.vue'
 import type { ExplorerItem } from './useFileExplorer'
-import { SORT_COLUMNS, type SortColumn } from './useExplorerItems'
+import type { SortColumn } from './useExplorerItems'
+import type { FoundList } from './useFoundItems'
 
 /**
  * The folder's items in Explorer's views. All go through one WindowedScroller, a row of it being one line of items (one item in
- * details), so only the lines on screen are drawn. It draws and reports; what is selected and what a press does is the page's.
+ * details), so only the lines on screen are drawn. It draws and reports; what is selected and what a press does is the dialog's.
  */
 const props = defineProps<{
   items: ExplorerItem[]
+  /** What a search found, in place of `items`: up to every file there is, of which only the drawn rows are asked for. */
+  found?: FoundList
+  /** The items one group after another (they add up to all): each starts a line of its own, under its heading if it has one. */
+  groups?: { count: number; label?: string }[]
   view: FileExplorerView
   selected: ReadonlySet<string>
   active: number
-  sortBy: SortColumn
+  /** Paths (in small letters) that were cut: dim until they are pasted. */
+  cut?: ReadonlySet<string>
+  /** The title the arrow stands over; none for an order without a column. */
+  sortBy: SortColumn | null
   descending: boolean
   /** The item whose name is being edited. */
   renaming: string | null
   /** A new folder (or order) starts at the top; the same one, read again, stays where it is. */
   listKey: string
+  /** With `found`: another number is another search. The rows stay and only what differs is drawn, so typing does not make the list flicker. */
+  listNumber?: number
 }>()
 const emit = defineEmits<{
   press: [number, MouseEvent]
+  open: [number]
   newTab: [number]
-  rest: [string]
   menu: [number, MouseEvent]
   sort: [SortColumn]
   rename: [ExplorerItem, string]
   renameEnd: []
-  boxStart: [boolean]
-  box: [number[]]
   dragItem: [number, DragEvent]
   dropOn: [string, DragEvent]
 }>()
 
-const CELLS: Record<Exclude<FileExplorerView, 'details'>, { width: number; icon: number }> = {
-  list: { width: 240, icon: 16 }, tiles: { width: 250, icon: 48 }, medium: { width: 112, icon: 48 }, large: { width: 156, icon: 96 },
+const CELLS: Record<Exclude<FileExplorerView, 'details' | 'content'>, { width: number; icon: number }> = {
+  extraLarge: { width: 284, icon: 256 }, large: { width: 156, icon: 96 }, medium: { width: 112, icon: 48 }, small: { width: 240, icon: 16 }, list: { width: 240, icon: 16 }, tiles: { width: 250, icon: 48 },
 }
+const ROW_PX = 24, CONTENT_PX = 46
+/** The widths the reader gave the columns, in every list. */
+const { fileExplorerColumns } = storeToRefs(useSettingsStore())
+/** While an edge is dragged; kept when it is let go. */
+const moving = shallowRef<Partial<SideWidths> | null>(null)
+const draggedWidths = computed(() => moving.value ?? (Object.fromEntries(Object.entries(fileExplorerColumns.value).filter(([, width]) => Number.isFinite(width))) as Partial<SideWidths>))
 const box = ref<HTMLElement | null>(null)
-const { width } = useHostElementSize(box)
-const icon = computed(() => (props.view === 'details' ? 16 : CELLS[props.view].icon))
-const columns = computed(() => (props.view === 'details' ? 1 : Math.max(1, Math.floor((width.value - 34) / CELLS[props.view].width))))
-const lines = computed(() => Math.ceil(props.items.length / columns.value))
-const lineItems = (line: number) => props.items.slice(line * columns.value, (line + 1) * columns.value)
+const hostWindow = useHostWindow()
+const { width, height } = useHostElementSize(box)
+const cell = computed(() => (props.view === 'details' || props.view === 'content' ? null : CELLS[props.view]))
+const icon = computed(() => cell.value?.icon ?? (props.view === 'content' ? 32 : 16))
+/** Windows' list runs down in columns and scrolls sideways: a line of it is a column. */
+const sideways = computed(() => props.view === 'list')
+/** Items in a line. */
+const columns = computed(() => (sideways.value ? Math.max(1, Math.floor((height.value - 12) / ROW_PX)) : cell.value ? Math.max(1, Math.floor((width.value - 18) / cell.value.width)) : 1))
+const count = computed(() => props.found?.count ?? props.items.length)
+/** Each group's first item and first line. */
+const parts = computed(() => {
+  let item = 0, line = 0
+  return (props.groups ?? [{ count: count.value }]).map((group) => {
+    const part = { label: group.label, item, line, count: group.count }
+    item += group.count
+    line += Math.ceil(group.count / columns.value)
+    return part
+  })
+})
+const lines = computed(() => parts.value.reduce((sum, part) => sum + Math.ceil(part.count / columns.value), 0))
+const partOf = (line: number) => parts.value.filter((part) => part.line <= line).pop()!
+const startOf = (line: number) => { const part = partOf(line); return part.item + (line - part.line) * columns.value }
+const lineOf = (index: number) => { const part = parts.value.filter((one) => one.item <= index).pop()!; return part.line + Math.floor((index - part.item) / columns.value) }
+/** The group that begins at this line. */
+const beginning = (line: number) => (props.groups ? parts.value.find((part) => part.line === line && part.count) : undefined)
+const HEADING_PX = 32
+const headings = computed(() => (props.groups?.filter((group) => group.label && group.count).length ?? 0) * HEADING_PX)
+function lineItems(line: number): (ExplorerItem | undefined)[] {
+  const part = partOf(line), from = startOf(line), to = Math.min(part.item + part.count, from + columns.value), found = props.found
+  return found ? Array.from({ length: Math.max(0, to - from) }, (_, i) => found.itemAt(from + i)) : props.items.slice(from, to)
+}
 
 const scroller = ref<WindowedScrollerApi | null>(null)
 // Read again after a change: the scroller is told which lines came or went, so the reader's place holds.
@@ -60,111 +105,22 @@ watch(() => props.items, (next, previous) => {
   scroller.value?.replaceRows(first, previous.length - first - last, next.length - first - last)
 }, { flush: 'sync' })
 
-// ── Resting the pointer on an item selects it (Explorer's one-click mode) ──
-const REST_MS = 400
-let resting: ReturnType<typeof setTimeout> | undefined
-const stopResting = () => clearTimeout(resting)
-let last = { x: -1, y: -1 }
-function startResting(path: string, event: MouseEvent) {
-  stopResting()
-  // The rows moved under a pointer that did not.
-  const moved = event.screenX !== last.x || event.screenY !== last.y
-  last = { x: event.screenX, y: event.screenY }
-  if (!moved) return
-  if (from || event.buttons || event.ctrlKey || event.shiftKey) return
-  resting = setTimeout(() => emit('rest', path), REST_MS)
-}
-onBeforeUnmount(stopResting)
-
-// ── A box dragged from an empty place (in details also from the other columns) selects what it covers, as in Explorer ──
-const DRAG_PX = 4
-type Place = { line: number; column: number }
-let from: { place: Place; x: number; y: number; scrollTop: number; add: boolean } | null = null
-let pointer = { x: 0, y: 0 }
-let scrolling: number | undefined
-const boxStyle = ref<Record<string, string> | null>(null)
-const hostWindow = useHostWindow()
-
-/** The line and column under a point: beyond the last ones when it is past them. */
-function placeAt(x: number, y: number): Place {
-  let line = lines.value
-  for (const el of box.value!.querySelectorAll<HTMLElement>('.line')) {
-    if (y < el.getBoundingClientRect().bottom) { line = Number(el.dataset.line); break }
-  }
-  if (props.view === 'details') return { line, column: 0 }
-  const area = box.value!.getBoundingClientRect()
-  const rtl = hostWindow.getComputedStyle(box.value!).direction === 'rtl'
-  return { line, column: Math.floor(((rtl ? area.right - x : x - area.left) - 12) / CELLS[props.view].width) }
-}
-function startBox(event: PointerEvent) {
-  const target = event.target as Element
-  if (event.button !== 0 || event.pointerType === 'touch' || target.closest('.name, .header, input') || !target.closest('.rows')) return
-  if (props.view !== 'details' && target.closest('[data-explorer-item]')) return
-  const viewport = scroller.value?.scrollerElement
-  // The scrollbar is not an empty place.
-  if (!viewport?.contains(target)) return
-  from = { place: placeAt(event.clientX, event.clientY), x: event.clientX, y: event.clientY, scrollTop: viewport.scrollTop, add: event.ctrlKey }
-}
-function drawBox() {
-  const viewport = scroller.value?.scrollerElement
-  if (!from || !viewport) return
-  const area = viewport.getBoundingClientRect()
-  const startY = from.y - (viewport.scrollTop - from.scrollTop)
-  const top = Math.max(area.top, Math.min(startY, pointer.y)), bottom = Math.min(area.bottom, Math.max(startY, pointer.y))
-  const left = Math.max(area.left, Math.min(from.x, pointer.x)), right = Math.min(area.right, Math.max(from.x, pointer.x))
-  boxStyle.value = { top: `${top}px`, left: `${left}px`, width: `${right - left}px`, height: `${Math.max(0, bottom - top)}px` }
-  const to = placeAt(pointer.x, Math.max(area.top, Math.min(area.bottom - 1, pointer.y)))
-  const covered: number[] = []
-  const firstColumn = Math.max(0, Math.min(from.place.column, to.column)), lastColumn = Math.min(columns.value - 1, Math.max(from.place.column, to.column))
-  for (let line = Math.min(from.place.line, to.line); line <= Math.min(lines.value - 1, Math.max(from.place.line, to.line)); line++)
-    for (let column = firstColumn; column <= lastColumn; column++) if (line * columns.value + column < props.items.length) covered.push(line * columns.value + column)
-  emit('box', covered)
-}
-/** Past the top or bottom edge the list scrolls on, the box with it. */
-function scrollOn() {
-  const viewport = scroller.value?.scrollerElement
-  if (!from || !boxStyle.value || !viewport) { scrolling = undefined; return }
-  const area = viewport.getBoundingClientRect()
-  const past = pointer.y < area.top ? pointer.y - area.top : pointer.y > area.bottom ? pointer.y - area.bottom : 0
-  if (past) { viewport.scrollTop += Math.max(-40, Math.min(40, past / 2)); drawBox() }
-  scrolling = hostWindow.requestAnimationFrame(scrollOn)
-}
-useEventListener(hostWindow, 'pointermove', (event: PointerEvent) => {
-  if (!from) return
-  if (!event.buttons) return endBox()
-  pointer = { x: event.clientX, y: event.clientY }
-  if (!boxStyle.value) {
-    if (Math.abs(event.clientX - from.x) < DRAG_PX && Math.abs(event.clientY - from.y) < DRAG_PX) return
-    stopResting()
-    emit('boxStart', from.add)
-    scrolling = hostWindow.requestAnimationFrame(scrollOn)
-  }
-  drawBox()
-})
-function endBox() {
-  const drew = !!boxStyle.value
-  from = null
-  boxStyle.value = null
-  if (scrolling !== undefined) hostWindow.cancelAnimationFrame(scrolling)
-  scrolling = undefined
-  // The click that follows the release is the box's end, not a press on an item.
-  if (drew) hostWindow.addEventListener('click', (event) => event.stopPropagation(), { capture: true, once: true, signal: AbortSignal.timeout(50) })
-}
-useEventListener(hostWindow, ['pointerup', 'pointercancel'], () => { if (from) endBox() })
-onBeforeUnmount(() => { if (from) endBox() })
+watch(() => props.listNumber, () => { const area = scroller.value?.scrollerElement; if (area) { area.scrollTop = 0; area.scrollLeft = 0 } }, { flush: 'post' })
 
 // ── Renaming in place ──
 const field = ref<HTMLInputElement | null>(null)
 /** The name as typed: kept apart from the item, which is read again while its folder changes. */
 const typed = ref('')
-watch(() => props.renaming, (path) => { typed.value = props.items.find((item) => item.path === path)?.name ?? '' }, { flush: 'sync' })
+/** What was found is renamed at the row the keys are on. */
+const renamed = (path: string | null) => (props.found ? props.found.itemAt(props.active) : props.items.find((item) => item.path === path))
+watch(() => props.renaming, (path) => { typed.value = renamed(path)?.name ?? '' }, { flush: 'sync' })
 const setField = (el: unknown) => { field.value = el as HTMLInputElement | null }
 let ended = false
 watch(() => props.renaming, async (path) => {
   if (!path) return
   ended = false
   await nextTick()
-  const item = props.items.find((other) => other.path === path)
+  const item = renamed(path)
   field.value?.focus()
   // The name without its extension, as Explorer selects it.
   const dot = item && !item.isFolder ? item.name.lastIndexOf('.') : -1
@@ -194,53 +150,115 @@ function drop(item: ExplorerItem, event: DragEvent) {
   emit('dropOn', item.path, event)
 }
 
-// The computer's own date and number form, as Explorer shows them.
-const dates = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-const numbers = new Intl.NumberFormat()
-const dateOf = (item: ExplorerItem) => (item.modifiedMs ? dates.format(item.modifiedMs) : '')
-const kbOf = (item: ExplorerItem) => numbers.format(Math.ceil(item.size / 1024))
+// The Hebrew date, as on files elsewhere in the app, with the time; numbers in the computer's own form.
+const times = new Intl.DateTimeFormat('he-IL', { hour: '2-digit', minute: '2-digit' })
+const dateText = (ms: number) => `${formatHebrewDay(ms)}, ${times.format(ms)}`
+const numbers = [0, 1, 2].map((digits) => new Intl.NumberFormat(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits }))
+const dateOf = (item: ExplorerItem) => (item.modifiedMs ? dateText(item.modifiedMs) : '')
+function sizeOf(item: ExplorerItem) {
+  const { value, unit, decimals } = sizeParts(item.size)
+  return t(`fileExplorer.${unit}`, { n: numbers[decimals]!.format(value) })
+}
+
+// ── The columns of the details view: as wide as what is in them, or as the reader dragged them ──
+const CELL_PADDING = 18
+const { width: rowsWidth } = useHostElementSize(computed(() => scroller.value?.scrollerElement ?? null))
+/** Everything is on screen: no scrollbar, and its place goes to the columns. */
+const allFit = computed(() => (sideways.value ? lines.value * CELLS.list.width + 8 <= width.value : props.view === 'content' ? count.value * CONTENT_PX + headings.value <= height.value : props.view === 'details' && (count.value + 1) * ROW_PX + headings.value <= height.value))
+/** The 28th, a long number, of every month of a leap year (5787): the longest dates there are. */
+const LONG_DATES = Array.from({ length: 13 }, (_, month) => new Date(2026, 9, 9 + Math.round(month * 29.53), 22, 58).getTime())
+const typeNames = computed(() => props.found?.typeNames ?? [...new Set(props.items.map((item) => item.typeName))])
+const fitting = computed<SideWidths>(() => {
+  const ruler = hostWindow.document.createElement('canvas').getContext('2d')!
+  ruler.font = `12px ${box.value ? hostWindow.getComputedStyle(box.value).fontFamily : 'sans-serif'}`
+  const widest = (texts: string[], most = Infinity) => Math.min(most, Math.ceil(Math.max(...texts.map((text) => ruler.measureText(text).width))) + CELL_PADDING)
+  return {
+    modified: widest([t('fileExplorer.modified'), ...LONG_DATES.map(dateText)]),
+    type: widest([t('fileExplorer.type'), ...typeNames.value], 260),
+    size: widest([t('fileExplorer.size'), t('fileExplorer.mb', { n: numbers[1]!.format(88.8) }), t('fileExplorer.bytes', { n: 888 })]),
+  }
+})
+const detailsWidth = computed(() => rowsWidth.value || width.value)
+const sideColumns = computed(() => layOutColumns(detailsWidth.value - 2, { ...fitting.value, ...draggedWidths.value }))
+const shownColumns = computed<SortColumn[]>(() => ['name', ...sideColumns.value.map((one) => one.column)])
+const columnsStyle = computed(() => ({ gridTemplateColumns: ['minmax(0, 1fr)', ...sideColumns.value.map((one) => `${one.width}px`)].join(' ') }))
+const has = (column: SortColumn) => shownColumns.value.includes(column)
+
+let edge: { column: SortColumn; x: number; from: typeof sideColumns.value; sign: number } | null = null
+function startEdge(column: SortColumn, event: PointerEvent) {
+  if (event.button !== 0) return
+  edge = { column, x: event.clientX, from: sideColumns.value, sign: hostWindow.getComputedStyle(box.value!).direction === 'rtl' ? -1 : 1 };
+  (event.currentTarget as Element).setPointerCapture(event.pointerId)
+}
+function dragEdge(event: PointerEvent) {
+  if (edge) moving.value = { ...draggedWidths.value, ...moveEdge(detailsWidth.value - 2, edge.from, edge.column, (event.clientX - edge.x) * edge.sign) }
+}
+function endEdge() {
+  edge = null
+  if (moving.value) fileExplorerColumns.value = moving.value
+  moving.value = null
+}
+/** A double click on an edge: the two columns beside it as wide as what is in them. */
+function fitEdge(column: SortColumn) {
+  const next = shownColumns.value[shownColumns.value.indexOf(column) + 1]
+  fileExplorerColumns.value = Object.fromEntries(Object.entries(draggedWidths.value).filter(([one]) => one !== column && one !== next))
+}
 
 defineExpose({
   columns,
-  reveal: (index: number) => scroller.value?.revealIndex(Math.floor(index / columns.value)),
+  sideways,
+  /** The item so many lines on, in the same place of its line (or the last there): a group's last line may be short. */
+  step: (from: number, by: number) => {
+    const line = lineOf(from), to = Math.max(0, Math.min(lines.value - 1, line + by)), part = partOf(to)
+    return to === line ? from : Math.min(part.item + part.count - 1, startOf(to) + from - startOf(line))
+  },
+  reveal: (index: number) => scroller.value?.revealIndex(lineOf(index)),
   /** Items in a screenful, for Page Up / Down. */
-  page: () => Math.max(1, (scroller.value?.scrollerElement?.clientHeight ?? 300) / (props.view === 'details' ? 28 : 100) | 0) * columns.value,
+  page: () => {
+    const area = scroller.value?.scrollerElement
+    if (sideways.value) return Math.max(1, Math.floor((area?.clientWidth ?? 300) / CELLS.list.width)) * columns.value
+    const line = props.view === 'details' || props.view === 'small' ? ROW_PX : props.view === 'content' ? CONTENT_PX : props.view === 'tiles' ? 62 : icon.value + 50
+    return Math.max(1, Math.floor((area?.clientHeight ?? 300) / line)) * columns.value
+  },
 })
 </script>
 
 <template>
-  <div ref="box" class="items" :class="view" @pointerdown="startBox">
-    <div v-if="boxStyle" class="select-box" :style="boxStyle" />
-    <div v-if="view === 'details'" class="columns header">
-      <button v-for="column in SORT_COLUMNS" :key="column" class="heading" :class="column" @click="emit('sort', column)">
+  <div ref="box" class="items" :class="[view, { 'all-fit': allFit && !found, 'bar-unused': allFit && !!found, icons: ['extraLarge', 'large', 'medium'].includes(view) }]">
+    <div v-if="view === 'details'" class="columns header" :style="{ ...columnsStyle, paddingInlineEnd: `${rowsWidth ? Math.max(0, width - rowsWidth) + 1 : 1}px` }">
+      <button v-for="(column, i) in shownColumns" :key="column" class="heading" :class="column" :style="{ zIndex: shownColumns.length - i }" @click="emit('sort', column)">
         <span>{{ $t(`fileExplorer.${column}`) }}</span>
         <component :is="descending ? IconChevronDown16Regular : IconChevronUp16Regular" v-if="sortBy === column" />
+        <i v-if="i < shownColumns.length - 1" class="edge" @pointerdown.stop.prevent="startEdge(column, $event)" @pointermove="dragEdge" @pointerup="endEdge" @pointercancel="endEdge" @click.stop @dblclick.stop="fitEdge(column)" />
       </button>
     </div>
-    <WindowedScroller v-if="width" ref="scroller" :key="`${listKey}|${view}|${columns}`" :count="lines" class="rows">
+    <WindowedScroller v-if="width" ref="scroller" :key="`${listKey}|${view}|${columns}`" :count="lines" :axis="sideways ? 'horizontal' : 'vertical'" thin class="rows">
       <template #row="{ index: line }">
-        <div class="line" :data-line="line">
+        <div v-if="!sideways && beginning(line)?.label" class="group-heading">{{ beginning(line)!.label }}</div>
+        <div class="line" :class="{ 'group-first': sideways && line > 0 && beginning(line) }" :data-line="line">
+          <template v-for="(item, offset) in lineItems(line)" :key="item?.path ?? offset">
+          <!-- Not here yet: its place is kept. -->
+          <div v-if="!item" class="item" :style="view === 'details' ? undefined : cell ? { width: `${cell.width}px` } : undefined">
+            <span class="name"><span :style="{ width: `${icon}px`, height: `${icon}px` }" /><span class="label"><bdi>&nbsp;</bdi><bdi v-if="view === 'tiles' || view === 'content'">&nbsp;</bdi></span></span>
+          </div>
           <div
-            v-for="(item, offset) in lineItems(line)"
-            :key="item.path"
+            v-else
             class="item"
-            :class="{ columns: view === 'details', selected: selected.has(item.path), active: active === line * columns + offset, 'drop-target': over === item.path }"
-            :style="view === 'details' ? undefined : { width: `${CELLS[view].width}px` }"
-            :title="item.name"
+            :class="{ columns: view === 'details', selected: selected.has(item.path), active: active === startOf(line) + offset, 'drop-target': over === item.path, cut: cut?.has(item.path.toLowerCase()) }"
+            :style="view === 'details' ? columnsStyle : cell ? { width: `${cell.width}px` } : undefined"
+            :title="found || groups ? item.path : item.name"
             data-explorer-item
-            :draggable="view !== 'details' && canDrag(item)"
-            @click="renaming === item.path || emit('press', line * columns + offset, $event)"
-            @auxclick.middle="emit('newTab', line * columns + offset)"
-            @contextmenu.prevent.stop="stopResting(); emit('menu', line * columns + offset, $event)"
-            @mouseenter="startResting(item.path, $event)"
-            @mousemove="last = { x: $event.screenX, y: $event.screenY }"
-            @mouseleave="stopResting"
-            @dragstart="stopResting(); emit('dragItem', line * columns + offset, $event)"
+            :draggable="!!cell && canDrag(item)"
+            @click="renaming === item.path || emit('press', startOf(line) + offset, $event)"
+            @dblclick="renaming === item.path || emit('open', startOf(line) + offset)"
+            @auxclick.middle="emit('newTab', startOf(line) + offset)"
+            @contextmenu.prevent.stop="emit('menu', startOf(line) + offset, $event)"
+            @dragstart="emit('dragItem', startOf(line) + offset, $event)"
             @dragover="dragOver(item, $event)"
             @dragleave="over = null"
             @drop="drop(item, $event)"
           >
-            <span class="name" :draggable="view === 'details' && canDrag(item)">
+            <span class="name" :draggable="!cell && canDrag(item)">
               <FileExplorerIcon :path="item.path" :is-folder="item.isFolder" :size="icon" />
               <input
                 v-if="renaming === item.path"
@@ -250,22 +268,24 @@ defineExpose({
                 v-model="typed"
                 spellcheck="false"
                 @click.stop
-                @keydown.stop
+                @keydown="explorerKey($event) || $event.stopPropagation()"
                 @keydown.enter.prevent="endRename(item, true)"
                 @keydown.esc.prevent="endRename(item, false)"
                 @blur="endRename(item, true)"
               />
               <span v-else class="label">
                 <bdi>{{ item.name }}</bdi>
-                <bdi v-if="view === 'tiles'" class="second">{{ item.typeName }}</bdi>
+                <bdi v-if="view === 'tiles' || view === 'content'" class="second">{{ item.typeName }}</bdi>
               </span>
             </span>
+            <span v-if="view === 'content'" class="facts"><bdi>{{ dateOf(item) }}</bdi><bdi v-if="!item.isFolder && item.size >= 0">{{ sizeOf(item) }}</bdi></span>
             <template v-if="view === 'details'">
-              <span class="modified"><bdi>{{ dateOf(item) }}</bdi></span>
-              <span class="type"><bdi>{{ item.typeName }}</bdi></span>
-              <span class="size"><bdi v-if="!item.isFolder" dir="ltr">{{ $t('fileExplorer.kb', { n: kbOf(item) }) }}</bdi></span>
+              <span v-if="has('modified')" class="modified"><bdi>{{ dateOf(item) }}</bdi></span>
+              <span v-if="has('size')" class="size"><bdi v-if="!item.isFolder && item.size >= 0" dir="ltr">{{ sizeOf(item) }}</bdi></span>
+              <span v-if="has('type')" class="type"><bdi>{{ item.typeName }}</bdi></span>
             </template>
           </div>
+          </template>
         </div>
       </template>
     </WindowedScroller>
@@ -274,7 +294,6 @@ defineExpose({
 
 <style scoped>
 .items {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -287,16 +306,18 @@ defineExpose({
 }
 .columns {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) 140px 150px 90px;
   align-items: center;
 }
 .header {
-  height: 28px;
+  height: 24px;
   flex-shrink: 0;
-  padding: 0 12px;
+  box-sizing: border-box;
+  /* As the rows' border. */
+  padding: 0 1px;
   border-bottom: 1px solid var(--border-color);
 }
 .heading {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -308,19 +329,52 @@ defineExpose({
   color: var(--text-secondary);
   border-inline-end: 1px solid var(--border-color);
 }
+/* The list's own edge closes the last one. */
+.heading:last-child {
+  border-inline-end: none;
+}
+/* The order's arrow stands over the name, as in Windows. */
+.heading svg {
+  position: absolute;
+  top: -4px;
+  inset-inline-start: calc(50% - 6px);
+  width: 12px;
+}
+.edge {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-end: -5px;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.all-fit :deep(.windowed-scroller-main-bar) {
+  display: none;
+}
+/* While typing a search the count goes up and down: the bar's place stays, so that the columns do. */
+.bar-unused :deep(.windowed-scroller-main-bar) {
+  visibility: hidden;
+}
 .heading:hover {
   background: var(--hover-bg);
 }
-.select-box {
-  position: fixed;
-  z-index: 2;
-  pointer-events: none;
-  border: 1px solid var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
-}
 .line {
   display: flex;
-  padding: 0 12px;
+  padding: 0 4px;
+}
+.group-heading {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 8px 8px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.line.group-first {
+  border-inline-start: 1px solid var(--border-color);
+}
+.details .line {
+  padding: 0;
 }
 .item {
   min-width: 0;
@@ -340,12 +394,15 @@ defineExpose({
 .item.active {
   border-color: var(--item-selected-border);
 }
+.item.cut > .name {
+  opacity: 0.5;
+}
 .item.drop-target {
   background: var(--accent-bg);
 }
 .details .item {
   flex: 1;
-  height: 28px;
+  height: 24px;
 }
 .details .item > span {
   min-width: 0;
@@ -374,40 +431,75 @@ defineExpose({
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.modified bdi,
+.type bdi {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
 .second,
 .modified,
 .type,
 .size {
   color: var(--text-secondary);
 }
-.size {
-  text-align: end;
+.list .line {
+  flex-direction: column;
+  padding: 0 2px;
 }
-.list .item {
-  height: 26px;
+.list .item,
+.small .item {
+  box-sizing: border-box;
+  height: 24px;
   padding: 0 6px;
 }
-.list .name {
+.items.content .line {
+  padding: 0;
+}
+.items.content .item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  box-sizing: border-box;
+  height: 46px;
+  padding: 0 8px;
+  border-bottom-color: var(--border-color);
+  border-radius: 0;
+}
+.items.content .name {
+  flex: 1;
+}
+.facts {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: flex-end;
+  color: var(--text-secondary);
+}
+.list .name,
+.small .name {
   height: 100%;
 }
 .tiles .item {
   padding: 6px;
 }
-.medium .item,
-.large .item {
+.icons .item {
   padding: 6px;
 }
-.item:is(.medium *, .large *) > .name {
+.icons .item > .name {
   flex-direction: column;
   gap: 4px;
   text-align: center;
 }
-.label:is(.medium *, .large *) {
+.icons .label {
   align-items: stretch;
   width: 100%;
   height: 32px;
 }
-.label:is(.medium *, .large *) bdi {
+.icons .label bdi {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -423,28 +515,10 @@ defineExpose({
   text-align: -webkit-match-parent;
   height: 22px;
   padding: 0 4px;
-  border: 1px solid var(--accent-color);
+  border: 1px solid var(--item-selected-border);
   outline: none;
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 12px;
-}
-/* A narrow place (the side panel) keeps what fits, the name first. */
-@container (max-width: 560px) {
-  .columns {
-    grid-template-columns: minmax(0, 1fr) 130px;
-  }
-  .type,
-  .size {
-    display: none;
-  }
-}
-@container (max-width: 340px) {
-  .columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .modified {
-    display: none;
-  }
 }
 </style>

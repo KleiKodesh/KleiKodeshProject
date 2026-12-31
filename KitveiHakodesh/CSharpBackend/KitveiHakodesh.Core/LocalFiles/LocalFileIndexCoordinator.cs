@@ -437,19 +437,22 @@ public sealed class LocalFileIndexCoordinator : IDisposable
     /// index's ranking; "fileName", "fullPath", "date" newest first, "fileType"), and the FULL
     /// match count. Every match is matched and ordered; only the asked rows are shaped and sent,
     /// so a one-letter query answers as fast as a long one. The ordered matches of the last
-    /// query stay for its next windows (a new query or sort replaces them).
+    /// query stay for its next windows (a new query or sort replaces them). <paramref name="types"/>: only files with these
+    /// extensions (".pdf"); none given = all. <paramref name="folder"/>: only files anywhere under it.
     /// </summary>
-    public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct)
-        => LocateAsync(query, offset, max, sort, ct, keepForWindows: true);
+    public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct, IReadOnlyList<string>? types = null, string? folder = null)
+        => LocateAsync(query, offset, max, sort, ct, keepForWindows: true, types, folder);
 
     // keepForWindows false: a one-shot caller (the quick search) leaves the file page's kept matches alone.
-    private async Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct, bool keepForWindows)
+    private async Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct, bool keepForWindows, IReadOnlyList<string>? types = null, string? folder = null)
     {
         if (string.IsNullOrWhiteSpace(query))
             return new LocateDocumentsResult();
 
         var index = await AcquireIndexAsync(ct);
-        string key = (sort ?? "relevance") + "\n" + query;
+        bool narrowed = types is { Count: > 0 };
+        string key = (sort ?? "relevance") + "\n" + (narrowed ? string.Join(",", types!) : "") + "\n" + folder + "\n" + query;
+        string[]? folders = string.IsNullOrEmpty(folder) ? null : [folder];
         List<PathEntry>? entries = null;
         int total = 0;
         lock (_lastMatchesGate)
@@ -467,13 +470,16 @@ public sealed class LocalFileIndexCoordinator : IDisposable
         {
             // A new relevance search wants its first window only: the index picks the best rows
             // without ordering every match (a bounded heap). A further window orders them all, once.
-            bool firstWindowOnly = offset == 0 && sort is null or "relevance" && max < int.MaxValue;
+            bool firstWindowOnly = offset == 0 && !narrowed && sort is null or "relevance" && max < int.MaxValue;
             List<string> excludedFolders = GetSearchExcludedFolders();
+            // Searched on purpose, from inside it: that exclusion does not count.
+            if (folders != null) excludedFolders = excludedFolders.FindAll(one => !LocalFileIndex.FolderPrefix(folder!).StartsWith(LocalFileIndex.FolderPrefix(one), StringComparison.Ordinal));
             try
             {
                 // Typing more of the last query: search only its few matches (see LocalFileSearchTypingSession),
                 // all of them, and drop the excluded ones after.
-                var candidates = _typingSession.CandidatesFor(index, query);
+                // One folder's search is not of it: the index reads only that folder's files.
+                var candidates = folders != null ? null : _typingSession.CandidatesFor(index, query);
                 if (candidates != null)
                 {
                     entries = index.SearchWithin(query, candidates, int.MaxValue, out total);
@@ -483,12 +489,12 @@ public sealed class LocalFileIndexCoordinator : IDisposable
                 else
                 {
                     // Exclusions inside the query: a first window is full and the total exclusion-free.
-                    entries = index.SearchUnderFolders(query, drive: null, folders: null!, excludedFolders,
+                    entries = index.SearchUnderFolders(query, drive: null, folders!, excludedFolders,
                         firstWindowOnly ? max : int.MaxValue, out total);
                     // A few more matches than the window: take them all, so typing on narrows to them.
-                    if (entries.Count < total && total <= LocalFileSearchTypingSession.MaxCandidates)
+                    if (folders == null && entries.Count < total && total <= LocalFileSearchTypingSession.MaxCandidates)
                         entries = index.SearchUnderFolders(query, drive: null, folders: null!, excludedFolders, int.MaxValue, out total);
-                    if (entries.Count == total) _typingSession.Remember(index, query, entries);
+                    if (folders == null && entries.Count == total) _typingSession.Remember(index, query, entries);
                 }
             }
             finally
@@ -499,9 +505,21 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             // the user-space folders on removable (and other non-shared) drives: their own per-volume indexes, while connected
             if (Volumes.AnyOpen)
             {
-                var onVolumes = Volumes.Search(query, firstWindowOnly ? max : 0, out int volumeTotal);
+                var onVolumes = Volumes.Search(query, firstWindowOnly && folders == null ? max : 0, out int volumeTotal);
+                if (folders != null)
+                {
+                    string under = LocalFileIndex.FolderPrefix(folder!);
+                    onVolumes = onVolumes.FindAll(e => e.Path?.StartsWith(under, StringComparison.OrdinalIgnoreCase) == true);
+                    volumeTotal = onVolumes.Count;
+                }
                 if (onVolumes.Count > 0) entries = MergeRanked(query, entries, onVolumes);
                 total += volumeTotal;
+            }
+            // The index has no field for the type: the matches are gone over, in a list of their own (the typing session keeps the whole one).
+            if (narrowed)
+            {
+                entries = entries.FindAll(e => types!.Any(type => e.Path?.EndsWith(type, StringComparison.OrdinalIgnoreCase) == true));
+                total = entries.Count;
             }
             SortEntries(entries, sort);
             if (keepForWindows && entries.Count == total) lock (_lastMatchesGate)
@@ -626,6 +644,14 @@ public sealed class LocalFileIndexCoordinator : IDisposable
             lock (_useLock) _activeSearches--;
         }
         return LocalFileIndexExcludedFolders.Filter(entries, excludedFolders, ref total);
+    }
+
+    /// <summary>Of these subfolders, the ones that surely hold no file the app opens (<see cref="LocalFileIndex.FoldersWithoutFiles"/>). Waits for the index to open.</summary>
+    public async Task<List<string>> FoldersWithoutFilesAsync(string folder, IReadOnlyList<string> names, CancellationToken ct)
+    {
+        var index = await AcquireIndexAsync(ct);
+        try { return index.FoldersWithoutFiles(folder, names); }
+        finally { lock (_useLock) _activeSearches--; }
     }
 
     /// <summary>

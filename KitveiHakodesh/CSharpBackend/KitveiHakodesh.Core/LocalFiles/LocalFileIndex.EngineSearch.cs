@@ -65,6 +65,15 @@ namespace KitveiHakodesh.Core.LocalFiles
                 finally { _lock.ExitReadLock(); }
             }
 
+            /// <summary>The names whose folder under <paramref name="folder"/> (ends with a separator) no indexed path begins with.</summary>
+            public List<string> WithoutPathsUnder(string folder, List<string> names)
+            {
+                Refresh();
+                _lock.EnterReadLock();
+                try { return names.Where(name => Index.Terms(FLD_PATH, FolderPrefix(folder + name), 1).Length == 0).ToList(); }
+                finally { _lock.ExitReadLock(); }
+            }
+
             public void Dispose() => _lock.Dispose();
         }
 

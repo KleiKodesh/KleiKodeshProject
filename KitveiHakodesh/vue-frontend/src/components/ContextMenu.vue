@@ -108,11 +108,10 @@ const props = defineProps<{
    * icons at the bottom; the others stay listed with their labels.
    */
   pinButtons?: boolean
-  /**
-   * More rows come after the menu opened, about this many px. Nothing already shown moves for them: a menu under the pointer gets them
-   * below, one over it (`opensUp`) above, where the owner puts them; what has no room scrolls.
-   */
-  grows?: number
+  /** At least this wide, in px, where short labels would make a narrow strip of it (without it: the CSS minimum). */
+  minWidth?: number
+  /** The menu keeps inside this element (a dialog's frame) where it has room there; else, and without it, inside the window. */
+  within?: HTMLElement | null
 }>()
 
 const PINNED_BUTTON_PITCH_PX = 25 // SelectionBarButton's 24px + the row's 1px gap
@@ -138,11 +137,10 @@ const visible = ref(false)
 const x = ref(0)
 const y = ref(0)
 const menuRef = ref<HTMLElement>()
-const opensUp = ref(false)
 const menuStyle = computed(() => ({
   left: `${x.value}px`,
-  ...(opensUp.value ? { bottom: `${hostWindow.innerHeight - anchorY}px` } : { top: `${y.value}px` }),
-  ...(props.grows ? { maxHeight: `${opensUp.value ? anchorY - VIEWPORT_MARGIN : hostWindow.innerHeight - y.value - VIEWPORT_MARGIN}px` } : {}),
+  top: `${y.value}px`,
+  ...(props.minWidth ? { minWidth: `${props.minWidth}px` } : {}),
   // The icons widen a menu too narrow for them (140px: the CSS minimum).
   ...(pinned.value.length === 0 ? {} : { minWidth: `${Math.max(140, pinned.value.length * PINNED_BUTTON_PITCH_PX + PINNED_ROW_PADDING_PX)}px` }),
 }))
@@ -220,12 +218,23 @@ const submenuStyle = computed(() => ({
  * forward), else ending at `backFrom` (it extends back), else clamped into the
  * viewport. `preferBack` tries the back side first.
  */
-function placeAlong(forwardFrom: number, backFrom: number, size: number, viewport: number, preferBack = false): number {
-  const max = viewport - VIEWPORT_MARGIN - size
+function placeAlong(forwardFrom: number, backFrom: number, size: number, [start, end]: [number, number], preferBack = false): number {
+  const min = start + VIEWPORT_MARGIN
+  const max = end - VIEWPORT_MARGIN - size
   const forward = forwardFrom <= max ? forwardFrom : null
-  const back = backFrom - size >= VIEWPORT_MARGIN ? backFrom - size : null
+  const back = backFrom - size >= min ? backFrom - size : null
   const chosen = preferBack ? (back ?? forward) : (forward ?? back)
-  return chosen ?? Math.max(VIEWPORT_MARGIN, Math.min(preferBack ? backFrom - size : forwardFrom, max))
+  return chosen ?? Math.max(min, Math.min(preferBack ? backFrom - size : forwardFrom, max))
+}
+
+/** From where to where a menu of this size may lie, on each axis. */
+function roomX(width: number): [number, number] {
+  const box = props.within?.getBoundingClientRect()
+  return box && width + 2 * VIEWPORT_MARGIN <= box.width ? [Math.max(0, box.left), Math.min(hostWindow.innerWidth, box.right)] : [0, hostWindow.innerWidth]
+}
+function roomY(height: number): [number, number] {
+  const box = props.within?.getBoundingClientRect()
+  return box && height + 2 * VIEWPORT_MARGIN <= box.height ? [Math.max(0, box.top), Math.min(hostWindow.innerHeight, box.bottom)] : [0, hostWindow.innerHeight]
 }
 
 // The submenu opens toward inline-start: the left in Hebrew, the right in English.
@@ -249,15 +258,16 @@ let anchorRightEdge: number | undefined
 function leftEdgeFor(width: number): number {
   const rtl = anchorRightEdge !== undefined && menuRef.value != null && hostWindow.getComputedStyle(menuRef.value).direction === 'rtl'
   // clamped, so a button at the window edge does not make placeAlong flip the menu a whole width away
-  return rtl ? Math.max(VIEWPORT_MARGIN, Math.min(anchorRightEdge! - width, hostWindow.innerWidth - VIEWPORT_MARGIN - width)) : anchorX
+  const [start, end] = roomX(width)
+  return rtl ? Math.max(start + VIEWPORT_MARGIN, Math.min(anchorRightEdge! - width, end - VIEWPORT_MARGIN - width)) : anchorX
 }
 async function refit(): Promise<void> {
   await nextTick()
   if (!menuRef.value) return
   const rect = menuRef.value.getBoundingClientRect()
   const left = leftEdgeFor(rect.width)
-  x.value = placeAlong(left, left, rect.width, hostWindow.innerWidth)
-  y.value = placeAlong(anchorY, anchorY, rect.height, hostWindow.innerHeight)
+  x.value = placeAlong(left, left, rect.width, roomX(rect.width))
+  y.value = placeAlong(anchorY, anchorY, rect.height, roomY(rect.height))
 }
 function drillInto(index: number): void {
   const item = rows.value[index] as ContextMenuSubmenuItem
@@ -299,9 +309,9 @@ async function openSubmenu(item: ContextMenuSubmenuItem | ContextMenuComponentIt
   const rowRect = row.getBoundingClientRect()
   const { width, height } = panel.getBoundingClientRect()
   // RTL: prefer the left of the menu, else its right; neither fits → clamped, overlapping the menu.
-  const left = placeAlong(menuRect.right, menuRect.left, width, hostWindow.innerWidth, isRtl())
+  const left = placeAlong(menuRect.right, menuRect.left, width, roomX(width), isRtl())
   // Downward from the row; no room → upward, its bottom on the row's bottom; else clamped.
-  const top = placeAlong(rowRect.top + SUBMENU_TOP_OFFSET, rowRect.bottom - SUBMENU_TOP_OFFSET, height, hostWindow.innerHeight)
+  const top = placeAlong(rowRect.top + SUBMENU_TOP_OFFSET, rowRect.bottom - SUBMENU_TOP_OFFSET, height, roomY(height))
 
   submenuLeftPx.value = left
   submenuTopPx.value = top
@@ -339,7 +349,6 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
   anchorX = clientX
   anchorY = clientY
   anchorRightEdge = anchorRight
-  opensUp.value = false
   x.value = clientX
   y.value = clientY
   visible.value = true
@@ -350,25 +359,10 @@ async function showAtPosition(clientX: number, clientY: number, anchorRight?: nu
     // scrolls only when it is taller than the whole window).
     const rect = menuRef.value.getBoundingClientRect()
     const left = leftEdgeFor(rect.width)
-    if (props.grows) {
-      const below = hostWindow.innerHeight - clientY - VIEWPORT_MARGIN
-      opensUp.value = below < rect.height + props.grows && clientY - VIEWPORT_MARGIN > below
-      x.value = placeAlong(left, left, rect.width, hostWindow.innerWidth)
-      y.value = Math.max(VIEWPORT_MARGIN, Math.min(clientY, hostWindow.innerHeight - VIEWPORT_MARGIN - rect.height))
-      return
-    }
-    x.value = placeAlong(left, dot ? anchorRight! : left, rect.width, hostWindow.innerWidth)
-    y.value = placeAlong(clientY, dot?.bottom ?? clientY, rect.height, hostWindow.innerHeight)
+    x.value = placeAlong(left, dot ? anchorRight! : left, rect.width, roomX(rect.width))
+    y.value = placeAlong(clientY, dot?.bottom ?? clientY, rect.height, roomY(rect.height))
   }
 }
-
-// The rows that came (grows): the ones shown stay where they are.
-watch(() => props.items.length, () => {
-  if (!props.grows || !visible.value || !menuRef.value) return
-  if (opensUp.value) menuRef.value.scrollTop = menuRef.value.scrollHeight
-  const over = menuRef.value.getBoundingClientRect().right + VIEWPORT_MARGIN - hostWindow.innerWidth
-  if (over > 0) x.value = Math.max(VIEWPORT_MARGIN, x.value - over)
-}, { flush: 'post' })
 
 // ── Opened by hover: closes when the pointer leaves ──
 // Long enough to cross from the menu to its submenu.
@@ -472,7 +466,7 @@ function onEscape(event: KeyboardEvent): void {
   else hide()
 }
 
-defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value, opensUp })
+defineExpose({ show, showAtPosition, hide, onEscape, isOpen: () => visible.value })
 </script>
 
 <template>

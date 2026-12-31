@@ -39,12 +39,15 @@ public sealed class LocalFileIndexService : IDisposable
 
     public global::KitveiHakodesh.Core.Common.IndexBuildReason? LastBuildReason => _coordinator.LastBuildReason;
 
-    public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct) =>
-        _coordinator.LocateAsync(query, offset, max, sort, ct);
+    public Task<LocateDocumentsResult> LocateAsync(string query, int offset, int max, string? sort, CancellationToken ct, IReadOnlyList<string>? types = null, string? folder = null) =>
+        _coordinator.LocateAsync(query, offset, max, sort, ct, types, folder);
 
     public Task ReindexAsync(CancellationToken ct) => _coordinator.ReindexAsync(ct);
 
     public void Warmup() => _coordinator.Warmup();
+
+    /// <summary>See <see cref="LocalFileIndexCoordinator.FoldersWithoutFilesAsync"/>.</summary>
+    public Task<List<string>> FoldersWithoutFilesAsync(string folder, IReadOnlyList<string> names, CancellationToken ct) => _coordinator.FoldersWithoutFilesAsync(folder, names, ct);
 
     /// <summary>A crawled local-file index is on disk already.</summary>
     public bool IsBuiltOnDisk => _coordinator.IsBuiltOnDisk;

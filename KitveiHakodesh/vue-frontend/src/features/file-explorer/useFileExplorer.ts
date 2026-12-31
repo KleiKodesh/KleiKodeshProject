@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
-import { explorerList, explorerNearest, explorerPlaces, type ExplorerChanged, type ExplorerEntry, type ExplorerListing } from '@/webview-host/fileExplorerApi'
-import { crumbsOf, joinPath, normalizePath, parentOf, samePath } from './explorerPaths'
+import { explorerList, explorerNearest, explorerPlaces, withoutFolders, type ExplorerChanged, type ExplorerEntry, type ExplorerListing } from '@/webview-host/fileExplorerApi'
+import { crumbsOf, joinPath, normalizePath, parentOf, QUICK_ACCESS, samePath } from './explorerPaths'
 
 const SLOW_MS = 200
 /** "2" before "10", as the list comes. */
@@ -20,7 +20,6 @@ export function useFileExplorer(o: {
 }) {
   const path = ref('')
   const entries = shallowRef<ExplorerItem[]>([])
-  const otherFiles = ref(0)
   const loading = ref(false)
   const error = ref<string | null>(null)
   const history = ref<string[]>([])
@@ -29,15 +28,16 @@ export function useFileExplorer(o: {
 
   async function read(folder: string): Promise<ExplorerListing & { items: ExplorerItem[] }> {
     try {
+      if (folder === QUICK_ACCESS) return { entries: [], items: [] }
       if (!folder) {
-        const drives = await explorerPlaces()
-        return { entries: [], otherFiles: 0, items: drives.map((d) => ({ name: d.name, path: d.path, isFolder: true, size: 0, modifiedMs: 0, typeName: '' })) }
+        const drives = (await explorerPlaces()).filter((place) => place.kind === 'drive')
+        return { entries: [], items: drives.map((d) => ({ name: d.name, path: d.path, isFolder: true, size: 0, modifiedMs: 0, typeName: '' })) }
       }
       const listing = await explorerList(folder)
       return { ...listing, items: listing.entries.map((e) => ({ ...e, path: joinPath(folder, e.name) })) }
     } catch (err) {
       console.error('[file explorer] reading a folder failed', folder, err)
-      return { entries: [], otherFiles: 0, items: [], error: 'unavailable' }
+      return { entries: [], items: [], error: 'unavailable' }
     }
   }
 
@@ -54,9 +54,8 @@ export function useFileExplorer(o: {
     if (mine !== asked) return false
     loading.value = false
     entries.value = listing.items
-    gone.clear()
-    otherFiles.value = listing.otherFiles
     error.value = listing.error ?? null
+    void listing.emptyFolders?.then((empty) => { if (mine === asked) entries.value = withoutFolders(entries.value, empty) })
     if (listing.error) return false
     o.onPath(folder)
     return true
@@ -85,17 +84,14 @@ export function useFileExplorer(o: {
     await open(nearest)
   }
 
-  async function step(by: number): Promise<void> {
-    const target = history.value[at.value + by]
+  async function goTo(index: number): Promise<void> {
+    const target = history.value[index]
     if (target === undefined) return
-    at.value += by
+    at.value = index
     await show(target)
   }
 
-  /** Names taken out of the list since it was read: told of again (a command here, then the watch), they are nothing new. */
-  const gone = new Set<string>()
-
-  /** Puts what changed in `folder` into the list. False: it cannot be told so (another folder, being read, the count of the files not shown): read it. */
+  /** Puts what changed in `folder` into the list. False: it cannot be told so (another folder, or it is being read): read it. */
   function apply(folder: string, changes: ExplorerChanged[]): boolean {
     if (folder !== path.value || loading.value || error.value) return false
     const byName = new Map(changes.map((change) => [change.name.toLowerCase(), change]))
@@ -111,15 +107,13 @@ export function useFileExplorer(o: {
         differs ||= !same
         next.push(same ? item : { ...now, path: item.path })
       } else {
-        if (change.isOther) return false
         differs = true
-        gone.add(item.name.toLowerCase())
         if (now) byName.set(now.name.toLowerCase(), change)
       }
     }
-    for (const { entry, name, cameOrWent, isOther } of byName.values()) {
-      if (!entry) { if (cameOrWent && (isOther || !gone.has(name.toLowerCase()))) return false; continue }
-      gone.delete(name.toLowerCase())
+    for (const { entry, name } of byName.values()) {
+      // Gone, or not shown here (another type, a program's own temporary file): nothing on screen changes.
+      if (!entry) continue
       const item = { ...entry, path: joinPath(folder, entry.name || name) }
       // Between the names before and after it.
       let low = 0, high = next.length
@@ -137,15 +131,15 @@ export function useFileExplorer(o: {
   }
 
   return {
-    apply,
-    path, entries, otherFiles, loading, error,
+    apply, history, at, goTo,
+    path, entries, loading, error,
     crumbs: computed(() => crumbsOf(path.value)),
     canBack: computed(() => at.value > 0),
     canForward: computed(() => at.value < history.value.length - 1),
     canUp: computed(() => !!path.value),
     start, open,
-    back: () => step(-1),
-    forward: () => step(1),
+    back: () => goTo(at.value - 1),
+    forward: () => goTo(at.value + 1),
     up: async () => { if (path.value) await open(parentOf(path.value)) },
     refresh: async () => { await show(path.value) },
   }

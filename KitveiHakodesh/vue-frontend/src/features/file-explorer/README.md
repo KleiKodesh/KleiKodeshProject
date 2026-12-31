@@ -1,22 +1,31 @@
 # file-explorer
 
-Windows' File Explorer inside the app: Explorer's look, the catalog's ways (one click opens, the page returns to the last folder).
-Design: `docs/superpowers/specs/2026-12-30-file-explorer-page-design.md` (repo root). In dev only until it replaces the open-file dialog.
+The app's own open-file dialog, in place of Windows' (in dev only until the user says otherwise; releases keep the Windows dialog).
 
-**FileExplorerPage.vue** - the page: address row, side tree (not in the rail's side panel), details, status line. The page holds the keyboard focus and hands the keys to the list.
-
-**useFileExplorer.ts** - the folder, what is in it, back / forward / up, and the start at the saved folder or its nearest parent. A late answer for a folder already left is dropped. A change in the folder (Core `ExplorerFolderWatch`) comes as the names that changed and only those are put into the list (`apply`); the folder is read whole when they are not known. The last folder is kept on the tab (`explorerPath`) and for new visits (`settingsStore.fileExplorerLastPath`).
+**useFileExplorer.ts** - the folder, what is in it, back / forward / up, and the start at the saved folder or its nearest parent. A late answer for a folder already left is dropped. A change in the folder (Core `ExplorerFolderWatch`) comes as the names that changed and only those are put into the list (`apply`); the folder is read whole when they are not known. The last folder is kept for the next time (`settingsStore.fileExplorerLastPath`).
 
 **explorerPaths.ts** - Windows paths: steps, the folder above, a typed path. `''` is This PC.
 
-**FileExplorerItems.vue** - Explorer's views (details, list, tiles, icons), all on one `WindowedScroller` whose row is a line of items; renaming in place, dragging. **useExplorerItems.ts** - sorting, narrowing to file types, and the selection (by path, so it holds when the folder is read again). One click opens; Ctrl / Shift select; the pointer resting on an item selects it, but not over several chosen by hand (our choice).
+**FileExplorerItems.vue** - Windows' eight views, all on one `WindowedScroller` whose row is a line of items; renaming in place, dragging. **useExplorerItems.ts** - sorting, and what is selected (by path, so it holds when the folder is read again). **useFoundItems.ts** - the search's results in the same views: size and type are read only for the rows drawn. **useCutItems.ts** - the cut files, shown dim: the clipboard itself is asked.
 
-**FileExplorerToolbar.vue** - the command bar with the file search; what does not fit goes into "...". **FileExplorerAddressBar.vue** - the top row. **FileExplorerPreview.vue** - the preview pane: a PDF's first page, or a document's pages (**FileExplorerDocument.vue**: FastDocView's Pages view, fitted to the pane's width, to look at only).
+**FileExplorerDialog.vue**, **openFileDialog.ts** - Windows' rows and bottom bar over the list and the tree, with Organize's commands on a right-click too. It opens in the search field, and is sized by all its edges. A button turns it into a page and back (**FileExplorerPage.vue**, **openFilePage.ts**: in the side panel while that is on screen, without the tree and the preview and with the path in the search field, as the catalog's bar: **FileExplorerPanelBar.vue**, and with quick access under the drives of This PC; else in a tab; no bottom bar there, and one click opens a file, as in the catalog; `settingsStore.fileExplorerAsPage`). One file at a time; a click chooses, a double click or Open opens; a folder opens at one click (Ctrl+click only chooses it); a name may be typed (without its extension too), or a path. `useAppNavigation` asks for it, AppShell draws it in the window that asked. It is not dimmed and moves over the whole window; only the page under it is held.
 
-**useExplorerMenu.ts** - the right-click menu: the page's own lines at once, then the programs' lines from Windows' own menu (Core `ShellContextMenu`), which take from 0.2 s to seconds; they are added where nothing shown moves (`ContextMenu` `grows`). Over 200 chosen files the programs are not asked. Undo and redo: Core `ExplorerHistory`. **explorerDrag.ts** - what is dragged, shared by all explorer pages. Before a delete of a folder that holds files the page does not show, it asks (our addition). Not here yet: dragging to other programs.
+**FileExplorerAddressBar.vue** - the top row. **FileExplorerPreview.vue** - the preview pane: a PDF's first page, or a document's pages (**FileExplorerDocument.vue**: FastDocView's Pages view, fitted to the pane's width, to look at only).
 
-**FileExplorerTree.vue**, **useFolderTree.ts** - the folders the reader opens files from most (`stores/frequentFoldersStore`, as the home page's tiles) and the drives as one flat list of rows on `WindowedScroller`; a folder is read when it unfolds.
+Undo and redo: Core `ExplorerHistory`. **explorerDrag.ts** - what is dragged onto a folder. Before a delete of a folder that holds files the dialog does not show, it asks (our addition). Not here: dragging to other programs.
+
+**FileExplorerTree.vue**, **useFolderTree.ts** - Desktop, Downloads and Documents, the folders the reader opens files from most (`stores/frequentFoldersStore`, as the home page's tiles) and the drives as one flat list of rows on `WindowedScroller`; a folder is read when it unfolds.
 
 **useFileIcons.ts**, **FileExplorerIcon.vue** - the computer's own icons, each asked once and kept in memory; the app's icon until it arrives, or when Windows gives none. **CopiedIcon.vue** - an app icon in a list's rows, parsed once and copied.
 
+Folders with no file the app opens anywhere under them are left out, by the file-search index (service op `foldersWithoutFiles`, Core `LocalFileIndex.EmptyFolders.cs`, which says when it is sure enough); a folder shows without waiting for an index that is still opening, and drops them when it answers.
+
 The data comes from `webview-host/fileExplorerApi.ts`: the app itself, not the installed service, which has neither the user's mapped drives nor their access rights (C#: Core `LocalFiles/Explorer/`, Lib `FileExplorerHandler`; in dev the service).
+
+**Quick access** (`QUICK_ACCESS`, the tree's first row) - a page as Windows 11's Home: the folders at hand (**useQuickFolders.ts**: Desktop, Downloads, Documents, the most used, the pinned) and the files opened last in the app (**useRecentFiles.ts**).
+
+**Search** - the whole computer, or the open folder only (`settingsStore.fileExplorerSearchFolder`; the index reads that folder alone). A result can be renamed and deleted: the index learns of it moments later, so `useFoundItems` puts the row right itself.
+
+**Keys** - **explorerKeys.ts**: those the app has a use for too are the explorer's while the focus is in it. The tree has its own (Tab to it). Place, size, columns and order are kept in `settingsStore`.
+
+Small ones: **fileTypes.ts** - the kinds of files and how a size is written; **columnWidths.ts** - the details view's columns; **useFolderWatch.ts** - the open folder's changes; **reportFailure.ts** - a command that failed.

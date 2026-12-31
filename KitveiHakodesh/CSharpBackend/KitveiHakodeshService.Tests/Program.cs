@@ -80,7 +80,6 @@ for (int i = 0; i < args.Length; i++)
         case "--toratemet-realcheck": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.RealCheck();
         case "--shell-menu-selftest": return KitveiHakodeshService.Tests.ShellContextMenuCheck.Run() == 0 ? 0 : 1;
         case "--explorer-listing-selftest": return KitveiHakodeshService.Tests.ExplorerListingCheck.Run() == 0 ? 0 : 1;
-        case "--shell-menu-print": return KitveiHakodeshService.Tests.ShellContextMenuCheck.Print(args[++i]);
         case "--toratemet-selftest": return KitveiHakodeshService.Tests.ToratEmetNamesCheck.Run() == 0 ? 0 : 1;
         case "--line-phrase-selftest": return KitveiHakodeshService.Tests.LinePhraseMatchCheck.Run(args[++i]) == 0 ? 0 : 1;
         case "--semantic-catalog-parity": return KitveiHakodeshService.Tests.SemanticCatalogParityCheck.Run(i + 1 < args.Length ? args[++i] : KitveiHakodeshService.Tests.SemanticCatalogParityCheck.DefaultCases) == 0 ? 0 : 1;

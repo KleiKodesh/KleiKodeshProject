@@ -14,6 +14,7 @@ public sealed class ExplorerEntry
     public long Size { get; set; }
     /// <summary>Last modified, Unix milliseconds.</summary>
     public long ModifiedMs { get; set; }
+    public long CreatedMs { get; set; }
     public string TypeName { get; set; } = "";
 }
 
@@ -32,8 +33,6 @@ public sealed class ExplorerChanged
 public sealed class ExplorerListing
 {
     public List<ExplorerEntry> Entries { get; set; } = new();
-    /// <summary>Files in the folder the app cannot open: counted, not listed.</summary>
-    public int OtherFiles { get; set; }
     /// <summary>"notFound", "noAccess", "unavailable" (the drive does not answer), or null.</summary>
     public string? Error { get; set; }
 }
@@ -61,9 +60,7 @@ public static unsafe class ExplorerFolderListing
             }
             foreach (var entry in directory.EnumerateFileSystemInfos())
             {
-                var shown = Shown(entry, out bool isOther);
-                if (shown != null) result.Entries.Add(shown);
-                else if (isOther) result.OtherFiles++;
+                if (Shown(entry, out _) is { } shown) result.Entries.Add(shown);
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException) { result.Error = "noAccess"; }
@@ -83,9 +80,9 @@ public static unsafe class ExplorerFolderListing
         if (entry is FileInfo file)
         {
             if (!Opens(file)) { isOther = true; return null; }
-            return new ExplorerEntry { Name = file.Name, Size = file.Length, ModifiedMs = Ms(file), TypeName = ShellFileInfo.TypeName(file.Extension, false) };
+            return new ExplorerEntry { Name = file.Name, Size = file.Length, ModifiedMs = Ms(file.LastWriteTimeUtc), CreatedMs = Ms(file.CreationTimeUtc), TypeName = ShellFileInfo.TypeName(file.Extension, false) };
         }
-        return IsLeftOut(entry.FullName) ? null : new ExplorerEntry { Name = entry.Name, IsFolder = true, ModifiedMs = Ms(entry), TypeName = ShellFileInfo.TypeName("", true) };
+        return IsLeftOut(entry.FullName) ? null : new ExplorerEntry { Name = entry.Name, IsFolder = true, ModifiedMs = Ms(entry.LastWriteTimeUtc), CreatedMs = Ms(entry.CreationTimeUtc), TypeName = ShellFileInfo.TypeName("", true) };
     }
 
     /// <summary>These names in the folder as they are now: only they are read.</summary>
@@ -99,15 +96,18 @@ public static unsafe class ExplorerFolderListing
             {
                 string path = Path.Combine(folder, name);
                 FileSystemInfo entry = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+                // A path from the file index is in small letters: the name is asked as it is on the disk.
+                if (entry.Exists && Path.IsPathRooted(name) && Path.GetDirectoryName(path) is { } parent)
+                    entry = new DirectoryInfo(parent).EnumerateFileSystemInfos(entry.Name).FirstOrDefault(e => e.Name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) ?? entry;
                 if (entry.Exists) { changed.Entry = Shown(entry, out bool isOther); changed.IsOther = isOther; }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // gone, or going, while it is read
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }   // gone, or going, while it is read; or no name at all (net48 throws)
             now.Add(changed);
         }
         return now;
     }
 
-    private static long Ms(FileSystemInfo entry) => new DateTimeOffset(entry.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+    private static long Ms(DateTime utc) => new DateTimeOffset(utc).ToUnixTimeMilliseconds();
 
     /// <summary>An .xml is told apart by reading it - not one that is only in the cloud: reading would download it.</summary>
     private static bool Opens(FileInfo file)

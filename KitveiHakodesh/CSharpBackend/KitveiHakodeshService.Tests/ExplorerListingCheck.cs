@@ -1,3 +1,4 @@
+using KitveiHakodesh.Core.LocalFiles;
 using KitveiHakodesh.Core.LocalFiles.Explorer;
 
 namespace KitveiHakodeshService.Tests;
@@ -12,6 +13,38 @@ internal static class ExplorerListingCheck
         if (!ok) _failures++;
     }
 
+    /// <summary>An index of the test's own, told that the drive was read whole.</summary>
+    private static void FoldersWithoutFiles(string dir)
+    {
+        string tree = Path.Combine(dir, "tree"), indexDir = Path.Combine(dir, "index");
+        char drive = tree[0];
+        string[] names = { "docs", "deep", "none", "none & more", "new", "Temp" };
+        foreach (string name in names) Directory.CreateDirectory(Path.Combine(tree, name));
+        string direct = Path.Combine(tree, "Docs", "a.pdf"), below = Path.Combine(tree, "deep", "x", "b.docx");
+        var old = DateTime.UtcNow.AddDays(-3);
+        foreach (string name in names.Where(n => n != "new")) { Directory.SetCreationTimeUtc(Path.Combine(tree, name), old); Directory.SetLastWriteTimeUtc(Path.Combine(tree, name), old); }
+        Directory.CreateDirectory(indexDir);
+        LocalFileIndexMftCrawler.TestDrives = () => new List<DriveInfo> { new(drive.ToString()) };
+        try
+        {
+            using var index = new LocalFileIndex(indexDir);
+            index.AddOrUpdate(direct);
+            index.AddOrUpdate(below);
+            Check(index.FoldersWithoutFiles(tree, names).Count == 0, "a drive not read whole yet: no folder is judged");
+            LocalFileIndex.SaveWalkState(indexDir, drive, new LocalFileIndex.DriveWalkState { LastCompletedUtcTicks = DateTime.UtcNow.Ticks });
+            Check(index.FoldersWithoutFiles(tree, names).SequenceEqual(new[] { "none", "none & more" }), "folders without files are named; not one with a file below it, a new one, or one the crawl does not enter");
+            Check(index.FoldersWithoutFiles(Path.Combine(tree, "Temp"), new[] { "none" }).Count == 0, "inside a folder the crawl does not enter: nothing is judged");
+            index.Remove(direct);
+            Check(index.FoldersWithoutFiles(tree, names).Contains("docs"), "its last file gone from the index: without files");
+        }
+        finally { LocalFileIndexMftCrawler.TestDrives = null; }
+
+        Check(!LocalFileIndex.IsLinkOrCloud(tree), "an ordinary folder is no link");
+        string oneDrive = Environment.GetEnvironmentVariable("OneDrive") ?? "";
+        if (Directory.Exists(oneDrive)) Check(LocalFileIndex.IsLinkOrCloud(oneDrive), "OneDrive's folder is seen as one, though Windows disguises it");
+        else Console.WriteLine("  SKIP OneDrive's folder (none here)");
+    }
+
     public static int Run()
     {
         _failures = 0;
@@ -24,8 +57,9 @@ internal static class ExplorerListingCheck
 
         var listing = ExplorerFolderListing.List(dir);
         Check(listing.Entries.Select(e => e.Name).SequenceEqual(new[] { "folder2", "folder10", "a.pdf", "b.pdf", Hebrew }), "folders first, natural order, exact names, hidden left out");
-        Check(listing.OtherFiles == 2, "two unsupported files are counted, not listed");
-        Check(listing.Entries.All(e => e.TypeName.Length > 0 && e.ModifiedMs > 0) && listing.Entries[2].Size == 1, "type, date and size");
+        Check(listing.Entries.All(e => e.TypeName.Length > 0 && e.ModifiedMs > 0 && e.CreatedMs > 0) && listing.Entries[2].Size == 1, "type, date and size");
+        File.WriteAllText(Path.Combine(dir, "folder2", "Real Name.TXT"), "x");
+        Check(ExplorerFolderListing.Now("", [new(Path.Combine(dir, "folder2", "real name.txt"), true)])[0].Entry?.Name == "Real Name.TXT", "a path of the index, in small letters: the name as it is on the disk");
 
         Check(ExplorerFolderListing.IsLeftOut(Environment.GetFolderPath(Environment.SpecialFolder.Windows)), "Windows left out");
         Check(ExplorerFolderListing.IsLeftOut(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + "\\"), "Program Files left out");
@@ -42,7 +76,10 @@ internal static class ExplorerListingCheck
         Check(ExplorerFolderListing.NearestExisting(unused + "x") == "", "no drive: This PC");
 
         var places = ExplorerOperations.ListPlaces().GetAwaiter().GetResult();
-        Check(places.Select(p => p.Path).SequenceEqual(DriveInfo.GetDrives().Select(d => d.Name)) && places.All(p => p.Name.Length > 0), "the drives, each with a name");
+        Check(places.Where(p => p.Kind == "drive").Select(p => p.Path).SequenceEqual(DriveInfo.GetDrives().Select(d => d.Name)) && places.All(p => p.Name.Length > 0), "the drives, each with a name");
+        Check(places.Any(p => p.Kind == "folder" && p.Path == documents) && places.Where(p => p.Kind == "folder").All(p => Directory.Exists(p.Path)), "Documents and the other folders of the user");
+
+        FoldersWithoutFiles(Path.Combine(dir, "filter"));
 
         (string Key, string? Png) Icon(string path, bool folder, int size) => ExplorerOperations.Icon(path, folder, size).GetAwaiter().GetResult();
         if (ShellFileInfo.OpensInOurApp(".pdf")) Check(Icon(Path.Combine(dir, "a.pdf"), false, 16).Png == null, "pdf opens in this app: the page's own icon");
@@ -73,8 +110,6 @@ internal static class ExplorerListingCheck
         Check(Do("holdsOther", dir, paths: In("new")).Text == "no", "a folder with nothing hidden from the page");
         Directory.CreateDirectory(In("new", "deep")); File.WriteAllText(In("new", "deep", "x.mp3"), "x");
         Check(Do("holdsOther", dir, paths: In("new")).Text == "yes", "a file the page does not show, deep inside");
-        var menu = Do("menuOpen", dir, paths: In("a.pdf"));
-        Check(menu.MenuId > 0 && menu.Items.Any(i => i.Verb == "copy"), "menu for the page");
         Check(Do("verb", dir, "link", paths: In("a.pdf")).Ok && Directory.GetFiles(dir, "*.lnk").Length == 1, "a command by its name");
         Check(Do("verb", dir, "no such", paths: In("a.pdf")).Text == "noCommand", "an unknown command says so");
 
@@ -104,7 +139,13 @@ internal static class ExplorerListingCheck
         {
             Undone("copy and paste", () => { Do("verb", dir, "copy", paths: In("u1.txt")); Do("paste", elsewhere); });
             Undone("cut and paste", () => { Do("verb", dir, "cut", paths: In("u1.txt")); Do("paste", elsewhere); });
-            Check(Do("paste", elsewhere).Text == "nothing", "cut files are pasted once");
+            Do("verb", dir, "cut", paths: In("u1.txt"));
+            Check(Do("cutPaths", dir).Text!.EndsWith("\\u1.txt", StringComparison.OrdinalIgnoreCase), "a cut file is told");
+            Do("verb", dir, "copy", paths: In("u1.txt"));
+            Check(Do("cutPaths", dir).Text == "", "a copied file is not a cut one");
+            Do("verb", dir, "cut", paths: In("u1.txt")); Do("paste", elsewhere);
+            Check(Do("cutPaths", dir).Text == "", "a pasted file is no longer a cut one");
+            Check(Do("paste", elsewhere).Text == "nothing", "cut files are pasted once"); Do("undo", "", flag: true);
         }
         else Console.WriteLine("  SKIP paste (CI only)");
         {
@@ -125,7 +166,7 @@ internal static class ExplorerListingCheck
         // A drive letter that does not exist: the refusal comes before Windows is asked anything.
         Check(Refused(() => Do("rename", "", "x", paths: unused)), "a drive is not a file to rename");
         File.WriteAllText(In("elsewhere", "u1.txt"), "another");
-        Check(Refused(() => Do("verb", elsewhere, "properties", paths: new[] { In("u1.txt"), In("u2.txt") })), "files of another folder are refused, not taken for this one's of the same name");
+        Check(Refused(() => Do("verb", elsewhere, "properties", paths: new[] { In("u1.txt"), In("u2.txt") })), "a command on several files is refused, not run on the first");
         var held = Task.Run(() => Do("watch", In("elsewhere"), id: Do("watch", In("elsewhere")).Version));
         Thread.Sleep(300);
         Check(Do("rename", dir, "moved", paths: In("elsewhere")).Ok && Directory.Exists(In("moved")), "a folder the page watches can be renamed");

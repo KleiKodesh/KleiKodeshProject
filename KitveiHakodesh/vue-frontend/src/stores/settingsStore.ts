@@ -1,7 +1,7 @@
 import type { DtSearchOptions } from '@/features/hebrewbooks/dtSearchQuery'
 import type { AllWords } from '@/features/full-text-search/queryWordSyntax'
 import { defineStore } from 'pinia'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import { lsGet, lsHas, lsSet, lsDelete, lsKeys } from '@/utils/persistence'
 import { announceSharedChange, onSharedChange } from '@/webview-host/sharedData'
@@ -128,6 +128,11 @@ const KEYS = {
   SETTINGS_FILE_EXPLORER_TREE_OPEN: 'fileExplorer.treeOpen',
   SETTINGS_FILE_EXPLORER_VIEW: 'fileExplorer.view',
   SETTINGS_FILE_EXPLORER_PREVIEW_OPEN: 'fileExplorer.previewOpen',
+  SETTINGS_FILE_EXPLORER_AS_PAGE: 'fileExplorer.asPage',
+  SETTINGS_FILE_EXPLORER_PLACE: 'fileExplorer.place',
+  SETTINGS_FILE_EXPLORER_COLUMNS: 'fileExplorer.columns',
+  SETTINGS_FILE_EXPLORER_SORT: 'fileExplorer.sort',
+  SETTINGS_FILE_EXPLORER_SEARCH_FOLDER: 'fileExplorer.searchFolder',
   SETTINGS_HOME_VIEW: 'home.view',
   SETTINGS_WEBSITES_VIEW: 'websites.view',
   SETTINGS_PDF_FILTERS: 'pdf.pageFilters',
@@ -189,7 +194,7 @@ export interface ReaderSearchSettings {
 export type KeepScreenOnMode = 'off' | 'always' | 'reading' | 'fullscreen'
 export type KeepScreenOnUnit = 'minutes' | 'hours'
 /** The file explorer page's views, Explorer's own. */
-export type FileExplorerView = 'details' | 'list' | 'tiles' | 'medium' | 'large'
+export type FileExplorerView = 'extraLarge' | 'large' | 'medium' | 'small' | 'list' | 'details' | 'tiles' | 'content'
 export type NewTabPage = 'homepage' | 'openfile' | 'hebrewbooks' | 'search'
 /**
  * How the book's lines are laid out: a block per line, or flowing on as one
@@ -627,6 +632,15 @@ export const useSettingsStore = defineStore('settings', () => {
   const fileExplorerTreeOpen = ref(true)
   const fileExplorerView = ref<FileExplorerView>(DEFAULTS.fileExplorerView)
   const fileExplorerPreviewOpen = ref(false)
+  /** Choosing a file to open: in a page of its own, not in a dialog over the open one. */
+  const fileExplorerAsPage = ref(false)
+  /** The open-file dialog's place and size as the reader left it; null = the middle, at its first size. */
+  const fileExplorerPlace = shallowRef<{ left: number; top: number; width: number; height: number } | null>(null)
+  /** The widths the reader gave the columns of its list. */
+  const fileExplorerColumns = shallowRef<{ modified?: number; type?: number; size?: number }>({})
+  const fileExplorerSort = shallowRef<{ by: 'name' | 'modified' | 'created' | 'type' | 'size'; descending: boolean }>({ by: 'name', descending: false })
+  /** Its search looks in the open folder only, not in the whole computer. */
+  const fileExplorerSearchFolder = ref(false)
   /** Which layout the home page renders its suggestion cards in. */
   const homeView = ref<HomeView>(DEFAULTS.homeView)
   const websitesView = ref<HomeView>(DEFAULTS.websitesView)
@@ -940,6 +954,11 @@ export const useSettingsStore = defineStore('settings', () => {
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN), fileExplorerTreeOpen)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_VIEW), fileExplorerView)
     loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN), fileExplorerPreviewOpen)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_AS_PAGE), fileExplorerAsPage)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_PLACE), fileExplorerPlace)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_COLUMNS), fileExplorerColumns)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_SORT), fileExplorerSort)
+    loadSetting(inWorkspace(KEYS.SETTINGS_FILE_EXPLORER_SEARCH_FOLDER), fileExplorerSearchFolder)
     const storedHomeView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_HOME_VIEW))
     if (storedHomeView === 'list' || storedHomeView === 'cards' || storedHomeView === 'tiles') homeView.value = storedHomeView
     const storedWebsitesView = lsGet<HomeView>(workspaceDisplayKey(KEYS.SETTINGS_WEBSITES_VIEW))
@@ -1067,6 +1086,11 @@ export const useSettingsStore = defineStore('settings', () => {
   persistInWorkspace(fileExplorerTreeOpen, KEYS.SETTINGS_FILE_EXPLORER_TREE_OPEN)
   persistInWorkspace(fileExplorerView, KEYS.SETTINGS_FILE_EXPLORER_VIEW)
   persistInWorkspace(fileExplorerPreviewOpen, KEYS.SETTINGS_FILE_EXPLORER_PREVIEW_OPEN)
+  persistInWorkspace(fileExplorerAsPage, KEYS.SETTINGS_FILE_EXPLORER_AS_PAGE)
+  persistInWorkspace(fileExplorerPlace, KEYS.SETTINGS_FILE_EXPLORER_PLACE)
+  persistInWorkspace(fileExplorerColumns, KEYS.SETTINGS_FILE_EXPLORER_COLUMNS)
+  persistInWorkspace(fileExplorerSort, KEYS.SETTINGS_FILE_EXPLORER_SORT)
+  persistInWorkspace(fileExplorerSearchFolder, KEYS.SETTINGS_FILE_EXPLORER_SEARCH_FOLDER)
   persistInWorkspace(homeView, KEYS.SETTINGS_HOME_VIEW)
   persistInWorkspace(websitesView, KEYS.SETTINGS_WEBSITES_VIEW)
 
@@ -1305,6 +1329,11 @@ export const useSettingsStore = defineStore('settings', () => {
     fileExplorerTreeOpen.value = true
     fileExplorerView.value = DEFAULTS.fileExplorerView
     fileExplorerPreviewOpen.value = false
+    fileExplorerAsPage.value = false
+    fileExplorerPlace.value = null
+    fileExplorerColumns.value = {}
+    fileExplorerSort.value = { by: 'name', descending: false }
+    fileExplorerSearchFolder.value = false
     homeView.value = DEFAULTS.homeView
     websitesView.value = DEFAULTS.websitesView
     applyCSSVariables()
@@ -1371,6 +1400,11 @@ export const useSettingsStore = defineStore('settings', () => {
     fileExplorerTreeOpen,
     fileExplorerView,
     fileExplorerPreviewOpen,
+    fileExplorerAsPage,
+    fileExplorerPlace,
+    fileExplorerColumns,
+    fileExplorerSort,
+    fileExplorerSearchFolder,
     homeView,
     websitesView,
     init, toggleWordLinkMarkers, toggleWordLinkMarkersForBook,

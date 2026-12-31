@@ -1,4 +1,12 @@
+import { t } from '@/i18n'
+
 // Windows paths as the file explorer shows them. '' is This PC.
+
+/** Windows' own name for it, to run a command on a drive. */
+export const THIS_PC = '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}'
+
+/** The quick access page: the folders at hand and the files opened last, as Windows 11's Home. No folder of the disk. */
+export const QUICK_ACCESS = '::quick-access'
 
 export function joinPath(folder: string, name: string): string {
   return folder.endsWith('\\') ? folder + name : `${folder}\\${name}`
@@ -15,6 +23,7 @@ export function normalizePath(text: string): string {
 /** The path's steps from its drive (or network share) down, each with its own path. */
 export function crumbsOf(path: string): { name: string; path: string }[] {
   if (!path) return []
+  if (path === QUICK_ACCESS) return [{ name: t('fileExplorer.quickAccess'), path }]
   const root = /^\\\\[^\\]+\\[^\\]+/.exec(path)?.[0] ?? /^[a-z]:\\/i.exec(path)?.[0]
   if (!root) return [{ name: path, path }]
   const crumbs = [{ name: root.startsWith('\\\\') ? root : root.slice(0, 2), path: root }]
