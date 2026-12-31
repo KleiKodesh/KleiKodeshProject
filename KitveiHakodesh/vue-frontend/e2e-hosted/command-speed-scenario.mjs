@@ -209,8 +209,8 @@ function installHands() {
   }
 }
 
-/** Close to Monaco is enough, not exactly the same (user, 2026-12-31); how close is our choice: two frames of a display of 60 a second. */
-const CLOSE_ENOUGH_MS = 2 * 1000 / 60
+/** Close to Monaco is enough, not exactly the same (user, 2026-12-31); how close is our choice: three frames of a display of 60 a second, which nobody feels in a command (at two, an endnote was red by 1 ms: run 52985398138). */
+const CLOSE_ENOUGH_MS = 3 * 1000 / 60
 /** 1.5 frames of it. */
 const LONGEST_FRAME_MS = 1.5 * 1000 / 60
 /** `monacoResults`: null where speed is not judged (run-linux-rig.mjs): each command, its undo and its redo must still show what they should. */

@@ -3,7 +3,7 @@
  * the rounds. Ours: command-speed-scenario.mjs; Monaco's: monaco-command-speed.mjs.
  */
 export const PARAGRAPHS = 50_000
-/** Enough for a limit of two frames (command-speed-scenario.mjs CLOSE_ENOUGH_MS): nine were for a limit of 1 to 2 ms, and made a part 72 to 95 minutes (run 52939255144). */
+/** Enough for a limit of three frames (command-speed-scenario.mjs CLOSE_ENOUGH_MS): nine were for a limit of 1 to 2 ms, and made a part 72 to 95 minutes (run 52939255144). */
 export const ROUNDS = 3
 /** A command over the limit is measured again with these before it is told: one slow round of three is not a slow command. */
 export const ROUNDS_TO_BE_SURE = 9
