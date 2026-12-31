@@ -295,6 +295,7 @@ internal static class RemovableDriveChecks
 
             // 5. FTS without catalog (notes is only in the FTS) and catalog without FTS (docs is only in the catalog)
             RunFts(indexes, a, aliasA, mountX, mountY).GetAwaiter().GetResult();
+            RunNestedFts(root).GetAwaiter().GetResult();
         }
         finally
         {
@@ -332,6 +333,58 @@ internal static class RemovableDriveChecks
             if (status.Indexes.Count > 0 && status.Indexes.All(i => i.Phase is "ready" or "failed" && i.LastPassUtcMs > 0)) return;
             await Task.Delay(100);
         }
+    }
+
+    /// <summary>An indexed folder inside another: every file is in ONE of the two indexes, whichever was added first.</summary>
+    private static async Task RunNestedFts(string root)
+    {
+        string outer = Path.Combine(root, "nested"), inner = Path.Combine(outer, "inner");
+        Directory.CreateDirectory(inner);
+        foreach (string file in new[] { Path.Combine(inner, "one.txt"), Path.Combine(inner, "two.txt"), Path.Combine(outer, "three.txt") }) File.WriteAllText(file, "deltaword");
+        string? before = UserSpaceFolderIndexPaths.TestIndexesRoot;
+        string both = Path.Combine(root, "fts-nested"), alone = Path.Combine(root, "fts-inner");
+        async Task Expect(UserSpaceFolderIndexes fts, string expected, string what)
+        {
+            string now = "";
+            for (int i = 0; i < 100; i++)
+            {
+                now = string.Join(" ", (await fts.StatusAsync()).Indexes.OrderBy(x => x.Folder.Length).Select(x => $"{Path.GetFileName(x.Folder)}={x.Documents}{(x.Phase == "ready" ? "" : "...")}"));
+                if (now == expected) break;
+                await Task.Delay(100);
+            }
+            Check(now == expected, $"FTS nested: {what} ({now})");
+        }
+        try
+        {
+            UserSpaceFolderIndexPaths.TestIndexesRoot = both;
+            using (var fts = new UserSpaceFolderIndexes())
+            {
+                fts.Start();
+                await fts.AddFolderAsync(inner);
+                await Expect(fts, "inner=2", "the inner folder indexed");
+                await fts.AddFolderAsync(outer);
+                await Expect(fts, "nested=1 inner=2", "the outer one leaves the inner one's files out");
+                await fts.RemoveFolderAsync(inner);
+                await Expect(fts, "nested=3", "the inner index removed: the outer one takes its files in");
+                Check(!(await fts.AddFolderAsync(inner)).Created, "FTS nested: inside an indexed folder no second index is made");
+            }
+            // an outer index that already holds the inner one's files (made before it left them out) lets them go
+            UserSpaceFolderIndexPaths.TestIndexesRoot = alone;
+            using (var fts = new UserSpaceFolderIndexes())
+            {
+                fts.Start();
+                await fts.AddFolderAsync(inner);
+                await Expect(fts, "inner=2", "the inner folder indexed alone");
+            }
+            foreach (string directory in Directory.GetDirectories(alone)) Directory.Move(directory, Path.Combine(both, Path.GetFileName(directory)));
+            UserSpaceFolderIndexPaths.TestIndexesRoot = both;
+            using (var fts = new UserSpaceFolderIndexes())
+            {
+                fts.Start();
+                await Expect(fts, "nested=1 inner=2", "files held twice are dropped from the outer one");
+            }
+        }
+        finally { UserSpaceFolderIndexPaths.TestIndexesRoot = before; }
     }
 
     private static async Task RunFts(LocalVolumeFileIndexes indexes, LocalVolume a, string aliasA, string mountX, string mountY)

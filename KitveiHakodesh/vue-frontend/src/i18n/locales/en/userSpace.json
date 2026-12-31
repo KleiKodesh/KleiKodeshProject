@@ -75,6 +75,7 @@
     "add": "Add a folder to the index",
     "browse": "Pick a folder on the computer",
     "empty": "No indexed folders yet. An indexed folder is searched at once, without reading its files.",
+    "sameIndexed": "The folder you picked already has an index: {folder}",
     "alreadyIndexed": "This folder is already inside an indexed folder: {folder}",
     "addFailed": "Could not add {folder} to the index",
     "remove": "Remove the folder's index",

@@ -30,7 +30,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
     private readonly List<UserSpaceFolderIndexEntry> _entries = new();
     /// <summary>Index directories that could not be opened: shown as failed, removable.</summary>
     private readonly List<(string Folder, string Directory, string Location, string Error)> _unopenable = new();
-    /// <summary>Entries of a running reset (under <see cref="_gate"/>): out of <see cref="_entries"/> for a moment, but an outer
+    /// <summary>Entries of a running reset or move (under <see cref="_gate"/>): out of <see cref="_entries"/> for a moment, but an outer
     /// folder's pass still leaves their folders out.</summary>
     private List<UserSpaceFolderIndexEntry> _resetting = new();
     private readonly SemaphoreSlim _membershipGate = new(1, 1);
@@ -400,6 +400,7 @@ public sealed class UserSpaceFolderIndexes : IDisposable
                     if (broken < 0) return new UserSpaceFolderIndexRemoveResult();
                     string brokenDirectory = _unopenable[broken].Directory;
                     _unopenable.RemoveAt(broken);
+                    RelistAround(real);
                     return new UserSpaceFolderIndexRemoveResult { Removed = true, Directory = brokenDirectory, DeleteError = DeleteDirectoryReporting(brokenDirectory) };
                 }
                 _entries.Remove(entry);
@@ -407,18 +408,26 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             await CloseEntryAsync(entry).ConfigureAwait(false);
             string error = DeleteDirectoryReporting(entry.Directory);
 
-            IReadOnlyList<LocalVolume> outerVolumes = LocalVolumeWatcher.Volumes;
-            foreach (UserSpaceFolderIndexEntry outer in Entries().Where(e => IsInside(entry.Folder, e, outerVolumes)))
-            {
-                // its next pass lists the whole folder (the removed folder's files are not in it yet); not set here: a pass of it
-                // running now would overwrite the marker when it ends
-                Interlocked.Exchange(ref outer.RelistRequested, 1);
-                QueuePass(outer);
-            }
+            RelistAround(entry.Folder);
             NotifyStatus();
             return new UserSpaceFolderIndexRemoveResult { Removed = true, Directory = entry.Directory, DeleteError = error };
         }
         finally { _membershipGate.Release(); }
+    }
+
+    /// <summary>The indexes around a folder whose own index was removed list their whole folder again: its files are not in them yet.</summary>
+    private void RelistAround(string folder)
+    {
+        IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
+        foreach (UserSpaceFolderIndexEntry outer in Entries().Where(e => IsInside(folder, e, volumes))) Relist(outer);
+    }
+
+    /// <summary>The index's next pass lists its whole folder. Its marker is not cleared here: a pass of it running now would overwrite
+    /// that when it ends.</summary>
+    private void Relist(UserSpaceFolderIndexEntry entry)
+    {
+        Interlocked.Exchange(ref entry.RelistRequested, 1);
+        QueuePass(entry);
     }
 
     /// <summary>Stops an entry already taken out of the list: its pass is cancelled and waited for, no search reads it, and its
@@ -471,8 +480,11 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             IReadOnlyList<LocalVolume> volumes = LocalVolumeWatcher.Volumes;
             List<UserSpaceFolderIndexEntry> moving;
             lock (_gate)
+            {
                 moving = _entries.Where(e => UserSpaceFolderIndexLocations.Of(e.Meta) == location
                                              && !UserSpaceFolderIndexLocations.SamePath(Path.GetDirectoryName(e.Directory)!, root)).ToList();
+                _resetting = moving;   // a pass of an outer folder meanwhile still leaves their files out
+            }
             foreach (UserSpaceFolderIndexEntry entry in moving)
             {
                 lock (_gate) _entries.Remove(entry);
@@ -508,7 +520,11 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             UserSpaceFolderIndexLocations.ForgetEmptyPreviousFolders();
             NotifyStatus();
         }
-        finally { _membershipGate.Release(); }
+        finally
+        {
+            lock (_gate) _resetting = new();
+            _membershipGate.Release();
+        }
         UserSpaceFolderIndexLocationResult result = Location(location);
         result.MoveError = string.Join("\n", errors);
         return result;
@@ -689,11 +705,13 @@ public sealed class UserSpaceFolderIndexes : IDisposable
             // indexes inside this one, in this one's form (an index of the other kind on the same drive included)
             List<UserSpaceFolderIndexEntry> listed;
             lock (_gate) listed = _entries.Concat(_resetting).Distinct().ToList();
-            List<string> inner = listed.Where(e => e != entry && Holds(e.Folder, entry, passVolumes) && !string.Equals(FormOf(e.Folder, entry, passVolumes), entry.Folder, StringComparison.OrdinalIgnoreCase))
-                .Select(e => FormOf(e.Folder, entry, passVolumes)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            List<UserSpaceFolderIndexEntry> innerEntries = listed.Where(e => e != entry && IsInside(e.Folder, entry, passVolumes) && !string.Equals(FormOf(e.Folder, entry, passVolumes), entry.Folder, StringComparison.OrdinalIgnoreCase)).ToList();
+            List<string> inner = innerEntries.Select(e => FormOf(e.Folder, entry, passVolumes)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             using UserSpaceFolderIndexPdfText.PassHold hold = _pdfText.HoldForPass(entry);
             UserSpaceFolderIndexPass.Run(entry, inner, NotifyStatus, path => _pdfText.Queue(entry, path), token.Token,
-                stillThere: () => IsReachable(entry));
+                stillThere: () => IsReachable(entry),
+                // while this one took their files in, the inner ones may have missed changes: they look through their folders once
+                givesUpFiles: () => { foreach (UserSpaceFolderIndexEntry e in innerEntries.Where(e => !e.IsRemoved)) Relist(e); });
             _pdfText.QueueWaiting(entry);   // before "ready": IsBusy never reads a moment with neither the pass nor its PDFs
             lock (entry.State) entry.State.Phase = "ready";
         }

@@ -39,18 +39,11 @@ describe('removing a catalog folder', () => {
 })
 
 describe('the search filter lists', () => {
-  const shown = (roots: (string | undefined)[], indexed: string[]) => filterRootsOf(roots, (r) => r, indexed)
-  it('every computer folder, indexed or not, no categories', () => {
-    expect(shown(['D:\\Books', undefined, 'D:\\Notes'], ['D:\\Notes'])).toEqual(['D:\\Books', 'D:\\Notes'])
-  })
-  it('a folder inside another listed one is no row of its own', () => {
-    expect(shown(['D:\\Books\\A', 'D:\\Books'], ['D:\\Books'])).toEqual(['D:\\Books'])
-  })
-  it('an indexed folder inside one without an index keeps its own row; one without an index does not', () => {
-    expect(shown(['D:\\Books', 'D:\\Books\\A'], ['D:\\Books\\A'])).toEqual(['D:\\Books', 'D:\\Books\\A'])
-    expect(shown(['D:\\Books', 'D:\\Books\\A'], [])).toEqual(['D:\\Books'])
+  const shown = (roots: (string | undefined)[]) => filterRootsOf(roots, (r) => r)
+  it('every folder of the catalog, one inside another too', () => {
+    expect(shown(['D:\\Books\\A', undefined, 'D:\\Books', 'D:\\Notes'])).toEqual(['D:\\Books\\A', 'D:\\Books', 'D:\\Notes'])
   })
   it('the same folder twice is listed once', () => {
-    expect(shown(['D:\\A', 'd:\\a\\'], ['D:\\A'])).toEqual(['D:\\A'])
+    expect(shown(['D:\\A', 'd:\\a\\'])).toEqual(['D:\\A'])
   })
 })

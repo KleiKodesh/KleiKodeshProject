@@ -36,7 +36,8 @@ steps, `useFolderTextSearch.runSteps` runs them. A computer folder goes through 
 service is asked once for all indexed folders, since it keeps only four searches open, and the page divides the hits: `chunkByStep`); a catalog folder through the
 library's own index, looking only in its books (`catalogFolderSearch.ts`, `ftsSearchStream`), so it needs no index of its own. "Best
 match" sorts inside each folder: the scores of the two engines cannot be compared. A folder's results show once: one inside
-another stands in the outer folder's place, unless it has an index and the outer one has none (then it is a row of its own).
+another folder of the search is a row and a part of its own, and the outer one leaves its files out. The two boxes still act as nested ones: the
+outer box checks and unchecks the inner folder too, and counts it (`innerRowsOf`, `withInnerRows`; user, 2026-12-31).
 
 In the scope, the filter and the kept results a catalog book is a path, `catalog:\<category ids>\b<book id>` (`catalogPaths.ts`), so
 every rule for files holds for books. Catalog paths never reach the service's disk search. A catalog hit is held as its line and book

@@ -33,18 +33,15 @@ export function indexesUnusedWithout(removed: string, otherRootPaths: readonly s
 }
 
 /**
- * The catalog folders the search filter lists: every computer folder, with an index or without. One inside another listed folder
- * is reached through it, so it is no row of its own (unchecking it there really leaves it out of the search) - unless it has an
- * index and the one around it has none: that one starts unchecked, and must not take the indexed folder out of the search.
+ * The catalog folders the search filter lists: every one the user added is a top row, also one inside another (user, 2026-12-31);
+ * the page ties the two boxes together (`innerRowsOf`). The same folder twice is listed once.
  */
-export function filterRootsOf<T>(roots: readonly T[], pathOf: (root: T) => string | undefined, indexedFolders: readonly string[]): T[] {
-  const isIndexed = (path: string) => indexedFolders.some((f) => isSameOrUnder(path, f))
-  const shown: { root: T; path: string }[] = []
-  for (const root of roots) {
+export function filterRootsOf<T>(roots: readonly T[], pathOf: (root: T) => string | undefined): T[] {
+  const paths: string[] = []
+  return roots.filter((root) => {
     const path = pathOf(root)
-    if (path && !shown.some((s) => isSamePath(s.path, path))) shown.push({ root, path })
-  }
-  return shown
-    .filter((s) => !shown.some((o) => o !== s && isSameOrUnder(s.path, o.path) && (isIndexed(o.path) || !isIndexed(s.path))))
-    .map((s) => s.root)
+    if (!path || paths.some((p) => isSamePath(p, path))) return false
+    paths.push(path)
+    return true
+  })
 }

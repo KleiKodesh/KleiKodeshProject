@@ -8,7 +8,7 @@ const w = vi.hoisted(() => ({
   roots: null as any, indexes: null as any, restored: null as any,
   tree: {} as Record<string, string[]>,
   local: new Map<string, any>(), view: new Map<string, any>(),
-  panel: null as any, starts: [] as { folders: string[]; skipped: string[] }[], bar: null as any,
+  panel: null as any, picked: null as string | null, starts: [] as { folders: string[]; skipped: string[] }[], bar: null as any,
 }))
 const none = vi.hoisted(() => () => ({ default: { render: () => null } }))
 vi.mock('@/components/ConfirmDialog.vue', none)
@@ -49,7 +49,7 @@ vi.mock('@/webview-host/seforimApi', () => ({
 }))
 vi.mock('@/features/full-text-search/bookHitDestination', () => ({ bookHitDestination: async () => null }))
 vi.mock('@/webview-host/bridge', () => ({
-  navigatesDestinationsInPlace: false, pickFolder: async () => null, userSpaceSearch: async () => ({ hits: [] }),
+  navigatesDestinationsInPlace: false, pickFolder: async () => w.picked, userSpaceSearch: async () => ({ hits: [] }),
   listLocalFolder: async (path: string) => { const folders = w.tree[path] ?? []; return { folders, folderTitles: folders.map(() => ''), files: ['a.txt'], fileTitles: [''], fileDates: [0] } },
 }))
 vi.mock('@/stores/userSpaceStore', async () => {
@@ -87,7 +87,7 @@ vi.mock('./useFolderTextSearch', async () => {
 })
 
 import Page from './UserSpaceSearchPage.vue'
-import { categoryCheckStates } from '@/features/full-text-search/fullTextSearchFilterTree'
+import { categoryCheckStates, withInnerRows } from '@/features/full-text-search/fullTextSearchFilterTree'
 import { scopeIncludes } from './folderSearchScope'
 
 const built = (folder: string) => ({ folder, lastPassUtcMs: 1 })
@@ -116,7 +116,7 @@ function node(name: string): CategoryNode {
 /** Each row's box: x checked, - partial, '' unchecked. */
 function boxes(): Record<string, string> {
   const p = w.panel
-  const s = categoryCheckStates(p.nodes, new Set(), p['checked-file-paths'], p['unchecked-folder-ids'], p['partial-folder-ids'])
+  const s = withInnerRows(categoryCheckStates(p.nodes, new Set(), p['checked-file-paths'], p['unchecked-folder-ids'], p['partial-folder-ids']), p['inner-rows'])
   return Object.fromEntries(rows().map((n) => [n.title, s.get(n.id)!.checked ? 'x' : s.get(n.id)!.indet ? '-' : '']))
 }
 const toggle = async (name: string, on: boolean) => { w.panel.onToggleCategory(node(name), on); await wait() }
@@ -193,40 +193,96 @@ describe('an indexed folder inside one without an index', () => {
 
   it('stays searched when the outer one is opened and closed', async () => {
     await setUp([O, I], [built(I)])
-    expect(boxes()).toEqual({ [O]: '', [I]: 'x' })
+    expect(boxes()).toEqual({ [O]: '-', [I]: 'x' })
     await expand(O)
     await expand('X')
-    expect(boxes()).toEqual({ [O]: '', [I]: 'x' })
+    expect(boxes()).toEqual({ [O]: '-', [I]: 'x' })
     let scope = await searched()
     expect(scope.folders).toEqual([I])
     expect(scopeIncludes(scope, `${I}\\a.txt`)).toBe(true)
     await collapse(O)
-    expect(boxes()).toEqual({ [O]: '', [I]: 'x' })
+    expect(boxes()).toEqual({ [O]: '-', [I]: 'x' })
     scope = await searched()
     expect(scopeIncludes(scope, `${I}\\a.txt`)).toBe(true)
     expect(scopeIncludes(scope, `${O}\\a.txt`)).toBe(false)
   })
 
-  it('stays searched when the outer one is checked and the folder between is not; unchecked itself, it is not', async () => {
+  // catches: the two boxes going separate ways while the outer folder has no built index
+  it('goes with the outer one\'s box, and with that of a folder between them', async () => {
     await setUp([O, I], [built(I)])
+    const included = async () => { const scope = await searched(); return [`${O}\\a.txt`, `${O}\\X\\a.txt`, `${I}\\a.txt`].map((p) => scopeIncludes(scope, p)) }
     await toggle(O, true)
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
+    await toggle(O, false)
+    expect(boxes()).toEqual({ [O]: '', [I]: '' })
+    await toggle(O, true)
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
+    expect(await included()).toEqual([true, true, true])
     await expand(O)
     await toggle('X', false)
-    const scope = await searched()
-    expect([`${O}\\a.txt`, `${O}\\X\\a.txt`, `${I}\\a.txt`].map((p) => scopeIncludes(scope, p))).toEqual([true, false, true])
+    expect(boxes()).toEqual({ [O]: '-', [I]: '' })
+    expect(await included()).toEqual([true, false, false])
+  })
+
+  // catches: the inner folder's row vanishing, or its box coming loose, once the outer one has its index
+  it('stays a row of its own when both are indexed, the boxes still tied', async () => {
+    await setUp([O, I], [built(O), built(I)])
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
     await toggle(I, false)
-    const without = await searched()
-    expect(scopeIncludes(without, `${I}\\a.txt`)).toBe(false)
+    expect(boxes()).toEqual({ [O]: '-', [I]: '' })
+    await saved()
+    close()
+    await setUp([O, I], [built(O), built(I)])
+    expect(boxes()).toEqual({ [O]: '-', [I]: '' })
+    await toggle(O, true)
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
+    await toggle(O, false)
+    expect(boxes()).toEqual({ [O]: '', [I]: '' })
+  })
+
+  // catches: closing the picked folder unchecking the row inside it
+  it('stays checked when the folder picked with the folder button is opened and closed', async () => {
+    await setUp([O, I], [built(O), built(I)])
+    w.picked = O
+    await w.bar.onFolderSearch('')
+    await wait()
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
+    await expand(O)
+    await expand('X')
+    await collapse(O)
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
+  })
+
+  // catches: an inner folder that uses the outer one's index staying unchecked once that is built
+  it('without an index of its own is checked with the outer one, once that is built', async () => {
+    await setUp([O, I], [])
+    w.indexes.value = [built(O)]
+    await wait()
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
+  })
+
+  // catches: the outer box still reading "all" or "none" when the inner one says otherwise
+  it('shows in the outer one\'s box, opened or not', async () => {
+    await setUp([O, I], [built(I)])
+    await toggle(O, true)
+    await toggle(I, false)
+    expect(boxes()).toEqual({ [O]: '-', [I]: '' })
+    const scope = await searched()
+    expect([`${O}\\a.txt`, `${I}\\a.txt`].map((p) => scopeIncludes(scope, p))).toEqual([true, false])
+    await expand(O)
+    expect(boxes()).toEqual({ [O]: '-', [I]: '' })
+    await toggle(I, true)
+    expect(boxes()).toEqual({ [O]: 'x', [I]: 'x' })
   })
 
   it('is checked when its index is built after the outer one was opened', async () => {
     await setUp([O, I], [])
-    expect(boxes()).toEqual({ [O]: '' })
+    expect(boxes()).toEqual({ [O]: '', [I]: '' })
     await expand(O)
     await collapse(O)
     w.indexes.value = [built(I)]
     await wait()
-    expect(boxes()).toEqual({ [O]: '', [I]: 'x' })
+    expect(boxes()).toEqual({ [O]: '-', [I]: 'x' })
   })
 
   it('unchecked by the user, stays left out when the outer one gets its index', async () => {
@@ -234,7 +290,7 @@ describe('an indexed folder inside one without an index', () => {
     await toggle(I, false)
     w.indexes.value = [built(I), built(O)]
     await wait()
-    expect(rows().map((r) => r.title)).toEqual([O])
+    expect(boxes()).toEqual({ [O]: '-', [I]: '' })
     const scope = await searched()
     expect([`${O}\\a.txt`, `${I}\\a.txt`].map((p) => scopeIncludes(scope, p))).toEqual([true, false])
   })
