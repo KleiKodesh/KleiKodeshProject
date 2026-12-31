@@ -2191,6 +2191,13 @@ export function useFastDocViewEditor(options: {
     return place
   }
 
+  /** The same now, for a key pressed before the `selectionchange` that would do it: an arrow past the last letter stops in the section's mark. */
+  function caretOffMarkup(): void {
+    const selection = hostWindow.getSelection(), node = selection?.isCollapsed && !compositionStart ? selection.anchorNode : null
+    const row = node && host.value?.contains(node) ? elementOfNode(node)?.closest<HTMLElement>(BLOCK_ROW) : null
+    if (row && kindAt(rowBlock(row)) === 'other') caretOutOfBodyMarkup({ block: rowBlock(row), offset: 0 })
+  }
+
   /**
    * A caret in a list label goes to the item's start: the browser's Home (and a click on the label) puts it inside the
    * label, which is locked - no key reaches the text from there, not even an arrow. True when it was moved.
@@ -5136,6 +5143,25 @@ export function useFastDocViewEditor(options: {
     ;(cut ? cutCaptured({ ...captured, writing }) : copyCaptured(captured, writing)).catch((error) => console.error('[FastDocView] copying the selection failed', error))
   }
 
+  /**
+   * A move from a selection whose ends may not be drawn (VS Code cursorMoveOperations.ts): Left / Right end at its start or its end (moveLeft, moveRight), by the direction of the text on screen;
+   * Up goes from its start and Down from its end (moveUp, moveDown), the others from the caret. Not the browser's move: it goes by what is drawn, on a page also by the paragraphs hidden there.
+   */
+  function moveFromVirtual({ start, end, isBackward }: VirtualSelection, move: NonNullable<ReturnType<typeof caretMoveOf>>): void {
+    const root = host.value?.querySelector<HTMLElement>(ROOT_SELECTOR), { direction, granularity } = move
+    const isStep = granularity === 'character', moves = caretMoves
+    const isToEnd = isStep ? (direction === 'right') !== (!!root && isRtlAt(root, root.querySelector(PARAGRAPH_SELECTOR) ?? root)) : granularity === 'line' ? direction === 'forward' : !isBackward
+    const edge = isToEnd ? end : start
+    if (typeof edge === 'string') caretToDocumentEdge(edge === 'documentEnd', moves).catch((error) => console.error('[FastDocView] moving the caret to the document edge failed', error))
+    else {
+      virtual = null
+      modelCaret = placeOnly(edge)
+      modelCaretMoves = moves
+      caretSoon(edge)
+    }
+    if (!isStep) queue({ type: 'action', data: null, action: () => moveInTurn(move, moves) })
+  }
+
   /** Ctrl+Home / Ctrl+End: the caret to the document's start or end (landed there: the rows are windowed). */
   async function caretToDocumentEdge(toEnd: boolean, moves: number): Promise<void> {
     awaitingCaret++      // keys typed from the key on wait for the caret at the edge
@@ -5507,6 +5533,7 @@ export function useFastDocViewEditor(options: {
     }
     if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()
     caretOutOfLabel(!NAVIGATION_KEYS.has(event.key))      // (a key may come before the last move's selectionchange ran)
+    if (!NAVIGATION_KEYS.has(event.key)) caretOffMarkup()      // (so too)
     // the keys that move the caret or the selection, or edit without a beforeinput (typing counts in onBeforeInput): Ctrl+S,
     // Ctrl+C, Escape or a modifier alone leave a selection waiting to be put back after a format
     if (NAVIGATION_KEYS.has(event.key) || event.key === 'Tab'
@@ -5524,6 +5551,13 @@ export function useFastDocViewEditor(options: {
     }
     if (NAVIGATION_KEYS.has(event.key)) userMovedCaret()      // the user moves the caret: the drawing's is the caret
     const control = event.ctrlKey || event.metaKey
+    const fromVirtual = virtual && !event.shiftKey && !event.altKey ? caretMoveOf(event) : null
+    if (fromVirtual) {
+      event.preventDefault()
+      event.stopPropagation()
+      moveFromVirtual(virtual!, fromVirtual)
+      return
+    }
     if (virtual && NAVIGATION_KEYS.has(event.key) && !(control && event.shiftKey && (event.key === 'Home' || event.key === 'End'))) virtual = null
     // by the key's place, not its letter: a Hebrew layout types other letters on these keys
     if (control && !event.altKey && (event.code === 'KeyZ' || event.code === 'KeyY')) {
