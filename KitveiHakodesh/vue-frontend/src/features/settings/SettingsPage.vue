@@ -410,17 +410,10 @@ function clearSearch() {
 .nav-side-panel .side-nav-wrap :deep(.settings-side-nav) {
   background: var(--bg-primary);
 }
-/* There the search bar spans the whole panel, above the nav rail and the page, with the padding and
-   height of the other pages' bars (TopSearchBar, AppNavSidePanel): it leaves the scrolling body
-   (nothing between it and .settings-page is positioned) and the page keeps its 42px free. */
-.nav-side-panel .settings-page {
-  box-sizing: border-box;
-  padding-top: 42px;
-}
+/* There the search bar fills the width beside the nav rail (which reaches the top), with the
+   padding and height of the other pages' bars (TopSearchBar, AppNavSidePanel). */
 .nav-side-panel .pane-toolbar {
-  position: absolute;
-  inset: 0 0 auto;
-  margin: 0;
+  margin-top: 0;
   padding: 8px 6px 6px;
 }
 .nav-side-panel .search-box {
