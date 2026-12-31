@@ -10,7 +10,9 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import readline from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { BREAK_NOTEBOOK, checkBreakKeys } from './break-checks.mjs'
 import { NESTED_NOTEBOOK, checkNestedKeys } from './nested-checks.mjs'
 import { checksOf, notebookChecks } from './notebook-parts.mjs'
@@ -173,6 +175,36 @@ export const lacking = (runs, wanted) => runs.map(({ text, rPr }) => [text, rPr,
   .filter(([, , names]) => names.length).map(([text, rPr, names]) => `the run "${text}" lacks ${names.join(', ')}: <w:rPr>${rPr}</w:rPr>`).join('; ')
 /** A toggle property on (<w:b/>, <w:b w:val="1|true|on"/>) - exact element name, so <w:bidi/> or <w:ind> never count. */
 const toggleOn = (rPr, name) => new RegExp(`<w:${name}(?:\\s+w:val="(?:1|true|on)")?\\s*/>`).test(rPr)
+
+/**
+ * Another window to leave the app's for (`take`: it has the focus then, and says how that went; `leave`: it is gone); null: none can be had here. On Linux another page of the browser. On Windows a page of WebView2 is no
+ * window on the screen and takes nothing from the app's: another program's own is (other-window.ps1), on the CI runner only, whose screen is nobody's.
+ */
+async function otherWindow(page) {
+  if (process.platform !== 'win32') {
+    const other = await page.context().newPage().catch(() => null)
+    return other && { take: async () => { await other.bringToFront(); return '' }, leave: () => other.close() }
+  }
+  if (!process.env.CI) return null
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'other-window.ps1')
+  const program = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let errors = ''
+  program.stderr.on('data', (data) => { errors += data })
+  const ended = new Promise((resolve) => { program.on('exit', resolve); program.on('error', (error) => { errors += error; resolve() }) })
+  const lines = readline.createInterface({ input: program.stdout })[Symbol.asyncIterator]()
+  const said = async (what, ms) => {
+    let limit
+    const line = await Promise.race([lines.next(), new Promise((resolve) => { limit = setTimeout(() => resolve({ value: `nothing in ${ms} ms` }), ms) })])
+    clearTimeout(limit)
+    if (!line.value?.startsWith(what)) { program.kill(); throw new Error(`the other window says "${line.value}", not "${what}": ${errors.slice(0, 400)}`) }
+    return line.value
+  }
+  await said('ready', 60_000)
+  return {
+    take: async () => { program.stdin.write('take\n'); return `; the other window: ${await said('there', 5_000)}` },
+    leave: async () => { program.stdin.end(); await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 5_000))]); program.kill() },
+  }
+}
 
 /** `part`: only the checks of that part (notebook-parts.mjs), in a notebook of their own; null: all of them, one after the other. */
 export async function runNotebookChecks({ page, check: runCheck, waitFor, root, consoleErrors, log, serviceErrors, part: asked = null }) {
@@ -883,7 +915,7 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
     await settle()
     await dispatchPaste(BOTH_SETS.letters, text2)
     await pasteDone('two sets')
-    const cdp = await page.context().newCDPSession(page).catch(() => null), other = cdp && await page.context().newPage().catch(() => null)
+    const cdp = await page.context().newCDPSession(page).catch(() => null), other = cdp && await otherWindow(page)
     if (other) {
       await page.bringToFront()
       await wholeLine()
@@ -895,11 +927,13 @@ export async function runNotebookChecks({ page, check: runCheck, waitFor, root, 
       try {
         await page.keyboard.press('Control+c')
         await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false })
-        await other.bringToFront()
-        if (await page.evaluate(() => document.hasFocus())) throw new Error('the window still has the focus')
+        const how = await other.take()
+        // (told to the page a moment after the system has done it; the clipboard's answer is 1.5 s away)
+        for (let i = 0; i < 20 && await page.evaluate(() => document.hasFocus()); i++) await page.waitForTimeout(25)
+        if (await page.evaluate(() => document.hasFocus())) throw new Error(`the window still has the focus${how}`)
         await page.waitForTimeout(2_500)
       } finally {
-        await other.close()
+        await other.leave()
         await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
         await page.bringToFront()
         await page.evaluate(() => { window.ClipboardItem = window.__realClipboardItem })
