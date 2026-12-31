@@ -187,14 +187,22 @@ export async function runJustifiedBreak({ page, check, waitFor, root, log }) {
           await page.mouse.click(box.x, box.y)
         } else await page.keyboard.press(way.split(' ')[0])
         await page.waitForTimeout(60)
+        // drawn at the key, before the service has the edit
+        await page.evaluate((block) => {
+          window.__fdvEditGate = new Promise((go) => { window.__rigAnswer = go })
+          window.__rigFirst = null
+          addEventListener('keydown', () => requestAnimationFrame(() => { window.__rigFirst = window.__rigText(block) }), { capture: true, once: true })
+        }, block)
         await page.keyboard.type('X')
+        await page.waitForTimeout(40)
+        const first = await page.evaluate(() => { window.__fdvEditGate = undefined; window.__rigAnswer(); return window.__rigFirst })
         await idle()
         await page.waitForTimeout(80)
         const shown = await page.evaluate((block) => {
           const texts = [...window.__rigRow(block).querySelectorAll('*')].flatMap((one) => [...one.childNodes]).filter((one) => one.nodeType === 3 && /[a-zX]/.test(one.data))
-          return { text: window.__rigText(block), sizes: [...new Set(texts.map((one) => getComputedStyle(one.parentElement).fontSize))] }
+          return { text: window.__rigText(block), isStretched: texts.at(-1)?.parentElement.closest('.justified-lines') != null, sizes: [...new Set(texts.map((one) => getComputedStyle(one.parentElement).fontSize))] }
         }, block)
-        if (shown.text !== text + 'X' || shown.sizes.length !== 1) wrong.push({ block, isPages, way, shown })
+        if (first !== text + 'X' || shown.text !== text + 'X' || shown.isStretched || shown.sizes.length !== 1) wrong.push({ block, isPages, way, first, shown })
         for (let tries = 0; tries < 4 && await page.evaluate((block) => window.__rigText(block), block) !== text; tries++) { await page.keyboard.press('Control+z'); await idle(); await page.waitForTimeout(80) }
         const back = readBody((await saveAndReadDocx(page, waitFor, file)).documentXml)
         if (!back.every((one, i) => i >= PARAGRAPHS.length || one.text === textOf(i))) throw new Error(`not undone: ${JSON.stringify([block, way, back.map((one) => one.text)])}`)

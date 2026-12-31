@@ -202,6 +202,38 @@ describe('one fetch of a place at a time', () => {
   const SPLIT = [{ kind: 'paragraph', html: 'a' }, { kind: 'paragraph', html: 'b' }]
   const inPlace = (block: number): Edit => ({ kind: 'blocks', first: block, oldLast: block, newLast: block })
 
+  it('the blocks an edit\'s reply brought drawn are shown and not asked for; those it did not bring are', async () => {
+    const file = fileOf(300, { blocks: 3, edit: 3 })
+    const { view, scope, settled } = await viewOf(file.api, { start: 100, end: 140 })
+    await until(settled())
+    const holder = await acquireSharedOpen(file.api, 'C:/x.docx', 'other')
+    file.forget()
+    const asksOf = (from: number, to: number) => file.asked.filter(({ first, count }) => first <= to && first + count > from)
+    /** The view's ask after the change has begun (the watch runs with the next flush), and is over. */
+    const shown = async () => { await vi.advanceTimersByTimeAsync(1); await until(settled()) }
+    const drawnNow = (version: number, blocks: number[]) => ({ version, blockCount: file.texts.length, blocks: blocks.map((index) => ({ index, kind: 'paragraph', html: file.drawn(index), notes: [] })) })
+    // a format of two paragraphs, both brought
+    let version = await until(file.edit(() => { file.texts[110] = 'bold 110'; file.texts[111] = 'bold 111' }))
+    holder.noteContentChanged({ kind: 'blocks', version, first: 110, oldLast: 111, newLast: 111, drawn: drawnNow(version, [110, 111]) })
+    expect(view.blockAt(110)?.html).toBe('bold 110')
+    await shown()
+    expect(asksOf(110, 111)).toEqual([])
+    // a paragraph more: the rows after it only move
+    version = await until(file.edit(() => { file.texts.splice(111, 1, 'one', 'two') }))
+    holder.noteContentChanged({ kind: 'blocks', version, first: 111, oldLast: 111, newLast: 112, drawn: drawnNow(version, [111, 112]) })
+    await shown()
+    expect([111, 112, 113].map((index) => view.blockAt(index)?.html)).toEqual(['one', 'two', 'p112'])
+    expect(asksOf(111, 112)).toEqual([])
+    // one of two brought: the other is asked for
+    file.forget()
+    version = await until(file.edit(() => { file.texts[120] = 'a'; file.texts[121] = 'b' }))
+    holder.noteContentChanged({ kind: 'blocks', version, first: 120, oldLast: 121, newLast: 121, drawn: drawnNow(version, [120]) })
+    await shown()
+    expect([view.blockAt(120)?.html, view.blockAt(121)?.html]).toEqual(['a', 'b'])
+    expect(asksOf(121, 121).length).toBe(1)
+    scope.stop()
+  })
+
   it('a jump while an old fetch runs is asked for at once; the place that fetch is of, once it is back', async () => {
     const { view, tell, asked, answer, turn, done } = await answeredByHand()
     const here = view.ensureBlocks(0, 80)

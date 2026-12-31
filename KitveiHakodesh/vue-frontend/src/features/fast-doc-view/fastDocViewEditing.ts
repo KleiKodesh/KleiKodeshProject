@@ -12,6 +12,9 @@ import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
  * gone or changed on disk goes to `recoverCopy`. The page's editor (useFastDocViewEditor) draws typing, Enter, joins and
  * deletes over paragraphs at once and sends them here as edits.
  */
+/** What an edit does in its turn before it is made, with the document as the edit finds it (a cut: its text to the clipboard); throwing, the edit is not made. `text`, `html`: selectionText and selectionHtml, not queued. */
+export type FastDocViewBeforeEdit = (action: FastDocViewEditAction, read: { text: FastDocViewEditingSession['selectionText']; html: FastDocViewEditingSession['selectionText'] }) => Promise<void>
+
 export interface FastDocViewEditingSession {
   /** The file edited; the page opens it after the owner did (it attaches to the owner's copy). */
   readonly filePath: string
@@ -20,11 +23,12 @@ export interface FastDocViewEditingSession {
   /** One edit. `drawn`: the page drew it already (typing: the paragraph's new text); `origin` names the page's own edits. */
   /** `madeBy`: the document view whose editor made the edit (drawn or not): its holders tell their own splices from others'. */
   /** `atTurn`: asked for the edit to make when its turn comes, after the edits queued before (another view's too); null: none, the edit fails (FastDocViewTextChanged). Asked again when the file was opened again. */
-  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null): Promise<FastDocViewEditResult>
+  /** `drawn.takeBack`: asked in its turn when a drawn edit failed and the file is as it was: true, the page took it back and the edits after it are made; else they are skipped. */
+  edit(action: FastDocViewEditAction, drawn?: { text?: string; origin?: unknown; takeBack?: () => boolean }, madeBy?: unknown, atTurn?: () => FastDocViewEditAction | null, beforeEdit?: FastDocViewBeforeEdit): Promise<FastDocViewEditResult>
   /** How many times the file was opened again: a place chosen at another count may be other text now (another program saved the file). */
   opens?(): number
-  /** The page drew an Enter, a join or a delete over paragraphs: the paragraph texts it now knows (by block). */
-  drawLocally(first: number, removed: number, texts: [number, string][]): void
+  /** The page drew an Enter, a join or a delete over paragraphs: `removed` blocks from `first` became `added`, with the paragraph texts it now knows there (by block). */
+  drawLocally(first: number, removed: number, added: number, texts: [number, string][]): void
   /** A paragraph's text as edit offsets count it (after the edits queued before), and the same when known at once.
    * A field is one character of it, or its own text (the library's DocxNoteFields). Refused for a field that begins or ends in another paragraph or a tracked deletion in it, unless `keepsCodes` (an edit of the look: they count no text). */
   paragraphText(block: number, keepsCodes?: boolean): Promise<string>
@@ -100,6 +104,8 @@ export interface FastDocViewPasteMade {
 
 export interface FastDocViewEditorHooks {
   shapeOf: (action: FastDocViewEditAction) => { before: number; last: number }
+  /** The blocks [first, end) the view shows: those an edit changes come back drawn with its reply. */
+  shownRange?: () => readonly [number, number] | null
   beforeRedraw: () => void
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
@@ -117,6 +123,11 @@ export class RefusedEdit extends Error {}
 export class RefusedAsNotDrawn extends RefusedEdit {}
 /** The text at its place changed since it was asked for (another window's edit or undo, the file opened again), so the place is lost: it is not made anywhere. */
 export class RefusedAsChanged extends RefusedEdit {}
+
+/** An edit the page drew was not made (`cause`), and the page took it back itself in its turn: what was drawn after it stands, and is sent. */
+export class FastDocViewDrawnEditTakenBack extends Error {
+  constructor(readonly cause: unknown) { super(cause instanceof Error ? cause.message : String(cause)) }
+}
 
 /** An edit the page drew was not sent: an earlier one failed, and the page is being drawn from the file again (no message). */
 export class FastDocViewEditSkipped extends Error {}

@@ -21,7 +21,8 @@ function mounted(made: object = {}) {
     undo: async () => true,
   }
   const scope = effectScope()
-  const clipboard = scope.run(() => useFastDocViewClipboard({ editor: editor as never, formatting: {} as never, host: ref(host) }))!
+  let edited = () => {}
+  const clipboard = scope.run(() => useFastDocViewClipboard({ editor: editor as never, formatting: {} as never, host: ref(host), onEdited: (listener) => { edited = listener } }))!
   /** A paste event holding these types, as Ctrl+V gives it; `files`: a picture's file (a screenshot). */
   const paste = async (data: Record<string, string>, files = false) => {
     const event = new Event('paste', { bubbles: true, cancelable: true })
@@ -30,7 +31,7 @@ function mounted(made: object = {}) {
     for (let i = 0; i < 5; i++) await nextTick()
     return event
   }
-  return { clipboard, pastes, paste, stop: () => { scope.stop(); host.remove() } }
+  return { clipboard, pastes, paste, host, edited: () => edited(), stop: () => { scope.stop(); host.remove() } }
 }
 
 const PICTURE = '<html><body><!--StartFragment--><img src="https://example.org/a.png"><!--EndFragment--></body></html>'
@@ -106,6 +107,60 @@ describe('a picture together with text', () => {
     expect(toasts).toEqual([])
     page.stop()
   })
+})
+
+describe('the paste options button and the next key', () => {
+  const RICH = { 'text/html': '<p><b>word</b></p>', 'text/plain': 'word' }
+  /** Pasted, the button drawn; then a key. */
+  async function pastedThen(key: KeyboardEventInit) {
+    const page = mounted()
+    await page.paste(RICH)
+    page.clipboard.optionsAnchor.value = { x: 1, y: 1 }      // (jsdom draws no caret to place it at)
+    expect(page.clipboard.optionsShown.value).toBe(true)
+    page.host.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...key }))
+    return page
+  }
+
+  it('an undo: over at the key, off the screen with the text that changes', async () => {
+    const page = await pastedThen({ key: 'z', code: 'KeyZ', ctrlKey: true })
+    expect(page.clipboard.lastPaste.value).toBeNull()
+    await nextTick()
+    expect(page.clipboard.optionsShown.value).toBe(true)      // nothing drawn in the key: the undo's answer is not held back
+    page.clipboard.changeOption('textOnly')
+    expect(page.pastes).toHaveLength(1)
+    page.edited()
+    await nextTick()
+    expect([page.clipboard.optionsShown.value, page.clipboard.optionsAnchor.value]).toEqual([false, null])
+    page.stop()
+  })
+
+  it('an edit made by no key (an undo from the ribbon, another window): gone, and choosing an option then undoes nothing', async () => {
+    const page = mounted()
+    await page.paste(RICH)
+    page.clipboard.optionsAnchor.value = { x: 1, y: 1 }
+    page.edited()
+    expect([page.clipboard.lastPaste.value, page.clipboard.optionsShown.value]).toEqual([null, false])
+    page.clipboard.changeOption('textOnly')      // (its editor has no undo: calling it would throw)
+    expect(page.pastes).toHaveLength(1)
+    page.stop()
+  })
+
+  it('an undo that changed nothing: gone with the next key or press', async () => {
+    for (const next of [new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true }), new Event('pointerdown', { bubbles: true })]) {
+      const page = await pastedThen({ key: 'z', code: 'KeyZ', ctrlKey: true })
+      page.host.dispatchEvent(next)
+      expect(page.clipboard.optionsShown.value).toBe(false)
+      page.stop()
+    }
+  })
+
+  for (const [name, key] of [['a letter', { key: 'a', code: 'KeyA' }], ['an arrow', { key: 'ArrowLeft', code: 'ArrowLeft' }], ['a redo', { key: 'y', code: 'KeyY', ctrlKey: true }],
+    ['Ctrl+Shift+Z', { key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true }]] as [string, KeyboardEventInit][])
+    it(`${name}: gone at the key`, async () => {
+      const page = await pastedThen(key)
+      expect(page.clipboard.optionsShown.value).toBe(false)
+      page.stop()
+    })
 })
 
 describe('a table on the clipboard', () => {

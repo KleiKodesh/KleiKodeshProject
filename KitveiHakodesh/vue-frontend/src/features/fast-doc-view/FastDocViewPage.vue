@@ -4,6 +4,8 @@ import { typedServiceError } from '@/webview-host/serviceClient'
 import { useTabFindBar } from '@/composables/useTabFindBar'
 import { useHostElementSize } from '@/composables/useHostResizeObserver'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
+import { drawRunFormat, isSameDrawing } from './fastDocViewFormatDrawing'
+import { drawParagraphFormat, isListed } from './fastDocViewParagraphDrawing'
 import { applyRevealScroll, revealScroll } from './fastDocViewReveal'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useDebounceFn, useEventListener, useStyleTag } from '@vueuse/core'
@@ -151,10 +153,11 @@ let editor: ReturnType<typeof useFastDocViewEditor> | null = null
 // The retained ranges are read only when blocks are stored, after setup has run.
 const fastDocument = useFastDocViewDocument({
   api: fastDocViewApi,
-  // editing mode: the copy's owner brings a lost copy back; a block with typing not sent keeps its drawing
+  // editing mode: the copy's owner brings a lost copy back; a block with typing not sent, or a format not in the file yet, keeps its drawing
   recoverCopy: props.editing ? (documentId) => props.editing!.recoverCopy(documentId) : undefined,
   hostWindow: () => hostWindow,
-  isBlockHeld: (index) => editor?.isBlockHeld(index) ?? false,
+  isBlockHeld: (index) => !!editor && (editor.isBlockHeld(index) || editor.isFormatAhead(index)),
+  shownRange: () => { const { start, end } = renderedRange.value; return end > start ? [start, end] : null },
   retainedRanges: () => {
     const ranges: (readonly [number, number])[] = [[renderedRange.value.start, renderedRange.value.end]]
     for (const index of scrollerPins.value) ranges.push([index, index + 1])
@@ -192,6 +195,7 @@ if (props.editing) {
     blockElement: editingBlockElement,
     copyShowing: (index, offset) => pagesView.value ? pagedEditing?.copyShowing(index, offset) ?? null : undefined,
     renumbered: (index) => pagesView.value ? pagedEditing?.renumbered(index) ?? null : null,
+    pagesRange: () => pagesView.value ? pagedEditing?.drawnRange() ?? null : null,
     isShownAt: (node, offset, endsLine) => !pagesView.value || (pagedEditing?.isShownAt(node, offset, endsLine) ?? true),
     revealIndex: (index, offset) => {
       // no Pages view yet: it opens at the reader's place, an edit's caret does not move that (only a jump asked for does: jumpInPages)
@@ -259,7 +263,9 @@ const styles = typing && paragraph ? useFastDocViewStyles({
   onWholeChange: fastDocument.onWholeChange,
 }) : null
 // More > Clipboard: paste (intercepted, rich HTML as docx runs), the paste options, the Format Painter
-const clipboard = typing && formatting ? useFastDocViewClipboard({ editor: typing, formatting, host: typingHost }) : null
+const clipboard = typing && formatting ? useFastDocViewClipboard({
+  editor: typing, formatting, host: typingHost, onEdited: (listener) => { for (const on of [fastDocument.onSpliced, fastDocument.onWholeChange]) onScopeDispose(on(() => listener())) },
+}) : null
 /** The rows kept mounted: the selection's ends, and in editing mode the caret's row (a collapsed selection pins nothing). */
 const scrollerPins = computed(() => {
   const caret = editor?.caretBlock.value
@@ -1694,7 +1700,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
         documentId: summary?.documentId ?? null,
         blockCount: fastDocument.blockCount.value,
         knownBlockCount: summary?.knownBlockCount ?? 0,
-        isIndexComplete: fastDocument.isIndexComplete.value,
+        isIndexComplete: summary != null && fastDocument.isIndexComplete.value,      // (it starts true: a view chosen before a document is open is overwritten by the look it opens in)
         footnoteCount: summary?.footnoteCount ?? 0,
         endnoteCount: summary?.endnoteCount ?? 0,
         headingCount: fastDocument.headings.value.length,
@@ -1757,7 +1763,7 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
     /** Shows the Pages view (true) or the continuous view (false), as the toolbar's Pages button does. */
     setPagesView: (on: boolean) => { if (pagesView.value !== on) void togglePagesView() },
     /**
-     * Rows stay as they are drawn: every reading of blocks is answered at false, or, `atEvent`, right after the next mouse event of that type did what it does in the
+     * Rows stay as they are drawn: an edit's reply brings none, and every reading of blocks is answered at false, or, `atEvent`, right after the next mouse event of that type did what it does in the
      * browser: before its `selectionchange` is told (a task of its own).
      */
     holdRows: (on: boolean, atEvent?: 'mousedown' | 'mousemove' | 'mouseup') => {
@@ -1770,10 +1776,13 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
       heldRows?.letGo()
       heldRows = null
       if (!on) return
-      const { blocks } = fastDocViewApi
+      const { blocks } = fastDocViewApi, { shownRange } = fastDocument
+      fastDocument.shownRange = () => null
+      const drawnRange = pagedEditing?.drawnRange
+      if (pagedEditing) pagedEditing.drawnRange = () => null
       let release!: () => void
       const released = new Promise<void>((resolve) => { release = resolve })
-      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; release() } }
+      const held = heldRows = { asks: 0, letGo: () => { fastDocViewApi.blocks = blocks; fastDocument.shownRange = shownRange; if (pagedEditing) pagedEditing.drawnRange = drawnRange!; release() } }
       fastDocViewApi.blocks = async (...asked) => { held.asks++; return (await Promise.all([blocks(...asked), released]))[0] }
     },
     /** The readings that wait so. */
@@ -1806,6 +1815,15 @@ if (import.meta.env.DEV || import.meta.env.VITE_KH_TEST_HOOKS === '1') {
      * Sends one edit straight to the service, past the editor, and returns its typed error (code + data) as the page got it
      * through the pipe: the live test's proof that a typed error round-trips the AOT service's MessagePack envelope.
      */
+    /** Block `index` as the service draws it now. */
+    blockFromService: async (index: number) => (await fastDocViewApi.blocks(fastDocument.summary.value!.documentId, index, 1)).blocks[0]!.html,
+    /** Paragraphs [first, end) as the service draws them now; null: outside the document, or no paragraph. */
+    paragraphsFromService: async (first: number, end: number) => {
+      const from = Math.max(first, 0), { blocks } = await fastDocViewApi.blocks(fastDocument.summary.value!.documentId, from, end - from)
+      return Array.from({ length: end - first }, (_, i) => blocks.find((one) => one.index === first + i))
+        .map((block) => block?.kind === 'paragraph' ? { html: block.html, isListed: isListed(block) } : null)
+    },
+    drawRunFormat, drawParagraphFormat, isSameDrawing,
     serviceEditError: async (edit: FastDocViewEditAction) => {
       const documentId = fastDocument.summary.value?.documentId
       if (!documentId) return { error: 'no document' }
@@ -2807,6 +2825,7 @@ async function goToNoteReference(note: FastDocViewIndexedNote) {
           :reopen-if-source-changed="fastDocument.reopenIfSourceChanged"
           :editable="isEditable"
           :is-edited-elsewhere="isEditedElsewhere"
+          :when-draws-in-file="fastDocument.whenDrawsInFile"
           :page-filled="pagedEditing?.pageFilled"
           :before-page-filled="editor?.readUntoldSelection"
           :row-drawn="pagedEditing?.rowDrawn"

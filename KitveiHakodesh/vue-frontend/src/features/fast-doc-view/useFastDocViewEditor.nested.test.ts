@@ -101,6 +101,18 @@ const input = (t: ReturnType<typeof setUp>, inputType: string, data: string | nu
   t.host.dispatchEvent(new InputEvent('input', { inputType, data, bubbles: true }))
 }
 type Editor = ReturnType<typeof setUp>
+/** The browser's own commands, as Chromium makes a script's: no beforeinput, the input event alone. Those asked for, in order. */
+function browserCommands(t: Editor): string[] {
+  const asked: string[] = []
+  Object.defineProperty(InputEvent.prototype, 'getTargetRanges', { configurable: true, value: () => [] })
+  document.execCommand = (name) => {
+    asked.push(name)
+    if (name !== 'delete') return true
+    getSelection()!.getRangeAt(0).deleteContents()
+    return t.host.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward', bubbles: true }))
+  }
+  return asked
+}
 const COMMANDS: Record<string, (t: Editor) => unknown> = {
   type: (t) => input(t, 'insertText', 'x'),
   backspace: (t) => input(t, 'deleteContentBackward'),
@@ -110,7 +122,7 @@ const COMMANDS: Record<string, (t: Editor) => unknown> = {
   paste: (t) => t.editor.pasteText('one\ntwo'),
   bold: (t) => t.editor.applyRunFormat(t.editor.captureFormatTarget(), { bold: true }),
   clear: (t) => t.editor.clearFormatting(t.editor.captureFormatTarget(), true),
-  cut: (t) => t.editor.cutSelection(),
+  cut: (t) => { browserCommands(t); t.editor.cutSelection() },
   note: (t) => t.editor.insertNote(() => {}, 'footnote'),
   table: (t) => t.editor.insertTable(2, 2),
   style: (t) => t.editor.applyParagraphStyle(t.editor.captureFormatTarget(), 'heading1'),
@@ -154,6 +166,28 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
     it(`plain, ${command}`, async () => {
       expect((await run(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'], (t) => t.select(t.at(0, 'cd', 1), t.at(0, 'cd', 2)), command)).length).toBeGreaterThan(0)
     })
+  it('plain, the menu\'s cut: copied by the browser and drawn in the press, one edit after it', async () => {
+    const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
+    await t.settled()
+    const asked = browserCommands(t)
+    t.editor.cutSelection()
+    expect([asked[0], t.host.querySelector('p')!.textContent, t.edits.length]).toEqual(['copy', 'ab ', 0])
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+    expect(t.edits).toMatchObject([{ action: 'text', block: 0, length: 2, text: '' }])
+  })
+  it('a cut is an undo step of its own: neither a letter before it nor one after it joins it', async () => {
+    const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 0))
+    await t.settled()
+    input(t, 'insertText', 'x')
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
+    input(t, 'deleteByCut')
+    t.select(t.at(0, 'x', 1), t.at(0, 'x', 1))      // (the caret stands there: jsdom leaves it between nodes)
+    input(t, 'deleteContentBackward')
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+    expect(t.edits.map((one) => [one.offset, one.length, one.text, !!one.continuesUndoStep])).toEqual([[3, 0, 'x', false], [4, 2, '', false], [3, 1, '', false]])
+  })
   for (const [name, first, second] of [['from', 1, 2], ['to', 0, 1]] as const)
     for (const command of Object.keys(COMMANDS))
       it(`a selection ${name} it, ${command}`, async () => {

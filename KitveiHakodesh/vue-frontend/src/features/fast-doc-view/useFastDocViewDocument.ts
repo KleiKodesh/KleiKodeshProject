@@ -16,9 +16,14 @@ import {
 import type { FastDocViewReplacedRange, FastDocViewTextChanges } from './fastDocViewTextChange'
 import { FastDocViewBlockCache } from './fastDocViewBlockCache'
 import { isNoReach, movedPairs, movedReach, splicedAfter, type Splice } from './fastDocViewEditReach'
+import { isSameDrawing } from './fastDocViewFormatDrawing'
 import { isDrawnAsFile } from '@/features/notebooks/notebookDomText'
 import { logged } from '@/utils/errorLog'
+import { shownByPage } from '@/webview-host/serviceReplyBuffer'
 import { acquireSharedOpen, cancelSharedOpen, summaryWithScanState, type FastDocViewCellsMoved, type FastDocViewContentChange, type SharedOpenHandle } from './fastDocViewSharedOpens'
+
+/** A change that brings and takes no table cell. */
+const NO_CELLS_MOVED: FastDocViewCellsMoved = { added: 0, removed: 0 }
 
 /** Blocks kept near the window. A window is a few dozen blocks; this is several windows. */
 export const FAST_DOC_VIEW_BLOCK_CACHE_CAPACITY = 800
@@ -57,6 +62,8 @@ export interface FastDocViewDocumentOptions {
   api: FastDocViewApi
   /** The ranges that must stay cached whatever the budget (mounted window, pinned rows). */
   retainedRanges?: () => ReadonlyArray<readonly [number, number]>
+  /** The rows [first, end) drawn now (editing: an edit's reply brings those of them it changed). */
+  shownRange?: () => readonly [number, number] | null
   cacheCapacity?: number
   /**
    * Editing mode (fastDocViewEditing): the owner of the copy brings it back when it is gone or changed on disk (it
@@ -593,6 +600,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         return change.first === change.oldLast && change.first === change.newLast ? change.textChanges ?? null : null
       }
       for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, change.madeBy === origin, textChangeIn, change.replaced, change)
+      // before anybody asks: what the edit's reply brought drawn is had
+      if (change.drawn) keepReply(change.drawn, [first, newLast + 1])
       refetchVersion.value++
       blocksChanged(first, oldLast, newLast, { changedBlocks, reach, cells: change.cells })
     }
@@ -603,6 +612,18 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (isOutlineKept && !isOutlineDue) return
     isOutlineDue = true
     loadOutlineSoon().catch((error) => console.error('[FastDocView] loading the outline after an edit failed', error))
+  }
+
+  /**
+   * Editing mode: an edit drawn here (blocks [first, oldLast] of the file became [first, newLast]) is not made after all, and it is the oldest edit drawn here
+   * that the file does not have. Told as made, and as taken back by somebody else since (`back`, on the text it left; none: what stands in those paragraphs has no known place, the rest does): what was drawn, typed and chosen after it
+   * stands where that leaves it (onSpliced), after text put back at that place. The file, and so its version, is as it was.
+   */
+  function takeBackDrawn(first: number, oldLast: number, newLast: number, back: { textChanges: FastDocViewTextChanges } | { replaced?: FastDocViewReplacedRange }): void {
+    if (!copy || !summary.value) return
+    const { version } = copy.summary
+    followContentChange(copy, { kind: 'blocks', version, first, oldLast, newLast, origin, cells: NO_CELLS_MOVED })
+    followContentChange(copy, { kind: 'blocks', version, first, oldLast: newLast, newLast: oldLast, ...back, cells: NO_CELLS_MOVED })
   }
 
   /** Editing mode: every block shown is fetched from the file again (a drawn edit failed); the rows keep their drawing meanwhile. */
@@ -656,7 +677,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     cache.markStale(stale)
     for (const index of stale) noteChanged(index, index, false)
     refetchVersion.value++
-    if (stale.length) blocksChanged(first, last, last)
+    if (stale.length) blocksChanged(first, last, last, { cells: NO_CELLS_MOVED })      // (the file is as it was)
   }
 
   /**
@@ -681,6 +702,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
    */
   function drawLocally(first: number, oldLast: number, drawn: readonly { kind: string; html: string }[]) {
     if (!summary.value) return
+    shownByPage()
     noteChanged(first, oldLast, true)
     outlineEpoch++
     const newLast = first + drawn.length - 1
@@ -695,7 +717,19 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     summary.value = { ...summary.value, blockCount: blockCount.value, knownBlockCount: blockCount.value }
     // the editor's places move with the blocks (its own Enter renumbers what it holds, as another holder's would)
     for (const listener of [...spliceListeners]) listener(first, oldLast, newLast, true)
-    blocksChanged(first, oldLast, newLast, { cells: { added: 0, removed: 0 } })
+    blocksChanged(first, oldLast, newLast, { cells: NO_CELLS_MOVED })
+  }
+
+  /**
+   * The editor drew a character or paragraph format itself: `drawn` are those blocks' looks now, [block, html]. The blocks keep their numbers and their text, so
+   * nothing moves and nobody else is told; the edit's reply brings them as the file has them (keepReply), and a refused one reads them again (refetchBlocks).
+   */
+  function drawFormatLocally(drawn: readonly (readonly [number, string])[]) {
+    shownByPage()
+    for (const [index, html] of drawn) {
+      const block = cache.get(index)
+      if (block) cache.store([{ ...block, html, isDrawnHere: true }], [index, index + 1], retainedRanges())
+    }
   }
 
   /** What was read of the copy shown before is nobody's any more: its fetches still out, their waiting included. */
@@ -957,6 +991,20 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     if (shown === copiesShown) await whenTold(reply)
     if (shown !== copiesShown) return
     if (reply.blocks.length < count) fileEnd = { version: reply.version, count: start + reply.blocks.length }
+    keepReply(reply, focus, wasIndexComplete)
+  }
+
+  /**
+   * A block as the file has it, over the page's own drawing of it: one that looks the same keeps the page's HTML, so its row is not written again
+   * (VS Code viewLine.ts ViewLine.renderLine: a line whose render input is the one it was drawn from is left as it stands).
+   */
+  function asDrawnHere(block: FastDocViewBlock): FastDocViewBlock {
+    const had = cache.get(block.index)
+    return had?.isDrawnHere && isSameDrawing(had.html, block.html) ? { ...block, html: had.html, isDrawnHere: true } : block
+  }
+
+  /** The blocks of a reply into the cache, each where it is in the view now. */
+  function keepReply(reply: FastDocViewBlocks, focus: readonly [number, number], wasIndexComplete = isIndexComplete.value) {
     const kept: FastDocViewBlock[] = [], old: number[] = []
     for (const block of reply.blocks) {
       const { index, isOld } = whereNow(block, reply.version)
@@ -967,7 +1015,7 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
         old.push(index)
       } else for (const reader of readers) if (!reader.isOvertaken && index >= reader.start && index < reader.end) reader.found.set(index, withIndex(block, index))
       // a block the editor holds keeps its drawing (typing drawn ahead of the file): it stays stale, fetched once let go
-      if (!isDrawingHeld(index)) kept.push(withIndex(block, index))
+      if (!isDrawingHeld(index)) kept.push(asDrawnHere(withIndex(block, index)))
     }
     cache.store(kept, focus, retainedRanges())
     cache.markStale(old)
@@ -1410,12 +1458,17 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     reopen,
     /** Editing mode: an Enter or a join the editor drew, into the cache at once. */
     drawLocally,
+    /** Editing mode: a format the editor drew, into the cache at once. */
+    drawFormatLocally,
     redrawFromFile,
+    takeBackDrawn,
     drawingAgainFailed,
     /** Own drawn edits whose change came back as the whole content (the live test). */
     ownEditsCameBackWhole: () => ownEditsCameBackWhole,
     /** Enters / joins drawn here whose change has not come back (the live test reads it). */
     unacknowledgedDraws: () => draws.length,
+    /** Resolves once the file holds every edit drawn here; null while it does. */
+    whenDrawsInFile: () => drawsInFile?.promise ?? null,
     /**
      * Test builds: the file is of `version` now, changed behind the page's back. Told that it changed, not what: untold, the next read
      * (whenTold) or edit (useNotebookDocument.ts applyEdit) would find a change missed and draw everything again.
@@ -1428,6 +1481,8 @@ export function useFastDocViewDocument(options: FastDocViewDocumentOptions) {
     asksUnderWay: () => windowAsks.filter((ask) => ask.isRunning).length + readers.size + inFlight.size,
     refetchBlocks,
     refetchRange,
+    /** The rows [first, end) drawn now; null: not known (the Pages view asks for its own). */
+    shownRange: () => options.shownRange?.() ?? null,
     /** Editing mode: told when an edit changed the notes, or what their fields read ('fields'). Returns the unsubscribe. */
     onNotesChanged: (listener: (kind: 'list' | 'text' | 'fields') => void) => {
       notesChangedListeners.add(listener)

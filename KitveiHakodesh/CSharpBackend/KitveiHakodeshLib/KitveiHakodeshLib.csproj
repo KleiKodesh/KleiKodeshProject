@@ -323,6 +323,7 @@
     <Compile Include="Bridge\JsBridge.cs" />
     <Compile Include="Bridge\JsonPayloadWriter.cs" />
     <Compile Include="Bridge\WebBridge.cs" />
+    <Compile Include="Bridge\ServiceReplyBuffer.cs" />
     <Compile Include="Bridge\ServiceRpcRelay.cs" />
     <Compile Include="Bridge\RelayTiming.cs" />
     <!-- The service pipe client: the ONLY road to seforim data. Bytes only - no MessagePack,
