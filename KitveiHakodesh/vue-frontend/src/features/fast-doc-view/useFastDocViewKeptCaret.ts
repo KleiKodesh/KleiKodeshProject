@@ -1,0 +1,139 @@
+/** The user's caret or selection kept behind an edit of another view, and in a file that is opened again: where its text is then, or no caret where that is not known. */
+import type { Place } from './fastDocViewCaretState'
+import { whereItIs, placeOnly, samePlace } from './fastDocViewPlaces'
+import { caretAfterTextChanges, textChangesBetween, type FastDocViewSplice, movedBlock, textChangeAt, followedPlace } from './fastDocViewTextChange'
+import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
+import { domText } from '@/features/notebooks/notebookDomText'
+import type { EditorFunctions } from './fastDocViewEditorFunctions'
+
+export function useFastDocViewKeptCaret({
+  host, hostWindow, caretState, count, blockElement, selectionPlaces, textOfCaretBlock, viewSent, startPending, pendingInputs, replay, waiting, sentInFlight, textKnownHere,
+  modelCaretFor, modelSelectionFor, modelRangeFor, caretMoves, isInputWaiting, isSelectedBackward, run, drawingsOf, restoreSelection,
+}: Pick<EditorFunctions,
+  'host' | 'hostWindow' | 'caretState' | 'count' | 'blockElement' | 'selectionPlaces' | 'textOfCaretBlock' | 'viewSent' | 'startPending' | 'pendingInputs' | 'replay' |
+  'waiting' | 'sentInFlight' | 'textKnownHere' | 'modelCaretFor' | 'modelSelectionFor' | 'modelRangeFor' | 'caretMoves' | 'isInputWaiting' | 'isSelectedBackward' | 'run' |
+  'drawingsOf' | 'restoreSelection'>) {
+  /** Where a kept place is now, its change found from the texts when it was not told (another view's undo); null: not known. */
+  async function placeNow(place: Place): Promise<Place | null> {
+    const text = await whereItIs(place, textOfCaretBlock)
+    if (place.isLost && (text === undefined || place.shown === undefined || place.told && place.told.change.splice.oldLast !== place.told.change.splice.newLast)) return null
+    const offset = place.isLost ? caretAfterTextChanges(place.offset, textChangesBetween(place.shown!, text!)) : place.offset
+    // found from the texts: the letters it stood between are not known, those beside it now are its own
+    return { ...placeOnly(place), isEmptied: place.isEmptied, sides: place.isLost ? undefined : place.sides, offset: Math.min(offset, text?.length ?? offset) }
+  }
+  function noCaret(): void {
+    caretState.isCaretGone = true
+    caretState.isCaretPut = false
+    if (selectionPlaces()) hostWindow.getSelection()?.removeAllRanges()
+  }
+
+  /**
+   * Another view added or took away paragraphs above the caret's: it is in the row of another paragraph once the rows show their new
+   * numbers, so it is put back at its own (VS Code: a cursor's line number moves with the lines above, oneCursor.ts readSelectionFromMarkers).
+   */
+  function keepRenumberedCaret(splice: FastDocViewSplice): void {
+    if (caretState.compositionStart || caretState.virtual || startPending() || pendingInputs() > 0 || caretState.awaitingCaret > 0 || replay.pending || hostWindow.document.activeElement !== host.value) return
+    const drawn = selectionPlaces()      // (the rows still have the numbers from before)
+    if (!drawn || drawn.some(({ block }) => block <= splice.oldLast)) return
+    const isBackward = isSelectedBackward()
+    const [start, end] = drawn.map((place) => ({ ...placeOnly(place), block: movedBlock(splice, place.block) })) as [Place, Place]
+    run(async () => samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true },
+      true, { places: [start, end], isLoose: true, keepsDropped: true })
+    start.shown = end.shown = undefined      // (read from the rows as they are drawn now: other paragraphs)
+  }
+
+  /** Times another view changed the caret's paragraph: a caret landing there waits for a text that is not coming. */
+  let caretChanges = 0
+  /** The caret or selection to put back after those edits, while an input for it waits. */
+  let keptRange: { places: readonly [Place, Place]; moves: number; isBackward: boolean; isGone: boolean } | null = null
+  /** Put back, and nothing waits any more: the next edit of another view starts from where the caret is then. */
+  function forgetKept(): void {
+    if (pendingInputs() === 0 && caretState.awaitingCaret === 0 && !replay.pending) keptRange = null
+  }
+  /**
+   * Another view changes the paragraph the caret (or a selection's end) is in: its row is drawn again, and the caret goes in where the
+   * edit moved it (VS Code: the cursor's state is the model's, drawn after the edit). An input like any other: the keys typed before the
+   * row is drawn wait for it.
+   */
+  function keepCaretBehind(splice: FastDocViewSplice): void {
+    if (caretState.compositionStart) return      // the caret is the IME's; the word's place moves
+    if (caretState.virtual) {
+      const kept = caretState.virtual, edge = [kept.start, kept.end].find((one): one is Place => typeof one !== 'string')
+      if (!edge || textChangeAt(splice, edge.block) === 'none' || hostWindow.document.activeElement !== host.value) return
+      caretState.keptVirtual = kept
+      restoreSelection({ selected: kept, places: null }, [edge, edge], drawingsOf([edge.block, edge.block]), caretState.userActs, viewSent())
+        .catch((error) => console.error('[FastDocView] a selection was not put back after another view\'s edit', error))
+        .finally(() => { if (caretState.keptVirtual === kept) caretState.keptVirtual = null })
+      return
+    }
+    const moves = caretMoves(), isBehind = startPending() || pendingInputs() > 0 || caretState.awaitingCaret > 0 || replay.pending
+    if (keptRange && (!isBehind || keptRange.moves !== moves)) keptRange = null
+    let drawn = keptRange?.places ?? null, isBackward = keptRange?.isBackward ?? false
+    if (!drawn) {
+      const caret = isBehind ? caretState.lastCaret : caretState.typedCaret
+      const shown = isBehind ? null : selectionPlaces()
+      drawn = caret && (isBehind || shown) ? [{ ...caret }, { ...caret }] : shown
+      isBackward = drawn === shown && isSelectedBackward()      // (oneCursor.ts readSelectionFromMarkers: selection.getDirection)
+    }
+    const ends: readonly Place[] = (isBehind ? modelRangeFor(moves) : null) ?? drawn ?? []
+    if (!drawn || ends.every(({ block }) => textChangeAt(splice, block) === 'none')) return
+    caretChanges++
+    const isGone = !!keptRange?.isGone || ((!!splice.replaced || splice.oldLast !== splice.newLast) && drawn.some((place) => !followedPlace(splice, place)))
+    const shownBefore = keptRange && drawn.map((place) => place.shown)
+    const kept = keptRange = { places: drawn, moves, isBackward, isGone }
+    run(async () => {
+      const model = modelCaretFor(moves)      // an input before it left it there
+      if (model) return { ...model, from: modelSelectionFor(moves)?.from, isKept: true }
+      if (kept.isGone) {
+        if (caretMoves() !== moves) return null      // the user has put one since
+        noCaret()
+        return null
+      }
+      // the change not told (another view's undo): what the paragraph said, beside what it says
+      const inFile = async (place: Place): Promise<Place> => await placeNow(place) ?? placeOnly(place)
+      const isCaret = samePlace(kept.places[0], kept.places[1])
+      const end = await inFile(kept.places[1])
+      if (isCaret) return { ...end, isKept: true }
+      const start = await inFile(kept.places[0])
+      return kept.isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
+    }, true, { places: drawn, isLoose: true, keepsDropped: true })
+    // its places moved through the edits before this one: the text with them as it was then, not the row as it is drawn now
+    if (shownBefore) drawn.forEach((place, end) => { place.shown = shownBefore[end] })
+  }
+  function paragraphBefore(block: number): ParagraphBefore | null {
+    const drawn = (at: number) => { const element = blockElement(at); return element ? domText(element) : undefined }
+    const typed = caretState.typing?.block === block ? caretState.typing.text : textKnownHere(block) ?? drawn(block)
+    if (typed === undefined) return null
+    const inFile = sentInFlight.textWithout(block) ?? (caretState.typing?.block === block ? caretState.typing.sentText : typed)
+    return { block, typed, inFile, before: block > 0 ? drawn(block - 1) : null, after: block + 1 < count() ? drawn(block + 1) : null, count: count() }
+  }
+  /** The file is opened again: the caret, or what is selected, stays in its paragraph, where that is now; not found there, there is none till the user puts it. Returned: the paragraphs asked for. */
+  function keepCaretOverReopening(opened: Promise<ParagraphsNow>): ParagraphBefore[] {
+    if (caretState.compositionStart || caretState.virtual || !selectionPlaces()) return []
+    const moves = caretMoves(), places = isInputWaiting() ? modelRangeFor(moves) ?? (caretState.lastCaret && [caretState.lastCaret, caretState.lastCaret] as const) : caretState.typedCaret ? [caretState.typedCaret, caretState.typedCaret] as const : selectionPlaces()
+    if (!places || places.some(({ isLost }) => isLost)) return []
+    const isBackward = !samePlace(...places) && isSelectedBackward(), were = places.map(({ block }) => paragraphBefore(block)), ends = places.map(placeOnly)
+    run(async () => {
+      const found = await opened
+      if (caretMoves() !== moves) return null
+      const now: Place[] = []
+      for (const [end, was] of were.entries()) {
+        const block = was && found.get(was.block)?.block
+        const text = typeof block === 'number' ? await textOfCaretBlock(block) : undefined      // (with the letters that were on their way, if they went in)
+        if (!was || typeof block !== 'number' || text === undefined) break
+        now.push({ ...ends[end]!, block, offset: Math.min(caretAfterTextChanges(ends[end]!.offset, textChangesBetween(was.typed, text)), text.length), inModel: true })
+      }
+      if (now.length < 2) {
+        for (const { places } of waiting) for (const place of places ?? []) place.isLost = true      // (what was pressed meanwhile: there, too)
+        caretState.typedCaret = caretState.lastCaret = null
+        noCaret()
+        return null
+      }
+      const [start, end] = now as [Place, Place]
+      return samePlace(start, end) ? { ...end, isKept: true } : isBackward ? { ...start, from: end, isKept: true } : { ...end, from: start, isKept: true }
+    }, true, { places: null, keepsDropped: true })
+    return were.filter((was) => was !== null)
+  }
+
+  return { keepRenumberedCaret, keepCaretBehind, forgetKept, caretChanges: () => caretChanges, keepCaretOverReopening, placeNow, noCaret }
+}

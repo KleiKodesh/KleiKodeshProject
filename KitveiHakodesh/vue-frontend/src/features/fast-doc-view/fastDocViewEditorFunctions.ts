@@ -1,7 +1,7 @@
 import type { FastDocViewEditingSession, FastDocViewBeforeEdit } from './fastDocViewEditing'
 import type { EditorDocument, WaitingRange, TakeBack, DrawnFormat, TypedTextFields, CapturedSelection, EditorOptions, FastDocViewReplayedInput, EditTurn, LeftRange, ModelComposition, RunningInput, UndrawnRow, CapturedCut, SentEdit } from './fastDocViewEditorParts'
 import type { HostWindow } from '@/composables/detachedWindow/hostWindow'
-import type { Place, CaretState, VirtualSelection, CaretFormat, Edge } from './fastDocViewCaretState'
+import type { Place, CaretState, VirtualSelection, CaretFormat, Edge, TypingKind, CaretSides, UntoldChange } from './fastDocViewCaretState'
 import type { FastDocViewEditAction, FastDocViewEditResult, FastDocViewPastedParagraph, FastDocViewEditPlaces, FastDocViewSelectionSides, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import type { Ref, ShallowRef } from 'vue'
 import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
@@ -9,6 +9,7 @@ import type { CellMove, CellStep, DrawnPosition } from './useFastDocViewCellSele
 import type { SentFormat, SentPlace, PendingFormat } from './sentFormats'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 import type { FastDocViewTextChange, FastDocViewSplice } from './fastDocViewTextChange'
+import type { FastDocViewTypingInFlight } from './fastDocViewTypingInFlight'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -229,4 +230,26 @@ export interface EditorFunctions {
   drawnSelection: () => { range: StaticRange; inside: Node[]; } | null
   selectFromUndrawn: (from: Place, caret: Place) => void
   dropCaretFormatAwayFrom: (places: [Place, Place] | null) => void
+  htmlText: (html: string) => string
+  typedChange: ({ sentText, text, caret, over, sides }: NonNullable<{ block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true; }; sides?: FastDocViewEditPlaces; } | null>) => FastDocViewTextChange & { ofSelection?: true; pointIsStart?: true; }
+  composedEdits: () => { action: FastDocViewEditAction; moves: number; row?: Element; }[]
+  pressedAt: () => number | null
+  readIn: Map<number, Element>
+  sentInFlight: FastDocViewTypingInFlight
+  isInputWaiting: () => boolean
+  inRows: (told: FastDocViewSplice, full: FastDocViewSplice) => (row: Element | null) => FastDocViewSplice
+  rowsNotDrawnYet: (splice: FastDocViewSplice, comes: (row: Element | null) => FastDocViewSplice | null, isDrawn: boolean) => void
+  making: () => SentEdit | null
+  sidesOf: ({ block, offset, places }: Place) => CaretSides
+  sentTyping: Map<number, number>
+  handOverTyping: () => { waited: WaitingRange; action: FastDocViewEditAction; }
+  typedRootDirty: () => void
+  keepRenumberedCaret: (splice: FastDocViewSplice) => void
+  keepCaretBehind: (splice: FastDocViewSplice) => void
+  keepUsersSelection: (splice: FastDocViewSplice) => void
+  isReadWith: (row: Element | undefined, moves: number | undefined) => boolean
+  savedWordAfter: (word: ModelComposition & { places: [Place, Place]; }, splice: FastDocViewSplice) => () => void
+  landedSelection: () => [Place, Place] | null
+  formatsAhead: Set<DrawnFormat>
+  untoldChange: (made: RunningInput, splice: FastDocViewSplice) => UntoldChange
 }
