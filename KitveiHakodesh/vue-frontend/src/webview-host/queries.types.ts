@@ -78,6 +78,8 @@ export interface BookInfo {
   protection?: BookProtection | null
   /** The publisher's credit line shown above the text; null/absent = none. */
   publisherBanner?: string | null
+  /** The user's own file that holds the text (Otzaria's personal books); null/absent = the text is in the library. */
+  sourceFilePath?: string | null
 }
 
 /**

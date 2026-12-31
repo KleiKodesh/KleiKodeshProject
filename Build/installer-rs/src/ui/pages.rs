@@ -758,14 +758,25 @@ impl<'a> P<'a> {
             Node::rect().height(16.0),
         ];
         // The engine is waiting: these programs hold our files and must close first.
-        if !app.apps_to_close.is_empty() {
+        let question = if app.hidden_word {
+            let text = self.tr(
+                "וורד פועל ברקע, בלי חלון שאפשר לסגור. לסיים אותו ולהמשיך? אם יש בו מסמך שלא נשמר, השינויים בו יאבדו.",
+                "Word is running in the background, with no window to close. End it and continue? Unsaved changes in it will be lost.",
+            );
+            Some((text.to_string(), self.tr("סיים את וורד והמשך", "End Word and continue")))
+        } else if !app.apps_to_close.is_empty() {
             let text = format!(
                 "{}{}{}",
                 self.tr("כדי להמשיך יש לסגור את: ", "To continue, setup needs to close: "),
                 app.apps_to_close,
                 self.tr(". תתבקשו לשמור מסמכים פתוחים.", ". You will be asked to save open documents.")
             );
-            let close = self.button(self.tr("סגור והמשך", "Close and continue"), true, true, 70.0, Act::CloseApps(true));
+            Some((text, self.tr("סגור והמשך", "Close and continue")))
+        } else {
+            None
+        };
+        if let Some((text, go_on)) = question {
+            let close = self.button(go_on, true, true, 70.0, Act::CloseApps(true));
             let cancel = self.button(self.tr("ביטול", "Cancel"), false, true, 70.0, Act::CloseApps(false));
             let buttons = if self.en { vec![close, cancel] } else { vec![cancel, close] };
             v.push(Node::vbox(

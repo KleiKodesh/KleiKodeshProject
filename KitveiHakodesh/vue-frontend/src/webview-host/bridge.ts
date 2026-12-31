@@ -1701,9 +1701,9 @@ export interface TaskbarJumpListItem {
  * Sends the taskbar jump list to the host. The reply names the icon keys the host has no
  * saved .ico for yet - only those need drawing (sendTaskbarJumpListIcons).
  */
-export async function sendTaskbarJumpList(category: string, items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
+export async function sendTaskbarJumpList(items: TaskbarJumpListItem[], workspaces: TaskbarJumpListItem[]): Promise<string[]> {
   if (typeof window.__webviewAction !== 'function') return []
-  const reply = (await action('taskbarJumpList', { category, items, workspaces })) as { missingIcons?: string[] } | null
+  const reply = (await action('taskbarJumpList', { items, workspaces })) as { missingIcons?: string[] } | null
   return reply?.missingIcons ?? []
 }
 

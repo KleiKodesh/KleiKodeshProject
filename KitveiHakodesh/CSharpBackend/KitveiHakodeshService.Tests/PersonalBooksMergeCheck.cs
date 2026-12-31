@@ -84,6 +84,35 @@ public static class PersonalBooksMergeCheck
             }
             Expect("wrapped file", HasRoot("wrapped.db", "ספרים אישיים").ToString(), "True");
             Expect("ordinary file", HasRoot("plain.db", "הלכה").ToString(), "False");
+
+            // A book Otzaria keeps as a file: its path is told only when the library has no text of it, and only in its own library.
+            string? FileOf(string name, string root, string? path, string? type, bool withLine)
+            {
+                string file = System.IO.Path.Combine(folder, name);
+                using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={file};Pooling=False"))
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = @"
+                        CREATE TABLE category(id INTEGER PRIMARY KEY, parentId INTEGER, title TEXT);
+                        CREATE TABLE book(id INTEGER PRIMARY KEY, categoryId INTEGER, title TEXT, totalLines INTEGER, filePath TEXT, fileType TEXT);
+                        CREATE TABLE line(id INTEGER PRIMARY KEY, bookId INTEGER, lineIndex INTEGER, content TEXT);
+                        INSERT INTO category VALUES(1, NULL, $root), (2, 1, 'my folder');
+                        INSERT INTO book VALUES(1, 2, 'my book', 0, $path, $type);" + (withLine ? "INSERT INTO line VALUES(1, 1, 0, 'text')" : "");
+                    cmd.Parameters.AddWithValue("$root", root);
+                    cmd.Parameters.AddWithValue("$path", (object?)path ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$type", (object?)type ?? DBNull.Value);
+                    cmd.ExecuteNonQuery();
+                }
+                var reader = SeforimDbQueries.ForAdditionalLibrary(file);
+                return reader.SourceFileOf(reader.GetBookById(1)!, 1);
+            }
+            const string Personal = "ספרים אישיים", Doc = @"C:\books\my book.docx";
+            Expect("a personal book kept as a file", FileOf("file.db", Personal, Doc, "docx", false), Doc);
+            Expect("its text is in the library", FileOf("lines.db", Personal, Doc, "txt", true), null);
+            Expect("no file", FileOf("nofile.db", Personal, null, "txt", false), null);
+            Expect("a web address", FileOf("link.db", Personal, "https://example.com", "link", false), null);
+            Expect("another library's path", FileOf("other.db", "הלכה", Doc, "docx", false), null);
             string junk = System.IO.Path.Combine(folder, "junk.db");
             File.WriteAllText(junk, new string('x', 5000));
             Expect("not a database", SeforimDbQueries.HasPersonalBooksRoot(junk).ToString(), "False");
@@ -96,7 +125,7 @@ public static class PersonalBooksMergeCheck
             Directory.Delete(folder, recursive: true);
         }
 
-        Console.WriteLine(failures == 0 ? "PASS" : $"{failures} FAILED");
+        Console.WriteLine(failures == 0 ? "personal books selftest: PASS" : $"{failures} FAILED");
         return failures;
     }
 }

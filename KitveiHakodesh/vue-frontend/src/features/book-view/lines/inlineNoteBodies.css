@@ -1,0 +1,19 @@
+/* A note whose text is stored inside the line, after its marker (lineNotes.ts, inlineNoteBody): the text is not drawn in
+   the line, the marker shows it on hover. As Otzaria (inline_notes_utils.dart, stripInlineNotes), but hidden rather than
+   cut out: every offset (highlights, notes, links, search marks) counts the stored text.
+   Only a text with a marker before it in its line is hidden - with none, nothing could open it.
+   Print keeps the text in the line (data-notes-in-text): paper has no hover. */
+.line :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ i.footnote,
+.line :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ * i.footnote,
+.preview-line :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ i.footnote,
+.preview-line :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ * i.footnote {
+  display: none;
+}
+/* Shown while it holds a search match, the search's landing point or the user's own note marker. Not on the Pages view:
+   its pages are measured without the marks, and a line that grew would run off its page. */
+:is(.line, .preview-line) :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ i.footnote:has(mark.search-match, .search-landing, .user-note-marker):not([data-book-pages] *),
+:is(.line, .preview-line) :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ * i.footnote:has(mark.search-match, .search-landing, .user-note-marker):not([data-book-pages] *),
+[data-notes-in-text] .line :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ i.footnote,
+[data-notes-in-text] .line :is(sup.footnote-marker, :has(sup.footnote-marker)) ~ * i.footnote {
+  display: inline;
+}

@@ -2,7 +2,10 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect } from 'vitest'
-import { appendUnmarkedNotesMarker, lineNotesSig, markerForNote, notesForMarker } from './lineNotes'
+import { appendUnmarkedNotesMarker, inlineNoteBody, lineNotesSig, markerForNote, notesForMarker, stripInlineNoteBodies } from './lineNotes'
+import { applyUserNoteMarkers } from './useBookViewLineRenderer'
+import { readAloudTextOfLine } from '@/composables/readAloud/readAloudSkip'
+import type { Note } from './useBookViewNotes'
 import type { LineNote } from '@/webview-host/queries.types'
 
 const note = (noteIndex: number, hasMarker: boolean, body = `body${noteIndex}`): LineNote => ({
@@ -33,6 +36,29 @@ describe('lineNotes', () => {
     const markers = line.querySelectorAll('sup.footnote-marker')
     expect(notesForMarker(markers[0]!, line, [note(0, true)])).toEqual([])
     expect(notesForMarker(markers[1]!, line, [note(0, true)]).map((n) => n.noteIndex)).toEqual([0])
+  })
+
+  it('gives the text stored after its marker, also when a tag split it', () => {
+    const line = row('a<sup class="footnote-marker">1</sup><i class="footnote">one <b>b</b></i>c<mark><sup class="footnote-marker">2</sup><i class="footnote">t</i></mark><i class="footnote">wo</i>d<sup class="footnote-marker">3</sup>')
+    const markers = [...line.querySelectorAll('sup.footnote-marker')]
+    expect(markers.map((marker) => inlineNoteBody(marker, line))).toEqual(['one <b>b</b>', 'two', null])
+  })
+
+  it('a copy leaves out the hidden note texts only', () => {
+    const marker = '<sup class="footnote-marker">1</sup>'
+    expect(stripInlineNoteBodies(`<div class="line">a${marker}<i class="footnote">n <i>x</i></i>b</div>`)).toBe(`<div class="line">a${marker}b</div>`)
+    const shown = `a${marker}<i class="footnote"><mark class="search-match">n</mark></i>b`
+    expect(stripInlineNoteBodies(shown)).toBe(shown)
+    const other = `<div class="line">a${marker}</div><div class="line"><i class="footnote">n</i></div>`
+    expect(stripInlineNoteBodies(other)).toBe(other)
+  })
+
+  it('puts a user note that ends on the marker before the hidden text, and reads past it aloud', () => {
+    const html = 'ab<sup class="footnote-marker">1</sup><i class="footnote">note</i>cd'
+    const userNote = { id: 5, startOffset: 0, endOffset: 3, note: 'x', quote: '' } as unknown as Note
+    expect(applyUserNoteMarkers(html, [userNote])).toMatch(/<\/sup><sup class="user-note-marker"[^>]*><\/sup><i class="footnote">/)
+    const { full, spoken } = readAloudTextOfLine(html, null)
+    expect([full, spoken]).toEqual(['ab1notecd', 'abcd'])
   })
 
   it('a marker with no note left shows nothing', () => {

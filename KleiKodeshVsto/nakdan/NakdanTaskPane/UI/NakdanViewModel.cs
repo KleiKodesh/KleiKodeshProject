@@ -429,7 +429,7 @@ namespace NakdanTaskPane.UI
             {
                 Word.Selection sel = VstoHelper.Application?.Selection;
                 if (sel == null) return;
-                Word.Range target = FindAdjacentWord(sel.Range, forward);
+                Word.Range target = HebrewWordRange.Adjacent(sel.Range, forward);
                 if (target == null) return;
                 target.Select();
             }
@@ -447,11 +447,6 @@ namespace NakdanTaskPane.UI
             SuggestionsStatus = status;
         }
 
-        private static bool IsHebrewLetter(char c) => c >= 'א' && c <= 'ת';
-
-        private static bool IsWordChar(char c) =>
-            char.IsLetter(c) || (c >= '֑' && c <= 'ׇ') || c == '"' || c == '\'' || c == '׳' || c == '״';
-
         private async void UpdateSuggestionsAsync(bool force = false)
         {
             Word.Range wordRange;
@@ -462,26 +457,10 @@ namespace NakdanTaskPane.UI
                 Word.Selection sel = VstoHelper.Application?.Selection;
                 if (sel == null) { ResetSuggestions(string.Empty); return; }
 
-                wordRange = sel.Range.Duplicate;
-                wordRange.Expand(Word.WdUnits.wdWord);
-
-                // Trim leading/trailing spaces and punctuation.
-                string text = wordRange.Text ?? string.Empty;
-                int lead = 0, trail = 0;
-                while (lead < text.Length && !IsWordChar(text[lead])) lead++;
-                while (trail < text.Length - lead && !IsWordChar(text[text.Length - 1 - trail])) trail++;
-                if (lead + trail >= text.Length) { ResetSuggestions(string.Empty); return; }
-                wordRange.SetRange(wordRange.Start + lead, wordRange.End - trail);
-                word = wordRange.Text ?? string.Empty;
-
                 // Skip multi-word selections and non-Hebrew words.
-                bool hasHebrew = false;
-                foreach (char c in word)
-                {
-                    if (char.IsWhiteSpace(c)) { ResetSuggestions(string.Empty); return; }
-                    if (IsHebrewLetter(c)) hasHebrew = true;
-                }
-                if (!hasHebrew) { ResetSuggestions(string.Empty); return; }
+                wordRange = HebrewWordRange.At(sel.Range);
+                if (wordRange == null) { ResetSuggestions(string.Empty); return; }
+                word = wordRange.Text ?? string.Empty;
 
                 // Same word as last time — keep the current list.
                 if (!force && _suggestionRange != null && word == _suggestionWord
@@ -528,8 +507,8 @@ namespace NakdanTaskPane.UI
 
             try
             {
-                string ctx = context; int off = offset;
-                List<string> options = await OfflineNakdan.Provider.WordOptionsAsync(ctx, off, cts.Token);
+                string ctx = context; int off = offset, length = word.Length;
+                List<string> options = await OfflineNakdan.Provider.WordOptionsAsync(ctx, off, length, cts.Token);
                 if (cts.IsCancellationRequested) return;
                 foreach (string o in options) WordOptions.Add(o);
                 SuggestionsStatus = options.Count == 0 ? NakdanTaskPane.Properties.Strings.Sugg_None : string.Empty;
@@ -582,10 +561,7 @@ namespace NakdanTaskPane.UI
 
 
         /// <summary>The next word after <paramref name="range"/> that holds a letter, trailing spaces trimmed; null at the end.</summary>
-        private static Word.Range FindNextWord(Word.Range range) => FindAdjacentWord(range, true);
-
-        /// <summary>The previous word before <paramref name="range"/> that holds a letter, trailing spaces trimmed; null at the start.</summary>
-        private static Word.Range FindPreviousWord(Word.Range range) => FindAdjacentWord(range, false);
+        private static Word.Range FindNextWord(Word.Range range) => HebrewWordRange.Adjacent(range, true);
 
         /// <summary>
         /// Ctrl+Right / Ctrl+Left from the pane: select the next / previous word in
@@ -603,7 +579,7 @@ namespace NakdanTaskPane.UI
                 if (!rtl)
                     try { rtl = sel.Paragraphs[1].ReadingOrder == Word.WdReadingOrder.wdReadingOrderRtl; } catch { }
                 bool forward = rtl ? !rightArrow : rightArrow;
-                Word.Range target = FindAdjacentWord(sel.Range, forward);
+                Word.Range target = HebrewWordRange.Adjacent(sel.Range, forward);
                 if (target == null) return true;
                 target.Select();
             }
@@ -613,29 +589,6 @@ namespace NakdanTaskPane.UI
             }
             UpdateSuggestionsAsync(true);
             return true;
-        }
-
-        private static Word.Range FindAdjacentWord(Word.Range range, bool forward)
-        {
-            Word.Range r = range.Duplicate;
-            for (int i = 0; i < 20; i++)
-            {
-                Word.Range w = forward
-                    ? r.Next(Word.WdUnits.wdWord, 1)
-                    : r.Previous(Word.WdUnits.wdWord, 1);
-                if (w == null) return null;
-                string t = w.Text ?? string.Empty;
-                foreach (char c in t)
-                {
-                    if (char.IsLetter(c))
-                    {
-                        w.MoveEndWhile("  ", Word.WdConstants.wdBackward);
-                        return w;
-                    }
-                }
-                r = w;
-            }
-            return null;
         }
 
         // ── Helpers ───────────────────────────────────────────

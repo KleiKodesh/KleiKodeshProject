@@ -23,5 +23,16 @@ namespace KitveiHakodesh.Core.SeforimDb
             SetBackLinkFlags(book, id);
             return book;
         }
+
+        /// <summary>The user's file behind a book of Otzaria's personal-books library that keeps no text of it.
+        /// Only there: a path written in any other library is never opened (Otzaria's rule for a library
+        /// file it did not make). <paramref name="book"/> still has this library's own category path.</summary>
+        internal string? SourceFileOf(BookInfo book, int id)
+        {
+            var schema = CurrentSchema();
+            if (!schema.BookHas("filePath") || !schema.BookHas("fileType")) return null;
+            if (book.CategoryPath.Count == 0 || !SeforimDbCategoryGraph.IsPersonalBooksRoot(book.CategoryPath[0])) return null;
+            return ReadBookSourceFile(id);
+        }
     }
 }

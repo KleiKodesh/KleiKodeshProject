@@ -6,6 +6,8 @@
  * letters in the rendered row, which still shows everything that was skipped.
  */
 
+import { INLINE_NOTE_BODY_SELECTOR, markerBeforeBody } from '@/features/book-view/lines/lineNotes'
+
 export interface ReadAloudSkipOptions {
   /**
    * Source references: inline links (Zayit's מראי מקום, any other link in the text), and a
@@ -95,8 +97,11 @@ export function readAloudTextOfLine(html: string, options: ReadAloudSkipOptions 
     const parent = node.parentElement
     // Note markers (superscript numbers and letters) are never read; nor what a document
     // view does not show as text: a ruby's phonetic guide, text a web archive hides.
+    // Nor a note text stored in the line, which the book view hides behind its marker.
+    const noteBody = parent?.closest(INLINE_NOTE_BODY_SELECTOR)
     const skipped =
       !!parent?.closest('sup') ||
+      (!!noteBody && !!markerBeforeBody(noteBody, body)) ||
       !!parent?.closest('rt,rp') ||
       isHiddenByArchive(parent) ||
       (!!options &&

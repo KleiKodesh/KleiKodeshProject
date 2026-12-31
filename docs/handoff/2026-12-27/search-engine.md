@@ -19,6 +19,10 @@ obvious yourself, no needless questions. Watch Otzaria/SeforimSearchEngine for n
   book's lines directly. Line regex and word regex alike. A wider scope keeps the limit above.
 - **Hits are never capped or lost by scoring**: it only sets the order; all reachable by scrolling, same total.
 - **Doing the same work twice is a bug.** Cores must not hide work that need not be done.
+- **The old engine is never the faster one to learn from** (user, 2026-12-31): where it shows a lower time, the only reason is its hacks, and
+  the new engine exists to shed them. Never bring such a hack back, and never set the old engine's time as the goal.
+- **A time a person cannot notice is not a slowdown** (user, 2026-12-31): 33 ms against 5 ms is not one. Never report it as one, to the
+  user or on GitHub, and do no work for it. Only what a person feels counts.
 - New over old: the old code is deleted in the same change; no fallbacks, no switches.
 - Host chooses every folder; Otzaria behaviours opt-in. No index format change and no cache without the user's OK; as an option
   in a discussion a format change is named openly, with its price (user, 2026-12-27).

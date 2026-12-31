@@ -1,3 +1,4 @@
+import { textRootOfRow } from './seifLabel'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
 /**
  * A bookmark's exact point in the book view lines: a line plus a position in its text,
@@ -32,7 +33,7 @@ export type { BookViewLinesBookmarkPoint }
 export function positionAtLetterCount(
   row: HTMLElement, letterCount: number, edge: 'start' | 'end',
 ): { node: Text; offset: number } | null {
-  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  const walker = row.ownerDocument.createTreeWalker(textRootOfRow(row), NodeFilter.SHOW_TEXT)
   let remaining = letterCount
   let last: Text | null = null
   for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
@@ -107,7 +108,7 @@ export function useBookViewLinesBookmarkPoint(
     if (!first) return null
     const row = api?.rowElement(first.index)
     if (!row) return { lineIndex: first.index, letterOffset: 0 }
-    const rowText = row.textContent ?? ''
+    const rowText = textRootOfRow(row).textContent ?? ''
     const pointAt = (characterOffset: number): BookViewLinesBookmarkPoint => ({
       lineIndex: first.index,
       letterOffset: countLetters(rowText.slice(0, characterOffset)),

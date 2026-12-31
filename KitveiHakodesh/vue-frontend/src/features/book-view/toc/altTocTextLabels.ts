@@ -11,6 +11,8 @@
  *   "שני") is inline — only on a level of counters, since many names end in a
  *   numeral-shaped word ("נח", "המביא קמא", "כי תשא").
  * Two labels of the same type on one line are joined with " · ".
+ * A SEIF ("סעיף ד" of the "Seifim" structure; the Boaz books keep bare letters under that key, which are no seifim) is a type of its own: the book's real numbering, so it is real text that
+ * is selected and copied (lines/seifLabel.ts), where every other label is only drawn.
  *
  * Dropped:
  * - a whole structure whose book already prints its numbering at the start of its
@@ -26,12 +28,16 @@ import { lineIsWhollyBold } from '../lines/lineIsWhollyBold'
 export interface AltTocLineLabels {
   breaks: string[]
   inlines: string[]
+  /** Set only on a line that opens a seif. */
+  seifim?: string[]
 }
 
 interface StructureEntries {
-  structure: { id: number }
+  structure: { id: number; key?: string }
   entries: TocEntry[]
 }
+
+const SEIF_LABEL = /^\s*סעיף\s/
 
 /** A level whose labels are at least this share counters is a counting level. */
 const COUNTER_LEVEL_SHARE = 0.8
@@ -62,13 +68,14 @@ export function buildAltTocLineLabels(
   for (const section of sections) {
     if (structuresPrintingNumbers.has(section.structure.id)) continue
     const counterLevels = counterLevelsOf(section.entries)
+    const isSeifim = section.structure.key?.toLowerCase() === 'seifim'
     const entries = section.entries
       .filter((e) => e.lineIndex != null && e.text.trim() !== '')
       .sort((a, b) => a.level - b.level)
     for (const entry of entries) {
       let labels = map.get(entry.lineIndex!)
       if (labels == null) map.set(entry.lineIndex!, (labels = { breaks: [], inlines: [] }))
-      const list = isBreakEntry(entry, counterLevels) ? labels.breaks : labels.inlines
+      const list = isBreakEntry(entry, counterLevels) ? labels.breaks : isSeifim && SEIF_LABEL.test(entry.text) ? (labels.seifim ??= []) : labels.inlines
       const text = entry.text.trim()
       if (!list.includes(text)) list.push(text)
     }
@@ -197,6 +204,33 @@ function isVisibleIn(label: string, lines: readonly (string | null | undefined)[
  */
 export function isAltTocLabelVisible(label: string, lines: readonly (string | null | undefined)[]): boolean {
   return isVisibleIn(label, lines, false) || isVisibleIn(label, lines, true)
+}
+
+/**
+ * Line [index]'s labels of one type, joined, minus any label the text already shows at the start of its line or of the
+ * one before or after, and minus one its seif label already says. Break labels may come from a line or two below,
+ * climbing over the headings between.
+ */
+export function shownAltTocLabels(
+  map: ReadonlyMap<number, AltTocLineLabels> | undefined,
+  index: number,
+  type: keyof AltTocLineLabels,
+  contentAt: (index: number) => string | null | undefined,
+): string | undefined {
+  if (!map?.size) return undefined
+  const sources = type === 'breaks' ? altTocBreakSources(index, contentAt) : [index]
+  const shown: string[] = []
+  for (const source of sources) {
+    const lineLabels = map.get(source)
+    const labels = lineLabels?.[type]
+    if (!labels?.length) continue
+    const near = [source, source - 1, source + 1, index].map((i) => (i >= 0 ? contentAt(i) : null))
+    for (const label of labels) {
+      if (type !== 'seifim' && lineLabels!.seifim?.includes(label)) continue
+      if (!isAltTocLabelVisible(label, near) && !shown.includes(label)) shown.push(label)
+    }
+  }
+  return shown.length ? shown.join(' · ') : undefined
 }
 
 // ── Numbering printed by the book itself ────────────────────────────────────

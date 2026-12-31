@@ -8,6 +8,7 @@ import SliderSetting from './SliderSetting.vue'
 import ToggleGroup from './ToggleGroup.vue'
 import ThemePicker from './ThemePicker.vue'
 import ThemeBackgroundTintSlider from './ThemeBackgroundTintSlider.vue'
+import ThemeTextBrightnessSlider from './ThemeTextBrightnessSlider.vue'
 import UiLanguageToggle from './UiLanguageToggle.vue'
 import { hasAppZoom } from '@/webview-host/bridge'
 import { canSwitchTabMode, hasTabStrip } from '@/webview-host/tabMode'
@@ -46,6 +47,8 @@ function applyDarkMode(value: boolean) {
         @update:model-value="applyDarkMode"
       />
     </SettingRow>
+
+    <ThemeTextBrightnessSlider id="nav-text-brightness" :data-nav-label="$t('settings.theme.textBrightness')" />
 
     <SettingRow id="nav-scrollbars-hidden" :data-nav-label="$t('settings.theme.hideScrollbars')" :label="$t('settings.theme.hideScrollbars')" :hint="$t('settings.theme.hideScrollbarsHint')">
       <ToggleGroup

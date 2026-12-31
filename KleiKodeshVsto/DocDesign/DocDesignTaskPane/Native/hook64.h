@@ -44,6 +44,37 @@ static BYTE* FindUnique64(HMODULE mod, const char* sig) {
     }
     return found;
 }
+// Which signature rows can fit this wwlib.dll: a scan of the whole DLL for a row of another Word is wasted time. The file version is read from
+// the version resource in memory (safe in DllMain). Only leaves rows out: a row still has to match. A version not listed gets all rows.
+#define WORD_2013 1                                              // 15.0
+#define WORD_2016 2                                              // 16.0 below 10000 (MSI)
+#define WORD_2019 4                                              // 16.0.10417 (volume)
+#define WORD_2021 8                                              // 16.0.14334 (LTSC)
+#define WORD_NEW 16                                              // 16.0.17000 and later (365, retail, LTSC 2024)
+#define WORD_ANY 31
+static __inline int WordRows(HMODULE mod) {
+    __try {
+        IMAGE_DATA_DIRECTORY d = ((IMAGE_NT_HEADERS*)((BYTE*)mod + ((IMAGE_DOS_HEADER*)mod)->e_lfanew))->OptionalHeader.DataDirectory[2];
+        BYTE* res = (BYTE*)mod + d.VirtualAddress; DWORD at = 0;
+        if (!d.VirtualAddress) return WORD_ANY;
+        for (int level = 0; level < 3; level++) {                // type 16 (version), then the first name, then the first language
+            IMAGE_RESOURCE_DIRECTORY* dir = (IMAGE_RESOURCE_DIRECTORY*)(res + at);
+            IMAGE_RESOURCE_DIRECTORY_ENTRY* e = (IMAGE_RESOURCE_DIRECTORY_ENTRY*)(dir + 1);
+            int n = dir->NumberOfNamedEntries + dir->NumberOfIdEntries, i = 0;
+            if (level == 0) while (i < n && e[i].Name != 16) i++;
+            if (i >= n) return WORD_ANY;
+            at = e[i].OffsetToData & 0x7fffffff;
+        }
+        IMAGE_RESOURCE_DATA_ENTRY* data = (IMAGE_RESOURCE_DATA_ENTRY*)(res + at);
+        DWORD* v = (DWORD*)((BYTE*)mod + data->OffsetToData + 40);   // VS_FIXEDFILEINFO: after 6 bytes, L"VS_VERSION_INFO" and padding
+        if (data->Size < 40 + 16 || v[0] != 0xFEEF04BD) return WORD_ANY;
+        DWORD build = v[3] >> 16;
+        if (v[2] == 0x000F0000) return WORD_2013;
+        if (v[2] != 0x00100000) return WORD_ANY;
+        return build < 10000 ? WORD_2016 : build == 10417 ? WORD_2019 : build == 14334 ? WORD_2021 : build >= 17000 ? WORD_NEW : WORD_ANY;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return WORD_ANY; }
+}
+
 // Where the "call rel32" (or "lea r, [rip+x]" with skip = 3) at p leads.
 static BYTE* Rel64(BYTE* p, int skip) { return p + skip + 4 + *(INT32*)(p + skip); }
 

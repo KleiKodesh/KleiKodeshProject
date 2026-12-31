@@ -74,6 +74,59 @@ export async function runViewSwitch({ page, check, waitFor, root, log }) {
     return 'pages 1, 2, 3, 2, 1'
   }, 120_000)
 
+  await check('view switch: "set as default" is the view and zoom of the documents opened next', async () => {
+    const other = path.join(root, 'view-default.docx'), third = path.join(root, 'view-default-2.docx')
+    fs.copyFileSync(file, other); fs.copyFileSync(file, third)
+    const show = (p, how) => page.evaluate(([p, how]) => {
+      const name = p.split(/[\\/]/).pop(), { tabStore } = window.__khTest
+      const place = { route: '/fast-doc-view', title: name, localFileName: name, localFilePath: p }
+      if (how === 'new tab') tabStore.openTab(place); else tabStore.updateTab(tabStore.activeTabId, place)
+    }, [p, how])
+    const isShown = (p) => waitFor(`${path.basename(p)} shown`, () => page.evaluate((p) => window.__khTest.tabStore.activeTab.localFilePath === p && (window.__fastDocViewTest?.state()?.blockCount ?? 0) > 0, p), 60_000)
+    const look = () => page.evaluate(() => ({ pages: !!document.querySelector('.paged-view-scroll'), zoom: window.__fastDocViewTest.state().zoom }))
+    const wanted = (what, pages, zoom) => waitFor(what, async () => { const now = await look(); return now.pages === pages && (zoom === null || now.zoom === zoom) }, 20_000)
+      .catch(async () => { throw new Error(`${what}: ${JSON.stringify(await look())}`) })
+    const home = await page.evaluate(() => window.__khTest.tabStore.activeTabId)
+    try {
+      await show(other, 'new tab'); await isShown(other)
+      await wanted('pages before a default is set', true, null)
+      await page.evaluate(() => window.__fastDocViewTest.setPagesView(false))
+      const zoomIn = page.locator('.fast-doc-view-scroller')
+      await zoomIn.click({ position: { x: 200, y: 200 } })
+      await page.keyboard.press('Control+Equal')
+      const zoom = (await look()).zoom
+      if (zoom === 100) throw new Error('the zoom did not change')
+      await page.locator('.fast-doc-view-toolbar .overflow-btn').click({ timeout: 5_000 })
+      await page.getByText(/^(תצוגת עמודים|Page view)$/).last().click({ timeout: 5_000 })
+      await page.getByText(/^(קבע כברירת מחדל|Set as default)$/).last().click({ timeout: 5_000 })
+      await show(third, 'same tab'); await isShown(third); await wanted('another document in the same tab', false, zoom)
+      await show(third, 'new tab'); await isShown(third); await wanted('a new tab', false, zoom)
+      // the reader moves on, leaves at once, and comes back by Back: the place of that very moment
+      await page.evaluate(() => window.__fastDocViewTest.scrollToBlock(20_000)); await page.waitForTimeout(800)
+      const box = await page.locator('.fast-doc-view-scroller').boundingBox()
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 500)
+      await page.waitForTimeout(60)
+      const left = await page.evaluate(([p]) => {
+        const at = window.__fastDocViewTest.state().firstVisible.index, { tabStore } = window.__khTest
+        tabStore.updateTab(tabStore.activeTabId, { route: '/fast-doc-view', title: 'b', localFileName: 'b', localFilePath: p })
+        return at
+      }, [other])
+      await isShown(other)
+      await page.evaluate(() => { const { tabStore } = window.__khTest; tabStore.goHistory(tabStore.activeTabId, -1) })
+      await isShown(third)
+      const back = await waitFor('the place', async () => { const first = (await state())?.firstVisible; return first && Math.abs(first.index - left) <= 1 ? first : null }, 20_000)
+        .catch(async () => { throw new Error(`left at ${left}, back at ${JSON.stringify((await state())?.firstVisible)}`) })
+      return `continuous at ${zoom}%; left at ${left}, back at ${back?.index ?? left}`
+    } catch (error) {
+      if (process.env.NOTEBOOK_ARTIFACTS) await page.screenshot({ path: path.join(process.env.NOTEBOOK_ARTIFACTS, 'view-default.png') })
+      throw error
+    } finally {
+      await page.evaluate((id) => { window.__khTest.settingsStore && (window.__khTest.settingsStore.fastDocViewDefaultLook = null); window.__khTest.tabStore.activeTabId = id }, home)
+      await waitFor('the first document again', async () => (await state())?.isIndexComplete, 60_000)
+    }
+  }, 240_000)
+
   await check('view switch: Pages to continuous while the pages are laid out leaves no blank rows', async () => {
     const { blockCount } = await state()
     const faults = []

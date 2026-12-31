@@ -99,6 +99,8 @@ const props = defineProps<{
   flatPages?: boolean
   pagesScroll?: PagedScrollMode
   pagesSpread?: PagedSpreadMode
+  /** The view and zoom shown are what documents open in already ("set as default" is greyed out). */
+  isDefaultLook?: boolean
   /** The read-aloud panel is open (the book view's read aloud, shared). */
   readAloudOpen?: boolean
   /** Drawn inside the notebook ribbon's View tab: one row with how the page looks and Go to, not docked to an edge and not dragged. */
@@ -114,6 +116,7 @@ const emit = defineEmits<{
   toggleIgnoreMargins: []
   toggleFlatPages: []
   togglePagesView: []
+  setDefaultLook: []
   /** A typed page number (the Pages view). */
   goToPage: [page: number]
   setPagesFit: [fit: PagedFit]
@@ -162,6 +165,7 @@ const { fitOptions, viewOption, viewMenuItems, viewMoreMenuRow, fitMoreMenuRow }
   setScroll: mode => emit('setPagesScroll', mode),
   setSpread: mode => emit('setPagesSpread', mode),
   icons: props.embedded ? RIBBON_VIEW_ICONS : undefined,
+  makeDefault: { hint: () => t('fastDocView.setDefaultLookHint'), isDefault: () => !!props.isDefaultLook, set: () => emit('setDefaultLook') },
   flowChoice: () => ({ label: t('fastDocView.viewContinuous'), icon: drawn('viewFlow', IconPagedViewContinuous) }),
 })
 const { moreMenuRow: pagesNumberMoreMenuRow } = usePagesNumberChoices(numberIcons)

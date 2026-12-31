@@ -7,18 +7,16 @@ using DocDesignTaskPane.Helpers;
 namespace DocDesignTaskPane.VerticalJustifyPatch
 {
     /// <summary>
-    /// Loads native\vjfix.dll into Word's process. It fixes a Word bug: with vertical alignment "Justified", a right-to-left
+    /// Loads the vjfix patch (native\vjfix.c) into Word's process. It fixes a Word bug: with vertical alignment "Justified", a right-to-left
     /// section in 2+ columns with footnotes gets each column's extra space applied to the other column, so a full column
-    /// runs into its footnotes. The DLL redirects calls inside Office's layout engine (MSPTS70.DLL) in memory only and
-    /// mirrors the column bands for RTL sections; left-to-right sections are untouched. Nothing on disk or in documents
-    /// changes. Used by the "align columns" clean mode (setting "VjMode": 0 = hack, the old space-after
+    /// runs into its footnotes. The DLL redirects calls inside Office's layout engine (MSPTS70.DLL,
+    /// WWLIB.DLL in LTSC 2019, LTSC 2021 and the MSI 2016, MSPTLS.DLL in 2013) in memory only and mirrors the column bands for RTL sections; left-to-right sections
+    /// are untouched. Nothing on disk or in documents changes. Used by the "align columns" clean mode (setting "VjMode": 0 = hack, the old space-after
     /// method; 1 = clean, the default, Word's own vertical Justified with this patch). Research: MsWordPatch\FINDINGS.md, case 5.
-    /// The DLL (one for 64-bit Word, one for 32-bit) finds its code by exact bytes and stays inactive on any other build.
+    /// The patch finds its code by exact bytes and stays inactive on any other build.
     /// </summary>
     public static class VerticalJustifyFix
     {
-        public const string DllName = "vjfix.dll";
-
         [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr LoadLibrary(string path);
 
@@ -55,17 +53,24 @@ namespace DocDesignTaskPane.VerticalJustifyPatch
         /// <summary>True when the patch is installed in this Word.</summary>
         public static bool IsActive { get; private set; }
 
-        /// <summary>Loads the layout engine and the DLL once. Never throws.</summary>
+        /// <summary>Loads the layout engine and the patch once. Never throws.</summary>
         public static void Load()
         {
             try
             {
                 if (IsActive) return;
-                // The hook installs when vjfix.dll loads, so Word's layout engine must be loaded first (same file Word uses).
-                string office = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
-                if (LoadLibrary(Path.Combine(office, "mspts70.dll")) == IntPtr.Zero) return;
-                VjFixConfigure = NativeDll.Load<SwitchFn>(DllName, "VjFixConfigure");
-                VjFixSuppress = NativeDll.Load<SwitchFn>(DllName, "VjFixSuppress");
+                // The hook installs at the first call, so Word's layout engine must be loaded first (same file Word uses).
+                Process word = Process.GetCurrentProcess();
+                if (word.MainModule.FileVersionInfo.FileMajorPart == 15)   // Word 2013: msptls.dll, beside mso.dll
+                {
+                    foreach (ProcessModule m in word.Modules)
+                        if (m.ModuleName.Equals("mso.dll", StringComparison.OrdinalIgnoreCase))
+                            LoadLibrary(Path.Combine(Path.GetDirectoryName(m.FileName), "msptls.dll"));
+                }
+                else   // not there in LTSC 2019, LTSC 2021 and the MSI 2016: the patch looks in wwlib.dll
+                    LoadLibrary(Path.Combine(Path.GetDirectoryName(word.MainModule.FileName), "mspts70.dll"));
+                VjFixConfigure = NativeDll.Load<SwitchFn>("VjFixConfigure");
+                VjFixSuppress = NativeDll.Load<SwitchFn>("VjFixSuppress");
                 if (VjFixConfigure == null || VjFixSuppress == null) return;
                 IsActive = (VjFixConfigure(Enabled ? 1 : 0) & 1) != 0;
             }

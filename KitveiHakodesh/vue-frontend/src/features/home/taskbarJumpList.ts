@@ -70,7 +70,7 @@ export function installTaskbarJumpList(): void {
   watchDebounced(
     () => JSON.stringify([items.value, workspaces.value]),
     async () => {
-      const missing = await sendTaskbarJumpList(t('webviewHost.taskbarJumpListCategory'), items.value, workspaces.value)
+      const missing = await sendTaskbarJumpList(items.value, workspaces.value)
         .catch((e: unknown) => { console.error('taskbarJumpList: send failed', e); return [] })
       const toDraw = missing.filter((key) => !iconsSent.has(key))
       if (!toDraw.length) return

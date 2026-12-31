@@ -1,3 +1,4 @@
+import { selectedTextWithoutSeifLabels } from '../lines/seifLabel'
 import { t } from '@/i18n'
 import { ref, type Ref } from 'vue'
 import { showToast } from '@/composables/useToast'
@@ -45,7 +46,7 @@ function readSelectedText(scrollerEl: HTMLElement | null): string {
   // A selection somewhere else on the page (another pane, a sidebar) is not this
   // book's text and must not be reported as if it were.
   if (scrollerEl && !scrollerEl.contains(selection.anchorNode)) return ''
-  return selection.toString().trim()
+  return selectedTextWithoutSeifLabels(selection).trim()
 }
 
 export function useBookViewErrorReport(options: ErrorReportOptions): {

@@ -44,6 +44,11 @@ describe('chapter numbers written in words', () => {
     expect(titles(book(names.map((n) => [n, 8])))).toEqual(['תשעה עשר', ...names.slice(1)])
   })
 
+  it('reads numbers above a hundred', () => {
+    const names = ['תשעים ותשעה', 'מאה', 'מאה ואחד', 'מאה ועשרים ושתיים', 'שלש מאות עשרים ואחד']
+    expect(titles(book(names.map((n) => [n, 8])))).toEqual(names)
+  })
+
   it('keeps chapters that start again in the next part', () => {
     const part = ['ראשון', 'שני', 'שלישי', 'רביעי']
     expect(titles(book([...part, ...part].map((n) => [n, 8])))).toEqual([...part, ...part])

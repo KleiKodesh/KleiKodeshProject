@@ -5,6 +5,7 @@
     "section": "Theme",
     "pickerHint": "Interface colors",
     "tintNav": "Background tint strength",
+    "textBrightness": "Text brightness",
     "darkMode": "Dark mode",
     "darkModeHint": "Ctrl+Shift+L",
     "light": "Light",
@@ -238,6 +239,10 @@
     "disableLibrary": "Turn off automatic library updates",
     "disableLibraryNav": "Library updates",
     "disableLibraryHint": "The downloaded library won't update automatically"
+  },
+  "textBrightness": {
+    "dimmest": "Dimmest",
+    "hint": "For eyes that find light text on a dark background tiring. Dark mode only; the text always stays readable."
   },
   "tint": {
     "asTheme": "As in theme",
