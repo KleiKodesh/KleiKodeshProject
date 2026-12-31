@@ -1,3 +1,9 @@
+# State on 2026-12-31 (wip/typing-while-undo-2; wins over the older list below; delete this file and the probes before landing)
+Mended: 1, 2, 3; Ctrl+B then Delete / Ctrl+X; cases 4 (presses 0, 5, 10, 15, 30 ms behind an undo in cells: `cell-selection` and `keys-in-turn`, both views); a style renamed or deleted
+with cells selected backwards (also the context menu, which gave every selection back forwards); the caret after the service died; the 28 cases of keys-in-turn.
+Not touched, as told: case 5 (dragging cells), the gallery's old name after a rename, the marks drawn for ~8 ms after an undo over 5 paragraphs, formats not drawn at the key in the Pages view,
+`loadOutline` reading all headings again, two undo steps for a letter over several paragraphs, the ribbon with the focus in the find box.
+
 Reviewer 02:39Z, older faults (parents too), for wip/typing-while-undo:
 1 Pages: format waiting, plain arrow steps from selection START (moveInTurn 5116, modelRangeFor null; keepSelected/reselect). With fault A.
 2 both views: Enter behind waiting edit before picture/symbol: next letter goes behind it (replaceLines 847-849, no places) PLAUSIBLE

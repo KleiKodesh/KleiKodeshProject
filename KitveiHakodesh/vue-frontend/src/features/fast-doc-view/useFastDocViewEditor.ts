@@ -2435,10 +2435,13 @@ export function useFastDocViewEditor(options: {
   // useFastDocViewDocument's non-own branch). A change of the whole content (the 'all' change: reopened, replaced) is
   // not a splice: told on its own (onWholeChange), every flight unknown until it lands.
   onScopeDispose(fastDocument.onWholeChange((own) => {
+    const typedIn = typedCaret && textKnownHere(typedCaret.block)
     formatsAhead.clear()      // (all of it is read again, and where these are now is not told)
     sentInFlight.allUnknown()
     typedRootDirty()
     undoUnknown()
+    // (told of a letter the page drew: the file was opened again for it, as after the service ended. An input being made says itself where it leaves the caret)
+    if (own && !running) keepCaretOverWhole(typedIn)
     // (our own undo before a cut of everything: what is there then is what it takes)
     for (const waited of waiting) if (isCut(waited) && !(own && !waited.places && isWholeDocument(waited.selected!))) waited.isChanged = true
     if (own) {      // (where it was is not told either: the places of what was pressed after the input that made it)
@@ -2452,6 +2455,7 @@ export function useFastDocViewEditor(options: {
     othersEdits++
     for (const sent of sentEdits) if ('block' in sent.action) sent.isAllChanged = true
     if (typing) handOverTyping()
+    keepCaretOverWhole(typedIn)
     for (const range of [...waiting, ...(compositionStart ? [compositionStart] : [])]) notToldIn(range)
     modelCaret = null
   }))
@@ -3035,6 +3039,15 @@ export function useFastDocViewEditor(options: {
     }, true, { places: drawn, isLoose: true, keepsDropped: true })
     // its places moved through the edits before this one: the text with them as it was then, not the row as it is drawn now
     if (shownBefore) drawn.forEach((place, end) => { place.shown = shownBefore[end] })
+  }
+  /**
+   * All of the file is read again: the caret stays, found again in what its paragraph says then (VS Code: a file read again comes as edits, modelService.ts updateModel, _computeEdits,
+   * and the cursor is tracked through them). `typedIn`: the text the typing's caret is counted in; the rows may show the file without the letters on their way already.
+   */
+  function keepCaretOverWhole(typedIn: string | null | undefined): void {
+    const before = keptRange
+    keepCaretBehind({ first: 0, oldLast: Infinity, newLast: Infinity, textIn: () => null })
+    if (keptRange && keptRange !== before && !before && typeof typedIn === 'string') for (const place of keptRange.places) if (place.block === typedCaret?.block && place.offset === typedCaret.offset) place.shown = typedIn
   }
   const isEmptiedAt = (place: Place) => !!place.isEmptied && !place.isLost
   /** An emptied selection's place, for the next key: a caret like any other. */
@@ -5141,7 +5154,7 @@ export function useFastDocViewEditor(options: {
   }
   /**
    * A command on what is selected, in its turn after the inputs that may move the selection: it reads the selection, and how it looks, then. Nothing of the kind waits: now, in the key
-   * (formats do not: a second one goes over the same letters). VS Code runs a command on the model's cursor, moved by the command before it (cursor.ts CursorsController, setStates in the key).
+   * (formats do not: a second one goes over the same letters). VS Code runs a command on the model's cursor, moved by the command before it (cursor.ts _executeEditOperation: getSelections, then _interpretCommandResult: setSelections, in the key).
    */
   function commandInTurn(command: () => void): void {
     if (isSelectionToCome()) queue({ type: 'action', data: null, action: command })
@@ -6158,11 +6171,11 @@ export function useFastDocViewEditor(options: {
     }
     const places = target.places
     if (!places) return
-    const [start, end] = places, moves = caretMoves
-    await placeCaretWhenDrawn(end)
+    const [from, caret] = places[0].isPoint ? [places[1], places[0]] : places, moves = caretMoves      // (selected backward: from its end again)
+    await placeCaretWhenDrawn(caret)
     if (caretMoves !== moves) return      // the user put the caret elsewhere meanwhile
-    if (samePlace(start, end) || !isOfThisFile(target) || selectPlaces(start, end)) return
-    selectFromUndrawn(start, end)
+    if (samePlace(from, caret) || !isOfThisFile(target) || selectPlaces(from, caret)) return
+    selectFromUndrawn(from, caret)
   }
   /** Selects from `from`, whose row is not drawn (scrolled away), to `caret`: the whole range, its drawn part shown from that side to the caret. */
   function selectFromUndrawn(from: Place, caret: Place): void {

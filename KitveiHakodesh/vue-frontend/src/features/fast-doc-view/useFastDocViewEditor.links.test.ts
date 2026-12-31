@@ -621,3 +621,30 @@ describe('Enter with a look chosen at the caret', () => {
     expect(t.edits[0]).not.toHaveProperty('bold')
   })
 })
+
+it('a copy that waits behind a caret still landing: a paste pressed behind it is told what it copies, one after it has the clipboard', async () => {
+  const t = setUp(['<p>one more</p>', '<p>two</p>'], ['one more', 'two'])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  t.editor.caretTo({ block: 0, offset: 1 })
+  t.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+  const coming = t.editor.clipboardToCome()
+  expect([coming !== null, t.written]).toEqual([true, []])
+  await t.settled()      // (nothing is selected where the caret lands: what a paste has then is the clipboard as it was)
+  expect([await coming, t.editor.clipboardToCome(), t.written]).toEqual([null, null, []])
+  t.select(t.at(0, 'more', 2), t.at(1, 'two', 1))
+  t.host.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+  const next = t.editor.clipboardToCome()
+  await t.settled()
+  expect([await next, t.editor.clipboardToCome(), t.written]).toEqual([{ text: 'copied', html: '' }, null, ['copied']])
+})
+
+it('the file read again, as after the service ended: the caret stays in its paragraph, where its text is now', async () => {
+  const t = setUp(['<p>one</p>', '<p>two more</p>'], ['one', 'new two more'])
+  t.select(t.at(1, 'two', 5), t.at(1, 'two', 5))
+  document.dispatchEvent(new Event('selectionchange'))
+  t.whole()
+  t.row(1).innerHTML = '<div data-fast-doc-view-text-root><p>new two more</p></div>'
+  await t.settled()
+  const { anchorNode, anchorOffset } = getSelection()!
+  expect([(anchorNode as Text).data, anchorOffset]).toEqual(['new two more', 9])
+})

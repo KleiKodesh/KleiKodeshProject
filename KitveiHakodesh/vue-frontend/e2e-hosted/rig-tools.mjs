@@ -18,6 +18,7 @@ import { runEmptyRuns } from './empty-runs-scenario.mjs'
 import { runFindExpression } from './find-expression-scenario.mjs'
 import { runJustifiedBreak } from './justified-break-scenario.mjs'
 import { runLargeReply } from './large-reply-scenario.mjs'
+import { runServiceDies } from './service-dies-scenario.mjs'
 import { runCellSelection } from './cell-selection-scenario.mjs'
 import { runHeaderFooter } from './header-footer-scenario.mjs'
 import { runNarrowColumn } from './narrow-column-scenario.mjs'
@@ -40,6 +41,7 @@ export const EDITOR_SCENARIOS = {
   'find-expression': runFindExpression,
   'justified-break': runJustifiedBreak,
   'large-reply': runLargeReply,
+  'service-dies': runServiceDies,
   'narrow-column': runNarrowColumn,
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,

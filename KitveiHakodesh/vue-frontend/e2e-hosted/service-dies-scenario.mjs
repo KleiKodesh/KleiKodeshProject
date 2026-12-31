@@ -12,6 +12,7 @@ const CASES = [
   { name: 'nothing waiting, typed while it is gone', known: 'A', gone: 'BCD', back: 'E' },
   { name: 'letters waiting, nothing typed till it is back', out: 'A', waiting: 'BC', back: 'DE' },
   { name: 'letters it had, one out, more while it is gone', known: 'AB', out: 'C', gone: 'DE', back: 'F' },
+  { name: 'letters it had, nothing typed till it is back', known: 'AB', back: 'CD' },
   { name: 'only waiting', out: 'A', waiting: 'BC' },
   { name: 'only typed while it is gone', gone: 'ABC' },
 ]
@@ -19,6 +20,7 @@ const textOf = (i) => `alfa beta gama delta ${i}`
 const AT = 9      // behind "beta"
 
 export async function runServiceDies({ page, check, waitFor, root, log, holdService, serviceDies }) {
+  if (!serviceDies) throw new Error('service-dies: run-linux-rig.mjs alone ends the service and starts it again')
   const file = path.join(root, 'service-dies.docx')
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   writeDocxParts(file, {
