@@ -98,6 +98,8 @@ const DRIVER_OWNED_DATABASES = [
   'app-frequent-folders',
   'app-user-space',
   'app-page-layouts',
+  // stores/visitHistory.ts holds the handle, and lets go of it when the database is deleted.
+  'app-visit-history',
   // Legacy: the home page cards' own list, before it merged into app-recent-tabs.
   'app-recently-opened',
 ]

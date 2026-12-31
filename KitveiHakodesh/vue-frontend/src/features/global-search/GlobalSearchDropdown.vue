@@ -283,7 +283,7 @@ const hostWindow = useHostWindow()
           <!-- Clear-all row — only shown when a tooltip is supplied, so callers
                that don't support bulk-clear simply omit the prop. -->
           <div v-if="clearAllLocationsTitle" class="global-search-dropdown__recents-header ui-chrome">
-            <span class="global-search-dropdown__recents-label">{{ $t('globalSearch.history') }}</span>
+            <span class="global-search-dropdown__recents-label">{{ $t('globalSearch.recentItems') }}</span>
             <button
               class="global-search-dropdown__clear-all"
               :title="clearAllLocationsTitle"

@@ -351,7 +351,10 @@ function clearSearch() {
     width: 48px;
     transition: width 200ms cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 200ms;
   }
-  .side-nav-wrap :deep(.side-nav-title),
+  /* no title over the icons: hidden text there would leave an empty space at the rail's top */
+  .side-nav-wrap :deep(.side-nav-title) {
+    display: none;
+  }
   .side-nav-wrap :deep(.side-nav-label) {
     white-space: nowrap;
     overflow: hidden;
@@ -365,9 +368,7 @@ function clearSearch() {
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
     transition-delay: 150ms;
   }
-  .side-nav-wrap:not(.rail-closed):hover :deep(.side-nav-title),
   .side-nav-wrap:not(.rail-closed):hover :deep(.side-nav-label),
-  .side-nav-wrap:not(.rail-closed):focus-within :deep(.side-nav-title),
   .side-nav-wrap:not(.rail-closed):focus-within :deep(.side-nav-label) {
     opacity: 1;
     transition-delay: 150ms;
@@ -396,12 +397,36 @@ function clearSearch() {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) transparent;
   }
-  /* In the app's side panel: the plain app background. */
-  :global(.nav-side-panel) .settings-body,
-  :global(.nav-side-panel) .pane-toolbar,
-  :global(.nav-side-panel) .side-nav-wrap :deep(.settings-side-nav) {
-    background: var(--bg-primary);
-  }
+}
+
+/* ── In the app's side panel (any width): no background of its own, the panel's shows through.
+   The sticky search bar and the nav rail that opens over the page must hide what is under them,
+   so they paint the panel's own colour (--bg-primary inside the panel, AppNavSidePanel).
+   Not :global(.nav-side-panel) - Vue drops everything after :global() from the selector. ── */
+.nav-side-panel .settings-page,
+.nav-side-panel .settings-body {
+  background: transparent;
+}
+.nav-side-panel .pane-toolbar,
+.nav-side-panel .side-nav-wrap :deep(.settings-side-nav) {
+  background: var(--bg-primary);
+}
+/* The first icon (30px) sits level with the search bar's pill (28px, 8px from the top). */
+.nav-side-panel .side-nav-wrap :deep(.settings-side-nav) {
+  padding-top: 7px;
+}
+/* There the search bar fills the width beside the nav rail (which reaches the top), with the
+   padding and height of the other pages' bars (TopSearchBar, AppNavSidePanel). */
+.nav-side-panel .pane-toolbar {
+  margin-top: 0;
+  padding: 8px 6px 6px;
+}
+.nav-side-panel .search-box {
+  height: 28px;
+  padding-inline: 8px;
+}
+.nav-side-panel .settings-body-inner {
+  padding-top: 0;
 }
 </style>
 

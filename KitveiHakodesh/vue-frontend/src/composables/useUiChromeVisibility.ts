@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/stores/settingsStore'
 /**
  * UI chrome visibility, in two halves:
  *
- * Session-only — the title bar's visibility (Ctrl+H).
+ * Session-only — the title bar's visibility (Shift+F9).
  * Resets to defaults on page reload. Handled in AppTitleBar's pane-scoped
  * keydown block.
  *
@@ -238,7 +238,7 @@ export function useIframeScrollbarsHidden(getIframe: () => HTMLIFrameElement | n
 /**
  * Reading mode — F9, handled in the app-wide block of `useAppTitleBarShortcuts`.
  *
- * A "check all / uncheck all" over the hideable chrome: title bars (Ctrl+H),
+ * A "check all / uncheck all" over the hideable chrome: title bars (Shift+F9),
  * the reading toolbar (Ctrl+B; book view and PDF view) and hidden scrollbars (Ctrl+Shift+H). There is
  * no stored reading-mode flag — whether it is "on" is derived from the
  * individual states, so the individual shortcuts keep working and F9 never

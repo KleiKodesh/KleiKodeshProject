@@ -1563,7 +1563,7 @@ useEventListener(hostWindow, 'keydown', (event: KeyboardEvent) => {
   const id = shortcuts.which(event, ['doc.find', 'doc.replace'] as const)
   if (!id) return
   event.preventDefault()
-  event.stopImmediatePropagation()       // the app's Ctrl+H (app bar) and the reader's Ctrl+F listeners on this window too
+  event.stopImmediatePropagation()       // the app's Ctrl+H (history) and the reader's Ctrl+F listeners on this window too
   leaveNoteForFind()
   if (id === 'doc.replace') openReplace()
   else { searchMode.value = 'content'; openSearch() }

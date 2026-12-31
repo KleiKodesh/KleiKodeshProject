@@ -140,7 +140,7 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   side and a change is read in one place. New code goes into a module of its own, never onto the end of a big file.
 - A file that has grown to hold several jobs is split by job: moved as it is, no change in behaviour in the same commit, the old place
   deleted, its tests moved along. Not while other branches hold work on it: right after they land.
-- First: `useFastDocViewEditor.ts` (6,700 lines), as soon as the three pieces of 2026-12-31 have landed. Every QA review looks for this.
+- The notebook editor is split so since 2026-12-31 (`useFastDocViewEditor.ts`, 7,045 lines, now 1,293 and 37 modules): new code goes into its module. Every QA review looks for this.
 
 # Do what was asked; claim only what was checked (VITAL, user 2026-12-11)
 

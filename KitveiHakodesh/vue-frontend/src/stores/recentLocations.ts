@@ -218,7 +218,7 @@ export function sortedByPopularity(locations: RecentLocation[]): RecentLocation[
  * positions are library ids) - dropped when the reader switches library. Local files,
  * HebrewBooks and sites mean the same in any library, so they stay, pins included.
  */
-export function isLibraryDependent(loc: NavLocation): boolean {
+export function isLibraryDependent(loc: Pick<NavLocation, 'route'>): boolean {
   return loc.route === '/book-view' || loc.route === '/search'
 }
 
