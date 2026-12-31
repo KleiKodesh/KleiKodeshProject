@@ -3,15 +3,15 @@ import { hasNativeChromeTabs, navigatesDestinationsInPlace } from './bridge'
 import { isCaptionHidden } from './captionArea'
 
 /**
- * Tabs or a single tab. The desktop app always has tabs. Word's pane and the dev browser show one tab, with nothing
- * of tabs on screen, until the reader turns tabs on (the open-tabs list, Settings, or the tabs.mode key).
+ * Tabs or a single tab. The desktop app always has tabs. Word's pane and the dev browser have them too, until
+ * the reader chooses a single tab (the open-tabs list, Settings, or the tabs.mode key): then nothing of tabs is on screen.
  *
  * The switch is live, so everything here is read when it is needed (inside a function, a computed or a template),
  * never kept in a constant.
  */
 
 /** The reader's choice (settingsStore.tabsEnabled is this ref). Means nothing in the desktop app. */
-export const tabsEnabled = ref(false)
+export const tabsEnabled = ref(true)
 
 /** Word's pane and the dev browser: the reader may switch. */
 export const canSwitchTabMode = !hasNativeChromeTabs

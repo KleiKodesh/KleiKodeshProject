@@ -275,8 +275,8 @@ const DEFAULTS = {
   dictionaryZoom: 100,
   /** Dictionary source pills the user picked; empty = all sources. */
   dictionarySourceFilter: [] as string[],
-  // Word's pane and the dev browser: one tab until the reader turns tabs on (tabMode.ts).
-  tabsEnabled: false,
+  // Word's pane and the dev browser: tabs, until the reader chooses a single tab (tabMode.ts).
+  tabsEnabled: true,
   newTabPage: 'homepage' as NewTabPage,
   booksView: 'cards' as BooksView,
   /** The catalog's top shelves (category ids) as the user dragged them; empty = the library's own order. */
