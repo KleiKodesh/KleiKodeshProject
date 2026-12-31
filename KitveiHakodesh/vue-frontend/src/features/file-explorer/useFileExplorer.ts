@@ -30,7 +30,7 @@ export function useFileExplorer(o: {
   async function read(folder: string): Promise<ExplorerListing & { items: ExplorerItem[] }> {
     try {
       if (!folder) {
-        const drives = (await explorerPlaces()).filter((p) => p.kind === 'drive')
+        const drives = await explorerPlaces()
         return { entries: [], otherFiles: 0, items: drives.map((d) => ({ name: d.name, path: d.path, isFolder: true, size: 0, modifiedMs: 0, typeName: '' })) }
       }
       const listing = await explorerList(folder)

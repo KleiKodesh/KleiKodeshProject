@@ -1,19 +1,26 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
+const app = vi.hoisted(() => ({ frequent: [] as object[] }))
 const disk = vi.hoisted(() => ({ asked: [] as string[], folders: {} as Record<string, string[]> }))
 vi.mock('@/webview-host/fileExplorerApi', () => ({
-  explorerPlaces: async () => [{ path: 'D:\\Books', name: 'Books', kind: 'quick' }, { path: 'C:\\', name: 'C', kind: 'drive' }, { path: 'D:\\', name: 'D', kind: 'drive' }],
+  explorerPlaces: async () => [{ path: 'C:\\', name: 'C' }, { path: 'D:\\', name: 'D' }],
   explorerList: async (path: string) => {
     disk.asked.push(path)
     const names = disk.folders[path]
     return names ? { entries: [...names.map((name) => ({ name, isFolder: true })), { name: 'a.pdf', isFolder: false }], otherFiles: 0 } : { entries: [], otherFiles: 0, error: 'noAccess' }
   },
 }))
+vi.mock('@/stores/frequentFoldersStore', async () => ({
+  frequentFoldersRevision: (await import('vue')).ref(0),
+  isCatalogCategoryEntry: (entry: { kind?: string }) => entry.kind === 'catalogCategory',
+  useFrequentFoldersStore: () => ({ getList: async () => app.frequent }),
+}))
+import { frequentFoldersRevision } from '@/stores/frequentFoldersStore'
 import { useFolderTree } from './useFolderTree'
 
 const settle = async () => { await nextTick(); await new Promise((done) => setTimeout(done)) }
 const shown = (tree: ReturnType<typeof useFolderTree>) => tree.rows.value.map((r) => '.'.repeat(r.depth) + r.name)
-beforeEach(() => { disk.asked = []; disk.folders = { 'D:\\': ['Books', 'Other'], 'D:\\Books': ['Gemara', 'Halacha'], 'D:\\Books\\Gemara': [] } })
+beforeEach(() => { app.frequent = [{ path: 'D:\\Books', name: 'Books' }]; disk.asked = []; disk.folders = { 'D:\\': ['Books', 'Other'], 'D:\\Books': ['Gemara', 'Halacha'], 'D:\\Books\\Gemara': [] } })
 
 it('nothing is read until a folder unfolds; files are not in the tree', async () => {
   const tree = useFolderTree(ref(''), 'PC')
@@ -55,4 +62,15 @@ it('a folder with no folders in it loses its arrow', async () => {
   const tree = useFolderTree(ref('D:\\Books\\Gemara'), 'PC')
   await tree.start(); await tree.toggle('D:\\Books\\Gemara')
   expect(tree.rows.value.find((r) => r.name === 'Gemara')?.empty).toBe(true)
+})
+it('at the top the six folders used most and every pinned one, without the catalog\'s; followed when another page changes them', async () => {
+  const folder = (name: string, pinned = false) => ({ path: `D:\\${name}`, name, pinned })
+  app.frequent = [{ path: 'catalog-category:1', name: 'Tanach', kind: 'catalogCategory' }, ...'1234567'.split('').map((n) => folder(n, true)), folder('8')]
+  const tree = useFolderTree(ref(''), 'PC')
+  await tree.start()
+  expect(shown(tree)).toEqual([...'1234567', 'PC', '.C', '.D'])
+  app.frequent = [...'12345678'].map((n) => folder(n))
+  frequentFoldersRevision.value++
+  await settle()
+  expect(shown(tree)).toEqual([...'123456', 'PC', '.C', '.D'])
 })

@@ -363,10 +363,13 @@ defineExpose({
 .label {
   display: flex;
   flex-direction: column;
+  /* A name stands at the app's side, also one in the other direction. */
+  align-items: flex-start;
   flex: 1;
   min-width: 0;
 }
 .label bdi {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -400,6 +403,7 @@ defineExpose({
   text-align: center;
 }
 .label:is(.medium *, .large *) {
+  align-items: stretch;
   width: 100%;
   height: 32px;
 }
@@ -416,6 +420,7 @@ defineExpose({
   flex: 1;
   min-width: 0;
   width: 100%;
+  text-align: -webkit-match-parent;
   height: 22px;
   padding: 0 4px;
   border: 1px solid var(--accent-color);

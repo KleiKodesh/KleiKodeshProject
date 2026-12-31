@@ -20,10 +20,10 @@ export interface ExplorerListing {
   error?: 'notFound' | 'noAccess' | 'unavailable'
 }
 
+/** A drive. */
 export interface ExplorerPlace {
   path: string
   name: string
-  kind: 'quick' | 'drive'
 }
 
 export async function explorerList(path: string): Promise<ExplorerListing> {

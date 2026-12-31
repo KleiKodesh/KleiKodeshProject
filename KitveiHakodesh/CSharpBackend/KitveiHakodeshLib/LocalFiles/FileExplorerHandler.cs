@@ -9,7 +9,7 @@ namespace KitveiHakodeshLib.LocalFile
 {
     /// <summary>
     /// The file explorer page's questions (Core ExplorerOperations). Answered in this process, not by the service: the installed service
-    /// is Windows' system account, without the user's mapped drives, access rights and quick access.
+    /// is Windows' system account, without the user's mapped drives, and access rights.
     /// </summary>
     public sealed class FileExplorerHandler
     {
@@ -23,7 +23,7 @@ namespace KitveiHakodeshLib.LocalFile
             {
                 case "explorerList": Answer(id, async () => Shape(await ExplorerOperations.List(Text(root, "path")).ConfigureAwait(false))); return true;
                 case "explorerPlaces":
-                    Answer(id, async () => new { places = (await ExplorerOperations.ListPlaces().ConfigureAwait(false)).Select(p => new { path = p.Path, name = p.Name, kind = p.Kind }) });
+                    Answer(id, async () => new { places = (await ExplorerOperations.ListPlaces().ConfigureAwait(false)).Select(p => new { path = p.Path, name = p.Name }) });
                     return true;
                 case "explorerNearest": Answer(id, async () => new { path = await ExplorerOperations.Nearest(Text(root, "path")).ConfigureAwait(false) }); return true;
                 case "explorerIcon":

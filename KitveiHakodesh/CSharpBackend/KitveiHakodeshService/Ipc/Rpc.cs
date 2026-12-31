@@ -167,7 +167,7 @@ public sealed class ExplorerEntryResult
     public static ExplorerEntryResult Of(global::KitveiHakodesh.Core.LocalFiles.Explorer.ExplorerEntry e) => new() { Name = e.Name, IsFolder = e.IsFolder, Size = e.Size, ModifiedMs = e.ModifiedMs, TypeName = e.TypeName };
 }
 
-/// <summary>Result of <c>explorerPlaces</c>: quick access folders and drives.</summary>
+/// <summary>Result of <c>explorerPlaces</c>: the drives.</summary>
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]
 public sealed class ExplorerPlacesResult { public List<ExplorerPlaceResult> Places { get; set; } = []; }
 
@@ -176,7 +176,6 @@ public sealed class ExplorerPlaceResult
 {
     public string Path { get; set; } = "";
     public string Name { get; set; } = "";
-    public string Kind { get; set; } = "";
 }
 
 [MessagePack.MessagePackObject(keyAsPropertyName: true)]

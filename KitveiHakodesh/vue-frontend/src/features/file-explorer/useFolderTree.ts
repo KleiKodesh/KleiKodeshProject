@@ -1,14 +1,15 @@
 import { ref, shallowRef, watch, type Ref } from 'vue'
 import { explorerList, explorerPlaces } from '@/webview-host/fileExplorerApi'
+import { frequentFoldersRevision, isCatalogCategoryEntry, useFrequentFoldersStore } from '@/stores/frequentFoldersStore'
 import { crumbsOf, joinPath, samePath } from './explorerPaths'
 
 export interface TreeRow {
-  /** Unique in the tree: a folder can stand in quick access and under its drive. */
+  /** Unique in the tree: a folder can stand among the frequent ones and under its drive. */
   key: string
   path: string
   name: string
   depth: number
-  kind: 'quick' | 'pc' | 'folder'
+  kind: 'frequent' | 'pc' | 'folder'
   expanded: boolean
   loading: boolean
   /** Read, and holds no folders: no arrow. */
@@ -19,21 +20,24 @@ export interface TreeRow {
 
 type Folder = { path: string; name: string }
 const PC = ''
+/** As many as the home page's folder tiles; pinned ones are always shown. */
+const FREQUENT_SHOWN = 6
 
 /**
- * The side tree's rows: quick access, then This PC with the drives, each folder read when it unfolds. It unfolds by itself to the
+ * The side tree's rows: the folders the reader opens files from most (the app's own count, as on the home page), then This PC with the drives, each folder read when it unfolds. It unfolds by itself to the
  * folder the page shows, reading only the folders on the way.
  */
 export function useFolderTree(current: Ref<string>, pcName: string) {
   const rows = shallowRef<TreeRow[]>([])
-  const quick = ref<Folder[]>([])
+  const store = useFrequentFoldersStore()
+  const frequent = ref<Folder[]>([])
   const children = new Map<string, Folder[]>()   // by lower-case path
   const expanded = new Set<string>([PC])
   const loading = new Set<string>()
   const idOf = (path: string) => path.toLowerCase()
 
   function rebuild() {
-    const next: TreeRow[] = quick.value.map((q) => ({ key: `quick:${idOf(q.path)}`, path: q.path, name: q.name, depth: 0, kind: 'quick', expanded: false, loading: false, empty: true, parent: -1 }))
+    const next: TreeRow[] = frequent.value.map((f) => ({ key: `frequent:${idOf(f.path)}`, path: f.path, name: f.name, depth: 0, kind: 'frequent', expanded: false, loading: false, empty: true, parent: -1 }))
     const add = (folder: Folder, depth: number, kind: 'pc' | 'folder', parent: number) => {
       const index = next.length
       const id = idOf(folder.path)
@@ -86,13 +90,19 @@ export function useFolderTree(current: Ref<string>, pcName: string) {
     rebuild()
   }
 
+  async function readFrequent(): Promise<void> {
+    const folders = (await store.getList()).filter((entry) => !isCatalogCategoryEntry(entry))
+    frequent.value = folders.filter((entry, i) => entry.pinned || i < FREQUENT_SHOWN)
+  }
+  // Changed by another page (Word's pane or the app).
+  watch(frequentFoldersRevision, () => void readFrequent().then(rebuild))
+
   async function start(): Promise<void> {
     try {
-      const places = await explorerPlaces()
-      quick.value = places.filter((p) => p.kind === 'quick')
-      children.set(PC, places.filter((p) => p.kind === 'drive'))
+      const [drives] = await Promise.all([explorerPlaces(), readFrequent()])
+      children.set(PC, drives)
     } catch (err) {
-      console.error('[file explorer] places failed', err)
+      console.error('[file explorer] drives failed', err)
     }
     rebuild()
     await reveal(current.value)

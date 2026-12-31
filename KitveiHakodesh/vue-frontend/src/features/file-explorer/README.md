@@ -15,7 +15,7 @@ Design: `docs/superpowers/specs/2026-12-30-file-explorer-page-design.md` (repo r
 
 **useExplorerMenu.ts** - the right-click menu: the page's own lines at once, then the programs' lines from Windows' own menu (Core `ShellContextMenu`), which take from 0.2 s to seconds; they are added where nothing shown moves (`ContextMenu` `grows`). Over 200 chosen files the programs are not asked. Undo and redo: Core `ExplorerHistory`. **explorerDrag.ts** - what is dragged, shared by all explorer pages. Before a delete of a folder that holds files the page does not show, it asks (our addition). Not here yet: dragging to other programs.
 
-**FileExplorerTree.vue**, **useFolderTree.ts** - quick access and the drives as one flat list of rows on `WindowedScroller`; a folder is read when it unfolds.
+**FileExplorerTree.vue**, **useFolderTree.ts** - the folders the reader opens files from most (`stores/frequentFoldersStore`, as the home page's tiles) and the drives as one flat list of rows on `WindowedScroller`; a folder is read when it unfolds.
 
 **useFileIcons.ts**, **FileExplorerIcon.vue** - the computer's own icons, each asked once and kept in memory; the app's icon until it arrives, or when Windows gives none. **CopiedIcon.vue** - an app icon in a list's rows, parsed once and copied.
 

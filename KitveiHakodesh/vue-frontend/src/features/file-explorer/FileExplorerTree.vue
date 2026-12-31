@@ -9,7 +9,7 @@ import FileExplorerIcon from './FileExplorerIcon.vue'
 import { samePath } from './explorerPaths'
 import { useFolderTree, type TreeRow } from './useFolderTree'
 
-/** Explorer's navigation pane: quick access, then This PC with the drives and their folders. The arrow unfolds, the name opens. */
+/** Explorer's navigation pane: the reader's frequent folders, then This PC with the drives and their folders. The arrow unfolds, the name opens. */
 const props = defineProps<{ path: string }>()
 const emit = defineEmits<{ open: [string, boolean]; menu: [string, string, MouseEvent]; dropOn: [string, DragEvent] }>()
 const over = ref<string | null>(null)
@@ -37,10 +37,10 @@ watch(rows, (next, previous) => {
   if (next.length !== previous.length) scroller.value?.replaceRows(first, previous.length - first - last, next.length - first - last)
 }, { flush: 'sync' })
 
-// The open folder is marked where it stands under its drive; in quick access only while it is not shown there.
+// The open folder is marked where it stands under its drive; among the frequent ones only while it is not shown there.
 const currentKey = computed(() => {
   const here = rows.value.filter((row) => samePath(row.path, props.path))
-  return (here.find((row) => row.kind !== 'quick') ?? here[0])?.key
+  return (here.find((row) => row.kind !== 'frequent') ?? here[0])?.key
 })
 watch(currentKey, () => {
   const index = rows.value.findIndex((row) => row.key === currentKey.value)
@@ -66,8 +66,8 @@ function updateSticky() {
 }
 watch(rows, () => void nextTick(updateSticky), { flush: 'post' })
 
-const isLastQuick = (index: number) => rows.value[index]!.kind === 'quick' && rows.value[index + 1]?.kind !== 'quick'
-const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
+const isLastFrequent = (index: number) => rows.value[index]!.kind === 'frequent' && rows.value[index + 1]?.kind !== 'frequent'
+const hasArrow = (row: TreeRow) => row.kind !== 'frequent' && !row.empty
 </script>
 
 <template>
@@ -101,7 +101,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
       <div
         v-if="rows[index]"
         class="tree-row"
-        :class="{ current: rows[index]!.key === currentKey, 'drop-target': over === rows[index]!.key, 'last-quick': isLastQuick(index) }"
+        :class="{ current: rows[index]!.key === currentKey, 'drop-target': over === rows[index]!.key, 'last-frequent': isLastFrequent(index) }"
         :style="{ paddingInlineStart: `${rows[index]!.depth * 12 + 2}px` }"
         :title="rows[index]!.path || rows[index]!.name"
         @click="emit('open', rows[index]!.path, wantsNewTab($event))"
@@ -163,7 +163,7 @@ const hasArrow = (row: TreeRow) => row.kind !== 'quick' && !row.empty
 .tree-row.drop-target {
   background: var(--accent-bg);
 }
-.tree-row.last-quick {
+.tree-row.last-frequent {
   margin-bottom: 9px;
   box-shadow: 0 5px 0 -4px var(--border-color);
 }

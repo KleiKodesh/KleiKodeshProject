@@ -42,8 +42,7 @@ internal static class ExplorerListingCheck
         Check(ExplorerFolderListing.NearestExisting(unused + "x") == "", "no drive: This PC");
 
         var places = ExplorerOperations.ListPlaces().GetAwaiter().GetResult();
-        Check(places.Any(p => p.Kind == "drive" && p.Name.Length > 0), "drives");
-        Check(places.Any(p => p.Kind == "quick" && Directory.Exists(p.Path)), "quick access folders");
+        Check(places.Select(p => p.Path).SequenceEqual(DriveInfo.GetDrives().Select(d => d.Name)) && places.All(p => p.Name.Length > 0), "the drives, each with a name");
 
         (string Key, string? Png) Icon(string path, bool folder, int size) => ExplorerOperations.Icon(path, folder, size).GetAwaiter().GetResult();
         if (ShellFileInfo.OpensInOurApp(".pdf")) Check(Icon(Path.Combine(dir, "a.pdf"), false, 16).Png == null, "pdf opens in this app: the page's own icon");

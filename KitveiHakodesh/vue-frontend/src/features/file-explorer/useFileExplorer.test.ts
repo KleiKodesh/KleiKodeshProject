@@ -8,7 +8,7 @@ vi.mock('@/webview-host/fileExplorerApi', () => ({
     if (!names) return { entries: [], otherFiles: 0, error: /gone|^Z:/.test(path) ? 'notFound' : 'noAccess' }
     return { entries: names.map((name) => ({ name, isFolder: true, size: 0, modifiedMs: 1, typeName: 'File folder' })), otherFiles: 3 }
   },
-  explorerPlaces: async () => [{ path: 'C:\\Users', name: 'Users', kind: 'quick' }, { path: 'D:\\', name: 'Data (D:)', kind: 'drive' }],
+  explorerPlaces: async () => [{ path: 'D:\\', name: 'Data (D:)' }],
   explorerNearest: async (path: string) => disk.nearest ?? path,
 }))
 import { useFileExplorer } from './useFileExplorer'

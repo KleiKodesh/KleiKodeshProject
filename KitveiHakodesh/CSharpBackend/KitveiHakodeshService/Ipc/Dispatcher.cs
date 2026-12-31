@@ -573,7 +573,7 @@ public sealed class Dispatcher(
                 case "explorerPlaces":
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerPlacesResult
                     {
-                        Places = (await ExplorerOperations.ListPlaces()).ConvertAll(p => new ExplorerPlaceResult { Path = p.Path, Name = p.Name, Kind = p.Kind }),
+                        Places = (await ExplorerOperations.ListPlaces()).ConvertAll(p => new ExplorerPlaceResult { Path = p.Path, Name = p.Name }),
                     }));
                 case "explorerNearest":
                     return RpcResponse.Ok(MsgPack.Ser(new ExplorerPathArgs { Path = await ExplorerOperations.Nearest(MsgPack.De<ExplorerPathArgs>(req.Args).Path ?? "") }));
