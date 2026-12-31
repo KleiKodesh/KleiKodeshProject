@@ -32,7 +32,7 @@ import { t } from '@/i18n'
 import type { FastDocViewHighlight, FastDocViewParagraphStyleId, FastDocViewPastedParagraph, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
 import { htmlToPasteBlocks, htmlToPasteParagraphs, nearestHighlight, pastedParagraphs, pastedBlocks, pastedTable, pasteParagraphLines, pasteTableOf, type FastDocViewPasteOption } from './fastDocViewPasteHtml'
 import { pastedTextLines } from './fastDocViewPasteText'
-import { copyUnderWay } from './fastDocViewClipboardWriting'
+import { COPY_ID_TYPE, copyUnderWay } from './fastDocViewClipboardWriting'
 import type { FastDocViewPasteBuilt } from './fastDocViewEditing'
 import type { FastDocViewFormatting } from './useFastDocViewFormatting'
 import type { useFastDocViewEditor } from './useFastDocViewEditor'
@@ -211,10 +211,10 @@ export function useFastDocViewClipboard(options: {
     // never the browser's own paste (it would put HTML into the page): VS Code's setHandled
     event.preventDefault()
     event.stopImmediatePropagation()
-    const copied = copyUnderWay()
-    if (!data && !copied) return
-    const html = data?.types.includes('text/html') ? data.getData('text/html') : ''
-    const content: ClipboardContent = { html: html || null, text: data?.getData('text/plain') ?? '', picture: [...data?.files ?? []].some((file) => file.type.startsWith('image/')) }
+    if (!data) return
+    const html = data.types.includes('text/html') ? data.getData('text/html') : ''
+    const content: ClipboardContent = { html: html || null, text: data.getData('text/plain'), picture: [...data.files].some((file) => file.type.startsWith('image/')) }
+    const copied = copyUnderWay({ ...content, id: data.getData(COPY_ID_TYPE) })
     if (!copied && !content.text && !content.html && !content.picture) return
     dismissOptions()
     void paste(copied ? copied.then((own) => own ?? content) : content).catch(logged('useFastDocViewClipboard: paste'))
@@ -222,8 +222,9 @@ export function useFastDocViewClipboard(options: {
 
   /** The right-click menu's paste: the window's clipboard read (no paste event), HTML included where it has it. */
   async function pasteFromClipboard(option?: FastDocViewPasteOption): Promise<void> {
-    const content: ClipboardContent = await copyUnderWay() ?? await readClipboardContent(hostWindow)
-    if (!content.text && !content.html && !content.picture) return
+    const held = await readClipboardContent(hostWindow), copied = copyUnderWay({ ...held, id: null })
+    const content = copied ? copied.then((own) => own ?? held) : held
+    if (!copied && !held.text && !held.html && !held.picture) return
     dismissOptions()
     await paste(content, option)
   }

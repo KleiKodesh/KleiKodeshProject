@@ -10,6 +10,10 @@ const service = vi.hoisted(() => ({
   /** After a refusal: nothing; every edit fails too; or what the failed one left is not told (the service is gone for a moment). */
   /** Actions refused once each. */
   refuses: [] as string[],
+  /** Actions refused once each because their text changed: what is asked behind them is dropped. */
+  changes: [] as string[],
+  /** What a copy's read waits for, or fails with. */
+  copying: null as (() => Promise<unknown>) | null,
   after: 'made' as 'made' | 'refused' | 'untold', isRefusing: false,
   counted() { return { documentId: 'one', blockCount: this.texts.length, knownBlockCount: this.texts.length, isIndexComplete: true, isRightToLeft: true, stylesheet: '', headingCount: 0, footnoteCount: 0, endnoteCount: 0, version: this.version } },
 }))
@@ -30,10 +34,11 @@ vi.mock('@/webview-host/notebooksApi', async (original) => ({
   ...await original<object>(),
   fastDocViewParagraphText: async (_id: string, block: number) => service.texts[block],
   fastDocViewParagraphLooks: async () => null, fastDocViewQuickStyles: async () => null, fastDocViewEditHistory: async () => ({ undo: [], redo: [] }),
-  fastDocViewSelectionCopy: async () => ({ text: 'copied', html: '' }),
+  fastDocViewSelectionCopy: async () => { await service.copying?.(); return { text: 'copied', html: '' } },
   fastDocViewEdit: async (_id: string, action: Action) => {
     const { texts } = service, was = texts[action.block]!, { block, offset } = action
     const isEdit = !['start', 'flush'].includes(action.action)
+    if (service.changes.includes(action.action)) { service.changes = []; throw new FastDocViewTextChanged() }
     if (service.refuses.includes(action.action)) { service.refuses = []; throw new Error('the disk is full') }
     if (isEdit && service.refusal) { const { refusal } = service; service.refusal = null; const error = await refusal; service.isRefusing = true; throw error }
     if (service.isRefusing && service.after === 'refused' && isEdit) throw new Error('the disk is full')
@@ -53,6 +58,8 @@ vi.mock('@/shortcuts/shortcutsStore', () => ({ useShortcutsStore: () => ({ which
 
 import { fastDocViewApi } from '@/webview-host/fastDocViewApi'
 import { useFastDocViewDocument } from '@/features/fast-doc-view/useFastDocViewDocument'
+import { isCopyUnderWay } from '@/features/fast-doc-view/fastDocViewClipboardWriting'
+import { FastDocViewTextChanged } from '@/features/fast-doc-view/fastDocViewEditing'
 import { installTestClipboard } from '@/features/fast-doc-view/testClipboard'
 import { useFastDocViewEditor } from '@/features/fast-doc-view/useFastDocViewEditor'
 import type { FastDocViewEditingSession } from '@/features/fast-doc-view/fastDocViewEditing'
@@ -63,7 +70,7 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 let scope = effectScope()
 const TEXTS = ['zero', 'one here', 'middle', 'three', 'four', 'five', 'six']
-beforeEach(() => { scope = effectScope(); service.texts = [...TEXTS]; service.version = 0; service.refusal = null; service.refuses = []; service.after = 'made'; service.isRefusing = false; showToast.mockClear() })
+beforeEach(() => { scope = effectScope(); service.texts = [...TEXTS]; service.version = 0; service.refusal = null; service.refuses = []; service.changes = []; service.copying = null; service.after = 'made'; service.isRefusing = false; showToast.mockClear() })
 afterEach(() => { scope.stop(); document.body.innerHTML = '' })
 const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -295,5 +302,76 @@ it('a Backspace over markup between two paragraphs fails: the letters behind it 
   await wait(200)
   expect(service.texts).toEqual(['zero', 'one', MARKUP, 'three', 'yfour'])
   expect(showToast.mock.calls.length).toBeGreaterThan(1)
+  await t.notebook.close().catch(() => {})
+})
+
+/** The event of Ctrl+C / Ctrl+X. */
+const key = (type: 'copy' | 'cut') => { document.querySelector('[tabindex]')!.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })) }
+/** A frame takes 60 ms: what is pressed after an Enter waits for its row. */
+const slowFrames = () => { vi.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => setTimeout(() => run(performance.now()), 60) as unknown as number) }
+afterEach(() => { vi.restoreAllMocks() })
+
+// a clipboard write begun at the key ends with its copy or cut, whichever way that is over: else every paste after it would wait for ever
+const WAYS: [string, (t: Opened, type: 'copy' | 'cut') => Promise<unknown> | unknown, ('copy' | 'cut')?][] = [
+  ['made', (_t, type) => key(type)],
+  ['its text cannot be read', (_t, type) => { service.copying = async () => { throw new Error('no service') }; key(type) }],
+  ['the clipboard does not take it', (_t, type) => { installTestClipboard(async () => { throw new Error('no clipboard') }); key(type) }],
+  ['dropped behind an edit whose text had changed', (t, type) => {
+    slowFrames()
+    t.select(4, 4)
+    t.press('insertParagraph')
+    service.changes = ['text']
+    t.press('insertText', 'x')
+    t.select(1, 0, 1, 3)
+    key(type)
+  }],
+  ['behind an Enter, the notebook closed', async (t, type) => { slowFrames(); t.select(4, 4); t.press('insertParagraph'); t.select(1, 0, 1, 3); key(type); await t.notebook.close() }],
+  ['behind an Enter, the editor gone', (t, type) => { slowFrames(); t.select(4, 4); t.press('insertParagraph'); t.select(1, 0, 1, 3); key(type); scope.stop() }],
+  ['drawn at the key, and skipped behind a drawn edit that fails', (t, type) => { service.refuses = ['split']; t.select(4, 2); t.press('insertParagraph'); t.select(1, 0, 2, 3); key(type) }],
+]
+for (const type of ['copy', 'cut'] as const) for (const [way, act] of WAYS)
+  it(`a ${type}, ${way}: no copy is under way after it`, async () => {
+    installTestClipboard()
+    const t = await opened(`${type} ${way}`)
+    t.select(1, 0, 1, 3)
+    await act(t, type)
+    await vi.waitFor(() => expect(isCopyUnderWay()).toBe(false), 3000)
+    await t.notebook.close().catch(() => {})
+  })
+
+it('a read for the clipboard that throws at once is told to who asked', async () => {
+  const t = await opened('thrown')
+  await expect(t.editor.copyBesideText(() => { throw new Error('no document') })).rejects.toThrow('no document')
+  await t.notebook.close().catch(() => {})
+})
+
+it('a copy over paragraphs, closed at once: on the clipboard, nothing told', async () => {
+  const written: string[] = []
+  installTestClipboard(async (text) => { written.push(text) })
+  const t = await opened('closed at once')
+  service.copying = () => wait(30)
+  t.select(1, 1, 3, 2)
+  void t.editor.copySelection()
+  await t.editor.flush()
+  await t.notebook.close()
+  expect([written, showToast.mock.calls]).toEqual([['copied'], []])
+})
+
+it('letters dragged to another editor stay, whatever is dropped here later', async () => {
+  const t = await opened('dragged')
+  const drag = (inputType: string, block: number, from: number, to: number, data: string | null = null) => {
+    const paragraph = document.querySelectorAll('[data-index]')[block]!.querySelector('p')!, range = new StaticRange({ startContainer: paragraph.firstChild!, startOffset: from, endContainer: paragraph.firstChild!, endOffset: to })
+    document.querySelector('[tabindex]')!.dispatchEvent(Object.assign(new InputEvent('beforeinput', { inputType, data, bubbles: true, cancelable: true }), { getTargetRanges: () => [range] }))
+  }
+  drag('deleteByDrag', 1, 0, 3)
+  await t.settled()
+  drag('insertFromDrop', 4, 0, 0, 'new')
+  await t.settled()
+  expect(service.texts).toEqual(['zero', 'one here', 'middle', 'three', 'newfour', 'five', 'six'])
+  // (in one task they are a move)
+  drag('deleteByDrag', 1, 0, 3)
+  drag('insertFromDrop', 5, 0, 0, 'one')
+  await t.settled()
+  expect(service.texts).toEqual(['zero', ' here', 'middle', 'three', 'newfour', 'onefive', 'six'])
   await t.notebook.close().catch(() => {})
 })

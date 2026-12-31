@@ -6,6 +6,7 @@ const showToast = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast', () => ({ showToast }))
 
 import { domPosition, domText } from '@/features/notebooks/notebookDomText'
+import { COPY_ID_TYPE } from './fastDocViewClipboardWriting'
 import type { FastDocViewNoteEdit, FastDocViewSelectionCopy } from '@/webview-host/notebooksApi'
 import { THING } from '@/features/notebooks/notebookDomText'
 import { placeAfterChange } from './fastDocViewNoteText'
@@ -71,7 +72,7 @@ describe('copy and cut: the service gives both, as of the text', () => {
       t.select(0, 4, 0, 7)
       const pressed = event(t, type)
       expect(pressed.defaultPrevented).toBe(true)
-      expect(pressed.clipboardData.setData.mock.calls).toEqual([['text/plain', 'two']])
+      expect(pressed.clipboardData.setData.mock.calls).toEqual([[COPY_ID_TYPE, expect.any(String)], ['text/plain', 'two']])
       expect(clipboard.write).toHaveBeenCalledTimes(1)
       await vi.waitFor(() => expect(clipboard.html).toEqual([COPIED.html]))
       expect(t.copied.mock.calls[0]![0]).toEqual([expect.objectContaining({ paragraph: 0, offset: 4 }), expect.objectContaining({ paragraph: 0, offset: 7 })])

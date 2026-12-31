@@ -1912,11 +1912,8 @@ public sealed partial class FastDocViewOpenDocuments
                 return new FastDocViewSelectionCopy { Text = text, Html = html };
             }
             if (args is { CutOffset: { } from, CutEndOffset: { } to }) docx.CheckDelete(args.Block, from, args.EndBlock, to, args.PlacesBefore, args.EndPlacesBefore);
-            return new FastDocViewSelectionCopy
-            {
-                Text = docx.SelectionText(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell),
-                Html = docx.SelectionHtml(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell),
-            };
+            (string bodyText, string bodyHtml) = docx.SelectionCopy(args.Block, args.Offset, args.EndBlock, args.EndOffset, args.PlacesBefore, args.EndPlacesBefore, args.IsCell);
+            return new FastDocViewSelectionCopy { Text = bodyText, Html = bodyHtml };
         }));
 
     /// <summary>

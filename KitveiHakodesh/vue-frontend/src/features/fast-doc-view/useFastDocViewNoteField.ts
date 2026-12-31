@@ -14,7 +14,7 @@ import { t } from '@/i18n'
 import { domOffset, domText, FIELD_CHARACTER, meetsLinkEdge, placeCaret, placeOverThing, placeOverUndrawn, deletedBeside, placesAt, placesBefore, heldForWord, textWithThings, thingsInText, moveToLineEnd, paragraphWithLocked, THING } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewNoteEdit, FastDocViewParagraphFormat, FastDocViewPastedParagraph, FastDocViewRunFormat, FastDocViewSelectionCopy } from '@/webview-host/notebooksApi'
 import { TextWithThings } from './fastDocViewTextWithThings'
-import { plainLettersHtml, startClipboardWriting } from './fastDocViewClipboardWriting'
+import { inCopyEvent, plainLettersHtml, startClipboardWriting } from './fastDocViewClipboardWriting'
 import type { FastDocViewPasteBuilt } from './fastDocViewEditing'
 import { failureText, isRefusal } from './fastDocViewRefusals'
 import { selectedText } from './fastDocViewSelectedDrawing'
@@ -697,11 +697,10 @@ export function useFastDocViewNoteField(options: {
     const range = selectionNow(), drawnSelection = hostWindow.getSelection()
     if (samePlace(...range)) return Promise.resolve(null)
     const drawn = isDrawnNow && range[0].paragraph === range[1].paragraph && drawnSelection?.rangeCount ? selectedText(drawnSelection.getRangeAt(0)) : undefined
-    if (drawn !== undefined) data?.setData('text/plain', drawn)
-    const writing = startClipboardWriting(hostWindow)
+    const writing = startClipboardWriting(hostWindow, data, drawn ?? drawnSelection?.toString())
     return new Promise((resolve) => inTurn(range, (at) => {
       sendTyping()
-      const copied = options.copy(at, shownFieldsIn(at)).catch((error: unknown) => {
+      const copied = (async () => options.copy(at, shownFieldsIn(at)))().catch((error: unknown) => {
         if (isCut || drawn === undefined || !isRefusal(error)) throw error
         return { text: drawn, html: plainLettersHtml(drawn) }      // (a paragraph the editor does not model)
       })
@@ -711,12 +710,15 @@ export function useFastDocViewNoteField(options: {
         writing.drop()
         return false
       })
+      copying = written
       void written.then(resolve)
       if (isCut) replace(at, [''], () => written)
     }))
   }
-  const copy = () => toClipboard(false)
-  const cut = () => { selectionNow(); focus(); return toClipboard(true) }
+  const copy = () => inCopyEvent(hostWindow, (data) => toClipboard(false, data))
+  const cut = () => { selectionNow(); focus(); return inCopyEvent(hostWindow, (data) => toClipboard(true, data)) }
+  /** The copy or cut asked for last, over when the clipboard has it or it failed: a close waits for it. */
+  let copying: Promise<unknown> = Promise.resolve()
   for (const type of ['copy', 'cut'] as const) useEventListener(field, type, (event: ClipboardEvent) => {
     if (samePlace(...selectionNow())) return
     event.preventDefault()
@@ -730,7 +732,8 @@ export function useFastDocViewNoteField(options: {
   /** Everything typed so far is sent; resolves once the edits waiting their turn are too. */
   function sendNow(): Promise<void> {
     sendTyping(true)
-    return isBusy || waiting.length > 0 ? new Promise((resolve) => idleListeners.push(resolve)) : Promise.resolve()
+    const idle = isBusy || waiting.length > 0 ? new Promise<void>((resolve) => idleListeners.push(resolve)) : Promise.resolve()
+    return idle.then(() => copying).then(() => undefined)
   }
 
   onScopeDispose(() => {

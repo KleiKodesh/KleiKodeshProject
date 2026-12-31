@@ -12,7 +12,7 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
 })
 
 import { COPIED, installTestClipboard } from './testClipboard'
-import { copyUnderWay } from './fastDocViewClipboardWriting'
+import { COPY_ID_TYPE, isCopyUnderWay } from './fastDocViewClipboardWriting'
 import type { FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
@@ -227,12 +227,15 @@ describe('copy and cut beside such a link', () => {
     expect(t.edits.length).toBe(1)
   })
 
-  /** The event of Ctrl+C / Ctrl+X on the text; what it put on the clipboard itself, undefined: left to the browser. */
+  /** The event of Ctrl+C / Ctrl+X on the text; what it put on the clipboard itself beside its name, undefined: left to the browser. */
   const keyed = (t: ReturnType<typeof setUp>, type: 'copy' | 'cut') => {
     const put: Record<string, string> = {}
     const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData: { setData: (kind: string, text: string) => { put[kind] = text } } })
     t.host.dispatchEvent(event)
-    return event.defaultPrevented ? put : undefined
+    if (!event.defaultPrevented) return undefined
+    const { [COPY_ID_TYPE]: id, ...rest } = put
+    expect(id).toBeTruthy()
+    return rest
   }
   for (const type of ['copy', 'cut'] as const) it(`a ${type} inside one paragraph: its drawn text at once, then what the service says; the selection of the key, though it moves`, async () => {
     const t = setUp(['<p>one two</p>'], ['one two'])
@@ -252,12 +255,12 @@ describe('copy and cut beside such a link', () => {
     expect(t.session.selectionCopy).toHaveBeenCalledWith(0, 0, 0, 3, expect.anything())
     expect(t.edits).toEqual(type === 'copy' ? [] : [expect.objectContaining({ action: 'text', block: 0, offset: 0, length: 3, text: '' })])
   })
-  it('nothing selected: the browser\'s; over paragraphs: the service\'s alone', async () => {
+  it('nothing selected: the browser\'s; over paragraphs: the drawn letters at once, then the service\'s', async () => {
     const t = setUp(['<p>one</p>', '<p>two</p>'], ['one', 'two'])
     t.select(t.at(0, 'one', 1), t.at(0, 'one', 1))
     expect([keyed(t, 'copy'), keyed(t, 'cut')]).toEqual([undefined, undefined])
     t.select(t.at(0, 'one', 1), t.at(1, 'two', 2))
-    expect(keyed(t, 'copy')).toEqual({})
+    expect(keyed(t, 'copy')).toEqual({ 'text/plain': 'netw' })
     await vi.waitFor(() => expect(t.written).toEqual(['copied']))
   })
   it('Ctrl+X inside one paragraph that is refused: nothing deleted, told; its text is on the clipboard, as VS Code\'s cut in a read-only editor leaves it', async () => {
@@ -324,9 +327,9 @@ describe('a cut over paragraphs the page draws', () => {
     const t = three()
     t.session.edit.mockRejectedValueOnce(new Error('an earlier edit failed'))
     t.editor.cutSelection()
-    expect(copyUnderWay()).not.toBeNull()
+    expect(isCopyUnderWay()).toBe(true)
     await t.settled()
-    expect([copyUnderWay(), t.written]).toEqual([null, []])
+    expect([isCopyUnderWay(), t.written]).toEqual([false, []])
   })
 
   it('another window\'s edit made before its turn: what was selected is copied and goes, or nothing where its text changed', async () => {
