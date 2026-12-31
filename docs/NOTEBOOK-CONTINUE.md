@@ -1,3 +1,5 @@
+**Moved to another user (2026-12-31): read docs/handoff/2026-12-31/NOTEBOOK-EDITOR.md first; it wins over everything below.**
+
 # Notebook editor: continue here (state of Sunday 2026-12-27, about 10:00 Jerusalem)
 
 Work was stopped by the user (tokens) and moves to another computer with a different Claude account. Nothing of the old sessions,
