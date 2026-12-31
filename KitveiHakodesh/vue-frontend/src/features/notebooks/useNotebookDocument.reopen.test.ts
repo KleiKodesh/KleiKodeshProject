@@ -192,6 +192,56 @@ describe('the file opened again with paragraphs more or fewer: what is put in go
     await Promise.all([other.edit({ action: 'split', block: 0, offset: 1 }, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'txhree' })])
     expect(service.texts).toEqual(['new', 'o', 'ne', 'two', 'txhree'])
   })
+  /** The view stands in the paragraph 'three' (or as given), 'new' is put in on top by another program; `other`: another window of the document. */
+  const newOnTop = async (name: string, stand: [number, string, string, string | null, string | null] = [2, 'three', 'three', 'two', null]) => {
+    const t = await open(name), other = useNotebookDocument()
+    standsIn(t, ...stand)
+    await other.load({ folder: '', categoryPath: [], title: name, filePath: `${name}.docx` })
+    service.newTexts = ['new', 'one', 'two', 'three']
+    savedOutside()
+    return { t, other }
+  }
+  const ENTER = { action: 'split', block: 0, offset: 1 } as const, HALVES: [number, string][] = [[0, 'o'], [1, 'ne']]
+  /** Each letter in the paragraph it was typed in, or in none and refused. */
+  const eachInItsOwn = async (edits: Promise<unknown>[], right: string[]) => {
+    const made = await Promise.allSettled(edits)
+    expect(made.map((one) => one.status)).toEqual(edits.map(() => 'fulfilled'))
+    expect(service.texts).toEqual(right)
+  }
+  it('a letter beside the caret\'s paragraph, its number after another window\'s Enter the one the caret\'s had: in its own', async () => {
+    const { t, other } = await newOnTop('again number elsewhere')
+    other.drawLocally(0, 1, 2, HALVES)
+    await eachInItsOwn([other.edit(ENTER, {}), t.notebook.edit(letter(1, 1, 'x'), { text: 'txwo' }, undefined, () => letter(2, 1, 'x'))], ['new', 'o', 'ne', 'txwo', 'three'])
+  })
+  it('the same behind an own Enter, a letter in the caret\'s before it', async () => {
+    const { t } = await newOnTop('again number own')
+    const z = t.notebook.edit(letter(2, 5, 'z'), { text: 'threez' })
+    t.notebook.drawLocally(0, 1, 2, HALVES)
+    await eachInItsOwn([z, t.notebook.edit(ENTER, {}), t.notebook.edit(letter(2, 1, 'x'), { text: 'txwo' })], ['new', 'o', 'ne', 'txwo', 'threez'])
+  })
+  it('two letters in the second half of an own Enter, whose number the caret\'s paragraph had: there', async () => {
+    const { t } = await newOnTop('again number halves', [1, 'two', 'two', 'one', 'three'])
+    const z = t.notebook.edit(letter(1, 3, 'z'), { text: 'twoz' })
+    t.notebook.drawLocally(0, 1, 2, HALVES)
+    await eachInItsOwn([z, t.notebook.edit(ENTER, {}), t.notebook.edit(letter(1, 1, 'x'), { text: 'nxe' }), t.notebook.edit(letter(1, 2, 'y'), { text: 'nxye' })], ['new', 'o', 'nxye', 'twoz', 'three'])
+  })
+  it('two windows type in the same paragraph as the file is opened again: the letters of both', async () => {
+    const { t, other } = await newOnTop('again both')
+    await eachInItsOwn([other.edit(letter(2, 0, 'A'), { text: 'Athree' }), t.notebook.edit(letter(2, 5, 'x'), { text: 'threex' }, undefined, () => letter(2, 6, 'x'))], ['new', 'one', 'two', 'Athreex'])
+  })
+  it('the same, theirs between two of ours', async () => {
+    const { t, other } = await newOnTop('again between')
+    await eachInItsOwn([t.notebook.edit(letter(2, 5, 'x'), { text: 'threex' }), other.edit(letter(2, 0, 'A'), { text: 'Athree' }), t.notebook.edit(letter(2, 6, 'y'), { text: 'threexy' }, undefined, () => letter(2, 7, 'y'))], ['new', 'one', 'two', 'Athreexy'])
+  })
+  it('two equal paragraphs side by side, one gone above and one put in below: not the other twin', async () => {
+    const t = await open('again twins')
+    service.texts = ['one', 'same', 'same', 'three']
+    for (const block of [0, 1, 2, 3]) await t.notebook.paragraphText(block)
+    service.newTexts = ['same', 'same', 'three', 'last']
+    savedOutside()
+    await t.notebook.edit(letter(1, 4, 'x')).catch(() => {})
+    expect([['same', 'same', 'three', 'last'], ['samex', 'same', 'three', 'last']]).toContainEqual(service.texts)
+  })
   /** The service ended with the edit out, and was started again: its journal brings the unsaved edits back, `texts` with them. */
   const startedAnew = (texts: string[]) => { service.hasEdits = service.restarted = true; service.newTexts = texts; savedOutside() }
   it.each([['had it already', 'twxo'], ['had not', 'two']])('the service ended before its answer to a letter, which it %s: the letter is there once, and the next one behind it', async (_, then) => {

@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { readDocx, writeDocxParts } from './docx-files.mjs'
 import { inWindowOfApp } from './windows-of-app.mjs'
 
-const NOT_WRITTEN = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', 'notebooks.json'), 'utf8')).changedMeanwhile
+const NOTEBOOKS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', 'notebooks.json'), 'utf8'))
+const NOT_WRITTEN = NOTEBOOKS.changedMeanwhile, NOT_MADE = [NOT_WRITTEN, NOTEBOOKS.keysDropped.split(' | ')[0], ...[2, 3, 4, 5].map((count) => NOTEBOOKS.keysDropped.split(' | ')[1].replace('{count}', count))]
 const WAS = ['alfa', 'beta', 'gama one', 'delta two', 'same', 'same', 'zeta'], AT = 3
 /** `at`: the caret's paragraph and letters before it; `now`: the file after the other program; `right`: the file after Q and R; null: they are in no paragraph, and told. */
 /** What was done before, and the letters' time apart. `unsaved`: a letter typed in the first paragraph, not saved: asked at Ctrl+S, the file's version taken. */
@@ -137,6 +138,60 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     }
     if (wrong.length) throw new Error(`${wrong.length} of ${Object.keys(HALVES).length * 3} wrong:\n      ${wrong.join('\n      ')}`)
     return `${Object.keys(HALVES).length * 3} times`
+  }, 170_000)
+
+  // the caret goes to other paragraphs by the keys before the page has read the file again: what is typed there is in the paragraph it was typed in, or in none and told
+  const GONE = [['Q ArrowUp ArrowUp Home ArrowRight Enter ArrowDown Home R', { beta: ['b', 'eta'], 'gama one': ['Rgama one'], 'delta two': ['delQta two'] }], ['Q ArrowUp Home ArrowRight Enter R', { 'gama one': ['g', 'Rama one'], 'delta two': ['delQta two'] }]]
+  await check('file changed: a paragraph above, arrows to other paragraphs, an Enter and letters there: each in its own, or in none and told', async () => {
+    await page.evaluate(() => {
+      const real = window.fetch, asks = (body) => { try { return new TextDecoder('latin1').decode(body).includes('fastDocViewOpen') } catch { return false } }
+      window.fetch = async (input, init) => { if (window.__slowOpen && asks(init?.body)) await new Promise((go) => setTimeout(go, window.__slowOpen)); return real(input, init) }
+    })
+    const wrong = [], now = ['new', ...WAS]
+    let refused = 0
+    for (const [keys, changed] of GONE) for (const slow of [0, 700]) for (const gap of [0, 20, 60]) {
+      const what = `${keys}, ${gap} ms${slow ? ', the file opened slowly' : ''}`, file = path.join(root, `file-gone-${Date.now()}.docx`)
+      write(file, WAS)
+      await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
+      await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+      await isDrawn()
+      await page.evaluate(() => {
+        window.__fastDocViewTest.setPagesView(false)
+        window.__toldGone = []
+        window.__toldGoneBy ??= new MutationObserver(() => { for (const one of document.querySelectorAll('.toast-text')) window.__toldGone.push(one.textContent.trim()) })
+        window.__toldGoneBy.observe(document.body, { childList: true, subtree: true, characterData: true })
+      })
+      await waitFor('the rows', async () => (await page.locator('[data-index]:visible [data-fast-doc-view-text-root]').count()) >= WAS.length, 30_000)
+      await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+      await page.waitForTimeout(400)
+      await waitFor('the messages before gone', () => page.evaluate(() => { document.querySelector('.toast-text')?.click(); return !document.querySelector('.toast-text') }), 15_000)
+      await page.evaluate((slow) => { window.__toldGone = []; window.__slowOpen = slow }, slow)
+      write(file, now)
+      for (const key of keys.split(' ')) { await page.keyboard.press(key); if (gap) await page.waitForTimeout(gap) }
+      await waitFor('the edits made', async () => { const one = await state(); return one?.editorIdle === true && !one.editorPendingInputs && !one.unacknowledgedDraws }, 60_000)
+      const told = await page.evaluate(() => { window.__slowOpen = 0; return window.__toldGone })
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => (await state())?.isSaved === true, 20_000).catch(() => {})
+      await page.waitForTimeout(400)
+      // each paragraph as it was, as its keys make it, or with some of them refused
+      const inFile = readDocx(file).paragraphs, left = [...inFile]
+      let missing = 0
+      const isRight = now.every((text) => {
+        const made = changed[text], unlettered = made?.map((one) => one.replace(/[QR]/, ''))
+        if (made && JSON.stringify(left.slice(0, made.length)) === JSON.stringify(made)) { left.splice(0, made.length); return true }
+        if (made) missing++
+        if (made && JSON.stringify(left.slice(0, made.length)) === JSON.stringify(unlettered)) { left.splice(0, made.length); return true }
+        return left.shift() === text
+      }) && left.length === 0
+      if (!isRight || (missing > 0 && !told.some((one) => NOT_MADE.includes(one)))) wrong.push(`${what}: ${JSON.stringify(inFile)}, told ${JSON.stringify([...new Set(told)])}`)
+      else if (missing > 0) refused++
+    }
+    if (wrong.length) throw new Error(`${wrong.length} of 12 wrong:\n      ${wrong.join('\n      ')}`)
+    return `12 times, ${refused} with something refused and told`
   }, 170_000)
 
   await check('file changed: a paragraph above, a letter here and an Enter in another window at the same time: each in its own paragraph', async () => {

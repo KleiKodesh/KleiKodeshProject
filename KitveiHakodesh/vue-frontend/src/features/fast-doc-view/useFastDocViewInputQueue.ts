@@ -89,9 +89,13 @@ export function useFastDocViewInputQueue({
     editsDone = new Promise<void>((resolve) => { workEnded = () => { workOpens = null; resolve() } })
     const inTurn = async () => {
       if (!keepsTyping) caretState.modelTypedTo = null
-      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map() }
+      const now: RunningInput = running = { moves, isUndo: made.isUndo, changes: [], texts: new Map(), opens: at.places?.[0]?.opens }
       refusedOver = null
-      try { return await workNow(now) } catch (error) {
+      try {
+        const caret = await workNow(now)
+        // (made at a place of the file before: only the owner knows where that is)
+        return caret && now.opens !== undefined && caret.opens === undefined && !caret.isKept ? { ...caret, isLost: true as const } : caret
+      } catch (error) {
         refusedOver = now.over ?? null
         throw error
       } finally { running = null }
