@@ -34,8 +34,8 @@ large, risky or touches core behaviour. In doubt, use one.
    - An agent's report is only a claim. The orchestrator opens the code or runs the test itself before accepting it
      or telling the user.
    - Not checked = say "not checked", and build nothing on it.
-   - **Small pieces with a finish line (2026-12-31).** A piece is one thing, meant to land within a day or two; one that is open longer is told to the
-     user. What it must do and which checks prove it are written before it begins. One full review, then one look at the mends. Each finding is BLOCKS
+   - **Small pieces with a finish line (2026-12-31).** A piece is one thing, meant to land within a day or two; when it needs longer, the user
+     is told why. What it must do and which checks prove it are written before it begins. One full review, then one look at the mends. Each finding is BLOCKS
      (worse than master, or text lost, doubled or misplaced because of the piece) or LATER (master has it: fixed right after the landing).
      Finished pieces land; they are not joined with one still in work. After a mend run what it can reach and what was red; the full set once.
 3. **The orchestrator coordinates.** It splits the work, briefs the agents and decides the order.

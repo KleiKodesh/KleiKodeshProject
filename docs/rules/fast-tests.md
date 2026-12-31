@@ -21,16 +21,16 @@ Rule 11 of the orchestrator skill in full (moved 2026-12-31, word for word).
 
 # Kept fast (user, 2026-12-31: "keep up the efficiency of the development workflow so it doesn't degrade over time")
 
-The orchestrator compares with these after every landing, from the runs of that landing, and in full on the first working day of a month. Over a limit: mended
-before new work begins (split, cached, or its rounds fitted to its limit; no check dropped), and the user is told in a line.
+Signs, not limits (user, 2026-12-31: limits "don't allow any flexibility if needed"). The orchestrator glances at them after a landing. Well past one, or creeping
+up from landing to landing: ask why. A good reason: it stays so, nothing is held up. None: make it faster (split, cache, fewer rounds; no check dropped) when that
+saves more than it costs. Nothing here blocks a landing or turns a check red.
 
-| What | Limit | 2026-12-31 |
+| What | About | 2026-12-31 |
 |---|---|---|
 | one job of any test on GitHub | 30 minutes | speed test 22 and 27 (was 72 to 95); page checks 16 (was 26) |
 | notes every session loads (CLAUDE.md + orchestrator skill) | 300 lines | 300 (was about 730) |
-| a piece, from its beginning to master | 2 days, then the user is told | text beside objects: since 25 December |
+| a piece, from its beginning to master | 2 days; longer: the user is told why | text beside objects: since 25 December |
 | reviews of a piece | one in full, one of the mends | typing and tables had many |
-| a source file | one job; a new one under about 500 lines, one that grows past 1,000 is looked at | useFastDocViewEditor.ts 6,700: split after the three landings |
+| a source file | one job; from about 1,000 lines on, ask whether it still has one | useFastDocViewEditor.ts 6,700: split after the three landings |
 
-A new test says how long it takes when it lands. A limit that is met only by making the product or a check worse is wrong: change the limit, tell the user.
 Not to repeat (2026-12-31): a limit of 16 ms a letter, whose attempts broke the layout of five test documents; commands a few ms over Monaco listed as bugs.
