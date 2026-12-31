@@ -69,10 +69,10 @@ describe('collapse order of a book with a scan on the computer', () => {
 })
 
 describe('widthOf', () => {
-  // as TOOLBAR_ITEMS draws them: the pairs two buttons, zoom its two buttons and the 53px percentage box, the page box 78px
+  // as TOOLBAR_ITEMS draws them: the pairs two buttons, zoom its two buttons and the 53px percentage box, the page box 78px, the split editions button its 20px chevron half
   const WIDE: Partial<Record<ToolbarOverflowKey, number>> = {
     'side-commentaries': 2, 'line-step': 2, 'section-jump': 2, 'pages-paper': 2,
-    'zoom': 2 + 53 / BUTTON, 'page-box': 78 / BUTTON,
+    'zoom': 2 + 53 / BUTTON, 'page-box': 78 / BUTTON, 'hebrewbooks-editions': 1 + 20 / BUTTON,
   }
 
   it('charges each wide control its drawn width', () => {

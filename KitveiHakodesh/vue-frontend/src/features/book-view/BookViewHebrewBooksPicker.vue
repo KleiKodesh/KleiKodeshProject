@@ -1,41 +1,59 @@
 <script setup lang="ts">
 /**
  * The scanned-editions panel of the book toolbar (BookViewHebrewBooksEditionsDropdown): the
- * editions as cards (a pick opens in the text's place in this tab, beside the book - split view - or in a tab of its own) - the reader's own first, Otzaria's tractate, the catalog's
- * suggestions - and the two "add" actions as a footer that stays in view.
- * What a card does lives in useBookEditionsChoices (shared with the toolbar's "more" menu).
+ * editions as cards - the reader's own first, Otzaria's tractate, the catalog's suggestions - and
+ * the two "add" actions as a footer that stays in view. One card is checked: the edition the toolbar
+ * button opens. A click only moves the check. With `opens` (the toolbar's "more" menu, which has no
+ * such button) there is no check: a click opens the edition - Ctrl+click in a new tab this once.
+ * What a card does lives in useBookEditionsChoices (shared with the button).
  * "Add from HebrewBooks" is asked of the host (`add-hebrew-book`): its search window outlives this panel.
- * The choice at the panel's foot sets where a pick opens; Ctrl+click opens it in a new tab this once.
+ * The choice at the panel's foot sets where an edition opens.
  */
 import {
   IconAdd16Regular,
   IconFolderOpen16Regular,
   IconDelete16Regular,
   IconCheckmarkCircle16Filled,
+  IconHardDrive16Regular,
 } from '@iconify-prerendered/vue-fluent'
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { hasTabStrip } from '@/webview-host/tabMode'
 import { useBookEditionsChoices } from './useBookEditionsChoices'
+import type { ScanKey } from '@/stores/userEditionsStore'
 import type { HebrewBooksEdition } from '@/webview-host/queries.types'
 
-const props = defineProps<{ editions: HebrewBooksEdition[]; talmudPdfPath: string | null; talmudPdfDownloadable: boolean }>()
-const emit = defineEmits<{ picked: []; 'add-hebrew-book': []; 'download-talmud': [] }>()
+const props = defineProps<{
+  editions: HebrewBooksEdition[]
+  talmudPdfPath: string | null
+  talmudPdfDownloadable: boolean
+  /** A pick opens the edition, and nothing is checked. */
+  opens?: boolean
+}>()
+const emit = defineEmits<{ opened: []; 'add-hebrew-book': []; 'download-talmud': [] }>()
 
 const {
   userEditions,
   visibleEditions,
-  isShownBeside,
   detailsFor,
   unavailableReason,
-  openHebrewBooksEdition,
-  openUserItem,
-  openTalmud,
+  target,
+  scanOf,
+  choose,
   isOther,
   removeUserItem,
   addPdfFromComputer,
-} = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, () => emit('picked'))
+} = useBookEditionsChoices(props, () => emit('opened'), () => emit('download-talmud'))
+
+function pick(key: ScanKey, event: MouseEvent) {
+  if (props.opens) scanOf(key)?.open(isOther(event))
+  else choose(key)
+}
+/** The card with the check: none where a pick opens. */
+const checkedKey = computed(() => (props.opens ? undefined : target.value?.key))
+const cardRole = computed(() => (props.opens ? undefined : 'radio'))
+const ariaChecked = (key: ScanKey) => (props.opens ? undefined : checkedKey.value === key)
 
 const { editionsOpenMode } = storeToRefs(useSettingsStore())
 /** Where a pick opens: in single tab mode there is no tab of its own. */
@@ -44,17 +62,22 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
 
 <template>
   <div class="hb-picker" dir="rtl">
-    <div class="hb-body">
+    <div class="hb-body" :role="opens ? 'group' : 'radiogroup'" :aria-label="$t('bookView.hebrewBooks.title')">
       <template v-if="userEditions.length">
         <div v-for="item in userEditions" :key="item.id" class="hb-card-wrap">
           <button
             class="hb-card"
             :class="{ off: !!unavailableReason(item) }"
+            :role="cardRole"
+            :aria-checked="ariaChecked(item.id)"
             :aria-disabled="!!unavailableReason(item) || undefined"
             :title="unavailableReason(item) || item.filePath || item.title"
-            @click="openUserItem(item, isOther($event))"
+            @click="!unavailableReason(item) && pick(item.id, $event)"
           >
-            <span class="hb-title">{{ item.title }}</span>
+            <span class="hb-title-line">
+              <IconCheckmarkCircle16Filled v-if="checkedKey === item.id" class="hb-check" />
+              <span class="hb-title">{{ item.title }}</span>
+            </span>
             <span v-if="unavailableReason(item)" class="hb-meta">{{ unavailableReason(item) }}</span>
           </button>
           <button class="hb-remove" :title="$t('bookView.hebrewBooks.remove')" :aria-label="$t('bookView.hebrewBooks.remove')" @click.stop="removeUserItem(item)">
@@ -63,19 +86,21 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
         </div>
       </template>
 
-      <button v-if="talmudPdfPath" class="hb-card talmud" :title="talmudPdfPath" @click="openTalmud(isOther($event))">
+      <button
+        v-if="talmudPdfPath || talmudPdfDownloadable"
+        class="hb-card talmud"
+        :role="cardRole"
+        :aria-checked="ariaChecked('talmud')"
+        :title="talmudPdfPath ?? undefined"
+        @click="pick('talmud', $event)"
+      >
         <span class="hb-title-line">
-          <IconCheckmarkCircle16Filled class="hb-on-disk" :title="$t('bookView.hebrewBooks.onDisk')" :aria-label="$t('bookView.hebrewBooks.onDisk')" />
+          <IconCheckmarkCircle16Filled v-if="checkedKey === 'talmud'" class="hb-check" />
+          <IconHardDrive16Regular v-if="talmudPdfPath" class="hb-on-disk" :title="$t('bookView.hebrewBooks.onDisk')" :aria-label="$t('bookView.hebrewBooks.onDisk')" />
           <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
           <span class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
         </span>
-      </button>
-      <button v-else-if="talmudPdfDownloadable" class="hb-card talmud" @click="emit('picked'); emit('download-talmud')">
-        <span class="hb-title-line">
-          <span class="hb-title">{{ $t('bookView.hebrewBooks.otzariaTalmud') }}</span>
-          <span class="hb-pill best">{{ $t('bookView.hebrewBooks.recommended') }}</span>
-        </span>
-        <span class="hb-meta">{{ $t('bookView.hebrewBooks.talmudNotOnDisk') }}</span>
+        <span v-if="!talmudPdfPath" class="hb-meta">{{ $t('bookView.hebrewBooks.talmudNotOnDisk') }}</span>
       </button>
 
       <template v-if="visibleEditions.length">
@@ -84,13 +109,14 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
           v-for="edition in visibleEditions"
           :key="edition.id"
           class="hb-card"
-          :class="{ shown: isShownBeside(edition) }"
-          :aria-current="isShownBeside(edition) || undefined"
+          :role="cardRole"
+          :aria-checked="ariaChecked(`hb:${edition.id}`)"
           :title="edition.title"
-          @click="openHebrewBooksEdition(edition, isOther($event))"
+          @click="pick(`hb:${edition.id}`, $event)"
         >
           <span class="hb-title-line">
-            <IconCheckmarkCircle16Filled
+            <IconCheckmarkCircle16Filled v-if="checkedKey === `hb:${edition.id}`" class="hb-check" />
+            <IconHardDrive16Regular
               v-if="edition.isOnDisk"
               class="hb-on-disk"
               :title="$t('bookView.hebrewBooks.onDisk')"
@@ -106,8 +132,11 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
       </template>
     </div>
 
+    <footer class="hb-foot">
+      <button class="hb-add" @click.stop="addPdfFromComputer(!!opens)"><IconFolderOpen16Regular />{{ $t('bookView.hebrewBooks.addFileShort') }}</button>
+      <button class="hb-add" @click="emit('add-hebrew-book')"><IconAdd16Regular />{{ $t('bookView.hebrewBooks.addHebrewBooksShort') }}</button>
+    </footer>
     <div class="hb-open-mode" role="radiogroup" :aria-label="$t('bookView.hebrewBooks.openIn')" :title="$t('bookView.hebrewBooks.openInHint')">
-      <span class="hb-open-caption">{{ $t('bookView.hebrewBooks.openIn') }}</span>
       <button
         v-for="mode in openModes"
         :key="mode"
@@ -118,10 +147,6 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
         @click="editionsOpenMode = mode"
       >{{ $t(`bookView.hebrewBooks.openMode.${mode}`) }}</button>
     </div>
-    <footer class="hb-foot">
-      <button class="hb-add" @click.stop="addPdfFromComputer"><IconFolderOpen16Regular />{{ $t('bookView.hebrewBooks.addFileShort') }}</button>
-      <button class="hb-add" @click="emit('add-hebrew-book')"><IconAdd16Regular />{{ $t('bookView.hebrewBooks.addHebrewBooksShort') }}</button>
-    </footer>
   </div>
 </template>
 
@@ -187,10 +212,6 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
 .hb-card.talmud .hb-pill {
   font-weight: 400;
 }
-.hb-card.shown {
-  box-shadow: inset -2px 0 0 var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 8%, transparent);
-}
 .hb-card.off {
   opacity: 0.55;
   cursor: default;
@@ -211,10 +232,6 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A title straight in the row (no tags line): it must not grow to the row's height and sit at its top. */
-.hb-card > .hb-title {
-  flex: 0 0 auto;
-}
 .hb-meta {
   font-size: 10px;
   color: var(--text-secondary);
@@ -222,12 +239,19 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The edition the toolbar button opens. */
+.hb-check {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--status-success, var(--accent-color));
+}
 /* Already on this computer (user's HebrewBooks folder or the app cache): opens without a download. */
 .hb-on-disk {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-  color: var(--status-success, var(--accent-color));
+  color: var(--text-secondary);
 }
 .hb-pill {
   flex-shrink: 0;
@@ -268,21 +292,19 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
 /* ── Where a pick opens: three choices ── */
 .hb-open-mode {
   display: flex;
-  align-items: center;
-  gap: 2px;
+  flex-shrink: 0;
   height: 28px;
-  padding: 0 6px 0 10px;
   border-top: 1px solid var(--border-color);
-  color: var(--text-secondary);
-}
-.hb-open-caption {
-  flex: 1;
-  white-space: nowrap;
 }
 .hb-open-choice {
-  height: 22px;
+  /* the three fill the line, each by its caption's length */
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
   padding: 0 7px;
-  border-radius: 3px;
+  border-radius: 0;
   font-size: 11px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -292,8 +314,8 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
   background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .hb-open-choice.on {
-  color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
 }
 
 /* ── Footer: always in view ── */
@@ -305,11 +327,11 @@ const openModes = computed(() => (['switch', 'split', 'tab'] as const).filter((m
   flex: 1 1 0;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 5px;
   min-width: 0;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 10px;
   border-radius: 0;
   font-size: 12px;
   color: var(--text-secondary);

@@ -49,7 +49,8 @@ function toggleOpen() {
 function close() {
   isOpen.value = false
 }
-defineExpose({ close, toggleOpen })
+/** justClosed: this very click closed the open list (an outside click on the main half). */
+defineExpose({ close, toggleOpen, justClosed })
 </script>
 
 <template>
@@ -158,6 +159,8 @@ button:disabled {
 }
 
 .split-dropdown-panel.wide {
+  /* its content reaches the edges: a full-height last line leaves no strip under it */
+  padding: 0;
   /* the same width range as the option dropdowns (180-300px); only taller */
   max-width: 90vw;
   /* as tall as the content needs, but never out of the page */

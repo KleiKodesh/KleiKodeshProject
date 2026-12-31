@@ -111,15 +111,15 @@
     "possibleMatch": "התאמה אפשרית",
     "onDisk": "שמור במחשב",
     "recommended": "מומלץ",
-    "addFileShort": "מהמחשב",
+    "addFileShort": "קובץ מהמחשב",
     "addHebrewBooksShort": "מהיברו-בוקס",
     "openScan": "פתח: {title}",
     "openIn": "פתח:",
     "openInHint": "היכן ייפתח ספר סרוק. Ctrl+לחיצה פותחת בכרטיסייה חדשה.",
     "openMode": {
-      "switch": "כאן",
+      "switch": "פתח כאן",
       "split": "לצד הספר",
-      "tab": "כרטיסייה חדשה"
+      "tab": "בכרטיסייה חדשה"
     },
     "title": "מהדורות סרוקות"
   },

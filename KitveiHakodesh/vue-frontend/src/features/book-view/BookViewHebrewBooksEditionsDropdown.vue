@@ -9,9 +9,10 @@
  * the outline entry for the section the reader is in now — read at click time, so it is
  * wherever they scrolled to, not where they were when the book opened.
  *
- * A split button when a scan of the book is on this computer (the Talmud scan or one of the
- * reader's own items): the icon opens it - the last one used - and the chevron opens the list.
- * With none it is one plain button that opens the list.
+ * Always a split button: the icon opens the checked edition - the reader's choice, else a scan on this
+ * computer, else the recommended one - and the chevron opens the list, where a pick only moves the
+ * check. With nothing to open the icon opens the list too. In the toolbar's "more" menu there is no
+ * icon to press, so there a pick opens the edition, and no check is shown or moved.
  *
  * The button shows in every book (see `hasHebrewBooksEditions` in the toolbar): with no
  * catalog suggestions it still lists the reader's own items and the add options. It hosts
@@ -26,6 +27,8 @@ import BookViewHebrewBooksAddDialog from './BookViewHebrewBooksAddDialog.vue'
 import { userItemAsEdition } from './useBookEditionOpen'
 import { usePaneNavigation } from '@/composables/usePaneNavigation'
 import { useUserEditionsStore } from '@/stores/userEditionsStore'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { getHebrewBooksEditions } from '@/webview-host/seforimApi'
 import type { HebrewBook } from '@/features/hebrewbooks/hebrewBooksCatalog'
 import type { ContextMenuItem } from '@/components/ContextMenu.vue'
 import { useBookEditionsChoices } from './useBookEditionsChoices'
@@ -51,10 +54,32 @@ function closeList() {
   dropdownRef.value?.close()
 }
 
-/** The icon: the scan on this computer in one click; with none, the list. */
-function onMainClick(event: MouseEvent) {
-  if (!quickScan.value) dropdownRef.value?.toggleOpen()
-  else quickScan.value.open(isOther(event))
+const mainTitle = computed(() =>
+  target.value && !targetNeedsEditions.value
+    ? t('bookView.hebrewBooks.openScan', { title: target.value.title })
+    : t('bookView.hebrewBooks.title'),
+)
+
+let isReadingEditions = false
+/** The icon: opens the checked edition; with none, the list. */
+async function onMainClick(event: MouseEvent) {
+  const other = isOther(event)
+  if (!targetNeedsEditions.value) {
+    if (target.value) target.value.open(other)
+    else dropdownRef.value?.toggleOpen()
+    return
+  }
+  // The click that closed the open list only closes it.
+  if (isReadingEditions || dropdownRef.value?.justClosed) return
+  // The catalog's editions are read only when asked for: the first click on the icon reads them.
+  const bookId = paneNavigation.activeTab.bookId ?? 0
+  isReadingEditions = true
+  const { editions } = await getHebrewBooksEditions(bookId, useSettingsStore().hebrewBooksLocalFolder || null)
+  isReadingEditions = false
+  if (paneNavigation.activeTab.bookId !== bookId) return
+  const found = targetAmong(editions)
+  if (found) found.open(other)
+  else dropdownRef.value?.toggleOpen()
 }
 
 // ── Add from HebrewBooks ─────────────────────────────────────────────────────
@@ -63,24 +88,25 @@ const paneNavigation = usePaneNavigation()
 const userEditionsStore = useUserEditionsStore()
 const isAddDialogOpen = ref(false)
 
-function openAddDialog() {
+/** Asked from the "more" menu: the added book is opened, not checked. */
+let opensAdded = false
+function openAddDialog(opens: boolean) {
   closeList()
+  opensAdded = opens
   isAddDialogOpen.value = true
 }
 
-/** Saves the pick as this book's user item, then opens it at the current section. */
+/** Saves the pick as this book's user item and checks it (from the "more" menu: opens it). */
 async function onAddHebrewBook(book: HebrewBook) {
   isAddDialogOpen.value = false
   const bookId = paneNavigation.activeTab.bookId ?? 0
   const row = await userEditionsStore.addHebrewBook(bookId, String(book.id), book.title)
   if (!row) return
-  userEditionsStore.rememberScan(bookId, row.id)
-  openHebrewBooksEdition(userItemAsEdition(row))
+  if (opensAdded) openHebrewBooksEdition(userItemAsEdition(row))
+  else userEditionsStore.rememberScan(bookId, row.id)
 }
 
-const { quickScan, isOther, openHebrewBooksEdition } = useBookEditionsChoices(() => props.editions, () => props.talmudPdfPath, closeList)
-/** The toolbar's fit asks: with a scan this is a split button, and it stays on the bar longer. */
-const hasLocalScan = computed(() => !!quickScan.value)
+const { target, targetAmong, targetNeedsEditions, hasLocalScan, isOther, openHebrewBooksEdition } = useBookEditionsChoices(props, closeList, downloadTalmud)
 
 /** Asked of the toolbar: its question and the download outlive this list. */
 function downloadTalmud() {
@@ -100,9 +126,10 @@ const MenuBody = defineComponent({
       editions: props.editions,
       talmudPdfPath: props.talmudPdfPath,
       talmudPdfDownloadable: props.talmudPdfDownloadable,
-      onPicked: () => emit('close'),
+      opens: true,
+      onOpened: () => emit('close'),
       onDownloadTalmud: downloadTalmud,
-      onAddHebrewBook: openAddDialog,
+      onAddHebrewBook: () => openAddDialog(true),
     })
   },
 })
@@ -118,14 +145,13 @@ defineExpose({ moreMenuRow, hasLocalScan })
       ref="dropdownRef"
       wide
       :active="false"
-      :single="!quickScan"
-      :main-title="quickScan ? $t('bookView.hebrewBooks.openScan', { title: quickScan.title }) : $t('bookView.hebrewBooks.title')"
+      :main-title="mainTitle"
       :options-title="$t('bookView.hebrewBooks.title')"
       @toggle="onMainClick"
       @open-change="emit('open-change', $event)"
     >
       <template #icon><IconHebrewBooks /></template>
-      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" :talmud-pdf-downloadable="talmudPdfDownloadable" @download-talmud="downloadTalmud" @picked="closeList" @add-hebrew-book="openAddDialog" />
+      <BookViewHebrewBooksPicker :editions="editions" :talmud-pdf-path="talmudPdfPath" :talmud-pdf-downloadable="talmudPdfDownloadable" @download-talmud="downloadTalmud" @add-hebrew-book="openAddDialog(false)" />
     </ToolbarSplitDropdown>
     <BookViewHebrewBooksAddDialog
       v-if="isAddDialogOpen"

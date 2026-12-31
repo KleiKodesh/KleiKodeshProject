@@ -5,8 +5,8 @@ import type { UserEdition } from '@/webview-host/queries.types'
 import { useSettingsStore } from './settingsStore'
 import { lsGet, lsSet } from '@/utils/persistence'
 
-/** One scan of a book: the Talmud scan, or one of the reader's own items (by its id). */
-export type ScanKey = 'talmud' | number
+/** One scan of a book: the Talmud scan, one of the reader's own items (by its id), or a catalog edition (by its HebrewBooks id). */
+export type ScanKey = 'talmud' | number | `hb:${number}`
 const LAST_SCANS_KEY = 'userEditions.lastScanByBook'
 
 /**
@@ -47,7 +47,7 @@ export const useUserEditionsStore = defineStore('userEditions', () => {
     await load(bookId)
   }
 
-  // The scan the reader last opened per book: the editions button opens it again in one click.
+  // The scan the reader chose per book (checked in the editions list): the editions button opens it.
   const lastScans = ref<Record<number, ScanKey>>(lsGet<Record<number, ScanKey>>(LAST_SCANS_KEY) ?? {})
 
   function lastScanOf(bookId: number): ScanKey | undefined {

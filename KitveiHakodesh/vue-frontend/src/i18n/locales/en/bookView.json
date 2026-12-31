@@ -117,7 +117,7 @@
     "openIn": "Open:",
     "openInHint": "Where a scanned edition opens. Ctrl+click opens it in a new tab.",
     "openMode": {
-      "switch": "Here",
+      "switch": "Open here",
       "split": "Beside",
       "tab": "New tab"
     },
