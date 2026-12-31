@@ -449,7 +449,6 @@ defineExpose({
   --fdv-muted: initial;
   --fdv-muted-strong: initial;
   --fdv-rule: initial;
-  --fdv-table-border: initial;
   --fdv-frame-border: initial;
 }
 /* the line drawn for the caret in a paragraph holding only a break (useFastDocViewPagedEditing.ts addBreakLine): one pixel high

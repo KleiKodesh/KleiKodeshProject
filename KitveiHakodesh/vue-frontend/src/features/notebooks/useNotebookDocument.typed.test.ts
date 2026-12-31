@@ -3,9 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const edit = vi.hoisted(() => vi.fn())
 const saveEdits = vi.hoisted(() => vi.fn())
+const saveAsCopy = vi.hoisted(() => vi.fn())
+const deleteFile = vi.hoisted(() => vi.fn())
 /** What an opening waits for, or fails with, before it answers. */
 const opening = vi.hoisted(() => vi.fn())
-vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewEditHistory: async () => ({ undo: [], redo: [] }), fastDocViewKeptVersions: async () => [] }))
+vi.mock('@/webview-host/notebooksApi', async (original) => ({ ...await original<object>(), fastDocViewEdit: edit, fastDocViewSaveEdits: saveEdits, fastDocViewSaveEditsAsCopy: saveAsCopy, fastDocViewEditHistory: async () => ({ undo: [], redo: [] }), fastDocViewKeptVersions: async () => [] }))
+vi.mock('@/webview-host/bridge', async (original) => ({ ...await original<object>(), deleteNotebookFile: deleteFile }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => ({ fastDocViewAutoSave: false }) }))
 vi.mock('@/features/fast-doc-view/fastDocViewSharedOpens', () => ({
   acquireSharedOpen: async () => await opening() ?? ({ documentId: 'one', summary: { documentId: 'one', blockCount: 1, version: 0 }, release: async () => {}, retire: () => {}, replace: () => {}, tellsChanges: () => {}, noteContentChanged: () => {} }),
@@ -94,6 +97,37 @@ describe('what was typed and not sent', () => {
     answer({ summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true })
     await saved
     await expect(settled).rejects.toThrow('could not be put')
+  })
+  describe('a letter that waits in another window of the same document (VS Code: one model for all its editors)', () => {
+    /** What the service was asked for, in order. */
+    let asked: string[], letterComes: () => void, other: ReturnType<typeof useNotebookDocument>, otherFlush: () => Promise<void>
+    beforeEach(async () => {
+      asked = []
+      edit.mockImplementation(async (_id: string, { action }: { action: string }) => { if (action !== 'start') asked.push(action); return { blockCount: 1, version: 1, hasEdits: true, recovered: false, droppedEdits: false } })
+      saveEdits.mockImplementation(async () => { asked.push('save'); return { summary: { documentId: 'two', blockCount: 1 }, changedOutside: false, historyKept: true } })
+      saveAsCopy.mockImplementation(async () => { asked.push('saveAs'); return { undoDropped: false } })
+      deleteFile.mockImplementation(async () => { asked.push('delete'); return null })
+      other = useNotebookDocument()
+      const waits = new Promise<void>((resolve) => { letterComes = resolve })
+      otherFlush = async () => { await waits; await other.edit({ action: 'text', block: 0, offset: 0, length: 0, text: 'a' }) }
+      other.attachDrawer({ shapeOf: () => ({ before: 1, last: 0 }), beforeRedraw: () => {}, redrawn: () => {}, isBusy: () => true, flush: () => otherFlush() })
+      await other.load({ folder: '', categoryPath: [], title: 'x', filePath: `typed-${count}.docx` })
+      await notebook.edit({ action: 'split', block: 0, offset: 0 })
+      asked = []
+    })
+    it.each([['Ctrl+S', () => notebook.save(), 'save'], ['Save As', () => notebook.saveAs('other.docx'), 'saveAs'], ['deleting it (its last text goes to the Recycle Bin)', () => notebook.remove(false), 'delete']])('%s waits for it', async (_name, save, written) => {
+      const saved = save()
+      await new Promise((resolve) => setTimeout(resolve))
+      letterComes()
+      await saved
+      expect(asked.filter((one) => one === 'text' || one === written)).toEqual(['text', written])
+    })
+    it.each([['Ctrl+S', () => notebook.save()], ['Save As', () => notebook.saveAs('other.docx')], ['deleting it', () => notebook.remove(false)]])('%s fails when it cannot be sent: nothing is written without it and called saved', async (_name, save) => {
+      otherFlush = async () => { throw new Error('no editor') }
+      await expect(save()).rejects.toThrow('no editor')
+      expect(asked).toEqual([])
+      expect(file.hasUnsavedChanges()).toBe(true)
+    })
   })
   it('an input still in the editor: a close waits for it, and only its edit makes the file unsaved', async () => {
     await notebook.save()
