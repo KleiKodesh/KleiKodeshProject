@@ -427,7 +427,7 @@ function setUp(start: Item[][], delay: () => Promise<void>) {
     // the browser types it
     const { startContainer, startOffset, endOffset, collapsed } = getSelection()!.getRangeAt(0), node = startContainer as Text
     const letters = rowLetters.get(node.parentElement!.closest('[data-index]')!)!
-    if (!typed && type !== 'deleteContentBackward' && type !== 'deleteByCut') throw new Error(`the browser's ${type}`)
+    if (!typed && type !== 'deleteContentBackward') throw new Error(`the browser's ${type}`)
     const from = typed || !collapsed ? startOffset : startOffset - 1
     node.replaceData(from, endOffset - from, typed?.char ?? '')
     letters.splice(from, endOffset - from, ...(typed ? [typed] : []))
@@ -543,8 +543,8 @@ async function play(seed: number, acts: Act[], withSaves = false) {
         told.push('cut')
         if (!model.isOverLetters) emptyCuts++
         model.cut()
-        // (one the editor leaves to the browser comes as its delete)
-        if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
+        t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
+        if (row.textContent!.length === letters.length - (to - from)) letters.splice(from, to - from)      // (drawn at the press: the row's letters with it)
       }
     }
     // (counted as unsaved from the press on: a close in this very moment asks, useNotebookDocument.ts inputsWait)

@@ -241,7 +241,8 @@ describe('copy and cut beside such a link', () => {
     t.session.selectionCopy.mockImplementationOnce(() => new Promise<typeof COPIED>((resolve) => { answer = (text) => resolve({ ...COPIED, text }) }))
     expect(keyed(t, type)).toEqual({ 'text/plain': 'one' })
     expect(t.clipboard.write).toHaveBeenCalledTimes(1)      // begun at the key: the window may lose the focus before the answer
-    t.select(t.at(0, 'one', 4), t.at(0, 'one', 7))
+    expect(t.row(0).textContent).toBe(type === 'cut' ? ' two' : 'one two')
+    t.select(t.at(0, 'two', 0), t.at(0, 'two', 3))
     await vi.waitFor(() => expect(t.session.selectionCopy).toHaveBeenCalled())
     expect([t.written, t.edits]).toEqual([[], []])
     answer('one')
@@ -304,6 +305,18 @@ describe('a cut over paragraphs the page draws', () => {
     expect([t.written, t.edits]).toEqual([[], []])
     expect(t.fastDocument.takeBackDrawn.mock.calls).toEqual([[0, 1, 0, { replaced: { offset: 1, endBlock: 0, endOffset: 1, lines: ['ne', 'tw'] } }]])
     expect(t.session.reloadAll).not.toHaveBeenCalled()
+    expect(showToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('inside one paragraph, refused by the clipboard: drawn at the press, nothing deleted, its letters put back in the drawing, told', async () => {
+    const t = three()
+    t.clipboard.writeText.mockRejectedValue(new Error('no clipboard'))
+    t.select(t.at(2, 'three', 1), t.at(2, 'three', 3))
+    t.editor.cutSelection()
+    expect(t.row(2).textContent).toBe('tee')
+    await t.settled()
+    expect([t.written, t.edits]).toEqual([[], []])
+    expect(t.fastDocument.takeBackDrawn.mock.calls).toEqual([[2, 2, 2, { textChanges: [expect.objectContaining({ offset: 1, length: 0, text: 'hr' })] }]])
     expect(showToast).toHaveBeenCalledTimes(1)
   })
 

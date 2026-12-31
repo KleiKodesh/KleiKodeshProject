@@ -3597,8 +3597,7 @@ describe('a deletion undone: a selection is selected again, a key\'s leaves a ba
   it('a cut that waits behind a letter in its paragraph, the row not drawn yet: the letters that were selected', async () => {
     installTestClipboard()
     const t = await behindALetter((t) => {
-      // (one the editor leaves to the browser comes as its delete)
-      if (t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))) t.send('deleteByCut')
+      t.host.dispatchEvent(new Event('cut', { bubbles: true, cancelable: true }))
     })
     expect(t.file()).toEqual(['אב', 'גד', 'xהח'])
     expect(t.caret()).toEqual({ block: 0, offset: 1 })

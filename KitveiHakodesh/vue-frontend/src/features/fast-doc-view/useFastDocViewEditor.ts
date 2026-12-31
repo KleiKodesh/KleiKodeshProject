@@ -1173,7 +1173,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /** Sends the typed paragraph's text as one edit (the part that changed). `redraw`: the owner draws the blocks from the file next. */
-  function sendTyping(redraw = false): void {
+  function sendTyping(redraw = false, turn?: EditTurn): void {
     if (!typing) return
     const { block, sentText, text, continuesUndoStep, opens } = typing
     const change = typedChange(typing)
@@ -1192,10 +1192,11 @@ export function useFastDocViewEditor(options: {
     let sent: Promise<FastDocViewEditResult>
     try {
       sent = editHere({ action: 'text', block, ...change, continuesUndoStep: continuesUndoStep && !redraw },
-        redraw ? undefined : { text, origin: fastDocument.origin, takeBack: takeBackTyping(sentText.slice(change.offset, change.offset + change.length)) }, { ownTyping: true, isInRow: redraw, opens })
+        redraw ? undefined : { text, origin: fastDocument.origin, takeBack: takeBackTyping(sentText.slice(change.offset, change.offset + change.length)) }, { ownTyping: true, isInRow: redraw, opens, beforeEdit: turn?.beforeEdit })
     } catch (error) {
       sent = Promise.reject(error)
     }
+    if (turn) void sent.catch(() => {}).then(turn.over)
     sent.then(() => { landed(); releaseSent(held) }, (error) => {
       landed()
       releaseSent(held)
@@ -4717,7 +4718,7 @@ export function useFastDocViewEditor(options: {
   }
 
   /**
-   * A cut over paragraphs drawn in the frame of its key, as a delete over them is (replaceRangeInPage); false: not one the page draws. In the document nothing goes before the
+   * A cut drawn in the frame of its key: over paragraphs as a delete over them is (replaceRangeInPage), in one as typing is; false: not one the page draws. In the document nothing goes before the
    * clipboard holds it (VS Code's order: clipboard.ts registerExecCommandImpl): the one edit reads the text and writes it in its turn, then deletes, and keys typed meanwhile
    * are made after it. Refused by the clipboard or the service: drawn from the file again and told, as every edit the page drew (drawnEditFailed).
    */
@@ -4725,17 +4726,21 @@ export function useFastDocViewEditor(options: {
     const { places, selected, acts } = cut
     // (an end beside a field, or at the document's edge: what is copied there takes reading the file first, copyEnds)
     const isPlainEnd = (place: Place) => {
-      const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnParagraphText(place.block)
+      const element = blockElement(place.block), text = place.isDocumentEdge || place.isLost ? null : drawnTextKnown(place.block)
       const read = element && text !== null ? readDrawing(element) : null
-      return !!read && readsAs(read, text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
+      return !!read && readsAs(read, typing?.block === place.block ? typing.text : text!) && !read.some((pieces) => pieces.some((piece) => piece.part === 'field'))
     }
-    if (selected || !places || acts !== undefined || places[0].block === places[1].block || !places.every(isPlainEnd)) return false
-    const opens = opensNow(), from = drawnParagraphText(places[0].block)!.slice(places[0].offset), to = drawnParagraphText(places[1].block)!.slice(0, places[1].offset)
+    if (selected || !places || acts !== undefined || !places.every(isPlainEnd)) return false
+    const [start, end] = places, isInOne = start.block === end.block, opens = opensNow()
+    if (isInOne ? cells.isOver() || !isSelectedNow(places) : kindAt(start.block) !== 'paragraph' || kindAt(end.block) !== 'paragraph') return false
+    sendTyping()
+    const was = drawnTextKnown(start.block)!
+    const takeBack = isInOne ? takeBackTyping(was.slice(start.offset, end.offset)) : takeBackDelete(was.slice(start.offset), drawnTextKnown(end.block)!.slice(0, end.offset))
     // (begun at the key, as every copy; not drawn here, the cut in its turn goes on with it)
     const writing = cut.writing ??= startClipboardWriting(hostWindow)
     const beforeEdit: FastDocViewBeforeEdit = async (action, read) => {
-      if (action.action !== 'replace') throw new RefusedEdit()
-      const { block, offset, endBlock, endOffset } = action
+      if (action.action !== 'replace' && action.action !== 'text') throw new RefusedEdit()
+      const { block, offset } = action, [endBlock, endOffset] = action.action === 'text' ? [block, offset + action.length] : [action.endBlock, action.endOffset]
       try {
         const { text, html } = await read(block, offset, endBlock, endOffset, { cutOffset: offset, cutEndOffset: endOffset })
         await writing.give(text, html)
@@ -4743,12 +4748,26 @@ export function useFastDocViewEditor(options: {
         if (opensNow() !== opens) throw error      // (another file: where the text was is not known)
         // Not copied, so not cut: the text back before what was typed since, all of which is made (text is never lost by it). Neither editor has a source for this:
         // LibreOffice deletes all the same (swdtflvr.cxx SwTransferable::Cut; transfer.cxx CopyToClipboard drops the error), VS Code is not told (textAreaEditContextInput.ts onCut).
-        takeBackDelete(from, to)(action)
+        takeBack(action)
         throw new FastDocViewDrawnEditTakenBack(error)
       }
     }
-    if (!structureInPage('deleteByCut', places[0], places[1], undefined, '', { beforeEdit, over: writing.drop })) return false
+    const turn: EditTurn = { beforeEdit, over: writing.drop }
+    if (!(isInOne ? cutLineInPage(start, end, turn) : structureInPage('deleteByCut', start, end, undefined, '', turn))) return false
     userActs++
+    return true
+  }
+  /** The DOM selects [start, end) now. */
+  const isSelectedNow = ([start, end]: [Place, Place]) => { const now = selectionPlaces(false); return !!now && samePlace(now[0], start) && samePlace(now[1], end) }
+  /** A cut inside one paragraph, drawn as a delete of the typing is and sent at once, a step of its own (cursorDeleteOperations.ts DeleteOperations.cut). */
+  function cutLineInPage(start: Place, end: Place, turn: EditTurn): boolean {
+    const range = hostWindow.getSelection()!.getRangeAt(0), root = blockElement(start.block)
+    if (!root || !typeInPage('deleteByCut', '', start, end)) return false
+    if (!deleteLookInPage(start, end)) {
+      range.deleteContents()
+      placeCaret(root, start.offset)
+    }
+    sendTyping(false, turn)
     return true
   }
 

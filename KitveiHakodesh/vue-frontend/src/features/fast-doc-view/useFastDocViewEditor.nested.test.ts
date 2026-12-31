@@ -12,6 +12,7 @@ vi.mock('@/features/notebooks/notebookDomText', async (original) => {
 })
 
 import { COPIED, installTestClipboard } from './testClipboard'
+import type { FastDocViewBeforeEdit } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
 
 /*
@@ -40,8 +41,9 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
   const session = {
     filePath: 'x.docx',
-    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null) => {
+    edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
       others.splice(0).forEach((edit) => edit())      // edits queued before this one, another window's
+      if (beforeEdit) await beforeEdit((atTurn ? atTurn() : action) as never, session.selectionCopy)
       if (atTurn) { const now = atTurn(); if (!now) throw new Error('changed'); action = now }
       if (refuses && action.action !== 'undo') throw new Error('refused')
       edits.push(action)
@@ -154,13 +156,27 @@ describe('an edit in a paragraph the file counts otherwise than it is drawn', ()
     it(`plain, ${command}`, async () => {
       expect((await run(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'], (t) => t.select(t.at(0, 'cd', 1), t.at(0, 'cd', 2)), command)).length).toBeGreaterThan(0)
     })
+  it('plain, a cut inside the paragraph: drawn at the press, made once the clipboard holds it, one edit', async () => {
+    const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
+    let written!: () => void
+    t.clipboard.writeText.mockImplementation(() => new Promise<void>((go) => { written = go }))
+    t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
+    await t.settled()
+    t.editor.cutSelection()
+    expect(t.host.querySelector('p')!.textContent).toBe('ab ')
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+    expect([t.clipboard.writeText.mock.calls, t.edits]).toEqual([[[COPIED.text]], []])
+    written()
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
+    expect(t.edits).toMatchObject([{ action: 'text', block: 0, offset: 3, length: 2, text: '', ofSelection: true }])
+  })
   it('a cut is an undo step of its own: neither a letter before it nor one after it joins it', async () => {
     const t = setUp(['<p>ab cd</p>', '<p>next</p>'], [FILE, 'next'])
     t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 0))
     await t.settled()
     input(t, 'insertText', 'x')
     t.select(t.at(0, 'cd', 0), t.at(0, 'cd', 2))
-    input(t, 'deleteByCut')
+    t.editor.cutSelection()
     t.select(t.at(0, 'x', 1), t.at(0, 'x', 1))      // (the caret stands there: jsdom leaves it between nodes)
     input(t, 'deleteContentBackward')
     await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS)
