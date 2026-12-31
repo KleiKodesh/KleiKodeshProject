@@ -27,6 +27,8 @@ large, risky or touches core behaviour. In doubt, use one.
      measured: Monaco for editing on screen, drawing and speed; LibreOffice for layout and for changes to the file off
      screen; Word for what is saved. Worse than the source = a bug to fix, never "a cost to know about" (user, 2026-12-26).
      Speed: close enough to Monaco is fine, not exactly the same (user, 2026-12-31).
+     The sources are the standard we are held to, not to be matched tit for tat. Rare cases are accounted for, impossible ones ignored (user, 2026-12-31).
+   - Development that comes to a halt is red-flagged and reported to the user (user, 2026-12-31).
    - Every behaviour the user can notice (closing, stopping, asking, messages, keys) has beside it which known app does so, opened in
      its source. None named = not accepted, whoever proposed it (CLAUDE.md "never invented", user, 2026-12-27).
    - An agent's report is only a claim. The orchestrator opens the code or runs the test itself before accepting it

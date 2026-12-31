@@ -172,6 +172,14 @@ data set. If a full read is truly unavoidable for one feature (e.g. a search), s
   with Monaco in the same GitHub Actions run, never assumed. It does not have to be exactly as fast: close
   enough is fine (user, 2026-12-31; wins over every older "as fast as Monaco" / "at or under Monaco" in the notes).
 
+# Held to a standard, not matched tit for tat (user, 2026-12-31)
+
+- VS Code / Monaco, LibreOffice and Word are the standard we are held to. We do not have to match them tit for tat.
+- Rare cases are accounted for too. Impossible cases are ignored.
+- Development that comes to a halt is red-flagged and reported to the user: what is stuck, on what, since when.
+- Do not repeat (2026-12-31): a coordinator held "text beside objects" to within 16 ms a letter of master, and the attempts to get
+  there broke the layout in five test documents; and it kept listing commands a few ms over Monaco as bugs.
+
 # A small change costs a small change (VITAL CANON, user 2026-12-23)
 
 - The work an action causes follows the size of WHAT CHANGED plus what is on screen, never the size of the document,
