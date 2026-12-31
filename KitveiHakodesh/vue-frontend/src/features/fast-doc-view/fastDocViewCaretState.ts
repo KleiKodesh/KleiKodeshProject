@@ -113,9 +113,30 @@ export interface CaretState {
    * paragraph. VS Code: the IME always writes into a text area beside the text, textAreaEditContextInput.ts. Null: it composes in the text.
    */
   composeBox: HTMLElement | null
+  /** The DOM selection as it was read last. */
+  toldSelection: StaticRange | null
+  /** The pointer that is down in the text, with the buttons it was pressed with: a selection may be being dragged. */
+  dragPointer: { id: number; buttons: number } | null
+  /** Its moves, counted: one since what it selected was read last (keptSelection.dragMoves) may have selected on; nothing else says so, a row drawn again puts a caret back too (FastDocViewBlock). */
+  dragMoves: number
+  /** How many there were at the press, and the clicks it was the last of (2: a word, 3: a paragraph). */
+  movesAtPress: number
+  /** Of the press that is down or was last: 1, 2 for a double one, 3. */
+  clicks: number
+  /** Its moves when the editor's own selection or caret landed while it was down; null: none did. */
+  movesAtLanding: number | null
+  /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
+  keptSelection: { places: [Place, Place]; drawn: [Place, Place]; range: StaticRange; moves: number; isBackward: boolean; caret: Place | null; isBegunElsewhere: boolean; dragMoves: number } | null
+  /** The caret was in paragraphs another view added or took away, where is not told: there is none until the user puts it. */
+  isCaretGone: boolean
+  /** The virtual selection whose end's row another view's edit has drawn again, until it is shown again. */
+  keptVirtual: VirtualSelection | null
+  /** The user's clicks, touches and Ctrl+A in the text. */
+  selectionActs: number
 }
 export const newCaretState = (): CaretState => ({
   lastCaret: null, typedCaret: null, lastTyping: null, typing: null, compositionStart: null, lastTypedInto: null, lastTypedBlock: -1, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
   isCaretPut: false, isAwayAtFocus: false, awaitingCaret: 0, landing: null, composedRoot: null, caretFormat: null, isHeldOff: false, userActs: 0,
   keyLetter: null, composeBox: null,
+  toldSelection: null, dragPointer: null, dragMoves: 0, movesAtPress: 0, clicks: 1, movesAtLanding: null, keptSelection: null, isCaretGone: false, keptVirtual: null, selectionActs: 0,
 })

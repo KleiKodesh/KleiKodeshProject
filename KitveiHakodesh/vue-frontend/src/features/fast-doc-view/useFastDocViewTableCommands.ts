@@ -11,11 +11,11 @@ import type { EditorFunctions } from './fastDocViewEditorFunctions'
 export function useFastDocViewTableCommands({
   options, session, host, hostWindow, caretState, nextFrame, kindAt, blockElement, elementShowing, selectionPlaces, opensNow, checkEditable, placeInFile, isDrawnAsFetched,
   textAt, formatRefusal, rangeOf, pendingInputs, replay, revealCaretLine, bringIn, editHere, follow, caretPlace, selectionMade, commandRange, modelCaretFor, caretMoves,
-  selectionActs, run, inTurn, captureFormatTarget, selectPlaces,
+  run, inTurn, captureFormatTarget, selectPlaces,
 }: Pick<EditorFunctions,
   'options' | 'session' | 'host' | 'hostWindow' | 'caretState' | 'nextFrame' | 'kindAt' | 'blockElement' | 'elementShowing' | 'selectionPlaces' | 'opensNow' |
   'checkEditable' | 'placeInFile' | 'isDrawnAsFetched' | 'textAt' | 'formatRefusal' | 'rangeOf' | 'pendingInputs' | 'replay' | 'revealCaretLine' | 'bringIn' | 'editHere' |
-  'follow' | 'caretPlace' | 'selectionMade' | 'commandRange' | 'modelCaretFor' | 'caretMoves' | 'selectionActs' | 'run' | 'inTurn' | 'captureFormatTarget' | 'selectPlaces'>) {
+  'follow' | 'caretPlace' | 'selectionMade' | 'commandRange' | 'modelCaretFor' | 'caretMoves' | 'run' | 'inTurn' | 'captureFormatTarget' | 'selectPlaces'>) {
   /** The cells of the (innermost) table `offset` of `root` is in, drawn order, and the cell's place among them. */
   function cellsAround(root: HTMLElement, offset: number): { cells: HTMLElement[]; index: number } | null {
     const node = domPosition(root, offset)?.node ?? [...root.querySelectorAll('td, th')].at(-1)
@@ -91,7 +91,7 @@ export function useFastDocViewTableCommands({
   function runTableEdit(edit: (start: Place, end: Place, fromModel: boolean) => Promise<Place | null>, refusedKey: 'refusedTable' | 'refusedInsertTable' = 'refusedTable'): void {
     const target = captureFormatTarget()
     if (!target) { showToast(t('fastDocView.formatBar.noSelection')); return }
-    const moves = caretMoves(), acts = selectionActs()
+    const moves = caretMoves(), acts = caretState.selectionActs
     const isBehind = !target.selected && (pendingInputs() > 0 || caretState.awaitingCaret > 0 || replay.pending)
     // (captureFormatTarget took the model's caret, an offset in the file's text, when it knew one)
     const capturedModel = isBehind && modelCaretFor(moves) !== null && samePlace(target.places![0], target.places![1])
@@ -104,7 +104,7 @@ export function useFastDocViewTableCommands({
         // keys were queued before the command: the caret or selection is what they left, not what was drawn at the click
         // (a selection or click made since is for what comes after the command)
         if (isBehind) {
-          const isUntouched = selectionActs() === acts
+          const isUntouched = caretState.selectionActs === acts
           const typedTo = modelCaretFor(moves) ?? (isUntouched ? modelCaretFor(caretMoves()) : null)
           const drawn = typedTo && kindAt(typedTo.block) === 'table' ? blockElement(typedTo.block) : null
           // a table drawn with text the file's does not count (a link): no key is typed there, the drawing's caret is the caret

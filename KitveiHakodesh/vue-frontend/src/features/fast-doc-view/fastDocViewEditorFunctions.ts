@@ -8,7 +8,7 @@ import type { FastDocViewInputReplay } from './fastDocViewInputReplay'
 import type { CellMove, CellStep, DrawnPosition } from './useFastDocViewCellSelection'
 import type { SentFormat, SentPlace, PendingFormat } from './sentFormats'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
-import type { FastDocViewTextChange } from './fastDocViewTextChange'
+import type { FastDocViewTextChange, FastDocViewSplice } from './fastDocViewTextChange'
 
 /**
  * What the editor's parts take of it and of each other (useFastDocViewEditor.ts makes them and hands each what it names): by the names they have where they are made, where they are described
@@ -72,7 +72,6 @@ export interface EditorFunctions {
   selectionMade: ShallowRef<[Place, Place] | null, [Place, Place] | null>
   commandRange: (places: [Place, Place]) => [Place, Place]
   modelCaretFor: (moves: number) => Place | null
-  selectionActs: () => number
   captureFormatTarget: (keepsDrawing?: boolean) => CapturedSelection | null
   selectPlaces: (start: Place, end: Place) => boolean
   movesPressed: () => number
@@ -210,4 +209,24 @@ export interface EditorFunctions {
   holdSent: (block: number, by: number) => void
   releaseSent: (held: { block: number; }) => void
   settleLost: (given: WaitingRange) => Promise<void>
+  caretToEdge: (edgeNow: Edge | (() => Promise<Edge>), moves: number, ends?: readonly Edge[]) => void
+  userMovedCaret: (was?: [Place, Place] | null) => void
+  isEmptySectionEnd: (root: Element) => boolean
+  isInText: (node: Node) => boolean
+  placeNow: (place: Place) => Promise<Place | null>
+  noCaret: () => void
+  blockShownIn: (row: HTMLElement) => number
+  wordAtCaret: () => ModelComposition | undefined
+  seenRange: () => Range | null
+  textRange: ShallowRef<[Place, Place] | null, [Place, Place] | null>
+  caretBeforeMark: () => boolean
+  notRenumbered: () => FastDocViewSplice[]
+  usersSelection: () => [Place, Place] | null
+  virtualShown: () => boolean
+  virtualEnds: ShallowRef<Place[], Place[]>
+  hasVirtualFallen: ({ shown }: VirtualSelection) => boolean
+  keepVirtual: (kept: VirtualSelection) => void
+  drawnSelection: () => { range: StaticRange; inside: Node[]; } | null
+  selectFromUndrawn: (from: Place, caret: Place) => void
+  dropCaretFormatAwayFrom: (places: [Place, Place] | null) => void
 }

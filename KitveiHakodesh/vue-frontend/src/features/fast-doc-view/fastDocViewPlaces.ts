@@ -54,3 +54,10 @@ export const isWord = (waited: WaitingRange): waited is ModelComposition => 'beh
 export const isSavedWord = (waited: WaitingRange): waited is ModelComposition & { places: [Place, Place]; saved: string } => isWord(waited) && waited.saved !== undefined && !!waited.places
 export const isLostRange = ({ places, selected }: WaitingRange) =>
   [...places ?? [], ...(selected ? [selected.start, selected.end] : [])].some((edge) => typeof edge !== 'string' && edge.isLost)
+export const sameRange = (a: readonly [Place, Place], b: readonly [Place, Place]) => samePlace(a[0], b[0]) && samePlace(a[1], b[1])
+export const isEmptiedAt = (place: Place) => !!place.isEmptied && !place.isLost
+/** An emptied selection's place, for the next key: a caret like any other. */
+export const caretOf = (place: Place): Place => ({ ...placeOnly(place), inModel: true })
+/** (selected backward: its caret is its start) */
+export const inOrder = (from: Place, caret: Place): [Place, Place] => isBefore(caret, from) ? [caret, from] : [from, caret]
+export const isBefore = (a: Place, b: Place) => !a.isLost && !b.isLost && (a.block < b.block || (a.block === b.block && (a.offset < b.offset || (a.offset === b.offset && (a.places ?? 0) < (b.places ?? 0)))))
