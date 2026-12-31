@@ -37,6 +37,8 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     'word/document.xml': `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${texts.map((text) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
   })
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
+  /** Before the view is set: the page takes up its tab's own view as it comes (FastDocViewPage.vue, openingLook), after its editor says it is idle, and a view set sooner is gone again. */
+  const isDrawn = () => waitFor('its text drawn', () => page.evaluate(() => [...document.querySelectorAll('[contenteditable="true"] [data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
   for (const [index, { name, at = AT, now, right }] of CASES.entries()) for (const [way, { name: how, isTyped, isUnsaved, isReadFirst, isAsRead, isTakenBack, gap }] of WAYS.entries()) await check(`file changed: ${name}${how}`, async () => {
     const file = path.join(root, `file-changed-${index}-${way}.docx`)
@@ -45,6 +47,7 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
     await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
     await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
     await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+    await isDrawn()
     await waitFor('the messages of the check before gone', () => page.evaluate(() => { document.querySelector('.toast-text')?.click(); return !document.querySelector('.toast-text') }), 15_000)
     await page.evaluate(() => {
       window.__fastDocViewTest.setPagesView(false)
@@ -121,6 +124,7 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
       await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
       await waitFor('its text to edit', async () => (await state())?.editorIdle === true, 60_000)
+      await isDrawn()
       await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), pages)
       const row = page.locator('[data-fast-doc-view-text-root]:visible').filter({ hasText: 'delta two' }).first()
       await row.waitFor()
@@ -156,6 +160,7 @@ export async function runFileChanged({ page, check, waitFor, root, log, connectA
       await open()
       await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
       await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)
+      await isDrawn()
       await page.evaluate(() => {
         window.__fastDocViewTest.setPagesView(false)
         window.__told = []

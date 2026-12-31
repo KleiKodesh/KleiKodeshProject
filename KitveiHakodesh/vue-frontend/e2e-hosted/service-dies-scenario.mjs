@@ -41,6 +41,8 @@ export async function runServiceDies({ page, check, waitFor, root, log, holdServ
     await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
     await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
     await waitFor('its text to edit', async () => { const now = await state(); return now?.isIndexComplete && now.editorIdle === true }, 60_000)
+    // (the page takes up its tab's own view as it comes, after its editor says it is idle: a view set sooner is gone again)
+    await waitFor('its text drawn', () => page.evaluate(() => [...document.querySelectorAll('[data-fast-doc-view-text-root]')].some((one) => one.offsetParent !== null)), 30_000)
     await page.evaluate(() => {
       window.__fastDocViewTest.setPagesView(false)
       window.__told = []
