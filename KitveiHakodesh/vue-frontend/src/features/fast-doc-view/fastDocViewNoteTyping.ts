@@ -20,7 +20,10 @@ const sidesOf = ({ places, within }: { places?: number; within?: number }) => ({
 const toPlace = (at: NotePlace): Place => ({ ...sidesOf(at), block: -1 - at.paragraph, offset: at.offset })
 const toNote = (at: Place): NotePlace => ({ ...sidesOf(at), paragraph: noteParagraphOf(at.block), offset: at.offset })
 
-export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField | null) {
+export function withNoteTyping(editor: Editor, typedIn: () => FastDocViewNoteField | null) {
+  /** A command of the text runs in its turn: it acts on the text, whatever is typed in by then (VS Code: a command runs on the editor its key went to, editorExtensions.ts EditorCommand.runEditorCommand). */
+  let isOfText = false
+  const note = () => isOfText ? null : typedIn()
   const refused = () => showToast(t('notebooks.cannotEditHere'))
   const isOfNote = (target: Target) => !!target?.places && target.places[0].block < 0
   /** A command on `target`: the note's way, or the body's. A target taken in a note closed since does nothing. */
@@ -41,7 +44,14 @@ export function withNoteTyping(editor: Editor, note: () => FastDocViewNoteField 
   return {
     ...editor,
     captureFormatTarget: target,
-    commandInTurn: (command: () => void) => { if (note()) command(); else editor.commandInTurn(command) },
+    commandInTurn: (command: () => void) => {
+      if (note()) { command(); return }
+      editor.commandInTurn(() => {
+        const was = isOfText
+        isOfText = true
+        try { command() } finally { isOfText = was }
+      })
+    },
     selectionOrCaret: () => note() ? target() : editor.selectionOrCaret(),
     selectionTo: (back: NonNullable<Target>) => on(back, (field, range) => field.focus(range), () => editor.selectionTo(back)),
     placeToLookAt: (place: Place) => place.block < 0 ? Promise.resolve(place) : editor.placeToLookAt(place),
