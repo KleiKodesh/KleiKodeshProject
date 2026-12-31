@@ -3,9 +3,9 @@ import type { CapturedSelection, ShownParagraph, DrawnFormat } from './fastDocVi
 import type { Place, Edge } from './fastDocViewCaretState'
 import { samePlace, isTextKind, placeOnly, sidesOfRange } from './fastDocViewPlaces'
 import { firstTextInSelectionOf, looksWith, drawnLooksOf } from './fastDocViewSelectionLooks'
-import { type PendingFormat, withPending, createSentFormats, type SentFormat } from './sentFormats'
+import { type PendingFormat, withPending, createSentFormats, type SentFormat, type SentPlace } from './sentFormats'
 import { domText, readDrawing, alignDrawn } from '@/features/notebooks/notebookDomText'
-import { type FastDocViewRunFormat, type FastDocViewEditAction, type FastDocViewParagraphStyleId, isEditRefused, type FastDocViewParagraphFormat } from '@/webview-host/notebooksApi'
+import { type FastDocViewRunFormat, type FastDocViewEditAction, type FastDocViewParagraphStyleId, isEditRefused, type FastDocViewParagraphFormat, type FastDocViewEditPlaces } from '@/webview-host/notebooksApi'
 import { BLOCK_ROW, rowBlock } from './fastDocViewEditableParts'
 import { RefusedEdit, RefusedAsChanged } from './fastDocViewEditing'
 import { isListed, isRightToLeft, drawParagraphFormat } from './fastDocViewParagraphDrawing'
@@ -16,15 +16,23 @@ import { t } from '@/i18n'
 import { editRefusalReason, documentRefusal } from './fastDocViewRefusals'
 import type { EditorFunctions } from './fastDocViewEditorFunctions'
 
+/** What the other parts take of this one. */
+export interface FastDocViewFormatEditsFunctions {
+  formatPlaces: (start: Place, end: Place) => FastDocViewEditPlaces & { block: number; offset: number; endBlock: number; endOffset: number; ofSelection?: boolean; pointIsStart?: boolean }
+  captureFormatTarget: (keepsDrawing?: boolean) => CapturedSelection | null
+  sentFormats: { add(start: SentPlace, end: SentPlace, format: FastDocViewRunFormat, clear?: boolean, seen?: number): SentFormat; spliced(first: number, oldLast: number, newLast: number): void; forget(): void; at(start: SentPlace, end: SentPlace): PendingFormat | null; }
+  formatsAhead: Set<DrawnFormat>
+}
+
 export function useFastDocViewFormatEdits({
   session, fastDocument, host, hostWindow, caretState, kindAt, blockElement, opensNow, opensOfPlaces, isWholeDocument, opensOf, isOfThisFile, placeInFile, placeToFormat,
   isDrawnAsFetched, formatRefusal, rangeOf, viewSent, pendingInputs, replay, editHere, follow, commandRange, placesNow, modelRangeFor, caretMoves, leftPlaces, run,
-  compositionStart, rangeInTurn, inTurn, isBlockHeld, drawingsOf, untilDrawn, putSelectionBack, keepSelected, focusBackSoon, reselect, caretFormatVersion, setCaretFormat,
+  rangeInTurn, inTurn, isBlockHeld, drawingsOf, untilDrawn, putSelectionBack, keepSelected, focusBackSoon, reselect, caretFormatVersion, setCaretFormat,
   caretFormatHere,
 }: Pick<EditorFunctions,
   'session' | 'fastDocument' | 'host' | 'hostWindow' | 'caretState' | 'kindAt' | 'blockElement' | 'opensNow' | 'opensOfPlaces' | 'isWholeDocument' | 'opensOf' |
   'isOfThisFile' | 'placeInFile' | 'placeToFormat' | 'isDrawnAsFetched' | 'formatRefusal' | 'rangeOf' | 'viewSent' | 'pendingInputs' | 'replay' | 'editHere' | 'follow' |
-  'commandRange' | 'placesNow' | 'modelRangeFor' | 'caretMoves' | 'leftPlaces' | 'run' | 'compositionStart' | 'rangeInTurn' | 'inTurn' | 'isBlockHeld' | 'drawingsOf' |
+  'commandRange' | 'placesNow' | 'modelRangeFor' | 'caretMoves' | 'leftPlaces' | 'run' | 'rangeInTurn' | 'inTurn' | 'isBlockHeld' | 'drawingsOf' |
   'untilDrawn' | 'putSelectionBack' | 'keepSelected' | 'focusBackSoon' | 'reselect' | 'caretFormatVersion' | 'setCaretFormat' | 'caretFormatHere'>) {
   /** What the formatting bar acts on, taken before its control takes the focus: the selection, else the caret. */
   function captureFormatTarget(keepsDrawing = true): CapturedSelection | null {
@@ -128,7 +136,7 @@ export function useFastDocViewFormatEdits({
    */
   function drawFormatHere(target: CapturedSelection | null, draw: (paragraphs: ShownParagraph[]) => string[] | null): DrawnFormat | null {
     const shown = fastDocument.shownRange?.()
-    if (!shown || !target?.places || target.selected || compositionStart() || pendingInputs() > 0 || caretState.awaitingCaret > 0 || replay.pending || !isOfThisFile(target)) return null
+    if (!shown || !target?.places || target.selected || caretState.compositionStart || pendingInputs() > 0 || caretState.awaitingCaret > 0 || replay.pending || !isOfThisFile(target)) return null
     const range = commandRange(target.places), [start, end] = range
     if (start.isLost || end.isLost || start.block < shown[0] || end.block >= shown[1]) return null
     const paragraphs: ShownParagraph[] = []

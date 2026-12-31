@@ -1,4 +1,5 @@
-import type { FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { FastDocViewEditPlaces, FastDocViewRunFormat } from '@/webview-host/notebooksApi'
+import type { ModelComposition } from './fastDocViewEditorParts'
 import type { DrawnText } from '@/features/notebooks/notebookDomText'
 import type { FastDocViewSplice } from './fastDocViewTextChange'
 
@@ -47,6 +48,21 @@ export interface CaretState {
   typedCaret: Place | null
   /** The typing sent last: a key that goes on from there continues its undo step. */
   lastTyping: { block: number; kind: TypingKind; caret: number; endsWithSpace: boolean } | null
+  /**
+   * The typing not sent: its paragraph, its text as the file has it, and `text`: the paragraph with every key typed so far
+   * applied, at the key's beforeinput (VS Code's cursor `type()` edits the model at the key; the view only draws it). What
+   * is sent is this text, never read back from the DOM: a Pages relayout may redraw or swap the block's copy mid-typing.
+   * `over`: the selection its first key replaced; every key after it is typed on behind that place.
+   */
+  typing: { block: number; sentText: string; text: string; kind: TypingKind; continuesUndoStep: boolean; opens: number; checkDrawn?: boolean; caret?: number; over?: { offset: number; length: number; pointIsStart?: true }; sides?: FastDocViewEditPlaces } | null
+
+  /** The text root the page's last key was typed into (kept when a redraw takes it out: the Pages view may put it back), and its block. */
+  lastTypedInto: HTMLElement | null
+
+  lastTypedBlock: number
+
+  /** The word an IME composes now. */
+  compositionStart: ModelComposition | null
   /** Where the last queued input left the model's caret (null: unknown); the next queued key is typed there. */
   modelCaret: Place | null
   /**
@@ -90,8 +106,37 @@ export interface CaretState {
   isHeldOff: boolean
   /** Counts the user's edits, caret moves and clicks in the text: a selection put back after formatting never overrides one. */
   userActs: number
+  /** The letter of the key pressed last, whose text is told right after it (null: a key an IME takes). An IME's text comes with none. */
+  keyLetter: string | null
+  /**
+   * Where an IME composes when the drawn caret is not the text's (composesAway): a box of its own over the text, so that what it draws is in no
+   * paragraph. VS Code: the IME always writes into a text area beside the text, textAreaEditContextInput.ts. Null: it composes in the text.
+   */
+  composeBox: HTMLElement | null
+  /** The DOM selection as it was read last. */
+  toldSelection: StaticRange | null
+  /** The pointer that is down in the text, with the buttons it was pressed with: a selection may be being dragged. */
+  dragPointer: { id: number; buttons: number } | null
+  /** Its moves, counted: one since what it selected was read last (keptSelection.dragMoves) may have selected on; nothing else says so, a row drawn again puts a caret back too (FastDocViewBlock). */
+  dragMoves: number
+  /** How many there were at the press, and the clicks it was the last of (2: a word, 3: a paragraph). */
+  movesAtPress: number
+  /** Of the press that is down or was last: 1, 2 for a double one, 3. */
+  clicks: number
+  /** Its moves when the editor's own selection or caret landed while it was down; null: none did. */
+  movesAtLanding: number | null
+  /** The user's caret or selection to put back, while an input for it waits; `drawn`: as it was read; `caret`: landing. */
+  keptSelection: { places: [Place, Place]; drawn: [Place, Place]; range: StaticRange; moves: number; isBackward: boolean; caret: Place | null; isBegunElsewhere: boolean; dragMoves: number } | null
+  /** The caret was in paragraphs another view added or took away, where is not told: there is none until the user puts it. */
+  isCaretGone: boolean
+  /** The virtual selection whose end's row another view's edit has drawn again, until it is shown again. */
+  keptVirtual: VirtualSelection | null
+  /** The user's clicks, touches and Ctrl+A in the text. */
+  selectionActs: number
 }
 export const newCaretState = (): CaretState => ({
-  lastCaret: null, typedCaret: null, lastTyping: null, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
+  lastCaret: null, typedCaret: null, lastTyping: null, typing: null, compositionStart: null, lastTypedInto: null, lastTypedBlock: -1, modelCaret: null, modelCaretMoves: 0, modelTypedTo: null, virtual: null, isUsersSelection: false, isParagraphClicked: false,
   isCaretPut: false, isAwayAtFocus: false, awaitingCaret: 0, landing: null, composedRoot: null, caretFormat: null, isHeldOff: false, userActs: 0,
+  keyLetter: null, composeBox: null,
+  toldSelection: null, dragPointer: null, dragMoves: 0, movesAtPress: 0, clicks: 1, movesAtLanding: null, keptSelection: null, isCaretGone: false, keptVirtual: null, selectionActs: 0,
 })

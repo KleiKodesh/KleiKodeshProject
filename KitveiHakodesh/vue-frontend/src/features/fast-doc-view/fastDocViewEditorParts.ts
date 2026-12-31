@@ -5,7 +5,7 @@ import type { FastDocViewBeforeEdit, FastDocViewEditingSession } from './fastDoc
 import type { FastDocViewSplice, FastDocViewTextChange } from './fastDocViewTextChange'
 import type { ClipboardWriting } from './fastDocViewClipboardWriting'
 import type { CaretFormat, Place, VirtualSelection, UntoldChange } from './fastDocViewCaretState'
-import { GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
+import { FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE, GHOST_TEXT_CLASS, PAGE_MARK_LINE_CLASS } from './fastDocViewEditableParts'
 import type { useFastDocViewDocument } from './useFastDocViewDocument'
 
 /** What the editor asks of the document's drawing (useFastDocViewDocument.ts). */
@@ -135,3 +135,4 @@ export interface UndrawnRow { root: Element; shown: string; marks: number; was: 
 export type LeftRange = WaitingRange & { places: [Place, Place]; isBackward: boolean }
 /** The input whose edits are made now: the count it was pressed at; `word`: the word it puts in; `changes`: what its undo changed. */
 export interface RunningInput { moves: number; word?: ModelComposition; isUndo?: boolean; caret?: { block: number; offset: number }; over?: readonly [Place, Place]; changes: UntoldChange[]; texts: Map<number, string> }
+export const ROOT_SELECTOR = `[${FAST_DOC_VIEW_TEXT_ROOT_ATTRIBUTE}]`
