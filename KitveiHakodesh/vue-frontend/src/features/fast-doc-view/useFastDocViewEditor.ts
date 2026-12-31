@@ -5502,7 +5502,7 @@ export function useFastDocViewEditor(options: {
     // (not left to the browser: with the focus here and nothing selected Chromium types at the start of the document)
     if (isCaretGone && wouldEdit(event) && hostWindow.document.activeElement === host.value) {
       event.preventDefault()
-      showToast(t('notebooks.changedMeanwhile'))
+      showToast(t('notebooks.changedMeanwhile'), { variant: 'error', duration: 6000 })      // (as every refusal: another message does not hold it up)
       return
     }
     if (event.key === 'Enter' && !event.shiftKey) caretOffSectionBreak()

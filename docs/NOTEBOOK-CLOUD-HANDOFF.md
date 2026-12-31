@@ -18,7 +18,8 @@ own, from this and earlier conversations; the cloud cannot read the local memory
   feature: what we write shows the same in Word (standard OOXML, untouched parts kept, opens without repair); what Word
   writes we read, show and keep, including parts we do not show or support. Schema check + read-back + Word-saved samples + real MS Word in CI per feature (Word runs in GitHub Actions, unlicensed,
   via COM: docx-package-save.yml) (brief, dogma 10).
-- SPEED (user, 2026-12-20): EVERYTHING as fast as Monaco - every edit, Replace All, undo, redo, the longest frame -
+- SPEED (user, 2026-12-20; eased by the user on 2026-12-31: it does not have to be exactly like Monaco, close enough
+  is fine): EVERYTHING close to Monaco - every edit, Replace All, undo, redo, the longest frame -
   measured side by side with Monaco on the same runner in the same GitHub run. Any felt slowness is a breaking bug,
   never a "known limit". "Not slower than before" is not the goal.
 - Windowed / lazy ALL THE WAY DOWN (UI, service AND the storage read); edits local; NO caches and no whole documents

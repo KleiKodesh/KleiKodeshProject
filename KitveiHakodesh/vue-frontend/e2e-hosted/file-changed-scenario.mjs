@@ -8,12 +8,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readDocx, writeDocxParts } from './docx-files.mjs'
+import { inWindowOfApp } from './windows-of-app.mjs'
 
 const NOT_WRITTEN = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'i18n', 'locales', 'he', 'notebooks.json'), 'utf8')).changedMeanwhile
 const WAS = ['alfa', 'beta', 'gama one', 'delta two', 'same', 'same', 'zeta'], AT = 3
 /** `at`: the caret's paragraph and letters before it; `now`: the file after the other program; `right`: the file after Q and R; null: they are in no paragraph, and told. */
 /** What was done before, and the letters' time apart. `unsaved`: a letter typed in the first paragraph, not saved: asked at Ctrl+S, the file's version taken. */
-const WAYS = [{ name: '', gap: 700 }, { name: ', a letter typed and saved before', isTyped: true, gap: 700 }, { name: ', letters fast', gap: 120 }, { name: ', letters at once', gap: 0 }, { name: ', an edit not saved', isUnsaved: true, gap: 700 }]
+const WAYS = [{ name: '', gap: 700 }, { name: ', a letter typed and saved before', isTyped: true, gap: 700 }, { name: ', letters fast', gap: 120 }, { name: ', letters at once', gap: 0 }, { name: ', an edit not saved', isUnsaved: true, gap: 700 },
+  // (with nothing unsaved the page reads the file again by itself, some 300 ms after the change: useFastDocViewFileWatch.ts)
+  { name: ', read again before the letters', isReadFirst: true, gap: 700 }, { name: ', letters as it is read again', isAsRead: true, gap: 0 },
+  { name: ', a letter taken back, read again before the letters', isTakenBack: true, isReadFirst: true, gap: 700 }, { name: ', a letter taken back, letters fast', isTakenBack: true, gap: 120 }]
 const CASES = [
   { name: 'a paragraph above', now: ['new', ...WAS], right: ['new', 'alfa', 'beta', 'gama one', 'delQRta two', 'same', 'same', 'zeta'] },
   { name: 'a paragraph above and one below', now: ['new', ...WAS, 'last'], right: null },
@@ -25,7 +29,7 @@ const CASES = [
   { name: 'nothing changed in it, saved again', now: WAS, right: WAS.map((one) => one === 'delta two' ? 'delQRta two' : one) },
 ]
 
-export async function runFileChanged({ page, check, waitFor, root, log }) {
+export async function runFileChanged({ page, check, waitFor, root, log, connectAgain }) {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const write = (file, texts) => writeDocxParts(file, {
     '[Content_Types].xml': `${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
@@ -34,7 +38,7 @@ export async function runFileChanged({ page, check, waitFor, root, log }) {
   })
   const state = () => page.evaluate(() => window.__fastDocViewTest?.state() ?? null)
   await page.addLocatorHandler(page.locator('.service-banner'), () => page.locator('.service-banner .service-banner-close').click())
-  for (const [index, { name, at = AT, now, right }] of CASES.entries()) for (const [way, { name: how, isTyped, isUnsaved, gap }] of WAYS.entries()) await check(`file changed: ${name}${how}`, async () => {
+  for (const [index, { name, at = AT, now, right }] of CASES.entries()) for (const [way, { name: how, isTyped, isUnsaved, isReadFirst, isAsRead, isTakenBack, gap }] of WAYS.entries()) await check(`file changed: ${name}${how}`, async () => {
     const file = path.join(root, `file-changed-${index}-${way}.docx`)
     write(file, WAS)
     await page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p }) }, file)
@@ -63,6 +67,11 @@ export async function runFileChanged({ page, check, waitFor, root, log }) {
     await page.locator(`[data-index="${at}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
     await page.keyboard.press('Home')
     for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+    if (isTakenBack) {      // (a letter and its undo: nothing to save, the steps are there)
+      await page.keyboard.press('x')
+      await page.keyboard.press('Control+z')
+      await waitFor('it is taken back', async () => (await state())?.editorIdle === true && !(await state()).unacknowledgedDraws, 20_000)
+    }
     if (isTyped) {      // (a letter typed and taken out again: the text as it was, the caret where typing left it)
       await page.keyboard.press('x')
       await page.keyboard.press('Backspace')
@@ -71,7 +80,8 @@ export async function runFileChanged({ page, check, waitFor, root, log }) {
     }
     await page.waitForTimeout(400)
     write(file, now)
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(isAsRead ? 300 + 15 * index : 400)
+    if (isReadFirst && now !== WAS) await waitFor('the new text by itself', async () => JSON.stringify(await roots.allTextContents()) === JSON.stringify(now) && (await state())?.editorIdle === true, 20_000)
     if (isUnsaved) {
       const asked = page.waitForEvent('dialog', { timeout: 20_000 })
       await page.keyboard.press('Control+s')
@@ -129,5 +139,55 @@ export async function runFileChanged({ page, check, waitFor, root, log }) {
     }
     if (wrong.length) throw new Error(wrong.join('; '))
     return `${2 * BEHIND.length} of them`
+  }, 170_000)
+
+  for (const isTakenBack of [false, true]) await check(`file changed: read in a window of its own, edited in a tab${isTakenBack ? ', a letter taken back before' : ''}: both follow, and our own save is no such change`, async () => {
+    const file = path.join(root, `file-changed-two-${isTakenBack}.docx`)
+    write(file, WAS)
+    const open = () => page.evaluate((p) => { const title = p.split(/[\\/]/).pop(); return window.__khTest.tabStore.openTab({ route: '/fast-doc-view', title, localFileName: title, localFilePath: p, windowKey: '' }).id }, file)
+    const rowsOf = (where) => where.evaluate(() => [...document.querySelectorAll('[data-index] .fast-doc-view-block-text, .paged-page:not([data-retiring]) .paged-block[data-block]')].filter((one) => one.offsetParent !== null).map((one) => one.textContent.replace(/\u200b/g, '').trim()))
+    const reads = await open()
+    await waitFor('the index', async () => (await state())?.isIndexComplete, 60_000)
+    await page.evaluate((on) => window.__fastDocViewTest.setPagesView(on), false)      // (read in the Pages view it does not follow letters till they are saved: NOTES.md, open)
+    await page.waitForTimeout(700)
+    await page.evaluate((id) => { window.__khTest.tabStore.moveTabToWindow(id, null) }, reads)
+    await inWindowOfApp({ connectAgain, waitFor }, 'the reader\'s window', `() => document.title.includes('two-${isTakenBack}') && !!document.querySelector('.fast-doc-view-block-text, .paged-block')`, async (other) => {
+      await open()
+      await page.locator('[data-test="edit-file-enable"]:visible').click({ timeout: 60_000 })
+      await waitFor('its text to edit', async () => (await state())?.isIndexComplete && (await state()).editorIdle === true, 60_000)
+      await page.evaluate(() => {
+        window.__fastDocViewTest.setPagesView(false)
+        window.__told = []
+      })
+      const isEditedThere = await other.evaluate(() => !!document.querySelector('[contenteditable="true"] [data-fast-doc-view-text-root]'))
+      // (a window behind another draws nothing)
+      const both = async (texts, what) => { await other.bringToFront(); await inBoth(texts, what); await page.bringToFront() }
+      const inBoth = (texts, what) => waitFor(what, async () => JSON.stringify(await rowsOf(page)) === JSON.stringify(texts) && JSON.stringify(await rowsOf(other)) === JSON.stringify(texts), 20_000)
+        .catch(async (error) => { throw new Error(`${error.message}: edited ${JSON.stringify(await rowsOf(page))}, read ${JSON.stringify(await rowsOf(other))}`) })
+      await both(WAS, 'the text in both')
+      await page.locator(`[data-index="${AT}"]:visible [data-fast-doc-view-text-root]`).first().click({ position: { x: 3, y: 5 } })
+      await page.keyboard.press('Home')
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight')
+      const withLetters = (letters) => ['new', ...WAS].map((one) => one === 'delta two' ? `del${letters}ta two` : one)
+      if (isTakenBack) {      // (nothing unsaved, the steps are there)
+        await page.keyboard.press('x')
+        await page.keyboard.press('Control+z')
+        await waitFor('it is taken back', async () => (await state())?.editorIdle === true && !(await state()).unacknowledgedDraws, 20_000)
+      }
+      write(file, ['new', ...WAS])
+      await both(withLetters(''), 'the other program\'s text in both')
+      await page.keyboard.press('Q')
+      await page.keyboard.press('R')
+      await both(withLetters('QR'), 'the letters in both')
+      await page.keyboard.press('Control+s')
+      await waitFor('the save', async () => { try { return JSON.stringify(readDocx(file).paragraphs) === JSON.stringify(withLetters('QR')) && (await state())?.isSaved === true } catch { return false } }, 20_000)
+      await page.waitForTimeout(3_000)      // (the watch settles in some 300 ms)
+      const told = await page.evaluate(() => window.__told)
+      if (told.length) throw new Error(`told of our own save: ${JSON.stringify(told)}`)
+      await page.keyboard.press('S')
+      await both(withLetters('QRS'), 'a letter after the save, where the caret was')
+      for (const letters of ['QR', '']) { await page.keyboard.press('Control+z'); await both(withLetters(letters), `undone to "${letters}", over the save`) }
+      return isEditedThere ? 'both edited' : 'one read, one edited'
+    })
   }, 170_000)
 }
