@@ -50,6 +50,8 @@ export const EDITOR_SCENARIOS = {
   'header-footer': runHeaderFooter,
   'cell-selection': runCellSelection,
   'keys-in-turn': runKeysInTurn,
+  'keys-in-turn-1': (tools) => runKeysInTurn({ ...tools, half: 0 }),
+  'keys-in-turn-2': (tools) => runKeysInTurn({ ...tools, half: 1 }),
   'file-changed': runFileChanged,
   'select-all': runSelectAll,
 }
