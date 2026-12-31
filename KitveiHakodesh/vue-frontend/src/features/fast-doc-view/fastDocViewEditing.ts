@@ -1,6 +1,7 @@
 import type { FastDocViewPastedBlock, FastDocViewPastedParagraph, FastDocViewPastedTable, FastDocViewHeaderFooterState, FastDocViewHeaderFooterText, FastDocViewSelectionCopy, FastDocViewSelectionSides, FastDocViewEditAction, FastDocViewEditResult, FastDocViewRunFormat, FastDocViewFindOptions, FastDocViewFindTexts, FastDocViewPlainFind, FastDocViewPlainFindMore, FastDocViewPlainMatches, FastDocViewFoundPlaces, FastDocViewNoteText, FastDocViewNoteProperties, FastDocViewParagraphLooks, FastDocViewQuickStyle, FastDocViewEditHistory } from '@/webview-host/notebooksApi'
 import type { FastDocViewSearchStep } from '@/webview-host/fastDocViewApi'
 import type { FastDocViewRibbonContext } from './ribbon/fastDocViewRibbon'
+import type { ParagraphBefore, ParagraphsNow } from './fastDocViewReopened'
 
 /**
  * FastDocViewPage in editing mode: the page shows a file whose edits another owner makes (a notebook,
@@ -108,8 +109,8 @@ export interface FastDocViewEditorHooks {
   /** The blocks [first, end) the view shows: those an edit changes come back drawn with its reply. */
   shownRange?: () => readonly [number, number] | null
   beforeRedraw: () => void
-  /** The file is about to be opened again (another program wrote it, the service was started anew): the rows still show it as it was. `opened`: how many paragraphs it has, once it is (the rows follow later). */
-  opensAgain?: (opened: Promise<number>) => void
+  /** The file is about to be opened again (another program wrote it, the service was started anew): the rows still show it as it was. `opened`: where those it answers with are, once it is open (the rows follow later). */
+  opensAgain?: (opened: Promise<ParagraphsNow>) => ParagraphBefore[]
   redrawn: () => void
   /** Sends typing not sent yet (an IME still composing too): the owner calls it before it closes or saves on leaving. */
   flush: () => Promise<void>
@@ -119,6 +120,8 @@ export interface FastDocViewEditorHooks {
 
 /** The text an edit was for changed before its turn (another window's edit, the file opened again): not made. */
 export class FastDocViewTextChanged extends Error {}
+/** The paragraph something was put in at a caret (letters, an Enter) is not known in the file opened again: it is not written. */
+export class FastDocViewPlaceChanged extends FastDocViewTextChanged {}
 
 /** The page refuses an edit itself: its place is not edited, or is not known any more. */
 export class RefusedEdit extends Error {}

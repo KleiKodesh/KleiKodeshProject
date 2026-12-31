@@ -15,6 +15,7 @@ import { COPIED, installTestClipboard } from './testClipboard'
 import { COPY_ID_TYPE, copyUnderWay, isCopyUnderWay } from './fastDocViewClipboardWriting'
 import { FastDocViewTextChanged, RefusedEdit, type FastDocViewBeforeEdit, type FastDocViewEditorHooks } from './fastDocViewEditing'
 import { useFastDocViewEditor } from './useFastDocViewEditor'
+import { paragraphNow, type ParagraphsNow } from './fastDocViewReopened'
 
 // jsdom has no layout and no Range.getClientRects (the editor asks where the caret is drawn): nothing drawn
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList
@@ -46,7 +47,7 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   let refuses = false
   const others: (() => void)[] = []
   let spliced: (first: number, oldLast: number, newLast: number, own: boolean) => void = () => {}, whole: (own: boolean) => void = () => {}
-  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => {}
+  let opensAgain: NonNullable<FastDocViewEditorHooks['opensAgain']> = () => []
   const session = {
     filePath: 'x.docx',
     edit: vi.fn(async (action: Record<string, unknown>, _drawn?: unknown, _madeBy?: unknown, atTurn?: () => Record<string, unknown> | null, beforeEdit?: FastDocViewBeforeEdit) => {
@@ -96,12 +97,15 @@ function setUp(html: string[], texts: Texts, kind: string | string[] = 'paragrap
   }
   /** The file opened again as `now` (another program wrote it): its rows drawn from it before the editor goes on. */
   const openAgain = async (now: string[]) => {
-    opensAgain(Promise.resolve(now.length))
+    let told!: (now: ParagraphsNow) => void
+    const asked = opensAgain(new Promise((resolve) => { told = resolve }))
+    const paragraphs = await Promise.all(asked.map(async (was) => [was.block, await paragraphNow(was, now.length, async (block) => now[block])] as const))
     html.splice(0, html.length, ...now.map((text) => `<p>${text}</p>`))
     texts.splice(0, texts.length, ...now)
     host.innerHTML = html.map((one, index) => `<div data-index="${index}"><div data-fast-doc-view-text-root>${one}</div></div>`).join('')
     await new Promise((resolve) => setTimeout(resolve, 5))
     fastDocument.blockCount.value = now.length      // (the view's own count follows later)
+    told(new Map(paragraphs))
     await new Promise((resolve) => setTimeout(resolve, 60))
   }
   return { openAgain, others, fastDocument, drawLocally: fastDocument.drawLocally, addParagraph, spliced: (...change: Parameters<typeof spliced>) => spliced(...change), whole: (own = false) => whole(own), editor, host, session, edits, written, clipboard, row, at, select, refuse: () => { refuses = true },
