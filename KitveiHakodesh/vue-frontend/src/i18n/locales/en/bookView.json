@@ -190,6 +190,8 @@
     "send": "Send"
   },
   "search": {
+    "showOptions": "Show search options",
+    "hideOptions": "Hide search options",
     "previousResult": "Previous result (Shift+Enter)",
     "nextResult": "Next result (Enter)",
     "placeholderCommentary": "Search commentaries...",

@@ -190,6 +190,8 @@
     "send": "שלח"
   },
   "search": {
+    "showOptions": "הצג אפשרויות חיפוש",
+    "hideOptions": "הסתר אפשרויות חיפוש",
     "previousResult": "התוצאה הקודמת (Shift+Enter)",
     "nextResult": "התוצאה הבאה (Enter)",
     "placeholderCommentary": "חיפוש במפרשים...",

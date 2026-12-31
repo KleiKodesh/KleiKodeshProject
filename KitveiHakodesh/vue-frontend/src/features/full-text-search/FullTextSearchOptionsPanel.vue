@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onClickOutside, useElementBounding, useWindowSize } from '@vueuse/core'
 import { useHostWindow } from '@/composables/detachedWindow/hostWindow'
-import { useHostBoundingUpdates } from '@/composables/useHostResizeObserver'
+import { useHostBoundingUpdates, useHostResizeObserver } from '@/composables/useHostResizeObserver'
 import { IconDismiss20Regular, IconInfo20Regular } from '@iconify-prerendered/vue-fluent'
 import { WORD_OPTIONS, WRAP_OPTIONS, isWrapOption, optionsConflict, parseQueryWord, splitQuery } from './queryWordSyntax'
 import type { AllWords, PerWord, QueryWord, WordOption } from './queryWordSyntax'
@@ -14,8 +14,9 @@ const props = defineProps<{
   maxWordDistance: number
   requireOrdered: boolean
   contextWords: number
-  /** No context row: the search shows no snippets of its own (a reading view's). */
-  hideContextWords?: boolean
+  /** In a reading view's search bar (ReadingSearchOptions): no context row (it shows no snippets), and the syntax help is a
+   *  labeled row at the panel's end. */
+  inReader?: boolean
   /** Each option's persisted "all words" setting. */
   allWords: AllWords
   /** The per-word choices (see PerWord). */
@@ -161,19 +162,28 @@ useHostBoundingUpdates(infoBtnRef, infoBounds.update)
 const { width: winW, height: winH } = useWindowSize({ window: hostWindow })
 // The strip can move the icon without resizing it (e.g. a tab label changes): measure on open.
 watch(syntaxOpen, (open) => { if (open) infoBounds.update() })
-const POPOVER_WIDTH = 340
+/** The popover is as wide as its content; measured, to keep it inside the window. */
+const popoverWidth = ref(0)
+/** Its whole height, also when capped and scrolled. */
+const popoverHeight = ref(0)
+useHostResizeObserver(popoverRef, () => {
+  popoverWidth.value = popoverRef.value?.offsetWidth ?? 0
+  popoverHeight.value = popoverRef.value?.scrollHeight ?? 0
+})
 const MARGIN = 8
 const popoverStyle = computed(() => {
-  const top = infoBounds.bottom.value + 4
-  // The icon sits at the strip's end (left in RTL): open toward the panel's inside.
+  const below = winH.value - infoBounds.bottom.value - 4 - MARGIN
+  const above = infoBounds.top.value - 4 - MARGIN
+  const opensUp = popoverHeight.value > below && above > below
+  // Open toward the panel's inside: the icon sits at the strip's end (left in RTL), the reader's labeled row at its start.
   const rtl = !!infoBtnRef.value && hostWindow.getComputedStyle(infoBtnRef.value).direction === 'rtl'
-  const width = Math.min(POPOVER_WIDTH, winW.value - 2 * MARGIN)
-  const left = rtl ? infoBounds.left.value : infoBounds.right.value - width
+  const width = popoverWidth.value
+  const left = rtl !== !!props.inReader ? infoBounds.left.value : infoBounds.right.value - width
   return {
-    top: `${top}px`,
+    ...(opensUp ? { bottom: `${winH.value - infoBounds.top.value + 4}px` } : { top: `${infoBounds.bottom.value + 4}px` }),
     left: `${Math.max(MARGIN, Math.min(left, winW.value - width - MARGIN))}px`,
-    width: `${width}px`,
-    maxHeight: `${Math.max(0, winH.value - top - MARGIN)}px`,
+    maxWidth: `${winW.value - 2 * MARGIN}px`,
+    maxHeight: `${Math.max(0, opensUp ? above : below)}px`,
   }
 })
 
@@ -219,11 +229,12 @@ function onContextWordsInput(event: Event) {
           ref="infoBtnRef"
           class="close-btn info-btn"
           :class="{ pinned: syntaxPinned }"
-          :title="$t('fullTextSearch.options.syntax')"
+          :title="props.inReader ? undefined : $t('fullTextSearch.options.syntax')"
           :aria-expanded="syntaxOpen"
           @click="toggleSyntaxPin"
         >
           <IconInfo20Regular />
+          <span v-if="props.inReader">{{ $t('fullTextSearch.options.syntax') }}</span>
         </button>
         <Teleport :to="hostWindow.document.body">
         <div
@@ -231,6 +242,7 @@ function onContextWordsInput(event: Event) {
           ref="popoverRef"
           :style="popoverStyle"
           class="syntax-popover"
+          @mousedown="props.inReader && $event.preventDefault()"
           @mouseenter="hoverSyntax(true)"
           @mouseleave="hoverSyntax(false)"
         >
@@ -263,7 +275,7 @@ function onContextWordsInput(event: Event) {
       </div>
 
       <!-- Context words -->
-      <div v-if="!props.dialect && !props.hideContextWords" class="option-row">
+      <div v-if="!props.dialect && !props.inReader" class="option-row">
         <label class="option-label" for="context-words-input">{{ $t('fullTextSearch.options.contextWords') }}</label>
         <input
           id="context-words-input"
@@ -640,6 +652,7 @@ function onContextWordsInput(event: Event) {
 }
 .syntax-popover {
   position: fixed;
+  width: max-content;
   z-index: 1000;
   overflow-y: auto;
   scrollbar-width: thin;

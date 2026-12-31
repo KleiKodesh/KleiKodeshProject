@@ -99,6 +99,15 @@ function focusInput({ selectAll = true }: { selectAll?: boolean } = {}) {
   if (selectAll) el.select()
 }
 
+/** A press anywhere in the bar or its options dropdown leaves the caret in the field; only another text field (the word distance,
+ *  the replace row) takes the focus, to be typed in. */
+function keepFieldFocus(event: MouseEvent) {
+  const target = event.target as Element
+  if (target.closest('input, textarea, select, .below-row')) return
+  event.preventDefault()
+  inputRef.value?.focus({ preventScroll: true })
+}
+
 watch(() => props.query, (q) => {
   const nextValue = q ?? ''
   if (nextValue !== inputValue.value) inputValue.value = nextValue
@@ -164,7 +173,11 @@ function onKeydown(event: KeyboardEvent) {
     // the prefixes of a single search.
     recents.record()
     event.shiftKey ? emit('prev') : emit('next')
-  } else if (event.key === 'Escape') onClose()
+  } else if (event.key === 'Escape') {
+    // the open options first, then the bar
+    if (optionsOpen.value) optionsOpen.value = false
+    else onClose()
+  }
 }
 
 // Unique per bar: a page can mount more than one, and duplicate DOM ids would cross-wire
@@ -250,6 +263,11 @@ const searchModeOptions = computed<SearchMode[]>(() => [
   ...props.openCommentarySlots.map(searchModeForSlot),
 ])
 
+const barRef = ref<HTMLElement | null>(null)
+/** The options dropdown is open: it continues the bar. */
+const optionsOpen = ref(false)
+watch(() => props.visible, (shown) => { if (!shown) optionsOpen.value = false })
+
 const modeMenuOpen = ref(false)
 const modeMenuRef = ref<HTMLElement | null>(null)
 const modeBtnRef = ref<HTMLElement | null>(null)
@@ -282,7 +300,7 @@ defineExpose({ focus: focusInput })
 
 <template>
   <Transition name="search-bar">
-    <div v-if="visible" class="search-bar" :class="{ 'bottom-anchored': isBottomAnchored, 'has-below': !!$slots.below }">
+    <div v-if="visible" ref="barRef" class="search-bar" @mousedown="keepFieldFocus" :class="{ 'bottom-anchored': isBottomAnchored, 'options-open': optionsOpen, 'has-below': !!$slots.below }">
       <div class="search-inner">
         <!-- data-ctrlf-enabled: Ctrl+F with the caret already in this field is a no-op
              (useAppTitleBarShortcuts defers to it) instead of falling through to
@@ -363,7 +381,7 @@ defineExpose({ focus: focusInput })
            the match navigation, which is never hidden. -->
       <template v-if="props.searchOptions">
         <span class="sep" />
-        <ReadingSearchOptions :options="props.searchOptions" :query="inputValue" :open-up="isBottomAnchored" />
+        <ReadingSearchOptions v-model:open="optionsOpen" :bar="barRef" :options="props.searchOptions" :query="inputValue" :open-up="isBottomAnchored" @press="keepFieldFocus" @done="focusInput({ selectAll: false })" />
       </template>
       <span class="sep" />
 
@@ -506,6 +524,18 @@ defineExpose({ focus: focusInput })
 .search-bar.bottom-anchored {
   top: auto;
   bottom: 4px;
+}
+
+/* Open options: one surface with the dropdown, which draws one shadow around both (ReadingSearchOptions). */
+.search-bar.options-open {
+  box-shadow: none;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-bottom-color: transparent;
+}
+.search-bar.bottom-anchored.options-open {
+  border-radius: 0 0 8px 8px;
+  border-color: transparent var(--border-color) var(--border-color);
 }
 
 .search-bar-enter-active, .search-bar-leave-active {
